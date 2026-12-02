@@ -2,6 +2,7 @@
 // in a pseudo-terminal (src-tauri/src/sessions.rs) or in its structured chat mode on pipes
 // (src-tauri/src/agent_chat.rs). In a plain browser (dev, e2e against the mock bridge) there is no shell,
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
+import type { LaneFiles, FileView, FileSearch, FileSaved } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
 import { type TurnFilesHost } from "./turnFiles";
@@ -10,10 +11,12 @@ import type { RegistryList } from "../settings/agents/acpRegistry";
 import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
 import type { DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
-import { type LaneFolder } from "../code/laneFolder";
-import { savedKeys, type SavedKeys } from "../code/secrets";
+import type { DaemonAdopted, DaemonQuit, DaemonQuitAsk, DaemonStatus, DaemonStopAnswer } from "./term/daemon";
+import { type LaneFolder, type LaneReview } from "../code/laneFolder";
+import { type LaneRemote } from "../code/laneRemote";
+import type { SavedKeys } from "../code/secrets";
 import { type GitView } from "../code/moved";
-import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved } from "../code/laneBranch";
+import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type ProjectBranch } from "../code/laneBranch";
 import { type AgentConfig } from "../settings/mcp/agentConfig";
 import { type InstallAsk, type InstallDone, type LinkRead, type ReadSkill } from "../runtime/skillBundle";
 import { type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
@@ -118,6 +121,8 @@ export interface SessionHost extends HistoryHost {
   readonly kind: "tauri" | "mock";
   /** Stop anything an earlier page load left running (a webview reload keeps the shell alive). */
   reset(): Promise<void>;
+  /** Reads the existing switch before trying a saved daemon lane; missing support keeps today's Resume. */
+  daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;
   home(): Promise<string>;
   /** Native folder picker; null when the person cancels. */
@@ -151,7 +156,9 @@ export interface SessionHost extends HistoryHost {
    *  `account`: as for `start`; `session`: the SESSIONS id, whose attachment folder a Claude Code chat reads without a card;
    *  `mode`: the permission mode the person picked, one of `modesOf(agent)`, which the agent starts in. None: the shell starts
    *  it in its careful mode, Ask (item 89), so no project file and no `defaultMode` of the agent's own chooses it). */
-  chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string): Promise<number>;
+  /** `kept`: the page saved this session as kept in the terminal helper (item 153h), so the shell hands its lane back and starts
+   *  nothing beside it when the helper cannot be asked, rejecting with `KEPT_UNREACHABLE`. */
+  chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, kept?: boolean): Promise<number>;
   chatInput(id: number, input: ChatInput): Promise<void>;
   chatClose(id: number): Promise<void>;
   /** Save a file the person attached in session `session` under manut's own folder
@@ -174,6 +181,7 @@ export interface SessionHost extends HistoryHost {
    *  (`not_a_repository`, `no_commit`, `not_committed`, `busy`, `taken`, `git_missing`) or git's own words. Absent in a shell
    *  older than lanes' folders: the session then works in its own folder, with no lane of its own. */
   laneWorktree?(cwd: string, names: string[], start?: LaneStart): Promise<LaneMade>;
+  laneBranches?(cwd: string): Promise<ProjectBranch[]>;
   /** Settings › Worktrees: check the folder chosen for lanes' folders and make it; resolves with its real path, rejects with a
    *  code (`bad_root`, `root_too_broad`, `root_in_checkout`, `root_unwritable`). */
   laneRootCheck?(root: string): Promise<string>;
@@ -184,6 +192,8 @@ export interface SessionHost extends HistoryHost {
    *  (`bad_job`, `not_a_lane`, `lead_is_helper`, `busy`, `no_commit`, `taken`, `no_folder`, `git_missing`) or git's own line, with
    *  nothing made. Absent in a shell older than helper lanes: none then starts. */
   laneHelperWorktree?(lead: string, job: string): Promise<LaneMade>;
+  /** Item 102f's snapshot as a new ordinary lane, with the source folder left untouched. */
+  laneForkWorktree?(source: string, names: string[]): Promise<LaneMade>;
   /** Lands the work of the helper lane whose folder is `helper` in its lead lane's folder (item 102g, src-tauri/src/lane_land.rs;
    *  item 102i calls it): one at a time per lead folder, a snapshot first for Take back, build output cut, a patch outside the
    *  project kept untried, a patch that will not apply kept at 0600. Rejects with a short code or git's own line. */
@@ -273,6 +283,22 @@ export interface SessionHost extends HistoryHost {
   /** What really changed in the lane's own folder `worktree` since the lane started, from git (the Diff beside the lane): each file
    *  with its state and text, bounded. null when this host cannot read a folder; rejects for a folder the app did not make. */
   laneDiff(worktree: string): Promise<LaneFolder | null>;
+  /** The same folder as sections for the pane's review (item 146, src-tauri/src/lane_diff.rs `review`): the work not committed yet and
+   *  each of the lane's own commits, newest first, each with its files, bounded and masked as `laneDiff` is. null when this host cannot
+   *  read a folder; rejects for a folder the app did not make. Absent on a shell older than the item. */
+  laneReview?(worktree: string): Promise<LaneReview | null>;
+  laneFiles?(worktree: string): Promise<LaneFiles | null>;
+  laneFile?(worktree: string, path: string): Promise<FileView>;
+  laneFindFiles?(worktree: string, query: string): Promise<FileSearch>;
+  laneFileEditor?(worktree: string, path: string, editor: string, row?: number): Promise<void>;
+  laneFileSave?(worktree: string, path: string, content: string, hash: string): Promise<FileSaved>;
+  laneFileNew?(worktree: string, path: string): Promise<void>;
+  laneFileRename?(worktree: string, path: string, to: string): Promise<void>;
+  laneFileRemove?(worktree: string, path: string, untracked: boolean): Promise<void>;
+  /** How many commits the lane's branch is ahead of and behind its remote (item 146, src-tauri/src/lane_remote.rs), counted from what
+   *  git already holds in the lane's folder: nothing is fetched. null when this host cannot read a folder; rejects for a folder the app
+   *  did not make. Absent on a shell older than the item. */
+  laneRemote?(worktree: string): Promise<LaneRemote | null>;
   /** The keys in what a commit or a push from the lane's folder `worktree` would save, from the same read-only, bounded read
    *  (code/secrets.ts `savedKeys`, item 117). null when this host cannot read a folder; rejects for a folder the app did not
    *  make. Kit's dial asks before a commit or a push unless this answered in time with nothing unread and no key. */
@@ -288,8 +314,14 @@ export interface SessionHost extends HistoryHost {
   /** The editors installed on this computer, from the shell's fixed list (item 107); the page offers only those. Absent on a
    *  shell older than the item: no editor is offered then. */
   editors?(): Promise<{ id: string; label: string }[]>;
-  /** Open folder `cwd` in the editor `editor`, an id from that list and never a path or a command. */
-  openInEditor?(cwd: string, editor: string): Promise<void>;
+  /** Open folder `cwd` in the editor `editor`, an id from that list and never a path or a command. With `at` (item 148), the
+   *  file it names instead, at its line where the editor's own documentation says how; the shell checks that it is a file
+   *  inside `cwd`. */
+  openInEditor?(cwd: string, editor: string, at?: { path: string; row?: number; col?: number }): Promise<void>;
+  /** Which of `paths`, as a terminal printed them, are files inside folder `cwd` (item 148): each answer is the file's path
+   *  from `cwd` as the shell found it, or null for one that is missing, a folder, outside `cwd` or a link out of it. Absent on
+   *  a shell older than the item: a terminal then has no file links. */
+  filesInFolder?(cwd: string, paths: string[]): Promise<(string | null)[]>;
   /** The recent conversations `agent` keeps for `cwds`, newest first (read-only). */
   pastChats(agent: "claude" | "codex", cwds: string[]): Promise<PastChat[]>;
   /** The last messages of `agent`'s conversation `id` in `cwd`. */
@@ -309,6 +341,8 @@ export interface SessionHost extends HistoryHost {
   /** The conversation the Codex in the foreground of terminal session `id` (its pty) holds open: the UUID of the
    *  rollout that process keeps open in its Codex home, or null while it holds none (rule 11; only the id comes back). */
   codexConversation?(id: number): Promise<string | null>;
+  /** Only state and time for this PTY's terminal run, never the hook's input. */
+  terminalState?(id: number): Promise<import("./terminalState").TerminalState | null>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
   /** Keep the computer awake while agents work (src/lib/power.ts): a busy or idle edge. `now`: the setting went off,
@@ -356,14 +390,36 @@ export interface SessionHost extends HistoryHost {
   termImportList(): Promise<ImportApp[]>;
   /** The profiles of `app` (default first, at most 64): names, `#rrggbb` colours and a font, read once, read-only. */
   termImportRead(app: ImportApp): Promise<ImportProfile[]>;
+
+  // ---- the terminal helper (item 153; src-tauri/src/term_daemon/page.rs). Behind a switch that is off: with it off, or on a shell
+  // ---- older than the item, none of these is there or says anything, and the terminals live and end with the app as they always did.
+  // ---- Each answers in names and numbers: never a path, a key, a frame or a descriptor of the helper (rule S12).
+
+  /** Where the helper stands, read only: the saved switch and quit answer and, when it is on and a helper runs, what it keeps. Never
+   *  starts one. Null where the shell says nothing of it. */
+  daemonStatus?(): Promise<DaemonStatus | null>;
+  /** Take up a terminal the helper kept (an id `daemonStatus` listed) for this page. Resolves with its replay and modes when the
+   *  terminal is the shell's now; `onData` then hears only what the program prints after that replay, and `onExit` its end (an
+   *  ended one's right after). The terminal is then used through the ordinary `write`, `ack`, `resize` and `close`. Rejects `gone`
+   *  when the helper no longer has it. */
+  daemonAdopt?(id: string, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<DaemonAdopted>;
+  /** Stop everything the helper keeps, behind a card that named `expected`: only when exactly that many programs run, else nothing is
+   *  stopped and the answer says how many run now (rule S9). The shell's `daemon_stop`, which a degraded helper's Restart presses too. */
+  daemonStopAll?(expected: number): Promise<DaemonStopAnswer>;
+  /** The saved switch and/or the quit answer. Ends nothing: what the helper keeps runs on. */
+  daemonSet?(patch: { on?: boolean; quit?: DaemonQuit }): Promise<{ enabled: boolean; quit: DaemonQuit }>;
+  /** The quit card's answer: keep or stop what the helper keeps and quit, or cancel the quit. `always` saves it. The shell takes
+   *  it only after it asked, so the page cannot quit the app by itself. */
+  daemonQuit?(answer: "keep" | "stop" | "cancel", always?: boolean): Promise<void>;
+  /** The shell's question at a quit that finds programs kept in the helper (`daemon-quit-ask`). Returns what stops listening. */
+  onDaemonQuitAsk?(fn: (ask: DaemonQuitAsk) => void): () => void;
 }
 
 export { TauriHost } from "./host.tauri";
 export { MockHost } from "./host.mock";
-export type { MockCall, MockFlow, LaneStart, MockLane, MockGlobals, MockProvider } from "./host.mock";
+export type { MockCall, LaneStart, MockGlobals, MockDaemon } from "./host.mock";
 
 let host: (SessionHost & BuddyHost) | null = null;
 export function getHost(): SessionHost & BuddyHost {
   return (host ??= inTauri() ? new TauriHost() : new MockHost());
 }
-

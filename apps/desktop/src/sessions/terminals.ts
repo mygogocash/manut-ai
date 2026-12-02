@@ -1,3 +1,4 @@
+import { machineUpdateHeld } from "../remote/updateGate";
 // The terminals of the sessions store (lifted out of sessions.ts, the refactor of 27 Nov 2026): each session's xterm, made when
 // its view first shows and kept across views, the program started in it (a CLI, or the person's login shell after it), its size
 // told to the program once it settles, the bell and the notification escapes read as a ring, a Codex row's conversation id asked
@@ -6,20 +7,29 @@
 // `createTerminals` takes what it reads from the store as `TerminalsDeps`. Maps the store also reads (the terminals by session,
 // their history keeping, the rows to start again) are the store's and handed in; anything the store defines later or changes
 // (its state, its close, its notifier) is read through a function, so it is always the current one.
+import { createPortHintReader, portHints } from "../running/portHints";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
-import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT } from "./term/engine";
+import { afterOpen, bracketedPaste, CELLS_EVENT, gpuComing, isParked, live, onVisible, PARKING_EVENT, PICTURE_EVENT, programEnded } from "./term/engine";
+import { TermOwner } from "./termOwner";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
+import { onShellReturn, shellReturnLine } from "./shellReturn";
+import { enterName } from "../app/keyHints";
+import { isMacHere } from "../app/keys";
 import { onCwd, onProgress } from "./term/engine-marks";
+import { setTermFolder } from "./term/engine-paths";
 import { applyLook, termOptions } from "./term/look";
 import { termFontsReady } from "./term/fonts";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { restoredText, trackHistory } from "./term/history";
+import { attachFromDaemon } from "./term/daemon-attach";
+import { daemonFeedOf } from "./term/daemonFeed";
 import { termTheme } from "./term/themes";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { termActs } from "./termActivity";
+import { followTerminalState } from "./terminalState";
 import { isLinkId } from "./termLink";
-import { agentDef, idInUse, isShell, LAST_LINE_MAX, refusedResume, SHELL, termEnd, termMarkAgent, lastPrintedLine, setsUpScreen, UI_BYTES, sessionMode, type SessionRec, type Unseen } from "./agents";
+import { agentDef, asksFirst, idInUse, isShell, LAST_LINE_MAX, refusedResume, SHELL, termEnd, termMarkAgent, lastPrintedLine, setsUpScreen, UI_BYTES, sessionMode, type SessionRec, type Unseen } from "./agents";
 import type { ConvState, SessionHost } from "./host";
 import { pathsTyped, shellQuote } from "./attach";
 import { workDir } from "../code/laneBranch";
@@ -27,7 +37,7 @@ import { t as tr } from "../i18n";
 import type { SessionNote } from "../lib/notify";
 import { ranElsewhere, revealFolder as openFolderGroup, setFolderGone } from "./folders";
 import { errText } from "./sessionErrors";
-import { SAID_MAX, OUT_MARK_MS, RESIZE_SETTLE_MS, utf8, newConversationId, TERM_CONTINUES, CODEX_ID_FIRST_MS, CODEX_ID_EVERY_MS } from "./sessionPure";
+import { SAID_MAX, OUT_MARK_MS, utf8, newConversationId, TERM_CONTINUES, CODEX_ID_FIRST_MS, CODEX_ID_EVERY_MS } from "./sessionPure";
 import type { SessionsState, Term, TermIo } from "./sessionTypes";
 
 export type Xterm = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
@@ -39,6 +49,21 @@ export const loadXterm = () =>
     ([x, f]) => (xtermMods = [x, f]),
   ));
 
+/** The shell's `gone` (a plain string, as every command's error is) and the stand-in's: the helper no longer has the program. */
+const adoptGone = (e: unknown): boolean => e === "gone" || (e instanceof Error && e.message === "gone");
+
+/** A TERMINALS row to take up from the terminal helper instead of starting a program (item 153f). */
+export interface Adoptable {
+  /** the helper's name for the program */
+  daemon: string;
+  /** Without the helper the row would have started again by itself (a Claude Code or Codex terminal that continues its
+   *  conversation). Where the helper no longer has the program it does; any other row waits for Resume, as it always did. */
+  auto: boolean;
+  /** When the app was closed (the saved snapshot's time), for the row's "kept while closed" line. None: the person opened a
+   *  kept program the page had no row for. */
+  closedAt?: number;
+}
+
 export interface TerminalsDeps {
   readonly host: SessionHost;
   rec(id: string): SessionRec | undefined;
@@ -49,6 +74,7 @@ export interface TerminalsDeps {
   nameOf(r: SessionRec): string;
   /** Marks session `id`'s row; true when that is new (a notification then goes out). */
   flag(id: string, what: Unseen): boolean;
+  seen(id: string): void;
   /** The notifier of a session's state, as the app last set it. */
   notifyState(): ((id: string, n: SessionNote) => void) | null;
   tellEnd(id: string, kind: "ended" | "failed", detail: { code?: number | null; error?: string }): void;
@@ -63,18 +89,49 @@ export interface TerminalsDeps {
   readonly histOf: Map<string, { touch: () => void; stop: () => void; flush: () => void }>;
   readonly termAgain: Set<string>;
   readonly histBack: Set<string>;
+  /** The rows whose program the helper keeps and that take it up when their terminal starts (once). None: no row does. */
+  readonly adopts?: Map<string, Adoptable>;
 }
 
 export function createTerminals(d: TerminalsDeps) {
   const { host, rec, patchRec, accountOf, nameOf, flag, tellEnd, setSessionFg, ready, terms, histOf, termAgain, histBack } = d;
+  const adopts = d.adopts ?? new Map<string, Adoptable>();
 
   /** The app theme in force, as the terminal views last reported it. */
   let look: "dark" | "light" = "dark";
+
+  /** The owner of each terminal's program: its output and credit, its replies and the person's input, its size (termOwner.ts).
+   *  Made when first asked for, so a record built by hand in a test has one too. */
+  const owners = new WeakMap<Term, TermOwner>();
+  const idOf = (t: Term): string | undefined => {
+    for (const [id, v] of terms) if (v === t) return id;
+    return undefined;
+  };
+  const ownerOf = (t: Term): TermOwner => {
+    let o = owners.get(t);
+    if (!o) {
+      // The person's bytes that reached the program from a display in another window mark the row used, as the keys pressed on the
+      // page do through TERM_INPUT_EVENT: `pressed` does nothing the second time, and the terminal's own replies never count
+      // (item 163j). Without it, a conversation typed only in the second window would read as unused and be started again as new.
+      owners.set(t, (o = new TermOwner(t, { input: (_data, origin) => {
+        const id = origin === "user" ? idOf(t) : undefined;
+        if (id !== undefined) pressed(id, t);
+      } })));
+    }
+    return o;
+  };
+
+  /** The line under an ended shell's end that says how to start another: only where Return does it (item 163p, `shellReturnLine`). */
+  const printShellReturn = (owner: TermOwner): void => {
+    const advice = shellReturnLine(owner, () => tr("ss.shellReturn", { key: enterName(isMacHere()) }));
+    if (advice) void owner.print(`${advice}\r\n`);
+  };
 
   /** How many times session `id`'s terminal was started again (Restart): the view keys its terminal on it. */
   const termRuns = new Map<string, number>();
   /** What stops following each session's foreground CLI (its pty's `session-fg` events). */
   const fgOff = new Map<string, () => void>();
+  const statusOff = new Map<string, () => void>();
 
   /** TERMINALS Codex sessions that do not know their conversation id yet: the next ask. A running Codex holds its
    *  own rollout open once its first prompt is answered, so while the row's Codex runs the shell is asked which
@@ -108,6 +165,167 @@ export function createTerminals(d: TerminalsDeps) {
     return host.conversationState(agent as "claude" | "codex", r.agentSession, accountOf(r)).catch(() => "unknown" as const);
   };
 
+  /** The size the page's view measured for terminal `t`, or the one it has when nothing can be measured yet. */
+  const fitted = (t: Term): { cols: number; rows: number } => {
+    const p = t.fit.proposeDimensions();
+    return p && Number.isInteger(p.cols) && Number.isInteger(p.rows) && p.cols > 0 && p.rows > 0 ? { cols: p.cols, rows: p.rows } : { cols: t.term.cols, rows: t.term.rows };
+  };
+
+  /**
+   * Take up the program the terminal helper keeps for session `id` in terminal `t` instead of starting one (item 153f). The
+   * helper's replay and modes are drawn first (term/daemon-attach.ts), then the real size is sent so a full-screen program
+   * paints itself again, and only then does what the program prints go on to the terminal: it can reach the page before the
+   * shell's answer does, so it waits. A program that ended while the app was closed shows its last screen and how it ended,
+   * and stays on its row until the person closes it. True once the terminal is the program's; false when the helper no longer
+   * has it, and nothing was changed (the caller then does what a restart always did). Nothing here ends a program.
+   */
+  const adoptKept = async (id: string, t: Term, run: number, kept: Adoptable): Promise<boolean> => {
+    const r = rec(id);
+    if (!r || !host.daemonAdopt) return false;
+    const shell = isShell(r.agent);
+    const io: TermIo = shell ? getShellHost() : host;
+    const owner = ownerOf(t);
+    t.io = io;
+    t.hostId = null;
+    t.closed = false;
+    t.keyed = false;
+    t.heard = false;
+    t.keyedHeard = false;
+    t.told = null;
+    const port = owner.forRun(run, io);
+    // what the program prints, and its end, wait until the replay is drawn
+    const gate: { drawing: boolean; early: (Uint8Array | string)[]; exit?: { code: number | null } } = { drawing: true, early: [] };
+    let marked = 0;
+    const live = (data: Uint8Array | string) => {
+      if (t.run !== run) return;
+      t.heard = true;
+      void port.output(data);
+      histOf.get(id)?.touch();
+      const now = Date.now();
+      if (now - marked >= OUT_MARK_MS) {
+        marked = now;
+        termActs.patch(id, { lastOut: now });
+      }
+    };
+    const ended = (code: number | null, whileClosed: boolean) => {
+      if (terms.get(id) !== t || t.run !== run) return;
+      t.closed = true;
+      statusOff.get(id)?.();
+      statusOff.delete(id);
+      if (rec(id)?.terminalState) patchRec(id, { terminalState: undefined });
+      termActs.patch(id, { progress: undefined });
+      fgOff.get(id)?.();
+      fgOff.delete(id);
+      if (rec(id)?.fgAgent) setSessionFg(id, null);
+      if (t.held) {
+        d.graceFinish(id);
+        return;
+      }
+      // the keyboard and mouse a program left on when it died go back (item 148), as for any program of this app's
+      programEnded(t.term, t.el, { agent: !shell, write: (escapes) => void owner.print(escapes) });
+      const label = agentDef(r.agent).label;
+      if (whileClosed) {
+        // it stays on its row, with its last screen and how it ended, until the person closes it: nothing closes it for them
+        patchRec(id, { status: "exited", exitCode: code, daemon: undefined, ...(kept.closedAt !== undefined ? { keptSince: kept.closedAt } : {}) });
+        void owner.print(`\r\n\x1b[2m[${code === null ? tr("daemon.kept.termEnded", { agent: label }) : tr("daemon.kept.termEndedExit", { agent: label, code })}]\x1b[0m\r\n`);
+        return;
+      }
+      // it ended while the page watched: as any terminal's program ends
+      const end = termEnd({ ofChat: false, shell, keyed: shell ? t.keyed : t.keyedHeard, code });
+      if (end === "shell") {
+        void owner.print(`\r\n\x1b[2m${code ? tr("ss.backToShellExit", { agent: label, code }) : tr("ss.backToShell", { agent: label })}\x1b[0m\r\n`);
+        patchRec(id, { agent: SHELL, open: undefined, account: undefined, agentSession: undefined, agentTitle: undefined, used: undefined, startedAs: undefined, fgAgent: null, status: "starting", exitCode: null, error: undefined, daemon: undefined });
+        void startTerm(id, t);
+        return;
+      }
+      if (end === "close") {
+        d.close(id);
+        return;
+      }
+      patchRec(id, { status: "exited", exitCode: code, daemon: undefined });
+      tellEnd(id, "ended", { code });
+      void owner.print(`\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
+      if (shell) printShellReturn(owner);
+    };
+    let a;
+    try {
+      a = await host.daemonAdopt(kept.daemon, (data) => (gate.drawing ? gate.early.push(data) : live(data)), (code) => (gate.drawing ? void (gate.exit = { code }) : ended(code, false)));
+    } catch (e) {
+      // `gone` (a restart of the Mac, a stop): the helper no longer has it, nothing was changed, and the row does what a restart
+      // always did. Any other refusal (no helper to ask, the switch turned off, a refused look, a connection that died, a program
+      // being stopped) does not say the program ended: it may still run in the helper. The row then waits, paused, and says why,
+      // and a Resume asks the helper again, so a Claude Code row never runs `--resume` on a conversation its kept copy is still
+      // writing.
+      if (adoptGone(e)) return false;
+      if (terms.get(id) !== t || t.run !== run) return true;
+      adopts.set(id, kept);
+      t.closed = true;
+      patchRec(id, { status: "exited", exitCode: null, paused: true, error: tr("daemon.kept.unreachable") });
+      return true;
+    }
+    if (t.run !== run) {
+      // replaced while it was taken up (the person pressed Restart): closed as a replaced start is
+      void io.close(a.id).catch(() => undefined);
+      return true;
+    }
+    t.hostId = a.id;
+    port.known(a.id);
+    fgOff.get(id)?.();
+    fgOff.set(id, onSessionFg(a.id, (agent) => setSessionFg(id, agent)));
+    // a terminal that was taken up shows no dimmed history: it has its own screen back
+    histBack.delete(id);
+    if (!histOf.has(id) && !isParked(t.raw)) {
+      const h = trackHistory(host, id, () => (terms.get(id) === t && !isParked(t.raw) ? t.term : null));
+      const flush = () => h.flush();
+      t.el.addEventListener(PARKING_EVENT, flush);
+      histOf.set(id, { ...h, stop: () => (t.el.removeEventListener(PARKING_EVENT, flush), h.stop()) });
+    }
+    try {
+      t.term.resize(Math.max(2, a.cols), Math.max(1, a.rows));
+      // The size is told to a program that runs, so a full-screen one paints itself again. An ended one has no terminal to tell, and
+      // a program that ends in the moment between is not an error of the page's: the size is best effort.
+      const tell = a.running ? ({ cols, rows }: { cols: number; rows: number }) => io.resize(a.id, cols, rows).catch(() => undefined) : async () => undefined;
+      await attachFromDaemon({ term: t.term, el: t.el, modes: a.modes, replay: a.replay.byteLength ? [a.replay] : [], realSize: () => fitted(t), resize: tell });
+    } catch (e) {
+      // the program is ours all the same: what failed is only the picture of its old screen
+      void owner.print(`\x1b[31m${errText(e)}\x1b[0m\r\n`);
+    }
+    t.told = { cols: t.term.cols, rows: t.term.rows };
+    t.reflowed = false;
+    port.release();
+    patchRec(id, { daemon: kept.daemon, paused: undefined, error: undefined, ...(kept.closedAt !== undefined ? { keptSince: kept.closedAt } : {}) });
+    gate.drawing = false;
+    for (const data of gate.early.splice(0)) live(data);
+    if (gate.exit) {
+      // it had ended: its screen is back, and the row says how it ended
+      ended(gate.exit.code, kept.closedAt !== undefined);
+      return true;
+    }
+    patchRec(id, { status: "running", exitCode: null });
+    const now = rec(id);
+    if (now?.agent === "claude" && host.terminalState) {
+      statusOff.set(id, followTerminalState(() => host.terminalState!(a.id), (next) => {
+        if (terms.get(id) !== t || t.run !== run || t.closed) return;
+        const previous = rec(id)?.terminalState;
+        if (previous?.state === next.state && previous.at === next.at) return;
+        patchRec(id, { terminalState: next });
+        if (next.state === "done") flag(id, "end");
+        else if (next.state === "working") d.seen(id);
+      }));
+    }
+    if (now?.agent === "codex" && !now.agentSession) findCodexId(id, t, run, a.id, CODEX_ID_FIRST_MS);
+    return true;
+  };
+
+  /** A program this page started is the helper's when the helper holds it: learn its name, so the resume snapshot can save it. */
+  const learnKept = async (id: string, t: Term, hostId: number) => {
+    if (!host.daemonStatus) return;
+    const feed = daemonFeedOf(host);
+    if (!(await feed.on())) return;
+    const held = (await feed.refresh())?.held.find((h) => h.local === hostId);
+    if (held && terms.get(id) === t && t.hostId === hostId && !t.closed) patchRec(id, { daemon: held.id });
+  };
+
   /**
    * Start session `id`'s program in its terminal `t`. A Shell row runs the person's login shell; a CLI row runs its
    * CLI and, when that ends, goes on as the login shell in the same terminal (same scrollback, size and folder), so
@@ -118,7 +336,34 @@ export function createTerminals(d: TerminalsDeps) {
   const startTerm = async (id: string, t: Term) => {
     const r = rec(id);
     if (!r) return;
+    const owner = ownerOf(t);
+    // pi and OmO cannot ask before a tool runs, so no terminal of theirs reaches the host, whichever path mounted it (item
+    // 170): the row ends with the reason, and the shell refuses them too where every start passes (`launch_with`)
+    if (!asksFirst(r.agent)) {
+      t.closed = true;
+      const why = tr("ss.noAskPath", { agent: agentDef(r.agent).label });
+      void owner.print(`\x1b[2m[${why}]\x1b[0m\r\n`);
+      patchRec(id, { status: "exited", exitCode: null, paused: undefined });
+      return;
+    }
     const run = ++t.run;
+    statusOff.get(id)?.();
+    statusOff.delete(id);
+    if (r.terminalState) patchRec(id, { terminalState: undefined });
+    // a program the helper keeps for this row is taken up, not started (item 153f)
+    const kept = adopts.get(id);
+    if (kept) {
+      adopts.delete(id);
+      if (await adoptKept(id, t, run, kept)) return;
+      if (t.run !== run) return;
+      // the helper no longer has it: what a restart always did. A row that would have started by itself goes on to start; any
+      // other waits for Resume, and nothing starts that the person did not ask for.
+      if (!kept.auto) {
+        t.closed = true;
+        patchRec(id, { status: "exited", exitCode: null, paused: true });
+        return;
+      }
+    }
     const shell = isShell(r.agent);
     const io: TermIo = shell ? getShellHost() : host;
     t.io = io;
@@ -161,7 +406,7 @@ export function createTerminals(d: TerminalsDeps) {
     if (!ofChat && histBack.delete(id)) {
       const back = await restoredText(host, id);
       if (t.run !== run) return;
-      if (back) feed(t.term, back);
+      if (back) void owner.print(back);
     }
     if (!ofChat && !histOf.has(id)) {
       const h = trackHistory(host, id, () => (terms.get(id) === t && !isParked(t.raw) ? t.term : null));
@@ -172,16 +417,16 @@ export function createTerminals(d: TerminalsDeps) {
     if (gone) {
       // ended as a CLI that could not continue it ends (termEnd), keeping its conversation for Restart
       t.closed = true;
-      feed(t.term, `\x1b[2m[${tr("ss.convGone", { agent: agentDef(r.agent).label })}]\x1b[0m\r\n`);
+      void owner.print(`\x1b[2m[${tr("ss.convGone", { agent: agentDef(r.agent).label })}]\x1b[0m\r\n`);
       patchRec(id, { status: "exited", exitCode: null, resumeFailed: true });
       tellEnd(id, "ended", { code: null });
       return;
     }
     const { cols, rows } = t.term;
     let marked = 0;
-    // this program's pty id once known, and what was drawn of its output before that
-    let pty: number | null = null;
-    let owed = 0;
+    // this program's side of the owner: what it prints is parsed by the terminal and then acknowledged once, to this program
+    // only (a replaced one is gone), and what is parsed before its pty id is known is owed until it is
+    const port = owner.forRun(run, io);
     // the TERMINALS card's second line: the last line on its screen with text, read a moment after output stops
     // flowing in (once per OUT_MARK_MS at most), from the terminal itself
     let lineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -209,25 +454,23 @@ export function createTerminals(d: TerminalsDeps) {
     let drawn = 0;
     let said = "";
     const sayText = new TextDecoder();
+    // A hint only wakes the visible lane feed; the shell still chooses and checks every lane root.
+    const readPortHint = createPortHintReader(() => portHints.emit());
     const onData = (d: Uint8Array | string) => {
-      // every message is acknowledged once the terminal has taken it, in order: the shell reads the program
-      // no further ahead of the page than its credit allows (to this program only: a replaced one is gone)
-      const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;
+      if (t.run === run) readPortHint(d);
       if (t.run === run) t.heard = true;
       if (again) {
         // only the end of a large message can be the end of the output
         const text = typeof d === "string" ? d.slice(-SAID_MAX) : sayText.decode(d.byteLength > SAID_MAX ? d.subarray(d.byteLength - SAID_MAX) : d, { stream: true });
         if (!drew && !t.keyedHeard) {
-          drawn += bytes;
+          drawn += typeof d === "string" ? utf8.encode(d).length : d.byteLength;
           drew = drawn > UI_BYTES || setsUpScreen(said.slice(-16) + text); // a sequence split between two messages
         }
         said = (said + text).slice(-SAID_MAX);
       }
-      feed(t.term, d, () => {
-        if (t.run !== run) return;
-        if (pty === null) owed += bytes;
-        else io.ack(pty, bytes);
-      });
+      // every message is acknowledged once the terminal has taken it, in order: the shell reads the program no further ahead of
+      // the page than its credit allows (the owner does it)
+      void port.output(d);
       histOf.get(id)?.touch();
       // the TERMINALS row's spinner and age: when output last flowed (throttled)
       const now = Date.now();
@@ -244,6 +487,9 @@ export function createTerminals(d: TerminalsDeps) {
         // a program manut stopped (the row closed, Restart) or one already replaced says nothing more
         if (terms.get(id) !== t || t.run !== run) return;
         t.closed = true;
+        statusOff.get(id)?.();
+        statusOff.delete(id);
+        if (rec(id)?.terminalState) patchRec(id, { terminalState: undefined });
         termActs.patch(id, { progress: undefined });
         if (lineTimer !== null) clearTimeout(lineTimer);
         lineTimer = null;
@@ -255,6 +501,10 @@ export function createTerminals(d: TerminalsDeps) {
           d.graceFinish(id);
           return;
         }
+        // an agent CLI the shell of this app started has ended, maybe killed in the middle of its screen: the input modes it
+        // died with (mouse, keys encoded, bracketed paste, the alternate screen) go back before the terminal goes on, as its
+        // login shell or as it is (term/engine-reclaim.ts). A Shell row's own end reclaims nothing.
+        programEnded(t.term, t.el, { agent: !shell, write: (escapes) => void owner.print(escapes) });
         const label = agentDef(r.agent).label;
         // the look missed a conversation Claude Code has (it refused the id as a new one): continue it, once
         if (again && sessionId && !t.keyedHeard && idInUse(said, sessionId)) {
@@ -267,7 +517,7 @@ export function createTerminals(d: TerminalsDeps) {
         const end = termEnd({ ofChat, shell, keyed: shell ? t.keyed : t.keyedHeard, code, resumed: again, drew, refused: again && !!r.agentSession && refusedResume(said, r.agentSession), ms: Date.now() - began });
         if (end === "shell") {
           // the CLI ended: the same terminal goes on as the person's login shell in that folder
-          feed(t.term, `\r\n\x1b[2m${code ? tr("ss.backToShellExit", { agent: label, code }) : tr("ss.backToShell", { agent: label })}\x1b[0m\r\n`);
+          void owner.print(`\r\n\x1b[2m${code ? tr("ss.backToShellExit", { agent: label, code }) : tr("ss.backToShell", { agent: label })}\x1b[0m\r\n`);
           patchRec(id, { agent: SHELL, open: undefined, account: undefined, agentSession: undefined, agentTitle: undefined, used: undefined, startedAs: undefined, fgAgent: null, status: "starting", exitCode: null, error: undefined });
           void startTerm(id, t);
           return;
@@ -281,18 +531,21 @@ export function createTerminals(d: TerminalsDeps) {
           patchRec(id, { status: "exited", exitCode: code, ...(again ? { resumeFailed: true } : {}) });
           tellEnd(id, "ended", { code });
         }
-        feed(t.term, `\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
+        void owner.print(`\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
+        if (shell && !ofChat) printShellReturn(owner);
       };
       // a Shell row is the person's login shell (the bottom panel's `shell_start`: only a folder and a size go out)
       // this computer's name first, so the program's first OSC 7 already counts as local
       await learnThisHost();
       let hostId: number;
       if (shell) {
-        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell);
+        if (machineUpdateHeld()) throw new Error("updating");
+        // a row's shell may be kept by the terminal helper, for a later page to take up (item 153f); the panel's never is
+        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, undefined, true);
         hostId = got.id;
         if (got.missing && t.run === run) {
           // the shell it was made with is gone from this computer: the default one runs, and the row says so once
-          feed(t.term, `\x1b[33m${tr("term.shellMissing", { shell: got.missing })}\x1b[0m\r\n`);
+          void owner.print(`\x1b[33m${tr("term.shellMissing", { shell: got.missing })}\x1b[0m\r\n`);
           patchRec(id, { shell: undefined });
         }
         // the folder it was asked to start in is gone (the host starts it in home, `shell_cwd`): the row is listed
@@ -301,21 +554,24 @@ export function createTerminals(d: TerminalsDeps) {
         const at = ranElsewhere(r.cwd, got.cwd);
         if (t.run === run && rec(id)) {
           if (at) {
-            feed(t.term, `\x1b[33m${tr("term.folderGoneRan", { folder: r.cwd, at })}\x1b[0m\r\n`);
+            void owner.print(`\x1b[33m${tr("term.folderGoneRan", { folder: r.cwd, at })}\x1b[0m\r\n`);
             patchRec(id, { cwd: at });
           }
           if (r.cwd) setFolderGone(r.cwd, !!at);
           // a collapsed group would hide its notice
           if (at) openFolderGroup(r.cwd);
         }
-      } else hostId = await host.start(r.agent, workDir(r), cols, rows, onData, onExit, resume, accountOf(r), sessionId, link);
+      } else {
+        if (machineUpdateHeld()) throw new Error("updating");
+        hostId = await host.start(r.agent, workDir(r), cols, rows, onData, onExit, resume, accountOf(r), sessionId, link);
+      }
       if (t.run !== run) {
         // replaced while starting
         void io.close(hostId).catch(() => undefined);
         return;
       }
       t.hostId = hostId;
-      pty = hostId;
+      port.known(hostId);
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
       fgOff.get(id)?.();
       fgOff.set(id, onSessionFg(hostId, (agent) => setSessionFg(id, agent)));
@@ -325,13 +581,23 @@ export function createTerminals(d: TerminalsDeps) {
         return;
       }
       if (sessionId) patchRec(id, { agentSession: sessionId });
-      if (owed) io.ack(hostId, owed);
-      owed = 0;
+      port.release();
       // the program started at this size; one that changed while it started is sent now
       t.told = { cols, rows };
       t.reflowed = false; // nothing was drawn by the program yet: no screen of its to redraw
       if (t.settle === null) tellSize(t);
       if (!ofChat) patchRec(id, { status: "running" });
+      if (!ofChat) void learnKept(id, t, hostId);
+      if (!ofChat && r.agent === "claude" && host.terminalState) {
+        statusOff.set(id, followTerminalState(() => host.terminalState!(hostId), (next) => {
+          if (terms.get(id) !== t || t.run !== run || t.closed) return;
+          const previous = rec(id)?.terminalState;
+          if (previous?.state === next.state && previous.at === next.at) return;
+          patchRec(id, { terminalState: next });
+          if (next.state === "done") flag(id, "end");
+          else if (next.state === "working") d.seen(id);
+        }));
+      }
       if (!ofChat && r.agent === "codex" && !rec(id)?.agentSession) findCodexId(id, t, run, hostId, CODEX_ID_FIRST_MS);
     } catch (e) {
       if (t.run !== run) return;
@@ -341,7 +607,7 @@ export function createTerminals(d: TerminalsDeps) {
         patchRec(id, { status: "failed", error });
         tellEnd(id, "failed", { error });
       }
-      feed(t.term, `\x1b[31m${error}\x1b[0m\r\n`);
+      void owner.print(`\x1b[31m${error}\x1b[0m\r\n`);
     }
   };
 
@@ -349,36 +615,16 @@ export function createTerminals(d: TerminalsDeps) {
    *  Claude Code or Codex row's conversation counts as used (kept with the row). */
   const pressed = (id: string, t: Term) => {
     t.keyed = true;
+    // the person is here: the row stops saying how long the program ran without them
+    if (rec(id)?.keptSince !== undefined) patchRec(id, { keptSince: undefined });
     if (!t.heard || t.keyedHeard) return;
     t.keyedHeard = true;
     const r = rec(id);
     if (r && !r.used && TERM_CONTINUES.includes(r.agent)) patchRec(id, { used: true });
   };
 
-  /** Tell the program its terminal's size, if it is not the one it was last told. */
-  const tellSize = (t: Term) => {
-    t.settle = null;
-    if (t.hostId === null || t.closed) return;
-    const { cols, rows } = t.term;
-    const same = t.told?.cols === cols && t.told.rows === rows;
-    const reflowed = t.reflowed;
-    t.reflowed = false;
-    if (same && !reflowed) return;
-    t.told = { cols, rows };
-    const hostId = t.hostId;
-    // Back at the size the program knows after xterm changed it and back (a show re-fits in the DOM renderer's cells,
-    // then in the GPU's): xterm reflowed and trimmed its screen, the program saw no change and would never redraw it,
-    // and a pty resize to the size it has sends no SIGWINCH. One size off and then the real one does, in that order.
-    if (same) {
-      void t.io
-        .resize(hostId, cols + 1, rows)
-        .catch(() => undefined)
-        .then(() => t.io.resize(hostId, cols, rows))
-        .catch(() => undefined);
-      return;
-    }
-    void t.io.resize(hostId, cols, rows).catch(() => undefined);
-  };
+  /** Tell the program its terminal's size, if it is not the one it was last told (the owner, which holds the size). */
+  const tellSize = (t: Term) => ownerOf(t).tellSize();
 
   const disposeTerm = (id: string) => {
     const t = terms.get(id);
@@ -388,10 +634,14 @@ export function createTerminals(d: TerminalsDeps) {
     histOf.delete(id);
     clearTimeout(codexIdTimer.get(id));
     codexIdTimer.delete(id);
+    statusOff.get(id)?.();
+    statusOff.delete(id);
     fgOff.get(id)?.();
     fgOff.delete(id);
-    if (t.hostId !== null && !t.closed) void t.io.close(t.hostId).catch(() => undefined);
-    t.closed = true;
+    // the one place a program is closed: showing or hiding the terminal never does
+    const owner = ownerOf(t);
+    owner.stopProgram();
+    owner.dispose();
     if (t.settle !== null) clearTimeout(t.settle);
     const wasParked = isParked(t.raw);
     t.undo();
@@ -451,13 +701,28 @@ export function createTerminals(d: TerminalsDeps) {
       };
       terms.set(id, t);
       const tt = t;
+      el.addEventListener("keydown", (e) => {
+        const r = rec(id);
+        if (!r) return;
+        onShellReturn(e, { shell: isShell(r.agent) && sessionMode(d.agents(), r) === "terminal", ended: !r.paused && tt.closed && (r.status === "exited" || r.status === "failed"), held: !!tt.held }, () => {
+          patchRec(id, { status: "starting", exitCode: null, error: undefined });
+          void startTerm(id, tt);
+        });
+      }, true);
+      // file paths in its output open in the person's editor when they are inside the session's own folder (term/engine-paths.ts)
+      setTermFolder(el, () => {
+        const r = rec(id);
+        return r ? workDir(r) || null : null;
+      });
       // the person's own keys or paste reached the program (engine-input.ts, paste-guard.ts); the terminal's replies to
       // a program's queries also go out through onData and are not input
       // (keys while nothing runs there, or while its row waits to be undone, reach no program and do not count)
       el.addEventListener(TERM_INPUT_EVENT, () => {
-        if (tt.hostId === null || tt.closed || tt.held) return;
+        if (!ownerOf(tt).accepts()) return;
         pressed(id, tt);
       });
+      // a picture placed in it: a copy of its screen elsewhere would drift, so its owner ends that display (termOwner.ts)
+      el.addEventListener(PICTURE_EVENT, () => ownerOf(tt).pictureAdded());
       // a parked terminal made again: the same options and handlers, at the size it had, where it was
       tt.remake = ({ cols, rows }) => {
         const s = readTermSettings();
@@ -472,20 +737,13 @@ export function createTerminals(d: TerminalsDeps) {
         return next.term;
       };
       const wire = (term: Terminal) => {
-        term.onData((d) => {
-          if (tt.hostId === null || tt.closed || tt.held) return;
-          void tt.io.write(tt.hostId, d).catch(() => undefined);
-        });
+        // what the terminal sends its program (the person's keys, paste and its own replies to queries) and its size
+        // changing go to the owner, which holds the gates and the one place the program is told a size
+        ownerOf(tt).watch(term);
         // the title the program sets (OSC 0/2): the TERMINALS card's second line until it prints a line
         term.onTitleChange((title) => {
           const v = title.replace(/\s+/g, " ").trim().slice(0, LAST_LINE_MAX) || undefined;
           if (rec(id)) termActs.patch(id, { oscTitle: v });
-        });
-        term.onResize(() => {
-          tt.reflowed = true;
-          // the size it ends on is sent, once (a drag gives one size per frame)
-          if (tt.settle !== null) clearTimeout(tt.settle);
-          tt.settle = setTimeout(() => tellSize(tt), RESIZE_SETTLE_MS);
         });
         // The program rang the terminal's bell, as agents do when they wait for the person. manut reads nothing the
         // program prints: the bell is the one thing a terminal tells it. The row says so and a notification goes
@@ -515,6 +773,7 @@ export function createTerminals(d: TerminalsDeps) {
       });
       onProgress(el, (st) => {
         if (!rec(id) || tt.closed) return;
+        if (rec(id)?.terminalState) return;
         if (st === "busy") return termActs.patch(id, { progress: true });
         if (!termActs.get(id).progress) return;
         termActs.patch(id, { progress: undefined });
@@ -530,6 +789,8 @@ export function createTerminals(d: TerminalsDeps) {
     applyLook(tt.term, theme, settings);
     const refit = () => {
       if (!tt.el.isConnected || tt.el.clientWidth === 0) return;
+      // another display holds the terminal's size: the page does not fit it meanwhile
+      if (!ownerOf(tt).mayFit()) return;
       // shown again with the GPU renderer on its way: fitted in the standard renderer's cells now, it is fitted again
       // in the GPU's, and the screen is reflowed twice. The engine's CELLS_EVENT fits it once, when they are known.
       if (!fresh && gpuComing(tt.raw)) return;
@@ -602,9 +863,9 @@ export function createTerminals(d: TerminalsDeps) {
   /** Type text at session `id`'s terminal prompt, as if the person had (a dropped file's path). */
   const typeAt = async (id: string, text: string) => {
     const t = terms.get(id);
-    if (!t || t.hostId === null || t.closed || t.held) return;
+    if (!t || !ownerOf(t).accepts()) return;
     pressed(id, t);
-    await t.io.write(t.hostId, text);
+    await ownerOf(t).write(text);
     t.term.focus();
   };
 
@@ -615,12 +876,12 @@ export function createTerminals(d: TerminalsDeps) {
    *  cleaned before and here). Nothing else calls this. */
   const typeAllowed = async (id: string, prompt: string) => {
     const t = terms.get(id);
-    if (!t || t.hostId === null || t.closed || t.held) return false;
+    if (!t || !ownerOf(t).accepts()) return false;
     // eslint-disable-next-line no-control-regex
     const text = prompt.replace(/\r\n/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "");
     if (!text.trim()) return false;
     const bracketed = bracketedPaste(t.raw);
-    await t.io.write(t.hostId, bracketed ? `\x1b[200~${text}\x1b[201~\r` : `${text.replace(/\n/g, "\r")}\r`);
+    await ownerOf(t).write(bracketed ? `\x1b[200~${text}\x1b[201~\r` : `${text.replace(/\n/g, "\r")}\r`);
     return true;
   };
 
@@ -635,7 +896,7 @@ export function createTerminals(d: TerminalsDeps) {
       try {
         paths.push(shellQuote(await host.saveFile(id, f.name, await f.read()), windows));
       } catch (e) {
-        if (t) feed(t.term, `\r\n\x1b[31m${tr("att.failed", { name: f.name, error: errText(e) })}\x1b[0m\r\n`);
+        if (t) void ownerOf(t).print(`\r\n\x1b[31m${tr("att.failed", { name: f.name, error: errText(e) })}\x1b[0m\r\n`);
         return;
       }
     }
@@ -675,6 +936,12 @@ export function createTerminals(d: TerminalsDeps) {
   return {
     setLook,
     termRuns,
+    /** Session `id`'s terminal owner (termOwner.ts), null while it has no terminal in this page load. What carries its screen to a
+     *  display in another window reads and drives the terminal through it and nothing else (windows/terminalBinding.ts). */
+    ownerFor: (id: string): TermOwner | null => {
+      const t = terms.get(id);
+      return t ? ownerOf(t) : null;
+    },
     startTerm,
     pressed,
     tellSize,
@@ -687,5 +954,3 @@ export function createTerminals(d: TerminalsDeps) {
     dropOnTerminal,
   };
 }
-
-export type Terminals = ReturnType<typeof createTerminals>;

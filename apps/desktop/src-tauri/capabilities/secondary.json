@@ -1,0 +1,1 @@
+{ "identifier": "secondary", "windows": ["secondary"], "permissions": ["core:event:allow-listen"] }

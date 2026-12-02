@@ -6,7 +6,9 @@
 // read-only too. A chat agent's composer takes files as the bot chat's does (paste, the + menu, a drop on the chat),
 // in a draft too; a file dropped or pasted on a terminal is saved and its path typed at the prompt. A TERMINALS session
 // can split with up to three others on any side (SplitView: ⌘D / ⌘⇧D in its terminal, or a TERMINALS row dragged onto it).
+import { pickLaneFile } from "../code/fileStore";
 import { useLimitOffer, WaitingRow } from "../chat/box/LaterRows";
+import { sourceName } from "../code/laneBranch";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStore, asksIn, useStore, type Chat, type OutFile } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
@@ -14,7 +16,7 @@ import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
 import { CheckIcon } from "../chat/model/CheckIcon";
 import "../chat/model/model.css";
-import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon } from "../ui";
+import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
 import { modesOf, queueOff, steersOf, usageText } from "./controls";
 import { ModelMenu } from "../chat/box/ModelMenu";
@@ -27,8 +29,10 @@ import { ownSetting } from "./ownSetting";
 import type { Bot } from "../lib/protocol";
 import { AgentMark } from "./AgentMark";
 import { fgName, TermRowMark } from "./TermRowMark";
+import { terminalMark, TerminalStateMark } from "./terminalState";
 import { SessionFace } from "./SessionFace";
-import { agentDef, agentLabel, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec } from "./agents";
+import { KeptHistory } from "./KeptHistory";
+import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
 import { windowWatched } from "../lib/notify";
@@ -46,13 +50,20 @@ import { useAccounts } from "../settings/accounts/useAccounts";
 import { t } from "../i18n";
 import { wireFileDrop, isWindows } from "../terminal/terms";
 import { isMac } from "../app/shortcuts";
+import { enterName } from "../app/keyHints";
 import { SplitView, useSplit, useSplitKeys } from "./SplitView";
 import { groupOf } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
 import { LanePane } from "../code/LanePane";
-import { LaneReview } from "../code/Review";
-import { isLaneChat } from "../code/laneStore";
+import { LaneOpens } from "../code/LaneOpens";
+import { PaneEdge, PaneToggle } from "../code/PaneEdge";
+import { usePane } from "../code/paneState";
+import { LaneHeadTags, LaneTop } from "../code/LaneStep";
+import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
+import { laneFactsOf, laneStatus } from "../code/lane";
+import { headDot, headWords, laneMarkOf } from "../code/laneMark";
+import { LaneDot } from "../code/LaneDot";
 import { HelpersSwitch } from "../jobs/HelpersSwitch";
 import { MayReach } from "../jobs/MayReach";
 import { chatPullOf, useChatPullsVersion, type ChatPull } from "../code/chatPull";
@@ -60,8 +71,11 @@ import { usePullsVersion } from "../tasks/pulls";
 import { showBoardPull } from "../tasks/state";
 import { Icon } from "../ui/icons";
 import { chatScope } from "../chat/box/scope";
+import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
+import { useLaneAway } from "../windows/displayState";
+import { LaneDisplayNote, MovedLane, OpenLaneAction } from "../windows/MovedLane";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -145,7 +159,14 @@ function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
   );
 }
 
-function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
+/** A session's chat. While its lane is in its own window (item 163g) the chat and its box are there, and this is the placeholder where
+ *  they were: the lane has one transcript and one box, never two. */
+function ChatPane(props: { rec: SessionRec; chatKey: string }) {
+  const away = useLaneAway(props.rec.id);
+  return away ? <MovedLane /> : <ChatPaneBody {...props} />;
+}
+
+function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
   const s = useStore();
   const ss = useSessions();
   const chat = s.chats[chatKey];
@@ -166,7 +187,7 @@ function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
     status: rec.status === "running" ? "online" : rec.status === "starting" ? "starting" : "offline",
     running: !!chat?.turn,
   };
-  const offlineText = rec.paused
+  const offlineText = rec.historyMissing ? t("resume.historyMissing") : rec.paused
     ? tr("ss.isPaused", { agent: label })
     : rec.status === "failed"
       ? tr("ss.agentCouldNotStart", { agent: label })
@@ -195,6 +216,8 @@ function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
   const laneWait = useLaneWait(rec);
   return (
     <div className="pane ss-chat" data-pane={chatKey} data-testid="session-chat">
+      {/* why the lane is here when its window could not be opened, did not come up or was closed (item 163g) */}
+      <LaneDisplayNote laneId={rec.id} />
       <Timeline
         bot={bot}
         face={face}
@@ -203,6 +226,7 @@ function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         onEditLast={ss.live[rec.id]?.rewind && rec.status === "running" && !chat?.turn ? () => void getSessions().rewind(rec.id) : undefined}
       />
       {rec.paused ? <Paused rec={rec} /> : ended && <Ended rec={rec} />}
+      {rec.historyMissing && <KeptHistory stop={() => void getSessions().stopHistory(rec.id)} resume={() => void getSessions().resumeHistory(rec.id)} />}
       <OwnApprovals agent={rec.agent} />
       {/* the chat this one continued in or from (item 97), each with Open */}
       <ContinueLines rec={rec} />
@@ -213,7 +237,7 @@ function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         bot={bot}
         running={!!chat?.turn}
         asking={asksIn(s, chatKey).length > 0}
-        offline={rec.status !== "running"}
+        offline={rec.status !== "running" || !!rec.historyMissing}
         offlineText={offlineText}
         suggestion={suggestion}
         onSuggestionTaken={() => clearSuggestion(chatKey)}
@@ -265,21 +289,26 @@ function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
 
 /** A lane: a coding session's chat with the pane beside it that says what to look at (code/LanePane.tsx), as the design canvas's Code
  *  board draws it. The pane goes under the chat when the column is too narrow for both (code/lanepane.css). Only the chat is
- *  `session-chat`; the pane is its own. */
-function LaneSplit({ rec, chatKey, chat }: { rec: SessionRec; chatKey: string; chat: Chat | undefined }) {
+ *  `session-chat`; the pane is its own. A lane with a folder of its own has its next step (code/LaneStep.tsx, item 167e): the button in
+ *  the header's `slot`, and the step's panel over the chat and the pane. */
+function LaneSplit({ rec, chatKey, chat, slot }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null }) {
+  const pane = usePane();
+  const [drag, setDrag] = useState<number | null>(null);
+  // While the lane is in its own window (item 163g, 163h) the window holds its pane as well as its chat: the lane has one interactive
+  // display, so main's pane is not drawn and cannot edit a file or show a preview beside the window's. The edit buffers it showed stay in
+  // main (code/editBuffers.ts), and the pane is drawn again, with what was unsaved, when the lane is back.
+  const away = useLaneAway(rec.id);
   return (
     <div className="ss-lane" data-testid="session-lane">
+      {/* a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes */}
+      {rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
       <div className="ss-lane-body">
         <ChatPane rec={rec} chatKey={chatKey} />
-        {/* a new key for each lane, so each opens on Diff and keeps its own question about a secret; a preview runs only in the
-            lane's own folder */}
-        <LanePane
-          key={chatKey}
-          chatKey={chatKey}
-          chat={chat}
-          laneDir={rec.lane?.dir || null}
-          review={rec.lane?.worktree ? <LaneReview root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} /> : undefined}
-        />
+        {!pane.hidden && !away && <>
+          <PaneEdge width={drag ?? pane.width} onDrag={setDrag} />
+          {/* A lane keeps its selected chip; a preview runs only in the lane's own folder. */}
+          <LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} width={drag ?? pane.width} />
+        </>}
       </div>
     </div>
   );
@@ -540,7 +569,7 @@ function SessionApproval({ rec }: { rec: SessionRec }) {
 function DraftPane({ rec }: { rec: SessionRec }) {
   const ss = useSessions();
   const accounts = useAccounts();
-  const way = draftOpen(rec.agent, ss.agents, ss.opens);
+  const way = rec.laneSource ? "chat" : draftOpen(rec.agent, ss.agents, ss.opens);
   const mode = sessionMode(ss.agents, { agent: rec.agent, open: way });
   const terminal = mode === "terminal";
   // until the look-up answers, the agent counts as there (a flash of "not found" would be wrong more often)
@@ -576,6 +605,9 @@ function DraftPane({ rec }: { rec: SessionRec }) {
               ? missingNote(rec.agent)
               : t(terminal ? "sessions.firstStart" : "sessions.firstSend", { agent: label, folder })}
         </div>
+        {/* a chat draft is a lane once its first message goes: what opens there, each with its key (item 167g) */}
+        {rec.laneSource && <p className="day" data-testid="draft-source">{tr("lane.from.draft", { branch: sourceName(rec.laneSource) })}</p>}
+        {mode === "chat" && ready && <LaneOpens />}
       </div>
       <OwnApprovals agent={rec.agent} />
       <ContinueLines rec={rec} />
@@ -594,7 +626,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
         tools={
           <>
             <AgentFixed agent={rec.agent} />
-            <OpenPick rec={rec} way={way} />
+            {!rec.laneSource && <OpenPick rec={rec} way={way} />}
           </>
         }
         action={
@@ -621,7 +653,9 @@ function againTip(rec: SessionRec): string {
 }
 
 /** An ended session (chat or terminal): one quiet line, and Restart, which starts its agent again in the same folder
- *  and account (and, when its CLI could not continue its conversation, a new conversation instead). A session of an agent manut no longer offers (Kilo Code) says only that, with no Restart. */
+ *  and account (and, when its CLI could not continue its conversation, a new conversation instead). A session of an agent
+ *  manut no longer offers (Kilo Code) says only that, with no Restart, and so does one of pi or OmO, which cannot ask before a
+ *  tool runs and so are started nowhere (item 170). */
 function Ended({ rec }: { rec: SessionRec }) {
   // read before any early return: a hook is called on every render, in the same order
   const live = useSessions().live[rec.id];
@@ -630,6 +664,14 @@ function Ended({ rec }: { rec: SessionRec }) {
       <div className="ss-ended" role="status" data-testid="session-ended">
         <span className="ss-ended-t" data-testid="session-gone">
           {tr("ss.gone", { agent: GONE[rec.agent] })}
+        </span>
+      </div>
+    );
+  if (!asksFirst(rec.agent))
+    return (
+      <div className="ss-ended" role="status" data-testid="session-ended">
+        <span className="ss-ended-t" data-testid="session-no-asks">
+          {tr("ss.noAskPath", { agent: agentDef(rec.agent).label })}
         </span>
       </div>
     );
@@ -642,6 +684,7 @@ function Ended({ rec }: { rec: SessionRec }) {
       <span className="ss-ended-t" title={why || undefined}>
         {signin ? tx("ss.signedOut", { agent: agentDef(rec.agent).label, cmd: <code>{signin}</code> }) : rec.status === "failed" ? tr("ss.couldNotStart") : tr("ss.ended")}
         {!signin && why ? ` · ${why}` : ""}
+        {isShell(rec.agent) && <> {tr("ss.shellReturn", { key: enterName(isMac()) })}</>}
       </span>
       {signin && rec.cwd && (
         <button type="button" className="ss-restart" onClick={() => void getSessions().openTerminal(rec.id)} data-testid="session-signin-terminal">
@@ -670,6 +713,8 @@ function Ended({ rec }: { rec: SessionRec }) {
 /** A session that was running when manut restarted and does not continue by itself: one line and Resume, which
  *  starts it again in the same folder (and account). */
 function Paused({ rec }: { rec: SessionRec }) {
+  // pi and OmO never come back paused (item 170); one that somehow is says why it does not start, with no Resume
+  if (!asksFirst(rec.agent)) return <Ended rec={rec} />;
   // why it did not come back by itself (an oh-my-hermes chat the bridge would not attach again), when known
   const why = rec.error ? rec.error.trim().split("\n").pop() : "";
   return (
@@ -794,8 +839,12 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
 export function SessionView() {
   const s = useStore();
   const ss = useSessions();
+  // a lane learns its test runs from events, so its mark in the header follows them (code/laneStore.ts)
+  useLanesVersion();
   const sp = useSplit();
   const rec = ss.list.find((r) => r.id === s.ui.session) ?? null;
+  // the header's place for a lane's next step (code/LaneStep.tsx), which the lane's split fills
+  const [stepSlot, setStepSlot] = useState<HTMLSpanElement | null>(null);
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
   // and when the window comes back to it
   const shown = rec?.id ?? null;
@@ -817,6 +866,9 @@ export function SessionView() {
   const editable = rec?.cwd ? shown : null;
   const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable) } : null), [editable]);
   usePlace("editorSession", editorAction);
+  const filesDir = rec?.view !== "terminal" ? rec?.lane?.dir : null;
+  const filesPlace = useMemo(() => filesDir && shown ? { dir: filesDir, chatKey: getSessions().chatKey(shown)!, open: (path: string) => pickLaneFile(getSessions().chatKey(shown)!, filesDir, path) } : null, [filesDir, shown]);
+  usePlace("laneFiles", filesPlace);
   if (!rec) {
     return (
       <div className="chat-empty" data-testid="session-gone">
@@ -835,7 +887,7 @@ export function SessionView() {
             {t("sessions.new")}
           </span>
         </header>
-        <DraftPane key={rec.id} rec={rec} />
+        {getSessions().taskLaneWaiting(rec.id) ? <div className="chat-empty" role="status" data-testid="task-lane-waiting">{t("helpers.run.st.waiting")}</div> : <DraftPane key={rec.id} rec={rec} />}
       </>
     );
   }
@@ -855,6 +907,9 @@ export function SessionView() {
   const showChat = (rec.view === "chat" || noTerminal) && !!chatKey;
   const c = chatKey ? s.chats[chatKey] : undefined;
   const turn = !!c?.turn;
+  // a coding session that runs as a chat is a lane (code/Lanes.tsx lists them): its chat has the pane beside it, and its header the
+  // lane's branch, its state and its next step, as the design canvas's Code board draws the lane's top bar
+  const lane = showChat && isLaneChat(chatKey);
   // an approval or question of this chat is still open (the Needs-you model: answered, expired or its turn over closes it)
   const needs = !!chatKey && asksIn(s, chatKey).length > 0;
   // What the agent says is left in the background. Its count can hold a command, which has no row, so nothing is
@@ -873,24 +928,34 @@ export function SessionView() {
   const asked = waitingSubs(c?.items);
   const bgWaits = bg > 0 && COUNTS_BACKGROUND_SUBAGENTS.includes(rec.agent) && bgSubs.length === bg && bgSubs.every((x) => asked.has(x.id));
   const bgText = tr(bgWaits ? (bg === 1 ? "ss.backgroundWaiting1" : "ss.backgroundWaitingN") : bg === 1 ? "ss.background1" : "ss.backgroundN", { n: bg });
+  // The open lane's one mark (item 167b, code/laneMark.ts): the state `laneStatus` decides from the same facts the Lanes band and the
+  // side menu read. In the header it is the dot the menu draws beside the words Working or Needs you, and for what the lane's work
+  // showed once a turn is over it is the tag after the branch (LaneHeadTags), beside the plain word Ready: one mark, never both. Only
+  // a lane whose agent runs: a session that ended, or waits for Resume, says how in its own words, as it did. The person has the lane
+  // open, so it is never "not looked at" here.
+  const laneMark = lane && rec.status === "running" && !rec.paused ? laneMarkOf(laneStatus(laneFactsOf(rec, laneOf(chatKey), turn, needs ? 1 : 0)), false, capsuleOf(c?.turn)) : null;
+  const termMark = mode === "terminal" ? terminalMark(rec, ss.unseen[rec.id]) : null;
   const status = rec.paused
     ? t("resume.pausedShort")
     : rec.view === "terminal" && canToggle
       ? tr("ss.terminalView")
       : rec.status === "exited" && rec.exitCode
         ? tr("ss.endedExit", { code: rec.exitCode })
-        : rec.status === "running" && showChat
-          ? needs
-            ? tr("ss.needsYou")
-            : turn
-              ? tr("ss.working")
-              : tr("ss.ready")
-          : STATUS[rec.status]
-            ? tr(STATUS[rec.status])
-            : rec.status;
+        : laneMark
+          ? tr(headWords(laneMark))
+          : rec.status === "running" && showChat
+            ? needs
+              ? tr("ss.needsYou")
+              : turn
+                ? tr("ss.working")
+                : tr("ss.ready")
+            : termMark ? tr(termMark.words) : STATUS[rec.status]
+              ? tr(STATUS[rec.status])
+              : rec.status;
   return (
     <>
-      <header className="head" data-testid="header">
+      {/* a lane's header gives way in its own order (code/lanestep.css) */}
+      <header className={lane ? "head ss-lane-head" : "head"} data-testid="header">
         <span className="ss-head-mark">
           {mode === "terminal" ? <TermRowMark agent={termMarkAgent(rec)} size={18} /> : <AgentMark agent={rec.agent} size={18} />}
         </span>
@@ -909,11 +974,15 @@ export function SessionView() {
           </span>
           <span className="ss-head-now">
             <span
-              className={`ss-head-st ${rec.view === "terminal" && canToggle ? "mode" : rec.status}${mode === "terminal" ? " term" : ""}${showChat && !turn ? " idle" : ""}${showChat && needs ? " needs" : ""}`}
+              className={`ss-head-st ${rec.view === "terminal" && canToggle ? "mode" : rec.status}${mode === "terminal" ? " term" : ""}${laneMark || termMark ? " lane" : `${showChat && !turn ? " idle" : ""}${showChat && needs ? " needs" : ""}`}`}
               title={status}
               data-testid="session-status"
+              data-lane-status={laneMark?.status ?? termMark?.status}
             >
-              {status}
+              {laneMark && headDot(laneMark) && <LaneDot mark={laneMark} testId="session-lane-mark" />}
+              {termMark && <TerminalStateMark mark={termMark} />}
+              {/* with the status capsule's grid beside it (item 168) the word has the light passing over it: a working lane is the one case */}
+              {laneMark?.capsule ? <span className="mo-shimmer">{status}</span> : status}
             </span>
             {bg > 0 && (
               <>
@@ -941,9 +1010,15 @@ export function SessionView() {
             )}
           </span>
         </span>
-        {showRight && (
+        {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey!} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} />}
+        {lane && <span className="ss-step-slot" ref={setStepSlot} />}
+        {(showRight || lane) && (
           <div className="head-right ss-head-right" data-testid="head-right">
-            {canToggle && (
+            {lane && showChat && <ForkLaneAction id={rec.id} />}
+            {/* only while the switch is on and the lane is here (item 163n) */}
+            {lane && showChat && <OpenLaneAction laneId={rec.id} />}
+            {lane && showChat && <PaneToggle />}
+            {canToggle && !rec.forkFrom && (
               <button
                 type="button"
                 className={`ss-toggle${rec.view === "terminal" ? " on" : ""}`}
@@ -965,8 +1040,7 @@ export function SessionView() {
         // a TERMINALS session in a split: every pane shows, each as its session is (running, paused, ended)
         <SplitView main={rec} pane={(r) => <SplitPane rec={r} />} />
       ) : showChat ? (
-        // a coding session that runs as a chat is a lane (code/Lanes.tsx lists them): its chat has the pane beside it
-        isLaneChat(chatKey) ? <LaneSplit rec={rec} chatKey={chatKey} chat={c} /> : <ChatPane rec={rec} chatKey={chatKey!} />
+        lane ? <LaneSplit rec={rec} chatKey={chatKey!} chat={c} slot={stepSlot} /> : <ChatPane rec={rec} chatKey={chatKey!} />
       ) : rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id)) ? (
         <TerminalIdle rec={rec} />
       ) : rec.view === "chat" && mode !== "terminal" ? (

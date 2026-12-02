@@ -6,6 +6,11 @@
 // Playwright workers, each against a mock bridge of its own (apps/desktop/playwright.config.ts, item 129), and
 // Playwright hands a shard's files to its workers one at a time, in the order of their names, each to the worker that
 // is free first. So a shard's time is not its files' sum divided by the workers: a long file named late starts late.
+// Files that set a worker-level option with test.use (launchOptions, browserName) need a worker of their own, and
+// Playwright queues each such group of files after the group that came before it by name (its createTestGroups keeps
+// the order in which each worker's options first appear), so they run after the shard's other files: on 1 Dec 2026
+// chat-drawing.spec.ts (launchOptions, 2m 28s), planned early by its name, started last and held its shard 2 minutes
+// past the rest (item 180). `workerKey` reads those options from the file, and the play-out queues as Playwright does.
 // The split therefore plays that order out for each shard (`wall`), takes the files longest first, and gives each to
 // the shard whose time would then be shortest (ties to the shard with less work so far, then to the lower shard); a
 // file with the same time as another goes by its name. With one worker a shard's time is its sum, so that is the
@@ -99,11 +104,43 @@ export function playwrightOrder(a, b) {
   return x.length - y.length;
 }
 
-/** How long a shard takes on `workers` workers: Playwright gives each file, in its order, to the worker that is free
+/** The options of Playwright's own fixtures that are worker-scoped: a test that sets one through test.use needs a
+ *  worker launched with it. (colorScheme, viewport, deviceScaleFactor, storageState and the other context options are
+ *  per test, and share the worker.) */
+export const WORKER_OPTIONS = ["browserName", "channel", "connectOptions", "defaultBrowserType", "headless", "launchOptions"];
+
+/** The worker a spec file needs, read from its source: "" for the shared one, or the text of each test.use call that
+ *  sets a worker-level option, so that files setting the same options share a key. A close reading, not Playwright's
+ *  own hash: options set in a helper module the file calls are not seen (none sets one on 1 Dec 2026). */
+export function workerKey(source) {
+  const calls = [];
+  for (let at = source.indexOf("test.use("); at !== -1; at = source.indexOf("test.use(", at + 1)) {
+    // The call's argument, to its closing parenthesis.
+    let depth = 0;
+    let end = at + "test.use".length;
+    for (; end < source.length; end++) {
+      if (source[end] === "(") depth++;
+      else if (source[end] === ")" && --depth === 0) break;
+    }
+    const call = source.slice(at, end + 1).replace(/\s+/g, " ");
+    if (WORKER_OPTIONS.some((option) => new RegExp(`\\b${option}\\s*:`).test(call))) calls.push(call);
+  }
+  return calls.join(" ");
+}
+
+/** The order in which Playwright queues a shard's files: by name, but grouped by the worker each needs, each group
+ *  where its first file falls. */
+export function playwrightQueue(files, keyOf = () => "") {
+  const ordered = [...files].sort(playwrightOrder);
+  const keys = [...new Set(ordered.map(keyOf))];
+  return keys.flatMap((key) => ordered.filter((file) => keyOf(file) === key));
+}
+
+/** How long a shard takes on `workers` workers: Playwright gives each file, in its queue, to the worker that is free
  *  first (the lowest when several are). */
-export function wall(files, cost, workers) {
+export function wall(files, cost, workers, keyOf = () => "") {
   const free = Array(workers).fill(0);
-  for (const file of [...files].sort(playwrightOrder)) {
+  for (const file of playwrightQueue(files, keyOf)) {
     let first = 0;
     for (let i = 1; i < workers; i++) if (free[i] < free[first]) first = i;
     free[first] += cost(file);
@@ -119,15 +156,17 @@ export function wall(files, cost, workers) {
  * @param {Record<string, number>} timings
  * @param {number} total
  * @param {number} [workers]
+ * @param {Record<string, string>} [keys] each file's worker (workerKey); a file not named shares the default worker
  * @returns {{ shards: { files: string[], seconds: number, wall: number }[], guessed: string[], fallback: number }}
  */
-export function assign(files, timings, total, workers = 1) {
+export function assign(files, timings, total, workers = 1, keys = {}) {
   if (!Number.isInteger(total) || total < 1) throw new Error(`the number of shards must be a whole number of at least 1, not ${total}`);
   if (!Number.isInteger(workers) || workers < 1) throw new Error(`the number of workers must be a whole number of at least 1, not ${workers}`);
   const fallback = median(Object.values(timings));
   const unique = [...new Set(files)];
   const guessed = unique.filter((file) => !Object.hasOwn(timings, file)).sort(byName);
   const cost = (file) => (Object.hasOwn(timings, file) ? timings[file] : fallback);
+  const keyOf = (file) => (Object.hasOwn(keys, file) ? keys[file] : "");
   const order = unique.sort((a, b) => cost(b) - cost(a) || byName(a, b));
   const shards = Array.from({ length: total }, () => ({ files: [], seconds: 0, wall: 0 }));
   for (const file of order) {
@@ -135,7 +174,7 @@ export function assign(files, timings, total, workers = 1) {
     let bestWall = Infinity;
     for (let i = 0; i < total; i++) {
       // With one worker a shard's time is its sum, so this needs no playing out.
-      const after = workers === 1 ? shards[i].seconds + cost(file) : wall([...shards[i].files, file], cost, workers);
+      const after = workers === 1 ? shards[i].seconds + cost(file) : wall([...shards[i].files, file], cost, workers, keyOf);
       if (after < bestWall || (after === bestWall && shards[i].seconds < shards[best].seconds)) {
         best = i;
         bestWall = after;
@@ -181,7 +220,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const timingsPath = resolve(opts.timings ?? join(dir, "timings.json"));
     const files = listSpecFiles(dir);
     const { timings, problem } = readTimings(timingsPath);
-    const { shards, guessed, fallback } = assign(files, timings, total, workers);
+    // Which files need a worker of their own, read from their source; only those are named.
+    const keys = {};
+    for (const file of files) {
+      const key = workerKey(readFileSync(join(dir, file), "utf8"));
+      if (key) keys[file] = key;
+    }
+    const { shards, guessed, fallback } = assign(files, timings, total, workers, keys);
     // What a reader should know about the times: the file was unusable, or some files have no time yet.
     const notes = (among) => {
       const untimed = guessed.filter((file) => among.includes(file));
@@ -209,7 +254,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
         "",
         "<details><summary>The files</summary>",
         "",
-        ...shard.files.map((file) => `- ${file} (${clock(Object.hasOwn(timings, file) ? timings[file] : fallback)})`),
+        ...shard.files.map((file) => `- ${file} (${clock(Object.hasOwn(timings, file) ? timings[file] : fallback)}${Object.hasOwn(keys, file) ? ", in a worker of its own" : ""})`),
         "",
         "</details>",
         "",

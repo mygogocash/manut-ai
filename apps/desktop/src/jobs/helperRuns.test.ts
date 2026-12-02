@@ -20,6 +20,8 @@ import { resetHelpersAsks } from "./helperAsks";
 import { readHelperBrief } from "./helperBrief";
 import type { HelperBack } from "./helperRuns";
 import { BUDGET } from "./rules";
+import { startTaskLane } from "../tasks/lanes";
+import { DEFAULT_ISSUE_TEMPLATE } from "../tasks/message";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const DEV = "/w/baanmali-preorder";
@@ -31,6 +33,124 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => {
   for (let i = 0; i < 30; i++) await tick();
 };
+
+describe("issues share the helper scheduler", () => {
+  it("three fresh issue drafts start in Ask mode with their own masked text, two now and one after a turn ends", async () => {
+    const t = await setup();
+    await t.ss.readHelpersAtOnce();
+    expect(t.ss.taskLaneCounts(3)).toEqual({ now: 2, waiting: 1 });
+    const ids = [1, 2, 3].map((number) => startTaskLane(t.ss, "codex", DEV, { item: { number, title: `Issue ${number}`, url: `https://github.com/shop/till/issues/${number}` }, body: `Body ${number} ghp_${"X".repeat(36)}` }, DEFAULT_ISSUE_TEMPLATE));
+    expect(new Set(ids).size).toBe(3);
+    await settle();
+    expect(t.starts).toHaveLength(2);
+    expect(t.starts.map((s) => s.mode)).toEqual(["ask", "ask"]);
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+    expect(t.ss.draft("claude")).not.toBe(ids[2]);
+    t.ss.close(t.ss.getState().list[0].id);
+    await t.turn(ids[0], "Done");
+    expect(t.starts).toHaveLength(3);
+    expect(t.starts.map((s) => s.mode)).toEqual(["ask", "ask", "ask"]);
+    expect(t.inputs.flatMap((i) => i.input.kind === "send" ? [i.input.text] : [])).toEqual(ids.map((_, i) => `https://github.com/shop/till/issues/${i + 1}\n\n#${i + 1} Issue ${i + 1}\n\nBody ${i + 1} ••••\n\nWork on this issue.`));
+    expect(ids.map((id) => t.ss.getState().list.find((r) => r.id === id)?.title)).toEqual(["#1 Issue 1", "#2 Issue 2", "#3 Issue 3"]);
+  });
+
+  it("a helper's pending ask holds its place; issues wait, and closing a waiting draft cancels it", async () => {
+    const t = await setup();
+    const lead = await t.lead();
+    const helper = t.helperIds()[0];
+    const dir = t.ss.getState().list.find((r) => r.id === helper)!.lane!.dir!;
+    t.emit(helper, { event: "turn.start" });
+    t.emit(helper, { event: "approval.request", request_id: "issue-must-not-answer", title: "Run this command?", command: "pnpm add qrcode", cwd: dir, choices: ["deny", "once", "session"] });
+    await settle();
+    expect(t.ss.taskLaneCounts(3)).toEqual({ now: 0, waiting: 3 });
+    const id = startTaskLane(t.ss, "claude", DEV, { item: { number: 8, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE);
+    await settle();
+    expect(t.starts.some((s) => s.session === id)).toBe(false);
+    expect(await t.ss.start(id, "A manual send must not bypass the queue")).toBe(false);
+    t.ss.setDraft(id, { agent: "codex", cwd: "/other" });
+    expect(t.ss.getState().list.find((r) => r.id === id)).toMatchObject({ agent: "claude", cwd: DEV });
+    expect(selectAsks(t.store.getState()).some((a) => a.item.request_id === "issue-must-not-answer")).toBe(true);
+    expect(t.of(helper, "approve")).toEqual([]);
+    t.ss.close(id);
+    await t.ss.stopHelpers(lead.round);
+    await settle();
+    expect(t.starts.some((s) => s.session === id)).toBe(false);
+  });
+
+  it("a failed start gives its place back and the next issue still starts in Ask mode", async () => {
+    const t = await setup({ refuse: ["codex"] });
+    const ids = ["codex", "codex", "claude"].map((agent, i) => startTaskLane(t.ss, agent, DEV, { item: { number: i + 1, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE));
+    await settle();
+    expect(t.ss.getState().list.filter((r) => ids.slice(0, 2).includes(r.id)).every((r) => r.status === "failed")).toBe(true);
+    expect(t.starts).toHaveLength(1);
+    expect(t.starts[0]).toMatchObject({ session: ids[2], agent: "claude", mode: "default" });
+    expect(t.ss.taskLaneCounts(2)).toEqual({ now: 1, waiting: 1 });
+  });
+
+  it("keeps 102h's lead order across rounds, with issues admitted by the same pump", async () => {
+    const t = await setup();
+    const first = await t.lead(ask([{ title: "First", brief: "One" }, { title: "Second", brief: "Two" }]));
+    const helpers = t.helperIds();
+    const issue = startTaskLane(t.ss, "codex", DEV, { item: { number: 9, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE);
+    const later = await t.lead(ask([{ title: "Later lead", brief: "Three" }]));
+    await t.turn(first.id, ask([{ title: "First lead's next round", brief: "Four" }]));
+    const card = t.chat(first.id)!.items.filter((i): i is HelpersAskItem => i.kind === "helpersAsk").at(-1)!;
+    expect(await t.ss.answerHelpers(first.id, card.id, true)).toEqual({ ok: true });
+    await settle();
+    expect(t.ss.helperRuns(card.id)[0].state).toBe("waiting");
+    expect(t.ss.taskLaneWaiting(issue)).toBe(true);
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+
+    await t.turn(helpers[0], "First helper's report.");
+    expect(t.ss.helperRuns(card.id)[0].state).toBe("running");
+    expect(t.ss.helperRuns(later.round)[0].state).toBe("waiting");
+    expect(t.ss.taskLaneWaiting(issue)).toBe(true);
+    expect(t.backs[0]).toMatchObject({ round: first.round, index: 0, report: { ended: "done", words: "First helper's report." } });
+
+    await t.turn(helpers[1], "Second helper's report.");
+    expect(t.starts.some((s) => s.session === issue)).toBe(true);
+    expect(t.ss.helperRuns(later.round)[0].state).toBe("waiting");
+    await t.turn(t.ss.helperRuns(card.id)[0].session!, "Next round's report.");
+    expect(t.ss.helperRuns(later.round)[0].state).toBe("running");
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+  });
+
+  it.each(["close", "exit"] as const)("an issue's %s returns its reserved place to the next waiting lane", async (end) => {
+    const t = await setup();
+    const ids = [1, 2, 3].map((number) => startTaskLane(t.ss, "codex", DEV, { item: { number, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE));
+    await settle();
+    expect(t.starts).toHaveLength(2);
+    if (end === "close") t.ss.close(ids[0]);
+    else t.emit(ids[0], { event: "exit", code: 1 });
+    await settle();
+    expect(t.starts).toHaveLength(3);
+    expect(t.starts.at(-1)?.session).toBe(ids[2]);
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+  });
+
+  it.each(["turn.end", "exit", "close"] as const)("issues wait for working Ask several lanes and start after their %s", async (end) => {
+    const t = await setup();
+    const job = await t.ss.startJob({ cwd: DEV, text: "Check the receipt", picks: [{ agent: "claude", model: "", effort: "" }, { agent: "codex", model: "", effort: "" }] });
+    expect(job.ok).toBe(true);
+    for (const id of job.ids) t.emit(id, { event: "turn.start" });
+    const issue = startTaskLane(t.ss, "claude", DEV, { item: { number: 5, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE);
+    await settle();
+    expect(t.ss.taskLaneWaiting(issue)).toBe(true);
+    expect(t.starts).toHaveLength(2);
+    if (end === "close") t.ss.close(job.ids[0]);
+    else t.emit(job.ids[0], { event: end, outcome: "done", code: 0 });
+    await settle();
+    expect(t.starts).toHaveLength(3);
+    expect(t.starts.at(-1)?.session).toBe(issue);
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+  });
+
+  it.each([[null, 2], [16 * GB, 3], [32 * GB, 4]] as const)("uses the shared memory read %s for the issue queue's cap of %s", async (memory, cap) => {
+    const t = await setup({ memory });
+    await t.ss.readHelpersAtOnce();
+    expect(t.ss.taskLaneCounts(5)).toEqual({ now: cap, waiting: 5 - cap });
+  });
+});
 
 const block = (o: Record<string, unknown>) => `\`\`\`manut-helpers\n${JSON.stringify(o)}\n\`\`\``;
 const ask = (blocks: Record<string, unknown>[]) => ["Splitting this.", "", ...blocks.map(block)].join("\n\n");

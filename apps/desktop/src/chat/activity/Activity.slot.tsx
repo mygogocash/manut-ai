@@ -4,13 +4,14 @@
 import { useLanded } from "../parts/arrival";
 import { useState, type KeyboardEvent } from "react";
 import type { SlotProps } from "../../features";
-import { activityText, getStore, liveLabel, subagentEnded, THINKING, WORKING, type Step, type Turn } from "../../state/store";
-import { ChevronRight, Spinner } from "../../ui";
+import { getStore, liveLabel, subagentEnded, THINKING, WORKING, type Step } from "../../state/store";
+import { CapsuleGlyph, ChevronRight, Spinner, capsuleOf } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
 import { t, t as tr, tx, type Key } from "../../i18n";
 import { FanoutCard, rowMs } from "./Subagents";
 import { DiffView, PlanList, ThinkingText } from "./Work";
+import { foldId, releaseFold, useFinding, useForced } from "../find/folds";
 import "./activity.css";
 
 /** A fan-out still counts as running this long after its last event, though its turn ended (background). */
@@ -72,7 +73,7 @@ function LabelView({ label }: { label: Label }) {
 
 /** Old text moves up and fades, new text rises from below (one step of the board's Roll, activity.css; still under
  *  reduced motion). */
-function Ticker({ label }: { label: Label }) {
+function Ticker({ label, still = false }: { label: Label; still?: boolean }) {
   const text = labelText(label);
   const [cur, setCur] = useState({ label, text, k: 0 });
   const [prev, setPrev] = useState<{ label: Label; k: number } | null>(null);
@@ -81,7 +82,7 @@ function Ticker({ label }: { label: Label }) {
     setCur({ label, text, k: cur.k + 1 });
   }
   return (
-    <span className="act-tick mo-shimmer">
+    <span className={`act-tick${still ? "" : " mo-shimmer"}`}>
       {prev && (
         <span key={`p${prev.k}`} className="act-tick-t out" aria-hidden onAnimationEnd={() => setPrev(null)}>
           <LabelView label={prev.label} />
@@ -201,9 +202,17 @@ export function StepRow({ step, live, now, io }: { step: Step; live: boolean; no
   );
 }
 
-export default function Activity({ bot, item, live }: SlotProps["activity"]) {
+export default function Activity({ bot, item, live, waiting = false }: SlotProps["activity"]) {
   const t = item.turn;
   const [open, setOpen] = useState(false);
+  // The chat's find bar (src/chat/find). While it is open, the steps are drawn even when the line is folded, hidden, so the
+  // bar reads them the way it reads every other row; the group a match is in is held open while that match is the current
+  // one (`forced`), and let go of when the person moves on. The steps show when the person opened the line or the find
+  // holds it, so letting go puts it back as it was: shut if they never opened it, open if they had.
+  const fold = foldId(bot, item.id);
+  const finding = useFinding(bot);
+  const forced = useForced(fold);
+  const shown = open || forced;
   // the app's one clock: the elapsed time here and a subagent row's time below read the same instant
   const now = useClock(live);
   const total = elapsed((t.endedAt ?? now) - t.startedAt);
@@ -216,6 +225,9 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   // what the details show: a delegate_task that handed out dag parts is one row per part
   const n = t.steps.reduce((k, st) => k + (st.name === "delegate_task" && st.dag?.length ? st.dag.length : 1), 0);
   const state = live ? "live" : t.outcome === "interrupted" || t.outcome === "ended" || t.outcome === "error" ? t.outcome : "done";
+  // what the capsule says of a turn that is working; a turn that waits on a card takes the amber dot below before it, and one that failed or
+  // ended has none (capsuleOf)
+  const capsule = live ? capsuleOf(t) : null;
   const canOpen = n > 0;
   // the done mark settles only when the turn ended while the person watched, never on a line opened from history
   const landed = useLanded(state === "done");
@@ -227,17 +239,32 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   else if (state === "error") summary = `${tr("act.failedAfter", { t: total })}${t.error ? ` · ${t.error}` : ""}`;
 
   return (
-    <div className={`act${open ? " open" : ""}`} data-testid="activity" data-state={state}>
+    <div className={`act${shown ? " open" : ""}`} data-testid="activity" data-state={state} data-waiting={waiting || undefined}>
       <button
         type="button"
         className="act-h"
         data-testid="activity-toggle"
-        aria-expanded={canOpen ? open : undefined}
+        aria-expanded={canOpen ? shown : undefined}
         disabled={!canOpen}
-        onClick={() => setOpen((o) => !o)}
+        // a line the find holds open is shut by a click, as it looks open: the find lets go of it, and the person's own state is shut
+        onClick={() => {
+          if (forced) {
+            releaseFold(fold);
+            setOpen(false);
+          } else setOpen((o) => !o);
+        }}
       >
         {state === "live" ? (
-          <Spinner size={11} label={tr("ui.working")} />
+          // a turn that waits on a card is not being worked on: a still amber dot, not the spinner, and the line does not shimmer
+          waiting ? (
+            <span className="act-wait" aria-hidden data-testid="activity-wait" />
+          ) : capsule ? (
+            // the status capsule's grid takes the spinner's place (item 168), lit for the step the line names; the line's own words
+            // are the capsule's word, shimmering beside it. A step that is not one of its five states keeps the spinner.
+            <CapsuleGlyph state={capsule} testId="activity-capsule" />
+          ) : (
+            <Spinner size={11} label={tr("ui.working")} />
+          )
         ) : (
           <span className={`act-ic ${state}${landed ? " mo-settle" : ""}`} aria-hidden>
             {state === "done" ? "✓" : state === "error" ? "!" : "■"}
@@ -251,7 +278,7 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
           ))}
         {live ? (
           <span className="act-live" title={labelText(shownLabel(liveLabel(t)))}>
-            <Ticker label={clipCode(shownLabel(liveLabel(t)))} />
+            <Ticker label={clipCode(shownLabel(liveLabel(t)))} still={waiting} />
           </span>
         ) : (
           <span className={`act-sum${state === "error" ? " wrap" : ""}`} data-testid="activity-text">
@@ -273,8 +300,8 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
       {t.fanouts?.map((f) => (
         <FanoutCard key={f.key} fan={f} live={live || now - f.updatedAt < FANOUT_QUIET_MS} bot={bot} />
       ))}
-      {open && canOpen && (
-        <div className="act-det" data-testid="activity-details">
+      {(shown || finding) && canOpen && (
+        <div className="act-det" data-testid="activity-details" hidden={!shown} {...(finding ? { "data-find-folded": "", "data-fold": fold } : {})}>
           {t.steps.map((s) => (
             <StepRow key={s.id} step={s} live={live} now={now} />
           ))}

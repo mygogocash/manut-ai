@@ -28,6 +28,17 @@
 .runp .l2 {
   font-variant-numeric: tabular-nums;
 }
+/* Keep readings in the panel's existing quiet rows, with room for long lane names and narrow windows. */
+.runp .grow {
+  min-width: 0;
+}
+.runp .run-resources .l2 {
+  display: block;
+}
+.runp .run-resources .lk {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
 .runp .l2.err {
   color: var(--aui-danger);
 }

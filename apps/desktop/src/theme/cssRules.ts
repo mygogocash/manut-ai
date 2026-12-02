@@ -10,7 +10,7 @@ export interface CssRule {
   decls: { prop: string; value: string }[];
 }
 
-export interface CssKeyframes {
+interface CssKeyframes {
   name: string;
   at: string[];
   body: string;

@@ -5,8 +5,9 @@ settings: network access, a tunnel, new devices approved first, permissions, age
 linked environments, a preview tunnel, webhooks held while offline. It was written by a read-only design pass over
 this repository and GoSpark's remote access, which the relay in `apps/api` was lifted from. Built so far: that relay,
 the channel (78a, `packages/remote-channel`), the Mac's side with Settings › Sharing and access, switched off (78b,
-below), the phone's Your Mac tab (78c, below), and the read of Tailscale's state (78f's first part, below). The plan's
-rows are 78a to 78f.
+below), the phone's Your Mac tab (78c, below), the read of Tailscale's state (78f's first part, below), and the push
+with no content, "Your Mac needs you" (78d, below; the owner chose on 27 Nov 2026 to build it with the relay on in the
+dev environment only). The plan's rows are 78a to 78f.
 
 ## The first version
 
@@ -14,7 +15,8 @@ A paired phone watches Buddy and Kit's lanes live from anywhere, and answers the
 to a question needs Face ID.
 
 It covers: network access (through the relay, not a port on the local network), approval of new devices (always on),
-permissions (one fixed set for every phone), and notifications with no content in them (the last phase).
+permissions (one fixed set for every phone; since item 108b each phone has a level, Watch or Answer, set in Settings,
+below), and notifications with no content in them (the last phase).
 
 What a person does:
 
@@ -44,7 +46,8 @@ no server to the Mac.
 **On Cloudflare.** `apps/api/src/relay.ts`, `relay-object.ts`, the two relay limiters in `index.ts` and `RELAY_ENABLED`
 stay as they are for phases 1 to 3. They already check the Mac's key signature and each phone's token hash, and
 forward binary frames without reading them. Phase 4 adds one message from the Mac (`webpush`: a device id and its push
-address) and makes the relay act on `push`, which does nothing today. No new route or object.
+address) and makes the relay act on `push`, which did nothing before. No new route or object (built: "What building 78d
+added", below).
 
 **On the Mac: in the desktop's page, not the Rust shell.** The page's WebSocket is the desktop's only socket, the
 app's content policy already lets it reach `wss://*.manut.xyz`, and the store and `settleApproval`
@@ -67,6 +70,9 @@ If the page's socket is held back while the window is hidden or the Mac is locke
 Its service worker already never answers `/relay/`. Keys are kept in IndexedDB in a form script cannot read back, which
 breaks `docs/web-app.md`'s "nothing kept" rule on purpose and is written down there ("What Your Mac keeps"). Scanning
 needs a QR reader, which the repository does not have: the browser's own is used where there is one (78c, below).
+Since item 108d the tab is Your machines, with one record per paired machine and the machine list, New thread, Forget and
+Revoke (`docs/web-app.md`, "What Your machines keeps"; `docs/multi-machine.md`, part 4); a browser with one machine sees
+it as this section describes.
 
 **A new package `packages/remote-channel`, used by both sides:**
 
@@ -148,8 +154,13 @@ needs a QR reader, which the repository does not have: the browser's own is used
   interview, then again with the same answer and the passkey's answer to the challenge as `passkey`), `stop`
   (`chat`). The Mac answers `chats`, `chat` (a view and a cursor), `events`, `challenge`, `done` or `refused`
   (`request`, `reason`), and pushes `event` for each change of a chat the phone has open. Anything else is refused by
-  name: `stays_on_mac` for Always allow, the session, a folder, the dial, pairing, Unpair, the switch and the consent;
-  `unknown_request` for the rest. The challenge binds the device, `["<chat>","<ask>"]` as JSON, the revision and the
+  name: `stays_on_mac` for Always allow, the session, a folder, the dial, a mode, pairing, Unpair, the switch, the
+  consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b), and since item
+  110 erasing a phone simulator (`sim_erase`, `docs/phone-simulators.md`);
+  `unknown_request` for the rest, the requests later phases of item 108 will serve included. Since item 108b each phone
+  holds a level in its record: Watch may `list`, `open`, `catchup`, say No, `stop` and send `notify`; Answer, which every
+  phone paired before then holds and every new pairing gets, may also `allow` and answer. A request the phone's level
+  does not cover is refused whole as `level`, with no challenge and nothing settled (`docs/multi-machine.md`, part 11). The challenge binds the device, `["<chat>","<ask>"]` as JSON, the revision and the
   choice: `once` for an Allow, and for an answer `answer:` with a digest of the exact words (the package's
   `answerOption`), so the words sent, the words challenged and the words the passkey signed must all be the same.
 - **Answers need Face ID too** (third review, 26 Nov 2026). An answer to a question steers the agent as much as an
@@ -165,8 +176,9 @@ needs a QR reader, which the repository does not have: the browser's own is used
   counting. The Mac also keeps, per phone, the newest revision of each ask it sent that phone, and acts only on that
   one: a phone answering a chat it never opened, or a Mac started again, is refused as `changed`, and the phone opens
   the chat again.
-- **What a phone sees** is masked with `lib/secrets.ts` and shown whole. The masker's patterns are `lib/secrets.json`, shared
-  with the shell's `tasks::mask_secrets` and held by one table both run (`lib/secrets.cases.json`): tokens by their
+- **What a phone sees** is masked with `lib/secrets.ts` and shown whole. The masker is the workspace package
+  `packages/mask-secrets`: its patterns are `src/secrets.json` there, shared with the shell's `tasks::mask_secrets` and held
+  by one table both run (`test/secrets.cases.json`): tokens by their
   prefix, private key blocks, JSON web tokens, credentials in HTTP headers, `password:` and `"password":` values, the
   password in `scheme://user:pass@host`, quoted `KEY="..."` and `--password value`, each with its name kept so the line
   still reads (item 113). Item 117 added `name = value` as `~/.aws/credentials` writes it, `DB_PASS`, `MYSQL_PWD`,
@@ -269,6 +281,66 @@ needs a QR reader, which the repository does not have: the browser's own is used
   (`e2e/states.ts`, every Your Mac state on four phones, light and dark, three text sizes); and the IndexedDB vault in each
   real engine (`e2e/mac-vault.spec.ts`).
 
+**What building 78d added** ("Your Mac needs you", 27 Nov 2026; built so it does nothing while the relay is off or its
+push key is unset; the owner chose to turn it on in dev only):
+
+- **The phone** (`apps/web/src/app/mac/notify.ts`, `remote.ts`, `MacTab.tsx`, `src/app/sw.ts`, `swPush.ts`). Once
+  paired, the Your Mac tab's list offers a switch, "Tell me when my Mac needs me", with one line saying what it does: the
+  notification says "Your Mac needs you" and nothing more, and the relay keeps this phone's push address. It is offered
+  only while the API's public health answer carries the push key (`webPush`, given only while the relay is on and both
+  halves of the key are set) and the browser has the Push API; Safari's own tab on an iPhone has not, so there one line
+  says to open Manut AI from the Home Screen. The tap asks for notification permission before anything awaits (Safari
+  asks only from a tap) and subscribes with that key (`userVisibleOnly`). The subscription's endpoint, its push address,
+  goes to the Mac inside the encrypted channel as the seventh request, `notify`, never to the API in the clear; an
+  address on any push service but Apple's, Google's or Mozilla's (Edge's, for one) is ended at once and the phone says
+  to use Safari or Chrome. At every session the phone tells the Mac its address as it is now, or none, so a Mac that
+  missed a change, or a browser that renewed its subscription, catches up. Turning it off, and Forget this Mac, end the
+  subscription. The service worker shows, for every push, the same title and nothing else (no body, no data, nothing the
+  push carried, which is nothing), tagged so a newer one replaces the older, and opening it brings the app forward on
+  the Your Mac tab.
+- **The Mac** (`apps/desktop/src/remote/push.ts`, `serve.ts`, `host.ts`, `link.ts`, `roads.ts`). `notify` keeps the
+  phone's address, by device id, in this computer's local storage (`manut.remote.push`, as the switch is kept; not the
+  keychain: the address is no secret, since a push to it needs the relay's signed key) and hands it to the relay as
+  `webpush`, now and again at every `ready`. It takes only the same three push services, by the package's
+  `pushAddressOk`. When the store changes and an ask opened that was not open before, and no paired phone has a session
+  open by either road, the Mac sends the relay `push` naming every paired phone with an address, at most once for that
+  ask and never twice within two minutes (`PUSH_GAP_MS`); an ask that opens inside the gap is not pushed for later, since
+  the notification from before still stands; asks open when the switch turns on are never pushed for. Unpair forgets
+  the address, and the relay's `revoke` deletes it there. Settings, Sharing and access says under a phone that it gets a
+  notification when this Mac needs the person.
+- **The relay** (`apps/api/src/web-push.ts`, `relay-object.ts`). `webpush` is taken only from the Mac's authenticated
+  socket and only for a device that Mac registered (a phone's text closes it with 4400; another Mac's device id is
+  ignored), and only an https address on `web.push.apple.com`, `fcm.googleapis.com` or
+  `updates.push.services.mozilla.com` (anything else answers `push_address` and keeps nothing). Only the address is
+  stored, beside the device's token hash. `push` sends each named device with an address an empty POST: no payload, so
+  no encryption; `TTL` an hour, `Urgency: high`, `Topic: manut-mac`, and a VAPID header (RFC 8292) whose ES256 JWT is
+  signed with WebCrypto by `WEB_PUSH_PRIVATE_KEY`, with `WEB_PUSH_PUBLIC_KEY` as `k` and `PUBLIC_API_ORIGIN` as `sub`
+  (the signed token is kept in memory and reused for up to 11 hours; Apple asks for a new one no more than hourly). At
+  most 30 `push` messages a clock hour per Mac (`push_limit` past that). A 404 or 410 forgets the address and tells the
+  Mac. Nothing happens while `RELAY_ENABLED` is off: every socket is closed with 4503 as before.
+- **Tested.** In workerd (`apps/api/test/relay-push.test.ts`): `webpush` kept, removed and revoked; refused from a
+  phone and for another Mac's device; unknown push hosts refused; `push` sending one request each, with no body and a
+  VAPID header the test verifies with its own throwaway key; 404 and 410 forgetting the address; the hourly limit; no
+  key and the relay off sending nothing; the health answer's key. Through the real relay (`remote-phone.test.ts`): the
+  web app's own code turns notifications on with the desktop's `RemoteMac`, the address crosses only sealed from the
+  phone (the one message that carries it readable is the Mac's own `webpush`), and once the phone leaves a new ask makes
+  the Mac send `push` naming it. The desktop's `push.test.ts`, `serve.test.ts` and `link.test.ts`, and the web app's
+  `macNotify.test.ts`, `MacTab.test.tsx` and `appWorker.test.ts` (the notification's words, the strings table's own).
+- **Making the push key** (the lead, for dev only). One command makes a P-256 pair, prints the public half (the same
+  value the health answer then offers) and pipes both halves as JSON straight into `wrangler secret bulk`, which prints
+  only the secrets' names, so the private half is never shown or written to a file:
+
+  ```sh
+  node -e 'const {generateKeyPairSync}=require("node:crypto");const {privateKey}=generateKeyPairSync("ec",{namedCurve:"prime256v1"});const j=privateKey.export({format:"jwk"});const pub=Buffer.concat([Buffer.from([4]),Buffer.from(j.x,"base64url"),Buffer.from(j.y,"base64url")]).toString("base64url");console.error("WEB_PUSH_PUBLIC_KEY="+pub);process.stdout.write(JSON.stringify({WEB_PUSH_PRIVATE_KEY:j.d,WEB_PUSH_PUBLIC_KEY:pub}))' | pnpm --filter @manut/api exec wrangler secret bulk --env dev
+  ```
+
+  Changing the key later makes every phone's subscription useless (the push service refuses a token signed by another
+  key); each phone turns the switch off and on again.
+- **Not observed.** No real push service has been sent to, and no real phone has shown the notification: the key pair
+  is made by the lead and the relay is turned on in dev by the lead. Apple's page asks a server behind a firewall to
+  allow `*.push.apple.com`; only `web.push.apple.com` is taken, the host Safari's subscriptions are on, and an Apple
+  subscription on another host would be refused as `push_address`.
+
 **What only a real phone shows, and what the owner should try** (with the dev relay on, which is the owner's call):
 
 1. On the iPhone, open `https://dev.manut.xyz/app/` in Safari, Share, Add to Home Screen, and open Manut AI from the Home
@@ -288,6 +360,13 @@ needs a QR reader, which the repository does not have: the browser's own is used
 8. Unpair the phone on the Mac: the iPhone says the Mac no longer knows it. Press Forget this Mac. In Settings,
    Passwords, the passkey for `dev.manut.xyz` is still there until deleted.
 9. On an Android phone with Chrome: install from the menu, press Scan, allow the camera, and pair from the QR code.
+10. Notifications (78d, once the lead has made the push key and turned the dev relay on): on the iPhone, in the app
+    opened from the Home Screen, Your Mac, turn on "Tell me when my Mac needs me" and allow notifications. The Mac's
+    Settings, Sharing and access says the phone gets a notification. Close the app on the iPhone (swipe it away), start
+    a chat on the Mac that asks for an approval: within a few seconds the iPhone shows "Your Mac needs you" and nothing
+    more. Tap it: the app opens on Your Mac. Open a second ask within two minutes: no second notification. Turn the
+    switch off: no more notifications. In Safari's own tab the switch is not offered, and a line says to use the Home
+    Screen app.
 
 Only a real phone shows: Face ID and the passcode prompt, and whether Safari opens it straight after the Mac's challenge
 or needs Confirm; the camera and Chrome's QR reading; the installed app's own storage partition on iOS (that a pairing
@@ -379,10 +458,11 @@ from the app.
 - The door listens on 127.0.0.1 only, on one fixed port, 47100 (`DOOR_PORT`), so the phone page's policy can name it and
   nothing wider; never 443, 8443 or 10000. It is the relay object made small: this Mac's own route
   `/relay/v1/hosts/<hostID>/phone`, only from the phone page's own origin (any other `Origin`, or none, is refused before a
-  hello is read), a `hello` whose token's SHA-256 the page registered, compared in constant time, within 10 seconds, then
-  binary frames of at most 65,532 bytes, the `ping` keepalive, and the relay's close codes (4400, 4401, 4403, 4404, 4409,
+  hello is read), a `hello` whose token's SHA-256 the page registered, compared in constant time, within 3 seconds of the
+  upgrade, then binary frames of at most 65,532 bytes, the `ping` keepalive, and the relay's close codes (4400, 4401, 4403, 4404, 4409,
   4413, 4429). A newer socket of a device replaces the older one, and the page hears the old stream close first. At most 8
-  sockets that have not said hello and 8 phones, counted together since all arrive from 127.0.0.1; a phone silent for three
+  sockets that have not sent a valid hello and 8 phones, counted together since all arrive from 127.0.0.1. A full waiting
+  pool closes its oldest socket to admit the new one; a valid hello leaves that pool immediately. A phone silent for three
   minutes is closed. It reads no frame and holds no key.
 - It is built on `tungstenite`, the core of the `tokio-tungstenite` crate the owner allowed on 27 Nov, without its async
   layer or any TLS: the shell's other door (`computer/hub.rs`) is plain threads, and this brings three packages into the
@@ -391,12 +471,20 @@ from the app.
   door's port alone (free, exactly the door, or someone else's), runs `serve --bg --yes --https=47100
   http://127.0.0.1:47100` only when the port is free and Tailscale reads ready, and `serve --yes --https=47100 off` only
   when the port is the door's; each change is read back. It never runs `serve reset`: this Mac already serves something of
-  the person's own on 443, which a reset would remove. Turning the road on starts the door first and stops it again if
-  serving fails, so a door is never left listening with no road to it; turning it off removes the serve entry, then closes
-  every phone.
-- Tested: 14 tests, the door's on real sockets with a WebSocket client (the route, the origin, each refusal, frames both
+  the person's own on 443, which a reset would remove. Turning the road on, including resuming it at launch, removes a
+  stale entry first, binds the door to its port, and only then serves it. If another program holds the port, binding fails
+  and nothing is served. Turning it off removes the serve entry, then closes every phone.
+- Normal quits, including the window closing when set to quit, take the entry away once while the listener still holds
+  the port. Quit waits at most two seconds for cleanup, with each of the three CLI calls capped at 500 milliseconds.
+  A hung CLI, a failed cleanup, a crash or a forced termination can still leave the background entry pointing at an
+  unheld port. A local program can then take the port and collect a phone's door token, though it still cannot read the
+  channel without K. The next launch that resumes this road removes that stale entry before binding and serving again;
+  a cleanup that cannot be confirmed prevents the road from starting.
+- Tested: the door on loopback sockets with a WebSocket client (the route, the origin, each refusal, frames both
   ways, replacing, revoking, a paused and an off Mac, the limits), the serve control with a stand-in CLI that keeps a
-  setting, beside the person's own entry on 443, which is never touched.
+  setting, beside a stand-in for the person's own entry on 443, which is never touched. Item 142 adds stale cleanup and
+  bind-before-serve, a port held by another program, once-only and bounded exit with a hanging CLI, eight idle sockets
+  followed by a valid phone, the three-second deadline, partial frames and immediate removal of valid hellos from the pool.
 - Not tried, before the road ships: on a real tailnet, that `serve` passes the WebSocket upgrade through on port 47100,
   that `off` removes only that entry (Tailscale's documented way, not in 1.104.7's help), what `serve status --json`
   prints with no serve entry at all (read as free when it is empty or `{}`, else left alone), and how an installed iPhone
@@ -423,6 +511,10 @@ there first (the relay after 1.5 seconds), and keeps the name with the paired Ma
 Mac's tailnet door connects; only a paired phone with no tailnet door has no way to its Mac. So with the relay switched
 off, a phone on the tailnet pairs and works, and this road needs no server of ours.
 
+Item 108j adds one field to this same `road` message: `local`, the addresses of the machine's local-network door or `null`,
+told only to a paired desktop inside the channel and read only by the desktop app (`docs/multi-machine.md`, part 3, "What 108j
+built"). A phone hears the `road` message without it, and no pairing code carries it.
+
 Left: **78f-2c**, the phone: the pairing code and the encrypted channel carry the Mac's tailnet
 name, the phone tries the tailnet first and starts the relay after 1.5 seconds, and `APP_POLICY` gains
 `wss://*.ts.net:47100` and nothing wider.
@@ -445,8 +537,12 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
 - **An approval from the phone is as trustworthy as one on the Mac.** It goes through the same `settleApproval`, on the
   same revision, with the whole words shown, and needs two things only that phone holds: K, and Face ID or the passcode
   at that moment.
-- **Stays on the Mac:** the dial, Always allow, Allow this folder, pairing, Unpair, the switch, and any ask the card
-  marks as needing an app update.
+- **Stays on the Mac:** the dial, Always allow, Allow this folder, a lane's mode, pairing, Unpair, the switch and the
+  roads, the consent sheets, the agents' sign-ins, the credential vault, Settings, and any ask the card marks as needing
+  an app update.
+- **Each phone's level** (item 108b): Settings, Sharing and access sets each paired phone to Watch (it sees the chats, says
+  No and stops a turn) or Answer (also Allow once and answers, each with Face ID). The Mac reads it from the phone's own
+  record for every request, never from what the phone sends, and it applies to the phone's next request.
 - **A lost or stolen phone** can read the chats, say No and Stop. It cannot Allow, or answer an agent's question,
   without Face ID or the passcode.
   Unpair on the Mac sends `revoke`: the relay closes that phone's door and the Mac deletes its K. A copied token opens
@@ -468,6 +564,94 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   a native app removes; and a passkey also accepts the phone's passcode and syncs through iCloud, which is weaker than
   GoSpark's key that needs Face ID alone.
 
+## Threads started by a webhook (item 109)
+
+This design first left webhooks out ("What should not be built", below): LINE and Linear already wait at the API, and
+nothing on the Mac took one. The owner asked for them on 26 Nov 2026 (`docs/t3code-parity.md`), so item 109 adds one
+narrow thing, built switched off: an address that starts one workflow the person allowed (item 91), in its careful lane,
+when a pull request opens on GitHub or a payment succeeds on Stripe, held at the API for up to a day while the Mac is
+away. The calls are in `docs/decisions/109-webhook-thread.md`.
+
+**What a person does.**
+
+1. Writes a workflow (`docs/code-editor.md`, "Workflows") whose file names its webhook: `"webhook":
+   "github.pull_request.opened"` or `"stripe.payment_intent.succeeded"`. The card shows "Starts when a pull request opens
+   on GitHub" under Steps and project, so Allow allows the trigger with the steps.
+2. With Reach this Mac from your phone on, presses Make a webhook address on the allowed workflow's card, under a
+   sentence that says what the server keeps.
+3. GitHub: the card shows the address and a secret the app made, once, and where they go (the repository's Settings ›
+   Webhooks, content type `application/json`, only Pull requests). Stripe: the card shows the address; the person adds it
+   in Stripe as an endpoint for `payment_intent.succeeded` and pastes the signing secret Stripe shows into the card.
+4. From then on each such event starts the workflow's run: a lane of its own at Kit's lowest level, the agent in its Ask
+   mode, every public, costly or irreversible step asking through `packages/approval-core`, as every workflow's run does.
+   While the Mac is away (asleep, the app closed, offline), the delivery waits at the API for up to 24 hours and the run
+   starts when the relay link comes back. Stop this address means no delivery starts it again: one already being started
+   when the press lands starts no lane (it is asked again after each wait, the lane's own branch read and folder included),
+   and a run whose agent has started goes on until it ends, Stop after this step is pressed, or its lane is closed.
+
+**The safety rules, and where each is enforced.**
+
+- **Signed, and checked at the door.** The address's own object checks each delivery's signature with that address's
+  secret before it reads anything else: GitHub's `X-Hub-Signature-256` (`sha256=` and the hex HMAC-SHA256 of the exact
+  body), Stripe's `Stripe-Signature` (any `v1` HMAC-SHA256 of `<t>.<body>`), each compared in constant time by
+  `crypto.subtle.verify`. Missing, malformed or wrong is 401 with no body, and so is an address that does not exist, so a
+  stranger cannot tell the two apart.
+- **Replays.** Each delivery's id is signed content, remembered at the address for 3 days and written before the delivery
+  goes on, so a second copy is an empty 200 that starts nothing: Stripe's event id, which its retries keep, and for GitHub
+  the SHA-256 of the signed body, which a redelivery keeps. GitHub signs no header, so its `X-GitHub-Delivery` is never
+  read: a captured body sent again with a new one is the same delivery (found by CodeRabbit's review of this item). Freshness covers the time after: GitHub signs no time, but a pull request's `created_at`
+  is inside the signed body, and one more than 24 hours old is refused; Stripe's signed `t` must be within 5 minutes.
+  Both windows are inside the 3 days, so a replayed delivery meets either the record or the window. The relay keeps a
+  held delivery under its address and id, and the Mac writes each id as seen before it starts anything (in storage, and in
+  memory for the app's run, should storage refuse the write), so neither of them starts a run twice either.
+- **The exact workflow allowed, and nothing else.** An address belongs to one workflow file, and that is kept on the Mac
+  (`manut.workflows.hooks`), never at the server. A delivery starts a run only through the `begin` that Run now and the
+  clock use: Workflows on, the file exactly the text allowed (whose `webhook` names this delivery's event), its project
+  still the repository's top folder allowed, one run at a time. Nobody pressed anything, so the lane is made as the app's
+  own doing (item 114) and is careful (item 77b). Nothing from the delivery reaches the agent: the Mac hears the address,
+  the delivery's id, its event (one of two names) and the time, and the run sends exactly the allowed steps. A pull
+  request's title or a payment's note never leaves the address's object, which keeps none of it.
+- **No secret in a URL.** The address is `https://<api>/v1/inbound/hook/<id>`, the id 32 random bytes the Mac makes. It
+  names no Mac, since host ids stay unpublished (threat model RT-2), and it is no credential: knowing it gets a stranger
+  only 401s. The secret goes to the server once, over the Mac's authenticated relay socket, and for GitHub it is shown
+  to the person once; the app keeps it nowhere.
+- **Asks.** No new ask path, no Allow from a webhook, no answer to an ask. A run waits at its first ask until the person
+  answers on the Mac, or on a paired phone with Face ID, as every workflow's run does.
+- **Off by default.** The route answers only while `RELAY_ENABLED` and `HOOKS_ENABLED` are both exactly `"1"`; otherwise
+  it falls through to what a path that does not exist answers, reading nothing. No environment sets `HOOKS_ENABLED`, and
+  `scripts/one-origin-contract.mjs` fails a config that does: the owner turns it on. While it is off the relay keeps no
+  new address (`hooks_off`) and its `ready` lists none, so the card says the server does not take webhooks yet.
+
+**The pieces.**
+
+- The Worker (`index.ts`): `POST /v1/inbound/hook/<id>`, counted by `HOOK_INBOUND_LIMITER` per source group before
+  anything is read, a body of at most 256 KB, handed to the address's object with only the headers its checks read.
+- `HookObject` (`hook-object.ts`), one for each address, named `hook:<id>`: `claim` (the Mac's host id, the kind and
+  the secret, written only by that Mac's relay object) and `seen:<delivery id>` for 3 days. It checks the signature,
+  the freshness and the event, and passes on the delivery's id, event and time. An address its Mac no longer keeps is
+  forgotten there and then.
+- `RelayObject` (`relay-object.ts`): the Mac's `hook` (claims the address's object for this Mac and keeps the id and kind
+  under `hooks`, never the secret), `unhook` and `taken`; `held:<address>:<delivery id>` for up to 24 hours, 10 for
+  each address; `delivery` to the Mac while its socket is up, and every held one after each `ready`, which lists the
+  addresses it keeps. Forgetting a Mac after 30 days lets its addresses go.
+- The Mac: `remote/link.ts` carries the messages, `remote/host.ts` keeps the relay's addresses in step with the
+  workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone), and
+  `workflows/hooks.ts` keeps which address starts which workflow and the ids seen, and hands a delivery to the runner.
+  Settings › Workflows shows it on each card.
+
+**What remains.** Whoever controls the API (the relay operator, or someone with the Cloudflare account) holds every
+address's secret, so they could start a workflow that has an address, as often as one run at a time allows; that run is
+careful and asks before anything that matters. Stop this address, or Stop allowing, means no further run starts; a run
+already going is ended by Stop after this step or by closing its lane (Stop allowing alone lets it finish). Letting an address go at
+the server is best effort: an address's object that never hears its release keeps the secret until its next delivery,
+which it then refuses and forgets. A run is started at most once per delivery, never twice: a delivery the Mac noted and
+then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was
+still being passed to the relay was answered 200, so a sender that does not retry by itself (GitHub) does not send it
+again; GitHub's own log shows the first one's failure, and Redeliver sends it again. A redelivery more than
+24 hours after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
+per-source limit counts every address's deliveries from one of them together. One payment service, chosen for its
+documented signing, until the owner names the one the shops use.
+
 ## Phases
 
 | Item | What it delivers | Needs the owner |
@@ -475,7 +659,7 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
 | 78a | `packages/remote-channel`: pairing, the session, the decision challenge, each with its refusals tested (a wrong K, swapped keys, a changed, repeated or reordered message, a challenge used twice or late, a passkey answer with the wrong origin or no Face ID) | Nothing |
 | 78b | The Mac side and Settings, Sharing and access: consent, the QR code, the Allow card, the phone list, Unpair; tested against a fake socket, and through the real relay object in the API's tests, where no readable text may cross | Nothing |
 | 78c | The phone's Your Mac tab, with catch-up from the journal and the greyed view; two browsers against a local relay | The dev relay turned on, and a real iPhone check |
-| 78d | A push with no content ("Your Mac needs you") when an ask opens and no phone is connected | The relay on, and a push key made as a Wrangler secret |
+| 78d | A push with no content ("Your Mac needs you") when an ask opens and no phone is connected. Built (above), on in dev only (the owner, 27 Nov 2026) | The lead makes the push key as Wrangler secrets and turns the dev relay on; the owner tries it on an iPhone from the Home Screen |
 | 78f | The Tailscale road. First the read-only `tailscale.rs` and Settings' four states, tested with a stand-in CLI whose call log shows only `status --json`. Then `remote_door.rs`, the serve entry, the phone's second road and the 1.5 second race | The first part, nothing. The door: a tailnet, an iPhone and an Android phone |
 
 ## What the owner decides or provides
@@ -498,16 +682,23 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   forgets a Mac 30 days after it last saw it.
 - **Push key:** one key pair for Web Push, made by us and kept as a Wrangler secret. No outside account.
 - **Apple:** nothing for this version. Web Push works on iOS 16.4 and later from the Home Screen.
+- **Webhooks (item 109):** turning `HOOKS_ENABLED` on beside the relay, in dev first; and, if a payment should start a
+  workflow, which payment service the shops use (Stripe is built because its signing is documented; payments stay
+  parked, item 189).
 
 ## What should not be built
 
 - **Network access as a port on the local network.** The other apps have it because one is a web server and the
   other a native phone app. A page loaded over plain HTTP on the local network is not a secure context, so the browser
   blocks the encryption and passkeys this design needs, and it would open a port on shop Wi-Fi that customers share.
-  Tailscale is built instead, under its HTTPS name (the second road, above).
+  Tailscale is built instead, under its HTTPS name (the second road, above). Still true for the phone page. Item 108j
+  (30 Nov 2026, the owner's yes) opens one narrow door for the desktop app only, off until a person turns it on, never
+  announced and on private addresses alone: `docs/multi-machine.md`, part 3.
 - **A hosted connect service with a count of tunnels.** That is the other app's paid tunnel for each machine. This
   relay has no slots to count.
-- **Webhooks held while offline.** LINE and Linear already arrive at the Worker (`/v1/inbound/`) and wait there.
+- **Webhooks held while offline.** LINE and Linear already arrive at the Worker (`/v1/inbound/`) and wait there. Item
+  109 later built one narrow kind at the owner's ask, switched off: an address that starts one allowed workflow ("Threads
+  started by a webhook", above).
 - **Live Activities.** Only a native iPhone app can have them.
 - **The preview as a public address.** It would make a page with sample secrets public and the relay a free tunnel.
   Later it could open only on a paired phone.

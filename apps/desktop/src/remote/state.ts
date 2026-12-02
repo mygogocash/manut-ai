@@ -12,11 +12,33 @@ import { getStore } from "../state/store";
 import { fromStore, storeActions } from "./fromStore";
 import { healthProbe, pageSocket, shellKeyring } from "./fromShell";
 import { RemoteMac, type RemoteMacDeps, type RemoteSnapshot } from "./host";
+import { localPushStore } from "./push";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import type { DoorEvent, DoorShell } from "./door";
+import { MachineViews } from "./views";
+import { previewViewHost, simulatorViewHost, viewHosts } from "./viewsShell";
+import { machineSimulators } from "./simulators";
+import { MachineTerminals } from "./terminals";
+import { getShellHost } from "../terminal/host";
+import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
+import { localMoves } from "./localMoves";
+import { MachineUpdater, machineUpdateHost } from "./update";
+import { reserveMachineUpdate } from "./updateGate";
+import { holdResumeForMachineUpdate } from "../app/resumeBoot";
+import { awakeEnabled } from "../lib/power";
+import { gather, systemFacts } from "../report/gather";
+import { buildReport } from "../report/report";
+import { machineText } from "./manage";
+import { getSessions } from "../sessions/sessions";
+import { getHost } from "../sessions/host";
+import { accountHost } from "../settings/accounts/native";
+import { accountGroups } from "../settings/accounts/useAccounts";
+import { ACCOUNT_CLI, accountFor } from "../sessions/sessionPure";
+import type { ProjectIdentity } from "./work";
+import { appHookDesk } from "../workflows/hooks";
 
-export const REMOTE_KEY = "manut.remote";
+const REMOTE_KEY = "manut.remote";
 /** The version of the consent sheet's words. Raise it whenever their promise changes. */
 export const CONSENT_VERSION = 1;
 
@@ -55,7 +77,7 @@ export function consentCovers(choice: RemoteChoice, version = CONSENT_VERSION): 
 }
 
 /** The Tailscale road's own choice (item 78f-2b): on or off, and the version of its consent sheet the person accepted. */
-export const TAILSCALE_KEY = "manut.remote.tailscale";
+const TAILSCALE_KEY = "manut.remote.tailscale";
 /** Raise it whenever the Tailscale sheet's promise changes. */
 export const TAILSCALE_CONSENT_VERSION = 1;
 
@@ -98,6 +120,72 @@ function shellDoor(): DoorShell | undefined {
   };
 }
 
+/** The local-network road's own choice (item 108j, R9): on or off, and the version of its consent sheet the person accepted.
+ *  Kept apart from the main switch and from Tailscale's, and with no address in it: where the door listens is read from the
+ *  machine each time it opens. */
+export const LOCAL_KEY = "manut.remote.local";
+/** The version of the local road's consent sheet, which the shell asks for again when the door opens (`local_door.rs`).
+ *  Raise both together whenever the promise its words make changes. */
+export const LOCAL_CONSENT_VERSION = 1;
+
+/** The kept choice. Anything unreadable is off with no consent: the safe reading of "we do not know" is "ask". */
+export function readLocalChoice(store: Storage | undefined = browserStore()): RemoteChoice {
+  try {
+    const value = JSON.parse(store?.getItem(LOCAL_KEY) ?? "null");
+    const consent = value?.consent;
+    return { on: value?.on === true, consent: Number.isSafeInteger(consent?.at) && consent.at >= 0 && Number.isSafeInteger(consent?.version)
+      ? { at: consent.at, version: consent.version } : null };
+  } catch { return { on: false, consent: null }; }
+}
+
+function writeLocalChoice(choice: RemoteChoice): void {
+  try { browserStore()?.setItem(LOCAL_KEY, JSON.stringify(choice)); } catch { /* Not kept: the road reads as off at the next launch, which opens nothing it should not. */ }
+}
+
+/** The shell's local-network door (src-tauri/src/local_door.rs), in the desktop app only. */
+function shellLocalDoor(): DoorShell<string[]> | undefined {
+  if (!inTauri()) return undefined;
+  const invoke = async <T>(cmd: string, args?: Record<string, unknown>) => (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
+  // Serialize on and off so a late IPC reply cannot reopen a road after its switch went off.
+  let changes: Promise<unknown> = Promise.resolve();
+  const change = <T,>(run: () => Promise<T>): Promise<T> => {
+    const result = changes.catch(() => undefined).then(run);
+    changes = result;
+    return result;
+  };
+  return {
+    on: (hostId, _origin, onEvent) => change(async () => {
+      const { Channel } = await import("@tauri-apps/api/core");
+      const channel = new Channel<DoorEvent>(); channel.onmessage = onEvent;
+      return invoke<string[]>("local_door_on", { hostId, consent: LOCAL_CONSENT_VERSION, onEvent: channel });
+    }),
+    off: () => change(() => invoke<void>("local_door_off")),
+    devices: (devices) => invoke<boolean>("local_door_devices", { devices }),
+    status: (state) => invoke<boolean>("local_door_status", { state }),
+    send: (stream, data) => invoke<boolean>("local_door_send", { stream, data }),
+    close: (stream) => invoke<boolean>("local_door_close", { stream }),
+  };
+}
+
+/** The person accepted the local road's sheet and turned the road on. */
+export async function acceptLocalAndTurnOn(now = Date.now()): Promise<boolean> {
+  writeLocalChoice({ on: true, consent: { at: now, version: LOCAL_CONSENT_VERSION } });
+  return remoteMac().turnLocalOn();
+}
+
+/** The local road went on with its consent already given; refused (false) without it, and the page shows the sheet. */
+export async function turnLocalOn(): Promise<boolean> {
+  const choice = readLocalChoice();
+  if (!consentCovers(choice, LOCAL_CONSENT_VERSION)) return false;
+  writeLocalChoice({ ...choice, on: true });
+  return remoteMac().turnLocalOn();
+}
+
+export function turnLocalOff(): void {
+  writeLocalChoice({ ...readLocalChoice(), on: false });
+  remote?.turnLocalOff();
+}
+
 let remote: RemoteMac | null = null;
 let snapshot: RemoteSnapshot | null = null;
 const listeners = changes();
@@ -111,25 +199,95 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
     const setting = readRuntimeSetting();
     const origin = setting.mode === "connected" ? setting.origin : null;
     const store = getStore();
+    const sessions = getSessions();
+    const readActivity = () => machineActivity({ store, sessions });
+    const updater = new MachineUpdater({
+      host: machineUpdateHost(), read: readActivity,
+      stop: async (token) => {
+        if (!readActivity().turns.some((turn) => turn.id === token)) return "changed";
+        const [key, revision] = JSON.parse(token) as [string, string];
+        // Only a turn that is still exactly the one shown may be interrupted by this confirmation.
+        if (store.getState().chats[key]?.turn?.id !== revision) return "not_taken";
+        return storeActions(store).stop(key);
+      },
+      acquireIdle: () => {
+        const release = reserveMachineUpdate();
+        if (!release) return null;
+        const current = readActivity();
+        if (current.turns.length || current.asks) { release(); return null; }
+        return release;
+      },
+      holdResume: holdResumeForMachineUpdate,
+      now: () => Date.now(),
+      timers: { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) },
+      changed: () => { if (made?.isOn) made.publish(); },
+    });
+    let facts: ReturnType<typeof systemFacts> | null = null;
+    const terminals = new MachineTerminals(getShellHost(), terminalFolder(knownMachineProjects({ sessions, host: getHost() })),
+      { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) });
     made = new RemoteMac({
       keyring: shellKeyring(),
       origin,
       connect: pageSocket,
       probe: origin ? healthProbe(origin) : async () => "unknown",
+      terminals,
+      // A preview's window (108g) and a phone simulator's screen (item 110) are both views; the simulators' own list and
+      // power are served beside them while the shell has the tools' commands.
+      ...(inTauri() ? { views: new MachineViews(viewHosts(previewViewHost(), simulatorViewHost()), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
+      ...(inTauri() ? { simulators: machineSimulators() } : {}),
+      ...(localMoves() ? { moves: localMoves()! } : {}),
       chats: fromStore(store),
       actions: storeActions(store),
+      manage: {
+        report: async () => machineText(buildReport(await gather())),
+        update: (now, turns, may, version) => updater.request(now, turns, may, version),
+      },
+      work: fromMachine({
+        sessions, store, host: getHost(),
+        telemetry: async () => {
+          // A slow release feed must not hold status past the client's request timeout.
+          void updater.refresh();
+          facts ??= systemFacts().catch(() => ({ app: "", macos: "", chip: "" }));
+          // Reuse the shell's existing read-only system-name command, without exposing an address or a path.
+          const name = inTauri() ? await (await import("@tauri-apps/api/core")).invoke<string>("host_name").catch(() => "") : "";
+          return { name, version: (await facts).app, keepAwake: awakeEnabled(), update: updater.snapshot() };
+        },
+        identity: async (cwd) => {
+          if (!inTauri()) return null;
+          const { invoke } = await import("@tauri-apps/api/core");
+          return invoke<ProjectIdentity | null>("machine_project", { cwd });
+        },
+        signedIn: async (agent) => {
+          const cli = ACCOUNT_CLI[agent];
+          return cli ? (await accountHost().status(cli, accountFor(accountGroups(), agent) ?? "default"))?.logged_in === true
+            : (await getHost().providerSignin?.(agent))?.logged_in === true;
+        },
+      }),
       now: () => Date.now(),
       door: shellDoor(),
+      localDoor: shellLocalDoor(),
+      pushes: localPushStore(),
+      // Webhook addresses (item 109): a delivery the relay held starts its workflow only through the workflows' own checks.
+      hooks: appHookDesk,
+    });
+    let wasOn = false;
+    made.subscribe((value) => {
+      if (value.on === wasOn) return;
+      wasOn = value.on;
+      if (value.on) void updater.refresh();
+      else updater.dispose();
     });
     // Phones watching a chat hear what moved, a quarter of a second at most after the store changed.
     let pending: ReturnType<typeof setTimeout> | null = null;
-    store.subscribe(() => {
+    const publish = () => {
       if (pending !== null || !made.isOn) return;
       pending = setTimeout(() => {
         pending = null;
         made.publish();
       }, 250);
-    });
+    };
+    store.subscribe(publish);
+    sessions.subscribe(publish);
   }
   remote = made;
   snapshot = made.snapshot();
@@ -164,6 +322,9 @@ export async function turnOn(): Promise<boolean> {
 
 export function turnOff(): void {
   writeChoice({ ...readChoice(), on: false });
+  // The local road goes with the main switch and stays off when the main switch comes back: a door on a shared network is
+  // opened again only by the person's own press, never by a switch they turned off a day ago (R9).
+  writeLocalChoice({ ...readLocalChoice(), on: false });
   remote?.turnOff();
 }
 
@@ -187,14 +348,16 @@ export function turnTailscaleOff(): void {
 }
 
 /** At launch: turns the switch back on only for a person who turned it on, under the sheet as it reads now, and then the
- *  Tailscale road only for a person who turned that on too, under its own sheet. */
+ *  Tailscale road, and the local-network road, only for a person who turned each on too, under its own sheet. */
 export function resumeRemote(): void {
   const choice = readChoice();
   if (!(choice.on && consentCovers(choice))) return;
   const ts = readTailscaleChoice();
+  const local = readLocalChoice();
   void remoteMac()
     .turnOn()
     .then(() => (ts.on && consentCovers(ts, TAILSCALE_CONSENT_VERSION) ? remoteMac().turnTailscaleOn() : false))
+    .then(() => local.on && consentCovers(local, LOCAL_CONSENT_VERSION) ? remoteMac().turnLocalOn() : false)
     .catch(() => undefined);
 }
 
@@ -202,10 +365,18 @@ function subscribe(listener: () => void): () => void {
   return listeners.subscribe(listener);
 }
 
+/** What a page drawn away from the app (react-dom/server, as Settings' own tests draw every page) is given: switched off, with
+ *  nothing made. Item 109's Workflows page reads the relay link too, and is drawn that way. */
+const SERVER_SNAPSHOT: RemoteSnapshot = { on: false, link: "stopped", pairing: { phase: "idle" }, phones: [], tailscale: { state: "off" } };
+
 /** The Settings page's view, kept the same object until something changes. */
 export function useRemote(): RemoteSnapshot {
-  return useSyncExternalStore(subscribe, () => {
-    if (!snapshot) remoteMac();
-    return snapshot as RemoteSnapshot;
-  });
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!snapshot) remoteMac();
+      return snapshot as RemoteSnapshot;
+    },
+    () => SERVER_SNAPSHOT,
+  );
 }

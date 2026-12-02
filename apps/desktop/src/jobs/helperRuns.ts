@@ -138,7 +138,7 @@ export interface RunDeps {
 const NONE: readonly HelperRun[] = [];
 
 /** How often the budget's clock is read while a helper works. A stop may come up to this late, never early. */
-export const TICK_MS = 2_000;
+const TICK_MS = 2_000;
 
 /** What the runtime keeps of a running helper lane beside what the card shows. */
 interface Live {
@@ -154,8 +154,10 @@ interface Live {
 export function createHelperRuns(deps: RunDeps) {
   /** every run, by round, in helper order */
   const runs = new Map<string, HelperRun[]>();
-  /** the leads with rounds, in the order their first round was approved */
-  const leads: string[] = [];
+  /** The leads keep their first-approved order, with issue lanes appended to the same admission list. Helpers wait only in the
+   *  rules' rounds, so later rounds of a lead keep 102h's ordering too. */
+  const queue: ({ kind: "helpers"; lead: string } | { kind: "task"; id: string; start: () => Promise<boolean> })[] = [];
+  const tasks = new Set<string>();
   const bySession = new Map<string, { round: string; index: number }>();
   const live = new Map<string, Live>();
   const jobs = new Map<string, string>();
@@ -194,8 +196,8 @@ export function createHelperRuns(deps: RunDeps) {
     }
     return n;
   };
-  /** How many agents of this design run now: every helper out in a round, across every lead, and Ask several's working lanes. */
-  const running = () => leads.reduce((n, lead) => n + deps.rounds(lead).rounds.reduce((m, r) => m + r.out.length, 0), 0) + deps.othersRunning();
+  /** Every helper out in a round, across every lead, Ask several's working lanes, and issue lanes with reserved places. */
+  const running = () => queue.reduce((n, entry) => n + (entry.kind === "helpers" ? deps.rounds(entry.lead).rounds.reduce((m, r) => m + r.out.length, 0) : 0), 0) + deps.othersRunning() + tasks.size;
 
   /** The lead's helper lanes share one job, saved with each, so a restart keeps them together. */
   const jobOf = (lead: string): string => {
@@ -256,6 +258,7 @@ export function createHelperRuns(deps: RunDeps) {
   const notStartable = (row: HelperRow): string | null => {
     if (row.problem === "unknown") return tr("helpers.run.why.unknown", { name: row.asked ?? row.agent });
     if (row.problem === "notInstalled") return tr("helpers.run.why.notInstalled", { agent: agentDef(row.agent).label });
+    if (row.problem === "noAsks") return tr("ss.noAskPath", { agent: agentDef(row.agent).label });
     const limit = agentLimit(deps.groups(), row.agent as never);
     if (limit) {
       return limit.until
@@ -304,7 +307,7 @@ export function createHelperRuns(deps: RunDeps) {
     idleTimer();
   };
 
-  /** Starts every waiting helper this Mac has room for, across every lead, in the order the rounds were approved. */
+  /** Admits helpers in their original lead order and issue lanes from the same list, as this Mac has room. */
   let pumping = false;
   let again = false;
   const pump = async (): Promise<void> => {
@@ -317,20 +320,49 @@ export function createHelperRuns(deps: RunDeps) {
       do {
         again = false;
         const n = await cap();
-        for (const lead of leads) {
-          for (;;) {
-            const took = startNext(deps.rounds(lead), running(), n);
-            if (!took.next) break;
-            deps.setRounds(lead, took.rounds);
-            const { round, index } = took.next;
-            patch(round, index, { state: "starting" });
-            making = making.then(() => launch(lead, round, index)).catch(() => undefined);
+        for (const entry of queue) {
+          if (entry.kind === "task") {
+            if (tasks.has(entry.id) || running() >= n) continue;
+            // Reserve before making the folder, so an async start cannot admit another lane over the cap.
+            tasks.add(entry.id);
+            making = making.then(async () => {
+              if (!tasks.has(entry.id)) return;
+              // The sessions callback records failures on the lane and returns false for a refused start.
+              if (await entry.start()) return;
+              releaseTask(entry.id);
+            });
+            emit();
+          } else {
+            const { lead } = entry;
+            for (;;) {
+              const took = startNext(deps.rounds(lead), running(), n);
+              if (!took.next) break;
+              deps.setRounds(lead, took.rounds);
+              const { round, index } = took.next;
+              patch(round, index, { state: "starting" });
+              making = making.then(() => launch(lead, round, index)).catch(() => undefined);
+            }
           }
         }
       } while (again);
     } finally {
       pumping = false;
     }
+  };
+
+  /** Only an issue leaving the queue returns its place here. Other sessions keep 102h's own event and close paths. */
+  const releaseTask = (id: string) => {
+    const index = queue.findIndex((entry) => entry.kind === "task" && entry.id === id);
+    if (index < 0) return;
+    queue.splice(index, 1);
+    tasks.delete(id);
+    emit();
+    void pump();
+  };
+
+  /** Ask several can free capacity for a waiting issue, without changing when a queue of helpers alone is pumped. */
+  const wakeTasks = (id: string) => {
+    if (deps.rec(id)?.job && queue.some((entry) => entry.kind === "task" && !tasks.has(entry.id))) void pump();
   };
 
   /** The clock runs while any helper runs, and stops when none does. */
@@ -464,10 +496,26 @@ export function createHelperRuns(deps: RunDeps) {
   };
 
   return {
+    /** Issue lanes use this scheduler, but keep their ordinary chat's asks, turns and lifecycle. */
+    enqueueTask(id: string, start: () => Promise<boolean>): void {
+      if (queue.some((entry) => entry.kind === "task" && entry.id === id)) return;
+      queue.push({ kind: "task", id, start });
+      emit();
+      void pump();
+    },
+    taskQueued: (id: string): boolean => queue.some((entry) => entry.kind === "task" && entry.id === id),
+    /** The same reservations and waiting entries admission uses, including helpers whose draft does not exist yet. */
+    load: (): { working: number; waiting: number } => ({ working: running(), waiting: queue.reduce((n, entry) => n + (entry.kind === "helpers" ? deps.rounds(entry.lead).waiting.length : tasks.has(entry.id) ? 0 : 1), 0) }),
+    taskCounts(n: number): { now: number; waiting: number } {
+      const ahead = queue.reduce((n, entry) => n + (entry.kind === "helpers" ? deps.rounds(entry.lead).waiting.length : tasks.has(entry.id) ? 0 : 1), 0);
+      const room = Math.max(0, (atOnce ?? agentsAtOnce(null)) - running() - ahead);
+      const now = Math.min(n, room);
+      return { now, waiting: n - now };
+    },
     /** Item 102e's hand-off: a round the person approved with Start helpers. Its helper lanes start as this Mac has room. */
     approved(r: HelperRoundApproved): void {
       if (runs.has(r.round)) return;
-      if (!leads.includes(r.lead)) leads.push(r.lead);
+      if (!queue.some((entry) => entry.kind === "helpers" && entry.lead === r.lead)) queue.push({ kind: "helpers", lead: r.lead });
       runs.set(
         r.round,
         r.helpers.map((row, index): HelperRun => ({ lead: r.lead, round: r.round, index, row, state: "waiting" })),
@@ -475,8 +523,12 @@ export function createHelperRuns(deps: RunDeps) {
       emit();
       void pump();
     },
-    /** An event of session `id`'s agent, after the sessions store handled it. Only a helper lane's are read. */
+    /** After the session handled an event: return an issue's place, or read a helper's budget and report as before. */
     event(id: string, ev: ChatEvent): void {
+      if (ev.event === "turn.end" || ev.event === "exit") {
+        if (tasks.has(id)) releaseTask(id);
+        else wakeTasks(id);
+      }
       const l = live.get(id);
       if (!l || !bySession.has(id)) return;
       const run = runOf(id);
@@ -534,13 +586,15 @@ export function createHelperRuns(deps: RunDeps) {
     /** Session `id` closed: a helper lane that had not reported is back as stopped by the person; a lead's waiting helpers leave the
      *  queue and its running ones stop, and nothing of theirs lands (R11). */
     closed(id: string): void {
+      releaseTask(id);
+      wakeTasks(id);
       if (bySession.has(id)) {
         gone(id, true);
         bySession.delete(id);
         live.delete(id);
         return;
       }
-      if (!leads.includes(id)) return;
+      if (!queue.some((entry) => entry.kind === "helpers" && entry.lead === id)) return;
       for (const [round, list] of runs) if (list[0]?.lead === id) void this.stopAll(round);
     },
     /** Session `id` is a helper lane of a round run here. */
@@ -568,5 +622,3 @@ export function createHelperRuns(deps: RunDeps) {
     budgetOf: (id: string): Budget | null => live.get(id)?.budget ?? null,
   };
 }
-
-export type HelperRuns = ReturnType<typeof createHelperRuns>;

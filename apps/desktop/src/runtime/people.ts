@@ -32,7 +32,7 @@ export interface ShopHelper {
 
 /** `expired`: never used in its 7 days. An invite that was used is a helper now, and one that was cancelled is gone, so the
  *  runtime lists only these two. */
-export type InviteState = "pending" | "expired";
+type InviteState = "pending" | "expired";
 
 /** An invite that waits, or that ran out. */
 export interface ShopInvite {

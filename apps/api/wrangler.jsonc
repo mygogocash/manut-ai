@@ -14,9 +14,21 @@
   // every OFC-21 sharing route refuses until officeSharing is turned on.
   // SHOP_FEED is unset too: GET /v1/feed, a shop's live feed, answers 403
   // feature_disabled until the operator turns shopFeed on (docs/turning-on.md).
-  // RELAY_ENABLED is deliberately unset in every environment: until the owner
-  // turns the relay on at gate G3, every /relay/ route answers 503
-  // relay_disabled (docs/relay-protocol-v1.md, the kill switch).
+  // RELAY_ENABLED is set in dev only (the owner, 27 Nov 2026, for item 78d: the
+  // relay on in dev, to try the phone link and its push). It stays unset in
+  // staging and production, where every /relay/ route answers 503
+  // relay_disabled until the owner turns the relay on there
+  // (docs/relay-protocol-v1.md, the kill switch).
+  // HOOKS_ENABLED is set nowhere, dev included (item 109): until the owner
+  // turns webhooks on, /v1/inbound/hook/<id> answers what a path that does not
+  // exist answers and the relay keeps no webhook address. It needs
+  // RELAY_ENABLED too. scripts/one-origin-contract.mjs fails a config that
+  // sets it, so turning it on is a change to that check as well.
+  // The relay's Web Push key (item 78d, src/web-push.ts) is two Wrangler
+  // secrets, never in this file: WEB_PUSH_PRIVATE_KEY (base64url of the P-256
+  // scalar) and WEB_PUSH_PUBLIC_KEY (base64url of the 65-byte point), put
+  // together with `wrangler secret bulk` (docs/remote-access.md). Until both
+  // are set the relay sends no push and /v1/health offers no key.
   // Manut AI pilot (docs/pilot-api.md): three settings, none of them in this
   // file. APPROVAL_LINK_SECRET signs the owner's approval links and is a
   // Wrangler secret (`wrangler secret put APPROVAL_LINK_SECRET`, at least 32
@@ -37,13 +49,19 @@
   // shop's monthly cap in satang, 20000 when unset). None is set here yet.
   // Signing in by email (docs/pilot-api.md, "Signing in by email") is built
   // and off: both of its routes answer email_not_configured until the var
-  // EMAIL_SIGN_IN is "on", a sender is bound and APPROVAL_LINK_SECRET is set.
-  // The sender is Cloudflare Email Service's binding, "send_email" with the
-  // name EMAIL, and the vars EMAIL_FROM_ADDRESS and EMAIL_FROM_NAME, which
-  // owners see. None of them is set in any environment: turning it on needs
-  // the owner's yes, the Workers Paid plan and a sending domain the owner
-  // controls. Its limiter, AUTH_CODE_LIMITER, is bound everywhere already, so
-  // the route is limited before it answers even while it is off.
+  // EMAIL_SIGN_IN is "on", RESEND_API_KEY is set, EMAIL_FROM_ADDRESS is an
+  // address and APPROVAL_LINK_SECRET is set. Codes go out through Resend's
+  // HTTP API (the owner, 2 Dec 2026), so nothing is bound here for it:
+  // RESEND_API_KEY is a Wrangler secret (`wrangler secret put
+  // RESEND_API_KEY`, a key with sending access only), never in this file, and
+  // EMAIL_FROM_ADDRESS and EMAIL_FROM_NAME, which owners see, are vars, the
+  // address on a domain verified in Resend. None of them is set in any
+  // environment: turning it on needs the owner's yes, a Resend account and a
+  // domain verified in it. Its limiter, AUTH_CODE_LIMITER, is bound
+  // everywhere already, so the route is limited before it answers even while
+  // it is off. The exact lines for dev, and the model gateway's, are in
+  // docs/turning-on.md, "Turning on for Cohort A";
+  // scripts/one-origin-contract.mjs checks them.
   // TEST_EMAIL_OUTBOX, like TEST_JWKS_JSON, belongs in wrangler.test.json
   // only: the dev deploy check refuses any config that sets a TEST_ var.
   // Google Sheets for Ton's books (docs/connectors.md, 4b): the owner's own
@@ -65,6 +83,26 @@
   // Skill links (item 84) are the same links for bundles of skills, behind
   // skillLinks as well (default the var SKILL_LINKS, which no environment
   // sets), so pages can be allowed and skills not.
+  // Buddy's chat on the owner's session (docs/pilot-api.md, "Chat") is built
+  // and off: POST /v1/chat/messages answers feature_disabled until the
+  // operator turns buddyChat on. Its default, the var BUDDY_CHAT, is unset in
+  // every environment, dev included, as the other switches are: each message
+  // is a model call billed to the shop's cap, so turning it on is the owner's
+  // call. With it on and no ANTHROPIC_API_KEY, a message answers
+  // not_configured. Its limiter, CHAT_LIMITER, is bound everywhere and counts
+  // every call under /v1/chat/ per source address before the owner's session is
+  // read, even while the switch is off, since the reads stay open.
+  // Stripe payment links for the ฿499 subscription (docs/pilot-api.md,
+  // "Stripe payment links") are built and off: the operator's
+  // subscription-checkouts route answers feature_disabled, and Stripe's webhook
+  // at /v1/inbound/stripe an empty 404, until the operator turns stripePayments
+  // on. Its default, the var STRIPE_PAYMENTS, is unset in every environment.
+  // STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are Wrangler secrets
+  // (`wrangler secret put STRIPE_SECRET_KEY`, then the webhook's signing
+  // secret), never in this file; until each is set its route answers 503 and
+  // nothing reaches Stripe. Its limiter, STRIPE_INBOUND_LIMITER, is bound
+  // everywhere and counts the webhook per source address before the switch is
+  // read (docs/turning-on.md, "Stripe payments (test mode first)").
   "main": "src/index.ts",
   "compatibility_date": "2026-09-16",
   // One origin for the pilot (docs/pilot-api.md): this Worker is the front
@@ -84,12 +122,25 @@
   "observability": {
     "enabled": true
   },
+  // The owners' morning brief on LINE (src/owner-line.ts, docs/pilot-api.md):
+  // cron runs in UTC, so 01:00 is 08:00 in Bangkok (UTC+7 all year), and the
+  // 01:30 run retries what the first could not finish. Neither sends a shop's
+  // brief twice. It sends nothing while the ownerLine flag is off (OWNER_LINE
+  // is unset in every environment). Both runs are one trigger: the Workers
+  // Free plan allows five cron triggers in the whole account, and three
+  // environments of two each would need six. Each environment repeats it
+  // below, so no environment depends on what it inherits.
+  "triggers": {
+    "crons": ["0,30 1 * * *"]
+  },
   // Separate objects per environment from the first deploy: retrofitting
   // environments after production objects hold data is the expensive version.
   "env": {
     "dev": {
       "name": "manut-api-dev",
       "services": [{"binding": "WEB", "service": "manut-web-dev"}],
+      // The owners' morning brief: 08:00 and 08:30 in Bangkok, one trigger (see "triggers" above).
+      "triggers": {"crons": ["0,30 1 * * *"]},
       // The owner's manut.xyz zone on Cloudflare (docs/decisions.md). The API
       // Worker owns the whole host as its custom domain and hands every page
       // to the pages Worker, so the links it mints point here too.
@@ -97,6 +148,9 @@
       "vars": {
         "WEB_ORIGIN": "https://dev.manut.xyz",
         "PUBLIC_API_ORIGIN": "https://dev.manut.xyz",
+        // The phone relay's kill switch, on in dev only (the owner, 27 Nov
+        // 2026, item 78d). Exactly "1" turns it on; anything else is off.
+        "RELAY_ENABLED": "1",
         // The audience of the Access application "Manut AI dev console"
         // (dev.manut.xyz/ops and dev.manut.xyz/v1/admin, allowing only the
         // owner's email). An audience tag identifies the application and is
@@ -111,7 +165,8 @@
           {"name": "SCHEDULES", "class_name": "ScheduleObject"},
           {"name": "TENANT", "class_name": "TenantObject"},
           {"name": "COMPANY", "class_name": "CompanyObject"},
-          {"name": "RELAY", "class_name": "RelayObject"}
+          {"name": "RELAY", "class_name": "RelayObject"},
+          {"name": "HOOK", "class_name": "HookObject"}
         ]
       },
       "ratelimits": [
@@ -143,6 +198,14 @@
         {
           "name": "LINEAR_INBOUND_LIMITER",
           "namespace_id": "2026112308",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        },
+        {
+          "name": "HOOK_INBOUND_LIMITER",
+          "namespace_id": "2026112366",
           "simple": {
             "limit": 300,
             "period": 60
@@ -239,12 +302,32 @@
             "limit": 120,
             "period": 60
           }
+        },
+        // Buddy's chat (chat.ts): every call under /v1/chat/, any method, per source address, before the owner's session is read.
+        {
+          "name": "CHAT_LIMITER",
+          "namespace_id": "2026112358",
+          "simple": {
+            "limit": 60,
+            "period": 60
+          }
+        },
+        // Stripe's webhook (stripe-payments.ts), per source address, before the stripePayments switch is read.
+        {
+          "name": "STRIPE_INBOUND_LIMITER",
+          "namespace_id": "2026112362",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
         }
       ]
     },
     "staging": {
       "name": "manut-api-staging",
       "services": [{"binding": "WEB", "service": "manut-web-staging"}],
+      // The owners' morning brief: 08:00 and 08:30 in Bangkok, one trigger (see "triggers" above).
+      "triggers": {"crons": ["0,30 1 * * *"]},
       "durable_objects": {
         "bindings": [
           {"name": "TASK", "class_name": "TaskObject"},
@@ -253,7 +336,8 @@
           {"name": "SCHEDULES", "class_name": "ScheduleObject"},
           {"name": "TENANT", "class_name": "TenantObject"},
           {"name": "COMPANY", "class_name": "CompanyObject"},
-          {"name": "RELAY", "class_name": "RelayObject"}
+          {"name": "RELAY", "class_name": "RelayObject"},
+          {"name": "HOOK", "class_name": "HookObject"}
         ]
       },
       "ratelimits": [
@@ -285,6 +369,14 @@
         {
           "name": "LINEAR_INBOUND_LIMITER",
           "namespace_id": "2026112313",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        },
+        {
+          "name": "HOOK_INBOUND_LIMITER",
+          "namespace_id": "2026112367",
           "simple": {
             "limit": 300,
             "period": 60
@@ -381,12 +473,32 @@
             "limit": 120,
             "period": 60
           }
+        },
+        // Buddy's chat (chat.ts): every call under /v1/chat/, any method, per source address, before the owner's session is read.
+        {
+          "name": "CHAT_LIMITER",
+          "namespace_id": "2026112359",
+          "simple": {
+            "limit": 60,
+            "period": 60
+          }
+        },
+        // Stripe's webhook (stripe-payments.ts), per source address, before the stripePayments switch is read.
+        {
+          "name": "STRIPE_INBOUND_LIMITER",
+          "namespace_id": "2026112363",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
         }
       ]
     },
     "prod": {
       "name": "manut-api-prod",
       "services": [{"binding": "WEB", "service": "manut-web-prod"}],
+      // The owners' morning brief: 08:00 and 08:30 in Bangkok, one trigger (see "triggers" above).
+      "triggers": {"crons": ["0,30 1 * * *"]},
       "durable_objects": {
         "bindings": [
           {"name": "TASK", "class_name": "TaskObject"},
@@ -395,7 +507,8 @@
           {"name": "SCHEDULES", "class_name": "ScheduleObject"},
           {"name": "TENANT", "class_name": "TenantObject"},
           {"name": "COMPANY", "class_name": "CompanyObject"},
-          {"name": "RELAY", "class_name": "RelayObject"}
+          {"name": "RELAY", "class_name": "RelayObject"},
+          {"name": "HOOK", "class_name": "HookObject"}
         ]
       },
       "ratelimits": [
@@ -427,6 +540,14 @@
         {
           "name": "LINEAR_INBOUND_LIMITER",
           "namespace_id": "2026112318",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        },
+        {
+          "name": "HOOK_INBOUND_LIMITER",
+          "namespace_id": "2026112368",
           "simple": {
             "limit": 300,
             "period": 60
@@ -523,6 +644,24 @@
             "limit": 120,
             "period": 60
           }
+        },
+        // Buddy's chat (chat.ts): every call under /v1/chat/, any method, per source address, before the owner's session is read.
+        {
+          "name": "CHAT_LIMITER",
+          "namespace_id": "2026112360",
+          "simple": {
+            "limit": 60,
+            "period": 60
+          }
+        },
+        // Stripe's webhook (stripe-payments.ts), per source address, before the stripePayments switch is read.
+        {
+          "name": "STRIPE_INBOUND_LIMITER",
+          "namespace_id": "2026112364",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
         }
       ]
     }
@@ -554,7 +693,15 @@
   // account's limiters yet. Artifact links' public read comes next
   // (2026112353 here, 54, 55 and 56 in dev, staging and prod; artifacts.ts),
   // per source address on the artifact origin's host; not checked against the
-  // account's limiters either.
+  // account's limiters either. Buddy's chat follows (2026112357 here, 58, 59
+  // and 60 in dev, staging and prod; chat.ts, item 143), per source address,
+  // before the owner's session is read; not checked against the account's
+  // limiters either. Stripe's webhook took 2026112361 here, 62, 63 and 64 in
+  // dev, staging and prod (stripe-payments.ts). Webhook deliveries follow
+  // (2026112365 here, 66, 67 and 68 in dev, staging and prod; hooks.ts, item
+  // 109), per source group, before a switch or the address's object is read;
+  // not checked against the account's limiters either. The next limiter's ids
+  // start at 2026112369.
   "ratelimits": [
     {
       "name": "AUTH_EXCHANGE_LIMITER",
@@ -584,6 +731,14 @@
     {
       "name": "LINEAR_INBOUND_LIMITER",
       "namespace_id": "2026112303",
+      "simple": {
+        "limit": 300,
+        "period": 60
+      }
+    },
+    {
+      "name": "HOOK_INBOUND_LIMITER",
+      "namespace_id": "2026112365",
       "simple": {
         "limit": 300,
         "period": 60
@@ -679,6 +834,24 @@
         "limit": 120,
         "period": 60
       }
+    },
+    // Buddy's chat (chat.ts): every call under /v1/chat/, any method, per source address, before the owner's session is read.
+    {
+      "name": "CHAT_LIMITER",
+      "namespace_id": "2026112357",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    },
+    // Stripe's webhook (stripe-payments.ts), per source address, before the stripePayments switch is read.
+    {
+      "name": "STRIPE_INBOUND_LIMITER",
+      "namespace_id": "2026112361",
+      "simple": {
+        "limit": 300,
+        "period": 60
+      }
     }
   ],
   "durable_objects": {
@@ -710,6 +883,10 @@
       {
         "name": "RELAY",
         "class_name": "RelayObject"
+      },
+      {
+        "name": "HOOK",
+        "class_name": "HookObject"
       }
     ]
   },
@@ -741,6 +918,10 @@
     {
       "tag": "v7",
       "new_sqlite_classes": ["RelayObject"]
+    },
+    {
+      "tag": "v8",
+      "new_sqlite_classes": ["HookObject"]
     }
   ]
 }

@@ -17,7 +17,15 @@ export interface ThreadRow {
   preview?: string;
   /** seconds since epoch of the last thing that happened in it (set by the app as events arrive) */
   last?: number;
+  /** What the thread is, where a runtime lists two kinds (the connected runtime, item 102l-2): a conversation with the bot
+   *  (`chat`), or the team's work on one of the shop's tasks, which the bot keeps as its notes (`task`). Absent where every
+   *  thread is a conversation, as in Practice. The screens say which, so a conversation is never taken for work the team does. */
+  kind?: "chat" | "task";
 }
+
+/** Whether a thread's row offers Remove: a conversation with Buddy, on a runtime that marks its threads (the connected runtime). The
+ *  team's work (`task`) is never removed from here, and Practice's threads carry no kind and are archived where a screen offers it. */
+export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind === "chat";
 
 export interface ThreadOpenResult {
   thread: string;
@@ -29,13 +37,26 @@ export interface ThreadOpenResult {
   model: string;
   provider: string;
   reasoning: string;
+  /** Where a runtime that pages a thread's messages (the connected runtime's conversations, item 102l-6) says there are older ones:
+   *  the cursor `thread.older` reads the page before `messages` with. Left out when these are the first messages, and by every
+   *  runtime that gives a thread whole. */
+  older?: string;
 }
+
+export type RemovalApproval = { id: string; revision: number };
 
 export interface ThreadOps {
   "thread.create": { params: { bot: string; title?: string; cwd?: string; key?: string }; result: ThreadRow & { model: string; provider: string; reasoning: string } };
   "thread.list": { params: { bot: string }; result: { threads: ThreadRow[] } };
   "thread.open": { params: { bot: string; thread: string }; result: ThreadOpenResult };
-  "thread.remove": { params: { bot: string; thread: string }; result: { thread: string; archived: boolean } };
+  /** The page of messages before `before` (the cursor `thread.open`'s `older`, or the last page, gave), oldest first, as `thread.open`
+   *  draws them, and the cursor for the page before those (null at the first message). Only a runtime that gave an `older` is asked. */
+  "thread.older": { params: { bot: string; thread: string; before: string }; result: { messages: ThreadOpenResult["messages"]; older: string | null } };
+  /** Practice archives a thread (hidden, kept, restorable). The connected runtime deletes one of Buddy's conversations and every
+   *  message in it for good (`archived: false`), consuming the approval the confirmation settled. */
+  "thread.removal.ask": { params: { bot: string; thread: string; title: string }; result: { approval: RemovalApproval | null } };
+  "thread.removal.decide": { params: { bot: string; thread: string; approval: RemovalApproval; approve: boolean }; result: { settled: true } };
+  "thread.remove": { params: { bot: string; thread: string; approval?: string }; result: { thread: string; archived: boolean } };
 }
 
 export type ThreadEvent =
@@ -106,9 +127,6 @@ export function hideSplitBlocks(text: string): string {
 
 /** Store key of a thread's chat: the same `fold:<bot>:<id>` the bridge's `session`-tagged events land under. */
 export const threadKey = (bot: string, thread: string) => `fold:${bot}:${thread}`;
-
-/** How many thread rows a bot shows before "Show N more". */
-export const THREADS_SHOWN = 5;
 
 /** A title for a thread Hermes has not named yet: the first words of the first message (the bridge does the same). */
 export const firstWords = (text: string, n = 40) => {

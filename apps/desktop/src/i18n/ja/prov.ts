@@ -39,6 +39,7 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.varRemove": "{name} を削除",
   "prov.runsChat": "チャットで実行するもの",
   "prov.runsTerminal": "ターミナルで実行するもの",
+  "prov.noAsks": "{agent} は提供していません。コマンドの実行やファイルの変更の前に確認しないため、Manut AI はチャット、レーン、ターミナルのいずれでも起動しません。",
   "prov.save": "保存",
   "prov.cancel": "キャンセル",
   "prov.saved": "保存しました",
@@ -65,4 +66,8 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.varKeep": "{what} の保存済みの値がありません。もう一度入力してください。",
   "prov.why.varNone": "{agent} には環境変数を渡せません。",
   "prov.why.file": "Manut AI はプロバイダーのファイルを読めなかったため、そのままにしました。",
+  "prov.issueTemplate.title": "Issue prompt template",
+  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
+  "prov.issueTemplate.reset": "Use default template",
+  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
 };

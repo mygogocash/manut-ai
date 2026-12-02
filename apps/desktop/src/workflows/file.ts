@@ -12,6 +12,10 @@
 //     "timeZone": "Asia/Bangkok"
 //   }
 //
+// `webhook` (item 109) names the one event whose delivery may start the workflow, through an address made on its card
+// (hooks.ts): "github.pull_request.opened" or "stripe.payment_intent.succeeded". It is part of the file, so it is part of the
+// text the person allows: a trigger kept anywhere else could change what starts a workflow without the person reading it.
+//
 // The schedule is a routine's trigger (`@manut/routine-rules`): every day, chosen days or a day of the month, each at a time,
 // checked by that package rather than by a second grammar. Every field is checked, and a file that fails says the first reason
 // in plain words; nothing here writes or removes a file (the shell only reads the folder, src-tauri/src/workflows.rs).
@@ -21,17 +25,18 @@
 // file to look at again.
 import { createRoutine, type RoutineRefusal, type Trigger } from "@manut/routine-rules";
 import { sha256Hex } from "../runtime/http/sha256";
+import { isHookEvent, type HookEvent } from "./hooks";
 
 /** The file's format version. A file may leave it out. */
-export const WORKFLOW_VERSION = 1;
+const WORKFLOW_VERSION = 1;
 /** At most this many steps: a workflow is a short list of messages, not a script. */
 export const STEPS_MAX = 20;
 /** A step's length cap, in characters. */
 export const STEP_MAX = 4000;
 /** The fields a workflow file may have. Any other is refused by name, so a misspelt `shedule` is not quietly ignored. */
-export const FIELDS = ["version", "name", "project", "agent", "steps", "schedule", "timeZone"] as const;
+const FIELDS = ["version", "name", "project", "agent", "steps", "schedule", "timeZone", "webhook"] as const;
 
-export type ScheduleTrigger = Extract<Trigger, { kind: "daily" | "weekly" | "monthly" }>;
+type ScheduleTrigger = Extract<Trigger, { kind: "daily" | "weekly" | "monthly" }>;
 
 export interface Workflow {
   /** The file's name in the folder, which is the workflow's id. */
@@ -46,6 +51,8 @@ export interface Workflow {
   schedule?: ScheduleTrigger;
   /** The zone its time is in; none: this computer's. */
   timeZone?: string;
+  /** item 109: the event whose delivery may start it, through an address made on its card; none: no webhook starts it. */
+  webhook?: HookEvent;
   /** SHA-256 of the file's exact text, as lowercase hex: what the person allows (allow.ts), and what a run is held to. */
   digest: string;
 }
@@ -71,6 +78,8 @@ export type WorkflowWhy =
   | "weekdays"
   | "day"
   | "zone"
+  /** item 109: `webhook` is not one of the events an address takes */
+  | "webhook"
   | "duplicate"
   /** item 91: a character the card cannot show as it is read */
   | "unseen";
@@ -143,6 +152,10 @@ export function readWorkflow(file: string, text: string): WorkflowFile {
   if (v.timeZone !== undefined && (typeof v.timeZone !== "string" || routineWhy(name, { kind: "daily", at: "00:00" }, v.timeZone) === "zone")) return { file, why: "zone" };
   const workflow: Workflow = { file, name, project: v.project, agent: v.agent, steps, digest: sha256Hex(text) };
   if (typeof v.timeZone === "string") workflow.timeZone = v.timeZone;
+  if (v.webhook !== undefined) {
+    if (!isHookEvent(v.webhook)) return { file, why: "webhook" };
+    workflow.webhook = v.webhook;
+  }
   if (v.schedule !== undefined) {
     const s = v.schedule;
     // a workflow runs at a time: a routine's window and stock triggers are not a workflow's

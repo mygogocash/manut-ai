@@ -9,6 +9,18 @@ import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
 
 const DEBOUNCE_MS = 400;
+/** Kept until the next boot consumes it, including if the updater or app crashes during installation. */
+export const MACHINE_UPDATE_HOLD = "manut.remote-update-hold";
+
+/** The remote updater may restart only after this durable no-continuation marker is stored. */
+export function holdResumeForMachineUpdate(): () => void {
+  if (!live) throw new Error("resume_not_ready");
+  localStorage.setItem(MACHINE_UPDATE_HOLD, "1");
+  if (localStorage.getItem(MACHINE_UPDATE_HOLD) !== "1") throw new Error("resume_not_saved");
+  saveResumeNow();
+  return () => { localStorage.removeItem(MACHINE_UPDATE_HOLD); };
+}
+
 
 let booted = false;
 let live = false;
@@ -42,6 +54,8 @@ function snapshot(): ResumeSnap {
       sessions: list.map((r) => ({
         id: r.id,
         ...(r.linkId ? { linkId: r.linkId } : {}),
+        // the helper's name for the program it keeps for this row (a terminal that runs), so the next load takes it up again
+        ...(r.daemon && r.view === "terminal" && (r.status === "running" || r.status === "starting") ? { daemon: r.daemon } : {}),
         agent: r.agent,
         cwd: r.cwd,
         startedAt: r.startedAt,
@@ -49,6 +63,7 @@ function snapshot(): ResumeSnap {
         ...(r.open ? { open: r.open } : {}),
         // a paused one was running before the last restart and still waits for Resume
         running: r.status === "running" || r.status === "starting" || !!r.paused,
+        ...(r.daemonKept ? { daemonKept: true } : {}),
         ...(r.status === "draft" ? { draft: true } : {}),
         ...(r.status === "failed" ? { failed: true } : {}),
         ...(r.resumeFailed && r.status === "exited" ? { resumeFailed: true } : {}),
@@ -56,6 +71,7 @@ function snapshot(): ResumeSnap {
         ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}),
         ...(r.error ? { error: r.error } : {}),
         ...(r.agentSession ? { agentSession: r.agentSession } : {}),
+        ...(r.forkFrom ? { forkFrom: r.forkFrom } : {}),
         ...(r.account ? { account: r.account } : {}),
         ...(r.bot ? { bot: r.bot } : {}),
         ...(r.model ? { model: r.model } : {}),
@@ -132,7 +148,11 @@ export function bootResume(): void {
   previous = read();
   if (previous) {
     loadDrafts(previous.drafts);
-    getSessions().restore(previous.sessions);
+    // A remote restart restores each running row as paused; no agent, terminal or folder chat starts by itself.
+    let manual = false;
+    try { manual = localStorage.getItem(MACHINE_UPDATE_HOLD) === "1"; } catch { manual = true; }
+    getSessions().restore(previous.sessions, manual, previous.at);
+    try { localStorage.removeItem(MACHINE_UPDATE_HOLD); } catch { /* A later boot stays conservative. */ }
   } else {
     getSessions().restore([]);
   }

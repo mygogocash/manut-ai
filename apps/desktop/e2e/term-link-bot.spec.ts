@@ -127,7 +127,7 @@ test("a bot's request shows a card and types nothing until Allow; Deny types not
   await expect(card.locator("button").first()).toBeFocused();
   // its row (on the Code page; then back on the terminal from it) and the app's badge show it waits on the person
   await openCode(page);
-  await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-term-status", "bell");
+  await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-term-status", "needs_you");
   await page.getByTestId(`session-${id}`).locator(".ss-open").click();
   await expect(card).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => (window as unknown as W).__manutBadge)).toBeGreaterThan(0);
@@ -228,7 +228,7 @@ test("a request to a paused terminal shows its card there: Deny, or Resume and s
   await expect(card.locator("button").first()).toBeFocused();
   // its row, on the Code page, shows it waits on the person; then back on the terminal from it
   await openCode(page);
-  await expect(page.getByTestId(`session-${a}`)).toHaveAttribute("data-term-status", "bell");
+  await expect(page.getByTestId(`session-${a}`)).toHaveAttribute("data-term-status", "needs_you");
   await page.getByTestId(`session-${a}`).locator(".ss-open").click();
   await card.getByRole("button", { name: "Deny" }).click();
   await expect(card).toHaveCount(0);

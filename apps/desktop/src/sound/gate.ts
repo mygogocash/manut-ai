@@ -10,7 +10,7 @@ let silenced = 0;
 let override: boolean | null = null;
 
 /** A Playwright spec that swaps in a counting stand-in for AudioContext says so here, since a stand-in cannot make a sound. */
-export const FAKE_AUDIO_FLAG = "__manutFakeAudio";
+const FAKE_AUDIO_FLAG = "__manutFakeAudio";
 
 /** What the gate looks at: the build mode, whether a driver controls the browser, whether a spec declared a stand-in
  *  AudioContext, and whether the page has an AudioContext at all. */

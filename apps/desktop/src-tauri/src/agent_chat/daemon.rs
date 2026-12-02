@@ -1,0 +1,908 @@
+//! Lane policy and protocol replay stay in the app. The daemon stores this tape as opaque bounded bytes.
+use super::codex::Codex;
+use super::subagents::protocol_lines;
+use super::*;
+use crate::term_daemon::{
+    client::{Client, LaneOut},
+    messages::{LaunchPlan, OpenRequest},
+    records::*,
+};
+use std::collections::VecDeque;
+
+#[cfg(test)]
+mod tests;
+
+type Sink = Arc<Mutex<Box<dyn FnMut(ChatOut) + Send>>>;
+
+pub(super) fn valid_lane_key(key: &str) -> bool {
+    key.len() > 1
+        && key.len() <= 64
+        && key.starts_with('s')
+        && key[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Seed {
+    version: u16,
+    agent: String,
+    cwd: String,
+    resume: Option<String>,
+    mode: Option<String>,
+    fork: bool,
+    key: String,
+    account_home: Option<String>,
+}
+
+impl Seed {
+    pub(super) fn new(
+        agent: &str,
+        cwd: &Path,
+        resume: Option<&str>,
+        mode: Option<&str>,
+        fork: bool,
+        key: &str,
+    ) -> Option<Self> {
+        if !matches!(agent, "claude" | "codex") || !valid_lane_key(key) {
+            return None;
+        }
+        Some(Self {
+            version: 1,
+            agent: agent.into(),
+            cwd: cwd.to_str()?.into(),
+            resume: resume.map(str::to_owned),
+            mode: mode.map(str::to_owned),
+            fork,
+            key: key.into(),
+            account_home: None,
+        })
+    }
+
+    pub(super) fn with_account(mut self, env: &[(String, String)]) -> Self {
+        let name = if self.agent == "claude" {
+            "CLAUDE_CONFIG_DIR"
+        } else {
+            "CODEX_HOME"
+        };
+        self.account_home = env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var(name).ok())
+            .filter(|value| !value.is_empty());
+        self
+    }
+
+    fn adapter(&self) -> Result<Box<dyn Adapter>, String> {
+        if self.version != 1
+            || !valid_lane_key(&self.key)
+            || !Path::new(&self.cwd).is_absolute()
+            || self.resume.as_deref().is_some_and(|r| !is_uuid(r))
+        {
+            return Err("lane reconstruction is unavailable".into());
+        }
+        let mode = start_mode(&self.agent, self.mode.as_deref())?;
+        match self.agent.as_str() {
+            "claude" => Ok(Box::new(Claude::new(&self.cwd))),
+            "codex" => Ok(Box::new(
+                Codex::new(&self.cwd, self.resume.as_deref())
+                    .forking(self.fork)
+                    .starting_in(mode.unwrap_or("ask")),
+            )),
+            _ => Err("lane adapter has not been audited for replay".into()),
+        }
+    }
+}
+
+/// A picture's bytes only ever reach the agent's own write, which a replay discards; its events never carry them.
+/// So the tape keeps the path and type alone, and a replay never reads the file again or holds megabytes per input.
+#[derive(Serialize, Deserialize)]
+struct SavedPicture {
+    path: String,
+    mime: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedInput {
+    input: Input,
+    pictures: Vec<SavedPicture>,
+}
+impl SavedInput {
+    fn new(input: Input) -> Self {
+        let pictures = match &input {
+            Input::Send { images, .. } => images
+                .iter()
+                .map(|p| SavedPicture {
+                    path: p.path.clone(),
+                    mime: p.mime.clone(),
+                })
+                .collect(),
+            _ => vec![],
+        };
+        Self { input, pictures }
+    }
+    fn restore(mut self) -> Input {
+        if let Input::Send { images, .. } = &mut self.input {
+            *images = self
+                .pictures
+                .into_iter()
+                .map(|p| Picture {
+                    path: p.path,
+                    mime: p.mime,
+                    data: String::new(),
+                })
+                .collect();
+        }
+        self.input
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum Entry {
+    Input {
+        offset: u64,
+        saved: SavedInput,
+    },
+    /// The offset proves a generated reply finished writing before detach; replay only discards that reply.
+    Automatic {
+        offset: u64,
+    },
+}
+impl Entry {
+    fn offset(&self) -> u64 {
+        match self {
+            Self::Input { offset, .. } | Self::Automatic { offset } => *offset,
+        }
+    }
+}
+
+struct Automatic {
+    offset: u64,
+    only_reads: bool,
+}
+
+fn only_reads(lines: &[String]) -> bool {
+    lines.iter().all(|l| {
+        serde_json::from_str::<Value>(l).ok().is_some_and(|v| {
+            matches!(
+                v["request"]["subtype"].as_str(),
+                Some("get_context_usage" | "get_settings")
+            )
+        })
+    })
+}
+
+struct State {
+    expected: Seed,
+    adapter: Box<dyn Adapter>,
+    pending: Vec<u8>,
+    offset: u64,
+    replaying: bool,
+    history_missing: bool,
+    tape: Vec<u8>,
+    history: Vec<u8>,
+    stderr: String,
+    exited: bool,
+    id: String,
+    event_seq: u64,
+    /// Where a Claude Code lane's live `rate_limit_event`s are recorded (the person's home, the account), as a local chat's are
+    /// through `UsageTap`, so the sidebar's meter goes on with the switch on (153h review).
+    usage: Option<(PathBuf, String)>,
+}
+
+/// The person's home and the account a Claude Code lane's folder names, for its usage record; none for Codex.
+fn usage_target(seed: &Seed) -> Option<(PathBuf, String)> {
+    if seed.agent != "claude" {
+        return None;
+    }
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
+    let env: Vec<(String, String)> = seed.account_home.iter().map(|dir| ("CLAUDE_CONFIG_DIR".to_string(), dir.clone())).collect();
+    Some((PathBuf::from(home), crate::claude_usage::account_of(&env)?))
+}
+
+impl State {
+    fn new(seed: Seed, replaying: bool) -> Result<(Self, Step), String> {
+        let mut adapter = seed.adapter()?;
+        let first = adapter.start();
+        let usage = usage_target(&seed);
+        Ok((
+            Self {
+                expected: seed,
+                adapter,
+                pending: vec![],
+                offset: 0,
+                replaying,
+                history_missing: false,
+                tape: vec![],
+                history: vec![],
+                stderr: String::new(),
+                exited: false,
+                id: String::new(),
+                event_seq: 0,
+                usage,
+            },
+            first,
+        ))
+    }
+
+    fn stamp(&mut self, events: Vec<Event>) -> Vec<Event> {
+        events
+            .into_iter()
+            .map(|mut event| {
+                self.event_seq += 1;
+                event["daemon_event"] = json!(format!("{}:{}", self.id, self.event_seq));
+                event
+            })
+            .collect()
+    }
+
+    /// The whole lines in `bytes`, through the adapter. `live`: the agent printed them now, not in a replay of its history, so a
+    /// Claude Code line of its usage is recorded (a replayed one is old, and would be recorded as if new).
+    fn lines(&mut self, bytes: &[u8], live: bool) -> Vec<(u64, Step)> {
+        self.pending.extend_from_slice(bytes);
+        let mut out = Vec::new();
+        let mut consumed = 0;
+        for (index, b) in self.pending.iter().enumerate() {
+            if *b != b'\n' {
+                continue;
+            }
+            let line = String::from_utf8_lossy(&self.pending[consumed..index]);
+            let mut step = Step::default();
+            for message in protocol_lines(line.trim_end_matches('\r')) {
+                if let (true, Some((home, account))) = (live, &self.usage) {
+                    crate::claude_usage::record_chat_line(home, account, message);
+                }
+                let next = self.adapter.on_line(message);
+                step.write.extend(next.write);
+                step.events.extend(next.events);
+            }
+            self.offset += (index + 1 - consumed) as u64;
+            consumed = index + 1;
+            out.push((self.offset, step));
+        }
+        self.pending.drain(..consumed);
+        out
+    }
+
+    fn replay(&mut self, complete: bool) -> Result<Vec<Event>, String> {
+        let tape = std::mem::take(&mut self.tape);
+        let history = std::mem::take(&mut self.history);
+        let blobs = blobs(&tape)?;
+        let seed: Seed = serde_json::from_slice(blobs.first().ok_or("missing lane seed")?)
+            .map_err(|_| "invalid lane seed")?;
+        if seed.agent != self.expected.agent
+            || seed.cwd != self.expected.cwd
+            || seed.key != self.expected.key
+            || seed.account_home != self.expected.account_home
+        {
+            return Err("lane identity changed".into());
+        }
+        let (mut fresh, start) = Self::new(seed, false)?;
+        fresh.id = self.id.clone();
+        let mut automatic = VecDeque::new();
+        if !start.write.is_empty() {
+            automatic.push_back(Automatic {
+                offset: 0,
+                only_reads: only_reads(&start.write),
+            });
+        }
+        let mut events = start.events;
+        let mut position = 0;
+        let mut last_offset = 0;
+        for blob in blobs.into_iter().skip(1) {
+            let entry: Entry =
+                serde_json::from_slice(blob).map_err(|_| "invalid lane reconstruction")?;
+            let offset = usize::try_from(entry.offset()).map_err(|_| "invalid lane offset")?;
+            if offset < last_offset || offset > history.len() {
+                return Err("lane reconstruction has a gap".into());
+            }
+            for (at, step) in fresh.lines(&history[position..offset], false) {
+                if !step.write.is_empty() {
+                    automatic.push_back(Automatic {
+                        offset: at,
+                        only_reads: only_reads(&step.write),
+                    });
+                }
+                events.extend(step.events);
+            }
+            if fresh.offset != offset as u64 {
+                return Err("lane reconstruction splits a protocol line".into());
+            }
+            position = offset;
+            last_offset = offset;
+            match entry {
+                Entry::Input { saved, .. } => {
+                    events.extend(fresh.adapter.on_input(saved.restore())?.events)
+                }
+                Entry::Automatic { offset } => {
+                    if automatic.pop_front().is_none_or(|a| a.offset != offset) {
+                        return Err("lane reply reconstruction changed".into());
+                    }
+                }
+            }
+        }
+        for (at, step) in fresh.lines(&history[position..], false) {
+            if !step.write.is_empty() {
+                automatic.push_back(Automatic {
+                    offset: at,
+                    only_reads: only_reads(&step.write),
+                });
+            }
+            events.extend(step.events);
+        }
+        let pending = fresh.adapter.pending_requests();
+        // An unsent read the app asks the agent (its context or settings) waits on nothing: the agent never blocks on
+        // it, and its next live answer simply refreshes the meter. Any other unsent write may be a reply the agent
+        // waits for, which a replay must never send (rule S3), so it leaves the lane without a live history.
+        let missing = !complete || automatic.iter().any(|a| !a.only_reads);
+        // An idle agent blocked only on such a reply loses nothing to ordinary Resume.
+        let idle = complete && fresh.adapter.safe_idle();
+        let mut last_ask = HashMap::new();
+        for (index, event) in events.iter().enumerate() {
+            if matches!(
+                s(event, "event").as_str(),
+                "approval.request" | "clarify.request"
+            ) {
+                last_ask.insert(s(event, "request_id"), index);
+            }
+        }
+        fresh.event_seq = events.len() as u64;
+        let mut emitted = Vec::new();
+        for (index, mut event) in events.into_iter().enumerate() {
+            let kind = s(&event, "event");
+            let ask = matches!(kind.as_str(), "approval.request" | "clarify.request");
+            if ask
+                && (missing
+                    || !pending.contains(&s(&event, "request_id"))
+                    || last_ask.get(&s(&event, "request_id")) != Some(&index))
+            {
+                continue;
+            }
+            if missing && kind != "session.info" {
+                continue;
+            }
+            event["replay"] = Value::Bool(true);
+            event["daemon_event"] = json!(format!("{}:{}", self.id, index + 1));
+            emitted.push(event);
+        }
+        fresh.history_missing = missing;
+        fresh.stderr = std::mem::take(&mut self.stderr);
+        *self = fresh;
+        emitted.insert(0, ev(
+            "session.kept",
+            json!({"history_missing": missing, "idle": missing && idle, "adopted": true}),
+        ));
+        if !missing {
+            emitted.push(ev("session.live", json!({})));
+        }
+        Ok(emitted)
+    }
+}
+
+fn blobs(bytes: &[u8]) -> Result<Vec<&[u8]>, String> {
+    if bytes.len() > LANE_HISTORY {
+        return Err("lane reconstruction too large".into());
+    }
+    let mut position = 0;
+    let mut out = Vec::new();
+    while position < bytes.len() {
+        if out.len() >= 65_536 { return Err("too many lane reconstruction entries".into()); }
+        let end = position
+            .checked_add(4)
+            .ok_or("invalid lane reconstruction")?;
+        let header: [u8; 4] = bytes
+            .get(position..end)
+            .ok_or("truncated lane reconstruction")?
+            .try_into()
+            .unwrap();
+        let length = u32::from_be_bytes(header) as usize;
+        position = end;
+        let end = position
+            .checked_add(length)
+            .ok_or("invalid lane reconstruction")?;
+        out.push(
+            bytes
+                .get(position..end)
+                .ok_or("truncated lane reconstruction")?,
+        );
+        position = end;
+    }
+    Ok(out)
+}
+
+#[derive(Clone)]
+pub(super) struct Remote {
+    record: SessionRecord,
+    client: Arc<Client>,
+    state: Arc<Mutex<State>>,
+    sink: Sink,
+}
+
+fn bytes(lines: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in lines {
+        out.extend_from_slice(line.as_bytes());
+        out.push(b'\n');
+    }
+    out
+}
+fn emit(sink: &Sink, events: Vec<Event>) {
+    for event in events {
+        (sink.lock().unwrap())(ChatOut::Event(event));
+    }
+}
+fn automatic(client: &Client, id: &str, offset: u64, lines: &[String]) -> Result<(), String> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let tape = serde_json::to_vec(&Entry::Automatic { offset }).map_err(|e| e.to_string())?;
+    client.lane_input(id, &bytes(lines), &tape)
+}
+
+/// The page learns that this process can no longer be shown live, so it offers Stop and Resume. Nothing is stopped.
+fn without_history(sink: &Sink) {
+    emit(
+        sink,
+        vec![ev(
+            "session.kept",
+            json!({"history_missing": true, "idle": false, "adopted": true}),
+        )],
+    );
+}
+
+fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, output: LaneOut) {
+    let mut state = state.lock().unwrap();
+    match output {
+        LaneOut::Data(stream, data) => {
+            let credit = data.len() as u64;
+            match stream {
+                Stream::Reconstruction if state.replaying => {
+                    if state.tape.len().saturating_add(data.len()) <= LANE_HISTORY {
+                        state.tape.extend(data);
+                    } else {
+                        state.history_missing = true;
+                    }
+                }
+                Stream::Output if state.replaying => {
+                    if state.history.len().saturating_add(data.len()) <= LANE_HISTORY {
+                        state.history.extend(data);
+                    } else {
+                        state.history_missing = true;
+                    }
+                }
+                Stream::Output if !state.history_missing => {
+                    if state.pending.len().saturating_add(data.len()) > LANE_HISTORY {
+                        state.pending.clear();
+                        state.history_missing = true;
+                        without_history(sink);
+                        client.ack(id, credit);
+                        return;
+                    }
+                    let mut events = vec![];
+                    for (offset, step) in state.lines(&data, true) {
+                        // A live reply that could not be sent leaves this adapter ahead of the agent: stop reading
+                        // its lines as live, and never retry the reply on our own.
+                        if !state.history_missing && automatic(client, id, offset, &step.write).is_err() {
+                            state.history_missing = true;
+                        }
+                        events.extend(step.events);
+                    }
+                    let events = state.stamp(events);
+                    emit(sink, events);
+                    if state.history_missing {
+                        without_history(sink);
+                    }
+                }
+                Stream::Stderr => {
+                    state.stderr.push_str(&String::from_utf8_lossy(&data));
+                    if state.stderr.len() > STDERR_HISTORY {
+                        let mut cut = state.stderr.len() - STDERR_HISTORY;
+                        while !state.stderr.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        state.stderr.drain(..cut);
+                    }
+                }
+                _ => {}
+            }
+            client.ack(id, credit);
+        }
+        LaneOut::ReplayEnd { complete } => {
+            let whole = complete && !state.history_missing;
+            match state.replay(whole) {
+                Ok(events) => emit(sink, events),
+                Err(_) => {
+                    state.replaying = false;
+                    state.history_missing = true;
+                    state.tape.clear();
+                    state.history.clear();
+                    without_history(sink);
+                }
+            }
+        }
+        LaneOut::Unavailable => {
+            state.replaying = false;
+            state.history_missing = true;
+            state.pending.clear();
+            state.tape.clear();
+            state.history.clear();
+            without_history(sink);
+        }
+        LaneOut::Exit(code) => {
+            state.exited = true;
+            let err = state.adapter.explain(&exit_why(code, &state.stderr));
+            if state.adapter.in_turn() && !state.history_missing {
+                emit(sink, vec![exit_turn_end(code, &err)]);
+            }
+            (sink.lock().unwrap())(ChatOut::Exit(code, err));
+        }
+    }
+}
+
+/// The most an input's write to agent `agent` can hold, known before the adapter takes the input: its text as JSON escapes it
+/// and, for Claude Code, which sends a picture inline, each picture's base64 (Codex reads the saved copy itself, by its path),
+/// with room for the line around them and anything the adapter writes with it.
+fn write_bound(agent: &str, input: &Input) -> usize {
+    const ROOM: usize = 64 * 1024;
+    let escaped = |text: &str| serde_json::to_string(text).map_or(usize::MAX, |s| s.len());
+    let body = match input {
+        Input::Send { text, images, .. } => images.iter().fold(escaped(text), |n, p| {
+            let inline = if agent == "claude" { p.data.len().saturating_add(p.mime.len()) } else { 0 };
+            n.saturating_add(escaped(&p.path)).saturating_add(inline)
+        }),
+        Input::Steer { text, .. } => escaped(text),
+        Input::Clarify { answer, .. } => serde_json::to_string(answer).map_or(usize::MAX, |s| s.len()),
+        _ => 0,
+    };
+    body.saturating_add(ROOM)
+}
+
+/// The refusal of a start for a session whose lane the helper may keep, when the helper cannot be asked: the page keeps the
+/// row paused, with its flag, and says so (`daemon.kept.unreachable`).
+pub(crate) const KEPT_UNREACHABLE: &str = "kept lane unreachable";
+
+impl ChatSessions {
+    /// The daemon's records of one page session, without those this app already closed: their hang-up and kill are
+    /// under way, and they hold no work a new start could duplicate.
+    fn lane_records(&self, client: &Client, key: &str) -> Result<Vec<SessionRecord>, String> {
+        let prefix = format!("lane-{key}-");
+        let closed = self.closed_lanes.lock().unwrap().clone();
+        Ok(client
+            .list()?
+            .into_iter()
+            .filter(|r| r.kind == SessionKind::Lane && r.id.starts_with(&prefix) && !closed.contains(&r.id))
+            .collect())
+    }
+
+    /// Restart and Resume follow the lane's own end or an explicit Stop. A record of this session that ended holds
+    /// no process, so it is cleared (closing a tombstone signals nothing); one this app closed is already being
+    /// ended; one still running otherwise is someone's work, which a new start never replaces.
+    pub(super) fn free_lane_key(&self, client: &Client, key: &str) -> Result<(), String> {
+        let prefix = format!("lane-{key}-");
+        let closed = self.closed_lanes.lock().unwrap().clone();
+        for record in client
+            .list()?
+            .into_iter()
+            .filter(|r| r.kind == SessionKind::Lane && r.id.starts_with(&prefix))
+        {
+            if matches!(record.status, SessionState::Running {}) {
+                if closed.contains(&record.id) {
+                    continue;
+                }
+                return Err("a kept lane already uses this session; open or stop that lane first".into());
+            }
+            client.close_checked(&record.id)?;
+            self.closed_lanes.lock().unwrap().remove(&record.id);
+            self.remote.lock().unwrap().retain(|_, remote| remote.record.id != record.id);
+        }
+        Ok(())
+    }
+
+    fn closed(&self, remote: &Remote) {
+        self.closed_lanes.lock().unwrap().insert(remote.record.id.clone());
+    }
+
+    /// The lane the helper keeps for session `key`, handed back. `must_reach`: the page knows the helper may keep it (it saved
+    /// the session as kept, or it is coming back to it), so a helper that cannot be asked (the switch turned off, a refused
+    /// hand-over, two failed starts, a dead connection) answers [`KEPT_UNREACHABLE`] and the caller starts nothing: never a
+    /// second agent beside a kept one. A degraded helper (item 153i) is reached all the same, since it keeps what it holds.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_attach_lane(
+        &self,
+        agent: &str,
+        cwd: &Path,
+        key: &str,
+        account_env: &[(String, String)],
+        ended_too: bool,
+        must_reach: bool,
+        sink: Sink,
+    ) -> Option<Result<u32, String>> {
+        if !matches!(agent, "claude" | "codex") {
+            return None;
+        }
+        let client = self
+            .daemon
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|backend| backend.get_existing());
+        let Some(client) = client else {
+            return must_reach.then(|| Err(KEPT_UNREACHABLE.into()));
+        };
+        let records = match self.lane_records(&client, key) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        let running: Vec<&SessionRecord> = records
+            .iter()
+            .filter(|r| matches!(r.status, SessionState::Running {}))
+            .collect();
+        // The running process is the one to hand back. With none, the newest that ended while the app was closed is
+        // attached so the row can say how it ended; two running for one session is never guessed between.
+        let record = match running.as_slice() {
+            [one] => (*one).clone(),
+            [] if ended_too => records.iter().max_by_key(|r| r.started_at_ms)?.clone(),
+            [] => return None,
+            _ => return Some(Err("kept lane identity differs".into())),
+        };
+        if record.label != agent || Path::new(&record.folder) != cwd {
+            return Some(Err("kept lane identity differs".into()));
+        }
+        let seed = Seed::new(agent, cwd, None, None, false, key)?.with_account(account_env);
+        let (state, _) = match State::new(seed, true) {
+            Ok(s) => s,
+            Err(e) => return Some(Err(e)),
+        };
+        let mut state = state;
+        state.id = record.id.clone();
+        let state = Arc::new(Mutex::new(state));
+        let (st, output, connection, daemon_id) = (
+            state.clone(),
+            sink.clone(),
+            client.clone(),
+            record.id.clone(),
+        );
+        if let Err(e) = client.attach_lane(&record.id, move |out| {
+            receive(&st, &output, &connection, &daemon_id, out)
+        }) {
+            return Some(Err(e));
+        }
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        self.remote.lock().unwrap().insert(
+            id,
+            Remote {
+                record,
+                client,
+                state,
+                sink,
+            },
+        );
+        Some(Ok(id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spawn_lane<F>(
+        &self,
+        seed: Seed,
+        argv: Vec<OsString>,
+        cwd: &Path,
+        path_env: Option<OsString>,
+        env: &[(String, String)],
+        client: Arc<Client>,
+        sink: F,
+    ) -> Result<u32, String>
+    where
+        F: FnMut(ChatOut) + Send + 'static,
+    {
+        if !cwd.is_absolute() || !cwd.is_dir() {
+            return Err(format!("not a folder: {}", cwd.display()));
+        }
+        let command = command_for(&argv, cwd, path_env, env)?;
+        let argv = command
+            .get_program()
+            .to_str()
+            .into_iter()
+            .chain(command.get_args().filter_map(|a| a.to_str()))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if argv.len() != command.get_args().count() + 1 {
+            return Err("lane helper requires UTF-8".into());
+        }
+        // The daemon receives the same inherited and overriding environment as Command, consumed only by spawn.
+        let mut environment: Environment = std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+            .collect();
+        for (key, value) in command.get_envs() {
+            let key = key.to_str().ok_or("lane helper requires UTF-8")?;
+            match value {
+                Some(v) => {
+                    environment.insert(
+                        key.into(),
+                        v.to_str().ok_or("lane helper requires UTF-8")?.into(),
+                    );
+                }
+                None => {
+                    environment.remove(key);
+                }
+            }
+        }
+        let reconstruction = serde_json::to_vec(&seed).map_err(|e| e.to_string())?;
+        let (state, first) = State::new(seed.clone(), false)?;
+        let mut state = state;
+        let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
+        let suffix = crate::term_daemon::client::session_id(0)
+            .rsplit_once('-')
+            .unwrap()
+            .1
+            .to_owned();
+        let daemon_id = format!("lane-{}-{suffix}", seed.key);
+        state.id = daemon_id.clone();
+        let first_events = state.stamp(first.events);
+        let state = Arc::new(Mutex::new(state));
+        let (st, output, connection, output_id) = (
+            state.clone(),
+            sink.clone(),
+            client.clone(),
+            daemon_id.clone(),
+        );
+        emit(
+            &sink,
+            vec![ev(
+                "session.kept",
+                json!({"history_missing": false, "idle": false, "adopted": false}),
+            )],
+        );
+        let record = client.open_lane(
+            OpenRequest {
+                id: daemon_id.clone(),
+                kind: SessionKind::Lane,
+                label: seed.agent,
+                folder: seed.cwd,
+                size: Size { rows: 24, cols: 80 },
+                keep: true,
+                meta: Metadata::default(),
+                launch: LaunchPlan {
+                    argv,
+                    env: environment,
+                },
+                reconstruction,
+            },
+            move |out| receive(&st, &output, &connection, &output_id, out),
+        )?;
+        // A failed open or first write never retries locally, because the agent may already be running.
+        if let Err(e) = automatic(&client, &daemon_id, 0, &first.write) {
+            state.lock().unwrap().history_missing = true;
+            return Err(e);
+        }
+        emit(&sink, first_events);
+        emit(&sink, vec![ev("session.live", json!({}))]);
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        self.remote.lock().unwrap().insert(
+            id,
+            Remote {
+                record,
+                client,
+                state,
+                sink,
+            },
+        );
+        Ok(id)
+    }
+
+    pub(super) fn remote_input(&self, id: u32, input: Input) -> Option<Result<(), String>> {
+        let remote = self.remote.lock().unwrap().get(&id).cloned()?;
+        let mut state = remote.state.lock().unwrap();
+        if state.exited {
+            return Some(Err("the agent has ended".into()));
+        }
+        if state.replaying {
+            return Some(Err("lane is still being handed back".into()));
+        }
+        // Without a whole history this adapter's turn, asks and request numbers are unknown, so nothing is written
+        // through it, a Stop included: only the page's own Stop and Resume buttons, which close the process, act here.
+        if state.history_missing {
+            return Some(Err(
+                "lane is running without history; Stop or Resume first".into()
+            ));
+        }
+        let saved = SavedInput::new(input.clone());
+        let tape = match serde_json::to_vec(&Entry::Input {
+            offset: state.offset,
+            saved,
+        }) {
+            Ok(b) => b,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        // Refused before the adapter changes, so a message that cannot travel leaves the lane exactly as it was: its entry, and
+        // what its write to the agent can hold at most (153h review), against the limits `lane_input` checks.
+        if tape.len() > crate::term_daemon::client::LANE_TAPE_MAX
+            || write_bound(&remote.record.label, &input).saturating_add(tape.len()) > crate::term_daemon::client::LANE_INPUT_MAX
+        {
+            return Some(Err("lane input is too large for the terminal helper".into()));
+        }
+        let step = match state.adapter.on_input(input) {
+            Ok(s) => s,
+            Err(e) => return Some(Err(e)),
+        };
+        let result = remote
+            .client
+            .lane_input(&remote.record.id, &bytes(&step.write), &tape);
+        if result.is_err() {
+            // The adapter now expects a reply the agent may never have been sent. It stops being live, and nothing is
+            // retried by itself: the page offers Stop and Resume, and a later attach rebuilds from the daemon's tape.
+            state.history_missing = true;
+            without_history(&remote.sink);
+            return Some(result);
+        }
+        let events = state.stamp(step.events);
+        emit(&remote.sink, events);
+        Some(result)
+    }
+
+    /// A note the app adds beside the agent's own events. It is no part of the agent's stream, so a replay never repeats it.
+    pub(super) fn remote_note(&self, id: u32, event: Event) {
+        let sink = self.remote.lock().unwrap().get(&id).map(|remote| remote.sink.clone());
+        if let Some(sink) = sink {
+            emit(&sink, vec![event]);
+        }
+    }
+
+    pub(super) fn remote_models(&self, id: u32) -> Option<Vec<String>> {
+        let remote = self.remote.lock().unwrap().get(&id).cloned()?;
+        let models = remote.state.lock().unwrap().adapter.models();
+        Some(models)
+    }
+    pub(super) fn close_remote(&self, id: u32) -> bool {
+        let Some(remote) = self.remote.lock().unwrap().remove(&id) else {
+            return false;
+        };
+        if remote.client.close_checked(&remote.record.id).is_ok() {
+            self.closed(&remote);
+        }
+        true
+    }
+    /// A refused close keeps the lane listed, so a later start is refused rather than run beside it.
+    pub(super) fn checked_remote_close(&self, id: u32) -> Option<Result<(), String>> {
+        let remote = self.remote.lock().unwrap().get(&id).cloned()?;
+        if let Err(error) = remote.client.close_checked(&remote.record.id) {
+            return Some(Err(error));
+        }
+        self.closed(&remote);
+        self.remote.lock().unwrap().remove(&id);
+        Some(Ok(()))
+    }
+    pub(super) fn close_remotes(&self, keep: bool) {
+        let remotes = std::mem::take(&mut *self.remote.lock().unwrap());
+        for remote in remotes.into_values() {
+            if keep {
+                let _ = remote.client.detach(&remote.record.id);
+            } else if remote.client.close_checked(&remote.record.id).is_ok() {
+                self.closed(&remote);
+            }
+        }
+    }
+    pub(super) fn remote_roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
+        let remote = self.remote.lock().unwrap().clone();
+        let Some(client) = remote.values().next().map(|r| &r.client) else {
+            return vec![];
+        };
+        let Ok(records) = client.list() else {
+            return vec![];
+        };
+        records
+            .into_iter()
+            .filter(|r| matches!(r.status, SessionState::Running {}))
+            .filter_map(|r| {
+                let (id, _) = remote.iter().find(|(_, local)| local.record.id == r.id)?;
+                Some((
+                    *id,
+                    r.process.pid,
+                    PathBuf::from(r.folder),
+                    Some(r.process.started),
+                ))
+            })
+            .collect()
+    }
+}

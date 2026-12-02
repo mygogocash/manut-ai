@@ -34,9 +34,9 @@ export const GOOGLE_PROVIDER = "gsheets";
 /// What the connection names as its account. With `drive.file` alone Google does not say who signed in (that would need
 /// the `openid` and `email` scopes, a wider promise than the books need), so every Google connection names the same
 /// placeholder, and a proposal still binds the connection by its id.
-export const GOOGLE_ACCOUNT = "google";
+const GOOGLE_ACCOUNT = "google";
 /// How long a pending sign-in waits for its callback.
-export const FLOW_TTL_MS = 10 * 60 * 1000;
+const FLOW_TTL_MS = 10 * 60 * 1000;
 /// How long a claim to make the sheet holds before another ask may make one instead.
 const SHEET_CLAIM_SECONDS = 120;
 const MAX_BODY_BYTES = 16 * 1024;
@@ -54,7 +54,7 @@ const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 /// One append of a month to the sheet, as the vault remembers it. `sending` is from the moment the send begins until
 /// Google's answer is known; `confirmed` is Google saying it applied the rows; `unknown` is every other end that left it
 /// open whether they landed. An append Google refused before applying it is not kept: it added nothing.
-export type AppendRec = {
+type AppendRec = {
   /// The task's action id for the append. A second begin for the same action is refused, so an append is never begun
   /// twice, and its end finds its own entry.
   actionId: string;

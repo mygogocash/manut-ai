@@ -260,7 +260,7 @@ test("needs you overrides the ring: an open ask shows the amber dot, answering i
   await expect(row.getByTestId("live-ring")).toHaveCount(0);
 });
 
-test("chat: a typing bubble with the ringed face waits for the first delta, which replaces it", async ({ page }) => {
+test("chat: a typing bubble (the status capsule) with the ringed face waits for the first delta, which replaces it", async ({ page }) => {
   await open(page);
   const tl = page.getByTestId("timeline");
   // the mock starts Kami as busy elsewhere; give it a clean turn of its own
@@ -271,8 +271,11 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   await expect(tl.locator("[data-testid=activity][data-state=live]")).toHaveCount(0);
   await expect(typing.getByTestId("typing-ring")).toBeVisible();
   await expect(typing.locator(".msg-face")).toHaveCount(1);
-  await expect(typing.getByTestId("typing-bubble").locator(".ui-typing i")).toHaveCount(3);
-  const dot = typing.locator(".ui-typing i").first();
+  // where the three dots were is the status capsule (item 168): a grid of fifteen dots and one word, on Thinking until a step says otherwise
+  await expect(typing.locator(".ui-typing")).toHaveCount(0);
+  await expect(typing.getByTestId("typing-bubble").getByTestId("typing-capsule")).toHaveAttribute("data-state", "thinking");
+  await expect(typing.getByTestId("typing-capsule").locator(".capsule-g i")).toHaveCount(15);
+  const dot = typing.locator(".capsule-g i").nth(7);
   await expect(dot).toHaveCSS("animation-name", "pulse");
   await expect(dot).toHaveCSS("animation-duration", "1.6s");
   // same bubble fill as a bot answer
@@ -381,7 +384,7 @@ test("reduced motion: the arc and the dots stand still", async ({ page }) => {
     }
   };
   await still(typing.getByTestId("typing-ring"));
-  for (const dot of await typing.locator(".ui-typing i").all()) await still(dot);
+  for (const dot of await typing.locator(".capsule-g i").all()) await still(dot);
   await emit(ev("kami", "turn.end", { outcome: "done" }));
 });
 

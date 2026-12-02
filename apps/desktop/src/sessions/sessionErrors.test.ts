@@ -3,7 +3,7 @@
 // shell writes them, so a change on either side fails here.
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
-import { MODE_KEPT, NO_ASKS, NO_ASKS_COMMAND, signedOutSaid } from "./sessionErrors";
+import { MODE_KEPT, NO_ASK_PATH, NO_ASKS, NO_ASKS_COMMAND, NO_CHECK, OMP_PROJECT_CODE, signedOutSaid } from "./sessionErrors";
 
 afterEach(() => setLang("en"));
 
@@ -42,5 +42,45 @@ describe("an agent that would not ask before it acts", () => {
     setLang("en");
     expect(signedOutSaid(grok)).toContain("Set permission_mode to ask in the [ui] section of Grok's config.toml");
     expect(signedOutSaid(command)).toBe(command);
+  });
+
+  // item 139: omp_asks.rs `no_asks("oh-my-pi")` and `no_check("oh-my-pi")`, and sessions.rs `no_ask_path` for pi and OmO
+  // (item 170), word for word
+  it("oh-my-pi's are said with its own settings, and pi's and OmO's refused starts say the app does not start them", () => {
+    const omp = "oh-my-pi did not start because its own settings let it run commands and change files without asking first.";
+    const unchecked = "oh-my-pi did not start because Manut AI could not check that its own settings make it ask first.";
+    const pi = "pi does not ask before it runs a command or changes a file, so Manut AI does not start it.";
+    const omo = "OmO does not ask before it runs a command or changes a file, so Manut AI does not start it.";
+    expect(NO_ASKS.test(omp) && NO_CHECK.test(unchecked) && NO_ASK_PATH.test(pi) && NO_ASK_PATH.test(omo)).toBe(true);
+    for (const lang of ["en", "ja", "ko", "zh"] as const) {
+      setLang(lang);
+      expect(signedOutSaid(omp)).toBe(t("ss.noAsksOmp", { agent: "oh-my-pi" }));
+      expect(signedOutSaid(unchecked)).toBe(t("ss.noAsksCheck", { agent: "oh-my-pi" }));
+      expect(signedOutSaid(pi)).toBe(t("ss.noAskPath", { agent: "pi" }));
+      expect(signedOutSaid(` ${omo}\n`)).toBe(t("ss.noAskPath", { agent: "OmO" }));
+      // each language keeps the setting's own names, as omp writes them
+      expect(t("ss.noAsksOmp", { agent: "oh-my-pi" })).toContain("tools.approvalMode");
+      expect(t("ss.noAsksOmp", { agent: "oh-my-pi" })).toContain("tools.approval ");
+    }
+    setLang("en");
+    expect(signedOutSaid(omp)).toContain("set tools.approvalMode to always-ask and remove any tools.approval entry that says allow");
+    expect(signedOutSaid(pi)).toBe(pi);
+  });
+
+  // item 139b: omp_asks.rs `project_code_refusal("oh-my-pi", what)`, word for word, with what it found named in every language
+  it("oh-my-pi's refusal in a folder with its own tools, plugins or .env variables names what it found", () => {
+    const shell = (what: string) => `oh-my-pi did not start because this folder holds its own code or variables for it (${what}), which would run or apply as it starts, before anything asks you.`;
+    for (const what of [".omp/tools", ".env", "/Users/k/work/.omp/plugins"]) {
+      expect(OMP_PROJECT_CODE.exec(shell(what))?.slice(1)).toEqual(["oh-my-pi", what]);
+      for (const lang of ["en", "ja", "ko", "zh"] as const) {
+        setLang(lang);
+        const said = signedOutSaid(shell(what));
+        expect(said).toBe(t("ss.ompProjectCode", { agent: "oh-my-pi", what }));
+        expect(said).toContain(what);
+        expect(said).toContain("PI_");
+      }
+    }
+    setLang("en");
+    expect(signedOutSaid(shell(".omp/tools"))).toContain("open this folder in a terminal session of oh-my-pi");
   });
 });

@@ -23,7 +23,7 @@ const kept = (over: Partial<KeptLane> = {}): KeptLane => ({
 const opened = (over: Partial<KeptOpen> = {}): KeptOpen => ({ worktree: kept().worktree, changed: 3, ahead: 2, branch: false, busy: false, why: null, ...over });
 
 function props(over: Partial<KeptLanesProps> = {}): KeptLanesProps {
-  return { rows: [kept()], home: HOME, open: null, notice: null, onShow: vi.fn(), onRemove: vi.fn(), onBranch: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn(), ...over };
+  return { rows: [kept()], home: HOME, open: null, notice: null, onShow: vi.fn(), onMake: vi.fn(), onRemove: vi.fn(), onBranch: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn(), ...over };
 }
 
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
@@ -40,6 +40,25 @@ const press = (p: KeptLanesProps, id: string) => (byId(p, id)[0].props.onClick a
 afterEach(() => setLang("en"));
 
 describe("Kit's folders kept", () => {
+  it("fits Removed on the Board, with a quiet empty line and the same removal ask", () => {
+    expect(html(props({ board: true, rows: [] }))).toContain("No lanes here.");
+    const p = props({ board: true });
+    expect(html(p)).not.toContain("Kit&#x27;s folders kept");
+    expect(html(p)).toContain("kit/promptpay-qr");
+    press(p, "kept-remove");
+    expect(p.onRemove).toHaveBeenCalledWith(kept());
+    expect(p.onConfirm).not.toHaveBeenCalled();
+    expect(p.onMake).not.toHaveBeenCalled();
+  });
+
+  it("keeps Removed's empty line beside a cleanup notice or warning", () => {
+    const notice = html(props({ board: true, rows: [], notice: "One clean folder removed." }));
+    expect(notice).toContain("One clean folder removed.");
+    expect(notice).toContain("No lanes here.");
+    const warning = html(props({ board: true, rows: [], cannot: "config" }));
+    expect(warning).toContain('data-testid="kept-cannot"');
+    expect(warning).toContain("No lanes here.");
+  });
   it("draws nothing while no folder is kept", () => {
     expect(KeptLanesView(props({ rows: [] }))).toBeNull();
   });
@@ -184,3 +203,14 @@ describe("what a clean-up left, said where the kept folders are listed", () => {
   });
 });
 
+
+
+it("Make again chooses the kept branch whether its folder still exists or is gone", () => {
+  for (const exists of [true, false]) {
+    const k = kept({ exists });
+    const p = props({ rows: [k] });
+    press(p, "kept-make");
+    expect(p.onMake).toHaveBeenCalledWith(k);
+    expect(html(p)).toContain("Make again");
+  }
+});

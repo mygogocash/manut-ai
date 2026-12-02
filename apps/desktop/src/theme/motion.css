@@ -249,12 +249,18 @@
     .send,
     .ui-ib,
     .st-btn,
+    .mpick-btn,
+    .side-show,
     .pg-btn,
     .tk-btn,
     .card-btn,
     .ss-btn,
+    .ss-step-btn,
     .upd-dlg-btn,
     .imp-btn,
+    .rm-btn,
+    .hp-btn,
+    .th-older-btn,
     .acc-addbtn,
     .acc-dotbtn,
     .tm-imp-btn,
@@ -277,7 +283,9 @@
     .omhp-x,
     .dw-x,
     .ss-split-x,
-    .termpanel-tab-x
+    .termpanel-tab-x,
+    .st-find-x,
+    .keys-x
   ) {
   transition: scale var(--tr-press);
 }
@@ -286,12 +294,18 @@
     .ib,
     .ui-ib,
     .st-btn,
+    .mpick-btn,
+    .side-show,
     .pg-btn,
     .tk-btn,
     .card-btn,
     .ss-btn,
+    .ss-step-btn,
     .upd-dlg-btn,
     .imp-btn,
+    .rm-btn,
+    .hp-btn,
+    .th-older-btn,
     .acc-addbtn,
     .acc-dotbtn,
     .tm-imp-btn,
@@ -312,7 +326,9 @@
     .omhp-x,
     .dw-x,
     .ss-split-x,
-    .termpanel-tab-x
+    .termpanel-tab-x,
+    .st-find-x,
+    .keys-x
   ):active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--press-by);
 }
@@ -325,6 +341,15 @@
 
 /* The focus ring appears and stays still: it is never in a transition (motionRule.test.ts refuses `outline` and
    `all` in one), so it does not draw the eye by moving. Its look is base.css's :focus-visible. */
+
+/* ---- a hidden window: every loop holds still --------------------------------------------------------------------------
+   While the window is hidden (`<html data-hidden>`, app/hidden.ts, item 136), each move stops where it is and goes on from
+   there when the window shows again: nothing a person can see changes, and nothing is drawn for nobody. */
+html[data-hidden] *,
+html[data-hidden] *::before,
+html[data-hidden] *::after {
+  animation-play-state: paused !important;
+}
 
 /* ---- reduced motion: every move off, in this one place --------------------------------------------------------------
    Each move finishes at once in its end state rather than being removed (`animation: none`): a part that waits for

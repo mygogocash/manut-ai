@@ -363,6 +363,112 @@ describe("the API client", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("reaches every owner-on-LINE route with the operator key, and Manut AI's webhook without it", async () => {
+    const account = { channelId: "2000000999", botUserId: `U${"e".repeat(32)}`, basicId: "@manutai",
+      webhookUrl: "https://api.example.test/v1/inbound/owner-line", connectedAt: "2026-11-23T03:00:00.000Z" };
+    const card = { state: "sent", attempts: 2, lastTriedAt: "2026-11-23T03:00:00.000Z", sentAt: "2026-11-23T03:00:01.000Z" };
+    const { api, calls } = harness("op-key-123", (url) => {
+      if (url.includes("/inbound/")) return new Response(null, { status: 200 });
+      if (url.endsWith("/cards")) return json({ ownerCard: card });
+      if (url.endsWith("/link-codes")) return json({ code: "12345678", expiresAt: "2026-11-23T03:30:00.000Z" });
+      if (url.endsWith("/unlink")) return json({ unlinked: true });
+      if (url.endsWith("/account")) return json(account);
+      return json({ enabled: false, account: null });
+    });
+
+    expect(await api.getOwnerLine()).toEqual({ enabled: false, account: null });
+    const secrets = { channelSecret: "fixture-secret", channelAccessToken: "fixture-token" };
+    expect(await api.setOwnerLineAccount({ channelId: "2000000999", botUserId: account.botUserId, basicId: "@manutai",
+      ...secrets })).toEqual(account);
+    expect(await api.createOwnerLinkCode("t1")).toEqual({ code: "12345678", expiresAt: "2026-11-23T03:30:00.000Z" });
+    expect(await api.unlinkOwnerLine("t1")).toEqual({ unlinked: true });
+    expect(await api.retryOwnerCard("t1", "a1")).toEqual(card);
+    await api.deliverOwnerLineWebhook('{"events":[]}', "c2ln");
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET https://api.example.test/v1/admin/pilot/owner-line",
+      "POST https://api.example.test/v1/admin/pilot/owner-line/account",
+      "POST https://api.example.test/v1/admin/pilot/owner-line/link-codes",
+      "POST https://api.example.test/v1/admin/pilot/owner-line/unlink",
+      "POST https://api.example.test/v1/admin/pilot/owner-line/cards",
+      "POST https://api.example.test/v1/inbound/owner-line",
+    ]);
+    for (const call of calls.slice(0, 5)) {
+      expect(call.headers.get("authorization")).toBe("Bearer op-key-123");
+      expect(call.credentials).toBe("include");
+    }
+    expect(calls[1]?.body).toEqual({ channelId: "2000000999", botUserId: account.botUserId, basicId: "@manutai", ...secrets });
+    expect(calls[2]?.body).toEqual({ tenant: "t1" });
+    expect(calls[3]?.body).toEqual({ tenant: "t1" });
+    expect(calls[4]?.body).toEqual({ tenant: "t1", actionId: "a1" });
+    const webhook = calls[5]!;
+    expect(webhook.headers.has("authorization")).toBe(false);
+    expect(webhook.credentials).toBe("omit");
+    expect(webhook.headers.get("x-line-signature")).toBe("c2ln");
+    expect(webhook.raw).toBe('{"events":[]}');
+  });
+
+  it("reads the switches, turns one by naming it alone, then reads them again, on routes the admin gate has", async () => {
+    const flags = { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: true,
+      officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
+    // The write answers the operator's own record only, which is not what every switch reads, so the client reads again.
+    const { api, calls } = harness("op-key-123", () => json(flags));
+    expect(await api.getFlags()).toEqual(flags);
+    expect(await api.setFlag("officeInbound", true)).toEqual(flags);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET https://api.example.test/v1/admin/flags",
+      "PUT https://api.example.test/v1/admin/flags",
+      "GET https://api.example.test/v1/admin/flags",
+    ]);
+    expect(calls[1]?.body).toEqual({ officeInbound: true });
+    for (const call of calls) expect(call.headers.get("authorization")).toBe("Bearer op-key-123");
+    for (const route of ["GET /v1/admin/flags", "PUT /v1/admin/flags"]) {
+      expect(indexSource, `${route} in the admin gate`).toContain(`"${route}"`);
+    }
+  });
+
+  it("asks for a Stripe payment link with the tenant alone, and keeps Stripe's error code and nothing that is not one",
+    async () => {
+      const link = { checkoutId: "cs_test_a1", tenant: "t1", url: "https://checkout.stripe.com/c/pay/cs_test_a1",
+        amountSatang: 49900, currency: "thb", createdAt: "2026-12-22T03:00:00.000Z", expiresAt: "2026-12-23T03:00:00.000Z" };
+      const { api, calls } = harness("op-key-123", () => json(link));
+      expect(await api.createSubscriptionCheckout("t1")).toEqual(link);
+      expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+        "POST https://api.example.test/v1/admin/pilot/subscription-checkouts",
+      ]);
+      expect(calls[0]?.body).toEqual({ tenant: "t1" });
+      expect(calls[0]?.headers.get("authorization")).toBe("Bearer op-key-123");
+      expect(indexSource, "the route in the admin gate").toContain('"POST /v1/admin/pilot/subscription-checkouts"');
+
+      const refusal = (body: unknown) => harness("op-key-123", () => json(body, 502)).api;
+      await expect(refusal({ error: "stripe_refused", stripeCode: "amount_too_small" }).createSubscriptionCheckout("t1"))
+        .rejects.toMatchObject({ status: 502, code: "stripe_refused", stripeCode: "amount_too_small" });
+      for (const stripeCode of [42, "", null]) {
+        const error = await refusal({ error: "stripe_refused", stripeCode }).createSubscriptionCheckout("t1")
+          .catch((caught: unknown) => caught);
+        expect(error).toMatchObject({ code: "stripe_refused", stripeCode: undefined });
+      }
+    });
+
+  it("keeps the switch a 403 feature_disabled names, and nothing that is not a name", async () => {
+    const refusal = (body: unknown) => harness("op-key-123", () => json(body, 403)).api;
+    await expect(refusal({ error: "feature_disabled", feature: "officeCloud" })
+      .proposeReply({ tenant: "t1", messageId: "m1", text: "Hello" }))
+      .rejects.toMatchObject({ status: 403, code: "feature_disabled", feature: "officeCloud" });
+    for (const feature of [42, "", null]) {
+      const error = await refusal({ error: "feature_disabled", feature }).proposeReply({ tenant: "t1", messageId: "m1",
+        text: "Hello" }).catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ code: "feature_disabled", feature: undefined });
+    }
+  });
+
+  it("connects LINE with the channel's id, secret and token alone, naming no bot, as the console does", async () => {
+    const { api, calls } = harness("op-key-123", () => json({ connectionId: "conn-1", webhookUrl: "https://x.test/w" }));
+    await api.createLineConnection({ tenant: "t1", channelId: "c1", channelSecret: "secret", channelAccessToken: "token" });
+    expect(calls[0]?.body).toEqual({ tenant: "t1", channelId: "c1", channelSecret: "secret", channelAccessToken: "token" });
+    await expect(harness(null).api.getFlags()).rejects.toMatchObject({ code: "operator_key_missing" });
+  });
+
   it("refuses an admin call with no key and sends nothing", async () => {
     const { api, fetch } = harness(null);
     await expect(api.listShops()).rejects.toMatchObject({ code: "operator_key_missing" });

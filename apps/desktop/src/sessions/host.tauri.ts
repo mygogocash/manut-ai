@@ -1,4 +1,5 @@
 // The desktop app's session host: every call goes through the Tauri shell. Split out of host.ts (item 125c); host.ts re-exports it.
+import { readFiles, readFile, readSearch, readSaved } from "../code/fileRead";
 import { type AgentId, type AgentInfo } from "./agents";
 import { tauriTurnFiles, type TurnFilesHost } from "./turnFiles";
 import { type CustomEntry, type CustomList, type CustomPreview } from "./custom";
@@ -6,7 +7,9 @@ import type { RegistryList } from "../settings/agents/acpRegistry";
 import { t } from "../i18n";
 import type { DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
-import { readLaneFolder } from "../code/laneFolder";
+import { readAdopted, readQuitAsk, readStatus, readStop, readSwitch, type DaemonQuit, type DaemonQuitAsk } from "./term/daemon";
+import { readLaneFolder, readLaneReview } from "../code/laneFolder";
+import { readLaneRemote } from "../code/laneRemote";
 import { savedKeys } from "../code/secrets";
 import { readView } from "../code/moved";
 import { readCleaned, readKept, readMade, readReleased, readRemoved, type LaneLanded, type LaneRemoveAsk } from "../code/laneBranch";
@@ -29,8 +32,14 @@ export class TauriHost implements SessionHost, BuddyHost {
   async reset() {
     const { invoke } = await this.core();
     // the lanes' previews too (src-tauri/src/preview.rs): a preview whose page is gone would run on unseen. A shell older than
-    // the preview has no such command, and that stops nothing else.
-    await Promise.all([invoke("session_close_all"), invoke("chat_close_all"), invoke("preview_close_all").catch(() => undefined)]);
+    // the preview has no such command, and that stops nothing else. Likewise the window a remote client was looking at
+    // (src-tauri/src/preview_view.rs): the names of its views were in this page's memory, which this load has just lost.
+    await Promise.all([invoke("session_close_all"), invoke("chat_close_all"), invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
+  }
+  async daemonEnabled() {
+    const { invoke } = await this.core();
+    const status = await invoke<{ enabled?: boolean }>("daemon_status");
+    return status?.enabled === true;
   }
   async agents() {
     const { invoke } = await this.core();
@@ -54,13 +63,13 @@ export class TauriHost implements SessionHost, BuddyHost {
     exit.onmessage = (c) => onExit(c);
     return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, cols, rows, onData: data, onExit: exit });
   }
-  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string) {
+  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, kept?: boolean) {
     const { invoke, Channel } = await this.core();
     const ch = new Channel<ChatEvent>();
     ch.onmessage = (ev) => onEvent(ev);
     // `suggest`: the person turned on suggested next messages (lib/suggest.ts); the shell passes Claude Code its own flag for it.
     // `mode`: checked again in the shell against the agent's own list, and none means its careful one
-    return invoke<number>("chat_start", { agent, cwd, resume: resume ?? null, account: account ?? null, session: session ?? null, suggest: suggest === true, mode: mode ?? null, onEvent: ch });
+    return invoke<number>("chat_start", { agent, cwd, resume: resume ?? null, account: account ?? null, session: session ?? null, suggest: suggest === true, mode: mode ?? null, fork: fork === true, ...(adoptOnly ? { adoptOnly: true } : {}), ...(kept ? { kept: true } : {}), onEvent: ch });
   }
   async chatInput(id: number, input: ChatInput) {
     const { invoke } = await this.core();
@@ -134,6 +143,58 @@ export class TauriHost implements SessionHost, BuddyHost {
   async termImportRead(app: ImportApp) {
     const { invoke } = await this.core();
     return invoke<ImportProfile[]>("term_import_read", { app });
+  }
+
+  // ---- the terminal helper (src-tauri/src/term_daemon/page.rs): names and numbers only, each answer read before it is trusted ----
+  async daemonStatus() {
+    const { invoke } = await this.core();
+    try {
+      return readStatus(await invoke<unknown>("daemon_status"));
+    } catch {
+      return null;
+    }
+  }
+  async daemonAdopt(id: string, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
+    const { invoke, Channel } = await this.core();
+    const data = new Channel<ArrayBuffer>();
+    data.onmessage = (b) => onData(new Uint8Array(b));
+    const exit = new Channel<number | null>();
+    exit.onmessage = (c) => onExit(c);
+    return readAdopted(await invoke<ArrayBuffer>("daemon_adopt", { id, onData: data, onExit: exit }));
+  }
+  async daemonStopAll(expected: number) {
+    const { invoke } = await this.core();
+    // the one press that ends the helper's programs, Stop everything's and a degraded helper's Restart's alike (item 153i)
+    const answer = readStop(await invoke<unknown>("daemon_stop", { count: expected }));
+    if (!answer) throw new Error("daemon_stop: not an answer");
+    return answer;
+  }
+  async daemonSet(patch: { on?: boolean; quit?: DaemonQuit }) {
+    const { invoke } = await this.core();
+    const answer = readSwitch(await invoke<unknown>("daemon_set", { on: patch.on ?? null, quit: patch.quit ?? null }));
+    if (!answer) throw new Error("daemon_set: not an answer");
+    return answer;
+  }
+  async daemonQuit(answer: "keep" | "stop" | "cancel", always?: boolean) {
+    const { invoke } = await this.core();
+    await invoke("daemon_quit", { answer, always: always === true });
+  }
+  onDaemonQuitAsk(fn: (ask: DaemonQuitAsk) => void) {
+    let stop: (() => void) | null = null;
+    let gone = false;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<unknown>("daemon-quit-ask", (e) => {
+          const ask = readQuitAsk(e.payload);
+          if (ask) fn(ask);
+        }),
+      )
+      .then((un) => (gone ? un() : (stop = un)))
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
   }
   async pruneFiles(keep: string[]) {
     const { invoke } = await this.core();
@@ -243,17 +304,42 @@ export class TauriHost implements SessionHost, BuddyHost {
   }
   async laneRelease(worktree: string) {
     const { invoke } = await this.core();
-    return readReleased(await invoke<unknown>("lane_release", { worktree }));
+    const { withLaneTeardown } = await import("../code/laneScripts");
+    return withLaneTeardown(worktree, async () => readReleased(await invoke<unknown>("lane_release", { worktree })));
   }
   async laneCleanMerged(cwd: string, held: string[]) {
     const { invoke } = await this.core();
-    return readCleaned(await invoke<unknown>("lane_clean_merged", { cwd, held }));
+    const got = readCleaned(await invoke<unknown>("lane_clean_merged", { cwd, held }));
+    // A merged lane the clean-up kept for its teardown commands: ask their card now, one lane after another, and let the folder go
+    // once it is answered. A lane whose commands still run, or whose answer did not settle, stays kept for its commands.
+    if (got.kept.some((k) => k.why === "scripts")) {
+      const lanes = await this.laneList(cwd);
+      for (const kept of [...got.kept]) {
+        const lane = kept.why === "scripts" ? lanes.find((l) => l.branch === kept.branch && !held.includes(l.worktree)) : null;
+        if (!lane) continue;
+        const result = await this.laneRelease(lane.worktree).catch(() => null);
+        if (!result) continue;
+        if (result.removed) { got.removed.push(kept.branch); got.kept = got.kept.filter((k) => k !== kept); }
+        else kept.why = result.kept ?? "unread";
+      }
+    }
+    return got;
   }
   async laneWorktree(cwd: string, names: string[], start?: LaneStart) {
     const { invoke } = await this.core();
     const made = readMade(await invoke<unknown>("lane_worktree", { cwd, names, start: start ?? null }));
     if (!made) throw new Error("no_folder");
     return made;
+  }
+  async laneForkWorktree(source: string, names: string[]) {
+    const { invoke } = await this.core();
+    const made = readMade(await invoke<unknown>("lane_fork_worktree", { source, names }));
+    if (!made) throw new Error("no_folder");
+    return made;
+  }
+  async laneBranches(cwd: string) {
+    const { invoke } = await this.core();
+    return invoke<import("../code/laneBranch").ProjectBranch[]>("lane_branches", { cwd });
   }
   async laneHelperWorktree(lead: string, job: string) {
     const { invoke } = await this.core();
@@ -289,11 +375,52 @@ export class TauriHost implements SessionHost, BuddyHost {
   }
   async laneRemove(worktree: string, ask: LaneRemoveAsk) {
     const { invoke } = await this.core();
-    return readRemoved(await invoke<unknown>("lane_remove", { worktree, ask }));
+    const { withLaneTeardown } = await import("../code/laneScripts");
+    return withLaneTeardown(worktree, async () => readRemoved(await invoke<unknown>("lane_remove", { worktree, ask })));
   }
   async laneDiff(worktree: string) {
     const { invoke } = await this.core();
     return readLaneFolder(await invoke<unknown>("lane_diff", { worktree }));
+  }
+  async laneFiles(worktree: string) {
+    const { invoke } = await this.core();
+    return readFiles(await invoke("lane_files", { worktree }));
+  }
+  async laneFileSave(worktree: string, path: string, content: string, hash: string) {
+    const { invoke } = await this.core();
+    return readSaved(await invoke("lane_file_save", { worktree, path, content, hash }));
+  }
+  async laneFileNew(worktree: string, path: string) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_create", { worktree, path });
+  }
+  async laneFileRename(worktree: string, path: string, to: string) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_rename", { worktree, path, to });
+  }
+  async laneFileRemove(worktree: string, path: string, untracked: boolean) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_remove", { worktree, path, untracked });
+  }
+  async laneFile(worktree: string, path: string) {
+    const { invoke } = await this.core();
+    return readFile(await invoke("lane_file", { worktree, path }));
+  }
+  async laneFindFiles(worktree: string, query: string) {
+    const { invoke } = await this.core();
+    return readSearch(await invoke("lane_find_files", { worktree, query }));
+  }
+  async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_editor", { worktree, path, editor, row });
+  }
+  async laneReview(worktree: string) {
+    const { invoke } = await this.core();
+    return readLaneReview(await invoke<unknown>("lane_review", { worktree }));
+  }
+  async laneRemote(worktree: string) {
+    const { invoke } = await this.core();
+    return readLaneRemote(await invoke<unknown>("lane_remote", { worktree }));
   }
   async laneKeys(worktree: string) {
     const { invoke } = await this.core();
@@ -323,9 +450,15 @@ export class TauriHost implements SessionHost, BuddyHost {
     // (id, label) pairs, as the shell sends them
     return Array.isArray(list) ? list.flatMap((p) => (Array.isArray(p) && typeof p[0] === "string" && typeof p[1] === "string" ? [{ id: p[0], label: p[1] }] : [])) : [];
   }
-  async openInEditor(cwd: string, editor: string) {
+  async openInEditor(cwd: string, editor: string, at?: { path: string; row?: number; col?: number }) {
     const { invoke } = await this.core();
-    await invoke("session_open_in_editor", { cwd, editor });
+    await invoke("session_open_in_editor", { cwd, editor, file: at?.path ?? null, row: at?.row ?? null, col: at?.col ?? null });
+  }
+  async filesInFolder(cwd: string, paths: string[]) {
+    const { invoke } = await this.core();
+    const got = await invoke<unknown>("session_files_in_folder", { cwd, paths });
+    // one answer for each path asked, a string or null
+    return paths.map((_, i) => (Array.isArray(got) && typeof got[i] === "string" ? (got[i] as string) : null));
   }
   async pastChats(agent: "claude" | "codex", cwds: string[]) {
     const { invoke } = await this.core();
@@ -352,6 +485,10 @@ export class TauriHost implements SessionHost, BuddyHost {
   async codexConversation(id: number) {
     const { invoke } = await this.core();
     return invoke<string | null>("codex_conversation", { id });
+  }
+  async terminalState(id: number) {
+    const { invoke } = await this.core();
+    return invoke<import("./terminalState").TerminalState | null>("terminal_state", { id });
   }
   async badge(count: number) {
     const { invoke } = await this.core();

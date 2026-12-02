@@ -29,6 +29,9 @@ import { MoreButton, settledWhy, useRowMenu } from "../sidebar/RowMenu";
 import { NO_SELECT, useRowSelect, useSelectionEscape, type RowSelect } from "../sidebar/useRowSelect";
 import { placeOf, threadRowKey, untilWord, useRowMarks, type RowMark, type RowMarks, type RowPlace } from "../sidebar/rows";
 import { dragRef } from "../chat/box/threadContext";
+import { removeEntry } from "../threads/RemoveConversation";
+import type { ConversationRef } from "../threads/removeAsk";
+import { canRemove } from "../threads/types";
 import type { PastChat } from "../sessions/host";
 import { AgentMark } from "../sessions/AgentMark";
 import { folderName } from "../sessions/agents";
@@ -44,6 +47,8 @@ export interface HistoryRowView {
   bot: string;
   /** its title, or the untitled name a new thread shows */
   title: string;
+  /** Search input for the palette's shared ranker, kept even when History's own filter is empty. */
+  preview?: string;
   /** the member it belongs to */
   who: string;
   status: ThreadStatus;
@@ -57,6 +62,8 @@ export interface HistoryRowView {
   /** What the person did to the chat (pinned, snoozed, done for now) and where it stands now: shown as a quiet tag. */
   mark?: RowMark;
   place?: RowPlace;
+  /** A conversation with Buddy (item 102l-6): its menu ends with Remove, which asks first. None for any other row. */
+  remove?: ConversationRef;
   /** "job": a job of the team (its page opens), not a thread. Its tag is its stage's, not a thread's status. "past": a Claude
    *  Code or Codex conversation of a folder brought over (item 101e), which continues as a session when opened. */
   kind?: "job" | "past";
@@ -149,11 +156,13 @@ export function historyDays(
         place: placeOf(marks[threadRowKey(e.bot, e.row.thread)], status === "needs_you", nowMs, status === "running"),
         bot: e.bot,
         title: e.row.title || untitled,
+        preview: e.row.preview,
         who: nameOf(e.bot),
         status,
         time: hhmm(new Date(e.ts * 1000)),
         open: () => void s.openThread(e.bot, e.row.thread),
         lane: threadLane(e.bot, who),
+        ...(canRemove(e.row) ? { remove: { bot: e.bot, thread: e.row.thread, title: e.row.title || untitled } } : {}),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
@@ -204,7 +213,7 @@ export function historyDays(
 
 /** The chats the person archived, newest first, as History's Archive lists them (item 76): the one place an archived chat is found, and
  *  from which it is brought back. A chat's archive stays whatever happens in it; the ask of an archived chat is still in Needs you. */
-export function historyArchive(s: AppState & Actions, marks: RowMarks, nowMs: number): HistoryRowView[] {
+export function historyArchive(s: AppState & Actions, marks: RowMarks): HistoryRowView[] {
   const members = selectSidebarBots(s).map((b) => b.name);
   const names = new Map(s.bots.map((b) => [b.name, b.display_name]));
   const untitled = t("thread.untitled");
@@ -223,6 +232,7 @@ export function historyArchive(s: AppState & Actions, marks: RowMarks, nowMs: nu
       time: hhmm(new Date(e.ts * 1000)),
       open: () => void s.openThread(e.bot, e.row.thread),
       lane: threadLane(e.bot, who),
+      ...(canRemove(e.row) ? { remove: { bot: e.bot, thread: e.row.thread, title: e.row.title || untitled } } : {}),
     }));
 }
 
@@ -235,13 +245,14 @@ function markWord(r: HistoryRowView, nowMs: number): { text: string; tip?: strin
   return null;
 }
 
-/** A chat's menu on its History row: the same Pin, Snooze, Done for now and Archive (or Bring back) as everywhere. It keeps state, so
- *  it is its own element and `HistoryView` stays a function of its props. */
-export function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: readonly string[] }) {
+/** A chat's menu on its History row: the same Pin, Snooze, Done for now and Archive (or Bring back) as everywhere, and for a
+ *  conversation with Buddy a last entry, Remove, which asks first. It keeps state, so it is its own element and `HistoryView` stays a
+ *  function of its props. */
+function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: readonly string[] }) {
   const marks = useRowMarks();
   // the rows selected with it (item 94), when it is one of two or more: the menu acts on all of them
   const many = keys.length > 1;
-  const menu = useRowMenu({ rowKey: row.rowKey ?? "", kind: "chat", mark: marks[row.rowKey ?? ""], name: many ? t("row.count", { n: keys.length }) : row.title, working: row.status === "running", keys });
+  const menu = useRowMenu({ rowKey: row.rowKey ?? "", kind: "chat", mark: marks[row.rowKey ?? ""], name: many ? t("row.count", { n: keys.length }) : row.title, working: row.status === "running", keys, extra: row.remove ? removeEntry(row.remove) : undefined });
   return (
     <>
       <MoreButton name={row.title} onOpen={menu.open} className="hist-more" />
@@ -251,7 +262,7 @@ export function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: re
 }
 
 /** The Archive: the chats put away, under the days, opened by its heading. Each has its menu, whose one choice brings it back. */
-export function HistoryArchive({ rows }: { rows: HistoryRowView[] }) {
+function HistoryArchive({ rows }: { rows: HistoryRowView[] }) {
   const [open, setOpen] = useState(false);
   if (rows.length === 0) return null;
   return (
@@ -481,14 +492,16 @@ export function HistoryPage() {
   const [query, setQuery] = useState("");
   const box = useRef<HTMLInputElement>(null);
   const find = s.ui.findSeq;
+  const findQuery = s.ui.findQuery;
   useEffect(() => {
+    // a new search from the palette is a new `find`; its words alone changing brings nothing here
     if (find <= focusedFind) return;
     focusedFind = find;
     // the palette's "Search History for ..." brings its words
-    setQuery(s.ui.findQuery);
+    setQuery(findQuery);
     box.current?.focus();
     box.current?.select();
-  }, [find]);
+  }, [find, findQuery]);
   const { jobs, older, reload } = useJobList();
   const more = useShowOlder(reload);
   // the conversations of the folders brought over from Claude Code and Codex (item 101e)
@@ -508,7 +521,7 @@ export function HistoryPage() {
     <HistoryView
       select={select}
       days={days}
-      archive={historyArchive(s, marks, Date.now())}
+      archive={historyArchive(s, marks)}
       query={query}
       hasThreads={hasThreads}
       onQuery={setQuery}

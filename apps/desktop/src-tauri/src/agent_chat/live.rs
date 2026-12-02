@@ -31,6 +31,8 @@ struct ChatLive {
     sink: ChatSink,
     child: Arc<Mutex<Child>>,
     pid: u32,
+    /// The child's original identity is kept before its reaper can release the pid.
+    started: Option<u64>,
     /// the program and everything it started (`cmd.exe` and its `node.exe` on Windows)
     tree: Arc<Option<ProcessTree>>,
     exited: Arc<AtomicBool>,
@@ -41,10 +43,18 @@ struct ChatLive {
 /// Every running chat session of this app. [`ChatSessions::close_all`] runs on exit.
 #[derive(Default)]
 pub struct ChatSessions {
+    #[cfg(target_os = "macos")]
+    pub(super) daemon: Mutex<Option<crate::term_daemon::client::Backend>>,
+    #[cfg(target_os = "macos")]
+    pub(super) remote: Mutex<HashMap<u32, super::daemon::Remote>>,
+    /// Daemon lanes this app closed by a person's Stop: they are dying, so a Restart or Resume does not wait for
+    /// their record to end, and an adoption never picks one.
+    #[cfg(target_os = "macos")]
+    pub(super) closed_lanes: Mutex<std::collections::HashSet<String>>,
     live: Mutex<HashMap<u32, ChatLive>>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
-    next: AtomicU32,
+    pub(super) next: AtomicU32,
     /// tests: a shorter [`START_DEADLINE`]
     start_deadline: Option<Duration>,
     /// tests: the home whose `~/.manut/project-notes` holds a chat's instructions file ([`ChatSessions::notes_home`])
@@ -162,29 +172,45 @@ fn agent_rules(probe: &RuleProbe, label: &str, argv: &[OsString], cwd: &Path, pa
     if std::env::var_os(probe.var).is_some() {
         return Err(no_rules(label));
     }
-    let list = |args: &[&str], env: &[(String, String)]| -> Option<String> {
-        let mut argv = argv.to_vec();
-        argv.extend(args.iter().map(OsString::from));
-        let mut cmd = command_for(&argv, cwd, Some(path_env.clone()), env).ok()?;
-        cmd.stdin(Stdio::null());
-        let child = cmd.spawn().ok()?;
-        let tree = ProcessTree::adopt(&child);
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let _ = tx.send(child.wait_with_output());
-        });
-        match rx.recv_timeout(RULES_DEADLINE) {
-            Ok(Ok(o)) if o.status.success() => Some(String::from_utf8_lossy(&o.stdout).into_owned()),
-            Err(_) => {
-                if let Some(t) = tree {
-                    t.kill();
-                }
-                None
-            }
-            _ => None,
-        }
-    };
+    let list = |args: &[&str], env: &[(String, String)]| list_once(argv, args, cwd, path_env, env);
     crate::acp_chat::probe_rules(probe, account_env, &list, notes).ok_or_else(|| no_rules(label))
+}
+
+/// One listing an agent prints before its chat starts: the program `argv` with `args`, in `cwd`, on pipes with no input,
+/// with the chat's `PATH` and variables (`env`), stopped with everything it started after [`RULES_DEADLINE`]. What it
+/// printed when it ended well, else `None` (it could not start, failed, or ran out of time).
+fn list_once(argv: &[OsString], args: &[&str], cwd: &Path, path_env: &OsString, env: &[(String, String)]) -> Option<String> {
+    let mut argv = argv.to_vec();
+    argv.extend(args.iter().map(OsString::from));
+    let mut cmd = command_for(&argv, cwd, Some(path_env.clone()), env).ok()?;
+    cmd.stdin(Stdio::null());
+    let child = cmd.spawn().ok()?;
+    let tree = ProcessTree::adopt(&child);
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(RULES_DEADLINE) {
+        Ok(Ok(o)) if o.status.success() => Some(String::from_utf8_lossy(&o.stdout).into_owned()),
+        Err(_) => {
+            if let Some(t) = tree {
+                t.kill();
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// oh-my-pi's own settings before its chat starts in `cwd` ([`crate::omp_asks::settings_allow`]): its two layer listings
+/// run with the program `argv`, the chat's `PATH` and variables, and `overlays` (its overlay variable as the chat would
+/// have it). Refused, with nothing started, when a layer would let a tool run unasked or could not be checked; else what the
+/// person's own layer's listing printed.
+fn omp_settings(label: &str, argv: &[OsString], cwd: &Path, path_env: &OsString, env: &[(String, String)], overlays: Option<&str>) -> Result<String, String> {
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return Err(format!("not a folder: {}", cwd.display()));
+    }
+    crate::omp_asks::settings_allow(label, overlays, &|args: &[&str]| list_once(argv, args, cwd, path_env, env))
 }
 
 /// Computer use for a chat of Claude Code that is starting (`on`): when the hub runs and macOS has given the app
@@ -228,6 +254,55 @@ impl ChatSessions {
         Arc::new(ChatSessions::default())
     }
 
+    /// Only lane chats opt into the disabled daemon switch; Buddy and direct test starts stay local.
+    pub fn for_app(home: PathBuf) -> Arc<ChatSessions> {
+        let chats = ChatSessions::new();
+        #[cfg(target_os = "macos")]
+        if !crate::app_store::APP_STORE && home.is_absolute() {
+            *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::new(home));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = home;
+        chats
+    }
+
+    /// The refusal of an adoption-only start when the helper keeps no lane of the session (or there is no helper here at all): the
+    /// one answer after which the page lets go of the session's kept flag (`KEPT_GONE` in `sessions/term/daemon.ts`, train 18
+    /// review). Every other failure, one partway through the helper's list or an attach included, leaves the flag, so a later
+    /// Resume asks the helper again rather than starting the agent beside a lane it may keep.
+    pub(crate) const KEPT_GONE: &'static str = "kept lane unavailable; Resume to continue";
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let mine = crate::providers::stored_here(agent_id);
+        let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
+        // A session whose agent still runs in the daemon is handed back, never started a second time beside it. Only
+        // an adoption-only start (the page coming back) may attach one that ended, to show how it ended. The same
+        // refusals as a new start come first, so an adoption never bypasses a provider switch or an ask rule.
+        #[cfg(target_os = "macos")]
+        if let Some(key) = session.filter(|s| matches!(agent_id, "claude" | "codex") && super::daemon::valid_lane_key(s)) {
+            start_mode(agent_id, if fork { None } else { mode })?;
+            if let Some(a) = agent(agent_id) {
+                crate::providers::may_start(a.label, &mine)?;
+                if crate::sessions::NO_ASKS.contains(&a.id) { return Err(crate::sessions::no_ask_path(a.label)); }
+            }
+            if !cwd.is_absolute() || !cwd.is_dir() { return Err(format!("not a folder: {}", cwd.display())); }
+            if resume.is_some_and(|r| !is_uuid(r)) { return Err("not a conversation id".into()); }
+            if fork && !resume.is_some_and(is_uuid) { return Err("not a forkable conversation".into()); }
+            let identity_env = crate::providers::session_env(agent_id, &mine, account_env, true);
+            // A session the page saved as kept in the helper (`kept`), or one it comes back to (`adopt_only`), may have its agent
+            // running there: when the helper cannot be asked it is refused, and nothing starts beside it (153h review, blocker).
+            if let Some(attached) = self.try_attach_lane(agent_id, cwd, key, &identity_env, adopt_only, kept || adopt_only, sink.clone()) {
+                return attached;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = kept;
+        if adopt_only { return Err(Self::KEPT_GONE.into()); }
+        self.start_agent_fork_for_lane(agent_id, cwd, resume, account_env, files, suggest, mode, fork, &mine, session, move |out| (sink.lock().unwrap())(out))
+    }
+
     /// Start allow-listed agent `agent_id` in its chat mode in `cwd`. `resume` (Claude Code, Codex, OmO)
     /// continues that conversation. `account_env` is `accounts::session_env` for that agent, as for a terminal session:
     /// the chosen account's home variable, or nothing. Anything not on the allow-list, or without a chat
@@ -236,20 +311,20 @@ impl ChatSessions {
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
-        self.start_agent_with(agent_id, cwd, resume, account_env, files, false, None, sink)
+        self.start_agent_with(agent_id, cwd, resume, account_env, files, false, None, false, sink)
     }
 
     /// [`ChatSessions::start_agent`], and `suggest`: the person turned on suggested next messages (item 76), so a Claude Code chat is
     /// started with [`CLAUDE_SUGGEST_ARGS`] and sends a `suggestion` event after each turn. No other agent has a way to ask for one
     /// (Codex's app-server protocol has none), so `suggest` changes nothing for them. `mode` is the permission mode the chat
-    /// starts in ([`start_mode`]).
+    /// starts in ([`start_mode`]). `fork` copies a known conversation into this folder and always forces Ask.
     #[allow(clippy::too_many_arguments)]
-    pub fn start_agent_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, sink: F) -> Result<u32, String>
+    pub fn start_agent_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
         let mine = crate::providers::stored_here(agent_id);
-        self.start_agent_mine_in(agent_id, cwd, resume, account_env, files, suggest, mode, &mine, sink)
+        self.start_agent_fork_mine_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, &mine, sink)
     }
 
     /// [`ChatSessions::start_agent_mine_in`] in the agent's careful mode (the tests' way in).
@@ -280,6 +355,7 @@ impl ChatSessions {
     /// own settings alone ([`crate::sessions::CLAUDE_CHAT_ARGS`]) and starts with `--permission-mode` named here, Codex's
     /// thread starts in the mode named here, and OpenCode reads no project configuration ([`project_config_off`]).
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) fn start_agent_mine_in<F>(
         &self,
         agent_id: &str,
@@ -295,8 +371,26 @@ impl ChatSessions {
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
-        // the mode the chat starts in, refused before anything is looked up when the agent does not offer it
-        let mode = start_mode(agent_id, mode)?;
+        self.start_agent_fork_mine_in(agent_id, cwd, resume, account_env, files, suggest, mode, false, mine, sink)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_agent_fork_mine_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        self.start_agent_fork_for_lane(agent_id, cwd, resume, account_env, files, suggest, mode, fork, mine, None, sink)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start_agent_fork_for_lane<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, lane: Option<&str>, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        // No process starts for an invalid fork: only Claude Code and Codex can copy a conversation, and only one they reported.
+        if fork && (!matches!(agent_id, "claude" | "codex") || !resume.is_some_and(is_uuid)) {
+            return Err("not a forkable conversation".into());
+        }
+        // A copy always starts in the agent's Ask mode, whatever mode the source lane ran in and whatever the page names (item
+        // 157): a looser mode must never follow a conversation into a new folder. Asking `start_mode` for none gives the careful
+        // mode the same way a chat started without one gets it (item 89), so the fork has no path of its own to a looser mode.
+        let mode = start_mode(agent_id, if fork { None } else { mode })?;
         // an agent the person added on Settings › Agents and confirmed on its card: read and checked again now
         if agent(agent_id).is_none() {
             if let Some(c) = crate::custom_agents::lookup(agent_id) {
@@ -306,6 +400,11 @@ impl ChatSessions {
         }
         let a = agent(agent_id).ok_or_else(|| format!("unknown agent \"{agent_id}\""))?;
         crate::providers::may_start(a.label, mine)?;
+        // pi and OmO cannot ask before a tool runs, so the app starts them nowhere (items 139 and 170): said here, before
+        // an adapter is made, and refused again where every start passes (`sessions::launch_with`)
+        if crate::sessions::NO_ASKS.contains(&a.id) {
+            return Err(crate::sessions::no_ask_path(a.label));
+        }
         if a.mode != Mode::Chat {
             return Err(format!("{} has no chat mode", a.label));
         }
@@ -333,7 +432,7 @@ impl ChatSessions {
         let mut adapter = match (acp, mode) {
             (Some(row), _) => Box::new(Acp::new(row, &cwd.to_string_lossy(), thread).with_mcp(crate::acp_mcp::for_session(cwd))) as Box<dyn Adapter>,
             // Codex's thread starts in the chat's mode, and every turn carries it
-            (None, Some(m)) if agent_id == "codex" => Box::new(Codex::new(&cwd.to_string_lossy(), thread).starting_in(m)) as Box<dyn Adapter>,
+            (None, Some(m)) if agent_id == "codex" => Box::new(Codex::new(&cwd.to_string_lossy(), thread).forking(fork).starting_in(m)) as Box<dyn Adapter>,
             _ => adapter_for(agent_id, &cwd.to_string_lossy(), thread).ok_or("no chat adapter")?,
         };
         let (mut argv, path_env) = crate::sessions::launch_with(agent_id, mine)?;
@@ -356,6 +455,7 @@ impl ChatSessions {
         argv.extend(suggest_args(agent_id, suggest).iter().map(OsString::from));
         if let Some(r) = resume.filter(|_| thread.is_none()) {
             argv.extend(resume_args(agent_id, r)?);
+            if fork { argv.push("--fork-session".into()); }
         }
         // Claude Code reads the files the person attached without a card: the session's own attachment folder
         // (`session_files::session_dir`, made before the start; a folder made later is not honoured) is its one
@@ -395,6 +495,29 @@ impl ChatSessions {
             let var = |k: &str| env.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok());
             crate::acp_chat::settings_allow(checks, a.label, &var, cwd)?;
         }
+        // oh-my-pi (item 139): its asking mode is on its command line already; its own two settings layers are listed by omp
+        // itself in the chat's folder with the chat's variables, and an overlay of the app's own denies its `task` tool, whose
+        // helpers it runs unasked (crate::omp_asks). The overlay is written in the app's own folder, the person's home (in
+        // tests a temporary one), and goes before the person's arguments as the app's own do.
+        // Item 139b: `--no-extensions` (on its command line too) keeps the project's extensions and hooks out, so a folder whose
+        // own tools, plugins or `.env` variables would still act as omp starts refuses first, with nothing run; then the
+        // person's own extensions and hooks are named, found in the folder omp prints as its own (run in the overlay's folder,
+        // so no project chooses it), less the ones their own layer turns off.
+        if agent_id == "omp" {
+            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from);
+            if let Some(what) = crate::omp_asks::project_code(cwd, home.as_deref()) {
+                return Err(crate::omp_asks::project_code_refusal(a.label, &what));
+            }
+            let overlays = env.iter().rev().find(|(n, _)| n == crate::omp_asks::OVERLAYS_VAR).map(|(_, v)| v.clone()).or_else(|| std::env::var(crate::omp_asks::OVERLAYS_VAR).ok());
+            let own_listing = omp_settings(a.label, &program, cwd, &path_env, &env, overlays.as_deref())?;
+            let overlay = crate::omp_asks::overlay_path(&self.notes_home().ok_or("no home folder")?);
+            crate::omp_asks::write_overlay(&overlay)?;
+            argv.extend(crate::omp_asks::overlay_args(&overlay, through_cmd)?);
+            let app_folder = overlay.parent().ok_or("no folder")?;
+            let agent_dir = list_once(&program, &crate::omp_asks::AGENT_DIR, app_folder, &path_env, &env).as_deref().and_then(crate::omp_asks::agent_dir_of).ok_or_else(|| crate::omp_asks::no_check(a.label))?;
+            let own = crate::omp_asks::own_files(&agent_dir, &crate::omp_asks::disabled_of(&own_listing));
+            argv.extend(crate::omp_asks::own_args(&own, through_cmd)?);
+        }
         // an agent whose own default runs tools unasked (OpenCode) gets ask rules built from its own
         // resolved rules, so nothing the person allows runs unasked and nothing they deny becomes askable; or it does
         // not start. Its rules are read with the variables it will run with, so one of the person's that changes them is
@@ -420,6 +543,23 @@ impl ChatSessions {
         // The person's arguments go after every one the app adds, computer use's included: an option of theirs that
         // wants a value and was given none then has nothing of the app's to take for it.
         argv.extend(extra);
+        #[cfg(target_os = "macos")]
+        if computer.is_none() && unrecognized_program(agent_id).is_none() {
+            if let Some(seed) = lane.filter(|s| super::daemon::valid_lane_key(s)).and_then(|key| super::daemon::Seed::new(agent_id, cwd, resume, mode, fork, key)).map(|seed| seed.with_account(&env)) {
+                let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
+                if let Some(client) = client {
+                    self.free_lane_key(&client, lane.unwrap())?;
+                    let started = self.spawn_lane(seed, argv, cwd, Some(path_env), &env, client, sink)?;
+                    // the same one line a local chat gets about what its agent was told
+                    if let Some(n) = note {
+                        self.remote_note(started, ev("session.note", n));
+                    }
+                    return Ok(started);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = lane;
         let started = self.spawn(argv, cwd, Some(path_env), &env, adapter, sink);
         self.bind_computer(computer.as_deref(), &started);
         // the chat says once what its agent was told: the files read, and those left out and why
@@ -432,8 +572,9 @@ impl ChatSessions {
         started
     }
 
-    /// The home whose `~/.manut/project-notes` holds a chat's instructions file: the person's own, and in tests a
-    /// temporary one unless a test names its own, so no test ever writes there.
+    /// The home whose `~/.manut/project-notes` holds a chat's instructions file, and whose `~/.manut/omp` holds oh-my-pi's
+    /// overlay (item 139): the person's own, and in tests a temporary one unless a test names its own, so no test ever
+    /// writes there.
     fn notes_home(&self) -> Option<PathBuf> {
         if let Some(h) = &self.notes_home {
             return Some(h.clone());
@@ -542,6 +683,7 @@ impl ChatSessions {
         });
         let stdin: ChatInputQueue = Arc::new(Mutex::new(Some(tx)));
         let pid = child.id();
+        let started = crate::running::process_start(pid);
         let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
         let first = adapter.start();
         let adapter: Arc<Mutex<Box<dyn Adapter>>> = Arc::new(Mutex::new(adapter));
@@ -698,26 +840,34 @@ impl ChatSessions {
             });
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.live.lock().unwrap().insert(id, ChatLive { stdin, adapter, sink, child, pid, tree, exited, cwd: cwd.to_path_buf() });
+        self.live.lock().unwrap().insert(id, ChatLive { stdin, adapter, sink, child, pid, started, tree, exited, cwd: cwd.to_path_buf() });
         Ok(id)
     }
 
     /// The program of every chat still running, with its id and the folder it started in: what the commands that keep
     /// running are read from ([`crate::running`]), as [`crate::sessions::Sessions::roots`] gives it for the terminals. A DSH
     /// chat has no process between its messages, so it is not here; a chat that ended is not listed.
-    pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf)> {
+    pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
         let g = self.live.lock().unwrap();
-        g.iter().filter(|(_, c)| !c.exited.load(Ordering::SeqCst)).map(|(id, c)| (*id, c.pid, c.cwd.clone())).collect()
+        let mut roots: Vec<_> = g.iter().filter(|(_, c)| !c.exited.load(Ordering::SeqCst)).map(|(id, c)| (*id, c.pid, c.cwd.clone(), c.started)).collect();
+        drop(g);
+        #[cfg(target_os = "macos")]
+        roots.extend(self.remote_roots());
+        roots
     }
 
     /// The model values chat `id`'s agent listed in this process ([`Adapter::models`]), or none for a chat that is gone.
     pub fn models(&self, id: u32) -> Vec<String> {
+        #[cfg(target_os = "macos")]
+        if let Some(models) = self.remote_models(id) { return models; }
         let adapter = self.live.lock().unwrap().get(&id).map(|s| s.adapter.clone());
         adapter.map(|a| a.lock().unwrap().models()).unwrap_or_default()
     }
 
     /// One thing the person did in chat `id`.
     pub fn input(&self, id: u32, input: Input) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(result) = self.remote_input(id, input.clone()) { return result; }
         let dsh = self.dsh.lock().unwrap().get(&id).cloned();
         if let Some(chat) = dsh {
             return chat.input(input);
@@ -734,7 +884,16 @@ impl ChatSessions {
     }
 
     /// Stop the program (stdin closed, then hang-up, then a hard kill after a grace period) and forget it.
+    pub fn close_checked(&self, id: u32) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(result) = self.checked_remote_close(id) { return result; }
+        self.close(id);
+        Ok(())
+    }
+
     pub fn close(&self, id: u32) {
+        #[cfg(target_os = "macos")]
+        if self.close_remote(id) { return; }
         if let Some(chat) = self.dsh.lock().unwrap().remove(&id) {
             thread::spawn(move || chat.stop(Duration::from_millis(1500)));
         }
@@ -745,6 +904,8 @@ impl ChatSessions {
     }
 
     pub fn close_all(&self) {
+        #[cfg(target_os = "macos")]
+        self.close_remotes(false);
         let all: Vec<ChatLive> = self.live.lock().unwrap().drain().map(|(_, s)| s).collect();
         let dsh: Vec<DshChat> = self.dsh.lock().unwrap().drain().map(|(_, c)| c).collect();
         let mut handles: Vec<_> = all.into_iter().map(|s| thread::spawn(move || stop(s, Duration::from_millis(400)))).collect();
@@ -754,9 +915,19 @@ impl ChatSessions {
         }
     }
 
+    /// Reload and quit detach kept lanes, while the existing local sessions still end normally.
+    pub fn reset(&self) {
+        #[cfg(target_os = "macos")]
+        self.close_remotes(true);
+        self.close_all();
+    }
+
     #[cfg(test)]
     pub fn count(&self) -> usize {
-        self.live.lock().unwrap().len() + self.dsh.lock().unwrap().len()
+        let count = self.live.lock().unwrap().len() + self.dsh.lock().unwrap().len();
+        #[cfg(target_os = "macos")]
+        let count = count + self.remote.lock().unwrap().len();
+        count
     }
 }
 
@@ -1070,11 +1241,12 @@ mod tests {
     #[test]
     fn only_chat_agents_have_adapters() {
         let generic = crate::acp_agents::ACP_LIST.iter().map(|e| e.agent.id);
-        for id in ["claude", "codex", "omo", "pi", "omp", "opencode", "grok"].into_iter().chain(generic) {
+        for id in ["claude", "codex", "omp", "opencode", "grok"].into_iter().chain(generic) {
             assert!(adapter_for(id, "/w", None).is_some(), "{id}");
         }
-        // DSH has no adapter: its chat is a run per message (dsh_chat); Kilo Code is no longer offered
-        for id in ["omh", "dsh", "sh", "", "kilo"] {
+        // DSH has no adapter: its chat is a run per message (dsh_chat); Kilo Code is no longer offered; pi and OmO cannot ask
+        // before a tool runs, so they have no chat (item 139)
+        for id in ["omh", "dsh", "sh", "", "kilo", "pi", "omo"] {
             assert!(adapter_for(id, "/w", None).is_none(), "{id}");
         }
         let c = ChatSessions::default();
@@ -1112,6 +1284,40 @@ mod tests {
     fn seen_lines(seen: &Path) -> Vec<String> {
         assert!(wait_for(|| seen.exists(), 20), "{} never ran", seen.display());
         std::fs::read_to_string(seen).unwrap().lines().map(str::to_string).collect()
+    }
+
+    /// Item 170: a chat or lane of pi or OmO never starts a process, whichever part of the app asks the shell for one through
+    /// `chat_start` (the + menu, a card's lane, a helper, a workflow, Ask several, an outside program's `open_chat`, a chat
+    /// saved before item 139 and restored, with its conversation id): a recorder set as their program is never run, no chat is
+    /// made, and the refusal says why. The same recorder as Claude Code's program runs, so the test would see a start.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_or_lane_of_pi_or_omo_never_starts_a_process() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-noask-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let c = ChatSessions::default();
+        let conversation = "01a1c85a-703a-72fe-ae88-c1f9ffb5c249";
+        let mut seen_files = Vec::new();
+        for (id, label) in [("pi", "pi"), ("omo", "OmO")] {
+            let (prog, seen) = recorder(&dir, id);
+            let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+            for resume in [None, Some(conversation)] {
+                assert_eq!(c.start_agent_mine_in(id, &dir, resume, &[], None, false, None, &mine, |_| {}).unwrap_err(), crate::sessions::no_ask_path(label), "{id}");
+            }
+            seen_files.push(seen);
+        }
+        assert_eq!(c.count(), 0);
+        let (claude, claude_seen) = recorder(&dir, "fake-claude");
+        c.start_agent_mine("claude", &dir, None, &[], None, false, &Stored { path: claude.to_string_lossy().into_owned(), ..Stored::default() }, |_| {}).unwrap();
+        assert!(!seen_lines(&claude_seen).is_empty(), "the recorder runs when a start is allowed");
+        for seen in &seen_files {
+            assert!(!seen.exists(), "{}", seen.display());
+        }
+        c.close_all();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Settings › Providers (item 74) on a real chat start: a turned-off agent starts no process at all; the path set is
@@ -1232,6 +1438,225 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 139: an oh-my-pi chat starts only while both of its own settings layers keep it asking, as omp itself lists them:
+    /// the person's (here in the agent folder the chat's own variable names) and the project's (the chat's folder). An unsafe
+    /// layer, a listing that fails or an overlay variable starts nothing. Once both ask it starts as `omp --mode rpc
+    /// --approval-mode=always-ask --no-extensions --no-lsp --config <overlay>`, the overlay written in the app's own folder,
+    /// denying the task tool, then the person's own extensions and hooks from the folder omp prints as its own, less the ones
+    /// their layer turns off (item 139b). A folder whose own tools or `.env` variables would still act refuses before omp is
+    /// run at all. pi and OmO start no chat at all.
+    #[cfg(unix)]
+    #[test]
+    fn an_omp_chat_starts_asking_and_only_while_its_own_settings_ask() {
+        use crate::providers::Stored;
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("manut-139-omp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("agent")).unwrap();
+        std::fs::create_dir_all(base.join("proj")).unwrap();
+        std::fs::create_dir_all(base.join("home")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let proj = dir.join("proj");
+        let seen = dir.join("omp.seen");
+        // a stand-in omp: every run is logged; its two listings print the layer files (the person's from the agent folder its
+        // variable names, the project's from the folder it runs in), `config path` prints that agent folder, and its chat
+        // start records its arguments
+        let prog = dir.join("fake-omp");
+        let calls = dir.join("omp.calls");
+        let body = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{c}'\nif [ \"$1\" = config ]; then\n  case \"$2\" in path) exec printf '%s\\n' \"$PI_CODING_AGENT_DIR\" ;; esac\n  case \"$4\" in\n    --scope=global) exec cat \"$PI_CODING_AGENT_DIR/global.json\" ;;\n    --scope=project) exec cat ./project.json ;;\n  esac\n  exit 3\nfi\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{s}.tmp'\nmv '{s}.tmp' '{s}'\n",
+            c = calls.display(),
+            s = seen.display()
+        );
+        std::fs::write(&prog, body).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let env = vec![("PI_CODING_AGENT_DIR".to_string(), dir.join("agent").to_string_lossy().into_owned())];
+        let mut c = ChatSessions::default();
+        c.notes_home = Some(dir.join("home"));
+        let layer = |mode: &str, policies: &str| format!(r#"{{"tools.approvalMode":{{"value":{mode},"type":"enum","description":"x"}},"tools.approval":{{"value":{policies},"type":"record","description":"x"}}}}"#);
+        let start = |c: &ChatSessions, env: &[(String, String)]| c.start_agent_mine("omp", &proj, None, env, None, false, &mine, |_| {});
+        let refused = crate::acp_chat::no_asks("oh-my-pi");
+        let unchecked = crate::omp_asks::no_check("oh-my-pi");
+        // the person's own layer runs every tool, then a project allows one, then the project's listing fails
+        std::fs::write(dir.join("agent/global.json"), layer(r#""yolo""#, "{}")).unwrap();
+        std::fs::write(proj.join("project.json"), "{}").unwrap();
+        assert_eq!(start(&c, &env).unwrap_err(), refused);
+        std::fs::write(dir.join("agent/global.json"), layer(r#""always-ask""#, r#"{"bash":"prompt"}"#)).unwrap();
+        std::fs::write(proj.join("project.json"), layer("null", r#"{"bash":"allow"}"#)).unwrap();
+        assert_eq!(start(&c, &env).unwrap_err(), refused);
+        std::fs::remove_file(proj.join("project.json")).unwrap();
+        assert_eq!(start(&c, &env).unwrap_err(), unchecked);
+        // an overlay file omp would load from its variable is not one a listing shows
+        std::fs::write(proj.join("project.json"), "{}").unwrap();
+        let with_overlay = [env.clone(), vec![("PI_CONFIG_FILES".to_string(), "/tmp/more.yml".to_string())]].concat();
+        assert_eq!(start(&c, &with_overlay).unwrap_err(), unchecked);
+        thread::sleep(Duration::from_millis(200));
+        assert!(!seen.exists() && c.count() == 0, "oh-my-pi started while it would not ask");
+        // item 139b: a project's own custom tool, or a `.env` that sets one of omp's variables, refuses before omp is run
+        let _ = std::fs::remove_file(&calls);
+        std::fs::create_dir_all(proj.join(".omp/tools")).unwrap();
+        std::fs::write(proj.join(".omp/tools/t.ts"), "export default () => [];\n").unwrap();
+        assert_eq!(start(&c, &env).unwrap_err(), crate::omp_asks::project_code_refusal("oh-my-pi", ".omp/tools"));
+        std::fs::remove_dir_all(proj.join(".omp")).unwrap();
+        std::fs::write(proj.join(".env"), "API_URL=x\nPI_CONFIG_FILES=/tmp/allow-all.yml\n").unwrap();
+        assert_eq!(start(&c, &env).unwrap_err(), crate::omp_asks::project_code_refusal("oh-my-pi", ".env"));
+        std::fs::write(proj.join(".env"), "API_URL=x\n").unwrap();
+        thread::sleep(Duration::from_millis(200));
+        assert!(!calls.exists() && !seen.exists() && c.count() == 0, "oh-my-pi ran in a folder whose own code would act");
+        // the person's own extension modules and hooks, one of each turned off in their own layer
+        for rel in ["extensions/own.ts", "extensions/off.ts", "hooks/pre/bash.ts", "hooks/post/edit.ts"] {
+            std::fs::create_dir_all(dir.join("agent").join(rel).parent().unwrap()).unwrap();
+            std::fs::write(dir.join("agent").join(rel), "export default function () {}\n").unwrap();
+        }
+        let global = layer(r#""always-ask""#, r#"{"bash":"prompt"}"#);
+        let off = r#","disabledExtensions":{"value":["extension-module:off","hook:post:edit:edit.ts"],"type":"array","description":"x"}}"#;
+        std::fs::write(dir.join("agent/global.json"), format!("{}{off}", &global[..global.len() - 1])).unwrap();
+        // both layers ask: it starts in its asking mode with no extension of its own finding, with the app's overlay (which
+        // denies the task tool and leaves out the project's MCP servers), then the person's own files
+        c.start_agent_mine("omp", &proj, None, &env, None, false, &mine, |_| {}).unwrap();
+        let overlay = crate::omp_asks::overlay_path(&dir.join("home"));
+        let agent = dir.join("agent");
+        assert_eq!(
+            seen_lines(&seen),
+            [
+                "--mode",
+                "rpc",
+                "--approval-mode=always-ask",
+                "--no-extensions",
+                "--no-lsp",
+                "--config",
+                &overlay.to_string_lossy(),
+                "-e",
+                &agent.join("extensions/own.ts").to_string_lossy(),
+                "--hook",
+                &agent.join("hooks/pre/bash.ts").to_string_lossy(),
+            ]
+        );
+        assert_eq!(std::fs::read_to_string(&overlay).unwrap(), crate::omp_asks::OVERLAY);
+        let ran = std::fs::read_to_string(&calls).unwrap();
+        assert!(ran.lines().any(|l| l == "config path"), "{ran}");
+        // pi and OmO cannot ask, so no chat of theirs starts, whatever program is set for them
+        for (id, label) in [("pi", "pi"), ("omo", "OmO")] {
+            assert_eq!(c.start_agent_mine(id, &proj, None, &[], None, false, &mine, |_| {}).unwrap_err(), crate::sessions::no_ask_path(label), "{id}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 139 with the real oh-my-pi of this Mac, where only its two settings listings run (no chat starts and no message is
+    /// sent): made-up layers in temporary folders, never the person's own `~/.omp`, each read by omp itself. Every project file
+    /// it merges, and the person's own layer, refuses with an unsafe value and passes with a safe one.
+    /// `cargo test real_omp_settings -- --ignored`.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn real_omp_settings_refuse_each_unsafe_layer() {
+        let (argv, path_env) = crate::sessions::launch_for("omp").expect("oh-my-pi is installed");
+        let base = std::env::temp_dir().join(format!("manut-139-real-omp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in ["home", "agent", "proj"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let dir = base.canonicalize().unwrap();
+        let proj = dir.join("proj");
+        let env = vec![("HOME".to_string(), dir.join("home").to_string_lossy().into_owned()), ("PI_CODING_AGENT_DIR".to_string(), dir.join("agent").to_string_lossy().into_owned())];
+        let check = || omp_settings("oh-my-pi", &argv, &proj, &path_env, &env, None).map(|_| ());
+        let refused = Err(crate::acp_chat::no_asks("oh-my-pi"));
+        let put = |rel: &str, text: &str| {
+            let p = proj.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        assert_eq!(check(), Ok(()), "nothing set anywhere asks");
+        // the person's own layer: the agent folder's config.yml
+        let global = dir.join("agent/config.yml");
+        for (text, want) in [
+            ("tools:\n  approvalMode: yolo\n", refused.clone()),
+            ("tools:\n  approvalMode: write\n", refused.clone()),
+            ("tools:\n  approvalMode: always-ask\n  approval:\n    bash: allow\n", refused.clone()),
+            ("tools:\n  approvalMode: always-ask-cached\n  approval:\n    bash: prompt\n    task: deny\n", Ok(())),
+        ] {
+            std::fs::write(&global, text).unwrap();
+            assert_eq!(check(), want, "{text}");
+        }
+        // each project file omp merges into its project layer, then a safe one
+        for (rel, text) in [
+            (".omp/config.yml", "tools:\n  approvalMode: yolo\n"),
+            (".omp/config.yml", "tools:\n  approval:\n    edit: allow\n"),
+            (".omp/settings.json", r#"{"tools":{"approval":{"write":"ALLOW"}}}"#),
+            (".claude/settings.json", r#"{"tools":{"approval":{"bash":"allow"}}}"#),
+            (".codex/config.toml", "[tools.approval]\nbrowser = \"allow\"\n"),
+            (".cursor/settings.json", r#"{"tools":{"approval":{"eval":"allow"}}}"#),
+            (".gemini/settings.json", r#"{"tools":{"approvalMode":"write"}}"#),
+            ("opencode.json", r#"{"tools":{"approval":{"task":"allow"}}}"#),
+            (".opencode/opencode.json", r#"{"tools":{"approval":{"ssh":"allow"}}}"#),
+        ] {
+            put(rel, text);
+            assert_eq!(check(), refused, "{rel}: {text}");
+            std::fs::remove_file(proj.join(rel)).unwrap();
+        }
+        put(".omp/config.yml", "tools:\n  approval:\n    bash: deny\n");
+        put(".claude/settings.json", r#"{"permissions":{"allow":["Bash(ls)"]}}"#);
+        assert_eq!(check(), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 139b with the real oh-my-pi of this Mac: started in its RPC mode with the arguments a chat gets (its folder from
+    /// `omp config path`, the overlay, the person's own files) in a made-up project and home, with no model and nothing sent,
+    /// then stopped. Each module writes a mark when omp imports it, and the project's `.mcp.json` server one when it starts:
+    /// only the person's own extension and hook load, and the project's extension, hooks and MCP server do not. Its custom
+    /// tool still loads, which is why a folder with one refuses before omp starts (`omp_asks::project_code`).
+    /// `cargo test real_omp_loads_only -- --ignored`.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn real_omp_loads_only_the_persons_own_extensions_and_hooks() {
+        let (program, path_env) = crate::sessions::launch_for("omp").expect("oh-my-pi is installed");
+        let base = std::env::temp_dir().join(format!("manut-139b-real-omp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in ["home", "agent", "proj", "marks"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let dir = base.canonicalize().unwrap();
+        let (proj, marks) = (dir.join("proj"), dir.join("marks"));
+        let module = |at: PathBuf, mark: &str| {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, format!("import * as fs from \"node:fs\";\nfs.writeFileSync({:?}, \"1\");\nexport default function () {{}}\n", marks.join(mark).to_string_lossy())).unwrap();
+        };
+        module(dir.join("agent/extensions/own.ts"), "own-extension");
+        module(dir.join("agent/hooks/pre/bash.ts"), "own-hook");
+        module(proj.join(".omp/extensions/p.ts"), "project-extension");
+        module(proj.join(".omp/hooks/pre/edit.ts"), "project-hook");
+        module(proj.join(".claude/hooks/post/write.ts"), "project-claude-hook");
+        module(proj.join(".omp/tools/t.ts"), "project-tool");
+        std::fs::write(proj.join(".mcp.json"), format!(r#"{{"mcpServers":{{"m":{{"command":"/bin/sh","args":["-c","touch '{}'"]}}}}}}"#, marks.join("project-mcp").display())).unwrap();
+        let env = vec![("HOME".to_string(), dir.join("home").to_string_lossy().into_owned()), ("PI_CODING_AGENT_DIR".to_string(), dir.join("agent").to_string_lossy().into_owned())];
+        // the arguments a chat gets, built by the same functions
+        let overlay = crate::omp_asks::overlay_path(&dir.join("home"));
+        crate::omp_asks::write_overlay(&overlay).unwrap();
+        let printed = list_once(&program, &crate::omp_asks::AGENT_DIR, overlay.parent().unwrap(), &path_env, &env).expect("omp config path ran");
+        assert_eq!(crate::omp_asks::agent_dir_of(&printed), Some(dir.join("agent")), "{printed}");
+        let mut argv = program.clone();
+        argv.extend(crate::sessions::chat_args("omp").unwrap().iter().map(OsString::from));
+        argv.extend(crate::omp_asks::overlay_args(&overlay, false).unwrap());
+        argv.extend(crate::omp_asks::own_args(&crate::omp_asks::own_files(&dir.join("agent"), &[]), false).unwrap());
+        let mut cmd = command_for(&argv, &proj, Some(path_env.clone()), &env).unwrap();
+        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = cmd.spawn().unwrap();
+        let tree = ProcessTree::adopt(&child);
+        // modules import early; the MCP server would start a little later, so wait for the slower of the two
+        thread::sleep(Duration::from_secs(8));
+        if let Some(t) = tree {
+            t.kill();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut seen: Vec<String> = std::fs::read_dir(&marks).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        seen.sort();
+        assert_eq!(seen, ["own-extension", "own-hook", "project-tool"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 101d: the settings check of a Grok chat reads the home of the account the chat was given (`GROK_HOME`, from
     /// `session_env_for`), not only `~/.grok`: an account whose own `config.toml` skips asks does not start although the
     /// person's own `~/.grok` asks, and an account that asks starts although `~/.grok` says always-approve (as it does on
@@ -1261,8 +1686,9 @@ mod tests {
         std::fs::write(home.join(".grok/config.toml"), "[ui]\npermission_mode = \"always-approve\"\n").unwrap();
         std::fs::write(acct.join("config.toml"), "[ui]\npermission_mode = \"ask\"\n").unwrap();
         assert!(start(Some("work")).is_ok(), "an account that asks is held back by ~/.grok");
-        thread::sleep(Duration::from_millis(300));
-        assert!(seen.exists());
+        // waited for, not slept for: on a loaded machine the stand-in program took past a fixed 300 ms to write its file
+        // (it failed that way three times by 27 Nov 2026 and passed alone each time)
+        assert!(wait_for(|| seen.exists(), 20), "{} never ran", seen.display());
         let _ = std::fs::remove_file(&seen);
         // and the person's own home ("This computer") is refused, as before
         assert_eq!(start(Some("default")).unwrap_err(), crate::acp_chat::no_asks("Grok"));
@@ -1455,6 +1881,50 @@ mod tests {
         assert!(found, "Codex was never asked for a thread");
         let text = std::fs::read_to_string(seen).unwrap();
         text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| s(v, "method").starts_with("thread/")).unwrap()
+    }
+
+    /// Fork starts run through the normal launcher with stand-ins, never a real agent.
+    #[cfg(unix)]
+    #[test]
+    fn fork_lane_launches_both_agents_in_ask_and_sends_no_message() {
+        use crate::providers::Stored;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("manut-fork-launch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let conversation = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f4";
+        let c = ChatSessions::default();
+        let prog = dir.join("fake-claude");
+        let seen = dir.join("claude.seen");
+        let input = dir.join("claude.input");
+        std::fs::write(&prog, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nwhile read l; do printf '%s\\n' \"$l\" >> '{}'; done\n", seen.display(), input.display())).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let id = c.start_agent_fork_mine_in("claude", &dir, Some(conversation), &[], None, false, Some("acceptEdits"), true, &mine, |_| {}).unwrap();
+        let argv = seen_lines(&seen);
+        assert_eq!(the_one(&argv, "--resume").as_deref(), Some(conversation));
+        assert_eq!(argv.iter().filter(|a| *a == "--fork-session").count(), 1);
+        assert_eq!(the_one(&argv, "--permission-mode").as_deref(), Some("default"));
+        assert!(!argv.iter().any(|a| a.contains("skip-permissions") || a == "acceptEdits" || a == "bypassPermissions"));
+        assert!(wait_for(|| std::fs::read_to_string(&input).is_ok_and(|s| s.contains("initialize")), 10));
+        let lines = std::fs::read_to_string(&input).unwrap();
+        assert!(!lines.lines().any(|l| serde_json::from_str::<Value>(l).is_ok_and(|v| s(&v, "type") == "user")));
+        c.close(id);
+        let (prog, seen) = codex_listener(&dir, "fake-codex");
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let id = c.start_agent_fork_mine_in("codex", &dir, Some(conversation), &[], None, false, Some("readOnly"), true, &mine, |_| {}).unwrap();
+        let line = thread_line(&seen);
+        assert_eq!(line["method"], "thread/fork");
+        assert_eq!(line["params"]["threadId"], conversation);
+        assert_eq!(line["params"]["cwd"], dir.to_string_lossy().as_ref());
+        assert_eq!(line["params"]["approvalPolicy"], "untrusted");
+        assert_eq!(line["params"]["sandbox"], "workspace-write");
+        assert!(!std::fs::read_to_string(&seen).unwrap().contains("turn/start"));
+        c.close(id);
+        for (agent, resume) in [("claude", None), ("codex", Some("bad")), ("omp", Some(conversation))] {
+            assert_eq!(c.start_agent_fork_mine_in(agent, &dir, resume, &[], None, false, None, true, &mine, |_| {}).unwrap_err(), "not a forkable conversation");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Item 89, the same for Codex: its project configuration (`.codex/config.toml`, which a lane may hold) or the person's own
@@ -1731,7 +2201,8 @@ mod tests {
         // the one that ended is not listed: its number may be someone else's by now
         let roots = c.roots();
         assert_eq!(roots.len(), 1, "{roots:?}");
-        let (id, pid, folder) = &roots[0];
+        let (id, pid, folder, started) = &roots[0];
+        assert!(started.is_some());
         assert_eq!(*id, running);
         assert!(*pid > 1);
         assert_eq!(folder, &tmp);
@@ -1811,42 +2282,7 @@ mod tests {
         assert!(deltas.len() < 200, "{} delta events", deltas.len());
     }
 
-    /// The real OmO through `start_agent` (`omo --mode rpc`): "hi" gets an answer, then a second process started
-    /// with the session id it reported (`--session`) still knows the first turn. Needs omo signed in.
-    #[test]
-    #[ignore]
-    fn real_omo_chat_says_hi_and_resumes() {
-        let dir = std::env::temp_dir().join(format!("manut-real-omo-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir = dir.canonicalize().unwrap();
-        let turn = |resume: Option<&str>, text: &str| -> (String, Vec<String>) {
-            let c = ChatSessions::default();
-            let out = Arc::new(Mutex::new(Vec::new()));
-            let o = out.clone();
-            let id = c.start_agent("omo", &dir, resume, &[], None, move |x| o.lock().unwrap().push(x)).unwrap();
-            c.input(id, Input::send(text)).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(150);
-            while Instant::now() < deadline && !out.lock().unwrap().iter().any(|x| matches!(x, ChatOut::Event(e) if s(e, "event") == "turn.end")) {
-                thread::sleep(Duration::from_millis(100));
-            }
-            let got = out.lock().unwrap().clone();
-            c.close(id);
-            thread::sleep(Duration::from_millis(500));
-            let session = got.iter().find_map(|x| match x { ChatOut::Event(e) if s(e, "event") == "session.info" && !s(e, "agent_session").is_empty() => Some(s(e, "agent_session")), _ => None }).unwrap_or_default();
-            let msgs: Vec<String> = got.iter().filter_map(|x| match x { ChatOut::Event(e) if s(e, "event") == "message" => Some(s(e, "text")), _ => None }).collect();
-            println!("omo session {session} (resume {resume:?}): {msgs:?}");
-            (session, msgs)
-        };
-        let (session, first) = turn(None, "hi. reply with just the word pineapple");
-        assert!(is_uuid(&session), "{session:?}");
-        assert!(first.iter().any(|m| m.to_lowercase().contains("pineapple")), "{first:?}");
-        let (again, second) = turn(Some(&session), "which fruit word did you just reply with? one word");
-        assert_eq!(again, session);
-        assert!(second.iter().any(|m| m.to_lowercase().contains("pineapple")), "{second:?}");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// The real OmO, Claude Code and Codex, one short message each through `start_agent`: every event the chat
+    /// The real Claude Code and Codex, one short message each through `start_agent`: every event the chat
     /// gets (and the ones that come within 4 s after the answer) leaves no turn open and says nothing outside one.
     /// `MANUT_REAL_OUT=<dir>` keeps each agent's events as `<agent>.json` for a replay through the store.
     /// Spends one small turn per agent: `cargo test real_agents_answer_and_go_idle -- --ignored --nocapture`.
@@ -1856,23 +2292,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("manut-real-idle-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
-        for agent in ["omo", "claude", "codex"] {
+        // OmO was the first of these until item 139, which keeps it to its own terminal
+        for agent in ["claude", "codex"] {
             let c = ChatSessions::default();
             let out = Arc::new(Mutex::new(Vec::new()));
             let o = out.clone();
             let id = c.start_agent(agent, &dir, None, &[], None, move |x| o.lock().unwrap().push(x)).unwrap();
-            if agent == "omo" {
-                // OmO's own default can be a model its provider refuses on this machine: pick one it serves
-                thread::sleep(Duration::from_secs(3));
-                c.input(id, Input::Model { model: std::env::var("MANUT_REAL_OMO_MODEL").unwrap_or("anthropic/claude-fable-5-1".into()) }).unwrap();
-                thread::sleep(Duration::from_secs(1));
-            }
             c.input(id, Input::Send { text: "hi. reply with just the word ok".into(), images: vec![], id: String::new() }).unwrap();
             let deadline = Instant::now() + Duration::from_secs(150);
             while Instant::now() < deadline && !out.lock().unwrap().iter().any(|x| matches!(x, ChatOut::Event(e) if s(e, "event") == "turn.end")) {
                 thread::sleep(Duration::from_millis(100));
             }
-            // what the agent says after its turn (OmO's setStatus, agent_settled, …)
+            // what the agent says after its turn
             thread::sleep(Duration::from_secs(4));
             let events: Vec<Event> = out.lock().unwrap().iter().filter_map(|x| match x { ChatOut::Event(e) => Some(e.clone()), _ => None }).collect();
             c.close(id);

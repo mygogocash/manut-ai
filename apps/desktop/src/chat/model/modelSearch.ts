@@ -11,7 +11,7 @@ export interface Vendor {
 }
 
 /** Chip order. `id` is the mark id from ModelIcon, except "other". */
-export const VENDORS: Vendor[] = [
+const VENDORS: Vendor[] = [
   { id: "claude", label: "Claude", aliases: "anthropic" },
   { id: "openai", label: "OpenAI", aliases: "gpt chatgpt" },
   { id: "gemini", label: "Gemini", aliases: "google" },

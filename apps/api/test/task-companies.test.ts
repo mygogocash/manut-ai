@@ -1,4 +1,6 @@
 import { adminFetch } from "./authenticated-fixtures";
+import { bindings } from "./people-fixtures";
+import { tenantDelete } from "../src/tenant-data";
 import { sourceWorker as SELF } from "./source-worker";
 
 import { describe, expect, it } from "vitest";
@@ -649,10 +651,7 @@ describe("company deletion and tenant wipe lifecycle", () => {
     const member = await addMember(owner, id, "tc-member-15", "viewer", []);
     const taskId = freshTask();
     expect((await createTask(owner, taskId, id)).status).toBe(200);
-    const wipe = await SELF.fetch("https://test/v1/tenant/data", {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${owner.token}` },
-    });
+    const wipe = await tenantDelete(bindings, T("tc-owner-15"));
     expect(wipe.status).toBe(200);
     const report = (await wipe.json()) as { companyIndexPruned: string[]; companyIndexFailed: string[] };
     expect(report.companyIndexPruned).toEqual([id]);
@@ -664,6 +663,25 @@ describe("company deletion and tenant wipe lifecycle", () => {
     ).json()) as { tasks: unknown[]; total: number };
     expect(listed.tasks).toEqual([]);
     expect(listed.total).toBe(0);
+  });
+
+  it("the retired wipe route leaves a company's tasks and membership intact", async () => {
+    const { owner, id } = await world("tc-retired-owner-15", "Retired Wipe Co 15");
+    const member = await addMember(owner, id, "tc-retired-member-15", "viewer", []);
+    const taskId = freshTask();
+    expect((await createTask(owner, taskId, id)).status).toBe(200);
+    const wipe = await SELF.fetch("https://test/v1/tenant/data", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${owner.token}` },
+    });
+    expect(wipe.status).toBe(410);
+    expect(await wipe.json()).toEqual({ error: "tenant_delete_retired", deletion: "/v1/admin/pilot/deletions" });
+    // Retirement must not silently wipe the task or prune the surviving company's index.
+    const listed = (await (
+      await call(member, "GET", `/v1/companies/${id}/tasks`)
+    ).json()) as { tasks: unknown[]; total: number };
+    expect(listed.tasks).toHaveLength(1);
+    expect(listed.total).toBe(1);
   });
 });
 

@@ -18,7 +18,12 @@
 //   the switch is on), and each pairing adds one phone.
 // Nothing here is ever made while "Reach this Mac from your phone" is off: `RemoteVault.open(keyring, false)` reads
 // only, and then reads no K.
+//
+// Each phone's record also holds what it may do from afar (item 108b, levels.ts). A record kept before that item has no
+// level and reads as Answer, exactly what a phone could do then; a level this build does not understand makes the
+// record one the page does not hold, so that phone is refused rather than given a wider or a default level.
 import { type StoredPasskey, fromBase64Url, fromHex, importSharedSecret, toBase64Url, toHex } from "@manut/remote-channel";
+import { type Grant, type Level, DEFAULT_GRANT, isGrant, within } from "./levels";
 import type { HostIdentity } from "./link";
 
 /** The Mac's relay key as the keychain holds it: the JWK's three fields, each 43 base64url characters. Only the shell
@@ -35,7 +40,9 @@ export interface HostPublic {
   readonly y: string;
 }
 
-/** One paired phone as the keychain holds it. `k` is 64 lowercase hex digits; the rest is not secret. */
+/** One paired phone as the keychain holds it. `k` is 64 lowercase hex digits; the rest is not secret. `level`,
+ *  `terminal` and `manage` are what it may do from afar (item 108b), absent in a record kept before then and for a phone
+ *  at Answer, which is what absence means. */
 export interface DeviceRecord {
   readonly id: string;
   readonly name: string;
@@ -46,6 +53,21 @@ export interface DeviceRecord {
   readonly credentialId: string;
   readonly publicKey: string;
   readonly signCount: number;
+  readonly level?: Level;
+  readonly terminal?: boolean;
+  readonly manage?: boolean;
+}
+
+/** What a record says its phone may do: Answer when it says nothing (a record from before item 108b), and null for
+ *  anything this build does not understand, which is never read as a wider level or as the default. */
+export function grantOf(record: Pick<DeviceRecord, "level" | "terminal" | "manage">): Grant | null {
+  // Only a field left out is the default: a null, as any other value this build does not read, is refused.
+  const grant = {
+    level: record.level === undefined ? DEFAULT_GRANT.level : record.level,
+    terminal: record.terminal === undefined ? false : record.terminal,
+    manage: record.manage === undefined ? false : record.manage,
+  };
+  return isGrant(grant) ? grant : null;
 }
 
 /** One paired phone as the page is given it: K only while the shell's switch is on. */
@@ -76,6 +98,9 @@ export interface Keyring {
   addDevice(device: DeviceRecord): Promise<void>;
   /** Only the times and the counter, which may not go down; only while the switch is on. */
   touchDevice(id: string, lastSeen: number, signCount: number): Promise<void>;
+  /** What a phone may do from afar (item 108b). Taken switch on or off, as Unpair is: a level is only ever what the
+   *  person at this Mac gave, and narrowing one must never wait on the switch. */
+  setLevel(id: string, grant: Grant): Promise<void>;
   /** Always taken, switch on or off: Unpair must never wait on anything. */
   removeDevice(id: string): Promise<void>;
 }
@@ -84,7 +109,7 @@ export interface Keyring {
  *  kept for the pairing door, so pairing never fails on the relay's limit. */
 export const MAX_PHONES = 7;
 /** The longest phone name kept, in characters. */
-export const MAX_NAME = 64;
+const MAX_NAME = 64;
 
 const B64_43 = /^[A-Za-z0-9_-]{43}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
@@ -118,7 +143,8 @@ export function isPageDeviceRecord(d: PageDeviceRecord): boolean {
     /^[A-Za-z0-9_-]{87}$/.test(d.publicKey) &&
     Number.isSafeInteger(d.signCount) &&
     d.signCount >= 0 &&
-    d.signCount <= 0xffff_ffff
+    d.signCount <= 0xffff_ffff &&
+    grantOf(d) !== null
   );
 }
 
@@ -202,6 +228,17 @@ export function memoryKeyring(start: KeyDoc | null = null): Keyring & { doc(): {
       if (signCount < known.signCount) throw new Error("counter");
       doc = { ...now, devices: now.devices.map((d) => (d.id === id ? { ...d, lastSeen, signCount } : d)) };
     },
+    setLevel: async (id, grant) => {
+      const now = base();
+      if (!isGrant(grant)) throw new Error("invalid");
+      if (!now.devices.some((d) => d.id === id)) throw new Error("not_found");
+      // Kept as the shell keeps it: Answer as no level at all.
+      const kept = (d: DeviceRecord): DeviceRecord => {
+        const { level: _level, terminal: _terminal, manage: _manage, ...rest } = d;
+        return grant.level === "answer" ? rest : { ...rest, level: grant.level, ...(grant.terminal ? { terminal: true } : {}), ...(grant.manage ? { manage: true } : {}) };
+      };
+      doc = { ...now, devices: now.devices.map((d) => (d.id === id ? kept(d) : d)) };
+    },
     removeDevice: async (id) => {
       const now = base();
       doc = { ...now, devices: now.devices.filter((d) => d.id !== id) };
@@ -216,16 +253,21 @@ export async function hostIdentity(host: HostPublic, sign: (message: string) => 
   return { hostId, publicKey: toBase64Url(raw), sign };
 }
 
-/** A paired phone as the page shows it. */
+/** A paired phone as the page shows it, with what it may do from afar. */
 export interface PairedPhone {
   readonly id: string;
   readonly name: string;
   readonly pairedAt: number;
   readonly lastSeen: number | null;
+  readonly grant: Grant;
+  /** The newest selection while its keychain write waits; it grants no authority until `grant` changes. */
+  readonly pendingGrant?: Grant;
 }
 
 interface Held {
   phone: PairedPhone;
+  levelVersion: number;
+  levelWrite: Promise<void>;
   /** Null while the switch is off: the shell gives no K then, and none is needed. */
   secret: CryptoKey | null;
   tokenHash: string;
@@ -233,7 +275,7 @@ interface Held {
 }
 
 /** What the page holds of the keychain item once read: the relay identity and each phone's K as keys script cannot read
- *  back, and the plain rest. Every change goes to the keychain first and is held only once the shell took it. */
+ *  back, and the plain rest. Widening waits for the keychain; narrowing and forgetting apply at once. */
 export class RemoteVault {
   readonly #keyring: Keyring;
   readonly #devices = new Map<string, Held>();
@@ -262,6 +304,8 @@ export class RemoteVault {
   }
 
   async #hold(record: PageDeviceRecord): Promise<void> {
+    const grant = grantOf(record);
+    if (!grant) return;
     let secret: CryptoKey | null = null;
     if (record.k !== undefined) {
       const bytes = fromHex(record.k);
@@ -272,7 +316,9 @@ export class RemoteVault {
       }
     }
     this.#devices.set(record.id, {
-      phone: { id: record.id, name: record.name, pairedAt: record.pairedAt, lastSeen: record.lastSeen },
+      phone: { id: record.id, name: record.name, pairedAt: record.pairedAt, lastSeen: record.lastSeen, grant },
+      levelVersion: 0,
+      levelWrite: Promise.resolve(),
       secret,
       tokenHash: record.tokenHash,
       passkey: { credentialId: fromBase64Url(record.credentialId), publicKey: fromBase64Url(record.publicKey), signCount: record.signCount },
@@ -310,6 +356,46 @@ export class RemoteVault {
     return this.#devices.get(id)?.passkey;
   }
 
+  /** What a phone may do from afar, as its record says; undefined for a phone this Mac does not hold, whose record it
+   *  could not read included (serve.ts refuses it everything). */
+  grant(id: string): Grant | undefined {
+    return this.#devices.get(id)?.phone.grant;
+  }
+
+  /** Sets what a phone may do from afar. A narrower level is held at once, before the keychain write is awaited, so the
+   *  phone's next request already meets it, and it stays narrower here even if the keychain refused; a wider one is held
+   *  only once the keychain took the newest intent. Per-phone writes run in order so an older write cannot finish after
+   *  the newest one; a completion superseded while it waited grants nothing (item 171). */
+  async setLevel(id: string, grant: Grant, may: () => string | null = () => null): Promise<void> {
+    const held = this.#devices.get(id);
+    if (!held) throw new Error("not_found");
+    if (!isGrant(grant)) throw new Error("invalid");
+    if (may()) throw new Error("level");
+    const previous = held.phone.grant;
+    const version = ++held.levelVersion;
+    held.phone = { ...held.phone, grant: within(grant, held.phone.grant) ? grant : held.phone.grant, pendingGrant: grant };
+    // A refused write must not block the next intent. Skip queued intents already replaced or unpaired.
+    const setting = held.levelWrite.catch(() => undefined).then(async () => {
+      if (this.#devices.get(id) !== held || held.levelVersion !== version) return;
+      if (may()) throw new Error("level");
+      await this.#keyring.setLevel(id, grant);
+      if (may()) {
+        await this.#keyring.setLevel(id, previous);
+        throw new Error("level");
+      }
+      if (this.#devices.get(id) === held && held.levelVersion === version) held.phone = { ...held.phone, grant };
+    });
+    held.levelWrite = setting;
+    try {
+      await setting;
+    } finally {
+      if (this.#devices.get(id) === held && held.levelVersion === version) {
+        const { pendingGrant: _pending, ...phone } = held.phone;
+        held.phone = phone;
+      }
+    }
+  }
+
   tokenHashes(): [string, string][] {
     return [...this.#devices.entries()].map(([id, d]) => [id, d.tokenHash]);
   }
@@ -326,7 +412,7 @@ export class RemoteVault {
   }
 
   /** Keeps a newly paired phone. `k` is zeroed here, whatever happens. */
-  async add(params: { id: string; name: string; pairedAt: number; k: Uint8Array; tokenHash: string; passkey: StoredPasskey }): Promise<void> {
+  async add(params: { id: string; name: string; pairedAt: number; k: Uint8Array; tokenHash: string; passkey: StoredPasskey; grant?: Grant }): Promise<void> {
     const record: DeviceRecord = {
       id: params.id,
       name: cleanName(params.name),
@@ -337,6 +423,7 @@ export class RemoteVault {
       credentialId: toBase64Url(params.passkey.credentialId),
       publicKey: toBase64Url(params.passkey.publicKey),
       signCount: params.passkey.signCount,
+      ...(params.grant ? { level: params.grant.level, terminal: params.grant.terminal, manage: params.grant.manage } : {}),
     };
     try {
       await this.#keyring.addDevice(record);

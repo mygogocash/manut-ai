@@ -64,6 +64,10 @@
   background: var(--hov);
   color: var(--ink);
 }
+/* Hide sits right beside Search (the owner's ask of 27 Nov 2026), both on the row's right */
+.sb .ib + .ib {
+  margin-left: 0;
+}
 
 /* A menu row. New is always lit, as the canvas's first row is. */
 .sb .nav {
@@ -376,6 +380,42 @@
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* The desktop's own (item 167a): the lanes listed in Recent's place while the code mode is open (MenuLanes.tsx). A lane is a Recent
+   row with the lane's one mark before its title (the kit's status dot, KitStatus's dotst, in the tone of the band's tag: LaneDot.tsx
+   and laneDot.css, item 167b); the open lane takes the hover fill and the ink, as KitNavigation marks an open Recent item; a helper
+   lane sits indented under its lead, as the band draws it; and the More button shows while the row has the keyboard focus too, as
+   well as on hover. Only the working dot pulses: Needs you and a failure appear and stay still (docs/motion.md). */
+.sb .lane-li .rec[aria-current="true"] {
+  background: var(--hov);
+  color: var(--ink);
+}
+.sb .lane-li .lane-dot {
+  margin-right: 8px;
+}
+/* A lane whose turn ended while the person was elsewhere (item 167b): its title in weight 600, the brand's one emphasis, in the ink
+   of a row the pointer is on, and its quiet line under it. No colour of its own: the dot keeps the state's. */
+.sb .lane-li.unread .rec {
+  font-weight: 600;
+  color: var(--ink);
+}
+.sb .lane-li.unread .rec .rec-why {
+  font-weight: 400;
+  color: var(--muted);
+}
+.sb .lane-li.helper .rec {
+  padding-left: 22px;
+}
+.sb .lane-li:focus-within .rec-more {
+  opacity: 1;
+}
+/* Why Open in <editor> failed (item 107), under the row, in the band's quiet words */
+.sb .lane-li .lane-editor-why {
+  display: block;
+  padding: 2px 10px 4px;
   font-size: 12px;
   color: var(--muted);
 }

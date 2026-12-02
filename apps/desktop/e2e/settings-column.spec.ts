@@ -38,7 +38,7 @@ test("the everyday pages come first; the developer pages wait under one entry, w
   await expect(page.getByTestId("settings-hood-list")).toHaveCount(0);
   await expect(page.getByTestId("settings-nav-terminal")).toHaveCount(0);
   const names = await page.locator(".st-nav button").allTextContents();
-  expect(names.slice(0, 2)).toEqual(["General", "Voice"]);
+  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Voice"]);
   expect(names.at(-1)).toBe("Under the hood");
 
   // the chevron turns with the Switch move, as the kit's accordion's does
@@ -47,7 +47,7 @@ test("the everyday pages come first; the developer pages wait under one entry, w
   await hood.click();
   await expect(hood).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByTestId("settings-hood-list").locator("button")).toHaveText([
-    "Terminal", "Providers", "Computer", "Worktrees", "Source control", "Artifacts", "MCP and Skills", "Workflows", "Developer", "Report a problem",
+    "Terminal", "Code", "Providers", "Computer", "Worktrees", "Source control", "Artifacts", "MCP and Skills", "Workflows", "Developer", "Report a problem",
   ]);
   await motionDone(page);
   // turned half a turn: the matrix of rotate(180deg), read to two places
@@ -137,17 +137,15 @@ test("the text is on the scale, groups are grey bands in sentence case, and rows
   expect(look.page).toBeLessThanOrEqual(696);
 });
 
-test("Settings' segmented switches are Home's 28px pill", async ({ page }) => {
+test("Settings' segmented switches are the kit's 28px pill", async ({ page }) => {
+  // Home's mode was this pill until it moved to the top left (ModePicker.tsx, 27 Nov 2026); Settings' switches keep it
   await fresh(page);
-  await page.getByTestId("menu-home").click();
   const pill = (el: Element) => {
     const cs = getComputedStyle(el);
     return { height: Math.round(el.getBoundingClientRect().height), size: cs.fontSize, weight: cs.fontWeight, radius: parseFloat(cs.borderTopLeftRadius) > 100 };
   };
-  const home = await page.getByTestId("home-mode-team").evaluate(pill);
   await settings(page);
   const theme = await page.getByTestId("theme-seg").getByRole("radio", { name: "System" }).evaluate(pill);
-  expect(theme).toEqual(home);
   expect(theme).toEqual({ height: 28, size: "13px", weight: "500", radius: true });
 });
 

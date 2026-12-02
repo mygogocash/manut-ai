@@ -1,3 +1,4 @@
+import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../remote/updateGate";
 // The store: the state, its actions and the bridge, as one object a view subscribes to. Split out of store.ts
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
@@ -68,11 +69,19 @@ import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from ".
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { reduce, type Action } from "./reducer";
+import { createNavigation } from "./navigation";
+import { askDisplay } from "../windows/askDisplay";
+import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
 
 // ---- store ----------------------------------------------------------------------------------
 
+/** What an answer to an ask came to at the runtime: taken, or not, with the runtime's own word for why when it gave one. */
+export type AnswerRun = { readonly ok: true } | { readonly ok: false; readonly code?: string };
+
 export interface Actions {
   init(): Promise<void>;
+  /** Revisit a place opened in this run. Only the view moves; no bridge operation or queued message runs. */
+  navigateHistory(step: -1 | 1): void;
   selectBot(bot: string): Promise<void>;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. While a turn runs, `how`
@@ -98,8 +107,10 @@ export interface Actions {
   /** Take it out of the queue and put its text back into the composer. */
   queueEdit(id: string, bot?: string): void;
   queueDelete(id: string, bot?: string): void;
-  /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. */
-  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string): Promise<void>;
+  /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. It never throws: what
+   *  it came to is what it answers, so the one entry that reports a settlement (chat/cards/respond.ts) can tell a taken answer from a
+   *  refused one and from one whose reply never came. */
+  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string): Promise<AnswerRun>;
   /** A helper passes an ask of their shop on to its owner with a note (`approval.pass_on`); the card shows the note once
    *  the runtime took it. */
   passOnApproval(requestId: string, note: string, bot?: string): Promise<void>;
@@ -146,7 +157,9 @@ export interface Actions {
   memoryRemember(shop: string | null, text: string): Promise<{ fact: MemoryFact }>;
   memoryConfirm(shop: string | null, fact: string): Promise<{ fact: MemoryFact }>;
   memoryCorrect(shop: string | null, fact: string, text: string): Promise<{ fact: MemoryFact }>;
-  memoryForget(shop: string | null, fact: string): Promise<{ fact: string }>;
+  memoryRemoval(shop: string | null, fact: string, text: string): Promise<OpMap["memory.removal"]["result"]>;
+  memoryRemovalDecision(shop: string | null, approval: OpMap["memory.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  memoryForget(shop: string | null, fact: string, approval?: string): Promise<{ fact: string }>;
   routineList(): Promise<{ shop: string | null; routines: RoutineRow[] }>;
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
@@ -158,6 +171,8 @@ export interface Actions {
   artifactsPublish(ask: string): Promise<OpMap["artifacts.publish"]["result"]>;
   /** A bundle of skills (item 84), by the id of the ask the person settled with a yes after looking at every file. */
   artifactsPublishSkills(ask: string): Promise<OpMap["artifacts.publishSkills"]["result"]>;
+  artifactsRemoval(plan: OpMap["artifacts.removal"]["params"]["plan"]): Promise<OpMap["artifacts.removal"]["result"]>;
+  artifactsRemovalDecision(approval: OpMap["artifacts.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
   artifactsRemove(ask: string): Promise<OpMap["artifacts.remove"]["result"]>;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
@@ -222,7 +237,10 @@ export interface Actions {
   /** Open the bot's chat and scroll to / focus one of its ask cards. */
   jumpToAsk(bot: string, id: string): Promise<void>;
   /** Show terminal session `id` in the main column; null goes back to the selected bot's chat. */
-  openSession(id: string | null): void;
+  /** Shows session `id` (null: none). A lane that is in the second window is taken to by bringing that window forward, and main stays where it
+   *  is, unless `automatic`: main's own change of view after something it did (the next session once one closes) is no person's request
+   *  for that lane, so it moves no window and main shows the lane's placeholder (item 163l). */
+  openSession(id: string | null, options?: { readonly automatic?: boolean }): void;
   /** A new Hermes chat for `bot` in folder `cwd` (SESSIONS > oh-my-hermes). */
   folderOpen(bot: string, cwd: string): Promise<FolderOpenResult>;
   /** Attach again folder chat `stored` (Hermes' stored id `folderOpen` returned) after a restart. */
@@ -298,9 +316,24 @@ export interface Actions {
   readThread(bot: string, thread: string): Promise<{ role: "user" | "assistant"; text: string }[]>;
   /** Send in a thread; the first message names it. `how` as `send`'s. */
   threadSend(bot: string, thread: string, text: string, how?: FollowUp): Promise<void>;
+  /** What one of Buddy's reach cards posts once the person pressed it (item 102l-3, src/jobs/buddyReach.ts): `wire` sent once to chat
+   *  `key` (a bot's main chat, or a thread's `fold:` key), its bubble showing `shown`. `wire.text` is the message's words alone and is
+   *  what names a conversation it starts; `wire.sentOnFrom`, when the words came from another conversation, is that conversation's
+   *  title, sent as `chat.send`'s `sent_on_from` for the API to give the model as the mark (item 102l-5). It is never held, steered or
+   *  sent again: a refusal, or a request that got no answer, marks the bubble not sent and is the reason this resolves with; null when
+   *  it went. */
+  postFromCard(key: string, shown: string, wire: { text: string; sentOnFrom?: string }): Promise<string | null>;
   threadInterrupt(bot: string, thread: string): Promise<void>;
-  /** Stop the thread when it runs, then archive it in Hermes (hidden, kept, restorable). Rejects on refusal. */
-  removeThread(bot: string, thread: string): Promise<void>;
+  /** Show older, in a conversation of a runtime that pages its messages (the connected runtime, item 102l-6): reads the page before the
+   *  oldest message the chat shows, from the cursor the chat holds (`Chat.older`), and puts it above. Nothing happens when the chat holds
+   *  no cursor. Rejects with the runtime's refusal in its own words, and the chat is as it was. */
+  threadOlder(bot: string, thread: string): Promise<void>;
+  /** Stop the thread when it runs, then archive it in Hermes (hidden, kept, restorable); on the connected runtime a conversation with
+   *  Buddy is deleted for good with every message in it (item 102l-6), so a screen asks the person first (src/threads/removeAsk.ts).
+   *  Rejects on refusal. */
+  askThreadRemoval(bot: string, thread: string, title: string): Promise<ThreadOps["thread.removal.ask"]["result"]>;
+  decideThreadRemoval(bot: string, thread: string, approval: ThreadOps["thread.removal.decide"]["params"]["approval"], approve: boolean): Promise<void>;
+  removeThread(bot: string, thread: string, approval?: string): Promise<void>;
   /** A route card's answer: `send` sends the person's message to the card's thread (and adds a link line); `keep`
    *  only closes the card. */
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
@@ -392,7 +425,17 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? Date.now;
+  // Every bot, folder and thread send, including a held message's later drain, meets the same admission reservation.
+  const guardedSend = async (params: OpMap["chat.send"]["params"]) => {
+    if (machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
+    const key = params.session ? folderKey(params.bot, params.session) : params.bot;
+    const release = beginMachineInput(actions, key);
+    try {
+      return await bridge.request("chat.send", params);
+    } catch (error) { release(); throw error; }
+  };
   let state = initialState();
+  const navigation = createNavigation();
   const listeners = changes();
   let localSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
@@ -411,18 +454,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
   const flushing = new Set<string>();
   const interrupting = new Set<string>();
-  const dispatch = (a: Action) => {
+  const dispatch = (a: Action, remember = true) => {
     // what Settings › Report a problem lists (kept in memory only, one masked line each)
     if (a.type === "error" && a.message) recordError("chat", a.message);
     else if (a.type === "send.failed") recordError("chat", a.error);
     else if (a.type === "chat.failed") recordError("chat", a.message);
     const next = reduce(state, a);
     if (next === state) return;
+    if (a.type === "shop.switched") navigation.clear();
+    else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
     state = next;
+    if (a.type === "event" && a.ev.event === "turn.start") {
+      clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
+    }
+    if (a.type === "event" && (a.ev.event === "message.taken" || a.ev.event === "message.dropped")) {
+      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+      // A queued input is taken just before its next turn starts. Only an input joining an existing turn can be
+      // released here; otherwise that following turn.start would accidentally consume a second queued message.
+      if (a.ev.event === "message.dropped" || state.chats[key]?.turn) clearMachineInputs(actions, key, a.ev.id);
+    }
     snapshot = null;
     listeners.emitSnapshot();
     opts.onAction?.(a, state);
-    flushQueues();
+    // Moving through history is a view change only, including when a message is waiting in the queue.
+    if (a.type !== "ui.navigate") flushQueues();
   };
   // The first-run setup's profile as it is kept: cleaned (no stray spaces, known places only), in the state for the
   // account row and Home, and on this computer for the next start.
@@ -467,7 +522,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
-        await bridge.request("chat.send", p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
+        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
@@ -539,7 +594,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
     if (chip) dispatch({ type: "reply.set", bot, chip: null });
     try {
-      await bridge.request("chat.send", chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
+      await guardedSend(chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
       dispatch({ type: "send.ok", bot, id, now: now() });
     } catch (e) {
       dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -690,10 +745,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setRoster([...(roster ?? []), ...seed.filter((n) => !roster?.includes(n))]);
   };
 
-  const selectBot = async (bot: string, behind = false) => {
+  const selectBot = async (bot: string, behind = false, remember = true) => {
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
-    dispatch({ type: "select", bot, ...(behind ? { behind: true } : {}) });
+    dispatch({ type: "select", bot, ...(behind ? { behind: true } : {}) }, remember);
     if (!behind) markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
     if (!state.threads[bot]) jobs.push(loadThreads(bot));
@@ -931,19 +986,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const moved = state.ui.view !== "chat" || state.ui.thread !== null || !!state.ui.session;
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first, moved) : Promise.resolve();
+        const loading = first ? selectBot(first, moved, false) : Promise.resolve();
         if (moved) {
           // the page the person opened stays; what was saved before the restart is not put back over it
         } else if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
           // a TERMINALS session comes back open (sessions/entry.ts)
           const session = SESSIONS_ENTRY ? back.session : null;
-          dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
-        } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
+          dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } }, false);
+        } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session }, false);
         // Home is where the app starts: on a first run, after a restart that left Home open, and when the member saved
         // before the restart is gone. The first member is still chosen above, so its chat, lists and drafts load behind
         // Home. A chat or a terminal session the person left open comes back instead (resume.ts).
-        if (!moved && state.ui.view === "chat" && (!back?.bot || back.view === "home")) dispatch({ type: "ui.page", page: "home" });
+        if (!moved && state.ui.view === "chat" && (!back?.bot || back.view === "home")) dispatch({ type: "ui.page", page: "home" }, false);
         await loading;
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
@@ -964,6 +1019,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
+    navigateHistory(step) {
+      const place = navigation.move(step);
+      if (place) dispatch({ type: "ui.navigate", place });
+    },
     send: (text, how) => sendIn(state.selectedBot, text, how),
     async sendAway(bot, text) {
       if (!text.trim()) return;
@@ -1000,7 +1059,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
       dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
       try {
-        await bridge.request("chat.send", { bot, text: sent });
+        await guardedSend({ bot, text: sent });
         dispatch({ type: "send.ok", bot, id, now: now() });
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -1078,15 +1137,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async respondApproval(requestId, choice, bot, by) {
       const b = botArg(bot);
-      if (!b) return;
+      if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
         if (route) await route.approve(requestId, choice);
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
+        return { ok: true };
       } catch (e) {
         fail(e);
+        // the runtime's own word for a refusal (`already_decided`, `not_found`, `unknown` for a reply that never came), when it gave one
+        const code = (e as { code?: unknown } | null)?.code;
+        return typeof code === "string" ? { ok: false, code } : { ok: false };
       }
     },
     async passOnApproval(requestId, note, bot) {
@@ -1101,6 +1164,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async switchShop(shop) {
       if (shop === state.shops.current) return;
+      // A lane in the second window was moved under the shop shown now: it comes back to main first, with the words its window passed on,
+      // and the switch goes on only once nothing the window asked for is still running, so nothing it started is carried across to
+      // another shop (item 163m, docs/second-window.md "Runtime changes, sign-out or shop switch"). Every press waits for an operation a
+      // return gave up while it runs, for at most `SWITCH_HOLD_MS` (display.ts, item 163n). With no second window it is true at once.
+      if (!(await returnBeforeScopeChange())) return dispatch({ type: "error", message: tr("second.switchWait") });
       try {
         await bridge.request("shops.switch", { shop });
       } catch (e) {
@@ -1160,7 +1228,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),
     memoryCorrect: (shop, fact, text) => bridge.request("memory.correct", { shop, fact, text }),
-    memoryForget: (shop, fact) => bridge.request("memory.forget", { shop, fact }),
+    memoryRemoval: (shop, fact, text) => bridge.request("memory.removal", { shop, fact, text }),
+    memoryRemovalDecision: (shop, approval, approve) => bridge.request("memory.removalDecision", { shop, approval, approve }),
+    memoryForget: (shop, fact, approval) => bridge.request("memory.forget", { shop, fact, approval }),
     routineList: () => bridge.request("routine.list", {}),
     routineCreate: (shop, params) => bridge.request("routine.create", { shop, ...params }),
     routinePause: (shop, routine) => bridge.request("routine.pause", { shop, routine }),
@@ -1169,6 +1239,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     artifactsList: () => bridge.request("artifacts.list", {}),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),
+    artifactsRemoval: (plan) => bridge.request("artifacts.removal", { plan }),
+    artifactsRemovalDecision: (approval, approve) => bridge.request("artifacts.removalDecision", { approval, approve }),
     artifactsRemove: (ask) => bridge.request("artifacts.remove", { ask }),
     tasksLinear: (bot) => (bridge.request as unknown as (op: string, p: unknown) => Promise<{ configured: boolean; server: string }>)("tasks.linear", { bot }),
     async startTaskThread(bot, title, text) {
@@ -1237,7 +1309,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       writeStored(ONBOARDED_KEY, "1");
       dispatch({ type: "ui.firstRun", flow: null });
       // The setup ends on Home, as the canvas's Open Manut AI does, wherever the app was behind it.
-      dispatch({ type: "ui.page", page: "home" });
+      navigation.clear();
+      dispatch({ type: "ui.page", page: "home" }, false);
     },
     openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("shop", state.ui.shop) }),
     async peek(sessionId, limit, bot) {
@@ -1307,13 +1380,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       saveList(ROSTER_KEY, next.roster);
     },
     async jumpToAsk(bot, id) {
+      // A lane shown in the second window has its ask card there: that window comes forward, and main is neither moved nor marked to focus
+      // an ask its chat does not show. When that window cannot come forward the lane is given back first and the card is shown in main
+      // (item 163l, windows/holder.ts). Checked before anything awaits, so a lane main shows is jumped to as it always was.
+      if (askDisplay(bot) === "elsewhere" && (await bringChatForward(bot))) return;
       dispatch({ type: "ui.focusAsk", bot, id });
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
     },
-    openSession: (id) => dispatch({ type: "ui.session", id }),
+    openSession(id, options) {
+      // Opening a lane that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
+      // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did, and so does
+      // one main opens by itself (`automatic`): that is not a person asking for the lane, and brings no window forward.
+      if (id && !options?.automatic && laneAway(id)) {
+        void bringLaneForward(id).then((forward) => {
+          if (!forward) dispatch({ type: "ui.session", id });
+        });
+        return;
+      }
+      dispatch({ type: "ui.session", id });
+    },
     folderOpen: (bot, cwd) => bridge.request("folder.open", { bot, cwd }),
     folderResume: (bot, cwd, stored) => bridge.request("folder.resume", { bot, cwd, stored }),
     async folderClose(bot, session) {
@@ -1321,7 +1409,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     folderSetModel: (bot, session, change) => bridge.request("chat.set_model", { bot, session, ...change }),
     async folderSend(bot, session, text) {
-      await bridge.request("chat.send", { bot, session, text });
+      await guardedSend({ bot, session, text });
     },
     async folderInterrupt(bot, session) {
       await bridge.request("chat.interrupt", { bot, session });
@@ -1461,10 +1549,29 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // the row reads the first words at once; Hermes' own title replaces them when it lands
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(text)), last: now() / 1000 } });
       try {
-        await bridge.request("chat.send", { bot, session: thread, text: text.trim() });
+        await guardedSend({ bot, session: thread, text: text.trim() });
         dispatch({ type: "send.ok", bot: key, id, now: now() });
       } catch (e) {
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
+      }
+    },
+    async postFromCard(key, shown, wire) {
+      const to = chatTarget(key);
+      if (to.session) threadRoute(to.bot, to.session);
+      const id = `local-${++localSeq}`;
+      dispatch({ type: "local.user", bot: key, id, text: shown, now: now() });
+      const row = to.session ? (state.threads[to.bot] ?? []).find((r) => r.thread === to.session) : undefined;
+      // a conversation the card started reads its first words at once, as the API names it by them: the words alone, since the mark
+      // and the note are fields of their own and never part of the text
+      if (row && !row.title) dispatch({ type: "thread.upsert", bot: to.bot, row: { ...row, title: firstWords(bareText(wire.text)), last: now() / 1000 } });
+      try {
+        await guardedSend({ ...to, text: wire.text, ...(wire.sentOnFrom !== undefined ? { sent_on_from: wire.sentOnFrom } : {}) });
+        dispatch({ type: "send.ok", bot: key, id, now: now() });
+        return null;
+      } catch (e) {
+        const error = errText(e);
+        dispatch({ type: "send.failed", bot: key, id, error });
+        return error;
       }
     },
     async threadSendWithFiles(bot, thread, text, files, how) {
@@ -1488,7 +1595,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
       try {
-        await bridge.request("chat.send", { bot, session: thread, text: sent });
+        await guardedSend({ bot, session: thread, text: sent });
         dispatch({ type: "send.ok", bot: key, id, now: now() });
       } catch (e) {
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
@@ -1501,7 +1608,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         fail(e);
       }
     },
-    async removeThread(bot, thread) {
+    async threadOlder(bot, thread) {
+      const key = threadKey(bot, thread);
+      const before = state.chats[key]?.older;
+      if (!before) return;
+      const res = await threadReq("thread.older", { bot, thread, before });
+      // read again or removed while the page was on its way: then the cursor it was read from is not the chat's any more, and a
+      // page put above would not meet the messages below it. The person presses again.
+      if (state.chats[key]?.older !== before) return;
+      dispatch({ type: "chat.older", bot: key, messages: res.messages, older: res.older });
+    },
+    askThreadRemoval: (bot, thread, title) => threadReq("thread.removal.ask", { bot, thread, title }),
+    async decideThreadRemoval(bot, thread, approval, approve) {
+      await threadReq("thread.removal.decide", { bot, thread, approval, approve });
+    },
+    async removeThread(bot, thread, approval) {
       const key = threadKey(bot, thread);
       // its held rows (and its chat) go first: the archive ends the thread's turn, and that turn's end must not
       // drain them to the archived session
@@ -1510,7 +1631,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const [id, p] of held) if (p.bot === key) held.delete(id);
       dispatch({ type: "chat.forget", bot: key });
       try {
-        await threadReq("thread.remove", { bot, thread });
+        await threadReq("thread.remove", { bot, thread, ...(approval ? { approval } : {}) });
       } catch (e) {
         // not removed: the thread reads again, and what it held is back in its box, unsent
         goneThreads.delete(key);
@@ -1529,7 +1650,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const key = threadRoute(bot, card.thread);
       const local = `local-${++localSeq}`;
       try {
-        await bridge.request("chat.send", { bot, session: card.thread, text: card.text });
+        await guardedSend({ bot, session: card.thread, text: card.text });
       } catch (e) {
         return dispatch({ type: "thread.routed", bot, id, error: errText(e) });
       }

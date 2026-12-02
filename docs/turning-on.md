@@ -9,7 +9,214 @@ Secrets go in with `wrangler secret put <NAME>` from `apps/api`, for one environ
 staging and production). They never go in a file in the repository. Vars go in that environment's `vars` in
 `apps/api/wrangler.jsonc`. The dev deploy check refuses any config that sets a test-only var (`TEST_…`), or a
 `PUBLIC_API_ORIGIN` under `.test`, in any block, staging and production included; and the API honours the test-only
-settings only where `PUBLIC_API_ORIGIN` is under `.test`, so one set as a secret does nothing.
+settings only where `PUBLIC_API_ORIGIN` is under `.test`, so one set as a secret does nothing. A switch below that says
+`PUT /v1/admin/flags` is turned on or off on the console's Switches page, which sends that request (1 Dec 2026).
+
+## Turning on for Cohort A
+
+For the pilot of 7 Dec 2026: email sign-in (E1), real model calls (E2, issue #78) and LINE for a test shop, each turned on
+in **dev** (`manut-api-dev`, https://dev.manut.xyz) from the owner's inputs alone, with no code change. Two checks read the
+config lines below from this page: `.github/scripts/check-dev-deploys.test.mjs` passes them through the dev deploy check,
+and `apps/api/scripts/one-origin-contract.mjs` starts a Worker with them and asks it for a sign-in code. Staging and
+production take the same steps in their own blocks and with `--env staging` or `--env prod`; the owner approves each of
+those deploys, and email sign-in there needs a Resend account of its own ("Email sign-in (E1)", below).
+
+Where each input goes:
+
+- **A secret** (a key or a token): `npx wrangler secret put <NAME> --env dev` from `apps/api`, typed at Wrangler's prompt,
+  never on the command line, in a file or in chat. It applies at once: `wrangler secret put` deploys a new version.
+  `npx wrangler secret list --env dev --format pretty` lists the names and never the values. Sign Wrangler in first with
+  `npx wrangler login`, to the Cloudflare account that runs dev.
+- **A var or a binding**: into `env.dev` of `apps/api/wrangler.jsonc`, on a branch the lead merges into `pilot/week-1`,
+  then Deploy dev (`gh workflow run deploy-dev.yml --ref pilot/week-1`, or Actions › Deploy dev › Run workflow).
+- **A switch**: the console's Switches page (https://dev.manut.xyz/ops, behind Cloudflare Access, with the operator key).
+  It acts at once, with no deploy.
+- **A shop's LINE secret and token**: the console, on the shop's Messages tab. They go straight into the shop's credential
+  vault and are never shown again.
+
+### Email sign-in (E1), the pilot's sign-in since 1 Dec 2026
+
+Codes go out through Resend (the owner, 2 Dec 2026; `docs/decisions/2026-12-02-resend-email.md`), which the Worker calls
+over HTTPS: no binding, and no Workers Paid plan for email. From the owner: a yes; a Resend account, on its free plan; a
+domain the owner controls, for Resend to send from; and the sender's address on it and the name owners see.
+
+**The plan is Resend's free plan, and the API's cap on codes already fits it** (the owner, 2 Dec 2026). The free plan sends
+at most 100 emails a UTC day and 3,000 a month, and `ALL_DAILY_CODES` in `apps/api/src/email-code.ts` is 50 codes a day in
+all. The API's day is Bangkok's, and one UTC day holds seventeen hours of one Bangkok day and seven of the next, so two
+Bangkok days' codes can land in one UTC day: 50 and 50 are the 100 the free plan sends, which is why 50 is the most that
+fits. A month of 31 days touches 32 Bangkok days, at most 1,600 codes, inside the 3,000. So nothing needs changing before
+step 4 turns sign-in on, on two conditions:
+
+- The account sends and receives nothing else: whatever else it sends, and every email it receives, comes out of the same
+  100 and 3,000.
+- One environment sends through it. Each environment counts its own codes, in its own auth object, while the 100 and
+  3,000 are the account's, so one free-plan account serves one environment (dev, for the pilot). Staging and production,
+  when the owner turns them on, each need a Resend account of their own, free or Pro: on a shared free account two
+  environments can each send their 50 in one UTC day, past the 100, and each still answers that its code went out.
+
+The API answers that a code went out whether or not Resend sends it, so the cap is what keeps that true. Past it, an ask is
+refused out loud (503 `codes_paused`, which the web pages and the desktop show as a failure) until midnight in Bangkok,
+where without it everyone who asks past Resend's hundredth would be told their code went out and none would come. What
+the cap costs: three sources, twenty, twenty and ten, can pause codes for everyone for the rest of a Bangkok day, where the
+cap of 300 before 2 Dec 2026 took fifteen. Moving to Pro later is at the end of this section.
+
+1. Verify the domain in Resend: https://resend.com/domains › Add Domain, the domain (or a subdomain of it). Resend then
+   lists its DNS records: an MX and a TXT record named `send` (SPF) and a TXT record named `resend._domainkey` (DKIM).
+   Add them where the domain's DNS is. For a domain on Cloudflare, Sign in to Cloudflare on that page adds them itself;
+   by hand, each record is DNS only, not proxied. Wait until Resend shows the domain as Verified.
+2. Make the key: https://resend.com/api-keys › Create API Key, named for the environment (`manut-api-dev`), with
+   Permission **Sending access** and Domain the one just verified, so the key can do nothing but send from it. Resend
+   shows the key once.
+3. `npx wrangler secret put RESEND_API_KEY --env dev` from `apps/api`, the key pasted at Wrangler's prompt. It never
+   goes in a file, a command line or chat, and nothing the API logs or answers holds it.
+4. The vars into `env.dev`'s `"vars"`, then deploy:
+
+   <!-- dev config: email sign-in -->
+   ```json
+   {
+     "vars": {
+       "EMAIL_SIGN_IN": "on",
+       "EMAIL_FROM_ADDRESS": "<the sender's address on the verified domain>",
+       "EMAIL_FROM_NAME": "<the name owners see, such as Manut AI>"
+     }
+   }
+   ```
+
+Nothing else: `APPROVAL_LINK_SECRET`, which keeps each code as an HMAC, is already a dev secret, and the code limiter is
+already bound. Until all of the switch, the key and an address to send from are there, both routes keep answering
+`email_not_configured`.
+
+Check: ask for a code at https://dev.manut.xyz/app/, or in the desktop's Settings › Developer on Connected to
+`dev.manut.xyz`. Before, the page says signing in by email isn't on. After, the email comes from the sender and its six
+digits sign in. If no email comes, `npx wrangler tail --env dev --format pretty` while asking shows `email code not sent`
+and why:
+
+- `E_RESEND_UNAUTHORIZED`: Resend knows no such key. Put it again (step 3), or make a new one.
+- `E_RESEND_FORBIDDEN`: the key is not active, or the sender's address is not on a domain verified in Resend (steps 1 and
+  4).
+- `E_RESEND_INVALID`: Resend refused a field of the email, most often the sender's address.
+- `E_RESEND_RATE_LIMITED`: more than Resend's 10 requests a second, or the plan's emails for the day or the month are
+  used up. The free plan's day ends at midnight UTC, 07:00 in Bangkok. At the API's cap of 50 codes a day, the plan's day
+  and month are used up only by something else the account sends or receives.
+- `E_RESEND_UNAVAILABLE`: Resend's own failure. Ask again later.
+- `E_RESEND_UNREACHABLE`: no answer from Resend within ten seconds.
+
+Resend's Logs page (https://resend.com/logs) shows each request and Resend's own words for it. A code is sent once and
+never tried again: the person asks for a new one after the minute.
+
+**Moving to Pro later** is the owner's call, since it spends money: $20 a month for 50,000 emails with no daily limit.
+Change the plan in Resend first, then raise `ALL_DAILY_CODES` in a pull request; 300, the cap before 2 Dec 2026, suits Pro.
+In the other order, everyone who asks past the free plan's day is told a code went out that Resend refused. The cap is a
+constant, so raising it is a Worker deploy. `apps/api/test/email-code.test.ts` pins it ("pauses every code once fifty went
+out today") and checks it against the free plan ("the cap against Resend's free plan"), which fails for any cap past what
+the free plan sends: change the pin and the plan's two figures in the same pull request.
+
+### Real model calls (E2)
+
+From the owner: a paid Anthropic account's API key; the rate in whole satang per US dollar (3500 when unset); each shop's
+monthly cap in whole satang (20000, ฿200, when unset); a go for the team's cloud work; and, before Buddy's chat is turned on,
+answers to its four open questions (`docs/connected-chat.md`, "Open questions for the owner"): whether it is wanted for the
+pilot with each message billed to the shop's cap, the owner only or helpers too, how long chats are kept, and whether Buddy may
+later start the team's work from a chat. The lead records them in `docs/decisions/`; on 1 Dec 2026 they are still open, and
+the chat as built follows the design's recommendations.
+
+1. `npx wrangler secret put ANTHROPIC_API_KEY --env dev`.
+2. The two numbers into `env.dev`'s `"vars"`, then deploy. Leave one out to keep its default.
+
+   <!-- dev config: models -->
+   ```json
+   {
+     "vars": {
+       "MODEL_SATANG_PER_USD": "<whole satang per US dollar, such as 3400>",
+       "MODEL_DEFAULT_CAP_SATANG": "<each shop's monthly cap in whole satang, such as 20000>"
+     }
+   }
+   ```
+
+3. Switches: Cloud work (`officeCloud`), and for the check below Routines (`officeRoutines`). Buddy's chat (`buddyChat`)
+   only once the owner's answers above are recorded.
+
+Every call also needs the shop's consent to cloud work. Today that is given only on a reply link's consent step, which
+the LINE steps below reach; the app has no screen for it, and its words are the owner's (`docs/handoff.md`).
+
+Check: on the console's Routines page, make a routine for the test shop in which Pim drafts a post, daily at a time a few
+minutes ahead (Bangkok time). When it runs, Drafts shows Pim's draft and Model spend lists the call and what it cost. If the
+run fails instead, the routine's latest run says why: "No model is set up yet." (the key is not set, or a number cannot be
+read), "The owner had not allowed it, or had withdrawn permission." (no consent yet), or that Cloud work or Routines were
+switched off. Remove the routine afterwards, or it drafts every day.
+
+### LINE for the test shop
+
+From the owner: a free LINE Official Account for the test shop, with the Messaging API turned on in LINE Official Account
+Manager, which makes its channel; and from LINE Developers Console that channel's Channel ID and Channel secret (Basic
+settings) and a long-lived channel access token (issued on the Messaging API tab). The bot's user id is not needed: the API
+asks LINE for it with the token.
+
+1. Switches: Messages in (`officeInbound`), Cloud work (`officeCloud`) and Writes that leave the app
+   (`officeExternalWrites`).
+2. The console › the test shop › Messages › Connect the shop's LINE account: the three. The answer is the webhook URL.
+3. LINE Developers Console › Messaging API: paste it as the Webhook URL, press Verify (answered only while Messages in is
+   on), and turn on Use webhook and Webhook redelivery.
+
+Check: write to the account from a phone. The message shows on the shop's Messages tab (Refresh). Propose a reply there and
+send the owner its approval link: on the link the owner agrees to cloud work once and approves, and the reply arrives in
+LINE. A token LINE refuses is caught at Connect, before anything is stored.
+
+Manut AI's own account, for the owner's cards and morning brief, has nothing to connect in `pilot/week-1` yet: draft pull
+request #124 (item 188) ports that code from `backup/feat/owner-line-cards`, off by default, and its own steps come with it.
+
+### What turning on does not cover
+
+- An owner who signs in by email reaches their shop once an operator links their account with the owner's link code
+  (People; `docs/several-shops.md`), but no app shows an owner that code yet (`POST /v1/shops/owner-code` has no screen).
+  Until one does, owners answer from their approval links, and Buddy's answers on the desktop's Connected mode wait.
+- A screen for a shop's consent to cloud work, in the owner's words.
+
+## Stripe payments (test mode first)
+
+The owner decided on 2 Dec 2026 that payments go through Stripe. An operator makes a payment link for a shop's ฿499
+subscription on the console's Pilot gate page, the owner pays by PromptPay or card on Stripe's own page, and Stripe's
+webhook records the payment, which the gate then counts as it counts a slip. It is built and off (`docs/pilot-api.md`,
+"Stripe payment links"), and it is not on the 7 December path: the first ฿499 is due around 21 December. The slip form
+beside it stays as the fallback. Turn it on in dev with Stripe's test mode first, where no money moves.
+
+From the owner: a Stripe account for the business in Thailand, since Stripe offers PromptPay to Thai accounts charging in
+`thb`, with PromptPay turned on in its payment methods settings (https://dashboard.stripe.com/settings/payment_methods);
+and a test-mode API key. A restricted key with Checkout Sessions set to Write is enough: the API makes one call to Stripe,
+`POST /v1/checkout/sessions`, which Stripe's permissions reference says needs only `checkout_session_write`.
+
+1. `npx wrangler secret put STRIPE_SECRET_KEY --env dev`, with the test-mode key.
+2. Stripe's dashboard, in test mode: Workbench › Webhooks › Create an event destination. Choose Your account and the
+   Snapshot payload (the API reads snapshot events and records nothing from thin ones), then two events,
+   `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Choose Webhook endpoint, with the URL
+   `https://dev.manut.xyz/v1/inbound/stripe`.
+3. On the new destination, Reveal secret, then `npx wrangler secret put STRIPE_WEBHOOK_SECRET --env dev` with it.
+4. Switches: Stripe payment links (`stripePayments`).
+
+Check: on the console's Pilot gate page, choose the test shop and press "Make a payment link for" it. The link shows with
+a Copy button and when it expires, and the page says nothing was sent to anyone. Open the link: Stripe's test page asks
+฿499 for "Manut AI subscription", by PromptPay or card. Pay with Stripe's test card 4242 4242 4242 4242, any future
+date and any CVC. Stripe sends the browser to `https://dev.manut.xyz/paid`, which thanks the owner. Then the gate's list
+shows "฿499 by Stripe, pi_…", the payment's reference, the gate counts the shop paid, and the shop's Audit page
+shows the link made and the payment recorded. In Stripe's dashboard, the destination lists the delivery answered 200; a
+delivery Stripe sends again records nothing more. A delivery answered 401 means the signing secret set in step 3 is not
+this destination's. PromptPay in test mode was not tried while this was built, so paying by PromptPay on the test page
+is the next check: either of the two events counts it, once.
+
+If no link is made, the console says why: Stripe's key not set, the key refused by Stripe, Stripe refusing the request
+(with Stripe's error code when it gives one), or Stripe not answering.
+
+What this does not cover yet:
+
+- Live mode: a live key and a live destination with its own signing secret, set the same way, and the owner's go for
+  each environment (staging and production deploys are the owner's).
+- Each month's ฿499 is a new link made by hand: nothing recurring is set up in Stripe.
+- Buddy does not hand out links yet: an operator copies one to the owner.
+- Refunds are not built. A refund moves money, so one built later is an owner's approval through `packages/approval-core`.
+- Manut AI makes no receipt or tax invoice for the payment.
+- Stripe's fee: the gate counts what the owner paid, ฿499, not what reaches the bank after Stripe's fee.
+- The words: Stripe's page names "Manut AI subscription", and the thank-you page is in English. The Thai words are the
+  owner's.
 
 ## Built, and off until the owner says
 
@@ -26,15 +233,20 @@ waits on the review any more: each waits only for what its row below needs from 
 
 | What | The switch | What it needs from the owner | Details |
 | --- | --- | --- | --- |
-| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the `send_email` binding `EMAIL`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | A yes; the Workers Paid plan; a sending domain onboarded to Cloudflare Email Service, with the sender's address and name; the Thai words for the email | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email" |
+| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the secret `RESEND_API_KEY`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | Chosen as the pilot's sign-in by the owner on 1 Dec 2026, sent through Resend since 2 Dec 2026. A yes; a Resend account for each environment that sends, on the free plan (the owner's choice of 2 Dec 2026, which the API's cap of 50 codes a day fits for one environment; moving to Pro later is the plan first, then the cap, "Email sign-in (E1)" above), and a domain verified in it, with the sender's address and name, and a key with sending access only; the Thai words for the email. Steps for dev: "Turning on for Cohort A", above | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email"; `docs/decisions/2026-12-02-resend-email.md` |
 | Sign in with Apple | var `APPLE_CLIENT_ID`; for revoking a deleted account's Apple token (item 124) also vars `APPLE_TEAM_ID` and `APPLE_KEY_ID` and the secret `APPLE_PRIVATE_KEY` (a Sign in with Apple key's `.p8`), and the app's sign-in must send Apple's `authorizationCode` with the identity token | The owner's Apple Developer account (the owner has one, the business's, an organization, 25 Nov 2026): the app's identifier and a Services ID for Sign in with Apple, and the Mac app signed by that team. Before it is turned on, Apple's sign-ins (`apple:`) must be refused on the lifted routes as email's are (`REFUSED_PERSON` in `apps/api/src/index.ts`), with the lifted routes' own tests moved off Apple tenants: anyone with an Apple ID could otherwise use them | `docs/sign-in-options.md`; `docs/pilot-api.md`, "What a person's own sign-in reaches" and "Deleting your own account" |
 | Self-serve onboarding (a person makes their own shop) | var `SELF_SERVE_SHOPS` set to `"on"` | Who may sign up; whether self-serve shops are their own cohort, and their price; the Thai words; whether 20 new shops a day, all accounts together, is right (`SELF_SERVE_MAKES_PER_DAY`); and someone to count each new shop in (the console's Count it) before its team does any work. Sign-in must be on first | `docs/several-shops.md`; `docs/pilot-api.md` |
 | Google Sheets for Ton's books | secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | A Google Cloud project of the owner's: the Sheets API on; the consent screen named Manut AI and published out of Testing (in Testing, refresh tokens end after 7 days); a Web client whose one redirect is `https://<API host>/v1/google/callback` | `docs/connectors.md`, 4b |
 | Signed and notarized Mac builds in the release workflow (item 63) | Five Apple secrets in GitHub (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`); without them the workflow still builds, unsigned, and says so | The business's Apple Developer account (an organization): a Developer ID Application certificate, and an app-specific password | `docs/releasing.md`, "Needs the owner" |
-| Real models for the AI team | secret `ANTHROPIC_API_KEY`; vars `MODEL_SATANG_PER_USD` (default 3500, ฿35.00 a dollar) and `MODEL_DEFAULT_CAP_SATANG` (default 20000, ฿200 a shop a month) | Not wanted yet: on 25 Nov 2026 the owner said people bring their own model, by their coding agent's CLI login or their own API key in it. When wanted: a paid Anthropic account; the exchange rate; each shop's monthly cap | `docs/model-gateway.md` |
+| Real models for the AI team | secret `ANTHROPIC_API_KEY`; vars `MODEL_SATANG_PER_USD` (default 3500, ฿35.00 a dollar) and `MODEL_DEFAULT_CAP_SATANG` (default 20000, ฿200 a shop a month) | Not wanted yet: on 25 Nov 2026 the owner said people bring their own model, by their coding agent's CLI login or their own API key in it. When wanted: a paid Anthropic account; the exchange rate; each shop's monthly cap. Steps for dev (issue #78): "Turning on for Cohort A", above | `docs/model-gateway.md` |
+| Buddy's chat on the API: the owner writes to Buddy from their own session, and each message is one model call billed to the shop's cap (item 102l-1) | `PUT /v1/admin/flags` with `buddyChat` (var `BUDDY_CHAT` is its default, and no environment sets it); until `ANTHROPIC_API_KEY` is set, every message that passes its checks answers `not_configured` | The owner's go, with answers to the chat's four open questions (`docs/connected-chat.md`, still open on 1 Dec 2026), and the key, cap and rate of the row above for real answers. Each shop also needs its owner's consent to cloud work. The desktop's Buddy on Connected uses it since 102l-2 (27 Nov 2026), for an owner whose account is linked to the shop, and no app shows an owner their link code yet ("What turning on does not cover", above). The door's limit (`CHAT_LIMITER`, 60 calls a minute per source address, before the session is checked) is bound in every environment already, counts with the switch off too, and has nothing to set | `docs/pilot-api.md`, "Chat"; `docs/connected-chat.md` |
 | Routines running, and the team's cloud work | `PUT /v1/admin/flags` with `officeRoutines` and `officeCloud` (the console's operator key) | The owner's go. Each shop also gives its own consent to cloud work, from the owner's app or link | `docs/handoff.md`; `docs/pilot-api.md` |
 | Any write that leaves the app (a reply sent, a form submitted, a sheet appended) | `PUT /v1/admin/flags` with `officeExternalWrites`, as well as each write's own approval | The owner's go-ahead, and for the first browser write on a real site (a Shopee chat reply, say) a supervised trial | `docs/browser-control.md` |
-| LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | LINE is parked by the owner; it needs a LINE Official Account for a test shop first | `docs/connectors.md`, 1 |
+| Stripe payment links for the ฿499 subscription: an operator makes a link on the console's Pilot gate page, the owner pays by PromptPay or card on Stripe's page, and Stripe's webhook records the payment for the gate (the owner's decision of 2 Dec 2026) | Stripe payment links on the Switches page (`stripePayments`; var `STRIPE_PAYMENTS` is its default, and no environment sets it); secrets `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`; the webhook, `https://<API host>/v1/inbound/stripe`, made as an event destination in Stripe's dashboard. The webhook's limit (`STRIPE_INBOUND_LIMITER`, 300 a minute per source address, before the switch is read) is bound in every environment already and has nothing to set | A Stripe account for the business in Thailand with PromptPay on; its test-mode key and destination first, then live ones and the owner's go; and answers on Stripe's fee, receipts and tax invoices, and the Thai words for Stripe's page and the thank-you page. Steps for dev: "Stripe payments (test mode first)", above | `docs/pilot-api.md`, "Stripe payment links"; `docs/decisions/2026-12-02-stripe-subscription-payments.md` |
+| LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | A LINE Official Account for a test shop, which the owner is making (1 Dec 2026), its channel connected on the console's Messages tab. Steps for dev: "Turning on for Cohort A", above | `docs/connectors.md`, 1 |
+| Owner messages on LINE: a card for each reply waiting for the owner, and a morning brief at 08:00, from Manut AI's own LINE account (item 188, PRD story US3.2) | Owner messages on LINE on the Switches page (`ownerLine`; var `OWNER_LINE` is its default, and no environment sets it); Manut AI's account set with `POST /v1/admin/pilot/owner-line/account`, which seals its channel secret and access token in the vault; its webhook, `https://<API host>/v1/inbound/owner-line`, entered in the LINE Developers console. The brief's cron trigger (one an environment) is deployed either way and sends nothing while the flag is off | The owner's go; a LINE Official Account for Manut AI with a Messaging API channel; and its plan, since every card and brief is a push counted against Manut AI's monthly quota (the free plan stops at 300, `docs/connectors.md`). Answers to link codes are replies, which are free. The Thai words for the card, the brief and the answers to codes, which are in English now | `docs/pilot-api.md`, "Owner messages on LINE" |
+| Reaching your Mac from your phone: the relay, and its push "Your Mac needs you" (items 78 and 78d) | var `RELAY_ENABLED` set to `"1"`; for the push, secrets `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_PUBLIC_KEY`, made as `docs/remote-access.md` says (one key pair an environment, never in a file) | On in dev since 27 Nov 2026, the owner's choice. Staging and production: a yes for each, the consent notice's words naming the business that runs the relay, and the relay's cost (inside the Workers Paid plan for ten Macs, about $1 above it for a thousand) | `docs/remote-access.md`, `docs/relay-protocol-v1.md` |
+| Threads started by a webhook (item 109): an address on an allowed workflow's card that starts it when a pull request opens on GitHub or a payment succeeds on Stripe | var `HOOKS_ENABLED` set to `"1"`, beside `RELAY_ENABLED`; and the check in `apps/api/scripts/one-origin-contract.mjs` that fails a config setting it, changed for that environment | Off everywhere, dev included. A yes for each environment; the relay on there; which payment service the shops use, if a payment should start a workflow (Stripe is built; payments stay parked, item 189) | `docs/remote-access.md`, "Threads started by a webhook"; `docs/relay-protocol-v1.md` |
 | The live feed: a connected desktop shows a change at a shop within seconds instead of at its next one-minute read | `PUT /v1/admin/flags` with `shopFeed` (the console's operator key); var `SHOP_FEED` is its default, and no environment sets it | The owner's go, and a desktop build from `feat/live-feed` or later, whose CSP lets the page reach Manut AI's own API hosts and which opens each socket with a one-use ticket, so no session reaches Cloudflare's request logs. Running apps take it up within an hour, or at their next start. What it costs is below | `docs/pilot-api.md`, "The shop's live feed"; `docs/runtime-adapter.md`, "The live feed" |
 | Artifact links: an HTML or Markdown page published as a link anyone with it can open (the API, the desktop's Artifacts page and Settings › Artifacts, item 83) | `PUT /v1/admin/flags` with `artifactLinks` (var `ARTIFACT_LINKS` is its default, and no environment sets it); var `ARTIFACT_ORIGIN`, the links' own web address; and on each Mac, Settings › Artifacts › Allow publishing public artifact links, off by default | A sign-in turned on (a link belongs to a shop's account: email or Apple, rows above); a domain of its own for other people's pages, routed to this Worker as a custom domain, never `manut.xyz` or a host under it (`docs/pilot-api.md`, "The artifact origin"); the words of use for public content, which every person agrees to before their first link; and how a link is taken down on a complaint (today only the shop's owner can remove one, or the operator can switch every link off at once). What it costs is below | `docs/pilot-api.md`, "Artifact links" |
 | Skill links: a bundle of the person's own coding agent skills published as a link, and skills installed from a link (the API, the Artifacts page, Settings › Artifacts and Settings › MCP and Skills, item 84) | `PUT /v1/admin/flags` with `skillLinks` as well as `artifactLinks` (var `SKILL_LINKS` is its default, and no environment sets it), the same `ARTIFACT_ORIGIN`; and on each Mac, Settings › Artifacts › Allow sharing skills by link, off by default and apart from the pages' switch | Everything artifact links need, above; whether skills may be shared at all, since a skill tells a coding agent what to do and can hold scripts (the operator can allow pages and not skills); words of use that say a shared skill is the sharer's responsibility (the desktop already refuses, at publish and at install, a skill a coding agent would act on without asking: tools allowed in advance, hooks, a command run as it loads, any setting not on its harmless list, item 113); and how a link with a harmful skill is taken down on a complaint. It costs what a page link costs, below: a bundle is one record of at most 128 KiB, and installing reads the link's JSON once | `docs/pilot-api.md`, "Skill links" |
@@ -98,8 +310,8 @@ inside the included 5 GB-month. A page opened 10,000 times a month is 10,000 Wor
 
 | What | Why it waits | Details |
 | --- | --- | --- |
-| LINE: approval cards and the morning brief on LINE, the LINE client, LINE Login | Parked by the owner on 23 November (`feat/owner-line-cards` holds the cards and the brief, not merged) | `docs/connectors.md`, 1 |
-| Payments: PromptPay billing, payment slips, refunds | Parked by the owner on 23 November | `docs/plan.md` |
+| LINE: approval cards and the morning brief on LINE, the LINE client, LINE Login | Parked by the owner on 23 November (`backup/feat/owner-line-cards` holds the cards and the brief; draft pull request #124, item 188, ports them onto `pilot/week-1`, off by default). The owner is making Manut AI's own free LINE Official Account for the cards (1 Dec 2026) | `docs/connectors.md`, 1 |
+| Payments: the owner's billing page, payment slips, refunds | Parked by the owner on 23 November, except the subscription's payment links through Stripe, built and off since the owner's decision of 2 Dec 2026 ("Stripe payments (test mode first)", above). A refund moves money, so one built later is an owner's approval through `packages/approval-core` | `docs/plan.md`; `docs/decisions/2026-12-02-stripe-subscription-payments.md` |
 | FlowAccount for Ton's books | FlowAccount's Open API is by application, as an app partner, with a 30-day sandbox; each shop needs a Pro Business plan | `docs/connectors.md`, 4a |
 | Shopee, Lazada and Meta | Shopee's chat API is closed; Lazada and Meta need applications | `docs/connectors.md` |
 | A cloud outpost (a browser in Cloudflare instead of this Mac) | Workers Paid, about $8 a month above the plan for ten pilot shops, and the owner's word that shops' sites may be reached from Cloudflare's addresses | `docs/browser-control.md`, "Next slices" |

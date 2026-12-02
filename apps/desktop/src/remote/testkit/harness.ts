@@ -5,10 +5,16 @@ import type { RelyingParty } from "@manut/remote-channel";
 import { expect } from "vitest";
 import { RemoteMac, type RemoteSnapshot } from "../host";
 import { memoryKeyring } from "../keys";
+import { memoryPushStore } from "../push";
 import { FakeChats } from "./chats";
 import { ManualClock, settle } from "./clock";
 import { TestAuthenticator, TestPhone } from "./phone";
 import { FakeRelay } from "./relay";
+import type { MachineWork } from "../work";
+import type { MachineTerminals } from "../terminals";
+import type { MachineViews } from "../views";
+import type { MachineMoves } from "../moves";
+import type { HookDesk } from "../../workflows/hooks";
 
 export const ORIGIN = "https://dev.manut.xyz";
 export const RP: RelyingParty = { id: "dev.manut.xyz", origin: ORIGIN };
@@ -21,11 +27,12 @@ export async function waitFor(check: () => boolean, rounds = 400): Promise<void>
   throw new Error("waited too long");
 }
 
-export function macHarness(options: { origin?: string | null; door?: DoorShell } = {}) {
+export function macHarness(options: { origin?: string | null; door?: DoorShell; localDoor?: DoorShell<string[]>; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves; views?: MachineViews; hooks?: HookDesk } = {}) {
   const relay = new FakeRelay();
   const clock = new ManualClock();
   const keyring = memoryKeyring();
   const chats = new FakeChats();
+  const pushes = memoryPushStore(options.pushes);
   const probes: string[] = [];
   const remote = new RemoteMac({
     keyring,
@@ -37,16 +44,23 @@ export function macHarness(options: { origin?: string | null; door?: DoorShell }
     },
     chats,
     actions: chats.actions,
+    work: options.work,
+    views: options.views,
+    ...(options.terminals ? { terminals: options.terminals } : {}),
+    ...(options.moves ? { moves: options.moves } : {}),
     now: () => clock.now,
     timers: clock,
+    pushes,
     ...(options.door ? { door: options.door } : {}),
+    ...(options.localDoor ? { localDoor: options.localDoor } : {}),
+    ...(options.hooks ? { hooks: options.hooks } : {}),
   });
   const views: RemoteSnapshot["pairing"][] = [];
   remote.subscribe((s) => {
     // The pairing's own steps, from the first code on.
     if (views.at(-1) !== s.pairing && (s.pairing.phase !== "idle" || views.length > 0)) views.push(s.pairing);
   });
-  return { relay, clock, keyring, chats, remote, probes, views };
+  return { relay, clock, keyring, chats, pushes, remote, probes, views };
 }
 
 export type Harness = ReturnType<typeof macHarness>;

@@ -23,28 +23,34 @@ import { readLinear } from "./connectors/linear";
 import { CredObject } from "./cred-object";
 import { googleRoute } from "./google-connect";
 import { receiveLinearWebhook } from "./inbound";
+import { hookAddress, hooksEnabled, receiveHook } from "./hooks";
+import { HookObject } from "./hook-object";
+import { chatRoute, isChatPath } from "./chat";
 import { memoryRoute } from "./memory";
 import { modelAdminRoute } from "./model-gateway";
 import { ACCOUNT_DELETION_PATH, accountRoute } from "./account-deletion";
 import { peopleRoute, queryNamesSession } from "./people";
 import { timingSafeEqual } from "./timing-safe";
+import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine, runMorningBriefs } from "./owner-line";
 import { pilotRoute } from "./pilot";
+import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
+import { webPushKey } from "./web-push";
 import { RelayObject } from "./relay-object";
 import { ScheduleObject } from "./schedule-object";
 import { signUpsOpen } from "./self-serve";
 import { shopsRoute } from "./shops";
 import { listTasks } from "./task-list";
 import { TaskObject, type TaskRecordJSON } from "./task-object";
-import { authCall, credStub, scheduleStub, tenantCall, tenantDelete, tenantExport, tenantPrune } from "./tenant-data";
+import { authCall, credStub, scheduleStub, tenantCall, tenantExport, tenantPrune } from "./tenant-data";
 import { TenantObject } from "./tenant-object";
 import { testWorker } from "./test-origin";
 import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./companies";
 import { workersAdminRoute } from "./workers";
 import { webSessionRoute } from "./web-session";
 
-export { AuthObject, CompanyObject, CredObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
+export { AuthObject, CompanyObject, CredObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
 export interface Env {
   TASK: DurableObjectNamespace;
@@ -55,6 +61,8 @@ export interface Env {
   COMPANY: DurableObjectNamespace;
   /// One RelayObject per Mac, named `relay:<hostID>` (docs/relay-protocol-v1.md).
   RELAY: DurableObjectNamespace;
+  /// One HookObject per webhook address, named `hook:<id>` (item 109, hook-object.ts).
+  HOOK: DurableObjectNamespace;
   /// Public ingress limits. Missing bindings fail closed before body or object work.
   AUTH_EXCHANGE_LIMITER?: RateLimit;
   /// Asking for a sign-in code by email (email-code.ts), keyed and configured as the exchange's limit.
@@ -64,9 +72,21 @@ export interface Env {
   /// Relay upgrade gates, keyed per source group: an IPv4 address or an IPv6 /64.
   RELAY_HOST_LIMITER?: RateLimit;
   RELAY_PHONE_LIMITER?: RateLimit;
+  /// Webhook deliveries (item 109, hooks.ts), keyed per source group like the rest.
+  HOOK_INBOUND_LIMITER?: RateLimit;
+  /// Webhook addresses' switch (item 109, hooks.ts). Only exactly "1", with RELAY_ENABLED also on, opens
+  /// `/v1/inbound/hook/<id>` and lets the relay keep an address; no environment sets it until the owner turns webhooks
+  /// on (scripts/one-origin-contract.mjs fails a config that does).
+  HOOKS_ENABLED?: string;
   /// The relay's kill switch. Only exactly "1" opens a relay route; every real
   /// environment leaves it unset until the owner turns the relay on (gate G3).
   RELAY_ENABLED?: string;
+  /// The relay's Web Push key pair (item 78d, web-push.ts; docs/remote-access.md, "Push key"): made by us, both halves
+  /// Wrangler secrets, never in config. WEB_PUSH_PRIVATE_KEY is base64url of the 32-byte P-256 scalar, WEB_PUSH_PUBLIC_KEY
+  /// base64url of the 65-byte uncompressed point. Until both are set (and PUBLIC_API_ORIGIN, the pushes' sender), the
+  /// health answer offers no key and the relay sends no push.
+  WEB_PUSH_PRIVATE_KEY?: string;
+  WEB_PUSH_PUBLIC_KEY?: string;
   /// Operator secret (`wrangler secret put CLOUD_API_KEY`). Never in config.
   CLOUD_API_KEY?: string;
   /// Expected protected admin Access application audience. Unset denies admin.
@@ -76,12 +96,14 @@ export interface Env {
   /// (test-origin.ts): its private half is committed.
   TEST_JWKS_JSON?: string;
   /// Signing in by a code sent by email (email-code.ts; docs/pilot-api.md, "Signing in by email"). Built and off: both
-  /// of its routes answer `email_not_configured` until EMAIL_SIGN_IN is exactly "on", a sender is bound and
-  /// APPROVAL_LINK_SECRET can sign. EMAIL is Cloudflare Email Service's `send_email` binding, and EMAIL_FROM_ADDRESS
-  /// and EMAIL_FROM_NAME the sender owners see (email-sender.ts). No environment sets any of them yet: turning it on
-  /// waits for the owner, the Workers Paid plan and a sending domain.
+  /// of its routes answer `email_not_configured` until EMAIL_SIGN_IN is exactly "on", RESEND_API_KEY is set,
+  /// EMAIL_FROM_ADDRESS is an address and APPROVAL_LINK_SECRET can sign. Codes go out through Resend's HTTP API
+  /// (email-sender.ts; the owner, 2 Dec 2026), so nothing is bound: RESEND_API_KEY is a Wrangler secret (`wrangler
+  /// secret put RESEND_API_KEY`, a key with sending access only), never in config, and EMAIL_FROM_ADDRESS and
+  /// EMAIL_FROM_NAME are vars, the sender owners see, the address on a domain verified in Resend. No environment sets
+  /// any of them yet: turning it on waits for the owner (docs/turning-on.md).
   EMAIL_SIGN_IN?: string;
-  EMAIL?: SendEmail;
+  RESEND_API_KEY?: string;
   EMAIL_FROM_ADDRESS?: string;
   EMAIL_FROM_NAME?: string;
   /// TEST-ONLY: "on" sends codes to an in-memory outbox the workerd tests read (email-sender.ts). Only
@@ -98,6 +120,9 @@ export interface Env {
   /// The shop's live feed (feed.ts; docs/turning-on.md). Like the others, the operator's dynamic record wins over it, and
   /// no environment sets it: the feed stays off until the owner says.
   SHOP_FEED?: string;
+  /// Owner messages on LINE (owner-line.ts): unset in every environment, so
+  /// nothing reaches an owner until the owner of Manut AI turns it on.
+  OWNER_LINE?: string;
   /// Linear webhook signing secret (`wrangler secret put
   /// LINEAR_WEBHOOK_SECRET`). Never in config; without it every delivery is
   /// refused as unsigned.
@@ -126,6 +151,9 @@ export interface Env {
   /// Skill links (item 84): the default of `skillLinks`, which no environment sets either. A bundle of skills is published and
   /// read only while both switches are on.
   SKILL_LINKS?: string;
+  /// Buddy's chat on the owner's session (chat.ts; docs/connected-chat.md): the default of `buddyChat`, which no environment
+  /// sets. Each message is a model call billed to the shop's cap, so the chat stays off until the owner says.
+  BUDDY_CHAT?: string;
   ARTIFACT_ORIGIN?: string;
   ARTIFACT_READ_LIMITER?: RateLimit;
   /// Making a shop of one's own (self-serve.ts; docs/pilot-api.md, "Making a shop of your own"). Built and off: the route
@@ -133,8 +161,12 @@ export interface Env {
   /// owner's call. While it is on, every try counts against SELF_SERVE_SHOP_LIMITER, per source address.
   SELF_SERVE_SHOPS?: string;
   SELF_SERVE_SHOP_LIMITER?: RateLimit;
-  /// A person's deletion of their own data (`DELETE /v1/tenant/data`), counted per source address in the ingress gate.
+  /// Account deletion and the retired legacy tenant deletion route, counted per source address in the ingress gate.
   TENANT_DELETE_LIMITER?: RateLimit;
+  /// Buddy's chat (chat.ts; docs/pilot-api.md, "Chat"): every call under `/v1/chat/`, any method, counted per source address
+  /// in the ingress gate before the owner's session is checked, so a call with no session costs the AuthObject nothing past
+  /// the limit (item 143, L5 of the sixth security read). It counts while the chat's switch is off too: the reads stay open.
+  CHAT_LIMITER?: RateLimit;
   /// Opening a shop session (`POST /v1/shops/session`, `POST /v1/people/session`), counted per signed-in person
   /// (session-limits.ts).
   SHOP_SESSION_LIMITER?: RateLimit;
@@ -149,8 +181,9 @@ export interface Env {
   /// documented defaults in model-price.ts; both are the owner's decision.
   /// MODEL_PROVIDER is `stand-in` only for local runs.
   ANTHROPIC_API_KEY?: string;
-  MODEL_SATANG_PER_USD?: string;
-  MODEL_DEFAULT_CAP_SATANG?: string;
+  /// Written in quotes or as a bare number in wrangler.jsonc, and read either way (model-price.ts, `wholeSetting`).
+  MODEL_SATANG_PER_USD?: string | number;
+  MODEL_DEFAULT_CAP_SATANG?: string | number;
   MODEL_PROVIDER?: string;
   /// Google Sheets for Ton's books (google-connect.ts, docs/connectors.md 4b): the owner's own OAuth client, two
   /// Wrangler secrets (`wrangler secret put GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`). Never in config; until both
@@ -161,6 +194,15 @@ export interface Env {
   TEST_GOOGLE_ORIGIN?: string;
   /// The Google callback, which the owner's browser reaches with no session: one bucket per address.
   GOOGLE_CALLBACK_LIMITER?: RateLimit;
+  /// Stripe payment links for the shop's subscription (stripe-payments.ts; docs/pilot-api.md, "Stripe payment links";
+  /// docs/turning-on.md). Built and off: STRIPE_PAYMENTS is the default of `stripePayments`, which no environment sets.
+  /// STRIPE_SECRET_KEY makes the links and STRIPE_WEBHOOK_SECRET checks Stripe's webhook, two Wrangler secrets
+  /// (`wrangler secret put`), never in config; no environment sets them yet. STRIPE_INBOUND_LIMITER counts the webhook
+  /// per source address before anything is read, as LINE's and Linear's are counted.
+  STRIPE_PAYMENTS?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_INBOUND_LIMITER?: RateLimit;
 }
 
 /// The paths this Worker answers itself. Everything else is a page of the web app.
@@ -222,13 +264,24 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   }
   else if (request.method === "POST" && pathname === "/v1/inbound/linear") binding = env.LINEAR_INBOUND_LIMITER;
   else if (request.method === "POST" && pathname.startsWith("/v1/inbound/line/")) binding = env.LINE_INBOUND_LIMITER;
-  // A person's deletion of their own data wakes AUTH to read the session and then wipes every one of their objects, so
-  // every try counts before the session is read. Per address, not per person: the deletion ends every session of theirs,
-  // so each try needs a sign-in of its own, and only an address is shared by tries from many accounts.
+  // A webhook delivery (item 109) counts before a switch, the body or the address's object is read, whatever its address.
+  else if (request.method === "POST" && pathname.startsWith("/v1/inbound/hook/")) binding = env.HOOK_INBOUND_LIMITER;
+  // Manut AI's own LINE webhook (owner-line.ts) shares the shops' limit: LINE delivers both.
+  else if (request.method === "POST" && pathname === OWNER_LINE_WEBHOOK) binding = env.LINE_INBOUND_LIMITER;
+  // Stripe's webhook (stripe-payments.ts) reads the switch, which wakes AUTH, before it checks a signature: so it counts
+  // in a bucket of its own first, as LINE's and Linear's do.
+  else if (request.method === "POST" && pathname === STRIPE_WEBHOOK) binding = env.STRIPE_INBOUND_LIMITER;
+  // Keep the retired deletion route in its existing ingress bucket, shared with account deletion below. The route
+  // itself returns 410 without reading a session or touching tenant data.
   else if (request.method === "DELETE" && pathname === "/v1/tenant/data") binding = env.TENANT_DELETE_LIMITER;
   // Deleting one's own account (account-deletion.ts) counts in the same bucket, any method, for the same reasons: it reads
   // the session and then deletes the person's shops, places and sessions.
   else if (pathname === ACCOUNT_DELETION_PATH) binding = env.TENANT_DELETE_LIMITER;
+  // Buddy's chat (chat.ts) checks the owner's session before anything else, which wakes the AuthObject or the shop's object for
+  // every call, so every try under /v1/chat/ counts, any method and any path, before the session is read: past the limit
+  // nothing is read, and the gateway is never asked. One bucket for the four routes, per source address. The model's money was
+  // never at stake here (the gateway is asked only after the session, the switch, the consent and the shop's own hour).
+  else if (isChatPath(pathname)) binding = env.CHAT_LIMITER;
   // Any method: the link is a bearer capability, so every probe counts. The
   // owner's two kinds of link share one limit, so probing both doubles nothing.
   else if (pathname.startsWith("/v1/pilot/approvals/") || pathname.startsWith("/v1/pilot/deletions/")) {
@@ -329,6 +382,8 @@ const ADMIN_METHODS = new Set([
   // The Phase 1 gate: the shop's own subscription payments, and the measurement.
   "POST /v1/admin/pilot/subscription-payments", "GET /v1/admin/pilot/subscription-payments",
   "GET /v1/admin/pilot/gate",
+  // A Stripe payment link for a shop's subscription (stripe-payments.ts), behind stripePayments. The tenant is in the body.
+  "POST /v1/admin/pilot/subscription-checkouts",
   // An operator adds a shop its owner made to the gate's cohort, or leaves it out again (pilot.ts). The tenant is in the body.
   "POST /v1/admin/pilot/gate/cohort",
   // The model gateway (model-gateway.ts): read a shop's month of model spend,
@@ -368,6 +423,11 @@ const ADMIN_METHODS = new Set([
   "GET /v1/admin/routines", "POST /v1/admin/routines", "POST /v1/admin/routines/pause", "POST /v1/admin/routines/resume",
   "POST /v1/admin/routines/remove", "POST /v1/admin/team/pause", "POST /v1/admin/team/resume",
   "GET /v1/admin/templates", "GET /v1/admin/questions", "POST /v1/admin/questions/answer",
+  // Owner messages on LINE (owner-line.ts): Manut AI's account, an owner's
+  // link code, unlinking, and retrying an owner's card.
+  "GET /v1/admin/pilot/owner-line", "POST /v1/admin/pilot/owner-line/account",
+  "POST /v1/admin/pilot/owner-line/link-codes", "POST /v1/admin/pilot/owner-line/unlink",
+  "POST /v1/admin/pilot/owner-line/cards",
 ]);
 
 /// Only platform-authenticated Access context is trusted, never a JWT header
@@ -411,10 +471,19 @@ export type FeatureFlags = {
   /// Skill links (artifacts.ts, docs/pilot-api.md "Skill links"): a bundle of skills is refused 403 `feature_disabled` and its
   /// link answers 404 until this is on as well as `artifactLinks`, so pages can be allowed and skills not.
   skillLinks: boolean;
+  /// Buddy's chat on the owner's session (chat.ts, docs/pilot-api.md "Chat"): `POST /v1/chat/messages` answers 403
+  /// `feature_disabled` until it is on, so no message makes a model call. Reading and deleting what was kept stay open.
+  buddyChat: boolean;
+  /// Owner messages on LINE (owner-line.ts): Manut AI's webhook, link codes,
+  /// approval cards and the morning brief. Off until the owner gives the go
+  /// and Manut AI's LINE Official Account exists; while off, the webhook
+  /// answers 404 and nothing is sent.
+  ownerLine: boolean;
+  /// Stripe payment links for the shop's subscription (stripe-payments.ts, docs/pilot-api.md "Stripe payment links"): until
+  /// it is on, making a link answers 403 `feature_disabled` and asks Stripe nothing, Stripe's webhook answers 404 and
+  /// records nothing, and the console hides the action. The operator's slip form works either way.
+  stripePayments: boolean;
 };
-
-const FLAG_KEYS = ["officeCloud", "officeRoutines", "officeExternalWrites", "officeInbound", "officeSharing", "shopFeed",
-  "artifactLinks", "skillLinks"] as const;
 
 async function featureFlags(env: Env): Promise<FeatureFlags> {
   const defaults: FeatureFlags = {
@@ -426,6 +495,9 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
     shopFeed: env.SHOP_FEED === "1",
     artifactLinks: env.ARTIFACT_LINKS === "1",
     skillLinks: env.SKILL_LINKS === "1",
+    buddyChat: env.BUDDY_CHAT === "1",
+    ownerLine: env.OWNER_LINE === "1",
+    stripePayments: env.STRIPE_PAYMENTS === "1",
   };
   try {
     const response = await authCall(env, "/flags");
@@ -446,6 +518,9 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
       shopFeed: typeof dynamic.shopFeed === "boolean" ? dynamic.shopFeed : defaults.shopFeed,
       artifactLinks: typeof dynamic.artifactLinks === "boolean" ? dynamic.artifactLinks : defaults.artifactLinks,
       skillLinks: typeof dynamic.skillLinks === "boolean" ? dynamic.skillLinks : defaults.skillLinks,
+      buddyChat: typeof dynamic.buddyChat === "boolean" ? dynamic.buddyChat : defaults.buddyChat,
+      ownerLine: typeof dynamic.ownerLine === "boolean" ? dynamic.ownerLine : defaults.ownerLine,
+      stripePayments: typeof dynamic.stripePayments === "boolean" ? dynamic.stripePayments : defaults.stripePayments,
     };
   } catch {
     return defaults;
@@ -717,12 +792,16 @@ export default {
 
     // Health carries no task data and stays public. It also says whether the relay is switched on, which anyone can
     // already learn from a relay route's 503: the desktop's page cannot read that answer from a socket, and asks here
-    // before dialling again (apps/desktop/src/remote/link.ts).
+    // before dialling again (apps/desktop/src/remote/link.ts). While the relay is on and its push key is set, it also
+    // offers the key's public half (`webPush`), which a paired phone subscribes with (item 78d): a public key, by design.
     if (request.method === "GET" && url.pathname === "/v1/health") {
       return json({
         ok: true,
         service: "manut-api",
         relay: relayEnabled(env) ? "on" : "off",
+        webPush: relayEnabled(env) ? webPushKey(env) : null,
+        // Whether webhook addresses are taken (item 109): both switches on. Anyone could learn it from the route itself.
+        hooks: hooksEnabled(env) ? "on" : "off",
         families: [
           "tasks",
           "work",
@@ -816,11 +895,32 @@ export default {
       }
     }
 
+    // Webhook addresses (item 109, hooks.ts). Public, because a sender holds no session: the signature is the credential,
+    // checked by the address's own object. While either switch is off the request falls through to the final not_found,
+    // as the Linear route does, so a scanner cannot tell the route is there, and nothing in the request is read.
+    const hook = request.method === "POST" ? hookAddress(url.pathname) : null;
+    if (hook !== null && hooksEnabled(env)) return receiveHook(request, env, hook);
+
+    // Owner messages on LINE (owner-line.ts): Manut AI's own webhook and its
+    // operator routes. They sit under the pilot's admin path, so they are
+    // answered first; the ingress limit and the admin gate already ran above.
+    const flags = () => featureFlags(env);
+    const owner = await ownerLineRoute(request, url, env, ctx, flags);
+    if (owner) return owner;
+
+    // Stripe payment links for the shop's subscription (stripe-payments.ts): the operator's link, under the pilot's admin
+    // path, so answered before the pilot's own routes, and Stripe's webhook. The ingress limit and the admin gate already
+    // ran above; both read the stripePayments switch first.
+    const stripe = await stripePaymentsRoute(request, url, env, ctx, flags);
+    if (stripe) return stripe;
+
     // Manut AI pilot (pilot.ts): the LINE webhook, the owner's signed
     // approval link, and the operator console. Its ingress limits and the
     // admin gate already ran above; flags are read only by routes that need
-    // them.
-    const pilot = await pilotRoute(request, url, env, ctx, () => featureFlags(env));
+    // them. A proposed reply's card to its owner goes out after the answer.
+    const pilot = await pilotRoute(request, url, env, ctx, flags, {
+      replyProposed: (tenant, actionId) => ctx.waitUntil(ownerCardOnProposal(env, flags, tenant, actionId)),
+    });
     if (pilot) return pilot;
 
     // The model gateway's operator routes (model-gateway.ts). The admin gate
@@ -837,6 +937,11 @@ export default {
     // own from the shop's session.
     const memory = await memoryRoute(request, url, env, ctx);
     if (memory) return memory;
+
+    // Buddy's chat with the owner (chat.ts): one model call per message through the gateway, under the shop's cap, from
+    // the owner's own session only, behind its own switch; and the owner's reads and deletion of what it kept.
+    const chat = await chatRoute(request, url, env, () => featureFlags(env));
+    if (chat) return chat;
 
     // Nam, Pim and Ton (workers.ts). The admin gate above already required both credentials and the exact method; the
     // runner reads the kill switches and the owner's consent before it creates anything.
@@ -1147,49 +1252,8 @@ export default {
       return tenantExport(env, tenant);
     }
     if (url.pathname === "/v1/tenant/data" && request.method === "DELETE") {
-      const context = await contextOf(request, env);
-      if (!context) return json({ error: "unauthorized" }, 401);
-      const tenant = context.tenant ?? url.searchParams.get("tenant") ?? "";
-      if (!tenant) return json({ error: "tenant_required" }, 400);
-      // Snapshot what the wipe will remove from company indexes before it
-      // runs: the tenant task ids and the tenant's companies. Pruning
-      // happens after a successful wipe; failures are reported additively
-      // (the data is verifiably gone either way, and pruned rows would only
-      // have rendered as unavailable stubs).
-      const snapshotIndex = await tenantCall(env, tenant, `/index?tenant=${encodeURIComponent(tenant)}`);
-      const snapshotIds = snapshotIndex.ok
-        ? (((await snapshotIndex.json().catch(() => null)) as { taskIds?: string[] } | null)?.taskIds ?? [])
-        : [];
-      const snapshotMembers = await authCall(env, `/memberships?tenant=${encodeURIComponent(tenant)}`);
-      const snapshotCompanies = snapshotMembers.ok
-        ? (
-            ((await snapshotMembers.json().catch(() => null)) as { memberships?: { companyId?: string }[] } | null)
-              ?.memberships ?? []
-          )
-            .map((entry) => entry.companyId)
-            .filter((id): id is string => typeof id === "string")
-        : [];
-      const result = await tenantDelete(env, tenant);
-      const wiped = (await result.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!result.ok || !wiped) return json(wiped, result.status);
-      const companyIndexPruned: string[] = [];
-      const companyIndexFailed: string[] = [];
-      await Promise.all(
-        snapshotCompanies.map(async (companyId) => {
-          const pruned = await companyStub(env, companyId)
-            .fetch(
-              new Request("https://company/tasks-prune", {
-                method: "POST",
-                headers: { "content-type": "application/json", "x-authority": "1" },
-                body: JSON.stringify({ taskIds: snapshotIds }),
-              }),
-            )
-            .catch(() => null);
-          if (pruned && pruned.ok) companyIndexPruned.push(companyId);
-          else companyIndexFailed.push(companyId);
-        }),
-      );
-      return json({ ...wiped, companyIndexPruned, companyIndexFailed });
+      // A shop's destructive wipe belongs to the owner-confirmed pilot deletion flow, never a legacy session route.
+      return json({ error: "tenant_delete_retired", deletion: "/v1/admin/pilot/deletions" }, 410);
     }
 
     // Durable routines. Each tenant's schedules live in its own object with
@@ -2434,5 +2498,17 @@ export default {
     }
 
     return json({ error: "not_found" }, 404);
+  },
+
+  /// The Worker's cron trigger (wrangler.jsonc, `0,30 1 * * *`): the owners'
+  /// morning brief on LINE at 08:00 Bangkok time, and a second run at 08:30
+  /// that retries what the first could not finish (owner-line.ts). A shop's brief is
+  /// claimed for its date before it is sent and carries a retry key made from
+  /// the shop and the date, so neither run, nor the platform running one
+  /// again, sends it twice. With `ownerLine` off it sends nothing; expired
+  /// codes and closed guess windows are dropped either way.
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await pruneOwnerLine(env, Date.now());
+    await runMorningBriefs(env, () => featureFlags(env), controller.scheduledTime);
   },
 };

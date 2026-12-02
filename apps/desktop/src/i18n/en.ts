@@ -24,12 +24,14 @@ import { carry } from "./en/carry";
 import { chat } from "./en/chat";
 import { cmp } from "./en/cmp";
 import { cn } from "./en/cn";
+import { codevisit } from "./en/codevisit";
 import { computer } from "./en/computer";
 import { conn } from "./en/conn";
 import { cont } from "./en/cont";
 import { copy } from "./en/copy";
 import { ctl } from "./en/ctl";
 import { customize } from "./en/customize";
+import { daemon } from "./en/daemon";
 import { dev } from "./en/dev";
 import { diff } from "./en/diff";
 import { disk } from "./en/disk";
@@ -41,6 +43,7 @@ import { ef } from "./en/ef";
 import { ew } from "./en/ew";
 import { failed } from "./en/failed";
 import { fb } from "./en/fb";
+import { files } from "./en/files";
 import { find } from "./en/find";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
@@ -57,6 +60,7 @@ import { inbox } from "./en/inbox";
 import { job } from "./en/job";
 import { jobview } from "./en/jobview";
 import { key } from "./en/key";
+import { keysheet } from "./en/keysheet";
 import { kit } from "./en/kit";
 import { lane } from "./en/lane";
 import { lang } from "./en/lang";
@@ -64,7 +68,10 @@ import { later } from "./en/later";
 import { list } from "./en/list";
 import { live } from "./en/live";
 import { lk } from "./en/lk";
+import { local } from "./en/local";
 import { look } from "./en/look";
+import { machine } from "./en/machine";
+import { machines } from "./en/machines";
 import { make } from "./en/make";
 import { mark } from "./en/mark";
 import { mcp } from "./en/mcp";
@@ -73,9 +80,11 @@ import { memory } from "./en/memory";
 import { mention } from "./en/mention";
 import { menu } from "./en/menu";
 import { mode } from "./en/mode";
+import { move } from "./en/move";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
 import { needs } from "./en/needs";
+import { nextstep } from "./en/nextstep";
 import { note } from "./en/note";
 import { older } from "./en/older";
 import { omh } from "./en/omh";
@@ -117,11 +126,15 @@ import { rt } from "./en/rt";
 import { run } from "./en/run";
 import { rw } from "./en/rw";
 import { sched } from "./en/sched";
+import { scripts } from "./en/scripts";
+import { second } from "./en/second";
 import { sessions } from "./en/sessions";
 import { set } from "./en/set";
+import { setfind } from "./en/setfind";
 import { several } from "./en/several";
 import { shops } from "./en/shops";
 import { side } from "./en/side";
+import { sims } from "./en/sims";
 import { skills } from "./en/skills";
 import { skl } from "./en/skl";
 import { snap } from "./en/snap";
@@ -188,12 +201,14 @@ export const en = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,
   ...copy,
   ...ctl,
   ...customize,
+  ...daemon,
   ...dev,
   ...diff,
   ...disk,
@@ -205,6 +220,7 @@ export const en = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,
@@ -221,6 +237,7 @@ export const en = {
   ...job,
   ...jobview,
   ...key,
+  ...keysheet,
   ...kit,
   ...lane,
   ...lang,
@@ -228,7 +245,10 @@ export const en = {
   ...list,
   ...live,
   ...lk,
+  ...local,
   ...look,
+  ...machine,
+  ...machines,
   ...make,
   ...mark,
   ...mcp,
@@ -237,9 +257,11 @@ export const en = {
   ...mention,
   ...menu,
   ...mode,
+  ...move,
   ...mp,
   ...nav,
   ...needs,
+  ...nextstep,
   ...note,
   ...older,
   ...omh,
@@ -281,11 +303,15 @@ export const en = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
+  ...second,
   ...sessions,
   ...set,
+  ...setfind,
   ...several,
   ...shops,
   ...side,
+  ...sims,
   ...skills,
   ...skl,
   ...snap,

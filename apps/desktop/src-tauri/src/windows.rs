@@ -1,0 +1,3451 @@
+//! The shell's bounded transport, never a second application or approval owner.
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Mutex, MutexGuard};
+use tauri::{AppHandle, Manager, Runtime, State, Webview, WindowEvent};
+
+// Which window has the keyboard, the menu's requests for it and the commands that bring a window forward (item 163l).
+pub mod focus;
+
+pub const SECONDARY: &str = "secondary";
+const VERSION: u64 = 1;
+const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+// A source parity test below checks every value against item 163b's types.ts.
+const LIMITS: &[(&str, usize)] = &[
+    ("snapshotBytes", 256 * 1024),
+    ("intentBytes", 128 * 1024),
+    ("receiptBytes", 2048),
+    ("idBytes", 128),
+    ("labelBytes", 1024),
+    ("textBytes", 32 * 1024),
+    ("draftBytes", 64 * 1024),
+    ("askBytes", 64 * 1024),
+    ("fileChunkBytes", 64 * 1024),
+    ("terminalBatchBytes", 32 * 1024),
+    ("viewBytes", 16 * 1024 * 1024),
+    ("items", 100),
+    ("options", 16),
+    ("dimension", 1000),
+    ("depth", 12),
+    ("fields", 16),
+    ("arrayItems", 128),
+    ("nodes", 4096),
+    ("queuedIntents", 32),
+    ("queuedBytes", 512 * 1024),
+    ("retainedReceipts", 128),
+    ("retainedBytes", 1024 * 1024),
+    ("startWindowMs", 30_000),
+];
+fn limit(name: &str) -> usize {
+    LIMITS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .expect("known protocol limit")
+        .1
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    Malformed,
+    UnsupportedVersion,
+    TooLarge,
+    StaleOwner,
+    StaleScope,
+    WrongTarget,
+    StaleDisplay,
+    StaleSequence,
+    SequenceGap,
+    SnapshotRequired,
+    Expired,
+    DeadlineTooFar,
+    OperationConflict,
+    QueueFull,
+    NotAvailable,
+}
+type Result<T> = std::result::Result<T, Refusal>;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Target {
+    Lane {
+        #[serde(rename = "laneId")]
+        lane_id: String,
+    },
+    SessionTerminal {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+    },
+    PanelPane {
+        #[serde(rename = "tabId")]
+        tab_id: u64,
+        #[serde(rename = "paneId")]
+        pane_id: u64,
+    },
+}
+impl Target {
+    fn validate(&self) -> Result<()> {
+        match self {
+            Self::Lane { lane_id } => text(&Value::String(lane_id.clone()), "idBytes", true),
+            Self::SessionTerminal { session_id } => {
+                text(&Value::String(session_id.clone()), "idBytes", true)
+            }
+            Self::PanelPane { tab_id, pane_id }
+                if (1..=SAFE_INTEGER).contains(tab_id) && (1..=SAFE_INTEGER).contains(pane_id) =>
+            {
+                Ok(())
+            }
+            _ => Err(Refusal::Malformed),
+        }
+    }
+    fn is_lane(&self) -> bool {
+        matches!(self, Self::Lane { .. })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Identity {
+    version: u64,
+    owner_epoch: u64,
+    scope_generation: u64,
+    target: Target,
+    display_generation: u64,
+    sequence: u64,
+}
+impl Identity {
+    fn validate(&self) -> Result<()> {
+        if self.version != VERSION {
+            return Err(Refusal::UnsupportedVersion);
+        }
+        if [
+            self.owner_epoch,
+            self.scope_generation,
+            self.display_generation,
+            self.sequence,
+        ]
+        .iter()
+        .any(|v| !(1..=SAFE_INTEGER).contains(v))
+        {
+            return Err(Refusal::Malformed);
+        }
+        self.target.validate()
+    }
+    fn generation(&self, current: &Self) -> Result<()> {
+        if self.version != current.version {
+            Err(Refusal::UnsupportedVersion)
+        } else if self.owner_epoch != current.owner_epoch {
+            Err(Refusal::StaleOwner)
+        } else if self.scope_generation != current.scope_generation {
+            Err(Refusal::StaleScope)
+        } else if self.target != current.target {
+            Err(Refusal::WrongTarget)
+        } else if self.display_generation != current.display_generation {
+            Err(Refusal::StaleDisplay)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Intent {
+    kind: String,
+    operation_id: u64,
+    start_deadline: u64,
+    seen: Identity,
+    action: Value,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    kind: String,
+    identity: Identity,
+    view: Value,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Receipt {
+    kind: String,
+    operation_id: u64,
+    identity: Identity,
+    state: String,
+    reason: String,
+}
+impl Receipt {
+    fn new(intent: &Intent, identity: &Identity, state: &str, reason: &str) -> Self {
+        Self {
+            kind: "receipt".into(),
+            operation_id: intent.operation_id,
+            identity: identity.clone(),
+            state: state.into(),
+            reason: reason.into(),
+        }
+    }
+}
+
+fn object<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>> {
+    let o = v.as_object().ok_or(Refusal::Malformed)?;
+    if o.len() != keys.len() || keys.iter().any(|k| !o.contains_key(*k)) {
+        return Err(Refusal::Malformed);
+    }
+    Ok(o)
+}
+fn integer(v: &Value, min: u64, max: u64) -> Result<u64> {
+    v.as_u64()
+        .filter(|v| (min..=max).contains(v))
+        .ok_or(Refusal::Malformed)
+}
+fn text(v: &Value, max: &str, nonempty: bool) -> Result<()> {
+    let s = v.as_str().ok_or(Refusal::Malformed)?;
+    if nonempty && s.is_empty() {
+        return Err(Refusal::Malformed);
+    }
+    if s.len() > limit(max) {
+        return Err(Refusal::TooLarge);
+    }
+    Ok(())
+}
+fn choice(v: &Value, choices: &[&str]) -> Result<()> {
+    if choices.iter().any(|s| v.as_str() == Some(s)) {
+        Ok(())
+    } else {
+        Err(Refusal::Malformed)
+    }
+}
+fn array<'a>(v: &'a Value, max: &str) -> Result<&'a Vec<Value>> {
+    let a = v.as_array().ok_or(Refusal::Malformed)?;
+    if a.len() > limit(max) {
+        return Err(Refusal::TooLarge);
+    }
+    Ok(a)
+}
+fn wire(v: &Value, max: &str) -> Result<usize> {
+    fn walk(
+        v: &Value,
+        depth: usize,
+        nodes: &mut usize,
+        strings: &mut usize,
+        max: usize,
+    ) -> Result<()> {
+        if *nodes == 0 || depth > limit("depth") {
+            return Err(Refusal::TooLarge);
+        }
+        *nodes -= 1;
+        match v {
+            Value::Object(o) => {
+                if o.len() > limit("fields") || o.keys().any(|k| k.len() > limit("idBytes")) {
+                    return Err(Refusal::TooLarge);
+                }
+                for (key, child) in o {
+                    *strings += key.len();
+                    if *strings > max {
+                        return Err(Refusal::TooLarge);
+                    }
+                    walk(child, depth + 1, nodes, strings, max)?;
+                }
+            }
+            Value::Array(_) => {
+                for child in array(v, "arrayItems")? {
+                    walk(child, depth + 1, nodes, strings, max)?;
+                }
+            }
+            Value::String(s) => {
+                *strings += s.len();
+                if *strings > max {
+                    return Err(Refusal::TooLarge);
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+    walk(v, 0, &mut limit("nodes"), &mut 0, limit(max))?;
+    let bytes = serde_json::to_vec(v).map_err(|_| Refusal::Malformed)?.len();
+    if bytes > limit(max) {
+        Err(Refusal::TooLarge)
+    } else {
+        Ok(bytes)
+    }
+}
+fn identity(v: &Value) -> Result<Identity> {
+    let i: Identity = serde_json::from_value(v.clone()).map_err(|_| Refusal::Malformed)?;
+    i.validate()?;
+    Ok(i)
+}
+fn dimensions(o: &Map<String, Value>) -> Result<()> {
+    integer(&o["columns"], 1, limit("dimension") as u64)?;
+    integer(&o["rows"], 1, limit("dimension") as u64)?;
+    Ok(())
+}
+fn chunk(o: &Map<String, Value>, field: &str, max: &str) -> Result<()> {
+    text(&o[field], max, false)?;
+    let offset = integer(&o["offset"], 0, limit("viewBytes") as u64)?;
+    let total = integer(&o["totalBytes"], 0, limit("viewBytes") as u64)?;
+    if offset + o[field].as_str().unwrap().len() as u64 > total {
+        return Err(Refusal::Malformed);
+    }
+    Ok(())
+}
+fn ask_reference(o: &Map<String, Value>) -> Result<()> {
+    for k in ["itemId", "requestId", "renderReceipt"] {
+        text(&o[k], "idBytes", true)?;
+    }
+    integer(&o["presentationVersion"], 1, SAFE_INTEGER)?;
+    Ok(())
+}
+fn validate_action(v: &Value, target: &Target) -> Result<()> {
+    let kind = v["kind"].as_str().ok_or(Refusal::Malformed)?;
+    if kind == "focus" || kind == "return" {
+        object(v, &["kind"])?;
+        return Ok(());
+    }
+    if kind == "terminal-input" || kind == "terminal-resize" || kind == "terminal-delivered" {
+        if target.is_lane() {
+            return Err(Refusal::WrongTarget);
+        }
+        return match kind {
+            "terminal-input" => {
+                let o = object(v, &["kind", "generation", "data"])?;
+                integer(&o["generation"], 1, SAFE_INTEGER)?;
+                text(&o["data"], "terminalBatchBytes", true)
+            }
+            "terminal-resize" => {
+                let o = object(v, &["kind", "generation", "columns", "rows"])?;
+                integer(&o["generation"], 1, SAFE_INTEGER)?;
+                dimensions(o)
+            }
+            _ => object(v, &["kind"]).map(|_| ()),
+        };
+    }
+    if !target.is_lane() {
+        return Err(Refusal::WrongTarget);
+    }
+    match kind {
+        "draft" | "send" => text(
+            &object(v, &["kind", "text"])?["text"],
+            "draftBytes",
+            kind == "send",
+        ),
+        "interrupt" => object(v, &["kind"]).map(|_| ()),
+        "pane-read" => {
+            let o = object(v, &["kind", "pane", "resourceId", "offset"])?;
+            choice(&o["pane"], &["diff", "preview", "tests", "files"])?;
+            text(&o["resourceId"], "idBytes", true)?;
+            integer(&o["offset"], 0, limit("viewBytes") as u64)?;
+            Ok(())
+        }
+        "file-edit" => {
+            let o = object(
+                v,
+                &[
+                    "kind",
+                    "bufferId",
+                    "bufferVersion",
+                    "offset",
+                    "totalBytes",
+                    "text",
+                ],
+            )?;
+            text(&o["bufferId"], "idBytes", true)?;
+            integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
+            chunk(o, "text", "fileChunkBytes")
+        }
+        "file-save" | "file-reload" | "file-close" | "file-discard" => {
+            let fields = if kind == "file-save" {
+                &["kind", "bufferId", "bufferVersion", "conflict"][..]
+            } else {
+                &["kind", "bufferId", "bufferVersion"][..]
+            };
+            let o = object(v, fields)?;
+            text(&o["bufferId"], "idBytes", true)?;
+            integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
+            if kind == "file-save" {
+                choice(&o["conflict"], &["check", "overwrite"])?;
+            }
+            Ok(())
+        }
+        "preview-reload" => text(
+            &object(v, &["kind", "resourceId"])?["resourceId"],
+            "idBytes",
+            true,
+        ),
+        "approval-response" | "clarification-response" => {
+            let fields = if kind == "approval-response" {
+                &[
+                    "kind",
+                    "itemId",
+                    "requestId",
+                    "renderReceipt",
+                    "presentationVersion",
+                    "choiceId",
+                ][..]
+            } else {
+                &[
+                    "kind",
+                    "itemId",
+                    "requestId",
+                    "renderReceipt",
+                    "presentationVersion",
+                    "choiceId",
+                    "text",
+                ][..]
+            };
+            let o = object(v, fields)?;
+            ask_reference(o)?;
+            text(&o["choiceId"], "idBytes", true)?;
+            if kind == "clarification-response" {
+                text(&o["text"], "draftBytes", false)?;
+            }
+            Ok(())
+        }
+        _ => Err(Refusal::Malformed),
+    }
+}
+/// One page of a pane (item 163h): text for the Diff, Tests and Preview, entries for the file list, and for the Preview the address its
+/// page may be drawn at. The shapes are `types.ts`'s `PaneView`.
+fn validate_pane(v: &Value) -> Result<()> {
+    let o = object(
+        v,
+        &[
+            "kind",
+            "pane",
+            "resourceId",
+            "offset",
+            "hasMore",
+            "text",
+            "frame",
+            "entries",
+        ],
+    )?;
+    choice(&o["pane"], &["diff", "preview", "tests", "files"])?;
+    text(&o["resourceId"], "idBytes", true)?;
+    integer(&o["offset"], 0, limit("viewBytes") as u64)?;
+    if !o["hasMore"].is_boolean() {
+        return Err(Refusal::Malformed);
+    }
+    text(&o["text"], "textBytes", false)?;
+    if !o["frame"].is_null() {
+        text(&o["frame"], "labelBytes", true)?;
+    }
+    let mut ids = std::collections::HashSet::new();
+    for entry in array(&o["entries"], "items")? {
+        let p = object(entry, &["id", "label"])?;
+        text(&p["id"], "idBytes", true)?;
+        text(&p["label"], "labelBytes", true)?;
+        if !ids.insert(p["id"].as_str().unwrap()) {
+            return Err(Refusal::Malformed);
+        }
+    }
+    Ok(())
+}
+/// A text file of the lane and the edit buffer main holds for it (item 163h): `types.ts`'s `FileView`.
+fn validate_file(v: &Value) -> Result<()> {
+    let o = object(
+        v,
+        &[
+            "kind",
+            "bufferId",
+            "bufferVersion",
+            "offset",
+            "totalBytes",
+            "text",
+            "path",
+            "editable",
+            "cut",
+            "state",
+            "conflict",
+            "error",
+        ],
+    )?;
+    text(&o["bufferId"], "idBytes", true)?;
+    integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
+    chunk(o, "text", "fileChunkBytes")?;
+    text(&o["path"], "labelBytes", true)?;
+    if !o["editable"].is_boolean() || !o["cut"].is_boolean() {
+        return Err(Refusal::Malformed);
+    }
+    choice(&o["state"], &["clean", "dirty", "busy", "saved"])?;
+    if !o["conflict"].is_null() {
+        text(&o["conflict"], "idBytes", true)?;
+    }
+    if !o["error"].is_null() {
+        choice(
+            &o["error"],
+            &[
+                "too_large",
+                "path_refused",
+                "not_a_lane",
+                "already_exists",
+                "untracked",
+                "not_editable",
+                "write_unsupported",
+                "unwritten",
+            ],
+        )?;
+    }
+    Ok(())
+}
+fn validate_view(v: &Value, target: &Target) -> Result<()> {
+    let kind = v["kind"].as_str().ok_or(Refusal::Malformed)?;
+    if (kind == "terminal") == target.is_lane() {
+        return Err(Refusal::WrongTarget);
+    }
+    match kind {
+        "lane" => {
+            // `side` is the pane beside the lane (item 163h): absent when main publishes none, and when there it is a pane page or a
+            // file, never another lane view and never null, so a view has one way to say it has no pane
+            let has_side = v.as_object().is_some_and(|o| o.contains_key("side"));
+            let o = if has_side {
+                object(
+                    v,
+                    &["kind", "title", "draft", "offset", "hasMore", "items", "side"],
+                )?
+            } else {
+                object(v, &["kind", "title", "draft", "offset", "hasMore", "items"])?
+            };
+            text(&o["title"], "labelBytes", false)?;
+            text(&o["draft"], "draftBytes", false)?;
+            integer(&o["offset"], 0, limit("viewBytes") as u64)?;
+            if !o["hasMore"].is_boolean() {
+                return Err(Refusal::Malformed);
+            }
+            let mut ids = std::collections::HashSet::new();
+            for item in array(&o["items"], "items")? {
+                let p = if item["kind"] == "text" {
+                    let p = object(item, &["kind", "itemId", "text"])?;
+                    text(&p["text"], "textBytes", false)?;
+                    p
+                } else {
+                    let p = object(
+                        item,
+                        &[
+                            "kind",
+                            "askKind",
+                            "itemId",
+                            "requestId",
+                            "renderReceipt",
+                            "presentationVersion",
+                            "title",
+                            "exactAction",
+                            "options",
+                            "state",
+                        ],
+                    )?;
+                    choice(&p["kind"], &["ask"])?;
+                    choice(&p["askKind"], &["approval", "clarification"])?;
+                    ask_reference(p)?;
+                    text(&p["title"], "labelBytes", false)?;
+                    text(&p["exactAction"], "askBytes", false)?;
+                    choice(&p["state"], &["open", "pending", "settled"])?;
+                    let options = array(&p["options"], "options")?;
+                    if options.is_empty() {
+                        return Err(Refusal::Malformed);
+                    }
+                    let mut choices = std::collections::HashSet::new();
+                    for option in options {
+                        let q = object(option, &["id", "label"])?;
+                        text(&q["id"], "idBytes", true)?;
+                        text(&q["label"], "labelBytes", true)?;
+                        if !choices.insert(q["id"].as_str().unwrap()) {
+                            return Err(Refusal::Malformed);
+                        }
+                    }
+                    p
+                };
+                text(&p["itemId"], "idBytes", true)?;
+                if !ids.insert(p["itemId"].as_str().unwrap()) {
+                    return Err(Refusal::Malformed);
+                }
+            }
+            if has_side {
+                match o["side"]["kind"].as_str() {
+                    Some("pane") => validate_pane(&o["side"])?,
+                    Some("file") => validate_file(&o["side"])?,
+                    _ => return Err(Refusal::Malformed),
+                }
+            }
+            Ok(())
+        }
+        "pane" => validate_pane(v),
+        "file" => validate_file(v),
+        "terminal" => {
+            let o = object(
+                v,
+                &["kind", "offset", "totalBytes", "data", "columns", "rows"],
+            )?;
+            chunk(o, "data", "terminalBatchBytes")?;
+            dimensions(o)
+        }
+        _ => Err(Refusal::Malformed),
+    }
+}
+fn decode_intent(v: Value) -> Result<Intent> {
+    wire(&v, "intentBytes")?;
+    let o = object(
+        &v,
+        &["kind", "operationId", "startDeadline", "seen", "action"],
+    )?;
+    choice(&o["kind"], &["intent"])?;
+    integer(&o["operationId"], 1, SAFE_INTEGER)?;
+    integer(&o["startDeadline"], 1, SAFE_INTEGER)?;
+    let seen = identity(&o["seen"])?;
+    validate_action(&o["action"], &seen.target)?;
+    serde_json::from_value(v).map_err(|_| Refusal::Malformed)
+}
+fn decode_snapshot(v: Value) -> Result<Snapshot> {
+    wire(&v, "snapshotBytes")?;
+    let o = object(&v, &["kind", "identity", "view"])?;
+    choice(&o["kind"], &["snapshot"])?;
+    let i = identity(&o["identity"])?;
+    validate_view(&o["view"], &i.target)?;
+    serde_json::from_value(v).map_err(|_| Refusal::Malformed)
+}
+fn decode_receipt(v: Value) -> Result<Receipt> {
+    wire(&v, "receiptBytes")?;
+    let o = object(&v, &["kind", "operationId", "identity", "state", "reason"])?;
+    choice(&o["kind"], &["receipt"])?;
+    integer(&o["operationId"], 1, SAFE_INTEGER)?;
+    identity(&o["identity"])?;
+    match o["state"].as_str() {
+        Some("pending") => choice(&o["reason"], &["queued", "started"]),
+        Some("accepted") => choice(&o["reason"], &["completed"]),
+        Some("unknown") => choice(
+            &o["reason"],
+            &["evicted", "owner_timeout", "outcome_unknown"],
+        ),
+        Some("refused") => serde_json::from_value::<Refusal>(o["reason"].clone())
+            .map(|_| ())
+            .map_err(|_| Refusal::Malformed),
+        _ => Err(Refusal::Malformed),
+    }?;
+    serde_json::from_value(v).map_err(|_| Refusal::Malformed)
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Lifecycle {
+    Ready,
+    Revoked,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Registration {
+    label: &'static str,
+    role: &'static str,
+    target: Option<Target>,
+    lifecycle: Lifecycle,
+    owner_epoch: u64,
+    scope_generation: u64,
+    display_generation: u64,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Delivery {
+    sender: &'static str,
+    target: Target,
+    intent: Intent,
+    receipt: Receipt,
+}
+struct Entry {
+    delivery: Delivery,
+    body: Vec<u8>,
+    reserved: usize,
+    finished: bool,
+}
+/// What main may read of the secondary it made (item 163g): which target the shell gave it, whether the shell still holds it as a
+/// ready window, and whether its page has been given a snapshot yet. Main alone can ask. It is a fact about the window and nothing
+/// to decide with: the display's state machine reads it to learn that the window came up, or is gone.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Display {
+    target: Target,
+    lifecycle: Lifecycle,
+    display_generation: u64,
+    viewed: bool,
+    /// The window has the keyboard now, by its own focus events (item 163l): main's notifications stay quiet for a lane the person is
+    /// looking at in it. A revoked window never has it.
+    focused: bool,
+}
+struct Slot {
+    registration: Registration,
+    snapshot: Option<Snapshot>,
+    entries: BTreeMap<u64, Entry>,
+    queue: VecDeque<u64>,
+    active: Option<u64>,
+    high_water: u64,
+    retained_bytes: usize,
+    queued_bytes: usize,
+    /// The window's own page was given a snapshot: the readiness main waits for before the window holds the lane.
+    viewed: bool,
+}
+pub struct Registry {
+    main: Registration,
+    secondary: Option<Slot>,
+    display_generation: u64,
+    focus: focus::Focus,
+    /// A page of main has asked who it is (item 163m). The first page of the app claims the owner epoch the registry began with; every
+    /// page of main after it is a new owner (`owner_start`).
+    started: bool,
+}
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            main: Registration {
+                label: crate::MAIN,
+                role: "main",
+                target: None,
+                lifecycle: Lifecycle::Ready,
+                owner_epoch: 1,
+                scope_generation: 1,
+                display_generation: 1,
+            },
+            secondary: None,
+            display_generation: 1,
+            focus: focus::Focus::default(),
+            started: false,
+        }
+    }
+}
+impl Registry {
+    fn owner(&self, caller: &str) -> Result<()> {
+        if caller == crate::MAIN && self.main.lifecycle == Lifecycle::Ready {
+            Ok(())
+        } else {
+            Err(Refusal::NotAvailable)
+        }
+    }
+    pub fn is_secondary(&self, caller: &str) -> bool {
+        caller == SECONDARY
+            && self
+                .secondary
+                .as_ref()
+                .is_some_and(|s| s.registration.lifecycle == Lifecycle::Ready)
+    }
+    fn child(&self, caller: &str) -> Result<&Slot> {
+        if !self.is_secondary(caller) {
+            return Err(Refusal::NotAvailable);
+        }
+        self.secondary.as_ref().ok_or(Refusal::NotAvailable)
+    }
+    fn bootstrap(&self, caller: &str) -> Result<Registration> {
+        if caller == crate::MAIN {
+            self.owner(caller)?;
+            Ok(self.main.clone())
+        } else {
+            Ok(self.child(caller)?.registration.clone())
+        }
+    }
+    /// A page of main has started: its `windows_bootstrap`, which `bootstrap.ts` asks once per page load (item 163m). The first page of
+    /// the app claims the epoch the registry began with. A page of main that starts after another (a reload, a crashed view WebKit loaded
+    /// again, a change of runtime, which reloads the page) is a new owner: everything the page before it held in memory went with it,
+    /// the display that moved a lane or a terminal and the operation it was running included. So the owner epoch moves on, which every
+    /// old identity is refused by (`stale_owner`), and the second window that page made is ended (`end_secondary`). True when there was
+    /// an earlier page, so the caller closes the window it may have left. Main's own call alone: a secondary's page that loads again
+    /// finds its registration as it was (items 163g and 163j), and never moves the epoch.
+    fn owner_start(&mut self, caller: &str) -> Result<(Registration, bool)> {
+        self.owner(caller)?;
+        let restarted = std::mem::replace(&mut self.started, true);
+        if restarted {
+            // never reached in practice (one more than a safe integer of reloads); a capped epoch still ends the old window below
+            self.main.owner_epoch = self.main.owner_epoch.saturating_add(1).min(SAFE_INTEGER);
+            self.end_secondary(Refusal::StaleOwner);
+        }
+        Ok((self.main.clone(), restarted))
+    }
+    /// Main's window is gone for good (item 163m): its close set to quit, or a system with no tray to hide it in. Nothing may act as the
+    /// owner from here, and the second window it made has no one to give anything back to, so it is ended as for an owner whose page
+    /// started again. The caller destroys that window (`main_gone`), so it does not keep the app alive with no owner.
+    fn main_gone(&mut self) {
+        self.main.lifecycle = Lifecycle::Revoked;
+        self.end_secondary(Refusal::StaleOwner);
+    }
+    /// The second window of an owner that is gone (a page of main that started again, or main's window destroyed), item 163m. Its
+    /// registration is revoked, what waited is refused with `reason`, and the operation main had started for it is let go: the page that
+    /// ran it is gone and nothing can complete it now, and held it would keep the one slot, so no later window could be made. Its
+    /// receipt is unknown (`owner_timeout`) where main had not completed it, and is never made accepted or refused: whether it took effect
+    /// is not known, and its id is never run again (the high-water mark stays). Main's own give-back (`close_secondary`) differs: there
+    /// the owner lives on and its own completion of an operation it still runs is what frees the slot.
+    fn end_secondary(&mut self, reason: Refusal) {
+        self.revoke_with(reason);
+        if let Some(s) = &mut self.secondary {
+            if let Some(id) = s.active.take() {
+                if let Some(e) = s.entries.get_mut(&id) {
+                    if e.delivery.receipt.state == "pending" {
+                        let seen = e.delivery.receipt.identity.clone();
+                        e.delivery.receipt =
+                            Receipt::new(&e.delivery.intent, &seen, "unknown", "owner_timeout");
+                    }
+                    e.finished = true;
+                }
+            }
+        }
+    }
+    /// Whether the registration `made` is still the secondary's own, as a ready window, under the owner that runs now (item 163n): not
+    /// revoked, not replaced by a later one, and not made by a page of main that has since started again. An open asks this once its
+    /// window exists, since a page of main that starts again while the window is being made ends the registration and, finding no
+    /// window yet, closes none.
+    fn still_made(&self, made: &Registration) -> Result<()> {
+        if self.main.owner_epoch != made.owner_epoch {
+            return Err(Refusal::StaleOwner);
+        }
+        match &self.secondary {
+            Some(s)
+                if s.registration.lifecycle == Lifecycle::Ready
+                    && s.registration.display_generation == made.display_generation =>
+            {
+                Ok(())
+            }
+            _ => Err(Refusal::StaleDisplay),
+        }
+    }
+    // This is a native registration seam for 163f, not a page command or a window constructor.
+    pub(crate) fn register_secondary(&mut self, target: Target) -> Result<Registration> {
+        target.validate()?;
+        if self
+            .secondary
+            .as_ref()
+            .is_some_and(|s| s.registration.lifecycle == Lifecycle::Ready || s.active.is_some())
+        {
+            return Err(Refusal::NotAvailable);
+        }
+        self.display_generation = self
+            .display_generation
+            .checked_add(1)
+            .filter(|n| *n <= SAFE_INTEGER)
+            .ok_or(Refusal::NotAvailable)?;
+        let registration = Registration {
+            label: SECONDARY,
+            role: "secondary",
+            target: Some(target),
+            lifecycle: Lifecycle::Ready,
+            owner_epoch: self.main.owner_epoch,
+            scope_generation: self.main.scope_generation,
+            display_generation: self.display_generation,
+        };
+        self.secondary = Some(Slot {
+            registration: registration.clone(),
+            snapshot: None,
+            entries: BTreeMap::new(),
+            queue: VecDeque::new(),
+            active: None,
+            high_water: 0,
+            retained_bytes: 0,
+            queued_bytes: 0,
+            viewed: false,
+        });
+        // a new window has neither the keyboard nor a request or a title of its predecessor's
+        self.focus.forget_secondary();
+        Ok(registration)
+    }
+    /// The secondary as main may read it: nothing before one was registered, and a revoked one is still there, saying so, until the
+    /// next registration replaces it.
+    fn display(&self, caller: &str) -> Result<Option<Display>> {
+        self.owner(caller)?;
+        Ok(self.secondary.as_ref().map(|s| Display {
+            target: s.registration.target.clone().expect("assigned target"),
+            lifecycle: s.registration.lifecycle,
+            display_generation: s.registration.display_generation,
+            viewed: s.viewed,
+            focused: self.secondary_focused(),
+        }))
+    }
+    /// The display goes back to main for good, by main's own act: everything `revoke_secondary` does, and a started operation whose
+    /// outcome main could not know (it completed it as unknown) is let go. Nothing can reconcile that operation once its window is
+    /// gone, and held for ever it would keep the one slot, so the next window could never be made. Its receipt stays unknown, never
+    /// accepted or refused. An operation main is still running is kept: its own completion frees the slot.
+    fn close_secondary(&mut self, caller: &str) -> Result<()> {
+        self.owner(caller)?;
+        self.revoke_secondary();
+        if let Some(s) = &mut self.secondary {
+            if let Some(id) = s.active {
+                if let Some(e) = s.entries.get_mut(&id) {
+                    if e.delivery.receipt.state == "unknown" {
+                        e.finished = true;
+                        s.active = None;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn revoke_secondary(&mut self) {
+        self.revoke_with(Refusal::StaleDisplay);
+    }
+    /// Revokes the secondary, refusing what waited with `reason`: the display's end (`stale_display`), or the owner's (`stale_owner`,
+    /// item 163m).
+    fn revoke_with(&mut self, reason: Refusal) {
+        // a window that is going has neither the keyboard nor a request waiting for it (item 163l)
+        self.focus.forget_secondary();
+        if let Some(s) = &mut self.secondary {
+            s.registration.lifecycle = Lifecycle::Revoked;
+            s.snapshot = None;
+            for id in s.queue.drain(..) {
+                let e = s.entries.get_mut(&id).expect("queued entry");
+                e.delivery.receipt = Receipt::new(
+                    &e.delivery.intent,
+                    &e.delivery.intent.seen,
+                    "refused",
+                    reason.name(),
+                );
+                e.finished = true;
+            }
+            s.queued_bytes = 0;
+        }
+    }
+    fn publish(&mut self, caller: &str, input: Value) -> Result<()> {
+        self.owner(caller)?;
+        let snapshot = decode_snapshot(input)?;
+        let s = self.secondary.as_mut().ok_or(Refusal::NotAvailable)?;
+        if s.registration.lifecycle != Lifecycle::Ready {
+            return Err(Refusal::NotAvailable);
+        }
+        snapshot.identity.generation(&s.assigned())?;
+        if s.snapshot
+            .as_ref()
+            .is_some_and(|p| snapshot.identity.sequence <= p.identity.sequence)
+        {
+            return Err(Refusal::StaleSequence);
+        }
+        s.snapshot = Some(snapshot);
+        Ok(())
+    }
+    fn snapshot(&mut self, caller: &str, seen: &Identity) -> Result<Snapshot> {
+        self.child(caller)?;
+        seen.validate()?;
+        let s = self.secondary.as_mut().ok_or(Refusal::NotAvailable)?;
+        seen.generation(&s.assigned())?;
+        let snapshot = s.snapshot.clone().ok_or(Refusal::SnapshotRequired)?;
+        // The page was given the view: this is all main learns of the window being up, and it learns it from the shell, not from a
+        // page that could say so whether or not it drew anything.
+        s.viewed = true;
+        Ok(snapshot)
+    }
+    fn enqueue(&mut self, caller: &str, input: Value, now: u64) -> Result<Receipt> {
+        self.child(caller)?;
+        let intent = decode_intent(input)?;
+        let s = self.secondary.as_mut().ok_or(Refusal::NotAvailable)?;
+        intent.seen.generation(&s.assigned())?;
+        let current = s
+            .snapshot
+            .as_ref()
+            .ok_or(Refusal::SnapshotRequired)?
+            .identity
+            .clone();
+        let body = serde_json::to_vec(&intent).map_err(|_| Refusal::Malformed)?;
+        if let Some(e) = s.entries.get(&intent.operation_id) {
+            return if e.body == body {
+                Ok(e.delivery.receipt.clone())
+            } else {
+                Err(Refusal::OperationConflict)
+            };
+        }
+        if intent.operation_id <= s.high_water {
+            return Ok(Receipt::new(&intent, &current, "unknown", "evicted"));
+        }
+        // Even refused ids are consumed, so a retry cannot become an execution after capacity changes.
+        s.high_water = intent.operation_id;
+        intent.start(&current, now)?;
+        let reserved = body.len() + limit("receiptBytes");
+        if s.queue.len() >= limit("queuedIntents")
+            || s.queued_bytes + body.len() > limit("queuedBytes")
+            || s.entries.len() >= limit("retainedReceipts")
+            || s.retained_bytes + reserved > limit("retainedBytes")
+        {
+            return Err(Refusal::QueueFull);
+        }
+        let receipt = Receipt::new(&intent, &current, "pending", "queued");
+        let delivery = Delivery {
+            sender: SECONDARY,
+            target: s.registration.target.clone().expect("assigned target"),
+            intent,
+            receipt: receipt.clone(),
+        };
+        s.queue.push_back(delivery.intent.operation_id);
+        s.queued_bytes += body.len();
+        s.retained_bytes += reserved;
+        s.entries.insert(
+            delivery.intent.operation_id,
+            Entry {
+                delivery,
+                body,
+                reserved,
+                finished: false,
+            },
+        );
+        Ok(receipt)
+    }
+    fn drain(&mut self, caller: &str, now: u64) -> Result<Option<Delivery>> {
+        self.owner(caller)?;
+        let Some(s) = &mut self.secondary else {
+            return Ok(None);
+        };
+        if s.active.is_some() || s.registration.lifecycle != Lifecycle::Ready {
+            return Ok(None);
+        }
+        let current = s
+            .snapshot
+            .as_ref()
+            .ok_or(Refusal::SnapshotRequired)?
+            .identity
+            .clone();
+        while let Some(id) = s.queue.pop_front() {
+            let e = s.entries.get_mut(&id).expect("queued entry");
+            s.queued_bytes -= e.body.len();
+            if let Err(reason) = e.delivery.intent.start(&current, now) {
+                e.delivery.receipt =
+                    Receipt::new(&e.delivery.intent, &current, "refused", reason.name());
+                e.finished = true;
+                continue;
+            }
+            e.delivery.receipt = Receipt::new(&e.delivery.intent, &current, "pending", "started");
+            s.active = Some(id);
+            return Ok(Some(e.delivery.clone()));
+        }
+        Ok(None)
+    }
+    fn complete(&mut self, caller: &str, input: Value) -> Result<Receipt> {
+        self.owner(caller)?;
+        let receipt = decode_receipt(input)?;
+        let s = self.secondary.as_mut().ok_or(Refusal::NotAvailable)?;
+        receipt.identity.generation(&s.assigned())?;
+        if s.active != Some(receipt.operation_id)
+            || receipt.state == "pending"
+            || receipt.reason == "evicted"
+        {
+            return Err(Refusal::NotAvailable);
+        }
+        let e = s
+            .entries
+            .get_mut(&receipt.operation_id)
+            .ok_or(Refusal::NotAvailable)?;
+        if receipt.identity.sequence < e.delivery.receipt.identity.sequence {
+            return Err(Refusal::StaleSequence);
+        }
+        // Unknown is not cancellation. Keep the active reservation until main reconciles it.
+        if receipt.state != "unknown" {
+            e.finished = true;
+            s.active = None;
+        }
+        e.delivery.receipt = receipt.clone();
+        Ok(receipt)
+    }
+    fn receipt(&self, caller: &str, seen: &Identity, operation_id: u64) -> Result<Receipt> {
+        let s = self.child(caller)?;
+        seen.validate()?;
+        seen.generation(&s.assigned())?;
+        if !(1..=SAFE_INTEGER).contains(&operation_id) {
+            return Err(Refusal::Malformed);
+        }
+        if let Some(e) = s.entries.get(&operation_id) {
+            return Ok(e.delivery.receipt.clone());
+        }
+        if operation_id > s.high_water {
+            return Err(Refusal::NotAvailable);
+        }
+        Ok(Receipt {
+            kind: "receipt".into(),
+            operation_id,
+            identity: seen.clone(),
+            state: "unknown".into(),
+            reason: "evicted".into(),
+        })
+    }
+    fn forget(&mut self, caller: &str, seen: &Identity, through: u64) -> Result<()> {
+        self.owner(caller)?;
+        seen.validate()?;
+        if !(1..=SAFE_INTEGER).contains(&through) {
+            return Err(Refusal::Malformed);
+        }
+        let s = self.secondary.as_mut().ok_or(Refusal::NotAvailable)?;
+        seen.generation(&s.assigned())?;
+        s.entries.retain(|id, e| {
+            if *id <= through && e.finished {
+                s.retained_bytes -= e.reserved;
+                false
+            } else {
+                true
+            }
+        });
+        Ok(())
+    }
+}
+impl Slot {
+    fn assigned(&self) -> Identity {
+        Identity {
+            version: VERSION,
+            owner_epoch: self.registration.owner_epoch,
+            scope_generation: self.registration.scope_generation,
+            display_generation: self.registration.display_generation,
+            target: self.registration.target.clone().expect("assigned target"),
+            sequence: 1,
+        }
+    }
+}
+impl Intent {
+    fn start(&self, current: &Identity, now: u64) -> Result<()> {
+        self.seen.generation(current)?;
+        // A lane is acted on as the screen the person saw, so an older sequence is stale. A terminal's screen moves with its
+        // program, not with the person, and its intents name their own stream (`generation` in the action), so only a
+        // sequence from the future is refused for one (item 163j; src/windows/protocol.ts `startRefusal` says the same).
+        if self.seen.sequence > current.sequence {
+            return Err(Refusal::SequenceGap);
+        }
+        if self.seen.sequence < current.sequence && self.seen.target.is_lane() {
+            return Err(Refusal::StaleSequence);
+        }
+        if now > SAFE_INTEGER {
+            return Err(Refusal::Malformed);
+        }
+        if self.start_deadline <= now {
+            return Err(Refusal::Expired);
+        }
+        if self.start_deadline - now > limit("startWindowMs") as u64 {
+            return Err(Refusal::DeadlineTooFar);
+        }
+        Ok(())
+    }
+}
+impl Refusal {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Malformed => "malformed",
+            Self::UnsupportedVersion => "unsupported_version",
+            Self::TooLarge => "too_large",
+            Self::StaleOwner => "stale_owner",
+            Self::StaleScope => "stale_scope",
+            Self::WrongTarget => "wrong_target",
+            Self::StaleDisplay => "stale_display",
+            Self::StaleSequence => "stale_sequence",
+            Self::SequenceGap => "sequence_gap",
+            Self::SnapshotRequired => "snapshot_required",
+            Self::Expired => "expired",
+            Self::DeadlineTooFar => "deadline_too_far",
+            Self::OperationConflict => "operation_conflict",
+            Self::QueueFull => "queue_full",
+            Self::NotAvailable => "not_available",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Windows(pub(crate) Mutex<Registry>);
+impl Windows {
+    fn lock(&self) -> Result<MutexGuard<'_, Registry>> {
+        self.0.lock().map_err(|_| Refusal::NotAvailable)
+    }
+    pub fn allows(&self, label: &str, command: &str) -> bool {
+        label == crate::MAIN
+            || (self.lock().is_ok_and(|r| r.is_secondary(label))
+                && BRIDGE_COMMANDS.contains(&command))
+    }
+}
+// Adding any application command elsewhere never adds secondary authority.
+pub const BRIDGE_COMMANDS: &[&str] = &[
+    "windows_bootstrap",
+    "windows_snapshot",
+    "windows_enqueue",
+    "windows_receipt",
+    "windows_focus",
+    "windows_hint",
+    "windows_publish",
+    "windows_drain",
+    "windows_complete",
+    "windows_forget",
+    // the secondary's own menu request, and the close of its own window (item 163l); each answers for the caller alone
+    "windows_menu_take",
+    "windows_close_self",
+];
+fn now() -> Result<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| Refusal::NotAvailable)
+        .and_then(|d| u64::try_from(d.as_millis()).map_err(|_| Refusal::NotAvailable))
+}
+
+// Locked Tauri 2.12.7 src/webview/mod.rs:2604 injects this actual message webview, ignoring payload labels.
+// Main's call is the start of an owner (item 163m, `Registry::owner_start`): a page of main that starts after another ends the second
+// window the page before it made, and that window is closed here, with no lock held. Async for the reason `windows_close_secondary` is:
+// a window is not touched from a synchronous command. A secondary's call only reads its registration.
+#[tauri::command]
+pub async fn windows_bootstrap<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+) -> Result<Registration> {
+    if webview.label() != crate::MAIN {
+        return state.lock()?.bootstrap(webview.label());
+    }
+    let (registration, restarted) = state.lock()?.owner_start(webview.label())?;
+    if restarted {
+        close_window(&app);
+        // Item 163n: the channels the page before it gave are gone with it, though the webview still holds a page, and a message sent
+        // on one now would go into the new page, which never made it. A program's call handed over on one is answered as not shown
+        // at once (not after the program's ten minutes), and a snapshot pressed before the new page listens is kept for it.
+        crate::threads_mcp::page_restarted();
+        if let Some(snap) = app.try_state::<crate::computer::snap::Snap>() {
+            snap.page_gone();
+        }
+    }
+    Ok(registration)
+}
+
+/// Closes the second window, if one is there: the ordinary close, which raises its close request, and a destroy for one that will not
+/// close, which no page can stop. Never with the registry's lock held, since a window's last events run on the main thread and reach it.
+fn close_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(SECONDARY) {
+        let _ = window.close().or_else(|_| window.destroy());
+    }
+}
+#[tauri::command]
+pub fn windows_publish<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+    input: Value,
+) -> Result<()> {
+    // A lane's title is the secondary's native title (item 163l), set once and with no lock held.
+    let title = state.lock()?.publish_titled(webview.label(), input)?;
+    if let (Some(title), Some(window)) = (title, app.get_webview_window(SECONDARY)) {
+        let _ = window.set_title(&title);
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn windows_snapshot<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+    seen: Identity,
+) -> Result<Snapshot> {
+    state.lock()?.snapshot(webview.label(), &seen)
+}
+#[tauri::command]
+pub fn windows_enqueue<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+    input: Value,
+) -> Result<Receipt> {
+    state.lock()?.enqueue(webview.label(), input, now()?)
+}
+#[tauri::command]
+pub fn windows_drain<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+) -> Result<Option<Delivery>> {
+    state.lock()?.drain(webview.label(), now()?)
+}
+#[tauri::command]
+pub fn windows_complete<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+    input: Value,
+) -> Result<Receipt> {
+    state.lock()?.complete(webview.label(), input)
+}
+#[tauri::command]
+pub fn windows_receipt<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+    seen: Identity,
+    operation_id: u64,
+) -> Result<Receipt> {
+    state.lock()?.receipt(webview.label(), &seen, operation_id)
+}
+#[tauri::command]
+pub fn windows_forget<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+    seen: Identity,
+    through: u64,
+) -> Result<()> {
+    state.lock()?.forget(webview.label(), &seen, through)
+}
+#[tauri::command]
+pub fn windows_focus<R: Runtime>(webview: Webview<R>, state: State<'_, Windows>) -> Result<()> {
+    state.lock()?.bootstrap(webview.label())?;
+    let window = webview.window();
+    window
+        .show()
+        .and_then(|_| window.unminimize())
+        .and_then(|_| window.set_focus())
+        .map_err(|_| Refusal::NotAvailable)
+}
+
+/// Tells the other window to read again (item 163o), by command and not by an event the page emits itself. The secondary's capability
+/// (`capabilities/secondary.json`) grants no `emit`, so a script bug in that window cannot put any event of the app on the wire (an event
+/// does not say who sent it; the door's calls and the snapshot are carried by channels since item 163p, so none is an event at all).
+/// Here the shell names both the event and
+/// the recipient: a page chooses neither, and no data goes with it, so a hint is only a reason to read sooner than the timer would. The
+/// caller must be main or the registered secondary (as for every bridge command), and `to` must be the other one: a window cannot hint
+/// itself, and nothing can hint a label that is no window of the pair.
+#[tauri::command]
+pub fn windows_hint<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+    to: String,
+) -> Result<()> {
+    let role = state.lock()?.bootstrap(webview.label())?.role;
+    let other = if role == "main" { SECONDARY } else { crate::MAIN };
+    if to != other {
+        return Err(Refusal::WrongTarget);
+    }
+    use tauri::Emitter;
+    app.emit_to(other, "windows-changed", ())
+        .map_err(|_| Refusal::NotAvailable)
+}
+
+/// Whether `label` is one of the app's own two windows, which the navigation guard (lib.rs `app_window_guard`) holds to the app's
+/// pages and this computer's addresses. By label alone, never by the registry: a secondary the registry has revoked, or one it
+/// never registered, is still the app's page and still held to them. The outpost's window shows the shop's sites under its own
+/// guard, so it is not one.
+pub fn is_app_window(label: &str) -> bool {
+    label == crate::MAIN || label == SECONDARY
+}
+
+/// Makes the fixed second window for `target`, for main alone. The page supplies a target and nothing else, so no address, label,
+/// size or script of a page's choosing ever makes a window. The registration comes first, so the new page's own
+/// `windows_bootstrap` finds its role and target; a window that could not be made revokes it, so nothing stays assigned to a
+/// window that is not there. No lock is held while the window is made, since the first events of a window run on the main thread
+/// and may reach the registry. Main's display (163g) and its terminal mover (163j) reach it through `windows_open_secondary`.
+pub(crate) fn open_secondary<R: Runtime>(
+    app: &AppHandle<R>,
+    windows: &Windows,
+    caller: &str,
+    target: Target,
+) -> Result<Registration> {
+    open_secondary_with(app, windows, caller, target, || {
+        crate::design_mode::secondary_window(app, true).map(drop)
+    })
+}
+
+/// `open_secondary`, with what makes the window passed in, so a test can start a page of main again while the window is being made.
+fn open_secondary_with<R: Runtime>(
+    app: &AppHandle<R>,
+    windows: &Windows,
+    caller: &str,
+    target: Target,
+    make: impl FnOnce() -> tauri::Result<()>,
+) -> Result<Registration> {
+    let registration = {
+        let mut registry = windows.lock()?;
+        registry.owner(caller)?;
+        registry.register_secondary(target)?
+    };
+    if make().is_err() {
+        // only the registration made here: a later one, a new page of main's own, is not this open's to take back
+        let mut registry = windows.lock()?;
+        if registry.still_made(&registration).is_ok() {
+            registry.revoke_secondary();
+        }
+        return Err(Refusal::NotAvailable);
+    }
+    // Item 163n: an open the page of main sent just before it reloaded. The new page's bootstrap ended this registration while the
+    // window was being made, and found no window to close yet, so the window would come up blank, revoked and answering nothing, and
+    // stay until the person closed it. It is closed here, after the check and with no lock held (the guard is the statement's own),
+    // and the open is refused; the page that asked is gone, and the new page makes its own window.
+    let current = windows.lock()?.still_made(&registration);
+    if let Err(why) = current {
+        close_window(app);
+        return Err(why);
+    }
+    Ok(registration)
+}
+
+// Async, as Tauri's own documentation asks of a command that makes a window (locked 2.12.7, src/webview/webview_window.rs:150):
+// on Windows a synchronous one deadlocks. The caller is the webview Tauri injects, and `app_invoke` has already refused every
+// label but main; `open_secondary` checks the owner again, so listing this command elsewhere would grant nothing.
+#[tauri::command]
+pub async fn windows_open_secondary<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+    target: Target,
+) -> Result<Registration> {
+    open_secondary(&app, &state, webview.label(), target)
+}
+
+/// Main reads whether the shell still holds the secondary it made, and whether its page has been given its view (item 163g). Main's
+/// own page alone: `app_invoke` refuses every other label, and the registry checks the owner again.
+#[tauri::command]
+pub fn windows_display<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+) -> Result<Option<Display>> {
+    state.lock()?.display(webview.label())
+}
+
+/// Gives the secondary's display back to main (item 163g), for main alone: the registration is revoked first, so the window can ask
+/// for nothing more, and then its window is closed. Closing is the normal way, the one that raises the close request; a window that
+/// will not close is destroyed, which a page cannot stop. It does nothing for a window that is already gone, so returning twice is
+/// one return. No lock is held while the window closes, since its last events run on the main thread and reach the registry.
+pub(crate) fn close_secondary_window<R: Runtime>(
+    app: &AppHandle<R>,
+    windows: &Windows,
+    caller: &str,
+) -> Result<()> {
+    windows.lock()?.close_secondary(caller)?;
+    if let Some(window) = app.get_webview_window(SECONDARY) {
+        window
+            .close()
+            .or_else(|_| window.destroy())
+            .map_err(|_| Refusal::NotAvailable)?;
+    }
+    Ok(())
+}
+
+// Async for the reason `windows_open_secondary` is: a window's own commands are asked not to touch it from a synchronous handler.
+#[tauri::command]
+pub async fn windows_close_secondary<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+) -> Result<()> {
+    close_secondary_window(&app, &state, webview.label())
+}
+
+/// A secondary that is gone, closed or crashed, loses its registration, so a later open is not refused for a window that no
+/// longer exists. Work it had started keeps its slot until main settles it (`revoke_secondary`). Main is told with a hint, which
+/// carries no data and no authority, so that it reads the display at once and not at its next timer. Main's own end is `main_gone`
+/// (item 163m); main hidden to the tray is not its end, and changes nothing here.
+pub fn window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    // which window has the keyboard, for the menu's Close Window and for main's notifications (item 163l)
+    focus::window_focus(window, event);
+    if !matches!(event, WindowEvent::Destroyed) {
+        return;
+    }
+    if window.label() == SECONDARY {
+        if let Some(state) = window.try_state::<Windows>() {
+            if let Ok(mut registry) = state.0.lock() {
+                registry.revoke_secondary();
+            }
+        }
+        use tauri::Emitter;
+        let _ = window
+            .app_handle()
+            .emit_to(crate::MAIN, "windows-changed", ());
+    } else if window.label() == crate::MAIN {
+        main_gone(window.app_handle());
+    }
+}
+
+/// Main's window is gone for good (item 163m): its close set to quit, or a system with no tray to hide it in. The second window has no
+/// owner from here, so it is ended (`Registry::main_gone`) and destroyed, as the outpost's and the previews' windows are closed when
+/// main is gone (outpost/mod.rs, preview_view.rs). A second window left open would keep the app running with no owner, since the
+/// runtime asks to exit only when its last window is gone; with it destroyed, the app ends as it did with one window, through
+/// `ExitRequested` and `RunEvent::Exit`, where the doors, the outpost and every program are cleaned up once (lib.rs). Destroyed rather
+/// than closed: no page may hold it open now, and there is nothing left to give back to. No lock is held while it goes.
+pub(crate) fn main_gone<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<Windows>() {
+        if let Ok(mut registry) = state.0.lock() {
+            registry.main_gone();
+        }
+    }
+    if let Some(window) = app.get_webview_window(SECONDARY) {
+        let _ = window.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tauri::Manager;
+
+    fn target() -> Target {
+        Target::Lane {
+            lane_id: "lane-a".into(),
+        }
+    }
+    fn registry() -> (Registry, Identity) {
+        let mut r = Registry::default();
+        r.register_secondary(target()).unwrap();
+        let i = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&i)).unwrap();
+        (r, i)
+    }
+    fn snapshot(i: &Identity) -> Value {
+        json!({"kind":"snapshot", "identity":i, "view":{"kind":"lane", "title":"Lane", "draft":"", "offset":0, "hasMore":false, "items":[]}})
+    }
+    fn intent(i: &Identity, id: u64) -> Value {
+        json!({"kind":"intent", "operationId":id, "startDeadline":2000, "seen":i, "action":{"kind":"send", "text":"hello"}})
+    }
+    fn completed(i: &Identity, id: u64) -> Value {
+        json!({"kind":"receipt", "operationId":id, "identity":i, "state":"accepted", "reason":"completed"})
+    }
+    fn terminal_snapshot(i: &Identity) -> Value {
+        json!({"kind":"snapshot", "identity":i, "view":{"kind":"terminal", "offset":0, "totalBytes":3, "data":"abc", "columns":80, "rows":24}})
+    }
+    fn terminal_registry() -> (Registry, Identity) {
+        let mut r = Registry::default();
+        r.register_secondary(Target::SessionTerminal {
+            session_id: "session-a".into(),
+        })
+        .unwrap();
+        let i = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, terminal_snapshot(&i)).unwrap();
+        (r, i)
+    }
+
+    #[test]
+    fn protocol_limits_and_version_match_typescript() {
+        let source = include_str!("../../src/windows/types.ts");
+        assert!(source.contains(&format!("export const PROTOCOL_VERSION = {VERSION};")));
+        let section = source
+            .split("export const LIMITS = Object.freeze({")
+            .nth(1)
+            .unwrap()
+            .split("});")
+            .next()
+            .unwrap();
+        let actual: BTreeMap<_, _> = section
+            .lines()
+            .filter_map(|line| {
+                let (key, expr) = line.trim().trim_end_matches(',').split_once(':')?;
+                let value = expr
+                    .split('*')
+                    .map(|n| n.trim().replace('_', "").parse::<usize>().unwrap())
+                    .product::<usize>();
+                Some((key, value))
+            })
+            .collect();
+        assert_eq!(actual, LIMITS.iter().copied().collect());
+    }
+
+    #[test]
+    fn registration_is_exact_native_only_and_has_one_secondary_slot() {
+        let mut r = Registry::default();
+        assert_eq!(r.bootstrap(crate::MAIN).unwrap().role, "main");
+        assert!(r.bootstrap(SECONDARY).is_err());
+        let assigned = r.register_secondary(target()).unwrap();
+        assert_eq!(assigned.target, Some(target()));
+        assert_eq!(assigned.lifecycle, Lifecycle::Ready);
+        for label in ["outpost", "unknown", "secondary-2", "main-forged"] {
+            assert!(r.bootstrap(label).is_err());
+        }
+        assert_eq!(
+            r.register_secondary(target()).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        r.revoke_secondary();
+        assert!(!r.is_secondary(SECONDARY));
+        let next = r.register_secondary(target()).unwrap();
+        assert!(next.display_generation > assigned.display_generation);
+    }
+
+    #[test]
+    fn only_owner_publishes_drains_completes_or_releases_receipts() {
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged"] {
+            assert_eq!(r.publish(caller, snapshot(&i)), Err(Refusal::NotAvailable));
+            assert_eq!(r.drain(caller, 1000).unwrap_err(), Refusal::NotAvailable);
+            assert_eq!(
+                r.complete(caller, completed(&i, 1)),
+                Err(Refusal::NotAvailable)
+            );
+            assert_eq!(r.forget(caller, &i, 1), Err(Refusal::NotAvailable));
+        }
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_some());
+        assert_eq!(
+            r.complete(crate::MAIN, completed(&i, 1)).unwrap().state,
+            "accepted"
+        );
+        let mut losing = completed(&i, 1);
+        losing["state"] = json!("refused");
+        losing["reason"] = json!("expired");
+        assert_eq!(r.complete(crate::MAIN, losing), Err(Refusal::NotAvailable));
+        assert_eq!(r.receipt(SECONDARY, &i, 1).unwrap().state, "accepted");
+        r.forget(crate::MAIN, &i, 1).unwrap();
+        assert_eq!(r.receipt(SECONDARY, &i, 1).unwrap().reason, "evicted");
+    }
+
+    #[test]
+    fn wrong_target_or_generation_cannot_read_queue_publish_or_complete() {
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        let cases = [
+            ("version", json!(2), Refusal::UnsupportedVersion),
+            ("ownerEpoch", json!(2), Refusal::StaleOwner),
+            ("scopeGeneration", json!(2), Refusal::StaleScope),
+            (
+                "target",
+                json!({"kind":"lane","laneId":"other"}),
+                Refusal::WrongTarget,
+            ),
+            ("displayGeneration", json!(9), Refusal::StaleDisplay),
+        ];
+        for (field, value, reason) in cases {
+            let mut wrong = serde_json::to_value(&i).unwrap();
+            wrong[field] = value;
+            let wrong: Identity = serde_json::from_value(wrong).unwrap();
+            assert_eq!(
+                r.snapshot(SECONDARY, &wrong).unwrap_err(),
+                reason,
+                "{field}"
+            );
+            assert_eq!(
+                r.receipt(SECONDARY, &wrong, 1).unwrap_err(),
+                reason,
+                "{field}"
+            );
+            assert_eq!(
+                r.enqueue(SECONDARY, intent(&wrong, 2), 1000).unwrap_err(),
+                reason,
+                "{field}"
+            );
+            assert_eq!(
+                r.publish(crate::MAIN, snapshot(&wrong)),
+                Err(reason),
+                "{field}"
+            );
+            assert_eq!(
+                r.complete(crate::MAIN, completed(&wrong, 1)),
+                Err(reason),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn replay_conflicts_eviction_and_serial_drain_never_execute_twice() {
+        let (mut r, i) = registry();
+        let first = r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        assert_eq!(r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap(), first);
+        let mut changed = intent(&i, 1);
+        changed["action"]["text"] = json!("other");
+        assert_eq!(
+            r.enqueue(SECONDARY, changed, 1000),
+            Err(Refusal::OperationConflict)
+        );
+        r.enqueue(SECONDARY, intent(&i, 2), 1000).unwrap();
+        let delivery = r.drain(crate::MAIN, 1000).unwrap().unwrap();
+        assert_eq!(delivery.sender, SECONDARY);
+        assert_eq!(delivery.target, target());
+        assert_eq!(delivery.receipt.reason, "started");
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_none());
+        assert_eq!(
+            r.complete(crate::MAIN, completed(&i, 2)),
+            Err(Refusal::NotAvailable)
+        );
+        r.complete(crate::MAIN, completed(&i, 1)).unwrap();
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap().state,
+            "accepted"
+        );
+        r.forget(crate::MAIN, &i, 2).unwrap();
+        assert_eq!(
+            r.secondary.as_ref().unwrap().entries.len(),
+            1,
+            "unfinished records cannot be evicted"
+        );
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap().reason,
+            "evicted"
+        );
+        assert_eq!(
+            r.drain(crate::MAIN, 1000)
+                .unwrap()
+                .unwrap()
+                .intent
+                .operation_id,
+            2
+        );
+    }
+
+    #[test]
+    fn queued_deadlines_and_sequences_are_rechecked_before_starting() {
+        let (mut r, i) = registry();
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 1), 2000),
+            Err(Refusal::Expired)
+        );
+        let mut far = intent(&i, 2);
+        far["startDeadline"] = json!(31_001);
+        assert_eq!(
+            r.enqueue(SECONDARY, far, 1000),
+            Err(Refusal::DeadlineTooFar)
+        );
+        r.enqueue(SECONDARY, intent(&i, 3), 1000).unwrap();
+        assert!(r.drain(crate::MAIN, 2000).unwrap().is_none());
+        assert_eq!(r.receipt(SECONDARY, &i, 3).unwrap().reason, "expired");
+        r.enqueue(SECONDARY, intent(&i, 4), 1000).unwrap();
+        let mut next = i.clone();
+        next.sequence += 1;
+        r.publish(crate::MAIN, snapshot(&next)).unwrap();
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_none());
+        assert_eq!(
+            r.receipt(SECONDARY, &i, 4).unwrap().reason,
+            "stale_sequence"
+        );
+        assert_eq!(
+            r.publish(crate::MAIN, snapshot(&i)),
+            Err(Refusal::StaleSequence)
+        );
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 5), 1000),
+            Err(Refusal::StaleSequence)
+        );
+        next.sequence += 1;
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&next, 6), 1000),
+            Err(Refusal::SequenceGap)
+        );
+    }
+
+    #[test]
+    fn a_terminals_intents_name_their_stream_so_an_older_screen_sequence_is_not_stale() {
+        let (mut r, i) = terminal_registry();
+        let mut next = i.clone();
+        next.sequence += 1;
+        r.publish(crate::MAIN, terminal_snapshot(&next)).unwrap();
+        // typed against the screen of sequence 1 while the program's echo made sequence 2: taken, started, and handed to main
+        let key = json!({"kind":"terminal-input","generation":3,"data":"k"});
+        let mut queued = intent(&i, 1);
+        queued["action"] = key;
+        assert_eq!(r.enqueue(SECONDARY, queued, 1000).unwrap().reason, "queued");
+        let started = r.drain(crate::MAIN, 1000).unwrap().expect("started");
+        assert_eq!(started.receipt.reason, "started");
+        r.complete(crate::MAIN, completed(&next, 1)).unwrap();
+        // queued while sequence 2 was current and started after sequence 3 came: still not stale
+        let mut again = intent(&i, 2);
+        again
+            .as_object_mut()
+            .unwrap()
+            .insert("action".into(), json!({"kind":"terminal-delivered"}));
+        r.enqueue(SECONDARY, again, 1000).unwrap();
+        let mut third = next.clone();
+        third.sequence += 1;
+        r.publish(crate::MAIN, terminal_snapshot(&third)).unwrap();
+        assert_eq!(
+            r.drain(crate::MAIN, 1000)
+                .unwrap()
+                .expect("started")
+                .receipt
+                .reason,
+            "started"
+        );
+        // a sequence from the future is a gap for a terminal as for a lane, and the generations still decide who may act
+        let mut ahead = third.clone();
+        ahead.sequence += 1;
+        let mut future = intent(&ahead, 3);
+        future["action"] = json!({"kind":"terminal-delivered"});
+        assert_eq!(
+            r.enqueue(SECONDARY, future, 1000),
+            Err(Refusal::SequenceGap)
+        );
+        let mut other = i.clone();
+        other.display_generation += 1;
+        let mut wrong = intent(&other, 3);
+        wrong["action"] = json!({"kind":"terminal-delivered"});
+        assert_eq!(
+            r.enqueue(SECONDARY, wrong, 1000),
+            Err(Refusal::StaleDisplay)
+        );
+    }
+
+    // A bottom-panel pane is a terminal's target (item 163k), told apart from a session's by its kind: pane 1 of tab 1 and the session "1" read
+    // alike, and so do two tabs' pane 3, and the shell holds each to its own registration, view and intents.
+    #[test]
+    fn a_panel_pane_is_a_terminals_target_and_never_a_session_or_another_tabs_pane_of_the_same_number() {
+        let mut r = Registry::default();
+        r.register_secondary(Target::PanelPane {
+            tab_id: 1,
+            pane_id: 1,
+        })
+        .unwrap();
+        let i = r.secondary.as_ref().unwrap().assigned();
+        // the view it takes is a terminal's, and a lane's is another kind of target's
+        assert_eq!(
+            r.publish(crate::MAIN, snapshot(&i)),
+            Err(Refusal::WrongTarget)
+        );
+        r.publish(crate::MAIN, terminal_snapshot(&i)).unwrap();
+        // an identity that names another target is refused, however its numbers read
+        for other in [
+            Target::SessionTerminal {
+                session_id: "1".into(),
+            },
+            Target::PanelPane {
+                tab_id: 2,
+                pane_id: 1,
+            },
+            Target::PanelPane {
+                tab_id: 1,
+                pane_id: 2,
+            },
+            Target::PanelPane {
+                tab_id: 2,
+                pane_id: 2,
+            },
+        ] {
+            let mut stray = i.clone();
+            stray.target = other.clone();
+            stray.sequence += 1;
+            assert_eq!(
+                r.publish(crate::MAIN, terminal_snapshot(&stray)),
+                Err(Refusal::WrongTarget),
+                "{other:?}"
+            );
+            let mut keys = intent(&stray, 1);
+            keys["action"] = json!({"kind":"terminal-input","generation":1,"data":"k"});
+            assert_eq!(
+                r.enqueue(SECONDARY, keys, 1000),
+                Err(Refusal::WrongTarget),
+                "{other:?}"
+            );
+        }
+        // its own keys are taken and handed to main, as a session terminal's are, and a lane's actions are not a terminal's
+        let mut keys = intent(&i, 1);
+        keys["action"] = json!({"kind":"terminal-input","generation":1,"data":"k"});
+        assert_eq!(r.enqueue(SECONDARY, keys, 1000).unwrap().reason, "queued");
+        assert_eq!(
+            r.drain(crate::MAIN, 1000)
+                .unwrap()
+                .expect("started")
+                .receipt
+                .reason,
+            "started"
+        );
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 2), 1000),
+            Err(Refusal::WrongTarget)
+        );
+    }
+
+    #[test]
+    fn unknown_outcome_holds_serialization_and_revocation_does_not_cancel_started_work() {
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        r.enqueue(SECONDARY, intent(&i, 2), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        let mut unknown = completed(&i, 1);
+        unknown["state"] = json!("unknown");
+        unknown["reason"] = json!("owner_timeout");
+        r.complete(crate::MAIN, unknown).unwrap();
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_none());
+        r.forget(crate::MAIN, &i, 2).unwrap();
+        assert_eq!(r.secondary.as_ref().unwrap().entries.len(), 2);
+        r.revoke_secondary();
+        assert!(r.snapshot(SECONDARY, &i).is_err());
+        assert!(r.register_secondary(target()).is_err());
+        r.complete(crate::MAIN, completed(&i, 1)).unwrap();
+        r.register_secondary(target()).unwrap();
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 1), 1000),
+            Err(Refusal::StaleDisplay)
+        );
+    }
+
+    #[test]
+    fn mailbox_count_and_byte_limits_refuse_without_growing() {
+        let (mut r, i) = registry();
+        for id in 1..=limit("queuedIntents") {
+            r.enqueue(SECONDARY, intent(&i, id as u64), 1000).unwrap();
+        }
+        let before = r.secondary.as_ref().unwrap().retained_bytes;
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 33), 1000),
+            Err(Refusal::QueueFull)
+        );
+        let s = r.secondary.as_ref().unwrap();
+        assert_eq!(s.queue.len(), limit("queuedIntents"));
+        assert_eq!(s.retained_bytes, before);
+        let (mut r, i) = registry();
+        let mut id = 0;
+        loop {
+            id += 1;
+            let mut input = intent(&i, id);
+            input["action"]["text"] = json!("x".repeat(limit("draftBytes")));
+            if r.enqueue(SECONDARY, input, 1000) == Err(Refusal::QueueFull) {
+                break;
+            }
+            assert!(id < limit("queuedIntents") as u64);
+        }
+        let s = r.secondary.as_ref().unwrap();
+        assert!(s.queue.len() < limit("queuedIntents"));
+        assert!(s.queued_bytes <= limit("queuedBytes"));
+        assert!(s.retained_bytes <= limit("retainedBytes"));
+    }
+
+    #[test]
+    fn retained_receipt_count_and_byte_limits_require_owner_release() {
+        let (mut r, i) = registry();
+        for id in 1..=limit("retainedReceipts") as u64 {
+            r.enqueue(SECONDARY, intent(&i, id), 1000).unwrap();
+            r.drain(crate::MAIN, 1000).unwrap();
+            r.complete(crate::MAIN, completed(&i, id)).unwrap();
+        }
+        let before = r.secondary.as_ref().unwrap().retained_bytes;
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 129), 1000),
+            Err(Refusal::QueueFull)
+        );
+        assert_eq!(
+            r.secondary.as_ref().unwrap().entries.len(),
+            limit("retainedReceipts")
+        );
+        assert_eq!(r.secondary.as_ref().unwrap().retained_bytes, before);
+        r.forget(crate::MAIN, &i, 128).unwrap();
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 129), 1000).unwrap().state,
+            "unknown"
+        );
+        r.enqueue(SECONDARY, intent(&i, 130), 1000).unwrap();
+        let (mut r, i) = registry();
+        for id in 1..100 {
+            let mut input = intent(&i, id);
+            input["action"]["text"] = json!("x".repeat(limit("draftBytes")));
+            if r.enqueue(SECONDARY, input, 1000) == Err(Refusal::QueueFull) {
+                let s = r.secondary.as_ref().unwrap();
+                assert!(s.entries.len() < limit("retainedReceipts"));
+                assert!(s.retained_bytes <= limit("retainedBytes"));
+                assert!(s.queue.is_empty());
+                return;
+            }
+            r.drain(crate::MAIN, 1000).unwrap();
+            r.complete(crate::MAIN, completed(&i, id)).unwrap();
+        }
+        panic!("receipt byte limit did not refuse");
+    }
+
+    #[test]
+    fn closed_protocol_rejects_raw_calls_extra_fields_and_oversize_exact_actions() {
+        let (_, i) = registry();
+        for action in [
+            json!({"kind":"invoke","method":"chat_input"}),
+            json!({"kind":"dispatch","path":"/tmp/x"}),
+            json!({"kind":"send","text":"x","sender":"main"}),
+            json!({"kind":"terminal-input","generation":1,"data":"x"}),
+        ] {
+            let mut input = intent(&i, 1);
+            input["action"] = action;
+            assert!(decode_intent(input).is_err());
+        }
+        let mut input = intent(&i, 1);
+        input["sender"] = json!("main");
+        assert_eq!(decode_intent(input), Err(Refusal::Malformed));
+        let mut p = snapshot(&i);
+        p["view"]["items"] = json!([{"kind":"ask","askKind":"approval","itemId":"a","requestId":"b","renderReceipt":"c",
+            "presentationVersion":1,"title":"Send","exactAction":"x".repeat(limit("askBytes")),"options":[{"id":"allow","label":"Allow"}],"state":"open"}]);
+        assert!(decode_snapshot(p.clone()).is_ok());
+        p["view"]["items"][0]["exactAction"] = json!("x".repeat(limit("askBytes") + 1));
+        assert_eq!(decode_snapshot(p), Err(Refusal::TooLarge));
+        let mut deep = json!(null);
+        for _ in 0..14 {
+            deep = json!([deep]);
+        }
+        assert_eq!(wire(&deep, "snapshotBytes"), Err(Refusal::TooLarge));
+    }
+
+    #[test]
+    fn every_protocol_action_and_view_is_closed_and_target_specific() {
+        let (_, i) = registry();
+        let actions = [
+            json!({"kind":"draft","text":""}),
+            json!({"kind":"send","text":"hello"}),
+            json!({"kind":"interrupt"}),
+            json!({"kind":"pane-read","pane":"diff","resourceId":"r","offset":0}),
+            json!({"kind":"file-edit","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫"}),
+            json!({"kind":"file-save","bufferId":"b","bufferVersion":1,"conflict":"check"}),
+            json!({"kind":"file-reload","bufferId":"b","bufferVersion":1}),
+            json!({"kind":"file-close","bufferId":"b","bufferVersion":1}),
+            json!({"kind":"file-discard","bufferId":"b","bufferVersion":1}),
+            json!({"kind":"preview-reload","resourceId":"r"}),
+            json!({"kind":"approval-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceId":"yes"}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceId":"yes","text":""}),
+            json!({"kind":"focus"}),
+            json!({"kind":"return"}),
+        ];
+        for action in actions {
+            let mut input = intent(&i, 1);
+            input["action"] = action;
+            assert!(decode_intent(input.clone()).is_ok(), "{input}");
+            input["action"]["rawCommand"] = json!("arbitrary");
+            assert_eq!(decode_intent(input), Err(Refusal::Malformed));
+        }
+        for target in [
+            Target::SessionTerminal {
+                session_id: "s".into(),
+            },
+            Target::PanelPane {
+                tab_id: 1,
+                pane_id: 2,
+            },
+        ] {
+            let mut terminal = i.clone();
+            terminal.target = target;
+            for action in [
+                json!({"kind":"terminal-input","generation":1,"data":"a"}),
+                json!({"kind":"terminal-resize","generation":1,"columns":80,"rows":24}),
+                json!({"kind":"terminal-delivered"}),
+                json!({"kind":"focus"}),
+                json!({"kind":"return"}),
+            ] {
+                let mut input = intent(&terminal, 1);
+                input["action"] = action;
+                assert!(decode_intent(input).is_ok());
+            }
+            // a terminal's key and size name the stream they were made against, and a delivery receipt names nothing
+            for action in [
+                json!({"kind":"terminal-input","data":"a"}),
+                json!({"kind":"terminal-input","generation":0,"data":"a"}),
+                json!({"kind":"terminal-input","generation":1,"data":""}),
+                json!({"kind":"terminal-resize","columns":80,"rows":24}),
+                json!({"kind":"terminal-resize","generation":SAFE_INTEGER + 1,"columns":80,"rows":24}),
+                json!({"kind":"terminal-delivered","generation":1}),
+            ] {
+                let mut input = intent(&terminal, 1);
+                input["action"] = action.clone();
+                assert_eq!(decode_intent(input), Err(Refusal::Malformed), "{action}");
+            }
+            let mut lane_delivery = intent(&i, 1);
+            lane_delivery["action"] = json!({"kind":"terminal-delivered"});
+            assert_eq!(decode_intent(lane_delivery), Err(Refusal::WrongTarget));
+            assert_eq!(
+                decode_intent(intent(&terminal, 1)),
+                Err(Refusal::WrongTarget)
+            );
+            let mut p = snapshot(&terminal);
+            p["view"] = json!({"kind":"terminal","offset":0,"totalBytes":3,"data":"猫","columns":80,"rows":24});
+            assert!(decode_snapshot(p.clone()).is_ok());
+            p["view"]["rows"] = json!(1001);
+            assert_eq!(decode_snapshot(p), Err(Refusal::Malformed));
+        }
+        for view in [pane_view(), file_view()] {
+            let mut p = snapshot(&i);
+            p["view"] = view;
+            assert!(decode_snapshot(p.clone()).is_ok());
+            p["view"]["privateState"] = json!(true);
+            assert_eq!(decode_snapshot(p), Err(Refusal::Malformed));
+        }
+    }
+
+    fn pane_view() -> Value {
+        json!({"kind":"pane","pane":"tests","resourceId":"r","offset":0,"hasMore":true,"text":"hi","frame":null,"entries":[]})
+    }
+    fn file_view() -> Value {
+        json!({"kind":"file","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫","path":"src/a.ts",
+            "editable":true,"cut":false,"state":"clean","conflict":null,"error":null})
+    }
+    fn with_side(i: &Identity, side: Value) -> Value {
+        let mut p = snapshot(i);
+        p["view"]["side"] = side;
+        p
+    }
+
+    // `types.ts`'s decoders say the same of each case, in `protocol.test.ts` ("the pane beside a lane (item 163h)").
+    #[test]
+    fn the_pane_beside_a_lane_is_optional_and_when_there_is_a_pane_page_or_a_file_and_nothing_else() {
+        let (_, i) = registry();
+        assert!(decode_snapshot(snapshot(&i)).is_ok());
+        for side in [pane_view(), file_view()] {
+            assert!(decode_snapshot(with_side(&i, side)).is_ok());
+        }
+        // no second way to say there is none, no lane inside a lane, no terminal beside a lane, and nothing that is not a view
+        let lane = snapshot(&i)["view"].clone();
+        let terminal = json!({"kind":"terminal","offset":0,"totalBytes":0,"data":"","columns":80,"rows":24});
+        for side in [json!(null), json!("pane"), json!(1), json!([]), json!({}), lane, terminal] {
+            assert_eq!(
+                decode_snapshot(with_side(&i, side.clone())),
+                Err(Refusal::Malformed),
+                "{side}"
+            );
+        }
+        for mut side in [pane_view(), file_view()] {
+            side["privateState"] = json!(true);
+            assert_eq!(
+                decode_snapshot(with_side(&i, side)),
+                Err(Refusal::Malformed)
+            );
+        }
+    }
+
+    #[test]
+    fn a_pane_page_carries_bounded_text_an_address_or_nothing_and_entries_with_their_own_ids() {
+        let (_, i) = registry();
+        let page = |change: &dyn Fn(&mut Value)| {
+            let mut side = pane_view();
+            change(&mut side);
+            decode_snapshot(with_side(&i, side))
+        };
+        assert!(page(&|s| s["frame"] = json!("http://localhost:5173/")).is_ok());
+        for frame in [json!(""), json!(1), json!(false)] {
+            assert_eq!(page(&|s| s["frame"] = frame.clone()), Err(Refusal::Malformed));
+        }
+        assert_eq!(
+            page(&|s| s["frame"] = json!("x".repeat(limit("labelBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        // a key that is missing is as refused as one that is not known
+        assert_eq!(page(&|s| { s.as_object_mut().unwrap().remove("frame"); }), Err(Refusal::Malformed));
+        assert_eq!(page(&|s| { s.as_object_mut().unwrap().remove("entries"); }), Err(Refusal::Malformed));
+        assert_eq!(
+            page(&|s| s["text"] = json!("x".repeat(limit("textBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        let entries = |n: usize| -> Vec<Value> {
+            (0..n).map(|k| json!({"id": format!("e:a1.{k}"), "label": format!("src/f{k}.ts")})).collect()
+        };
+        assert!(page(&|s| s["entries"] = json!(entries(limit("items")))).is_ok());
+        assert_eq!(
+            page(&|s| s["entries"] = json!(entries(limit("items") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        let one = entries(1);
+        assert_eq!(
+            page(&|s| s["entries"] = json!([one[0].clone(), one[0].clone()])),
+            Err(Refusal::Malformed)
+        );
+        for bad in [
+            json!({"id":"","label":"x"}),
+            json!({"id":"a","label":""}),
+            json!({"id":"a"}),
+            json!({"id":"a","label":"x","path":"/etc/passwd"}),
+            json!({"id":1,"label":"x"}),
+            json!(null),
+        ] {
+            assert_eq!(page(&|s| s["entries"] = json!([bad.clone()])), Err(Refusal::Malformed), "{bad}");
+        }
+        for pane in ["diff", "preview", "tests", "files"] {
+            assert!(page(&|s| s["pane"] = json!(pane)).is_ok());
+        }
+        for pane in [json!(""), json!("Diff"), json!(1), json!(null)] {
+            assert_eq!(page(&|s| s["pane"] = pane.clone()), Err(Refusal::Malformed));
+        }
+    }
+
+    #[test]
+    fn a_file_carries_a_closed_state_a_conflict_token_and_an_error_from_the_editors_own_list() {
+        let (_, i) = registry();
+        let file = |change: &dyn Fn(&mut Value)| {
+            let mut side = file_view();
+            change(&mut side);
+            decode_snapshot(with_side(&i, side))
+        };
+        for state in ["clean", "dirty", "busy", "saved"] {
+            assert!(file(&|s| s["state"] = json!(state)).is_ok());
+        }
+        for state in [json!(""), json!("conflict"), json!("Saved"), json!(null), json!(1)] {
+            assert_eq!(file(&|s| s["state"] = state.clone()), Err(Refusal::Malformed));
+        }
+        for error in [
+            "too_large",
+            "path_refused",
+            "not_a_lane",
+            "already_exists",
+            "untracked",
+            "not_editable",
+            "write_unsupported",
+            "unwritten",
+        ] {
+            assert!(file(&|s| s["error"] = json!(error)).is_ok());
+        }
+        for error in [json!("EACCES: /Users/x/.ssh"), json!(""), json!(1)] {
+            assert_eq!(file(&|s| s["error"] = error.clone()), Err(Refusal::Malformed));
+        }
+        assert!(file(&|s| s["conflict"] = json!("a".repeat(64))).is_ok());
+        assert_eq!(file(&|s| s["conflict"] = json!("")), Err(Refusal::Malformed));
+        assert_eq!(
+            file(&|s| s["conflict"] = json!("a".repeat(limit("idBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        for field in ["editable", "cut"] {
+            for bad in [json!("yes"), json!(1), json!(null)] {
+                assert_eq!(file(&|s| s[field] = bad.clone()), Err(Refusal::Malformed));
+            }
+        }
+        assert_eq!(file(&|s| s["path"] = json!("")), Err(Refusal::Malformed));
+        assert_eq!(
+            file(&|s| s["path"] = json!("x".repeat(limit("labelBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        assert_eq!(file(&|s| s["bufferVersion"] = json!(0)), Err(Refusal::Malformed));
+        // a chunk stays inside its total
+        assert!(file(&|s| { s["offset"] = json!(3); s["totalBytes"] = json!(6); }).is_ok());
+        assert_eq!(file(&|s| { s["offset"] = json!(4); s["totalBytes"] = json!(6); }), Err(Refusal::Malformed));
+    }
+
+    #[test]
+    fn wire_bounds_include_utf8_escaping_structure_and_safe_integers() {
+        let (_, i) = registry();
+        let mut input = intent(&i, 1);
+        input["startDeadline"] = json!(0);
+        assert_eq!(decode_intent(input), Err(Refusal::Malformed));
+        for field in ["operationId", "startDeadline"] {
+            let mut input = intent(&i, 1);
+            input[field] = json!(SAFE_INTEGER + 1);
+            assert_eq!(decode_intent(input), Err(Refusal::Malformed));
+        }
+        let mut input = intent(&i, 1);
+        input["action"]["text"] = json!("猫".repeat(limit("draftBytes") / 3 + 1));
+        assert_eq!(decode_intent(input), Err(Refusal::TooLarge));
+        let mut input = intent(&i, 1);
+        input["action"]["text"] = json!("\0".repeat(limit("draftBytes")));
+        assert_eq!(
+            decode_intent(input),
+            Err(Refusal::TooLarge),
+            "escaped wire bytes count too"
+        );
+        assert_eq!(
+            wire(
+                &json!("x".repeat(limit("snapshotBytes") + 1)),
+                "snapshotBytes"
+            ),
+            Err(Refusal::TooLarge)
+        );
+        assert_eq!(
+            wire(
+                &json!(vec![Value::Null; limit("arrayItems") + 1]),
+                "snapshotBytes"
+            ),
+            Err(Refusal::TooLarge)
+        );
+        let fields: Map<_, _> = (0..=limit("fields"))
+            .map(|n| (n.to_string(), Value::Null))
+            .collect();
+        assert_eq!(
+            wire(&Value::Object(fields), "snapshotBytes"),
+            Err(Refusal::TooLarge)
+        );
+        let nodes = json!(vec![json!(vec![Value::Null; 128]); 32]);
+        assert_eq!(wire(&nodes, "snapshotBytes"), Err(Refusal::TooLarge));
+        let mut receipt = completed(&i, 1);
+        receipt["identity"]["target"]["laneId"] = json!("\0".repeat(129));
+        assert_eq!(decode_receipt(receipt), Err(Refusal::TooLarge));
+        assert!(
+            serde_json::from_str::<Value>(r#""\ud800""#).is_err(),
+            "Rust refuses isolated surrogates before the bridge"
+        );
+    }
+
+    type Mock = tauri::test::MockRuntime;
+    fn call(
+        view: &tauri::WebviewWindow<Mock>,
+        command: &str,
+        body: Value,
+    ) -> std::result::Result<Value, Value> {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        tauri::test::get_ipc_response(
+            view,
+            tauri::webview::InvokeRequest {
+                cmd: command.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.into(),
+            },
+        )
+        .map(|v| v.deserialize().unwrap())
+    }
+
+    #[test]
+    fn tauri_injects_actual_caller_ignoring_forged_body_labels_and_owner_flags() {
+        let app = tauri::test::mock_builder()
+            .manage(Windows::default())
+            .invoke_handler(|invoke| {
+                crate::app_invoke(
+                    invoke,
+                    tauri::generate_handler![
+                        windows_bootstrap,
+                        windows_publish,
+                        windows_snapshot,
+                        windows_enqueue,
+                        windows_drain,
+                        windows_complete,
+                        windows_receipt,
+                        windows_forget,
+                    ],
+                )
+            })
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let child = tauri::WebviewWindowBuilder::new(&app, SECONDARY, Default::default())
+            .build()
+            .unwrap();
+        let state = app.state::<Windows>();
+        state.lock().unwrap().register_secondary(target()).unwrap();
+        let i = state.lock().unwrap().secondary.as_ref().unwrap().assigned();
+        let forged =
+            json!({"label":"main", "sender":"main", "owner":true, "webview":{"label":"main"}});
+        assert_eq!(
+            call(&child, "windows_bootstrap", forged.clone()).unwrap()["role"],
+            "secondary"
+        );
+        let mut body = forged.clone();
+        body["input"] = snapshot(&i);
+        assert_eq!(
+            call(&child, "windows_publish", body.clone()),
+            Err(json!("not_available"))
+        );
+        call(&main, "windows_publish", body).unwrap();
+        let mut input = intent(&i, 1);
+        input["startDeadline"] = json!(now().unwrap() + 20_000);
+        let mut body = forged.clone();
+        body["input"] = input;
+        assert_eq!(
+            call(&child, "windows_enqueue", body).unwrap()["reason"],
+            "queued"
+        );
+        assert_eq!(
+            call(&child, "windows_drain", forged.clone()),
+            Err(json!("not_available"))
+        );
+        let delivery = call(&main, "windows_drain", forged.clone()).unwrap();
+        assert_eq!(delivery["sender"], SECONDARY);
+        assert_eq!(delivery["target"], json!({"kind":"lane","laneId":"lane-a"}));
+        let mut body = forged.clone();
+        body["input"] = completed(&i, 1);
+        assert_eq!(
+            call(&child, "windows_complete", body.clone()),
+            Err(json!("not_available"))
+        );
+        call(&main, "windows_complete", body).unwrap();
+        let mut wrong = i.clone();
+        wrong.target = Target::Lane {
+            lane_id: "other".into(),
+        };
+        for cmd in ["windows_snapshot", "windows_receipt"] {
+            assert_eq!(
+                call(&child, cmd, json!({"seen":wrong,"operationId":1})),
+                Err(json!("wrong_target"))
+            );
+        }
+        assert_eq!(
+            call(&child, "windows_receipt", json!({"seen":i,"operationId":1})).unwrap()["state"],
+            "accepted"
+        );
+        assert_eq!(
+            call(&child, "windows_snapshot", json!({"seen":i})).unwrap()["kind"],
+            "snapshot"
+        );
+        // Renderer events never enter a registry method. Even an emitted command name supplies no data.
+        use tauri::Emitter;
+        child
+            .emit("windows_publish", json!({"input":snapshot(&wrong)}))
+            .unwrap();
+        child
+            .emit("windows_complete", json!({"input":completed(&i, 2)}))
+            .unwrap();
+        child
+            .emit("windows_enqueue", json!({"input":intent(&i, 2)}))
+            .unwrap();
+        assert_eq!(
+            state
+                .lock()
+                .unwrap()
+                .secondary
+                .as_ref()
+                .unwrap()
+                .entries
+                .len(),
+            1
+        );
+        assert_eq!(
+            call(&child, "windows_receipt", json!({"seen":i,"operationId":2})),
+            Err(json!("not_available"))
+        );
+        assert_eq!(
+            call(&child, "windows_snapshot", json!({"seen":i})).unwrap()["identity"]["target"],
+            json!({"kind":"lane","laneId":"lane-a"})
+        );
+    }
+
+    // ---- item 163f: making the fixed second window ----
+
+    /// An app with the bridge and the command that makes the secondary, behind the same caller guard as the real one, and a probe
+    /// that notes, for each webview made, whether the registry already held the secondary then (a plugin's `on_webview_ready` runs
+    /// while the window is made, since the mock runtime is not running).
+    fn app_with_the_command() -> (tauri::App<Mock>, std::sync::Arc<Mutex<Vec<(String, bool)>>>) {
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let noted = seen.clone();
+        let probe = tauri::plugin::Builder::<Mock>::new("probe")
+            .on_webview_ready(move |webview| {
+                let held = webview
+                    .state::<Windows>()
+                    .0
+                    .lock()
+                    .unwrap()
+                    .is_secondary(SECONDARY);
+                noted
+                    .lock()
+                    .unwrap()
+                    .push((webview.label().to_string(), held));
+            })
+            .build();
+        let app = tauri::test::mock_builder()
+            .manage(Windows::default())
+            .plugin(probe)
+            .invoke_handler(|invoke| {
+                crate::app_invoke(
+                    invoke,
+                    tauri::generate_handler![
+                        windows_bootstrap,
+                        windows_publish,
+                        windows_snapshot,
+                        windows_open_secondary,
+                        windows_close_secondary,
+                        windows_display,
+                        windows_hint
+                    ],
+                )
+            })
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        (app, seen)
+    }
+
+    #[test]
+    fn main_makes_the_secondary_with_its_registration_in_place_and_no_other_label_can() {
+        let (app, seen) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        // A page's body carries a target and nothing else is read: a label, an address, a size, a flag and an owner claim decide nothing.
+        let body = json!({
+            "target": {"kind": "lane", "laneId": "lane-a"},
+            "label": "evil", "url": "https://example.com/", "width": 1, "visible": false, "owner": true, "sender": "secondary",
+        });
+        let made = call(&main, "windows_open_secondary", body.clone()).unwrap();
+        assert_eq!(
+            made,
+            json!({"label": "secondary", "role": "secondary", "target": {"kind": "lane", "laneId": "lane-a"}, "lifecycle": "ready",
+                "ownerEpoch": 1, "scopeGeneration": 1, "displayGeneration": 2})
+        );
+        let secondary = app
+            .get_webview_window(SECONDARY)
+            .expect("the secondary was made");
+        // Its entry is main's, whatever address the body named: the page chose a target and nothing else.
+        assert_eq!(secondary.url().unwrap(), main.url().unwrap());
+        assert_ne!(secondary.url().unwrap().host_str(), Some("example.com"));
+        // Registered before the window existed: the registry already held it when the secondary's webview was made, and not before.
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [("main".to_string(), false), ("secondary".to_string(), true)]
+        );
+        // so its page's first question is answered at once, by the shell's own record of the caller
+        let role = call(&secondary, "windows_bootstrap", json!({"label": "main"})).unwrap();
+        assert_eq!(
+            (role["role"].as_str(), role["target"].clone()),
+            (
+                Some("secondary"),
+                json!({"kind": "lane", "laneId": "lane-a"})
+            )
+        );
+        // The window is main's to make, once. The secondary is refused by the caller guard, the repeat by the registry (the one slot is
+        // taken), and neither makes a window.
+        assert_eq!(
+            call(&secondary, "windows_open_secondary", body.clone()),
+            Err(json!("not allowed"))
+        );
+        assert_eq!(
+            call(&main, "windows_open_secondary", body.clone()),
+            Err(json!("not_available"))
+        );
+        // an outpost, an unregistered label and a forged one are refused before the command is reached
+        for label in ["outpost", "unknown", "main-forged"] {
+            let other = tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .unwrap();
+            assert_eq!(
+                call(&other, "windows_open_secondary", body.clone()),
+                Err(json!("not allowed")),
+                "{label}"
+            );
+        }
+        let mut labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+        labels.sort();
+        assert_eq!(
+            labels,
+            ["main", "main-forged", "outpost", "secondary", "unknown"]
+        );
+        // what main's own page cannot do through the bridge is still refused to the secondary it made: raw commands and owner calls
+        for raw in [
+            "chat_input",
+            "shell_start",
+            "session_file_read",
+            "pull_action_settle",
+            "api_request",
+            "future_raw_command",
+        ] {
+            assert_eq!(
+                call(&secondary, raw, json!({})),
+                Err(json!("not allowed")),
+                "{raw}"
+            );
+        }
+        assert_eq!(
+            call(
+                &secondary,
+                "windows_publish",
+                json!({"input": snapshot(&app.state::<Windows>().lock().unwrap().secondary.as_ref().unwrap().assigned())})
+            ),
+            Err(json!("not_available"))
+        );
+    }
+
+    #[test]
+    fn a_target_the_registry_refuses_or_a_label_already_taken_makes_no_window_and_leaves_nothing_assigned(
+    ) {
+        let (app, seen) = app_with_the_command();
+        tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        let handle = app.handle();
+        // not main: refused before the registry or the builder is touched
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged", ""] {
+            assert_eq!(
+                open_secondary(handle, &windows, caller, target()).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        // a target the protocol would refuse: nothing registered, nothing made
+        for (bad, why) in [
+            (
+                Target::Lane {
+                    lane_id: String::new(),
+                },
+                Refusal::Malformed,
+            ),
+            (
+                Target::Lane {
+                    lane_id: "x".repeat(129),
+                },
+                Refusal::TooLarge,
+            ),
+            (
+                Target::PanelPane {
+                    tab_id: 0,
+                    pane_id: 1,
+                },
+                Refusal::Malformed,
+            ),
+        ] {
+            assert_eq!(
+                open_secondary(handle, &windows, crate::MAIN, bad).unwrap_err(),
+                why
+            );
+        }
+        assert!(
+            app.get_webview_window(SECONDARY).is_none()
+                && !windows.lock().unwrap().is_secondary(SECONDARY)
+        );
+        assert_eq!(*seen.lock().unwrap(), [("main".to_string(), false)]);
+        // A window that cannot be made (here, its label is held by a window that is not the registry's) takes its registration with it,
+        // and the slot is free for the next try: nothing is left assigned to a window that is not there.
+        let squatter = tauri::WebviewWindowBuilder::new(&app, SECONDARY, Default::default())
+            .build()
+            .unwrap();
+        assert_eq!(
+            open_secondary(handle, &windows, crate::MAIN, target()).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+        // and the window that holds the label is no secondary of the registry's: even its first question is refused by the guard
+        assert_eq!(
+            call(&squatter, "windows_bootstrap", json!({})),
+            Err(json!("not allowed"))
+        );
+        assert!(windows.lock().unwrap().register_secondary(target()).is_ok());
+    }
+
+    #[test]
+    fn a_secondary_that_is_destroyed_loses_its_registration_and_no_other_event_or_window_does() {
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let held = || windows.lock().unwrap().is_secondary(SECONDARY);
+        let window_of = |view: &tauri::WebviewWindow<Mock>| {
+            let webview: &tauri::Webview<Mock> = view.as_ref();
+            webview.window()
+        };
+        assert!(held());
+        // other kinds of event of the secondary, and main losing the keyboard (as it does when it is hidden to the tray), change nothing
+        // here; main's own end is item 163m's, below
+        window_event(&window_of(&secondary), &WindowEvent::Focused(false));
+        window_event(&window_of(&secondary), &WindowEvent::Focused(true));
+        window_event(&window_of(&main), &WindowEvent::Focused(false));
+        assert!(held());
+        window_event(&window_of(&secondary), &WindowEvent::Destroyed);
+        assert!(!held());
+        assert_eq!(
+            windows.lock().unwrap().bootstrap(SECONDARY).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // revoked, not stuck: the next registration is a new display generation
+        let next = windows
+            .lock()
+            .unwrap()
+            .register_secondary(target())
+            .unwrap();
+        assert!(next.display_generation >= 3);
+    }
+
+    // ---- item 163g: reading the display and giving it back ----
+
+    #[test]
+    fn main_reads_the_display_and_learns_the_window_is_up_only_from_the_shell_giving_it_a_snapshot()
+    {
+        let mut r = Registry::default();
+        // nothing made yet, so nothing to read
+        assert!(r.display(crate::MAIN).unwrap().is_none());
+        let assigned = r.register_secondary(target()).unwrap();
+        let shown = r.display(crate::MAIN).unwrap().unwrap();
+        assert_eq!(shown.target, target());
+        assert_eq!(
+            (shown.lifecycle, shown.viewed, shown.display_generation),
+            (Lifecycle::Ready, false, assigned.display_generation)
+        );
+        // a snapshot main published is not a window that has it
+        let i = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&i)).unwrap();
+        assert!(!r.display(crate::MAIN).unwrap().unwrap().viewed);
+        // and neither is a read the shell refuses: another caller's, or one that carries the wrong display
+        let mut wrong = i.clone();
+        wrong.display_generation += 1;
+        assert_eq!(
+            r.snapshot(SECONDARY, &wrong).unwrap_err(),
+            Refusal::StaleDisplay
+        );
+        for caller in [crate::MAIN, "outpost", "unknown", "main-forged"] {
+            assert_eq!(
+                r.snapshot(caller, &i).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        assert!(!r.display(crate::MAIN).unwrap().unwrap().viewed);
+        r.snapshot(SECONDARY, &i).unwrap();
+        assert!(r.display(crate::MAIN).unwrap().unwrap().viewed);
+        // main alone may ask
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged"] {
+            assert_eq!(
+                r.display(caller).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        // a revoked one is still there, and says so, until the next registration replaces it, which has not been viewed
+        r.revoke_secondary();
+        assert_eq!(
+            r.display(crate::MAIN).unwrap().unwrap().lifecycle,
+            Lifecycle::Revoked
+        );
+        r.register_secondary(target()).unwrap();
+        let again = r.display(crate::MAIN).unwrap().unwrap();
+        assert_eq!((again.lifecycle, again.viewed), (Lifecycle::Ready, false));
+    }
+
+    #[test]
+    fn giving_the_display_back_refuses_what_waits_lets_go_of_what_nobody_can_settle_and_keeps_what_main_runs(
+    ) {
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        r.enqueue(SECONDARY, intent(&i, 2), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        // main could not know how the first ended: it is held as unknown, and would hold the one slot for ever
+        let mut unknown = completed(&i, 1);
+        unknown["state"] = json!("unknown");
+        unknown["reason"] = json!("outcome_unknown");
+        r.complete(crate::MAIN, unknown).unwrap();
+        // only main gives it back
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged"] {
+            assert_eq!(
+                r.close_secondary(caller).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        assert!(r.is_secondary(SECONDARY));
+        assert!(r.register_secondary(target()).is_err());
+        r.close_secondary(crate::MAIN).unwrap();
+        assert!(!r.is_secondary(SECONDARY));
+        let s = r.secondary.as_ref().unwrap();
+        // the one that waited was refused, and the unknown one stayed unknown: never read as taken or as not taken
+        assert_eq!(s.entries[&2].delivery.receipt.state, "refused");
+        assert_eq!(s.entries[&1].delivery.receipt.state, "unknown");
+        assert!(s.active.is_none());
+        // so the next window can be made, and giving back again, or with nothing there, is the same one
+        r.close_secondary(crate::MAIN).unwrap();
+        let next = r.register_secondary(target()).unwrap();
+        assert!(next.display_generation >= 3);
+        assert!(Registry::default().close_secondary(crate::MAIN).is_ok());
+
+        // an operation main is still running is not let go: its own completion is what frees the slot
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        r.close_secondary(crate::MAIN).unwrap();
+        assert_eq!(
+            r.register_secondary(target()).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        r.complete(crate::MAIN, completed(&i, 1)).unwrap();
+        r.register_secondary(target()).unwrap();
+    }
+
+    #[test]
+    fn main_gives_the_display_back_through_its_command_which_closes_the_window_and_no_other_label_can(
+    ) {
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let body = json!({"target": {"kind": "lane", "laneId": "lane-a"}});
+        call(&main, "windows_open_secondary", body).unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let windows = app.state::<Windows>();
+        let i = windows
+            .lock()
+            .unwrap()
+            .secondary
+            .as_ref()
+            .unwrap()
+            .assigned();
+        call(&main, "windows_publish", json!({"input": snapshot(&i)})).unwrap();
+        assert_eq!(
+            call(&main, "windows_display", json!({})).unwrap()["viewed"],
+            false
+        );
+        // the window's page reads its view, and the shell, not the page, tells main so
+        call(&secondary, "windows_snapshot", json!({"seen": i})).unwrap();
+        let shown = call(&main, "windows_display", json!({})).unwrap();
+        assert_eq!(
+            shown,
+            json!({"target": {"kind": "lane", "laneId": "lane-a"}, "lifecycle": "ready", "displayGeneration": 2, "viewed": true, "focused": false})
+        );
+        // the secondary, an outpost, an unregistered and a forged label are refused before either command runs
+        let strangers: Vec<_> = ["outpost", "unknown", "main-forged"]
+            .iter()
+            .map(|label| {
+                tauri::WebviewWindowBuilder::new(&app, *label, Default::default())
+                    .build()
+                    .unwrap()
+            })
+            .collect();
+        for view in std::iter::once(&secondary).chain(strangers.iter()) {
+            for command in ["windows_display", "windows_close_secondary"] {
+                assert_eq!(
+                    call(view, command, json!({})),
+                    Err(json!("not allowed")),
+                    "{} {command}",
+                    view.label()
+                );
+            }
+        }
+        assert!(windows.lock().unwrap().is_secondary(SECONDARY));
+        // main gives it back: the registration is revoked, so the window asks for nothing more, and the window closes
+        call(&main, "windows_close_secondary", json!({})).unwrap();
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+        assert_eq!(
+            call(&main, "windows_display", json!({})).unwrap()["lifecycle"],
+            "revoked"
+        );
+        // A mock runtime has no event loop, so it never carries out a close and the window stays listed: that the command asks the
+        // window to close, after the registration is revoked and with no lock held, is read from its source. The real close is 163n's
+        // to see in a built app.
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub(crate) fn close_secondary_window").unwrap()
+            ..source.find("pub async fn windows_close_secondary").unwrap()];
+        assert!(body.find("close_secondary(caller)?").unwrap() < body.find(".close()").unwrap());
+        assert!(body.contains(".or_else(|_| window.destroy())"));
+        assert!(!body.contains("let mut registry") && !body.contains("let registry"));
+        // once more is the same return and not an error, and the slot is free for the next window (whose native window a mock runtime
+        // would still list, so the registry is asked)
+        call(&main, "windows_close_secondary", json!({})).unwrap();
+        assert!(windows
+            .lock()
+            .unwrap()
+            .register_secondary(Target::Lane {
+                lane_id: "lane-b".into()
+            })
+            .is_ok());
+    }
+
+    #[test]
+    fn a_destroyed_secondary_tells_main_with_a_hint_and_nothing_else_does() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::Listener;
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let heard = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = heard.clone();
+        main.listen("windows-changed", move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+        let window_of = |view: &tauri::WebviewWindow<Mock>| {
+            let webview: &tauri::Webview<Mock> = view.as_ref();
+            webview.window()
+        };
+        // the end of another window tells main nothing (a focus change of the secondary does, once: windows/focus.rs, item 163l; main's
+        // own end is item 163m's, below)
+        let outpost = tauri::WebviewWindowBuilder::new(&app, "outpost", Default::default())
+            .build()
+            .unwrap();
+        window_event(&window_of(&outpost), &WindowEvent::Destroyed);
+        assert_eq!(heard.load(Ordering::SeqCst), 0);
+        assert!(windows.lock().unwrap().is_secondary(SECONDARY));
+        window_event(&window_of(&secondary), &WindowEvent::Destroyed);
+        assert_eq!(heard.load(Ordering::SeqCst), 1);
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+    }
+
+    // ---- item 163o: a window's hint to the other goes by command, so the secondary needs no event emit ----
+
+    #[test]
+    fn a_window_hints_the_other_by_command_and_the_shell_names_the_event_and_the_recipient() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::Listener;
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let heard_by = |view: &tauri::WebviewWindow<Mock>| {
+            let heard = std::sync::Arc::new(AtomicUsize::new(0));
+            let counted = heard.clone();
+            view.listen("windows-changed", move |event| {
+                // a hint carries no data: whatever a page might have wanted to send is nowhere in it
+                assert_eq!(event.payload(), "null");
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            heard
+        };
+        let (main_heard, secondary_heard) = (heard_by(&main), heard_by(&secondary));
+        let heard = || {
+            (
+                main_heard.load(Ordering::SeqCst),
+                secondary_heard.load(Ordering::SeqCst),
+            )
+        };
+        // the secondary tells main, and only main; main tells the secondary, and only the secondary
+        call(&secondary, "windows_hint", json!({"to": "main"})).unwrap();
+        assert_eq!(heard(), (1, 0));
+        call(&main, "windows_hint", json!({"to": "secondary"})).unwrap();
+        assert_eq!(heard(), (1, 1));
+        // A window hints the other and no one else: not itself, not a label that is no window of the pair, not an event's name. Whatever
+        // the page says besides `to` decides nothing.
+        for (view, to) in [(&secondary, "secondary"), (&secondary, "outpost"), (&secondary, "windows-changed"), (&main, "main"), (&main, "outpost"), (&main, "")] {
+            assert_eq!(
+                call(view, "windows_hint", json!({"to": to})),
+                Err(json!("wrong_target")),
+                "{} to {to:?}",
+                view.label()
+            );
+        }
+        let forged = json!({"to": "main", "event": "threads-mcp-call", "label": "main", "payload": {"id": "x"}});
+        call(&secondary, "windows_hint", forged).unwrap();
+        assert_eq!(heard(), (2, 1));
+        // the page's own labels are not a way in: an outpost, an unregistered and a forged label are refused before the command runs
+        for label in ["outpost", "unknown", "main-forged"] {
+            let stranger = tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .unwrap();
+            for to in ["main", "secondary"] {
+                assert_eq!(
+                    call(&stranger, "windows_hint", json!({"to": to})),
+                    Err(json!("not allowed")),
+                    "{label} to {to}"
+                );
+            }
+        }
+        // a secondary the registry has revoked is no longer let in
+        windows.lock().unwrap().revoke_secondary();
+        assert_eq!(
+            call(&secondary, "windows_hint", json!({"to": "main"})),
+            Err(json!("not allowed"))
+        );
+        assert_eq!(heard(), (2, 1));
+        // and the secondary may call it at all only because it is on the bridge (lib.rs holds the list and the handler equal)
+        assert!(BRIDGE_COMMANDS.contains(&"windows_hint"));
+    }
+
+    // ---- item 163m: a page of main that starts again, and main's own end ----
+
+    fn receipt_of(r: &Registry, id: u64) -> (String, String) {
+        let e = &r.secondary.as_ref().unwrap().entries[&id];
+        (
+            e.delivery.receipt.state.clone(),
+            e.delivery.receipt.reason.clone(),
+        )
+    }
+    fn pair(state: &str, reason: &str) -> (String, String) {
+        (state.into(), reason.into())
+    }
+
+    #[test]
+    fn a_page_of_main_that_starts_again_is_a_new_owner_and_ends_the_window_the_page_before_it_made()
+    {
+        let mut r = Registry::default();
+        // the app's first page claims the epoch the registry began with, and ends nothing
+        let (first, restarted) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!((first.owner_epoch, restarted), (1, false));
+        // that page moved a lane to the window, which asked for three things: main started the first, and two wait
+        r.register_secondary(target()).unwrap();
+        let old = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&old)).unwrap();
+        for id in [1, 2, 3] {
+            r.enqueue(SECONDARY, intent(&old, id), 1000).unwrap();
+        }
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_some());
+        // a secondary, an outpost, an unregistered and a forged label start no owner, and move nothing
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged"] {
+            assert_eq!(
+                r.owner_start(caller).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        assert!(r.is_secondary(SECONDARY));
+        // main's page loads again (a reload, a crashed view loaded again, a change of runtime): a new owner
+        let (next, restarted) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!((next.owner_epoch, restarted), (2, true));
+        // the window the page before it made is over: it reads, asks and is told nothing
+        assert!(!r.is_secondary(SECONDARY));
+        assert_eq!(
+            r.snapshot(SECONDARY, &old).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&old, 4), 1000).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(
+            r.receipt(SECONDARY, &old, 1).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // What waited is refused as an old owner's and never runs. The one main had started is unknown, never accepted or refused: the
+        // page that ran it is gone, so nobody knows whether it took effect. And the one slot is free.
+        assert_eq!(receipt_of(&r, 2), pair("refused", "stale_owner"));
+        assert_eq!(receipt_of(&r, 3), pair("refused", "stale_owner"));
+        assert_eq!(receipt_of(&r, 1), pair("unknown", "owner_timeout"));
+        let s = r.secondary.as_ref().unwrap();
+        assert!(s.active.is_none() && s.queue.is_empty());
+        // what the old page still sends in its last moment changes nothing: its operation cannot be completed, nothing is drained for it,
+        // and nothing is published to its window
+        assert_eq!(
+            r.complete(crate::MAIN, completed(&old, 1)).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_none());
+        assert_eq!(
+            r.publish(crate::MAIN, snapshot(&old)),
+            Err(Refusal::NotAvailable)
+        );
+        // The new owner makes its own window, under the new epoch. An identity of the old owner is refused there as the old owner's,
+        // even one that names the new window's display.
+        let made = r.register_secondary(target()).unwrap();
+        assert_eq!(made.owner_epoch, 2);
+        assert!(made.display_generation > old.display_generation);
+        let new = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&new)).unwrap();
+        let mut forged = old.clone();
+        forged.display_generation = new.display_generation;
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&forged, 10), 1000).unwrap_err(),
+            Refusal::StaleOwner
+        );
+        assert_eq!(
+            r.snapshot(SECONDARY, &forged).unwrap_err(),
+            Refusal::StaleOwner
+        );
+
+        // An operation main had already completed as unknown keeps that word (only main's own reconciling ever changes it), and one it
+        // completed keeps its outcome; either way the next start frees the slot.
+        r.enqueue(SECONDARY, intent(&new, 11), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        let mut unknown = completed(&new, 11);
+        unknown["state"] = json!("unknown");
+        unknown["reason"] = json!("outcome_unknown");
+        r.complete(crate::MAIN, unknown).unwrap();
+        let (third, restarted) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!((third.owner_epoch, restarted), (3, true));
+        assert_eq!(receipt_of(&r, 11), pair("unknown", "outcome_unknown"));
+        assert!(r.secondary.as_ref().unwrap().active.is_none());
+        assert!(r.register_secondary(target()).is_ok());
+    }
+
+    #[test]
+    fn mains_bootstrap_starts_an_owner_and_closes_the_window_an_earlier_page_left_and_a_secondarys_moves_nothing(
+    ) {
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        // the app's first page of main
+        let first = call(&main, "windows_bootstrap", json!({})).unwrap();
+        assert_eq!(
+            (first["role"].clone(), first["ownerEpoch"].clone()),
+            (json!("main"), json!(1))
+        );
+        call(
+            &main,
+            "windows_open_secondary",
+            json!({"target": {"kind": "lane", "laneId": "lane-a"}}),
+        )
+        .unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        // The window's own page asks who it is as often as it loads (a reload, a crash WebKit loads again): it is the same window each
+        // time, and no epoch moves. A body that claims to be main, an owner or a restart decides nothing.
+        let claim = json!({"label": "main", "owner": true, "restart": true, "ownerEpoch": 9});
+        for _ in 0..2 {
+            let role = call(&secondary, "windows_bootstrap", claim.clone()).unwrap();
+            assert_eq!(
+                (
+                    role["role"].clone(),
+                    role["ownerEpoch"].clone(),
+                    role["lifecycle"].clone()
+                ),
+                (json!("secondary"), json!(1), json!("ready"))
+            );
+        }
+        assert!(windows.lock().unwrap().is_secondary(SECONDARY));
+        // main's page loads again: it is a new owner, and the window of the page before it is let in no more
+        let again = call(&main, "windows_bootstrap", json!({})).unwrap();
+        assert_eq!(again["ownerEpoch"], 2);
+        assert_eq!(
+            call(&secondary, "windows_bootstrap", json!({})),
+            Err(json!("not allowed"))
+        );
+        assert_eq!(
+            call(&main, "windows_display", json!({})).unwrap()["lifecycle"],
+            "revoked"
+        );
+        // A mock runtime never carries out a close, so that the command closes the window, after the registry has ended it and with no
+        // lock held, is read from its source (as for main's give-back, item 163g). The real close is 163n's to see in a built app.
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub async fn windows_bootstrap").unwrap()
+            ..source.find("fn close_window").unwrap()];
+        assert!(
+            body.find(".owner_start(webview.label())?").unwrap()
+                < body.find("close_window(&app)").unwrap()
+        );
+        assert!(!body.contains("let mut registry") && !body.contains("let registry"));
+        let close = &source[source.find("fn close_window").unwrap()..];
+        let close = &close[..close.find("\n}\n").unwrap()];
+        assert!(close.contains("window.close().or_else(|_| window.destroy())"));
+    }
+
+    #[test]
+    fn main_that_is_gone_leaves_no_owner_and_ends_the_window_it_made_so_the_app_ends_with_it() {
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        r.enqueue(SECONDARY, intent(&i, 2), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        r.main_gone();
+        // no owner any more: nothing is published, drained, completed, released, read, given back or made
+        assert_eq!(r.bootstrap(crate::MAIN).unwrap_err(), Refusal::NotAvailable);
+        assert_eq!(
+            r.owner_start(crate::MAIN).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(
+            r.publish(crate::MAIN, snapshot(&i)),
+            Err(Refusal::NotAvailable)
+        );
+        assert_eq!(
+            r.drain(crate::MAIN, 1000).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(
+            r.complete(crate::MAIN, completed(&i, 1)).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(r.forget(crate::MAIN, &i, 1), Err(Refusal::NotAvailable));
+        assert_eq!(r.display(crate::MAIN).unwrap_err(), Refusal::NotAvailable);
+        assert_eq!(
+            r.close_secondary(crate::MAIN).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // and no window is elected in its place: the one main made can neither publish nor drain, nor even read its own view
+        assert!(!r.is_secondary(SECONDARY));
+        assert_eq!(
+            r.publish(SECONDARY, snapshot(&i)),
+            Err(Refusal::NotAvailable)
+        );
+        assert_eq!(r.drain(SECONDARY, 1000).unwrap_err(), Refusal::NotAvailable);
+        assert_eq!(
+            r.snapshot(SECONDARY, &i).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // what waited was refused, and what main had started is unknown, never accepted or refused
+        assert_eq!(receipt_of(&r, 2), pair("refused", "stale_owner"));
+        assert_eq!(receipt_of(&r, 1), pair("unknown", "owner_timeout"));
+
+        // In the app: main hidden to the tray only loses the keyboard, which changes nothing; main's window being destroyed (its close set to
+        // quit) is what ends the window it made.
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let main_window = {
+            let webview: &tauri::Webview<Mock> = main.as_ref();
+            webview.window()
+        };
+        window_event(&main_window, &WindowEvent::Focused(false));
+        assert!(windows.lock().unwrap().is_secondary(SECONDARY));
+        assert!(windows.lock().unwrap().display(crate::MAIN).is_ok());
+        window_event(&main_window, &WindowEvent::Destroyed);
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+        assert_eq!(
+            windows.lock().unwrap().display(crate::MAIN).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // The window is destroyed after the registry has ended it, and with no lock held, which a mock runtime does not carry out: read
+        // from the source. Every app window's event reaches `window_event` exactly once (lib.rs pins it).
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub(crate) fn main_gone").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let ended = body.find("registry.main_gone();").unwrap();
+        let destroyed = body.find("window.destroy()").unwrap();
+        assert!(ended < destroyed);
+        // the lock is the `if let` block's, which closes before the window is looked up
+        assert!(body[ended..destroyed].contains("}\n    }\n    if let Some(window)"));
+        let events = &source[source.find("pub fn window_event").unwrap()..];
+        let events = &events[..events.find("\n}\n").unwrap()];
+        assert!(events.contains(
+            "} else if window.label() == crate::MAIN {\n        main_gone(window.app_handle());"
+        ));
+    }
+
+    // ---- item 163n: the second window's final pass ----
+
+    /// An open the page of main sent just before it reloaded (the lead's review of 163m). The new page's bootstrap ends the registration
+    /// while the window is still being made and finds no window to close; the open then finds, once its window exists, that its
+    /// registration is over, closes that window and is refused, so no blank, revoked window is left for the person to close. A make
+    /// that fails takes back only its own registration, never a later one of the new page's.
+    #[test]
+    fn an_open_overtaken_by_a_new_page_of_main_while_its_window_is_made_closes_that_window_and_is_refused(
+    ) {
+        // the registry's own check: what an open made is its own until it is revoked, replaced, or its owner's page starts again
+        let mut r = Registry::default();
+        r.owner_start(crate::MAIN).unwrap();
+        let made = r.register_secondary(target()).unwrap();
+        assert_eq!(r.still_made(&made), Ok(()));
+        r.revoke_secondary();
+        assert_eq!(r.still_made(&made), Err(Refusal::StaleDisplay));
+        let next = r.register_secondary(target()).unwrap();
+        assert_eq!(
+            r.still_made(&made),
+            Err(Refusal::StaleDisplay),
+            "a later registration is not the one made"
+        );
+        assert_eq!(r.still_made(&next), Ok(()));
+        r.owner_start(crate::MAIN).unwrap();
+        assert_eq!(r.still_made(&next), Err(Refusal::StaleOwner));
+
+        // the race itself, in the app: while the window is made the page of main loads again, and its bootstrap closes no window, since
+        // none exists yet
+        let (app, _) = app_with_the_command();
+        tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        let handle = app.handle();
+        windows.lock().unwrap().owner_start(crate::MAIN).unwrap();
+        let overtaken = open_secondary_with(handle, &windows, crate::MAIN, target(), || {
+            let (_, restarted) = windows.lock().unwrap().owner_start(crate::MAIN).unwrap();
+            assert!(restarted);
+            assert!(handle.get_webview_window(SECONDARY).is_none());
+            crate::design_mode::secondary_window(handle, true).map(drop)
+        });
+        assert_eq!(overtaken.unwrap_err(), Refusal::StaleOwner);
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+        // A make that fails after the new page has registered a window of its own leaves that registration alone.
+        let failed = open_secondary_with(handle, &windows, crate::MAIN, target(), || {
+            windows.lock().unwrap().owner_start(crate::MAIN).unwrap();
+            windows.lock().unwrap().register_secondary(target()).unwrap();
+            Err(tauri::Error::WebviewNotFound)
+        });
+        assert_eq!(failed.unwrap_err(), Refusal::NotAvailable);
+        assert!(
+            windows.lock().unwrap().is_secondary(SECONDARY),
+            "the new page's registration stays"
+        );
+        // A mock runtime carries out no close, so the wiring is read from the source: the window is closed after the check, which
+        // follows its making, with no lock held (the guard is a temporary of the statement that checks), and the real builder is
+        // what `open_secondary` passes. The real close is for a built app (docs/second-window-checks.md).
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("fn open_secondary_with").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let make = body.find("if make().is_err()").unwrap();
+        let check = body
+            .find("let current = windows.lock()?.still_made(&registration);")
+            .unwrap();
+        let close = body.find("close_window(app);").unwrap();
+        assert!(make < check && check < close);
+        let open = &source[source.find("pub(crate) fn open_secondary<").unwrap()..];
+        let open = &open[..open.find("\n}\n").unwrap()];
+        assert!(open.contains("crate::design_mode::secondary_window(app, true)"));
+    }
+
+    /// The shell's side of a busy terminal while main is hidden (item 163n's bounds): main publishes page after page and the window's
+    /// page reads none of them, as a stalled page would. The shell keeps one snapshot, the newest, and never a queue of them; each is held
+    /// to the snapshot's byte limit; the mailbox and the receipts do not grow; and when the window reads at last it is given the newest
+    /// page and no backlog. What a window that does not read costs the shell is one page, however much main publishes.
+    #[test]
+    fn a_window_that_never_reads_costs_the_shell_one_page_however_much_main_publishes() {
+        let (mut r, i) = terminal_registry();
+        let page = "x".repeat(limit("terminalBatchBytes"));
+        let published = |n: u64, data: &str| {
+            let mut seen = i.clone();
+            seen.sequence = n;
+            json!({"kind":"snapshot", "identity":seen, "view":{"kind":"terminal", "offset":0, "totalBytes":data.len(), "data":data, "columns":80, "rows":24}})
+        };
+        // 1,000 pages of 32 KiB: 32 MiB through the shell
+        for n in 2..=1_001u64 {
+            r.publish(crate::MAIN, published(n, &page)).unwrap();
+            let s = r.secondary.as_ref().unwrap();
+            assert_eq!(s.snapshot.as_ref().unwrap().identity.sequence, n);
+            assert!(
+                serde_json::to_vec(s.snapshot.as_ref().unwrap()).unwrap().len()
+                    <= limit("snapshotBytes")
+            );
+        }
+        let s = r.secondary.as_ref().unwrap();
+        assert!(s.queue.is_empty() && s.entries.is_empty() && s.active.is_none());
+        assert_eq!((s.queued_bytes, s.retained_bytes), (0, 0));
+        assert!(!s.viewed, "the window never read");
+        // a page over the limit is refused, and an older or repeated one too, and neither replaces the page held
+        let over = "x".repeat(limit("terminalBatchBytes") + 1);
+        assert_eq!(
+            r.publish(crate::MAIN, published(1_002, &over)),
+            Err(Refusal::TooLarge)
+        );
+        assert_eq!(
+            r.publish(crate::MAIN, published(1_001, &page)),
+            Err(Refusal::StaleSequence)
+        );
+        assert_eq!(
+            r.publish(crate::MAIN, published(500, &page)),
+            Err(Refusal::StaleSequence)
+        );
+        // the window reads at last: the newest page, once, and nothing older is left to give it
+        let mut seen = i.clone();
+        seen.sequence = 1_001;
+        let read = r.snapshot(SECONDARY, &seen).unwrap();
+        assert_eq!(read.identity.sequence, 1_001);
+        assert_eq!(
+            r.secondary.as_ref().unwrap().snapshot.as_ref().unwrap().identity.sequence,
+            1_001
+        );
+    }
+
+    /// The new owner's start drops the channels main's page before it gave (item 163n): the door's and the snapshot's, after the window
+    /// the page before it made is closed. A mock runtime cannot load a page again, so the wiring is read from the source; what each
+    /// module does with it is tested there (`threads_mcp`, `computer::snap`).
+    #[test]
+    fn a_page_of_main_that_starts_again_lets_go_of_the_channels_the_page_before_it_gave() {
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub async fn windows_bootstrap").unwrap()
+            ..source.find("fn close_window").unwrap()];
+        let restarted = body.find("if restarted {").unwrap();
+        let closed = body.find("close_window(&app);").unwrap();
+        let door = body.find("crate::threads_mcp::page_restarted();").unwrap();
+        let snap = body.find("snap.page_gone();").unwrap();
+        assert!(restarted < closed && closed < door && door < snap);
+        // only a page that starts after another: the app's first page gave no channel before it asked who it is
+        assert_eq!(body.matches("page_restarted()").count(), 1);
+        assert_eq!(body.matches("page_gone()").count(), 1);
+    }
+
+    /// The event of each emit in `code`: the first argument of `emit`, `emit_str`, `emit_filter` and `emit_str_filter`, the second of
+    /// `emit_to` and `emit_str_to`. What the two pins below read a source with.
+    fn events(code: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for (needle, index) in [(".emit(", 0), (".emit_str(", 0), (".emit_filter(", 0), (".emit_str_filter(", 0), (".emit_to(", 1), (".emit_str_to(", 1)] {
+            let mut from = 0;
+            while let Some(at) = code[from..].find(needle) {
+                let start = from + at + needle.len();
+                out.push(argument(&code[start..], index));
+                from = start;
+            }
+        }
+        out
+    }
+
+    fn argument(args: &str, index: usize) -> String {
+        let (mut depth, mut n, mut begin, mut quoted, mut escaped) = (0usize, 0usize, 0usize, false, false);
+        for (i, c) in args.char_indices() {
+            if quoted {
+                (quoted, escaped) = (escaped || c != '"', !escaped && c == '\\');
+                continue;
+            }
+            match c {
+                '"' => quoted = true,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth > 0 => depth -= 1,
+                ',' | ')' if depth == 0 => {
+                    if n == index {
+                        return args[begin..i].trim().to_string();
+                    }
+                    n += 1;
+                    begin = i + 1;
+                }
+                _ => {}
+            }
+        }
+        panic!("an emit's arguments could not be read: {}", &args[..args.len().min(80)]);
+    }
+
+    /// Every Rust file under `dir`.
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Item 163n: every app event the shell emits, by file and by the event as the source names it, and what it carries. A page's listener
+    /// whose target is Any hears every emit, `emit_to` another window included (locked tauri 2.12.7, src/event/listener.rs:360,
+    /// `match_any_or_filter`), and the ACL cannot narrow `listen` by name: so the second window's page, which may listen for the shell's two
+    /// hints, could hear any of these if a script there asked for it by name (its own source asks for two, `secondary.test.ts`). None is
+    /// read anywhere as a command, an answer or an approval, and no page can emit one. A new emit fails here until it is classed: one that
+    /// carries a person's words, a program's call or another window's content goes on a channel main's page makes instead, as the door's
+    /// calls and the snapshot have since item 163p, and dictation's words since the lead's review of 163n (`voice.rs`, which emits nothing
+    /// now). Tauri's own window events are not the shell's source and are not here (main's `dragDropEnabled` is false, so no dropped path
+    /// is one of them); the plugins' emits are the next pin's.
+    #[test]
+    fn every_app_event_the_shell_emits_is_known_and_classed() {
+        // (file, the event as its emit names it, what it carries)
+        let classed: [(&str, &str, &str); 9] = [
+            ("disk.rs", "EVENT", "data: the home volume's free bytes, where it is mounted and a level (`disk-level`)"),
+            ("lib.rs", "\"session-fg\"", "data: a terminal session's number and the agent program in front in it, such as `claude`"),
+            ("term_daemon/page.rs", "\"daemon-quit-ask\"", "data: how many terminals and agents the helper keeps running"),
+            ("term_link.rs", "\"term-link\"", "data: the terminal id a `manut://` link named, sent to main"),
+            ("tray.rs", "HIDDEN_EVENT", "nothing (`window-hidden`)"),
+            ("windows.rs", "\"windows-changed\"", "nothing: the other window's hint to read again"),
+            ("windows.rs", "\"windows-changed\"", "nothing: main's hint that its second window was destroyed"),
+            ("windows/focus.rs", "MENU_HINT", "nothing (`menu-close`): the request itself is taken once by command"),
+            ("windows/focus.rs", "CHANGED_HINT", "nothing (`windows-changed`): the second window's focus changed"),
+        ];
+        assert_eq!(crate::disk::EVENT, "disk-level");
+        assert_eq!(crate::tray::HIDDEN_EVENT, "window-hidden");
+        assert_eq!(focus::MENU_HINT, "menu-close");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        let (mut found, mut emitting) = (Vec::new(), Vec::new());
+        for path in files {
+            let file = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            // a file of tests alone (`#[cfg(test)] mod tests;`) emits nothing the app does
+            if file.ends_with("tests.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let code = source.split("#[cfg(test)]\nmod ").next().unwrap();
+            // a glob import of tauri would bring its emitter in without naming it
+            assert!(!code.contains("tauri::*") && !code.contains("tauri::{*"), "{file}");
+            // emitting on the app, a window or a webview needs Tauri's `Emitter` in scope, by name; agent_chat's `st.emit` is its own
+            // `Step::emit`, which only collects a chat's events for its channel
+            if !code.contains("Emitter") {
+                continue;
+            }
+            emitting.push(file.clone());
+            for event in events(code) {
+                found.push((file.clone(), event));
+            }
+        }
+        emitting.sort();
+        assert_eq!(emitting, ["disk.rs", "lib.rs", "term_daemon/page.rs", "term_link.rs", "tray.rs", "windows.rs", "windows/focus.rs"]);
+        found.sort();
+        let mut expected: Vec<(String, String)> = classed.iter().map(|(file, event, _)| (file.to_string(), event.to_string())).collect();
+        expected.sort();
+        assert_eq!(found, expected);
+    }
+
+    /// Item 163n, the lead's review of it: the pin above reads the shell's own source, and a plugin's emits are not there. Every Tauri plugin
+    /// the app is built with (`Cargo.toml`) is listed here with the version `Cargo.lock` holds and the app events its source emits at that
+    /// version, so a new plugin or a new version of one fails here until its source is read again. Wherever Cargo has a plugin's source
+    /// (it unpacks every crate it builds into its registry, so on any computer that built this test, every plugin built for its system),
+    /// the events are read from it as well, with the same reader as the shell's. One plugin emits: the deep-link plugin broadcasts every
+    /// URL opened with the app's scheme, whole, as `deep-link://new-url`, before the app reads it (an `app.emit` in its `on_event` on macOS,
+    /// and in `handle_cli_arguments`, which the single-instance plugin calls, on Windows and Linux; neither takes a target or an option), so
+    /// the second window's page could hear it by name. It cannot be aimed at main, and is a condition on turning the second window's switch
+    /// on (`docs/decisions/163n-window-final.md`).
+    #[test]
+    fn every_plugin_the_app_is_built_with_is_known_with_the_app_events_it_emits() {
+        // (crate, the version Cargo.lock holds, the events its source emits as each emit names them)
+        let known: [(&str, &str, &[&str]); 8] = [
+            ("tauri-plugin-deep-link", "2.6.3", &["\"deep-link://new-url\""]),
+            ("tauri-plugin-dialog", "2.8.4", &[]),
+            ("tauri-plugin-global-shortcut", "2.4.1", &[]),
+            ("tauri-plugin-notification", "2.8.1", &[]),
+            ("tauri-plugin-opener", "2.7.3", &[]),
+            ("tauri-plugin-process", "2.4.0", &[]),
+            // emits nothing itself: on Windows and Linux it hands a second launch's link to the deep-link plugin, which broadcasts it
+            ("tauri-plugin-single-instance", "2.5.5", &[]),
+            ("tauri-plugin-updater", "2.14.1", &[]),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let mut built: Vec<&str> = manifest
+            .lines()
+            .filter_map(|l| l.split_once(" = ").map(|(name, _)| name.trim()))
+            .filter(|name| name.starts_with("tauri-plugin-"))
+            .collect();
+        built.sort();
+        built.dedup();
+        assert_eq!(built, known.iter().map(|k| k.0).collect::<Vec<_>>(), "a plugin was added or taken away: read its source for app events");
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+        let locked = |name: &str| {
+            let head = format!("name = \"{name}\"\nversion = \"");
+            let rest = &lock[lock.find(&head).unwrap_or_else(|| panic!("{name} is not in Cargo.lock")) + head.len()..];
+            rest[..rest.find('"').unwrap()].to_string()
+        };
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".cargo"));
+        let registries: Vec<std::path::PathBuf> =
+            std::fs::read_dir(cargo_home.join("registry").join("src")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        let mut read = Vec::new();
+        for (name, version, emits) in known {
+            assert_eq!(locked(name), version, "{name} is at another version now: read its source for app events again, then change this list");
+            let Some(source) = registries.iter().map(|r| r.join(format!("{name}-{version}")).join("src")).find(|p| p.is_dir()) else { continue };
+            let mut files = Vec::new();
+            walk(&source, &mut files);
+            let mut found: Vec<String> = files
+                .iter()
+                .flat_map(|file| {
+                    // what runs, without the comments that describe an event by name
+                    let code: String = std::fs::read_to_string(file).unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+                    events(&code)
+                })
+                .collect();
+            found.sort();
+            found.dedup();
+            assert_eq!(found, emits.iter().map(|e| e.to_string()).collect::<Vec<_>>(), "{name} {version}");
+            read.push(name);
+        }
+        // the deep-link plugin is built on every system, so its source is always there to read; were it not found, nothing was read
+        assert!(read.contains(&"tauri-plugin-deep-link"), "no plugin's source was found under {}: set CARGO_HOME", cargo_home.display());
+    }
+}

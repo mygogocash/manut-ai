@@ -1,6 +1,7 @@
 // The side menu, as the design canvas draws it (`<nav class="sb">` in Main.dc.html and KitNavigation.dc.html, 196px
 // wide): the brand mark and Search, then New, Needs you (with the count of open asks), Team, Code, Artifacts, Customize and
-// History, a Recent list of the three newest threads, and at the foot the budget pill and the account row, which names
+// History, a Recent list of the three newest threads (while the code mode is open, the lanes in its place: MenuLanes.tsx,
+// item 167a), and at the foot the budget pill and the account row, which names
 // the person with their shop and opens Settings. New and the brand mark open Home. A person in two or more shops also has
 // the shop switcher at the end of the account row (ShopSwitcher.tsx), and is told above the row when their place in a
 // shop ended (docs/several-shops.md). It replaces the sidebar the fork took from Oh My Hermes (a search box, a tasks bar, a
@@ -23,6 +24,8 @@ import type { ShopRow } from "../lib/protocol";
 import { helpedShop, leftWords } from "../lib/shops";
 import { can } from "../runtime";
 import { selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type ShopsState } from "../state/store";
+import { useSessions } from "../sessions/sessions";
+import { terminalMark } from "../sessions/terminalState";
 import { AccountsWatcher } from "../settings/accounts/useAccounts";
 import { isDesktop } from "../settings/accounts/native";
 import { accountLabel, EMPTY_SHOP } from "../onboarding/shop";
@@ -34,6 +37,9 @@ import { RowsWatcher } from "./RowsWatcher";
 import { useInbox } from "./inbox";
 import { useRowSelect, useSelectionEscape } from "./useRowSelect";
 import { dragRef, type ThreadRef } from "../chat/box/threadContext";
+import { removeEntry } from "../threads/RemoveConversation";
+import type { ConversationRef } from "../threads/removeAsk";
+import { canRemove, type ThreadRow } from "../threads/types";
 
 type RowSelect = ReturnType<typeof useRowSelect>;
 import { togglePalette } from "../palette/state";
@@ -44,6 +50,12 @@ import { ModeLine } from "./ModeLine";
 import { ShopSwitcher } from "./ShopSwitcher";
 import { UpdateButton } from "./UpdateButton";
 import { satangText } from "../pages/job";
+import { setSideHidden, useSide } from "./sideState";
+import { keyedProps, keyShown, useKeys } from "../app/keyHints";
+import { isMacHere, type KeyAction } from "../app/keys";
+import { MenuLanesView, useMenuLanes, type MenuLanesProps } from "./MenuLanes";
+import { openLane } from "../code/Lanes";
+import { MachineRows } from "../machines/MachineRows";
 
 const LABEL: Record<MenuRow, Key> = {
   new: "menu.new",
@@ -70,6 +82,8 @@ export interface RecentItem {
   why?: string | null;
   /** The chat it is, for a drag onto an open chat's box (item 97); none: not draggable. */
   drag?: ThreadRef;
+  /** A conversation with Buddy (item 102l-6): its menu ends with Remove, which asks first. None for any other row. */
+  remove?: ConversationRef;
 }
 
 /** One chat of Recent: the row, and the menu of what can be done to it (Pin, Snooze, Done for now, Archive), to it alone or to every
@@ -78,7 +92,7 @@ function RecentRow({ item, select }: { item: RecentItem; select: RowSelect }) {
   const marks = useRowMarks();
   const keys = item.rowKey ? select.actsOn(item.rowKey) : [];
   const many = keys.length > 1;
-  const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys });
+  const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: item.remove ? removeEntry(item.remove) : undefined });
   const selected = select.selected(item.rowKey);
   return (
     <li className={`rec-li${item.place ? ` ${item.place}` : ""}${menu.isOpen ? " menu-open" : ""}`} data-place={item.place} data-flip={item.key} data-row-key={item.rowKey} data-sel={selected || undefined} onContextMenu={item.rowKey ? menu.onContextMenu : undefined}>
@@ -120,8 +134,12 @@ export function SideMenu({
   onRow,
   onSearch,
   onAccount,
+  onHide,
+  hidden = false,
   foot,
   budget = null,
+  lanes,
+  machines,
 }: {
   /** the row marked current, or none (a thread, Settings) */
   current: MenuRow | null;
@@ -143,25 +161,44 @@ export function SideMenu({
   onRow: (row: MenuRow) => void;
   onSearch: () => void;
   onAccount: () => void;
+  /** Hide the whole menu (the owner, 27 Nov 2026); SideShow at the top left brings it back */
+  onHide?: () => void;
+  /** the menu is hidden: off screen, it takes no focus and no clicks */
+  hidden?: boolean;
   /** what the runtime and this computer add above the account row: the disk chip, an update, which data this is */
   foot?: ReactNode;
   /** the shop's AI spend this month against its cap, in integer satang, when the runtime gives them; none draws no pill */
   budget?: Budget | null;
+  /** Every project's lanes (item 167a). While the Code row is current and a lane is listed they take the place of Recent and the
+   *  Working group, which are Buddy's chats; anywhere else, or with no lane listed, Recent is drawn as before. */
+  lanes?: MenuLanesProps;
+  /** The chats of the machines this desktop is connected to, each row marked with its machine (item 108e): a group under the
+   *  lanes or Recent, drawn only when there is one. */
+  machines?: ReactNode;
 }) {
+  const showLanes = current === "code" && !!lanes && lanes.groups.length > 0;
   // Recent and the Working group are one list to select in, in the order they are drawn
-  const order = [...recent, ...working].flatMap((r) => (r.rowKey ? [r.rowKey] : []));
+  const order = showLanes ? [] : [...recent, ...working].flatMap((r) => (r.rowKey ? [r.rowKey] : []));
   const select = useRowSelect("recent", order);
   useSelectionEscape();
+  // the person's keys for the buttons that have one, in their tooltips (item 167d)
+  const keys = useKeys();
+  const keyed = (label: string, a: KeyAction) => keyedProps(label, keyShown(keys, a, isMacHere()));
   return (
-    <nav className="sb" aria-label={t("menu.label")} data-testid="sidebar" data-select-scope="recent">
+    <nav className="sb" aria-label={t("menu.label")} data-testid="sidebar" data-select-scope="recent" inert={hidden} aria-hidden={hidden || undefined}>
       <div className="brand">
         {/* The mark leads where New does, as the canvas's mark links to Home. */}
         <button type="button" className="sb-home" aria-label={t("menu.home")} onClick={() => onRow("new")} data-testid="menu-home">
           <BrandMark />
         </button>
-        <button type="button" className="ib" aria-label={t("nav.search")} title={t("nav.search")} onClick={onSearch} data-testid="menu-search">
+        <button type="button" className="ib" aria-label={t("nav.search")} {...keyed(t("nav.search"), "search")} onClick={onSearch} data-testid="menu-search">
           <SearchGlyph />
         </button>
+        {onHide && (
+          <button type="button" className="ib" aria-label={t("side.hide")} {...keyed(t("side.hide"), "sidebar")} onClick={onHide} data-testid="menu-hide">
+            <Icon name="panel-left" />
+          </button>
+        )}
       </div>
       {MENU_ROWS.map((row) => (
         <button
@@ -181,7 +218,8 @@ export function SideMenu({
           )}
         </button>
       ))}
-      {recent.length > 0 && (
+      {showLanes && lanes && <MenuLanesView {...lanes} />}
+      {!showLanes && recent.length > 0 && (
         <>
           <div className="sb-h" id="menu-recent-h">
             {t("menu.recent")}
@@ -193,7 +231,7 @@ export function SideMenu({
           </ul>
         </>
       )}
-      {working.length > 0 && (
+      {!showLanes && working.length > 0 && (
         <>
           <div className="sb-h" id="menu-working-h">
             {t("menu.working")}
@@ -205,6 +243,7 @@ export function SideMenu({
           </ul>
         </>
       )}
+      {machines}
       <div className="sb-foot">
         {foot}
         {/* Who uses the app, and their settings. The canvas names the owner and the shop here ("Fon, Baan Mali"): the
@@ -222,7 +261,7 @@ export function SideMenu({
             numbers. */}
         {budget && <BudgetPill budget={budget} />}
         <div className="acct-row">
-          <button type="button" className="acct" aria-current={settings ? "page" : undefined} title={t("nav.settings")} onClick={onAccount} data-testid="nav-settings">
+          <button type="button" className="acct" aria-current={settings ? "page" : undefined} {...keyed(t("nav.settings"), "settings")} onClick={onAccount} data-testid="nav-settings">
             <span className="av" aria-hidden="true">
               {account.initial}
             </span>
@@ -251,7 +290,7 @@ export interface Budget {
 
 /** "฿186 of ฿300", the canvas's `.planp` in the menu's foot. Anything that is not two whole, non-negative amounts draws
  *  nothing rather than a guess. */
-export function BudgetPill({ budget }: { budget: Budget }) {
+function BudgetPill({ budget }: { budget: Budget }) {
   const ok = (n: number) => Number.isSafeInteger(n) && n >= 0;
   if (!ok(budget.spentSatang) || !ok(budget.capSatang)) return null;
   const words = { spent: satangText(budget.spentSatang), cap: satangText(budget.capSatang) };
@@ -269,13 +308,15 @@ export function shopNotice(shops: Pick<ShopsState, "left" | "dismissed">, dismis
 }
 
 export function Sidebar() {
+  const side = useSide();
   const s = useStore();
+  const sessions = useSessions();
   const members = selectSidebarBots(s).map((b) => b.name);
   const untitled = t("thread.untitled");
   const marks = useRowMarks();
   const inbox = useInbox();
   const parts = recentParts(s.threads, members, marks, (bot, row) => rowStatus(s, bot, row) === "needs_you", Date.now(), 3, { working: (bot, row) => rowStatus(s, bot, row) === "running", group: inbox.working });
-  const item = (place: RecentItem["place"]) => (r: { bot: string; thread: string; title: string; working?: boolean }): RecentItem => ({
+  const item = (place: RecentItem["place"]) => (r: { bot: string; thread: string; title: string; working?: boolean; kind?: ThreadRow["kind"] }): RecentItem => ({
     key: `${r.bot}:${r.thread}`,
     title: r.title || untitled,
     open: () => void s.openThread(r.bot, r.thread),
@@ -284,16 +325,20 @@ export function Sidebar() {
     working: r.working,
     why: place === "settled" ? settledWhy(marks[threadRowKey(r.bot, r.thread)]) : null,
     drag: { kind: "thread", bot: r.bot, thread: r.thread },
+    ...(canRemove(r) ? { remove: { bot: r.bot, thread: r.thread, title: r.title || untitled } } : {}),
   });
   const recent = [...parts.pinned.map(item("pinned")), ...parts.recent.map(item(undefined)), ...parts.settled.map(item("settled"))];
   // New (and the brand mark) opens Home; every other row opens its own page.
   const go = (row: MenuRow) => s.openPage(rowPage(row));
+  const current = currentRow(s.ui, s.selectedBot);
+  // the lanes are read only while the code mode is open, where they are drawn
+  const lanes = useMenuLanes(current === "code", !side.hidden);
   return (
     <>
     <RowsWatcher />
     <SideMenu
-      current={currentRow(s.ui, s.selectedBot)}
-      needs={selectAsks(s).length}
+      current={current}
+      needs={selectAsks(s).length + sessions.list.filter((r) => terminalMark(r)?.status === "needs_you").length}
       recent={recent}
       working={parts.working.map(item(undefined))}
       settings={s.ui.view === "settings"}
@@ -303,7 +348,11 @@ export function Sidebar() {
       notice={shopNotice(s.shops, s.dismissShopNotice)}
       onRow={go}
       onSearch={() => togglePalette()}
+      onHide={() => setSideHidden(true)}
+      hidden={side.hidden}
       onAccount={() => s.openSettings()}
+      lanes={{ groups: lanes.groups, marks: lanes.marks, open: s.ui.view === "session" ? s.ui.session : null, onOpen: openLane }}
+      machines={<MachineRows variant="menu" />}
       foot={
         <>
           {/* A chip when the home folder's volume is low on space (src/lib/disk.ts), and nothing while it is fine. */}

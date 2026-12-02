@@ -6,7 +6,7 @@ export const termpanel: Record<keyof typeof en, string> = {
   "termpanel.tabs": "ターミナルのタブ",
   "termpanel.newTab": "新しいターミナル",
   "termpanel.closeTab": "{name} を閉じる",
-  "termpanel.hide": "ターミナルを隠す (Ctrl+`)",
+  "termpanel.hide": "ターミナルを隠す",
   "termpanel.resize": "ターミナルの高さ",
   "termpanel.home": "ホームフォルダ",
   "termpanel.ended": "シェルが終了しました",
@@ -15,4 +15,7 @@ export const termpanel: Record<keyof typeof en, string> = {
   "termpanel.divider": "ペインのサイズ変更（ダブルクリックで均等）",
   "termpanel.rang": "ベルが鳴りました",
   "termpanel.splitRight": "右に分割（{keys}）",
+  "termpanel.splitRightAction": "Split right",
+  "termpanel.splitDownAction": "Split down",
+  "termpanel.shellReturn": "Press {key} to start a new shell.",
 };

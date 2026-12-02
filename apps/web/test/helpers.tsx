@@ -18,6 +18,8 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     getQuestions: missing("getQuestions"),
     answerQuestion: missing("answerQuestion"),
     createLineConnection: missing("createLineConnection"),
+    getFlags: missing("getFlags"),
+    setFlag: missing("setFlag"),
     listMessages: missing("listMessages"),
     proposeReply: missing("proposeReply"),
     listActions: missing("listActions"),
@@ -29,6 +31,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     decideDeletion: missing("decideDeletion"),
     recordSubscriptionPayment: missing("recordSubscriptionPayment"),
     listSubscriptionPayments: missing("listSubscriptionPayments"),
+    createSubscriptionCheckout: missing("createSubscriptionCheckout"),
     getGate: missing("getGate"),
     setGateCohort: missing("setGateCohort"),
     listAudit: missing("listAudit"),
@@ -72,6 +75,12 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     webApprovals: missing("webApprovals"),
     webDecide: missing("webDecide"),
     webSignOut: missing("webSignOut"),
+    getOwnerLine: missing("getOwnerLine"),
+    setOwnerLineAccount: missing("setOwnerLineAccount"),
+    createOwnerLinkCode: missing("createOwnerLinkCode"),
+    unlinkOwnerLine: missing("unlinkOwnerLine"),
+    retryOwnerCard: missing("retryOwnerCard"),
+    deliverOwnerLineWebhook: missing("deliverOwnerLineWebhook"),
     ...overrides,
   };
 }
@@ -106,7 +115,7 @@ export function renderWithApi(ui: ReactElement, api: PilotApi, mode: ApiMode = "
   return render(<ApiProvider value={{ api, mode }}>{ui}</ApiProvider>);
 }
 
-export type CapturedDownload = { name: string; href: string; attached: boolean };
+type CapturedDownload = { name: string; href: string; attached: boolean };
 
 /// Records every file the page hands to the browser. jsdom has no object URLs and does not follow links, so
 /// this stands in for both: each Blob is kept, and a click on a link records its file name instead of

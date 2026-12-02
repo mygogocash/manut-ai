@@ -1,0 +1,440 @@
+/* A second window's screens (item 163f, SecondaryView.tsx): one centred message in the app's own tokens, text only, with no move and
+   nothing to press; and, once main has answered, the lane view of item 163g (LaneView.tsx, the rules from `.lane` below). */
+.second {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 32px;
+  text-align: center;
+  color: var(--body);
+  background: var(--bg);
+}
+.second-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.second-note {
+  max-width: 44ch;
+  color: var(--muted);
+}
+
+/* The lane in its own window (item 163g): a header, the conversation, the box. Everything drawn is text. Nothing moves, so there is no
+   motion to reduce, and the window's own colours are the app's tokens in dark or light. */
+.second.lane {
+  display: flex;
+  flex-direction: column;
+  place-content: initial;
+  justify-items: initial;
+  gap: 0;
+  padding: 0;
+  text-align: start;
+  min-height: 0;
+}
+.lane-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.lane-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lane-banner {
+  padding: 6px 16px;
+  color: var(--muted);
+  background: var(--raise);
+  border-bottom: 1px solid var(--line);
+}
+.lane-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lane-row,
+.lane-older {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.lane-older {
+  color: var(--muted);
+}
+.lane-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+}
+.lane-ask-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* the whole of what the ask is for: never cut, wrapped, and read as code */
+.lane-ask-action {
+  font-family: var(--aui-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--body);
+}
+.lane-ask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lane-ask-state {
+  color: var(--muted);
+}
+.lane-note {
+  min-height: 1.5em;
+  flex: 1;
+  color: var(--muted);
+}
+.lane-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--line);
+}
+.lane-input {
+  width: 100%;
+  resize: none;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+}
+.lane-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* a box whose words the window may not change (item 163o: the draft holds a key main hid): it reads as a copy, not as a field to type in */
+.lane-input[readonly] {
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
+.lane-box-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lane-act {
+  padding: 5px 12px;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--rad-sm);
+}
+.lane-act:hover:not(:disabled) {
+  background: var(--hover);
+}
+.lane-act.primary {
+  color: var(--aui-on-primary);
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+}
+.lane-act:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.lane-act:disabled {
+  opacity: 0.5;
+}
+
+/* The lane beside its pane (item 163h): the conversation and its box in one column, the pane in the other, side by side while the window is
+   wide and one above the other when it is not. The pane's own classes are the window's tokens; the preview's frame and the Design panel are
+   the main window's component (code/designFrame.tsx), drawn here with the classes it carries. */
+.lane-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.lane-body.with-pane {
+  grid-template-columns: minmax(300px, 1fr) minmax(300px, 44%);
+}
+.lane-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.second-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+}
+.second-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.second-chip[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--hover);
+  border-color: var(--ink);
+}
+.second-pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+.second-pane-note {
+  color: var(--muted);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.second-pane-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--aui-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--body);
+}
+.second-pane .mono {
+  font-family: var(--aui-font-mono);
+}
+.pd-add {
+  color: var(--ok);
+}
+.pd-del {
+  color: var(--danger);
+}
+.pd-hunk {
+  color: var(--muted);
+}
+.second-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.second-file {
+  width: 100%;
+  padding: 3px 6px;
+  text-align: start;
+  font-size: 12px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  border-radius: var(--rad-sm);
+}
+.second-file:hover {
+  background: var(--hover);
+}
+.second-file:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.second-file-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.second-file-path {
+  align-self: center;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.second-editor {
+  width: 100%;
+  min-height: 260px;
+  resize: vertical;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+  tab-size: 2;
+  color: var(--ink);
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+}
+.second-editor:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.second-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--raise);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--rad);
+}
+.second-pane .lp-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* the main window's Design buttons, in the window's own button look */
+.second-pane .btn {
+  padding: 5px 12px;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--rad-sm);
+}
+.second-pane .btn.dark {
+  color: var(--aui-on-primary);
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+}
+.second-pane .btn:disabled {
+  opacity: 0.5;
+}
+.second-pane .lp-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+}
+.second-pane .lp-box p,
+.second-pane .lp-box pre {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.second-pane .lp-design-note textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
+}
+.second-pane .lp-page {
+  display: flex;
+  min-height: 320px;
+  overflow: hidden;
+}
+.second-pane .lp-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}
+.second-pane .lp-frame-note {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .lane-body.with-pane {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(260px, 1fr) minmax(260px, 1fr);
+    overflow-y: auto;
+  }
+  .second-pane {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* A session terminal in the second window (item 163j, TerminalView.tsx): a bar with one button, a note when there is something to say,
+   and the terminal filling the rest. The box and its host are sessions.css's `.term-wrap`, `.term-box` and `.term-host`, which this
+   window does not load; applyLook (term/look.ts) sets --term-pad and --term-bg on the wrap, as it does in the main window. */
+.second-term {
+  display: flex;
+  flex-direction: column;
+  place-content: initial;
+  justify-items: initial;
+  gap: 0;
+  padding: 0;
+  text-align: left;
+}
+.second-term-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line, color-mix(in srgb, var(--ink) 12%, transparent));
+}
+.second-term-status {
+  min-height: 1.4em;
+  color: var(--muted);
+}
+.second-term-return {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--line, color-mix(in srgb, var(--ink) 20%, transparent));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.second-term-return:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.second-term-note {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--ink) 6%, var(--bg));
+}
+.second-term .term-wrap {
+  --term-pad: 16px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: calc(var(--term-pad) * 0.875) calc(var(--term-pad) * 0.375) calc(var(--term-pad) * 0.5) var(--term-pad);
+  background: var(--term-bg, var(--bg));
+}
+.second-term .term-box {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+.second-term .term-host {
+  position: absolute;
+  inset: 0;
+}
+.second-term .term-host .xterm {
+  height: 100%;
+}
+.second-term .term-host .xterm:not(.allow-transparency) .xterm-viewport {
+  background-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}

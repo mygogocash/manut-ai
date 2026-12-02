@@ -166,3 +166,18 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+/* A permission's name beside its switch (Terminal and Manage, on a connection at Work). */
+.rm .rm-perm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* The level control keeps its shape. What does not fit beside it (the named switches, Unpair) goes on a second line. */
+.rm .st-pair {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.rm .st-pair .ui-modes {
+  flex-shrink: 0;
+}

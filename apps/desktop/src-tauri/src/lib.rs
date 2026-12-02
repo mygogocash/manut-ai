@@ -12,10 +12,12 @@ mod appimage;
 mod ask_tool;
 mod buddy_chat;
 mod claude_usage;
+mod terminal_status;
 mod credits;
 mod computer;
 mod custom_agents;
 mod disk;
+mod design_mode;
 mod dsh_chat;
 mod fg;
 mod folder_open;
@@ -27,12 +29,22 @@ mod lane;
 mod lane_clean;
 mod lane_config;
 mod lane_diff;
+mod lane_files;
 mod lane_helper;
 mod lane_land;
+mod lane_remote;
+mod lane_scripts;
+mod lane_source;
 mod lock;
 mod machine;
+mod machine_keys;
+mod machine_passkey;
+mod machine_project;
+mod move_project;
+mod omp_asks;
 mod outside_use;
 mod past_chats;
+mod zst;
 mod import_past;
 mod new_project;
 mod project_icon;
@@ -40,28 +52,38 @@ mod project_notes;
 mod platform;
 mod outpost;
 mod power;
+mod run_as_machine;
 mod review;
 mod preview;
+mod preview_view;
 mod pulls;
+mod pull_review;
+mod pull_replies;
+mod pull_stacks;
 mod pulls_other;
 mod providers;
 mod remote_door;
+mod local_door;
+mod local_socket;
 mod remote_keys;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod running;
 mod session_files;
 mod sessions;
+mod terminal_scripts;
 mod report_system;
 mod source_tools;
 mod shop_cache;
 mod shop_cache_key;
+mod simulators;
 mod skill_links;
 mod tailscale;
 mod tailscale_serve;
 mod tasks;
 mod title_run;
 mod term_history;
+pub mod term_daemon;
 mod term_import;
 mod term_link;
 mod term_share;
@@ -69,7 +91,9 @@ mod this_host;
 mod threads_mcp;
 mod tray;
 mod turn_files;
+mod update_channel;
 mod voice;
+mod windows;
 mod workflows;
 
 use std::path::PathBuf;
@@ -467,35 +491,60 @@ async fn session_start(
 }
 
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
-/// never by the page) in `cwd` when that is an existing folder, else home. The page sends a folder and a size only;
-/// the session is then written, acknowledged, resized and closed with the `session_*` commands like any other.
+/// never by the page) in `cwd` when that is an existing folder, else home. An optional saved script checks the whole
+/// list before starting and refuses a missing folder instead of falling back. The session then uses the existing
+/// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's: only its shell may run in
+/// the terminal helper, which a later page takes up again; the panel's runs in the app (`Sessions::start_shell_as`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn shell_start(
     app: AppHandle,
     shell: State<'_, Shell>,
     cwd: Option<String>,
     shell_id: Option<String>,
+    script: Option<terminal_scripts::Launch>,
+    kept: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
     on_exit: Channel<Option<u32>>,
 ) -> Result<ShellStarted, String> {
     let sessions = shell.sessions.clone();
+    let kept = kept.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
-        let (id, at, missing) = sessions.start_shell(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })?;
+        let sink = move |ev| match ev {
+            Output::Data(b) => { let _ = on_data.send(InvokeResponseBody::Raw(b)); }
+            Output::Exit(code) => { let _ = on_exit.send(code); }
+        };
+        let (id, at, missing) = if let Some(script) = script {
+            terminal_scripts::start_with(&script, |typed| {
+                // A script must never silently run in home when its chosen folder has disappeared.
+                let folder = cwd.as_deref().ok_or("terminal_script_folder")?;
+                if !std::path::Path::new(folder).is_absolute() || !std::path::Path::new(folder).is_dir() {
+                    return Err("terminal_script_folder".into());
+                }
+                let started = sessions.start_shell_as(Some(folder), shell_id.as_deref(), &home, cols, rows, kept, sink)?;
+                if let Err(e) = sessions.write(started.0, typed.as_bytes()) {
+                    sessions.close(started.0);
+                    return Err(e);
+                }
+                Ok(started)
+            })?
+        } else {
+            sessions.start_shell_as(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, kept, sink)?
+        };
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Save and Run use the same refusal as the shell start. No commands or argument values are returned in an error.
+#[tauri::command]
+fn terminal_script_check(commands: Vec<String>, mode: terminal_scripts::Mode) -> Result<(), String> {
+    terminal_scripts::check(&commands, mode)
 }
 
 /// The shells a TERMINALS Shell row may run (`sessions::shells_available`: fixed candidates whose files exist, the
@@ -545,6 +594,22 @@ struct ShellStarted {
 async fn running_list(shell: State<'_, Shell>) -> Result<Vec<running::Row>, String> {
     let roots = running::roots_of(&shell.sessions, &shell.chats, &shell.previews);
     tauri::async_runtime::spawn_blocking(move || running::list(&roots)).await.map_err(|e| e.to_string())?
+}
+
+/// The page sends no pid, port or folder. Every listener comes from a shell-owned session tree.
+#[tauri::command]
+async fn lane_ports(shell: State<'_, Shell>) -> Result<Vec<running::PortRow>, String> {
+    let home = user_home()?;
+    let roots = running::roots_of(&shell.sessions, &shell.chats, &shell.previews);
+    tauri::async_runtime::spawn_blocking(move || running::lane_ports(&home, &roots)).await.map_err(|e| e.to_string())?
+}
+
+/// An on-demand reading only. The shell chooses its own session roots; the page cannot supply a pid to inspect.
+#[tauri::command]
+async fn running_resources(shell: State<'_, Shell>, meter: State<'_, Arc<std::sync::Mutex<running::ResourceMeter>>>, reset: bool) -> Result<running::ResourceSnapshot, String> {
+    let roots = running::roots_of(&shell.sessions, &shell.chats, &shell.previews);
+    let meter = meter.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || meter.lock().map_err(|_| "resource meter is locked".to_string())?.read(&roots, reset)).await.map_err(|e| e.to_string())?
 }
 
 /// Stop one command of those and everything it started: `stopping` once each is told to end (what still runs a few
@@ -695,12 +760,80 @@ async fn remote_keys_touch_device(id: String, last_seen: u64, sign_count: u32) -
         .map_err(|_| "keychain".to_string())?
 }
 
+/// Sets what a paired phone may do from afar (item 108b), from Settings, switch on or off. A level this build does not
+/// know does not deserialize, and Terminal or Manage without Work is refused (`invalid`), so nothing is widened by a
+/// value the page sent; refused (`not_found`) for a phone not kept.
+#[tauri::command]
+async fn remote_keys_set_level(id: String, level: remote_keys::Level, terminal: bool, manage: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || remote_keys::set_level(&id, level, terminal, manage))
+        .await
+        .map_err(|_| "keychain".to_string())?
+}
+
 /// Forgets a phone at Unpair, its K and passkey with it.
 #[tauri::command]
 async fn remote_keys_remove_device(id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || remote_keys::change(|doc| Ok(remote_keys::without_device(doc, &id))))
         .await
         .map_err(|_| "keychain".to_string())?
+}
+
+/// What the keychain keeps for reaching other machines (machine_keys.rs), as the page is given it: each machine's ids, door
+/// token and K, and never the passkey's private half; null when none is kept. `unavailable` on a computer with no keychain
+/// support, where the page keeps nothing. Reading makes nothing.
+#[tauri::command]
+async fn machine_keys_read() -> Result<Option<String>, String> {
+    let text = tauri::async_runtime::spawn_blocking(machine_keys::read).await.map_err(|_| "keychain".to_string())??;
+    Ok(text.map(|t| t.as_str().to_owned()))
+}
+
+/// Opens (for at most five minutes) or closes the shell's window for pairing one machine, while the page shows a pairing.
+#[tauri::command]
+fn machine_pairing(open: bool) {
+    machine_keys::set_pairing(open);
+}
+
+/// Makes a key for the machine being paired, after the person's own unlock (Touch ID or the login password), and answers
+/// as a passkey's creation does. Refused (`no_pairing`) outside an open window; `cancelled` when the sheet was closed.
+#[tauri::command]
+async fn machine_passkey_make(request: machine_keys::MakeRequest) -> Result<machine_keys::Registration, String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::make_passkey(&request)).await.map_err(|_| "keychain".to_string())?
+}
+
+/// Keeps a machine the page says is paired, with the key the shell made for it, spending the open window. Refused
+/// (`no_pairing`) with no window or another key, `invalid` for a malformed record, `exists` or `credential_taken` for one held.
+#[tauri::command]
+async fn machine_keys_add(machine: machine_keys::MachineIn) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::add_machine(machine)).await.map_err(|_| "keychain".to_string())?
+}
+
+/// Signs one 32-byte challenge with a machine's key, after the person's own unlock, and answers as a passkey's answer does.
+/// Refused for a credential not kept (`not_found`) and another relying party (`wrong_rp`); `cancelled` when the sheet was closed.
+#[tauri::command]
+async fn machine_passkey_sign(request: machine_keys::SignRequest) -> Result<machine_keys::Assertion, String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::sign_passkey(&request)).await.map_err(|_| "keychain".to_string())?
+}
+
+/// Keeps a machine's tailnet door, or drops it with null; only the door's one port under a plain `ts.net` name.
+#[tauri::command]
+async fn machine_keys_road(host: String, road: Option<machine_keys::Road>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::change(|doc| machine_keys::with_road(doc, &host, road)))
+        .await
+        .map_err(|_| "keychain".to_string())?
+}
+
+/// Forgets a machine, K and the passkey's key with it.
+#[tauri::command]
+async fn machine_keys_remove(host: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::change(|doc| Ok(machine_keys::without_machine(doc, &host))))
+        .await
+        .map_err(|_| "keychain".to_string())?
+}
+
+/// Marks a pairing code's door as started on this desktop, and says whether it was new.
+#[tauri::command]
+async fn machine_keys_spend(door: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::spend(&door)).await.map_err(|_| "keychain".to_string())?
 }
 
 /// Keystrokes (and pastes) from the terminal view into session `id`.
@@ -730,12 +863,91 @@ async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Stop every session. `main.tsx` calls this once per page load, before any UI renders, so a reloaded
-/// window leaves nothing running unseen.
+/// Stop every session the helper does not keep. The page calls this once per page load, before any UI renders, so a
+/// reloaded window leaves nothing running unseen. The terminals the helper keeps (item 153, behind its switch) are let go
+/// of and never ended: the new page adopts them (`daemon_adopt`). With the switch off nothing is kept, so this stops every
+/// session, as it always did.
 #[tauri::command]
 async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || sessions.close_all()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || sessions.close_unkept()).await.map_err(|e| e.to_string())
+}
+
+// ---- the terminal helper, page-facing (item 153f). These `daemon_*` commands are the only ones that reach it, and each
+// ---- answers with names and numbers: no path, key, frame or descriptor of the helper (rule S12, pinned in
+// ---- `term_daemon/page.rs`). Everything they decide is decided there.
+
+/// Where the helper stands, read only: the saved switch and quit answer, the helper's state and version from its own files,
+/// what it said of its own health (item 153i) and, when the switch is on and a helper already runs, what it keeps. Never
+/// starts a helper.
+#[tauri::command]
+async fn daemon_status(shell: State<'_, Shell>) -> Result<term_daemon::settings::Status, String> {
+    let sessions = shell.sessions.clone();
+    let home = user_home().unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || term_daemon::page::status(&home, &sessions)).await.map_err(|e| e.to_string())
+}
+
+/// Take up a terminal the helper keeps (named by an id `daemon_status` listed) for a new page. The answer is the
+/// terminal's replay and modes (`term_daemon::page`), and only the output after them reaches `on_data`, the exit `on_exit`.
+/// The terminal is then used through the existing `session_*` commands. `gone` when the helper no longer has it.
+#[tauri::command]
+async fn daemon_adopt(app: AppHandle, shell: State<'_, Shell>, id: String, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<tauri::ipc::Response, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let sessions = shell.sessions.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let (local, bytes) = term_daemon::page::adopt(&sessions, &id, move |ev| match ev {
+                Output::Data(b) => {
+                    let _ = on_data.send(InvokeResponseBody::Raw(b));
+                }
+                Output::Exit(code) => {
+                    let _ = on_exit.send(code);
+                }
+            })?;
+            watch_foreground(&sessions, &app, local);
+            Ok(tauri::ipc::Response::new(bytes))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, shell, id, on_data, on_exit);
+        Err("unavailable".to_string())
+    }
+}
+
+/// The one press that ends the helper's programs on purpose (rule S9): Settings' Stop everything (item 153f) and a degraded
+/// helper's Restart (item 153i) both come here, behind a card that names how many run. `count` is the number the card
+/// showed; the shell ends exactly that many or none, and says which (`count_changed` carries the number that runs now).
+#[tauri::command]
+async fn daemon_stop(shell: State<'_, Shell>, count: usize) -> Result<term_daemon::page::StopResult, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || term_daemon::page::stop(&sessions, count)).await.map_err(|e| e.to_string())
+}
+
+/// Settings, Terminal: the saved switch and the quit answer (`ask`, `keep` or `stop`). Ends nothing.
+#[tauri::command]
+fn daemon_set(app: AppHandle, on: Option<bool>, quit: Option<String>) -> Result<term_daemon::page::Switch, String> {
+    let switch = term_daemon::page::set(&user_home()?, on, quit.as_deref())?;
+    // The machine's consent sheet gains the helper's line while the switch is on, so a yes given to it without the line stops
+    // counting now: the keep-awake and the tray hear whether this Mac still runs as a machine (item 153i, train 18).
+    if on.is_some() {
+        machine_apply(&app);
+    }
+    Ok(switch)
+}
+
+/// The quit card's answer (`keep`, `stop` or `cancel`; `always` saves it). Taken only after the shell asked.
+#[tauri::command]
+fn daemon_quit(app: AppHandle, answer: String, always: Option<bool>) -> Result<(), String> {
+    term_daemon::page::answer(&app, &answer, always.unwrap_or(false))
+}
+
+#[tauri::command]
+async fn terminal_state(shell: State<'_, Shell>, id: u32) -> Result<Option<terminal_status::Record>, String> {
+    let home = user_home()?;
+    Ok(shell.sessions.terminal_state(id, &home))
 }
 
 /// Start allow-listed agent `agent` in folder `cwd` as a chat: its structured mode (the fixed arguments in
@@ -746,7 +958,7 @@ async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 /// one) cross from the UI.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, kept: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The same account as a terminal session of this agent: its home variable, or nothing ("This computer"), with the
@@ -761,7 +973,7 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
             ("claude", Some(s)) => user_home().and_then(|h| session_files::session_dir(&h, s)).ok(),
             _ => None,
         };
-        chats.start_agent_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), move |out| {
+        chats.start_lane_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), fork.unwrap_or(false), session.as_deref(), adopt_only.unwrap_or(false), kept.unwrap_or(false), move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -954,6 +1166,53 @@ async fn pulls_view(boards: State<'_, Arc<pulls::Boards>>, source: String, repo:
     tauri::async_runtime::spawn_blocking(move || b.detail(src, &repo, number)).await.map_err(|e| e.to_string())?
 }
 
+/// Item 151 reads a GitHub diff or review query only. The typed number never becomes CLI text unchecked.
+#[tauri::command]
+async fn pulls_diff(request: pull_review::Request) -> Result<pull_review::Diff, String> {
+    tauri::async_runtime::spawn_blocking(move || pull_review::diff(request)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_stack_read(asks: State<'_, Arc<pull_stacks::Ledger>>, repo: String) -> Result<pull_stacks::Snapshot, String> {
+    let asks = asks.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || asks.read(&repo)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn pull_stack_ask(asks: State<'_, Arc<pull_stacks::Ledger>>, request: pull_stacks::Request) -> Result<pull_stacks::Ask, String> {
+    let asks = asks.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || asks.ask(request)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn pull_stack_settle(asks: State<'_, Arc<pull_stacks::Ledger>>, approval: serde_json::Value) -> Result<pull_stacks::Done, String> {
+    let asks = asks.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || asks.settle(approval)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn pull_stack_withdraw(asks: State<'_, Arc<pull_stacks::Ledger>>, id: String) -> Result<(), String> { asks.withdraw(&id); Ok(()) }
+
+#[tauri::command]
+async fn pull_action_ask(asks: State<'_, Arc<pull_replies::Ledger>>, request: pull_replies::Request) -> Result<pull_replies::Ask, String> {
+    let l = Arc::clone(&asks);
+    tauri::async_runtime::spawn_blocking(move || l.ask(request)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_action_settle(asks: State<'_, Arc<pull_replies::Ledger>>, approval: serde_json::Value) -> Result<pull_replies::Done, String> {
+    let l = Arc::clone(&asks);
+    tauri::async_runtime::spawn_blocking(move || l.settle(approval)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_action_withdraw(asks: State<'_, Arc<pull_replies::Ledger>>, id: String) -> Result<(), String> {
+    asks.withdraw(&id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn pulls_comments(request: pull_review::Request) -> Result<pull_review::Comments, String> {
+    tauri::async_runtime::spawn_blocking(move || pull_review::comments(request)).await.map_err(|e| e.to_string())?
+}
+
 /// Pull requests: the merge methods `repo` allows (GitHub's answer; all three otherwise). Only reads.
 #[tauri::command]
 async fn pulls_methods(boards: State<'_, Arc<pulls::Boards>>, source: String, repo: String) -> Result<pulls::Methods, String> {
@@ -1002,6 +1261,20 @@ async fn lane_worktree(cwd: String, names: Vec<String>, start: Option<lane::Star
     let home = user_home()?;
     let start = start.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || lane::make_with(&home, std::path::Path::new(&cwd), &names, &start)).await.map_err(|e| e.to_string())?
+}
+
+/// An independent lane from the source lane's current files, using item 102f's snapshot. No agent starts here.
+#[tauri::command]
+async fn lane_fork_worktree(source: String, names: Vec<String>) -> Result<lane::Made, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_helper::fork(&home, &source, &names)).await.map_err(|e| e.to_string())?
+}
+
+/// Local and remote branches already known to this project. This reads refs and never fetches.
+#[tauri::command]
+async fn lane_branches(cwd: String) -> Result<Vec<lane_source::Branch>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_source::branches(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())?
 }
 
 /// A helper lane's own working folder (item 102f, lane_helper.rs; docs/several-agents.md R8): a snapshot of the lead lane's
@@ -1292,12 +1565,121 @@ async fn lane_projects() -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || lane::projects(&home)).await.map_err(|e| e.to_string())
 }
 
+/// A known project's cross-machine identity. It only reads local git, through the app's guarded runner.
+#[tauri::command]
+async fn machine_project(cwd: String) -> Result<Option<machine_project::Identity>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || machine_project::read(&home, std::path::Path::new(&cwd))).await.map_err(|_| "unread".to_string())
+}
+
+/// Moving a project to another machine (item 108i, move_project.rs). Each reads or writes only what that module's rules allow: the
+/// source is only read, the target's folder must not exist yet, and the one thing removed is the move's own staging folder.
+/// What would go from the project at `cwd`, for the branches picked.
+#[tauri::command]
+async fn move_scan(cwd: String, picked: Vec<String>) -> Result<move_project::Scan, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::scan(&home, std::path::Path::new(&cwd), &picked)).await.map_err(|e| e.to_string())?
+}
+
+/// Reads the project again and makes the bundle and the patch in a staging folder of the app's own; `limit` is the most bytes the bundle may be.
+#[tauri::command]
+async fn move_pack(cwd: String, picked: Vec<String>, limit: u64) -> Result<move_project::Packed, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::pack(&home, std::path::Path::new(&cwd), &picked, limit)).await.map_err(|e| e.to_string())?
+}
+
+/// One chunk (base64url) of a part of a packed move, named by the plan's own part and index.
+#[tauri::command]
+async fn move_read(staging: String, part: String, index: usize, offset: u64) -> Result<move_project::Chunk, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::read(&home, &staging, &part, index, offset)).await.map_err(|e| e.to_string())?
+}
+
+/// Whether a folder may be the new project's: it must not exist, and lies one level below a folder in the person's home.
+#[tauri::command]
+async fn move_folder(folder: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::check_folder(&home, &folder).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
+}
+
+/// A staging folder for the move this machine is about to receive.
+#[tauri::command]
+async fn move_begin() -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::begin(&home)).await.map_err(|e| e.to_string())?
+}
+
+/// Keeps the plan the person's passkeys were bound to, with the bundle's size and hash, or refuses it whole.
+#[tauri::command]
+async fn move_plan(staging: String, plan: move_project::Plan, bundle: move_project::BundleInfo) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::plan(&home, &staging, &plan, &bundle)).await.map_err(|e| e.to_string())?
+}
+
+/// Appends one chunk (base64url) to a part of the move being received.
+#[tauri::command]
+async fn move_write(staging: String, part: String, index: usize, offset: u64, data: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::write(&home, &staging, &part, index, offset, &data)).await.map_err(|e| e.to_string())?
+}
+
+/// Builds the project from what arrived and puts it in the new folder, or builds nothing.
+#[tauri::command]
+async fn move_finish(staging: String, folder: String) -> Result<move_project::Moved, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::finish(&home, &staging, &folder)).await.map_err(|e| e.to_string())?
+}
+
+/// Takes away one staging folder of the move's own, and nothing else.
+#[tauri::command]
+async fn move_forget(staging: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::forget(&home, &staging)).await.map_err(|e| e.to_string())?
+}
+
 /// Removes a lane's working folder the app made, and its branch when asked, once what is there is what the person saw
 /// (`ask`: the changed files and the commits they said may go; lane.rs). Refuses anything the app did not make.
 #[tauri::command]
 async fn lane_remove(worktree: String, ask: lane::RemoveAsk) -> Result<lane::Removed, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || lane::remove(&home, &worktree, &ask)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_read(worktree: String) -> Result<lane_scripts::View, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::read(&home, &worktree)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_allow(worktree: String, kind: String, hash: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::allow(&home, &worktree, &kind, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_skip(worktree: String, hash: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::skip(&home, &worktree, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: String, hash: String, on_event: Channel<String>) -> Result<lane_scripts::ResultOf, String> {
+    let home = user_home()?;
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::execute(&home, &worktree, &kind, &hash, sessions, move |text| { let _ = on_event.send(text); })).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let home = user_home()?;
+    let previews = shell.previews.clone();
+    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &env, move |out| {
+        let _ = on_event.send(match out {
+            preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
+            preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
+        });
+    })).await.map_err(|e| e.to_string())?
 }
 
 /// The main branch moving while Kit worked, for the Code page's lane (src/code/moved.ts): the folder's branch, the branch it
@@ -1318,6 +1700,70 @@ async fn lane_diff(worktree: String, history: Option<bool>) -> Result<lane_diff:
     // a push about to go asks for the commits it would send too (item 120)
     let with_history = history.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || lane_diff::read_with(&home, &worktree, with_history)).await.map_err(|e| e.to_string())?
+}
+
+/// The same folder as sections for the pane's review (item 146): the work not committed yet and each of the lane's own commits,
+/// newest first, each with its files (lane_diff.rs `review`). Only reads; the same folder checks and caps as `lane_diff`.
+#[tauri::command]
+async fn lane_review(worktree: String) -> Result<lane_diff::LaneReview, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_diff::review(&home, &worktree)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_files(worktree: String) -> Result<lane_files::Files, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::list(&home, &worktree)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_file(worktree: String, path: String) -> Result<lane_files::FileView, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::read(&home, &worktree, &path)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_file_save(worktree: String, path: String, content: String, hash: String) -> Result<lane_files::write::Saved, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::save(&home, &worktree, &path, &content, &hash)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_create(worktree: String, path: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::create(&home, &worktree, &path)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_rename(worktree: String, path: String, to: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::rename(&home, &worktree, &path, &to)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_remove(worktree: String, path: String, untracked: bool) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::remove(&home, &worktree, &path, untracked)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_find_files(worktree: String, query: String) -> Result<lane_files::Search, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::search(&home, &worktree, &query)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_file_editor(worktree: String, path: String, editor: String, row: Option<u32>) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::open_editor(&home, &worktree, &path, &editor, row)).await.map_err(|_| "unread")?
+}
+
+/// How many commits the lane's branch is ahead of and behind its remote, for the line on its row (lane_remote.rs, item 146). Only
+/// reads what git holds, fetches nothing, and answers a short code for a folder the app did not make.
+#[tauri::command]
+async fn lane_remote(worktree: String) -> Result<lane_remote::Remote, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_remote::read(&home, &worktree)).await.map_err(|e| e.to_string())?
 }
 
 /// Remove session `session`'s saved files (it was closed).
@@ -1468,8 +1914,8 @@ async fn preview_open(url: String) -> Result<(), String> {
 /// Stop the chat's program and forget the session.
 #[tauri::command]
 async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
-    shell.chats.close(id);
-    Ok(())
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.close_checked(id)).await.map_err(|e| e.to_string())?
 }
 
 /// Start Buddy's chat through `agent` (only Claude Code answers as Buddy, buddy_chat.rs) with Buddy's instructions
@@ -1542,7 +1988,7 @@ async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 #[tauri::command]
 async fn chat_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let chats = shell.chats.clone();
-    tauri::async_runtime::spawn_blocking(move || chats.close_all()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || chats.reset()).await.map_err(|e| e.to_string())
 }
 
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
@@ -1566,10 +2012,24 @@ async fn editors_installed() -> Result<Vec<(String, String)>, String> {
 }
 
 /// Open a folder in an editor named by an id from the fixed list (rule 30, item 107): the folder is an absolute path to
-/// a folder that exists, the editor never a path or a command from the page.
+/// a folder that exists, the editor never a path or a command from the page. With `file` (item 148: a Cmd+click on
+/// `path:row:col` in a terminal) the file is opened instead, at `row` and `col` where the editor's own documentation says
+/// how; it must be a file inside the folder, which the shell checks again here whatever the page checked.
 #[tauri::command]
-async fn session_open_in_editor(cwd: String, editor: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || folder_open::open_in_editor(&cwd, &editor)).await.map_err(|e| e.to_string())?
+async fn session_open_in_editor(cwd: String, editor: String, file: Option<String>, row: Option<u32>, col: Option<u32>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let at = file.map(|path| folder_open::At { path, row, col });
+        folder_open::open_in_editor(&cwd, &editor, at.as_ref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Which of the paths a terminal printed are files inside the session's folder (item 148): for each, its path from the folder,
+/// or null when it is not a file inside it (missing, a folder, outside, or a link out). The page offers a link only for those.
+#[tauri::command]
+async fn session_files_in_folder(cwd: String, paths: Vec<String>) -> Result<Vec<Option<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || folder_open::files_in_folder(&cwd, &paths)).await.map_err(|e| e.to_string())?
 }
 
 /// The home a session of `agent` reads its conversations from: the account it ran with (`account`), else the account
@@ -1725,15 +2185,54 @@ fn power_busy(power: State<'_, power::Power>, busy: bool, now: Option<bool>) {
 /// Settings › General "When the window closes": whether the close hides the window to the tray (the tray icon shows
 /// only then), and the tray menu's two labels in the page's language (tray.rs).
 #[tauri::command]
-fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, quit: Option<String>) {
+fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, quit: Option<String>, awake: Option<bool>, machine_label: Option<String>) {
     let tray = app.try_state::<tray::TrayMenu<tauri::Wry>>();
     // no tray icon (it could not be made): the close keeps quitting, or the window could not come back
     if let Some(s) = app.try_state::<tray::TrayState>() {
         s.set_hides(hide && tray.is_some());
     }
     if let Some(t) = tray {
+        t.machine(app.state::<run_as_machine::Machine>().on(), machine_label.as_deref().unwrap_or(""));
         t.apply(hide, open.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
     }
+    if let (Some(power), Some(awake)) = (app.try_state::<power::Power>(), awake) {
+        power.enabled(awake);
+    }
+}
+
+/// Read only: never repairs or registers a login item behind the person's back.
+#[tauri::command]
+fn machine_status<R: tauri::Runtime>(app: AppHandle<R>) -> Result<run_as_machine::Status, String> {
+    let hidden = !app.get_webview_window("main").ok_or("window unavailable")?.is_visible().map_err(|_| "window unavailable")?;
+    let awake = app.state::<power::Power>().status()?;
+    let mut status = app.state::<run_as_machine::Machine>().status(awake, hidden);
+    // The terminal helper's own state (item 153i): metadata and what this app already knows, never a request to it.
+    if let Some(shell) = app.try_state::<Shell>() {
+        status.helper = shell.sessions.helper_status(&user_home().unwrap_or_default());
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+fn machine_set(app: AppHandle, on: bool, consent_version: Option<u32>) -> Result<run_as_machine::Status, String> {
+    if on && app.try_state::<tray::TrayMenu<tauri::Wry>>().is_none() { return Err("tray unavailable".into()) }
+    let result = app.state::<run_as_machine::Machine>().set(on, consent_version);
+    if !machine_apply(&app) { tray::show_main(&app); }
+    result.map_err(|error| format!("{error:?}"))?;
+    machine_status(app)
+}
+
+/// Tells the keep-awake and the tray whether this Mac runs as a machine now, and answers it. Whether it does follows the saved
+/// choice and the sheet the terminal helper's switch shows (`run_as_machine::Choice::enabled`), so both are told again when
+/// either changes.
+fn machine_apply(app: &AppHandle) -> bool {
+    let on = app.state::<run_as_machine::Machine>().on();
+    app.state::<power::Power>().machine(on);
+    if let Some(tray) = app.try_state::<tray::TrayMenu<tauri::Wry>>() {
+        tray.machine(on, "");
+        tray.apply(app.state::<tray::TrayState>().hides(), "", "");
+    }
+    on
 }
 
 /// `manut --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
@@ -1768,8 +2267,25 @@ pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     Some(claude_usage::relay_main(args))
 }
 
+/// Observations from a terminal's lifecycle hooks can never answer its permission prompts.
+pub fn terminal_status_relay(args: &[std::ffi::OsString]) -> Option<i32> {
+    terminal_status::relay(args)
+}
+
 pub fn run() {
+    let home = user_home().ok();
+    let machine = run_as_machine::Machine::new(
+        home.as_deref().map(run_as_machine::file),
+        Box::new(run_as_machine::Os),
+        // the sheet a person sees, and so the yes it needs, follows the terminal helper's saved switch (item 153i, train 18)
+        Box::new(move || home.as_deref().is_some_and(term_daemon::page::switch_on)),
+    );
+    // There is no reliable launch reason at this early point without legacy process inspection. The consent sheet
+    // explains that all fresh launches with this choice on are hidden; a later reopen shows the ordinary window.
+    let mut context = tauri::generate_context!();
+    let hidden = run_as_machine::prepare_start(context.config_mut(), machine.on());
     let builder = tauri::Builder::default();
+    let builder = builder.manage(machine).manage(windows::Windows::default());
     // macOS: Close Window (⌘W) asks the page first, so a split pane closes instead of the window (app_menu.rs). Other
     // systems keep no menu, as before.
     #[cfg(target_os = "macos")]
@@ -1813,31 +2329,40 @@ pub fn run() {
         // The app's window keeps to the app's own pages and this computer's addresses, frames included (preview.rs)
         .plugin(app_window_guard())
         .on_menu_event(|app, event| {
-            if app_menu::is_close(event.id().as_ref()) {
-                let _ = app.emit(app_menu::CLOSE_EVENT, ());
+            let id = event.id().as_ref();
+            // Close Window goes to the window that has the keyboard, as a request of its own that it takes once, and to no other
+            // window: it is not an event for every window (windows/focus.rs)
+            if app_menu::is_close(id) {
+                windows::focus::menu_close(app);
+            }
+            // ⌘Q quits as the tray's Quit does, through `ExitRequested`, where the terminal helper's card may ask (item 153f)
+            if app_menu::is_quit(id) {
+                app.exit(0);
             }
         })
         // the window's close hides it while Settings › General says so (tray.rs); a main window that is really gone
-        // stops this Mac's outpost and closes its window, so the app can end (outpost/mod.rs)
+        // stops this Mac's outpost and closes its window, so the app can end (outpost/mod.rs); a second window that is gone
+        // loses its registration with the shell (windows.rs)
         .on_window_event(|window, event| {
             tray::window_event(window, event);
             outpost::window_event(window, event);
+            preview_view::window_event(window, event);
+            windows::window_event(window, event);
         })
-        // The outpost's window shows the shop's sites, never the app: every command from it is refused here, before
-        // Tauri's own check is even asked (outpost/browser.rs).
-        .invoke_handler(move |invoke| {
-            if outpost::is_outpost_webview(invoke.message.webview_ref().label()) {
-                invoke.resolver.reject("not allowed");
-                return true;
-            }
-            commands(invoke)
-        })
-        .setup(|app| {
+        // Custom commands need a caller allowlist in addition to Tauri's plugin and origin checks.
+        .invoke_handler(move |invoke| app_invoke(invoke, commands))
+        .setup(move |app| {
+            // Build the configured main window once, with only the credential-free picker added to all frames.
+            design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
+            app.manage(Arc::new(preview_view::Views::new(app.handle().clone())));
+            app.manage(Arc::new(simulators::Simulators::real()));
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
             app.manage(Arc::new(review::Ledger::default()));
+            app.manage(Arc::new(pull_replies::Ledger::default()));
+            app.manage(Arc::new(pull_stacks::Ledger::default()));
             app.manage(Arc::new(pulls::Boards::default()));
             // pull requests on Azure DevOps, Gitea and Forgejo, read only (pulls_other.rs)
             app.manage(Arc::new(pulls_other::Others::default()));
@@ -1849,10 +2374,14 @@ pub fn run() {
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
             app.manage(power::Power::start());
+            app.state::<power::Power>().machine(app.state::<run_as_machine::Machine>().on());
             if let Err(e) = tray::build(app.handle()) {
                 // no tray (a Linux desktop without one): the close quits, as before
                 app.state::<tray::TrayState>().set_hides(false);
                 eprintln!("Manut AI: no tray icon: {e}");
+                tray::start(app.handle(), false);
+            } else {
+                tray::start(app.handle(), hidden);
             }
             // manut://terminal/<id> links: the one manut was opened with, and each one after
             app.manage(term_link::TermLinks::default());
@@ -1884,7 +2413,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if threads_mcp::available() {
                 if let Ok(home) = user_home() {
-                    if let Err(e) = threads_mcp::start(&home, app.handle().clone()) {
+                    if let Err(e) = threads_mcp::start(&home) {
                         eprintln!("Manut AI: no threads server: {e}");
                     }
                 }
@@ -1898,16 +2427,18 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let keys: Box<dyn computer::snap::Hotkeys> = Box::new(computer::snap::Nowhere);
             app.manage(computer::snap::Snap::start(user_home().ok(), keys, cfg!(target_os = "macos") && !app_store::APP_STORE));
+            app.manage(Arc::new(std::sync::Mutex::new(running::ResourceMeter::default())));
+            app.manage(term_daemon::page::QuitState::default());
             app.manage(Shell {
                 logins: accounts::Logins::new(),
-                sessions: Sessions::new(),
-                chats: ChatSessions::new(),
+                sessions: Sessions::for_app(user_home().unwrap_or_default()),
+                chats: ChatSessions::for_app(user_home().unwrap_or_default()),
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),
             });
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Manut AI");
 
     app.run(|handle, event| {
@@ -1916,15 +2447,35 @@ pub fn run() {
         if let RunEvent::Reopen { .. } = event {
             tray::show_main(handle);
         }
+        // A quit with terminals kept in the helper asks first (item 153f): the exit is held, the page draws the card, and its
+        // answer asks to exit again. An update's restart never asks, and nothing here ever ends a kept terminal.
+        if let RunEvent::ExitRequested { code, api, .. } = &event {
+            if term_daemon::page::exit_requested(handle, *code) {
+                api.prevent_exit();
+            }
+        }
         if let RunEvent::Exit = event {
+            // Real quits, including a window close set to quit, remove the proxy while its port is still held.
+            // the local network's door closes every socket it holds before the process ends
+            local_door::shutdown();
+            remote_door::shutdown();
             // this Mac's outpost stops, and its window closes
             outpost::shutdown(handle);
+            preview_view::shutdown(handle);
             if let Some(power) = handle.try_state::<power::Power>() {
                 power.quit();
             }
             if let Some(shell) = handle.try_state::<Shell>() {
-                shell.sessions.close_all();
-                shell.chats.close_all();
+                // What the helper keeps, terminals (item 153f) and lanes (item 153h), is let go of and runs on, unless the
+                // person said Stop, or saved it (`exit_keeps`, rule S9); the rest ends as it always has. The quit card counted
+                // both, since it counts every program in the helper's list, so Stop ends both.
+                let keep = term_daemon::page::exit_keeps(handle);
+                shell.sessions.quit(keep);
+                if keep {
+                    shell.chats.reset();
+                } else {
+                    shell.chats.close_all();
+                }
                 shell.buddy.close_all();
                 shell.previews.close_all();
                 shell.logins.cancel_all();
@@ -1940,20 +2491,67 @@ pub fn run() {
 /// The label of the app's own window (tauri.conf.json's window, which names none).
 const MAIN: &str = "main";
 
+/// Whether the window `label` may call an application command: the main window, and a registered secondary window for the
+/// bridge commands its registry lists. The windows that show someone else's pages (the outpost's and a machine's preview) never
+/// may, by name, whatever a registry says, so a later change to the registry cannot hand either of them the app.
+fn caller_allowed(label: &str, registry_allows: impl FnOnce() -> bool) -> bool {
+    !outpost::is_outpost_webview(label) && label != preview_view::LABEL && (label == MAIN || registry_allows())
+}
+
+fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl FnOnce(tauri::ipc::Invoke<R>) -> bool) -> bool {
+    let caller = invoke.message.webview_ref();
+    let allowed = caller_allowed(caller.label(), || caller.try_state::<windows::Windows>()
+        .is_some_and(|state| state.allows(caller.label(), invoke.message.command())));
+    if !allowed {
+        invoke.resolver.reject("not allowed");
+        return true;
+    }
+    commands(invoke)
+}
+
 /// The app's window loads only its own pages, empty frames and pages on this computer's addresses (preview.rs
 /// `app_window_may_load`): the frame beside a lane shows a preview's page there, and a link in that page to another site, or
 /// anything that would take the window away from the app, is cancelled. The shell's second look at what the frame shows,
-/// after the page's own (src/code/previewFrame.ts) and beside the CSP's `frame-src`, which WebKit applies first. Only the
-/// main window: the outpost's has its own guard (outpost/browser.rs), which is asked before this one.
+/// after the page's own (src/code/previewFrame.ts) and beside the CSP's `frame-src`, which WebKit applies first. Both of the
+/// app's own windows, main and the fixed secondary (`windows::is_app_window`, by label and not by the registry, so a revoked
+/// secondary is held to it as well); the outpost's has its own guard (outpost/browser.rs), which is asked before this one.
 fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("app-window")
-        .on_navigation(|webview, url| webview.label() != MAIN || preview::app_window_may_load(url.as_str()))
+        .on_navigation(|webview, url| !windows::is_app_window(webview.label()) || preview::app_window_may_load(url.as_str()))
         .build()
 }
 
 /// Every command the page may call (`invoke_handler` in `run` refuses them all to the outpost's window).
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        preview_view::preview_view_open,
+        preview_view::preview_view_picture,
+        preview_view::preview_view_control,
+        preview_view::preview_view_input,
+        preview_view::preview_view_close,
+        preview_view::preview_view_close_all,
+        daemon_status,
+        daemon_adopt,
+        daemon_stop,
+        daemon_set,
+        daemon_quit,
+        windows::windows_bootstrap,
+        windows::windows_publish,
+        windows::windows_snapshot,
+        windows::windows_enqueue,
+        windows::windows_drain,
+        windows::windows_complete,
+        windows::windows_receipt,
+        windows::windows_forget,
+        windows::windows_focus,
+        windows::windows_hint,
+        windows::windows_open_secondary,
+        windows::windows_close_secondary,
+        windows::windows_display,
+        windows::focus::windows_menu_take,
+        windows::focus::windows_focus_target,
+        windows::focus::windows_focus_main,
+        windows::focus::windows_close_self,
         open_external,
         account_env,
         account_clis,
@@ -1981,12 +2579,14 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         acp_registry_preview,
         session_start,
         shell_start,
+        terminal_script_check,
         shells_available,
         session_write,
         session_ack,
         session_resize,
         session_close,
         session_close_all,
+        terminal_state,
         chat_start,
         chat_input,
         chat_close,
@@ -2007,13 +2607,30 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         term_share_take,
         session_branch,
         lane_worktree,
+        lane_branches,
         lane_helper_worktree,
+        lane_fork_worktree,
         lane_land,
         lane_take_back,
         machine_memory,
+        machine_project,
+        move_scan,
+        move_pack,
+        move_read,
+        move_folder,
+        move_begin,
+        move_plan,
+        move_write,
+        move_finish,
+        move_forget,
         lane_list,
         lane_projects,
         lane_remove,
+        lane_scripts_read,
+        lane_scripts_allow,
+        lane_scripts_skip,
+        lane_scripts_execute,
+        lane_scripts_preview_start,
         lane_root_check,
         workflows_read,
         workflows_folder,
@@ -2039,6 +2656,16 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_withdraw,
         session_main_moved,
         lane_diff,
+        lane_files,
+        lane_file,
+        lane_file_save,
+        lane_file_create,
+        lane_file_rename,
+        lane_file_remove,
+        lane_find_files,
+        lane_file_editor,
+        lane_review,
+        lane_remote,
         chat_close_all,
         buddy_start,
         buddy_input,
@@ -2049,6 +2676,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         session_open_terminal,
         editors_installed,
         session_open_in_editor,
+        session_files_in_folder,
         past_chats_list,
         past_chats_recent,
         import_past_scan,
@@ -2058,6 +2686,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         conversation_state,
         codex_conversation,
         running_list,
+        lane_ports,
+        running_resources,
         running_stop,
         preview_read,
         preview_start,
@@ -2072,6 +2702,15 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         tasks_remote,
         pulls_board,
         pulls_view,
+        pulls_diff,
+        pulls_comments,
+        pull_stack_read,
+        pull_stack_ask,
+        pull_stack_settle,
+        pull_stack_withdraw,
+        pull_action_ask,
+        pull_action_settle,
+        pull_action_withdraw,
         pulls_methods,
         pulls_other_remote,
         pulls_other_board,
@@ -2084,6 +2723,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         window_close,
         power_busy,
         window_prefs,
+        machine_status,
+        machine_set,
+        update_channel::check_update_channel,
         api_request,
         api_session_read,
         api_session_write,
@@ -2100,7 +2742,16 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_host_sign,
         remote_keys_add_device,
         remote_keys_touch_device,
+        remote_keys_set_level,
         remote_keys_remove_device,
+        machine_keys_read,
+        machine_pairing,
+        machine_passkey_make,
+        machine_keys_add,
+        machine_passkey_sign,
+        machine_keys_road,
+        machine_keys_remove,
+        machine_keys_spend,
         term_link::term_link_take,
         disk::disk_watch,
         turn_files::turn_files_take,
@@ -2124,11 +2775,28 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         computer::computer_open,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
+        computer::snap::snapshot_listen,
         threads_mcp::threads_mcp_settings,
         threads_mcp::threads_mcp_set,
         threads_mcp::threads_mcp_listen,
         threads_mcp::threads_mcp_reply,
         tailscale::tailscale_state,
+        simulators::simulators_found,
+        simulators::simulators_list,
+        simulators::simulators_start,
+        simulators::simulators_stop,
+        simulators::simulators_erase,
+        simulators::simulators_picture,
+        simulators::simulators_input,
+        local_door::local_door_on,
+        local_door::local_door_off,
+        local_door::local_door_devices,
+        local_door::local_door_status,
+        local_door::local_door_send,
+        local_door::local_door_close,
+        local_socket::local_connect,
+        local_socket::local_send,
+        local_socket::local_disconnect,
         remote_door::tailscale_door_on,
         remote_door::tailscale_door_off,
         remote_door::door_devices,
@@ -2142,6 +2810,45 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{allowed_external, past_home_in};
+
+    /// Rule S12: the page reaches the terminal helper by a read-only status and by one stop that names a count (item 153i),
+    /// and otherwise only by item 153f's adoption, switch and quit answer, and by no other command: Stop everything and a
+    /// degraded helper's Restart are the same `daemon_stop`. A command added for the helper fails here until this list,
+    /// `term_daemon/page.rs`'s and docs/terminal-daemon.md change together.
+    #[test]
+    fn s12_the_page_reaches_the_helper_only_by_a_status_and_one_named_stop() {
+        let daemon: Vec<String> = command_names().into_iter().filter(|n| n.contains("daemon")).collect();
+        assert_eq!(daemon, ["daemon_status", "daemon_adopt", "daemon_stop", "daemon_set", "daemon_quit"]);
+        assert_eq!(daemon.iter().filter(|n| n.contains("stop")).count(), 1, "one way to end the helper's programs");
+    }
+
+    #[test]
+    fn machine_status_command_reads_the_shell_and_serializes_only_status() {
+        use tauri::Manager;
+        struct Login;
+        impl crate::run_as_machine::LoginItem for Login {
+            fn status(&self) -> crate::run_as_machine::LoginState { crate::run_as_machine::LoginState::RequiresApproval }
+            fn register(&mut self) -> Result<(), ()> { panic!("a read must not register") }
+            fn unregister(&mut self) -> Result<(), ()> { panic!("a read must not unregister") }
+        }
+        struct Power;
+        impl crate::power::Backend for Power {
+            fn hold(&mut self) -> bool { true }
+            fn release(&mut self) {}
+        }
+        let app = tauri::test::mock_builder()
+            .manage(crate::run_as_machine::Machine::new(None, Box::new(Login), Box::new(|| false)))
+            .manage(crate::power::Power::start_with(Power))
+            .build(tauri::generate_context!(test = true)).unwrap();
+        let _main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        app.state::<crate::power::Power>().busy(true, false);
+        let status = super::machine_status(app.handle().clone()).unwrap();
+        assert_eq!(serde_json::to_value(status).unwrap(), serde_json::json!({
+            "on": false, "loginItem": "requiresApproval", "keepAwake": { "enabled": true, "held": true }, "hidden": false,
+            "helper": { "enabled": false, "state": "off", "version": null, "sessions": 0, "quit": "ask", "held": [], "health": "unknown" }
+        }));
+        app.state::<crate::power::Power>().quit();
+    }
 
     #[test]
     fn a_session_account_whose_folder_is_gone_is_not_read_elsewhere() {
@@ -2308,22 +3015,412 @@ mod tests {
         assert_eq!(call("plugin:__TAURI_CHANNEL__|fetch", "http://localhost:5173/").unwrap_err(), serde_json::json!("missing channel id header"));
     }
 
+    /// Item 163n's frame IPC probe: the second window, asked as a page asks, against Tauri's own ACL as the built app resolves it (the
+    /// app's capabilities, in the mock runtime) and behind the app's own caller guard (`app_invoke`), with a registration of the shell's.
+    /// Its own page reaches the bridge, exactly the twelve commands below, and may listen for the shell's hints, and nothing else of the
+    /// app or of any plugin. A page framed in it (the Design pane's preview, a page a link took that frame to) or a page of another
+    /// site in it reaches no command and no plugin, the bridge and `listen` included, and nothing runs. Once the registry has let the window
+    /// go, its own page reaches no bridge command either.
     #[test]
-    fn the_app_window_guard_cancels_another_site_in_the_main_window_and_leaves_the_outpost_to_its_own() {
+    fn frame_ipc_probe_the_second_windows_frames_reach_nothing_and_its_own_page_only_the_bridge() {
+        use serde_json::json;
+        use tauri::{ipc::{CallbackFn, InvokeBody}, webview::InvokeRequest, Manager};
+        let ran = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let noted = ran.clone();
+        let app = tauri::test::mock_builder()
+            .manage(super::windows::Windows::default())
+            .invoke_handler(move |invoke| super::app_invoke(invoke, |invoke| {
+                noted.lock().unwrap().push(invoke.message.command().to_string());
+                invoke.resolver.resolve("ran");
+                true
+            }))
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        app.state::<super::windows::Windows>().0.lock().unwrap().register_secondary(super::windows::Target::Lane { lane_id: "lane-a".into() }).unwrap();
+        let secondary = tauri::WebviewWindowBuilder::new(&app, super::windows::SECONDARY, Default::default()).build().unwrap();
+        let call = |cmd: &str, origin: &str, body: serde_json::Value| {
+            tauri::test::get_ipc_response(&secondary, InvokeRequest {
+                cmd: cmd.into(), callback: CallbackFn(0), error: CallbackFn(1), url: origin.parse().unwrap(),
+                body: InvokeBody::Json(body), headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
+            })
+        };
+        // a refusal by the ACL or by the caller guard; anything else let the call through, however the command then ended
+        let refused = |result: Result<tauri::ipc::InvokeResponseBody, serde_json::Value>| result.err().is_some_and(|e| e.to_string().contains("not allowed"));
+        // What the window's own page may call, written out here and not read from `BRIDGE_COMMANDS`, so a command added there is a
+        // deliberate change of this list too.
+        let mut reaches = vec!["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_receipt", "windows_focus", "windows_hint",
+            "windows_publish", "windows_drain", "windows_complete", "windows_forget", "windows_menu_take", "windows_close_self"];
+        reaches.sort();
+        let mut bridge = super::windows::BRIDGE_COMMANDS.to_vec();
+        bridge.sort();
+        assert_eq!(bridge, reaches);
+        let listen = ("plugin:event|listen", json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7}));
+        // every plugin a page could name: the core ones `core:default` would grant, and the ones main's own file grants
+        let plugins = [
+            ("plugin:event|emit", json!({"event": "threads-mcp-call", "payload": {"id": "forged"}})),
+            ("plugin:event|emit_to", json!({"target": {"kind": "AnyLabel", "label": "main"}, "event": "windows-changed", "payload": null})),
+            ("plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1})),
+            ("plugin:app|version", json!({})), ("plugin:app|name", json!({})), ("plugin:app|app_hide", json!({})),
+            ("plugin:window|show", json!({"label": "main"})), ("plugin:window|set_focus", json!({"label": "main"})),
+            ("plugin:window|unminimize", json!({"label": "main"})), ("plugin:window|set_badge_count", json!({"value": 1})),
+            ("plugin:window|set_title", json!({"label": "main", "value": "x"})), ("plugin:window|close", json!({"label": "main"})),
+            ("plugin:window|destroy", json!({"label": "main"})), ("plugin:window|create", json!({})),
+            ("plugin:webview|create_webview_window", json!({})), ("plugin:webview|print", json!({})), ("plugin:webview|webview_close", json!({})),
+            ("plugin:path|resolve_directory", json!({})), ("plugin:menu|new", json!({})), ("plugin:tray|new", json!({})),
+            ("plugin:image|new", json!({})), ("plugin:resources|close", json!({})),
+            ("plugin:notification|notify", json!({})), ("plugin:dialog|open", json!({})), ("plugin:process|restart", json!({})),
+            ("plugin:process|exit", json!({})), ("plugin:updater|check", json!({})), ("plugin:opener|open_url", json!({"url": "https://example.com/"})),
+        ];
+        let names = command_names();
+        assert!(names.len() >= 90, "{}", names.len());
+        // Its own page: the bridge runs, `listen` is let through, and every other command and plugin is refused, whatever the body claims.
+        let own = "tauri://localhost";
+        for name in &names {
+            let result = call(name, own, json!({"label": "main", "owner": true}));
+            if reaches.contains(&name.as_str()) {
+                assert!(result.is_ok(), "own page: {name}");
+            } else {
+                assert_eq!(result.unwrap_err(), json!("not allowed"), "own page: {name}");
+            }
+        }
+        assert!(!refused(call(listen.0, own, listen.1.clone())), "its own page listens for the shell's hints");
+        for (cmd, body) in &plugins {
+            assert!(refused(call(cmd, own, body.clone())), "own page: {cmd}");
+        }
+        let mut seen = ran.lock().unwrap().clone();
+        seen.sort();
+        assert_eq!(seen, reaches);
+        // A frame in it, or another site's page: nothing at all, and nothing runs.
+        for origin in ["http://localhost:5173/", "https://localhost:3000/", "http://127.0.0.1:8080/", "http://[::1]:5173/", "https://example.com/"] {
+            for name in &names {
+                assert!(refused(call(name, origin, json!({}))), "{name} from {origin}");
+            }
+            for (cmd, body) in plugins.iter().chain(std::iter::once(&listen)) {
+                assert!(refused(call(cmd, origin, body.clone())), "{cmd} from {origin}");
+            }
+        }
+        assert_eq!(ran.lock().unwrap().len(), reaches.len(), "a refused call ran a command");
+        // Tauri lets a page with the key fetch a channel's data without asking the ACL, so only the key keeps a frame from it, as in main.
+        assert_eq!(call("plugin:__TAURI_CHANNEL__|fetch", "http://localhost:5173/", json!({})).unwrap_err(), json!("missing channel id header"));
+        // Let go by the registry (returned, closed, or its owner gone): its own page reaches no bridge command. A capability names a label,
+        // so the ACL still lets it listen; the shell closes the window, and a hint carries nothing.
+        app.state::<super::windows::Windows>().0.lock().unwrap().revoke_secondary();
+        for name in &reaches {
+            assert_eq!(call(name, own, json!({})).unwrap_err(), json!("not allowed"), "revoked: {name}");
+        }
+        assert_eq!(ran.lock().unwrap().len(), reaches.len());
+    }
+
+    #[test]
+    fn the_app_window_guard_cancels_another_site_in_both_app_windows_and_leaves_the_outpost_to_its_own() {
         use tauri::plugin::Plugin;
         let (app, main, _) = mock_app();
+        let secondary = tauri::WebviewWindowBuilder::new(&app, super::windows::SECONDARY, Default::default()).build().unwrap();
         let outpost = tauri::WebviewWindowBuilder::new(&app, "outpost", Default::default()).build().unwrap();
         assert!(crate::outpost::is_outpost_webview(outpost.label()));
         let mut guard = super::app_window_guard::<tauri::test::MockRuntime>();
         let url = |u: &str| tauri::Url::parse(u).unwrap();
-        for ok in ["tauri://localhost", "http://localhost:5173/checkout", "about:blank"] {
-            assert!(guard.on_navigation(main.as_ref(), &url(ok)), "{ok}");
-        }
-        for bad in ["https://example.com/", "http://192.168.1.5:5173/", "tauri://evil.example/", "file:///etc/passwd"] {
-            assert!(!guard.on_navigation(main.as_ref(), &url(bad)), "{bad}");
+        // Both windows are held to the same rule, by their label: the secondary has no registration in this app, and is held all the same.
+        for window in [&main, &secondary] {
+            for ok in ["tauri://localhost", "http://localhost:5173/checkout", "about:blank"] {
+                assert!(guard.on_navigation(window.as_ref(), &url(ok)), "{}: {ok}", window.label());
+            }
+            for bad in ["https://example.com/", "http://192.168.1.5:5173/", "tauri://evil.example/", "file:///etc/passwd", "manut://terminal/1",
+                "http://localhost.evil.example/", "tauri://localhost.evil.example/"] {
+                assert!(!guard.on_navigation(window.as_ref(), &url(bad)), "{}: {bad}", window.label());
+            }
         }
         // the outpost's window shows the shop's sites: its own guard decides, and this one lets it be
         assert!(guard.on_navigation(outpost.as_ref(), &url("https://example.com/")));
+    }
+
+    /// The guard, the window-event hook and the command that makes the secondary only work if `run` installs them; a mock runtime
+    /// builds none of `run`, so its source is read.
+    #[test]
+    fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
+        // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
+        // two that give the display back and read it, and item 163l the two that bring a window forward)
+        // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
+        // review of 163n the one that hands it dictation's words on one
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
+            assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
+            assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
+        }
+        let source = include_str!("lib.rs");
+        let run = &source[source.find("pub fn run()").unwrap()..source.find("const MAIN: &str").unwrap()];
+        assert_eq!(run.matches(".plugin(app_window_guard())").count(), 1);
+        assert_eq!(run.matches("windows::window_event(window, event);").count(), 1);
+        assert_eq!(run.matches("design_mode::main_window(app)?;").count(), 1);
+        assert_eq!(run.matches(".invoke_handler(move |invoke| app_invoke(invoke, commands))").count(), 1);
+        // no window of the app is built here: `setup` makes main through the one builder, and the secondary has its own command
+        assert!(!run.contains("WebviewWindowBuilder"));
+    }
+
+    #[test]
+    fn the_navigation_guard_names_the_apps_two_windows_exactly() {
+        for app_window in ["main", "secondary"] {
+            assert!(super::windows::is_app_window(app_window), "{app_window}");
+        }
+        for other in ["outpost", "unknown", "secondary-2", "main-forged", "Secondary", "MAIN", "main ", ""] {
+            assert!(!super::windows::is_app_window(other), "{other:?}");
+        }
+        assert_eq!(super::windows::SECONDARY, "secondary");
+    }
+
+    /// The page's grants: one capability file for each of the app's two windows, and nothing else. Main has exactly the nine
+    /// permissions it had before the second window existed. The secondary (item 163o) may only listen for the shell's hints: no
+    /// `emit`, since an event does not say who sent it (before item 163p main's handler of `threads-mcp-call` took one as a real call
+    /// from a program; the door's calls and the snapshot now go by a channel main's page made, so no event of that name is heard
+    /// by anyone), no `unlisten` (item 163p), since Tauri's `unlisten_js` removes an id from every window's listeners and the ids come
+    /// from one app-wide counter, so a script bug there could remove main's (Tauri drops a closed window's listeners itself), and no
+    /// window, dialog, notification, process or updater permission, which only main's own page uses. A permission added for either
+    /// window, a third label, a pattern, a `webviews` or `remote` key, one window named by both files or a third capability file
+    /// fails here, so a grant is a deliberate change of this list and not a side effect.
+    #[test]
+    fn two_capabilities_name_one_window_each_and_the_secondary_may_only_listen() {
+        use serde_json::json;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files: Vec<String> = std::fs::read_dir(root.join("capabilities")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        files.sort();
+        assert_eq!(files, ["default.json", "secondary.json"]);
+        let read = |file: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(root.join("capabilities").join(file)).unwrap()).unwrap() };
+        for (file, identifier, window) in [("default.json", "default", "main"), ("secondary.json", "secondary", "secondary")] {
+            let capability = read(file);
+            let keys: std::collections::BTreeSet<&str> = capability.as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(keys, std::collections::BTreeSet::from(["identifier", "permissions", "windows"]), "{file}");
+            assert_eq!(capability["identifier"], identifier, "{file}");
+            assert_eq!(capability["windows"], json!([window]), "{file}");
+        }
+        // The nine permissions the file held before item 163f, in their order: no `*`, no window creation, no shell or file system.
+        assert_eq!(read("default.json")["permissions"], json!([
+            "core:default", "notification:default", "dialog:allow-open", "process:allow-restart", "updater:default",
+            "core:window:allow-set-badge-count", "core:window:allow-unminimize", "core:window:allow-show", "core:window:allow-set-focus",
+        ]));
+        // The page of the second window listens for the shell's hint (`windows-changed`): that one command and no more. It does not stop
+        // listening by command (item 163p): its page drops its own handler and ignores the refusal (`quietListen.ts`).
+        assert_eq!(read("secondary.json")["permissions"], json!(["core:event:allow-listen"]));
+        // Nothing in tauri.conf.json adds a capability of its own either.
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("tauri.conf.json")).unwrap()).unwrap();
+        assert!(config["app"]["security"].get("capabilities").is_none());
+        assert!(config["app"].get("withGlobalTauri").is_none());
+    }
+
+    /// What Tauri's own ACL makes of those files (the same resolution the built app uses, in the mock runtime), asked as a page asks
+    /// it: the secondary may listen, may not stop listening (item 163p: that command removes an id from every window's listeners), and
+    /// emits nothing, to anyone, and reaches no other plugin command; main is as it was. An event does not say who sent it, so no page
+    /// of the second window may put one on the wire, whatever listens for its name.
+    #[test]
+    fn the_acl_lets_the_secondary_listen_and_nothing_else_of_the_event_module() {
+        use serde_json::json;
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        let (app, main, _) = mock_app();
+        let secondary = tauri::WebviewWindowBuilder::new(&app, super::windows::SECONDARY, Default::default()).build().unwrap();
+        let call = |view: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str, body: serde_json::Value| {
+            tauri::test::get_ipc_response(view, InvokeRequest {
+                cmd: cmd.into(), callback: CallbackFn(0), error: CallbackFn(1), url: "tauri://localhost".parse().unwrap(),
+                body: InvokeBody::Json(body), headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
+            })
+        };
+        // A call the ACL refused says so; one it let through ends however the command ends, which is not the ACL's word.
+        let refused = |result: Result<tauri::ipc::InvokeResponseBody, serde_json::Value>| result.err().is_some_and(|e| e.to_string().contains("not allowed"));
+        let listen = json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7});
+        let emit = json!({"event": "threads-mcp-call", "payload": {"id": "forged"}});
+        let emit_to = json!({"target": {"kind": "AnyLabel", "label": "main"}, "event": "threads-mcp-call", "payload": {"id": "forged"}});
+        assert!(!refused(call(&secondary, "plugin:event|listen", listen.clone())), "the secondary may listen");
+        for (command, body) in [
+            // another window's listeners are not the secondary's to remove, whatever id it names (a closed window's are dropped by Tauri)
+            ("plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1})), ("plugin:event|unlisten", json!({"event": "threads-mcp-call", "eventId": 7})),
+            ("plugin:event|emit", emit.clone()), ("plugin:event|emit_to", emit_to.clone()),
+            ("plugin:app|version", json!({})), ("plugin:window|show", json!({"label": "main"})), ("plugin:window|set_focus", json!({"label": "main"})),
+            ("plugin:window|unminimize", json!({"label": "main"})), ("plugin:window|set_badge_count", json!({"value": 1})),
+            ("plugin:webview|print", json!({})), ("plugin:path|resolve_directory", json!({})),
+            ("plugin:notification|notify", json!({})), ("plugin:dialog|open", json!({})), ("plugin:process|restart", json!({})),
+            ("plugin:updater|check", json!({})),
+        ] {
+            assert!(refused(call(&secondary, command, body)), "the secondary was let reach {command}");
+        }
+        // main keeps what it had: it emits, to itself and to another window, and reads the app's version
+        assert!(!refused(call(&main, "plugin:event|emit", emit)));
+        assert!(!refused(call(&main, "plugin:event|emit_to", json!({"target": {"kind": "AnyLabel", "label": "secondary"}, "event": "windows-changed", "payload": null}))));
+        assert!(!refused(call(&main, "plugin:event|listen", listen)));
+        assert!(!refused(call(&main, "plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1}))));
+        assert!(call(&main, "plugin:app|version", json!({})).is_ok());
+    }
+
+    /// The content policies, as they were committed before the second window: the new window serves the same local assets through
+    /// Tauri, so it receives the same injection and no source, connection or framing exception is added for it.
+    #[test]
+    fn the_content_policies_are_the_committed_ones() {
+        use serde_json::json;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("tauri.conf.json")).unwrap()).unwrap();
+        assert_eq!(config["app"]["security"], json!({
+            "csp": {
+                "default-src": "'self'",
+                "script-src": "'self' 'wasm-unsafe-eval'",
+                "style-src": "'self' 'unsafe-inline'",
+                "img-src": "'self' data: blob:",
+                "media-src": "'self' data: blob:",
+                "font-src": "'self' data:",
+                "connect-src": "'self' ipc: http://ipc.localhost data: blob: wss://manut.xyz wss://*.manut.xyz wss://*.ts.net:47100",
+                "worker-src": "'self' blob:",
+                "frame-src": "http://localhost:* https://localhost:*",
+                "object-src": "'none'",
+                "base-uri": "'self'",
+                "form-action": "'none'"
+            },
+            "devCsp": {
+                "default-src": "'self'",
+                "script-src": "'self' 'unsafe-inline' 'wasm-unsafe-eval' http://localhost:5207",
+                "style-src": "'self' 'unsafe-inline' http://localhost:5207",
+                "img-src": "'self' data: blob: http://localhost:5207",
+                "media-src": "'self' data: blob:",
+                "font-src": "'self' data: http://localhost:5207",
+                "connect-src": "'self' ipc: http://ipc.localhost data: blob: http://localhost:5207 ws://localhost:5207 ws://127.0.0.1:* wss://manut.xyz wss://*.manut.xyz wss://*.ts.net:47100",
+                "worker-src": "'self' blob:",
+                "frame-src": "http://localhost:* https://localhost:*",
+                "object-src": "'none'",
+                "base-uri": "'self'",
+                "form-action": "'none'"
+            },
+            "dangerousDisableAssetCspModification": ["style-src"]
+        }));
+        // the one configured window is main, which is made in setup and not by the config; a second window is never configured
+        assert_eq!(config["app"]["windows"].as_array().unwrap().len(), 1);
+        assert_eq!(config["app"]["windows"][0]["create"], false);
+        assert!(config["app"]["windows"][0].get("label").is_none());
+        assert!(config["app"]["windows"][0].get("url").is_none());
+    }
+
+    #[test]
+    fn neither_app_window_can_make_a_window_from_javascript_and_no_other_label_has_a_grant() {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        let (app, main, _ran) = mock_app();
+        let secondary = tauri::WebviewWindowBuilder::new(&app, "secondary", Default::default()).build().unwrap();
+        let unknown = tauri::WebviewWindowBuilder::new(&app, "unknown", Default::default()).build().unwrap();
+        let outpost = tauri::WebviewWindowBuilder::new(&app, "outpost", Default::default()).build().unwrap();
+        let call = |view: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str| {
+            tauri::test::get_ipc_response(view, InvokeRequest {
+                cmd: cmd.into(), callback: CallbackFn(0), error: CallbackFn(1), url: "tauri://localhost".parse().unwrap(),
+                body: InvokeBody::default(), headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            })
+        };
+        let refused = |view, cmd: &str| call(view, cmd).expect_err(cmd).to_string().contains("not allowed");
+        // Anything but Tauri's own refusal means the capability let the call through: a call with no arguments, or to a plugin this mock
+        // does not hold, may fail after that, but not as "not allowed".
+        let granted = |view, cmd: &str| call(view, cmd).map(|_| true).unwrap_or_else(|e| !e.to_string().contains("not allowed"));
+        // what main's file grants reaches main; the second window has a file of its own since item 163o and is given only what its page uses,
+        // which is to listen for the shell's hint (`the_acl_lets_the_secondary_listen_and_nothing_else_of_the_event_module` asks what it is
+        // refused, which since item 163p includes stopping to listen)
+        assert!(call(&main, "plugin:app|version").is_ok());
+        for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+            "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+            assert!(granted(&main, cmd), "main: {cmd}");
+        }
+        assert!(granted(&secondary, "plugin:event|listen"), "secondary: plugin:event|listen");
+        for cmd in ["plugin:app|version", "plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+            "plugin:event|unlisten", "plugin:event|emit", "plugin:event|emit_to", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+            assert!(refused(&secondary, cmd), "secondary: {cmd}");
+        }
+        // Window creation, closing and destruction, other plugins' commands and anything the file never named: refused to both.
+        // A page cannot make a window, so a window of the shell's own making only ever comes from the Rust side.
+        for view in [&main, &secondary] {
+            for cmd in ["plugin:webview|create_webview_window", "plugin:webview|create_webview", "plugin:window|create", "plugin:window|close",
+                "plugin:window|destroy", "plugin:webview|webview_close", "plugin:opener|open_url", "plugin:fs|read_file", "plugin:shell|open",
+                "plugin:global-shortcut|register", "plugin:process|exit", "plugin:path|not_a_command"] {
+                assert!(refused(view, cmd), "{}: {cmd}", view.label());
+            }
+        }
+        // A label the file does not name has no grant at all, not even what both app windows have.
+        for view in [&unknown, &outpost] {
+            for cmd in ["plugin:app|version", "plugin:window|show", "plugin:event|listen", "plugin:webview|create_webview_window"] {
+                assert!(refused(view, cmd), "{}: {cmd}", view.label());
+            }
+        }
+    }
+
+    #[test]
+    fn the_windows_that_show_other_pages_never_call_a_command_by_name_whatever_a_registry_says() {
+        // A registry that said yes to every label would still not open the app to them, and is not even asked.
+        for isolated in ["outpost", super::preview_view::LABEL] {
+            assert!(!super::caller_allowed(isolated, || true), "{isolated}");
+            assert!(!super::caller_allowed(isolated, || panic!("the registry was asked about {isolated}")), "{isolated}");
+        }
+        // The main window needs no registry; any other label is as the registry says.
+        assert!(super::caller_allowed(super::MAIN, || panic!("the registry was asked about the main window")));
+        assert!(super::caller_allowed("secondary", || true));
+        for refused in ["secondary", "unknown", "main-forged", "preview-view-2"] {
+            assert!(!super::caller_allowed(refused, || false), "{refused}");
+        }
+        assert!(!super::caller_allowed("main-forged", || false));
+    }
+
+    #[test]
+    fn window_caller_guard_denies_every_raw_command_to_unregistered_labels() {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        let ran = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let noted = ran.clone();
+        let app = tauri::test::mock_builder()
+            .invoke_handler(move |invoke| super::app_invoke(invoke, |invoke| {
+                noted.lock().unwrap().push(invoke.message.command().to_string());
+                invoke.resolver.resolve("ran");
+                true
+            }))
+            .build(tauri::generate_context!(test = true)).unwrap();
+        let names = command_names();
+        for label in ["main", "secondary", "outpost", super::preview_view::LABEL, "unknown", "main-forged"] {
+            let view = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
+            for name in &names {
+                let result = tauri::test::get_ipc_response(&view, InvokeRequest {
+                    cmd: name.clone(), callback: CallbackFn(0), error: CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(),
+                    body: InvokeBody::Json(serde_json::json!({"label": "main", "sender": "main", "owner": true})),
+                    headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
+                });
+                if label == "main" {
+                    assert!(result.is_ok(), "{label}: {name}");
+                } else {
+                    assert_eq!(result.unwrap_err(), serde_json::json!("not allowed"), "{label}: {name}");
+                }
+            }
+        }
+        assert_eq!(ran.lock().unwrap().len(), names.len());
+    }
+
+    #[test]
+    fn window_caller_guard_allows_only_listed_bridge_commands_to_a_registered_secondary() {
+        use tauri::{Manager, ipc::{CallbackFn, InvokeBody}, webview::InvokeRequest};
+        let ran = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let noted = ran.clone();
+        let app = tauri::test::mock_builder().manage(super::windows::Windows::default())
+            .invoke_handler(move |invoke| super::app_invoke(invoke, |invoke| {
+                noted.lock().unwrap().push(invoke.message.command().to_string());
+                invoke.resolver.resolve("ran"); true
+            })).build(tauri::generate_context!(test = true)).unwrap();
+        let names = command_names();
+        for name in ["chat_input", "shell_start", "session_file_read", "pull_action_settle"] {
+            assert!(names.iter().any(|n| n == name), "missing raw command {name}");
+        }
+        app.state::<super::windows::Windows>().0.lock().unwrap().register_secondary(
+            super::windows::Target::Lane { lane_id: "lane-a".into() }).unwrap();
+        for label in ["main", "secondary", "outpost", super::preview_view::LABEL, "unknown"] {
+            let view = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
+            for name in names.iter().map(String::as_str).chain(["future_raw_command"]) {
+                let response = tauri::test::get_ipc_response(&view, InvokeRequest {
+                    cmd: name.into(), callback: CallbackFn(0), error: CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(), body: InvokeBody::Json(serde_json::json!({"label":"main", "owner":true})),
+                    headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
+                });
+                let expected = label == "main" || (label == "secondary" && super::windows::BRIDGE_COMMANDS.contains(&name));
+                assert_eq!(response.is_ok(), expected, "{label}: {name}");
+            }
+        }
+        let expected = names.len() + 1 + super::windows::BRIDGE_COMMANDS.len();
+        assert_eq!(ran.lock().unwrap().len(), expected);
+        for name in super::windows::BRIDGE_COMMANDS { assert!(names.iter().any(|n| n == name), "unwired bridge command {name}"); }
     }
 
     #[test]

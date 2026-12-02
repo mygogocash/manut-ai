@@ -23,12 +23,14 @@ import { carry } from "./ko/carry";
 import { chat } from "./ko/chat";
 import { cmp } from "./ko/cmp";
 import { cn } from "./ko/cn";
+import { codevisit } from "./ko/codevisit";
 import { computer } from "./ko/computer";
 import { conn } from "./ko/conn";
 import { cont } from "./ko/cont";
 import { copy } from "./ko/copy";
 import { ctl } from "./ko/ctl";
 import { customize } from "./ko/customize";
+import { daemon } from "./ko/daemon";
 import { dev } from "./ko/dev";
 import { diff } from "./ko/diff";
 import { disk } from "./ko/disk";
@@ -40,6 +42,7 @@ import { ef } from "./ko/ef";
 import { ew } from "./ko/ew";
 import { failed } from "./ko/failed";
 import { fb } from "./ko/fb";
+import { files } from "./ko/files";
 import { find } from "./ko/find";
 import { gate } from "./ko/gate";
 import { gathered } from "./ko/gathered";
@@ -56,6 +59,7 @@ import { inbox } from "./ko/inbox";
 import { job } from "./ko/job";
 import { jobview } from "./ko/jobview";
 import { key } from "./ko/key";
+import { keysheet } from "./ko/keysheet";
 import { kit } from "./ko/kit";
 import { lane } from "./ko/lane";
 import { lang } from "./ko/lang";
@@ -63,7 +67,10 @@ import { later } from "./ko/later";
 import { list } from "./ko/list";
 import { live } from "./ko/live";
 import { lk } from "./ko/lk";
+import { local } from "./ko/local";
 import { look } from "./ko/look";
+import { machine } from "./ko/machine";
+import { machines } from "./ko/machines";
 import { make } from "./ko/make";
 import { mark } from "./ko/mark";
 import { mcp } from "./ko/mcp";
@@ -72,9 +79,11 @@ import { memory } from "./ko/memory";
 import { mention } from "./ko/mention";
 import { menu } from "./ko/menu";
 import { mode } from "./ko/mode";
+import { move } from "./ko/move";
 import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
 import { needs } from "./ko/needs";
+import { nextstep } from "./ko/nextstep";
 import { note } from "./ko/note";
 import { older } from "./ko/older";
 import { omh } from "./ko/omh";
@@ -116,11 +125,15 @@ import { rt } from "./ko/rt";
 import { run } from "./ko/run";
 import { rw } from "./ko/rw";
 import { sched } from "./ko/sched";
+import { scripts } from "./ko/scripts";
+import { second } from "./ko/second";
 import { sessions } from "./ko/sessions";
 import { set } from "./ko/set";
+import { setfind } from "./ko/setfind";
 import { several } from "./ko/several";
 import { shops } from "./ko/shops";
 import { side } from "./ko/side";
+import { sims } from "./ko/sims";
 import { skills } from "./ko/skills";
 import { skl } from "./ko/skl";
 import { snap } from "./ko/snap";
@@ -187,12 +200,14 @@ export const ko: Record<Key, string> = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,
   ...copy,
   ...ctl,
   ...customize,
+  ...daemon,
   ...dev,
   ...diff,
   ...disk,
@@ -204,6 +219,7 @@ export const ko: Record<Key, string> = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,
@@ -220,6 +236,7 @@ export const ko: Record<Key, string> = {
   ...job,
   ...jobview,
   ...key,
+  ...keysheet,
   ...kit,
   ...lane,
   ...lang,
@@ -227,7 +244,10 @@ export const ko: Record<Key, string> = {
   ...list,
   ...live,
   ...lk,
+  ...local,
   ...look,
+  ...machine,
+  ...machines,
   ...make,
   ...mark,
   ...mcp,
@@ -236,9 +256,11 @@ export const ko: Record<Key, string> = {
   ...mention,
   ...menu,
   ...mode,
+  ...move,
   ...mp,
   ...nav,
   ...needs,
+  ...nextstep,
   ...note,
   ...older,
   ...omh,
@@ -280,11 +302,15 @@ export const ko: Record<Key, string> = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
+  ...second,
   ...sessions,
   ...set,
+  ...setfind,
   ...several,
   ...shops,
   ...side,
+  ...sims,
   ...skills,
   ...skl,
   ...snap,

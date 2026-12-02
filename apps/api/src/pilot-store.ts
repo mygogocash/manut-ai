@@ -4,8 +4,9 @@
 /// - Per shop, in that shop's TenantObject (`t:${tenant}`): the shop profile,
 ///   inbound customer messages with their deduplication markers, cached LINE
 ///   display names, reply records binding each proposed reply to the message
-///   it answers, customers' order payments, and the shop's own subscription
-///   payments to Manut AI. Tenant export reads them, tenant deletion wipes
+///   it answers, customers' order payments, the shop's own subscription
+///   payments to Manut AI, and the Stripe payment links made for those
+///   (stripe-payments.ts). Tenant export reads them, tenant deletion wipes
 ///   them with the rest of the tenant object, and the retention sweep ages
 ///   customer messages out after the source-snapshot window.
 /// - Globally, in AuthObject: one registry row per pilot shop, so the
@@ -38,6 +39,7 @@ import { actorOr, auditPut, type AuditActor, type AuditRecord } from "./audit-lo
 import { readJsonBody } from "./body";
 import { LINE_USER_ID } from "./connectors/line";
 import { forgetModelAlerts } from "./model-alerts";
+import type { OwnerCard } from "./owner-line-store";
 import { ownerMadeRecord } from "./people-store";
 import { bangkokDay } from "./pilot-gate";
 import { isExpired, RETENTION } from "./retention";
@@ -82,6 +84,15 @@ export type PilotShopRecord = {
   /// When an operator added this self-serve shop to the pilot gate's cohort (pilot-gate.ts); absent while it is left out.
   /// Until it is set, the shop's team waits: no model call and no routine run (shop-waits.ts).
   addedToCohortAt?: string;
+  /// The owner's LINE user id on Manut AI's own LINE account, once the owner sent a link code there, and when
+  /// (owner-line-store.ts). Approval cards and the morning brief go to it. It is the shop's data: exported with the
+  /// shop and deleted with it, and never shown to operators.
+  ownerLineUserId?: string;
+  ownerLinkedAt?: string;
+  /// The shop's owner link on LINE (owner-line-store.ts): a count, 0 when absent, that moves on with every link to a new
+  /// LINE user and every unlink. Codes, cards, briefs and the approval links Manut AI's account sends are each made under
+  /// one, and stop counting once the shop has moved on.
+  ownerLineGeneration?: number;
 };
 
 export type InboundMessage = {
@@ -109,6 +120,8 @@ export type PilotReplyRecord = {
   /// When the owner's link decided it. The task object stamps approvals but
   /// not rejections, so the link route records both here.
   decidedAt?: string;
+  /// The card about this reply sent to the owner on LINE, once one was tried (owner-line-store.ts).
+  ownerCard?: OwnerCard;
 };
 
 export type Payment = {
@@ -122,17 +135,40 @@ export type Payment = {
 };
 
 /// The shop's own payment to Manut AI for its subscription, recorded by an operator once the money is seen in
-/// Manut AI's bank account, as order payments are checked in the shop's. Nothing is charged or moved here.
-/// `slipRef` is the reference printed on the bank slip: every record names the slip it was checked against, and
-/// one slip is recorded once, so two halves of the price can never be counted as a whole by recording one twice.
+/// Manut AI's bank account, as order payments are checked in the shop's, or by Stripe's webhook once Stripe says a
+/// payment link was paid (stripe-payments.ts). Nothing is charged or moved here.
+/// `slipRef` is the reference printed on the bank slip, or for a Stripe payment its PaymentIntent id (`pi_…`): every
+/// record names the slip it was checked against, and one slip is recorded once, so two halves of the price can never be
+/// counted as a whole by recording one twice. `source` and `checkoutId` are there only for a Stripe payment.
 export type SubscriptionPayment = {
   id: string;
   tenant: string;
   amountSatang: number;
   slipRef: string;
   slipNote?: string;
+  source?: "stripe";
+  checkoutId?: string;
   confirmedAt: string;
 };
+
+/// A Stripe payment link an operator made for the shop (stripe-payments.ts): Stripe's Checkout Session id, what it asks
+/// for, and when it was made and expires. The link itself is not kept. Once Stripe's webhook records its payment,
+/// `paymentId` names that payment and `paidAt` says when. Only a checkout kept here can have a payment recorded for it,
+/// at its own amount and currency.
+export type SubscriptionCheckout = {
+  id: string;
+  tenant: string;
+  amountSatang: number;
+  currency: string;
+  createdAt: string;
+  expiresAt: string;
+  paymentId?: string;
+  paidAt?: string;
+};
+
+/// Stripe's ids (connectors/stripe.ts): a Checkout Session's and a PaymentIntent's.
+const CHECKOUT_ID = /^cs_[A-Za-z0-9_]{1,250}$/;
+const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9_]{1,250}$/;
 
 type NameRecord = { displayName: string; at: number };
 type EventMarker = { messageId: string; at: number };
@@ -164,7 +200,16 @@ const keys = {
   payment: (tenant: string, id: string) => `pilot-pay:${enc(tenant)}:${id}`,
   subscriptions: (tenant: string) => `pilot-sub:${enc(tenant)}:`,
   subscription: (tenant: string, id: string) => `pilot-sub:${enc(tenant)}:${id}`,
+  /// Stripe payment links made for the shop, by Stripe's Checkout Session id (stripe-payments.ts).
+  checkouts: (tenant: string) => `pilot-checkout:${enc(tenant)}:`,
+  checkout: (tenant: string, id: string) => `pilot-checkout:${enc(tenant)}:${id}`,
+  /// The owner's morning briefs on LINE, one per Bangkok date (owner-line-store.ts).
+  briefs: (tenant: string) => `pilot-brief:${enc(tenant)}:`,
+  brief: (tenant: string, date: string) => `pilot-brief:${enc(tenant)}:${date}`,
 };
+
+/// The key layout, for owner-line-store.ts, which keeps the owner's link, cards and briefs in these same records.
+export { keys as pilotKeys };
 
 /// The last clock and sequence an id was issued with, in this isolate.
 let lastIssued = { ms: 0, seq: -1 };
@@ -288,6 +333,10 @@ export async function pilotTenantRoute(storage: DurableObjectStorage, request: R
       return recordPayment(storage, tenant, body);
     case "POST /pilot/subscription-payments":
       return recordSubscriptionPayment(storage, tenant, body);
+    case "POST /pilot/subscription-checkouts":
+      return recordCheckout(storage, tenant, body);
+    case "POST /pilot/stripe-payments":
+      return recordStripePayment(storage, tenant, body);
     case "POST /pilot/prune":
       return pruneMessages(storage, tenant, body);
   }
@@ -585,6 +634,86 @@ async function recordSubscriptionPayment(storage: DurableObjectStorage, tenant: 
   return json({ payment });
 }
 
+/// Keeps a Stripe payment link an operator made for the shop (`{ checkoutId, amountSatang, currency, expiresAt, actor }`),
+/// with its audit entry in the same write, before the Worker answers the link: so a payment can only ever arrive for a
+/// checkout that is already here. Stripe never gives one id to two sessions, so an id already kept answers 409 and
+/// changes nothing.
+async function recordCheckout(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
+  const { checkoutId, amountSatang, currency, expiresAt } = body;
+  if (typeof checkoutId !== "string" || !CHECKOUT_ID.test(checkoutId) || typeof amountSatang !== "number" ||
+      !Number.isSafeInteger(amountSatang) || amountSatang <= 0 || currency !== "thb" || !bounded(expiresAt, 64) ||
+      !Number.isFinite(Date.parse(expiresAt))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  if (!(await storage.get(keys.shop(tenant)))) return json({ error: "not_found" }, 404);
+  if ((await storage.get(keys.checkout(tenant, checkoutId))) !== undefined) return json({ error: "already_exists" }, 409);
+  const nowMs = Date.now();
+  const checkout: SubscriptionCheckout = { id: checkoutId, tenant, amountSatang, currency, createdAt: new Date(nowMs).toISOString(),
+    expiresAt };
+  await storage.put({
+    [keys.checkout(tenant, checkoutId)]: checkout,
+    ...(await audited(storage, tenant, body.actor, { kind: "system" }, { action: "subscription_checkout.created",
+      subject: { checkoutId }, outcome: "ok", amountSatang }, nowMs)),
+  });
+  return json({ checkout });
+}
+
+/// Why a paid Stripe checkout recorded no payment: a checkout this shop never made, a currency or an amount other than
+/// the checkout's own. Each is written to the shop's log as a refusal, since only a signed event from Stripe gets here.
+type StripeRefusal = "unknown_checkout" | "wrong_currency" | "wrong_amount";
+
+/// Records the payment Stripe's webhook says one of the shop's checkouts took (`{ checkoutId, paymentIntent,
+/// amountSatang, currency }`, from a signed event), exactly once:
+/// - only for a checkout kept here (`recordCheckout`), at that checkout's own currency and amount; anything else records
+///   nothing and writes `subscription_payment.refused` with why;
+/// - at most once per checkout and once per PaymentIntent: a checkout already paid, or a PaymentIntent already a slip of
+///   this shop's by either path, answers `already_recorded` and writes nothing, so Stripe's retries, a replayed event and
+///   the second of `completed` and `async_payment_succeeded` count nothing more;
+/// - in one write with the checkout marked paid and the audit entry, by the system.
+/// The object's input gate holds other requests while these reads and this write are in flight, as for slips, so two
+/// deliveries of one payment cannot both be stored. A shop that is gone answers 404.
+async function recordStripePayment(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
+  const { checkoutId, paymentIntent, amountSatang, currency } = body;
+  if (typeof checkoutId !== "string" || !CHECKOUT_ID.test(checkoutId) || typeof paymentIntent !== "string" ||
+      !PAYMENT_INTENT_ID.test(paymentIntent) || typeof amountSatang !== "number" || !Number.isSafeInteger(amountSatang) ||
+      amountSatang < 0 || typeof currency !== "string" || !/^[a-z]{3}$/.test(currency)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  if (!(await storage.get(keys.shop(tenant)))) return json({ error: "not_found" }, 404);
+  const nowMs = Date.now();
+  const refuse = async (reason: StripeRefusal) => {
+    await storage.put(await audited(storage, tenant, undefined, { kind: "system" }, { action: "subscription_payment.refused",
+      subject: { checkoutId }, outcome: "refused", reason, amountSatang }, nowMs));
+    return json({ recorded: false, reason });
+  };
+  const checkout = await storage.get<SubscriptionCheckout>(keys.checkout(tenant, checkoutId));
+  if (!checkout) return refuse("unknown_checkout");
+  if (checkout.paymentId !== undefined) return json({ recorded: false, reason: "already_recorded", paymentId: checkout.paymentId });
+  for (const recorded of await values<SubscriptionPayment>(storage, keys.subscriptions(tenant))) {
+    if (sameSlip(recorded.slipRef, paymentIntent)) {
+      return json({ recorded: false, reason: "already_recorded", paymentId: recorded.id });
+    }
+  }
+  if (currency !== checkout.currency) return refuse("wrong_currency");
+  if (amountSatang !== checkout.amountSatang) return refuse("wrong_amount");
+  const payment: SubscriptionPayment = {
+    id: sortableId("sub", nowMs, 0),
+    tenant,
+    amountSatang,
+    slipRef: paymentIntent,
+    source: "stripe",
+    checkoutId,
+    confirmedAt: new Date(nowMs).toISOString(),
+  };
+  await storage.put({
+    [keys.subscription(tenant, payment.id)]: payment,
+    [keys.checkout(tenant, checkoutId)]: { ...checkout, paymentId: payment.id, paidAt: payment.confirmedAt },
+    ...(await audited(storage, tenant, undefined, { kind: "system" }, { action: "subscription_payment.recorded",
+      subject: { paymentId: payment.id, checkoutId }, outcome: "ok", amountSatang }, nowMs)),
+  });
+  return json({ recorded: true, payment });
+}
+
 /// What the pilot gate reads for the shop (pilot-gate.ts): the shop with its
 /// trial start, when its owner decided replies, and its subscription
 /// payments. Every reply record is read, not the console's newest 200, so a
@@ -643,6 +772,8 @@ async function exportPilot(storage: DurableObjectStorage, tenant: string) {
     replies: await values<PilotReplyRecord>(storage, keys.replies(tenant)),
     payments: await values<Payment>(storage, keys.payments(tenant)),
     subscriptionPayments: await values<SubscriptionPayment>(storage, keys.subscriptions(tenant)),
+    subscriptionCheckouts: await values<SubscriptionCheckout>(storage, keys.checkouts(tenant)),
+    briefs: await values<unknown>(storage, keys.briefs(tenant)),
     displayNames: [...names].map(([key, record]) => ({
       lineUserId: key.slice(keys.names(tenant).length),
       displayName: record.displayName,
@@ -684,7 +815,7 @@ async function pruneMessages(storage: DurableObjectStorage, tenant: string, body
 export async function wipePilotTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed: string[] = [keys.shop(tenant)];
   for (const prefix of [keys.messages(tenant), keys.events(tenant), keys.names(tenant), keys.replies(tenant),
-    keys.payments(tenant), keys.subscriptions(tenant)]) {
+    keys.payments(tenant), keys.subscriptions(tenant), keys.checkouts(tenant), keys.briefs(tenant)]) {
     for await (const page of keyPages(storage, prefix)) doomed.push(...page);
   }
   await deleteAll(storage, doomed);
@@ -808,7 +939,7 @@ export type DeletionDetail = { tenant: string; shopName: string; goes: DeletionG
 /// The two choices a confirmation offers. approval-core records the option
 /// chosen and, apart from its label, what it does, so the record says whether
 /// the deletion was approved without anyone reading a label.
-export const DELETION_OPTIONS: readonly ApprovalOption[] = [
+const DELETION_OPTIONS: readonly ApprovalOption[] = [
   { id: "delete", label: "Delete everything", effect: "approve" },
   { id: "keep", label: "Keep my data", effect: "decline" },
 ];
@@ -817,18 +948,22 @@ export const DELETION_OPTIONS: readonly ApprovalOption[] = [
 /// with a link of its own. So the one revision an owner can have seen is the
 /// first, and every decision names it; a revision added later would make every
 /// older link's decision refused as changed, never applied to something unseen.
-export const CONFIRMATION_REVISION = 1;
+const CONFIRMATION_REVISION = 1;
 
 /// Deleting a shop's data changes the shop's own records, which approval-core
 /// calls a `command`: an owner-only kind, so no helper may decide it, approving
 /// or declining.
 const CONFIRMATION_KIND = "command";
 
-export function pilotDeletionKey(tenant: string): string {
-  return `pilot-deletion:${enc(tenant)}`;
+/// Every deletion record's key starts with this. A confirmation's key starts `pilot-deletion-confirmation:`, which it
+/// does not match, so listing it reads the records alone (`confirmedDeletions`).
+const PILOT_DELETION_PREFIX = "pilot-deletion:";
+
+function pilotDeletionKey(tenant: string): string {
+  return `${PILOT_DELETION_PREFIX}${enc(tenant)}`;
 }
 
-export function pilotDeletionConfirmationKey(tenant: string, id: string): string {
+function pilotDeletionConfirmationKey(tenant: string, id: string): string {
   return `pilot-deletion-confirmation:${enc(tenant)}:${enc(id)}`;
 }
 
@@ -860,12 +995,19 @@ export function confirmationOpen(record: ApprovalRecord, now: number): boolean {
 /// else the one the record points at.
 export type StoredDeletion = { deletion: PilotDeletionRecord | null; confirmation: ApprovalRecord | null };
 
+/// A shop whose owner said yes to deleting it, as its deletion record keeps it after the shop is gone: the name the record
+/// kept, when the owner said yes (approval-core's decision time), and when the deletion finished, once the record says
+/// so. The pilot gate leaves such a shop out from that yes and names it instead (pilot-gate.ts).
+export type ConfirmedDeletion = { tenant: string; name: string; confirmedAt: string; deletedAt?: string };
+
 /// `/pilot-deletions` on AuthObject:
 /// - `GET ?tenant=`: the shop's deletion record and its current confirmation;
+/// - `GET /confirmed`: every deletion an owner said yes to, finished or not, for the pilot gate;
 /// - `GET /confirmation?tenant=&id=`: the record and one confirmation, for the owner's link;
 /// - `POST`: write the record, for a shop that never went live;
 /// - `POST /open`: open the owner's confirmation, or answer the one already open;
-/// - `POST /decide`: settle the owner's answer.
+/// - `POST /decide`: settle the owner's answer;
+/// - `POST /withdraw`: withdraw one confirmation an owner's deletion claimed, before the operator unlinks that owner.
 ///
 /// Writes need the Worker's `x-admin` header, like the registry. Opening and
 /// deciding each read, apply approval-core's transition and write in one
@@ -876,6 +1018,8 @@ export async function pilotDeletionRoute(storage: DurableObjectStorage, request:
   const url = new URL(request.url);
   const tenant = url.searchParams.get("tenant") ?? "";
   if (request.method === "GET") {
+    // The one read that names no shop: the gate asks for every shop that has left it, finished or not.
+    if (url.pathname === "/pilot-deletions/confirmed") return json({ confirmed: await confirmedDeletions(storage) });
     if (!bounded(tenant)) return json({ error: "invalid_request" }, 400);
     if (url.pathname === "/pilot-deletions") return json(await readDeletionState(storage, tenant, null));
     if (url.pathname === "/pilot-deletions/confirmation") {
@@ -901,8 +1045,60 @@ export async function pilotDeletionRoute(storage: DurableObjectStorage, request:
       return openConfirmation(storage, body.tenant, body);
     case "/pilot-deletions/decide":
       return decideConfirmation(storage, body.tenant, body);
+    case "/pilot-deletions/withdraw":
+      return withdrawConfirmation(storage, body.tenant, body);
   }
   return json({ error: "not_found" }, 404);
+}
+
+/// What `POST /pilot-deletions/withdraw` came to: `approved` when the owner had already said yes, which nothing takes
+/// back; otherwise `withdrawn`, which also answers a confirmation that was withdrawn, declined or never there, since none
+/// of those can approve anything from now on.
+export type WithdrawnConfirmation = { outcome: "approved" | "withdrawn" };
+
+/// Withdraws one confirmation through approval-core's rule (`withdrawTransition`) in one storage transaction, so it and
+/// the owner's decision, which settles in a transaction of its own (`decideConfirmation`), are one after the other: the
+/// decision that comes second is refused as withdrawn, or this one finds the yes and answers `approved`. The operator's
+/// unlink of an owner whose own deletion claimed the shop asks this first (item 169; people-store.ts, `unlink-owner`).
+async function withdrawConfirmation(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
+  const { id } = body;
+  if (!bounded(id)) return json({ error: "invalid_request" }, 400);
+  const answer = await storage.transaction(async (txn): Promise<WithdrawnConfirmation> => {
+    const key = pilotDeletionConfirmationKey(tenant, id);
+    const stored = await txn.get<ApprovalRecord>(key);
+    const { next } = withdrawTransition(stored, Date.now());
+    if (next) await txn.put(key, next);
+    return { outcome: approvedDeletion(stored) ? "approved" : "withdrawn" };
+  });
+  return json(answer);
+}
+
+/// Every deletion an owner said yes to, finished or not, for the pilot gate (pilot.ts, `readGate`). The records outlive the
+/// shops, so a shop whose deletion finished at once is still here, and that is the usual case: the yes runs the wipe. A
+/// record with no confirmation is an operator's deletion of a shop that never went live: nobody was asked, and such a shop
+/// had no trial, so it was never counted. A confirmation that waits, was declined or was withdrawn is no yes. The
+/// confirmations are read STORAGE_BATCH at a time, the most one read can name.
+async function confirmedDeletions(storage: DurableObjectStorage): Promise<ConfirmedDeletion[]> {
+  const records = await storage.list<PilotDeletionRecord>({ prefix: PILOT_DELETION_PREFIX });
+  const asked = [...records.values()].flatMap((record) => record.confirmationId
+    ? [{ record, key: pilotDeletionConfirmationKey(record.tenant, record.confirmationId) }]
+    : []);
+  const confirmed: ConfirmedDeletion[] = [];
+  for (let i = 0; i < asked.length; i += STORAGE_BATCH) {
+    const batch = asked.slice(i, i + STORAGE_BATCH);
+    const confirmations = await storage.get<ApprovalRecord>(batch.map((one) => one.key));
+    for (const { record, key } of batch) {
+      const confirmation = confirmations.get(key);
+      if (confirmation?.status !== "decided" || !approvedDeletion(confirmation)) continue;
+      confirmed.push({
+        tenant: record.tenant,
+        name: record.name,
+        confirmedAt: new Date(confirmation.decision.decidedAt).toISOString(),
+        ...(record.deletedAt ? { deletedAt: record.deletedAt } : {}),
+      });
+    }
+  }
+  return confirmed;
 }
 
 async function readDeletionState(storage: DurableObjectStorage, tenant: string, id: string | null): Promise<StoredDeletion> {

@@ -194,6 +194,14 @@ body.side-resizing * {
   color: var(--muted);
   padding: 6px;
 }
+/* the branch or request a lane will start on (item 147), in the case it was written (the label above it is in capitals), and
+   wrapping, since the menu is narrow and this is where the person reads what they chose */
+.ss-from {
+  font-size: 12.5px;
+  color: var(--ink);
+  padding: 0 6px 6px;
+  overflow-wrap: anywhere;
+}
 /* the + menu's two ways, Chat with Kit and In a terminal, each under its own heading: the second keeps a little air
    above it, so its heading reads as the start of a part and not as one more row */
 .ss-scroll > .ss-way-h:not(:first-child) {
@@ -451,6 +459,10 @@ body.side-resizing * {
   width: 16px;
   height: 16px;
   color: var(--muted);
+}
+/* the key of what it opens, at the row's end (item 167d) */
+.ss-start .ss-keys {
+  margin-left: auto;
 }
 .ss-start:hover,
 .ss-start[aria-expanded="true"] {
@@ -1110,6 +1122,15 @@ body.split-dragging .xterm {
 }
 .ss-head-st.needs::before {
   background: var(--needs);
+}
+/* An open lane's one mark (item 167b) is the dot the side menu and the palette draw (LaneDot.tsx), an element of its own, so the dot this
+   header drew before its words is off for it: that one pulsed whenever the session ran, Needs you included, and a lane that waits on
+   the person stays still (docs/motion.md). Needs you keeps its amber words. */
+.ss-head-st.lane::before {
+  content: none;
+}
+.ss-head-st.lane[data-lane-status="needs_you"] {
+  color: var(--needs);
 }
 /* a session's face outside its row (Needs-you list, typing bubble): the agent mark in the row's box */
 .ss-face {
@@ -2060,4 +2081,37 @@ body.split-dragging .xterm {
   letter-spacing: 0;
   font-size: 12px;
   font-weight: 600;
+}
+
+/* A finished terminal turn uses the same weight as a lane not opened yet. */
+.tr-n.unread { font-weight: 600; }
+.terminal-state-mark { display: inline-flex; align-items: center; flex: none; }
+
+/* A lane that is open in its own window (item 163g, windows/MovedLane.tsx): one placeholder where its chat and box were, and the note
+   when it came back by itself. */
+.ss-moved {
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+.ss-moved-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+.ss-moved-note {
+  max-width: 46ch;
+  color: var(--muted);
+}
+.ss-moved-notice {
+  width: min(var(--thread-w), calc(100% - 56px));
+  margin: 8px auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
 }

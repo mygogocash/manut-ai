@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { unstable_readConfig, unstable_startWorker } from "wrangler";
+import { experimental_readRawConfig, unstable_readConfig, unstable_startWorker } from "wrangler";
+import { SAMPLES, turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
 
 // One origin (docs/pilot-api.md): the API Worker (wrangler.jsonc) answers /v1/* and /relay/* and hands every
 // other path to the pages Worker (wrangler.web.jsonc) over its WEB service binding. The API Worker must have no
@@ -13,15 +14,27 @@ import { unstable_readConfig, unstable_startWorker } from "wrangler";
 //   1. in every environment, the API Worker has no assets and binds WEB to that environment's pages Worker;
 //   2. the pages Worker, started as `wrangler dev` starts it (custom build, assets, single-page fallback), serves
 //      every page with its headers, whether or not the browser sends fetch metadata (older phones do not);
-//   3. the API Worker, started beside it, hands it the pages and keeps every API path.
-// Nothing leaves this machine: Worker fetches to the internet are refused, Miniflare's cf.json download is off,
-// the only env file is an empty one, and no Cloudflare account is used. It is not evidence of a deployed Worker.
+//   3. the API Worker, started beside it, hands it the pages and keeps every API path;
+//   4. every environment, and the test Worker's own config, binds the same ingress limiters, and no limiter's namespace id is
+//      used twice in any of them (item 143);
+//   5. turning on (docs/turning-on.md, "Turning on for Cohort A"): the committed dev block keeps email sign-in off, and the
+//      dev lines that page gives, added with nothing else, give a Worker that sends a sign-in code through Resend;
+//   6. no environment sets HOOKS_ENABLED, so webhook addresses stay switched off until the owner turns them on (item 109).
+// Nothing leaves this machine: Worker fetches to the internet are refused, but for part 5's one email, which this
+// script answers as Resend's API would; Miniflare's cf.json download is off, the only env file but part 5's made-up
+// secrets is an empty one, and no Cloudflare or Resend account is used. It is not evidence of a deployed Worker.
 
 // Wrangler runs a custom build in a "cwd" taken from where it was started, so start where every package script does.
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 process.env.CLOUDFLARE_CF_FETCH_ENABLED = "false";
 const NO_SECRETS = fileURLToPath(new URL("./no-secrets.env", import.meta.url));
+/// Resend's send endpoint (src/email-sender.ts), the one address a Worker here may reach, and only to be answered below.
+const RESEND_EMAILS_URL = "https://api.resend.com/emails";
+/// A made-up Resend key for part 5, shaped like none of Resend's.
+const MADE_UP_RESEND_KEY = "one-origin-contract-made-up-resend-key";
 let outbound = 0;
+/// What part 5's Workers asked Resend's API, each request's headers and body.
+const resendCalls = [];
 let checked = 0;
 
 // 1. Configuration, read by Wrangler itself, so what an environment inherits counts.
@@ -45,18 +58,63 @@ for (const env of [undefined, "dev", "staging", "prod"]) {
     // A host without an Access audience would deny every operator route: the admin gate needs both credentials.
     assert.match(String(api.vars?.ADMIN_ACCESS_AUD ?? ""), /^[0-9a-f]{64}$/, `${where}: ADMIN_ACCESS_AUD must be the Access application's audience`);
   }
+  // The owners' morning brief on LINE (src/owner-line.ts): 08:00 in Bangkok and the 08:30 retry, in every environment, as
+  // one trigger, since the Workers Free plan allows five in the whole account. The flag, not the trigger, keeps it silent
+  // until the owner turns it on.
+  assert.deepEqual(api.triggers?.crons, ["0,30 1 * * *"], `${where}: the morning brief's cron trigger`);
+  assert.equal(api.vars?.OWNER_LINE, undefined, `${where}: owner messages on LINE stay off until the owner says so`);
+  // Stripe payment links (src/stripe-payments.ts): the switch's default stays unset until the owner says so, and Stripe's
+  // two keys are Wrangler secrets, never vars a config file would show.
+  assert.equal(api.vars?.STRIPE_PAYMENTS, undefined, `${where}: Stripe payment links stay off until the owner says so`);
+  for (const secret of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"]) {
+    assert.equal(api.vars?.[secret], undefined, `${where}: ${secret} is a Wrangler secret, never a var`);
+  }
   checked++;
 }
+// 6. Webhook addresses (item 109, src/hooks.ts) ship switched off: no environment of the deployed config sets HOOKS_ENABLED,
+// dev included, so every /v1/inbound/hook/<id> answers what a path that does not exist answers until the owner turns them on.
+// Turning them on is then a change to this check too, which the owner makes.
+for (const env of [undefined, "dev", "staging", "prod"]) {
+  const api = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true });
+  assert.equal(api.vars?.HOOKS_ENABLED, undefined, `${env ?? "top level"}: HOOKS_ENABLED stays unset until the owner turns webhooks on`);
+  checked++;
+}
+
 // The owner's choice of host for dev (docs/decisions.md): the API Worker owns dev.manut.xyz as its custom domain.
 const dev = unstable_readConfig({ config: "wrangler.jsonc", env: "dev" }, { hideWarnings: true });
 assert.deepEqual(dev.routes, [{ pattern: "dev.manut.xyz", custom_domain: true }], "dev serves on dev.manut.xyz");
 checked++;
 
+// 4. The ingress limiters. A route a limiter guards fails closed with 503 `rate_limit_unavailable` when its binding is missing
+// (src/index.ts, `ingressRateGate`), so an environment that lacks one answers none of that route's calls, and a namespace id
+// that two limiters share would make them count in one bucket. So each environment binds every limiter the top level binds, and
+// no id is used twice across the four sets and the test Worker's own (wrangler.test.json, plain JSON).
+const limiterSets = [undefined, "dev", "staging", "prod"].map((env) => [env ?? "top level",
+  unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true }).ratelimits ?? []]);
+limiterSets.push(["wrangler.test.json",
+  JSON.parse(readFileSync(new URL("../wrangler.test.json", import.meta.url), "utf8")).ratelimits ?? []]);
+const topLimiters = limiterSets[0][1].map((limiter) => limiter.name).sort();
+const limiterIds = new Map();
+for (const [where, limiters] of limiterSets) {
+  assert.deepEqual(limiters.map((limiter) => limiter.name).sort(), topLimiters, `${where}: binds the limiters the top level binds`);
+  for (const { name, namespace_id: id } of limiters) {
+    assert.equal(limiterIds.get(id), undefined, `${where}: ${name}'s namespace id ${id} is already ${limiterIds.get(id)}'s`);
+    limiterIds.set(id, `${name} in ${where}`);
+  }
+  // Buddy's chat counts 60 calls a minute per source address, as docs/pilot-api.md, "Chat", says.
+  assert.deepEqual(limiters.find((limiter) => limiter.name === "CHAT_LIMITER")?.simple, { limit: 60, period: 60 },
+    `${where}: CHAT_LIMITER is bound at 60 a minute`);
+  // Stripe's webhook counts 300 deliveries a minute per source address, as LINE's and Linear's do.
+  assert.deepEqual(limiters.find((limiter) => limiter.name === "STRIPE_INBOUND_LIMITER")?.simple, { limit: 300, period: 60 },
+    `${where}: STRIPE_INBOUND_LIMITER is bound at 300 a minute`);
+  checked++;
+}
+
 // One local registry for both Workers, so the API Worker's WEB binding finds the pages Worker the way the
 // deployed binding finds the deployed one.
 const REGISTRY = mkdtempSync(join(tmpdir(), "manut-one-origin-"));
 
-async function start(config) {
+async function start(config, envFile = NO_SECRETS) {
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`${config} did not start within 60 seconds`)), 60_000);
@@ -66,7 +124,7 @@ async function start(config) {
     worker = await Promise.race([unstable_startWorker({
       config,
       env: "dev",
-      envFiles: [NO_SECRETS],
+      envFiles: [envFile],
       sendMetrics: false,
       dev: {
         remote: false,
@@ -77,7 +135,12 @@ async function start(config) {
         logLevel: "error",
         registry: REGISTRY,
         server: { hostname: "127.0.0.1", port: 0 },
-        outboundService: () => {
+        outboundService: async (request) => {
+          // A sign-in email (part 5) is answered as Resend answers a send it took, and kept; anything else is refused.
+          if (request.method === "POST" && request.url === RESEND_EMAILS_URL) {
+            resendCalls.push({ headers: Object.fromEntries(request.headers), body: await request.json() });
+            return Response.json({ id: "one-origin-contract-email" });
+          }
           outbound++;
           return new Response("fixture_outbound_forbidden", { status: 503 });
         },
@@ -123,7 +186,9 @@ try {
   // 2. The pages Worker on its own.
   const pagesBase = await pages.url;
   let home = "";
-  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/ops", "/", "/no-such-page"]) {
+  // `/paid` is where Stripe sends an owner back after paying (docs/pilot-api.md, "Stripe payment links"): a page of the
+  // app like the others, served whether or not Stripe payments are on.
+  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/paid", "/ops", "/", "/no-such-page"]) {
     for (const headers of NAVIGATIONS) {
       const html = await assertPage(await pages.fetch(new URL(path, pagesBase), { headers }), `pages ${path}`,
         path.startsWith("/join/"));
@@ -190,9 +255,67 @@ try {
   assert.match(relay.headers.get("content-type") ?? "", /^application\/json/);
   await relay.json();
   checked += 5;
+  // The two Workers below are this one's name again, so it leaves the registry first.
+  await api.dispose();
+  api = undefined;
+
+  // 5. Turning on (docs/turning-on.md, "Turning on for Cohort A"). Both Workers get a made-up link secret and a made-up
+  // Resend key, as dev holds a real link secret and will hold a real key, so neither secret is ever what keeps sign-in off.
+  // The committed dev block answers email_not_configured and sends nothing; the same block with the page's dev lines added,
+  // and nothing else, sends the code: one request to Resend's API, which the outbound service above answers as Resend
+  // would, so nothing leaves this machine.
+  const secrets = join(REGISTRY, "made-up-secrets.env");
+  writeFileSync(secrets, "APPROVAL_LINK_SECRET=one-origin-contract-made-up-0123456789abcdef\n" +
+    `RESEND_API_KEY=${MADE_UP_RESEND_KEY}\n`);
+  const askForCode = async (worker) => {
+    const response = await worker.fetch(new URL("/v1/auth/email/code", await worker.url), { method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "2001:db8:5:1::1" },
+      body: JSON.stringify({ email: "owner@example.org" }) });
+    return { status: response.status, body: await response.json() };
+  };
+  /// Waits for Resend's API to have been asked `count` times, as the auth object sends after it answers, and a moment more,
+  /// so a second request (one the sender must never make) would be counted too.
+  const resendAsked = async (count) => {
+    const deadline = Date.now() + 15_000;
+    while (resendCalls.length < count && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return resendCalls.length;
+  };
+  const committed = await start("wrangler.jsonc", secrets);
+  try {
+    assert.deepEqual(await askForCode(committed), { status: 400, body: { error: "email_not_configured" } },
+      "the committed dev block keeps email sign-in off");
+    assert.equal(await resendAsked(0), 0, "the committed dev block sends nothing to Resend");
+  } finally {
+    await committed.dispose();
+  }
+  const blocks = turnOnBlocks(fileURLToPath(new URL("../../../docs/turning-on.md", import.meta.url)));
+  assert.deepEqual(blocks.map((block) => block.what), ["email sign-in", "models"], "docs/turning-on.md names its dev lines");
+  const raw = experimental_readRawConfig({ config: "wrangler.jsonc" }).rawConfig;
+  const turnedOn = join(REGISTRY, "wrangler.turned-on.json");
+  writeFileSync(turnedOn, JSON.stringify(withTurnOn({ ...raw, main: fileURLToPath(new URL("../src/index.ts", import.meta.url)) },
+    blocks)));
+  const turned = await start(turnedOn, secrets);
+  try {
+    assert.deepEqual(await askForCode(turned), { status: 200, body: { sent: true, expiresIn: 600, resendIn: 60 } },
+      "the dev lines of docs/turning-on.md turn email sign-in on");
+    assert.equal(await resendAsked(1), 1, "the code goes to Resend's API once");
+    const [{ headers, body }] = resendCalls;
+    assert.equal(headers.authorization, `Bearer ${MADE_UP_RESEND_KEY}`, "with the key from the secret");
+    assert.match(headers["idempotency-key"] ?? "", /^sign-in-code\/[0-9a-f-]{36}$/, "under the code's idempotency key");
+    assert.equal(headers["user-agent"], "manut-api", "with the User-Agent Resend requires");
+    assert.deepEqual({ from: body.from, to: body.to, subject: body.subject },
+      { from: `${SAMPLES.EMAIL_FROM_NAME} <${SAMPLES.EMAIL_FROM_ADDRESS}>`, to: ["owner@example.org"],
+        subject: "Your Manut AI sign-in code" }, "from the page's sender, to the address asked for");
+    assert.match(body.text, /sign-in code is \d{6}\./, "with the code in the body");
+  } finally {
+    await turned.dispose();
+  }
+  checked += 3;
 
   assert.equal(outbound, 0);
-  console.log(`PASS ${checked} one-origin contracts; outbound calls 0; deployed Workers NOT VERIFIED`);
+  console.log(`PASS ${checked} one-origin contracts; outbound calls 0 (one sign-in email answered as Resend would); ` +
+    "deployed Workers NOT VERIFIED");
 } finally {
   await api?.dispose();
   await pages.dispose();

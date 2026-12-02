@@ -10,7 +10,15 @@ import type { TimelineItem } from "../../state/store";
 const counts = (it: TimelineItem) => it.kind === "user" || it.kind === "assistant";
 
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-export const scrollBehavior = (): ScrollBehavior => (reduced() ? "auto" : "smooth");
+const scrollBehavior = (): ScrollBehavior => (reduced() ? "auto" : "smooth");
+
+/** How many messages came in since the person let go of the bottom, when `since` holds the messages they had then. Messages put above
+ *  everything they had are older ones that Show older read (item 102l-6), not messages that came in since: only what is below the first
+ *  message they had counts. (An answer slotted above a message sent while it was being written is below that first one, and counts.) */
+export function freshSince(items: readonly TimelineItem[], since: ReadonlySet<string>): number {
+  const held = items.findIndex((i) => since.has(i.id));
+  return items.filter((i, k) => counts(i) && !since.has(i.id) && k > held).length;
+}
 
 export interface TimelineNav {
   /** more than a screen from the bottom */
@@ -81,14 +89,14 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
     el.querySelector<HTMLElement>(`[data-item="${CSS.escape(pin.id)}"]`)?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
   }, [ref, pin]);
 
-  const fresh = since ? items.filter((i) => counts(i) && !since.has(i.id)).length : 0;
+  const fresh = since ? freshSince(items, since) : 0;
   return { away, fresh, pin, measure, letGo, jump, showPin };
 }
 
 /** The sticky top anchor with the person's last message (one muted line; a click brings the bubble back). */
 export function PinnedOwn({ nav }: { nav: TimelineNav }) {
   return (
-    <div className="tl-anchor tl-anchor-top" aria-hidden={nav.pin ? undefined : true}>
+    <div className="tl-anchor tl-anchor-top" aria-hidden={nav.pin ? undefined : true} data-find-skip>
       {nav.pin && (
         <button type="button" className="tl-pin" data-testid="pinned-own" data-pin={nav.pin.id} title={nav.pin.text} aria-label={t("tl.pinnedOwn", { text: nav.pin.text })} onClick={nav.showPin}>
           <span className="tl-pin-t">{nav.pin.text}</span>
@@ -102,7 +110,7 @@ export function PinnedOwn({ nav }: { nav: TimelineNav }) {
 export function JumpPill({ nav }: { nav: TimelineNav }) {
   const label = nav.fresh ? `${t("tl.jump")} · ${t("tl.jumpNew", { n: nav.fresh })}` : t("tl.jump");
   return (
-    <div className="tl-anchor tl-anchor-bottom" aria-hidden={nav.away ? undefined : true}>
+    <div className="tl-anchor tl-anchor-bottom" aria-hidden={nav.away ? undefined : true} data-find-skip>
       {nav.away && (
         <button type="button" className="tl-jump" data-testid="jump-bottom" data-new={nav.fresh} onClick={nav.jump}>
           {label}

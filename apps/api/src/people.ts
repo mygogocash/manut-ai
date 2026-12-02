@@ -182,7 +182,7 @@ export function isShopSession(token: string): boolean {
 
 /// What only the session decides. A request that names any of these in its query is refused rather than read, so a
 /// client's claim never even looks as if it were read.
-export const SESSION_DECIDES = ["shop", "tenant", "role"] as const;
+const SESSION_DECIDES = ["shop", "tenant", "role"] as const;
 
 export function queryNamesSession(url: URL): boolean {
   return SESSION_DECIDES.some((name) => url.searchParams.has(name));

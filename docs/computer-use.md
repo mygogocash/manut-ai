@@ -292,7 +292,7 @@ person", so this is the design, written before the code, and what was built from
   holds (named, never read). Nothing while the screen is locked. Nothing on the Mac is changed: a snapshot only reads.
 - **Masked before it leaves the shell.** Every name, title and value loses its invisible format characters and control
   characters, a link that answers an ask loses its token (`/approve/…`, `room.rs` `hide_links`), and text that looks
-  like a key or a password becomes `••••` through the app's one masker (`src/lib/secrets.json`, the shell's
+  like a key or a password becomes `••••` through the app's one masker (`packages/mask-secrets/src/secrets.json`, the shell's
   `tasks.rs` `mask_secrets`, the rules a phone's view, a skill bundle and Kit's changes are masked with). Each is counted.
   Then the lines are cut: 2,000 characters a value, 200 a name, 8,000 in all.
 - **Shown first, never sent.** Pressing the key brings Manut AI to the front and opens a new chat with Home's member
@@ -303,6 +303,9 @@ person", so this is the design, written before the code, and what was built from
   The caret waits after it for the person's ask. Nothing goes to the agent until Send; the only thing the runtime is
   asked for is the new, empty chat. When no chat can be made (no team yet, the runtime away), the block is kept in
   Drafts on Home and a line says so.
+  What the shell took reaches main's page on a channel the page gave `snapshot_listen` (item 163p), never as an app event: a
+  listener in the second window would hear an event, and a snapshot holds the words of whatever window was in front. With no
+  page listening a press is read and dropped.
 - **No permission, no surprise.** Without Accessibility the key reads nothing and Manut AI opens on one line ("To read a
   window, Manut AI needs Accessibility...") with the same Open button Settings › Computer has, which opens the pane and
   grants nothing. macOS is never asked: no prompting call is named in `computer/` (`mod.rs`
@@ -338,7 +341,7 @@ person", so this is the design, written before the code, and what was built from
 `what_was_taken_reaches_the_page_in_its_own_names`; `mac.rs` `this_macs_own_shortcuts_are_read_without_asking`. The page:
 `src/computer/snapshot.test.ts` (the block in four languages, the fence, reading the shell's answer, opening it through
 the app's own store with nothing but the new chat asked of the runtime), `src/settings/SnapshotRows.test.tsx`, and
-`e2e/app-snapshot.spec.ts` (the stand-in event opens the new chat with the block in its box, nothing is sent until Send
+`e2e/app-snapshot.spec.ts` (the stand-in for the shell's channel opens the new chat with the block in its box, nothing is sent until Send
 and then the edited block goes once; a picture joins the box as a file; without Accessibility the line and its Open
 button and no chat; Settings' switch, keys and taken line). The key itself and a real window are the owner's steps below.
 

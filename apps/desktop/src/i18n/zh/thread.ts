@@ -38,4 +38,12 @@ export const thread: Record<keyof typeof en, string> = {
   "thread.cmdHint": "与 {name} 的新线程",
   "thread.cmdFiles": "文件不能开始一个线程。请先发送 ./thread，再在线程里附加文件。",
   "thread.newWith": "与 {name} 的新线程",
+  // a thread the connected runtime marks (item 102l-2): a conversation with Buddy, or the team's work on a task
+  "thread.kind.chat": "Conversation",
+  "thread.kind.task": "Team's work",
+  // the question before a conversation is deleted for good (item 102l-6)
+  "thread.chatRemoveTitle": "Remove this conversation?",
+  "thread.chatRemoveName": "“{title}”",
+  "thread.chatRemoveBody": "This deletes every message in it for good. It cannot be taken back.",
+  "thread.chatRemoveYes": "Remove conversation",
 };

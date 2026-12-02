@@ -23,12 +23,14 @@ import { carry } from "./ja/carry";
 import { chat } from "./ja/chat";
 import { cmp } from "./ja/cmp";
 import { cn } from "./ja/cn";
+import { codevisit } from "./ja/codevisit";
 import { computer } from "./ja/computer";
 import { conn } from "./ja/conn";
 import { cont } from "./ja/cont";
 import { copy } from "./ja/copy";
 import { ctl } from "./ja/ctl";
 import { customize } from "./ja/customize";
+import { daemon } from "./ja/daemon";
 import { dev } from "./ja/dev";
 import { diff } from "./ja/diff";
 import { disk } from "./ja/disk";
@@ -40,6 +42,7 @@ import { ef } from "./ja/ef";
 import { ew } from "./ja/ew";
 import { failed } from "./ja/failed";
 import { fb } from "./ja/fb";
+import { files } from "./ja/files";
 import { find } from "./ja/find";
 import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
@@ -56,6 +59,7 @@ import { inbox } from "./ja/inbox";
 import { job } from "./ja/job";
 import { jobview } from "./ja/jobview";
 import { key } from "./ja/key";
+import { keysheet } from "./ja/keysheet";
 import { kit } from "./ja/kit";
 import { lane } from "./ja/lane";
 import { lang } from "./ja/lang";
@@ -63,7 +67,10 @@ import { later } from "./ja/later";
 import { list } from "./ja/list";
 import { live } from "./ja/live";
 import { lk } from "./ja/lk";
+import { local } from "./ja/local";
 import { look } from "./ja/look";
+import { machine } from "./ja/machine";
+import { machines } from "./ja/machines";
 import { make } from "./ja/make";
 import { mark } from "./ja/mark";
 import { mcp } from "./ja/mcp";
@@ -72,9 +79,11 @@ import { memory } from "./ja/memory";
 import { mention } from "./ja/mention";
 import { menu } from "./ja/menu";
 import { mode } from "./ja/mode";
+import { move } from "./ja/move";
 import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
 import { needs } from "./ja/needs";
+import { nextstep } from "./ja/nextstep";
 import { note } from "./ja/note";
 import { older } from "./ja/older";
 import { omh } from "./ja/omh";
@@ -116,11 +125,15 @@ import { rt } from "./ja/rt";
 import { run } from "./ja/run";
 import { rw } from "./ja/rw";
 import { sched } from "./ja/sched";
+import { scripts } from "./ja/scripts";
+import { second } from "./ja/second";
 import { sessions } from "./ja/sessions";
 import { set } from "./ja/set";
+import { setfind } from "./ja/setfind";
 import { several } from "./ja/several";
 import { shops } from "./ja/shops";
 import { side } from "./ja/side";
+import { sims } from "./ja/sims";
 import { skills } from "./ja/skills";
 import { skl } from "./ja/skl";
 import { snap } from "./ja/snap";
@@ -187,12 +200,14 @@ export const ja: Record<Key, string> = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,
   ...copy,
   ...ctl,
   ...customize,
+  ...daemon,
   ...dev,
   ...diff,
   ...disk,
@@ -204,6 +219,7 @@ export const ja: Record<Key, string> = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,
@@ -220,6 +236,7 @@ export const ja: Record<Key, string> = {
   ...job,
   ...jobview,
   ...key,
+  ...keysheet,
   ...kit,
   ...lane,
   ...lang,
@@ -227,7 +244,10 @@ export const ja: Record<Key, string> = {
   ...list,
   ...live,
   ...lk,
+  ...local,
   ...look,
+  ...machine,
+  ...machines,
   ...make,
   ...mark,
   ...mcp,
@@ -236,9 +256,11 @@ export const ja: Record<Key, string> = {
   ...mention,
   ...menu,
   ...mode,
+  ...move,
   ...mp,
   ...nav,
   ...needs,
+  ...nextstep,
   ...note,
   ...older,
   ...omh,
@@ -280,11 +302,15 @@ export const ja: Record<Key, string> = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
+  ...second,
   ...sessions,
   ...set,
+  ...setfind,
   ...several,
   ...shops,
   ...side,
+  ...sims,
   ...skills,
   ...skl,
   ...snap,

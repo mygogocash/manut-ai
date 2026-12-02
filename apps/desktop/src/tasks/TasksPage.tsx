@@ -28,8 +28,11 @@ import { accountsOnHost, pickRepoAccount } from "./me";
 import { MeView, AccountDot } from "./MeView";
 import { PullsView } from "./PullsView";
 import { getHost } from "../sessions/host";
+import { getSessions } from "../sessions/sessions";
 import { SourceMark, IssueMark } from "./marks";
-import { firstMessage, threadTitle } from "./message";
+import { threadTitle } from "./message";
+import { selectAllIssues, startTaskLane, startTaskLanes, toggleIssue } from "./lanes";
+import { TaskAgentPicker, useTaskAgent } from "./TaskLanes";
 import { SOURCE_NAME } from "./TasksBar";
 import { FILTERS, KINDS, SOURCES, accountId, repoOk, type ChosenAccount, type CliSource, type CliStatus, type TaskDetail, type TaskItem, type TaskPage as TPage } from "./types";
 import "./tasks.css";
@@ -170,7 +173,7 @@ function RepoAccountChip({ accounts, using, picked }: { accounts: ChosenAccount[
   );
 }
 
-export function openShellAt(folder: string | null) {
+function openShellAt(folder: string | null) {
   setTerminalCwd(folder);
   addTerminalTab();
 }
@@ -190,6 +193,27 @@ export function TasksPage() {
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<TaskItem | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState("");
+  const [, setCapacity] = useState(0);
+  const agentPick = useTaskAgent();
+  const mounted = useRef(true);
+  const generation = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    const sessions = getSessions();
+    const update = () => setCapacity((n) => n + 1);
+    void sessions.readHelpersAtOnce().then(() => { if (mounted.current) update(); });
+    const off = sessions.onHelperRuns(update);
+    return () => { mounted.current = false; off(); };
+  }, []);
+  useEffect(() => {
+    setSelected([]);
+    setStartError("");
+    setStarting(false);
+    generation.current += 1;
+  }, [cli, repo, tk.kind, tk.scope, tk.filter, tk.page, account]);
 
   // the CLI's status, once per source shown
   useEffect(() => {
@@ -248,6 +272,22 @@ export function TasksPage() {
   );
   const folder = cli && repo ? (tk.folders[`${cli}:${repo}`] ?? null) : null;
   const filters = cli === "gitlab" ? FILTERS.filter((f) => f !== "mentioned") : FILTERS;
+  const counts = getSessions().taskLaneCounts(selected.length);
+  const startSelected = async () => {
+    if (!cli || !folder || !agentPick.agent || starting) return;
+    setStarting(true);
+    setStartError("");
+    const agent = agentPick.agent;
+    const version = generation.current;
+    try {
+      await startTaskLanes(getSessions(), agent, folder, selected, (number) => host.view(cli, repo, "issues", number, account ?? undefined), () => mounted.current && version === generation.current);
+      if (mounted.current && version === generation.current) setSelected([]);
+    } catch (e) {
+      if (mounted.current && version === generation.current) setStartError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (mounted.current && version === generation.current) setStarting(false);
+    }
+  };
 
   return (
     <div className="pg tk" data-testid="tasks-page">
@@ -304,6 +344,17 @@ export function TasksPage() {
                 <input type="search" value={q} placeholder={t("tasks.search")} aria-label={t("tasks.search")} onChange={(e) => setQ(e.target.value)} data-testid="tasks-search" />
               </label>
             </div>
+            {tk.kind === "issues" && ready && (rows.length > 0 || selected.length > 0) && (
+              <div className="tk-selection" data-testid="tasks-selection">
+                <label><input type="checkbox" checked={rows.length > 0 && rows.every((r) => selected.includes(r.number))} disabled={!rows.length || starting || loading} onChange={() => setSelected((v) => selectAllIssues(v, rows))} data-testid="tasks-select-all" />{t("tasks.lanes.all")}</label>
+                {selected.length > 0 && <>
+                  <TaskAgentPicker value={agentPick} testId="tasks-lanes-agent" />
+                  <button type="button" className="tk-btn primary" disabled={!agentPick.agent || !folder || starting || loading} title={!folder ? t("tasks.notCloned") : undefined} onClick={() => void startSelected()} data-testid="tasks-start-lanes">{t("tasks.lanes.start", { n: selected.length })}</button>
+                  <span role="status" data-testid="tasks-lanes-counts">{t("tasks.lanes.counts", { now: counts.now, waiting: counts.waiting })} {t("helpers.atOnce", { n: getSessions().helpersAtOnce() ?? 2 })}</span>
+                </>}
+                {startError && <span className="tk-err" role="alert">{t("page.failed", { error: startError })}</span>}
+              </div>
+            )}
             <div className="tk-list" data-testid="tasks-list">
               {!st ? (
                 <div className="tk-empty">
@@ -346,7 +397,9 @@ export function TasksPage() {
                 </div>
               ) : (
                 rows.map((i) => (
-                  <button key={i.number} type="button" className={`tk-row${sel?.number === i.number ? " on" : ""}`} onClick={() => setSel(i)} data-testid={`tasks-row-${i.number}`}>
+                  <div className="tk-select-row" key={i.number}>
+                  {tk.kind === "issues" && <input type="checkbox" aria-label={t("tasks.lanes.select", { n: i.number })} checked={selected.includes(i.number)} disabled={starting || loading} onChange={() => setSelected((v) => toggleIssue(v, i.number))} data-testid={`tasks-select-${i.number}`} />}
+                  <button type="button" className={`tk-row${sel?.number === i.number ? " on" : ""}`} onClick={() => setSel(i)} data-testid={`tasks-row-${i.number}`}>
                     <span className="tk-row-st">
                       <StateMark item={i} kind={tk.kind} />
                     </span>
@@ -365,6 +418,7 @@ export function TasksPage() {
                       {ago(i.updated || i.created)}
                     </span>
                   </button>
+                  </div>
                 ))
               )}
               {loading && page && <div className="tk-loading" aria-hidden="true" />}
@@ -392,11 +446,10 @@ export function TasksPage() {
 
 /** The read-only drawer of one item (also the "나" scope's, read as that row's `account`). */
 export function Drawer({ source, repo, kind, item, folder, account, onClose }: { source: CliSource; repo: string; kind: "issues" | "prs"; item: TaskItem; folder: string | null; account?: string; onClose: () => void }) {
-  const s = useStore();
   const host = taskHost();
   const [d, setD] = useState<TaskDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [bot, setBot] = useState<string | null>(null);
+  const agentPick = useTaskAgent();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
@@ -410,14 +463,15 @@ export function Drawer({ source, repo, kind, item, folder, account, onClose }: {
       live = false;
     };
   }, [source, repo, kind, item.number, host, account]);
-  const local = s.bots.filter((b) => !b.host && b.status !== "offline");
-  const to = local.find((b) => b.name === bot) ?? local.find((b) => b.name === s.selectedBot) ?? local[0];
   const start = async () => {
-    if (!to || busy) return;
+    if (!agentPick.agent || !folder || !d || busy) return;
     setBusy(true);
-    const detail = d ?? { item, body: "" };
-    await s.startTaskThread(to.name, threadTitle(item), firstMessage(detail));
-    setBusy(false);
+    try {
+      startTaskLane(getSessions(), agentPick.agent, folder, d);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
   };
   return (
     <aside className="tk-drawer" aria-label={threadTitle(item)} data-testid="tasks-drawer">
@@ -443,8 +497,8 @@ export function Drawer({ source, repo, kind, item, folder, account, onClose }: {
       </div>
       <div className="tk-dr-acts">
         <span className="tk-dr-start">
-          <BotChip bots={local} bot={to} onPick={setBot} testId="tasks-bot" />
-          <button type="button" className="tk-btn primary" disabled={!to || busy} onClick={() => void start()} data-testid="tasks-start">
+          <TaskAgentPicker value={agentPick} testId="tasks-agent" />
+          <button type="button" className="tk-btn primary" disabled={!agentPick.agent || !folder || !d || busy} title={!folder ? t("tasks.notCloned") : undefined} onClick={() => void start()} data-testid="tasks-start">
             {t("tasks.startThread")}
           </button>
         </span>

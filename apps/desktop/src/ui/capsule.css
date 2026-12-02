@@ -1,0 +1,84 @@
+/* The status capsule (item 168): what an agent at work is doing right now, drawn as the design canvas's Components: status capsule board
+   (`KitCapsule`; its rules are in packages/ui-kit/app.css, which capsule.test.ts holds this file to).
+
+   The pill is a 3 by 5 grid of round dots and one word with a light passing over it (StatusCapsule.tsx). Each state lights dots of its own, in
+   the rules below, and the lit dots pulse in turn: the board's Pulse (`--anim-pulse`, 1.6 s), each dot a twelfth of the loop after the one
+   before it, so a light travels along the shape (out from the middle, line by line, up a stroke, a prompt and then its cursor, round a
+   ring). A dot with no rule is off and stays dim. A negative delay starts a dot part-way round, so nothing waits; motion.css's reduced
+   motion block ends every one of them at once, which leaves the lit dots at full strength: each state is still its own shape, and the
+   word, which is `.mo-shimmer`, is plain grey. No move is added here: the dots are Pulse and the word is Shimmer, as docs/motion.md says.
+
+   Only work in progress wears it. Needs you and a failure stay the still marks of item 167b (capsule.ts reads null for them). */
+.capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--rad-pill);
+  /* the answer bubble's own fill, so inside a bubble (Soft, Solid) the pill is not a second one */
+  background: var(--bub-bot);
+  font-family: var(--aui-font);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.capsule-w {
+  min-width: 0;
+}
+.capsule-g {
+  display: inline-grid;
+  grid-template-columns: repeat(5, var(--cd, 3px));
+  grid-auto-rows: var(--cd, 3px);
+  gap: var(--cg, 3px);
+  flex: none;
+}
+.capsule-g i {
+  border-radius: 50%;
+  /* Buddy blue is for working dots (tokens.css), and a dot that is off is the second-line grey, faint */
+  background: var(--muted);
+  opacity: 0.3;
+}
+/* where the grid stands alone it is a touch tighter: the activity line's row is 26px, and an open lane's header text is 12.5px */
+.act-h .capsule-g,
+.ss-head-st .capsule-g {
+  --cg: 2px;
+}
+
+/* ---- the lit dots of each state, and where in the loop each starts (capsule.ts holds the same table) ------------------------ */
+.capsule-g[data-s="thinking"] i:is(:nth-child(3), :nth-child(7), :nth-child(8), :nth-child(9), :nth-child(13)) { background: var(--spin); opacity: 1; animation: var(--anim-pulse); }
+.capsule-g[data-s="thinking"] i:is(:nth-child(3), :nth-child(7), :nth-child(9), :nth-child(13)) { animation-delay: calc(var(--move-pulse) * -3 / 12); }
+.capsule-g[data-s="reading"] i:is(:nth-child(1), :nth-child(2), :nth-child(3), :nth-child(4), :nth-child(6), :nth-child(7), :nth-child(8), :nth-child(9), :nth-child(10), :nth-child(11), :nth-child(12), :nth-child(13)) { background: var(--spin); opacity: 1; animation: var(--anim-pulse); }
+.capsule-g[data-s="reading"] i:nth-child(2) { animation-delay: calc(var(--move-pulse) * -1 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(3) { animation-delay: calc(var(--move-pulse) * -2 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(4) { animation-delay: calc(var(--move-pulse) * -3 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(6) { animation-delay: calc(var(--move-pulse) * -4 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(7) { animation-delay: calc(var(--move-pulse) * -5 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(8) { animation-delay: calc(var(--move-pulse) * -6 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(9) { animation-delay: calc(var(--move-pulse) * -7 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(10) { animation-delay: calc(var(--move-pulse) * -8 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(11) { animation-delay: calc(var(--move-pulse) * -9 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(12) { animation-delay: calc(var(--move-pulse) * -10 / 12); }
+.capsule-g[data-s="reading"] i:nth-child(13) { animation-delay: calc(var(--move-pulse) * -11 / 12); }
+.capsule-g[data-s="writing"] i:is(:nth-child(5), :nth-child(8), :nth-child(9), :nth-child(11), :nth-child(12)) { background: var(--spin); opacity: 1; animation: var(--anim-pulse); }
+.capsule-g[data-s="writing"] i:nth-child(12) { animation-delay: calc(var(--move-pulse) * -2 / 12); }
+.capsule-g[data-s="writing"] i:nth-child(8) { animation-delay: calc(var(--move-pulse) * -4 / 12); }
+.capsule-g[data-s="writing"] i:nth-child(9) { animation-delay: calc(var(--move-pulse) * -6 / 12); }
+.capsule-g[data-s="writing"] i:nth-child(5) { animation-delay: calc(var(--move-pulse) * -8 / 12); }
+.capsule-g[data-s="running"] i:is(:nth-child(1), :nth-child(7), :nth-child(11), :nth-child(14), :nth-child(15)) { background: var(--spin); opacity: 1; animation: var(--anim-pulse); }
+.capsule-g[data-s="running"] i:nth-child(7) { animation-delay: calc(var(--move-pulse) * -2 / 12); }
+.capsule-g[data-s="running"] i:nth-child(11) { animation-delay: calc(var(--move-pulse) * -4 / 12); }
+.capsule-g[data-s="running"] i:is(:nth-child(14), :nth-child(15)) { animation-delay: calc(var(--move-pulse) * -8 / 12); }
+.capsule-g[data-s="searching"] i:is(:nth-child(1), :nth-child(2), :nth-child(3), :nth-child(4), :nth-child(5), :nth-child(6), :nth-child(10), :nth-child(11), :nth-child(12), :nth-child(13), :nth-child(14), :nth-child(15)) { background: var(--spin); opacity: 1; animation: var(--anim-pulse); }
+.capsule-g[data-s="searching"] i:nth-child(2) { animation-delay: calc(var(--move-pulse) * -1 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(3) { animation-delay: calc(var(--move-pulse) * -2 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(4) { animation-delay: calc(var(--move-pulse) * -3 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(5) { animation-delay: calc(var(--move-pulse) * -4 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(10) { animation-delay: calc(var(--move-pulse) * -5 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(15) { animation-delay: calc(var(--move-pulse) * -6 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(14) { animation-delay: calc(var(--move-pulse) * -7 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(13) { animation-delay: calc(var(--move-pulse) * -8 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(12) { animation-delay: calc(var(--move-pulse) * -9 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(11) { animation-delay: calc(var(--move-pulse) * -10 / 12); }
+.capsule-g[data-s="searching"] i:nth-child(6) { animation-delay: calc(var(--move-pulse) * -11 / 12); }

@@ -14,6 +14,8 @@ import {
   type DeletedShop,
   type DeletionRequest,
   type FactSource,
+  type FeatureFlag,
+  type GateLeftOut,
   type GateStatus,
   type HelperRemoval,
   type Identity,
@@ -22,6 +24,7 @@ import {
   type ModelCrossing,
   type ModelUsage,
   type OutpostRemoval,
+  type OwnerCard,
   type People,
   type PilotGate,
   type Routine,
@@ -32,6 +35,7 @@ import {
   type WorkerDraft,
   type WorkerJobEnding,
 } from "../api";
+import { canRetryOwnerCard } from "../api/ownerLine";
 import { dayOffset, formatBaht, formatClock, formatDate, formatStamp, formatWeekdayDate } from "../format";
 
 /// The console's status words. Operators read them; the owner never does.
@@ -72,10 +76,15 @@ export function stateAdvice(state: ApprovalState, ownerName: string): string | n
   }
 }
 
+/// Whether the API refused the operator key or the Access sign-in: a 401, the admin gate's own 403 (`forbidden`), a 403 that is
+/// not the API's JSON (Cloudflare Access answering before the Worker, read as `http_403`), or no key at all. Any other 403 is the
+/// API refusing the request itself, a switch that is off (`feature_disabled`) or consent not given, which another key would not
+/// change, so it is not offered as one (1 Dec 2026).
 export function isAuthError(error: unknown): boolean {
   return (
     error instanceof ApiError &&
-    (error.status === 401 || error.status === 403 || error.code === "operator_key_missing")
+    (error.status === 401 || (error.status === 403 && (error.code === "forbidden" || error.code === "http_403")) ||
+      error.code === "operator_key_missing")
   );
 }
 
@@ -85,6 +94,11 @@ export function errorText(error: unknown): string {
   }
   if (error instanceof ApiError) {
     if (error.status === 0) return "Could not reach the API. Check the connection and try again.";
+    if (error.code === "feature_disabled") {
+      const row = switchesWords.rows.find((one) => one.flag === error.feature);
+      return `${row ? row.name : "That"} is switched off on this API, so nothing was done. The Switches page turns it on, ` +
+        "once the owner has said so.";
+    }
     if (error.status === 404) return `Not found (${error.code}). It may have been removed.`;
     if (error.status === 400) return `The API did not accept this (${error.code}).`;
     return `The API answered with an error (${error.code}).`;
@@ -316,6 +330,21 @@ export const gateWords = {
   leaveItOutLabel: (shop: string) => `Leave ${shop} out of the pilot gate`,
   cohortFailed: (shop: string) => `${shop} could not be changed. Try again.`,
 
+  // Shops left out of the count, each with why (the owner's rule of 1 Dec 2026: a shop leaves the count once its owner
+  // says yes to deleting its data, before the deletion finishes, so a share that moved is never a mystery)
+  leftOutTitle: "Left out of the count",
+  leftOutNote: (count: number) => `${count} ${count === 1 ? "shop" : "shops"}`,
+  leftOutHint:
+    "A shop leaves the count once its owner says yes to deleting its data, even before the deletion finishes. The shares above do not include these shops.",
+  /// Why a shop is not counted. A reason this console has no words for yet is shown as the API's code, never dropped.
+  leftOutWhy: (shop: GateLeftOut) =>
+    shop.reason === "deletion_confirmed"
+      ? `Its owner said yes to deleting its data on ${formatDate(shop.confirmedAt)}.`
+      : `Left out: ${shop.reason as string}.`,
+  leftOutDeleted: (iso: string) => `Deleted ${formatDate(iso)}`,
+  /// The words the shop's own header uses for a deletion that stopped part way.
+  leftOutDeleting: "Deletion not finished",
+
   // Recording the shop's payment to Manut AI
   formTitle: "Record a subscription payment",
   formHint:
@@ -336,8 +365,35 @@ export const gateWords = {
   newestFirst: "Newest first",
   listLoading: "Loading payments",
   listEmpty: "None recorded yet.",
-  listItem: (amountSatang: number, slipRef: string) => `${formatBaht(amountSatang)}, slip ${slipRef}`,
+  /// A payment Stripe confirmed is named by Stripe's payment id, which is its slip, so the operator never takes it for a
+  /// bank slip.
+  listItem: (amountSatang: number, slipRef: string, source?: "stripe") =>
+    source === "stripe" ? `${formatBaht(amountSatang)} by Stripe, ${slipRef}` : `${formatBaht(amountSatang)}, slip ${slipRef}`,
   listWhen: (iso: string, now: number = Date.now()) => `Recorded ${formatStamp(iso, now)}.`,
+
+  // A Stripe payment link for the shop's subscription (docs/pilot-api.md, "Stripe payment links"), shown only while the
+  // stripePayments switch reads on. Making one sends nothing, and the words never suggest it reached anyone.
+  linkTitle: "Payment link",
+  linkHint: (shop: string, priceSatang: number) =>
+    `A Stripe page where ${shop}'s owner pays ${formatBaht(priceSatang)} by PromptPay or card. Making it sends nothing to ` +
+    "anyone: give the link to the owner yourself. The payment shows in the list below once Stripe confirms it.",
+  linkButton: (shop: string) => `Make a payment link for ${shop}`,
+  linkMaking: "Making the link",
+  linkLabel: (shop: string) => `Payment link for ${shop}`,
+  linkMade: (shop: string, expiresAt: string, now: number = Date.now()) =>
+    `Made for ${shop}. It works until ${formatStamp(expiresAt, now)}. Nothing was sent to anyone.`,
+  linkCopyWhat: (shop: string) => `the payment link for ${shop}`,
+  linkNotConfigured: (setting: string | undefined) =>
+    setting === "WEB_ORIGIN"
+      ? "WEB_ORIGIN is not set on this API, so Stripe would have no page to send the owner back to. No link was made."
+      : `Stripe's key is not set on this API (${setting ?? "STRIPE_SECRET_KEY"}), so no link was made. docs/turning-on.md says how to set it.`,
+  linkKeyRejected: "Stripe refused this API's key, so no link was made. Check STRIPE_SECRET_KEY.",
+  linkRefused: (code: string | undefined) =>
+    `Stripe refused the request${code ? ` (${code})` : ""}, so no link was made.`,
+  linkUnexpected: "Stripe answered with a page other than the one asked for, so it was not shown. Try again.",
+  linkUnavailable: "Stripe could not be reached, so no link was made. Try again in a minute.",
+  linkNotKept:
+    "Stripe made the page, but the shop's records could not keep it, so it was not shown and nobody can pay it. Try again.",
 } as const;
 
 /// The Audit page: one shop's audit log (docs/pilot-api.md, "Audit log"), newest first. Each entry reads as one
@@ -491,6 +547,21 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "owner.session_opened": () => "signed in to the shop on a device",
   "owner.session_ended": () => "signed out of the shop on a device",
   "helper.session_ended": () => "signed out on a device",
+  // Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): where Manut AI's cards and morning brief go. The log
+  // never holds the code or who the owner is on LINE, so the words name only the shop's owner. The API writes the code and
+  // the unlink as an operator's and the link as the owner's; the words read right for anyone.
+  "owner_line.code_issued": (entry, { ownerName }) =>
+    entry.actor.kind === "owner"
+      ? "asked for a code to link their LINE to Manut AI's account"
+      : `asked for a code to link ${ownerName}'s LINE to Manut AI's account`,
+  "owner_line.linked": (entry, { ownerName }) =>
+    entry.actor.kind === "owner"
+      ? "linked their LINE to Manut AI's account, so cards and the morning brief go there"
+      : `linked ${ownerName}'s LINE to Manut AI's account`,
+  "owner_line.unlinked": (entry, { ownerName }) =>
+    entry.actor.kind === "owner"
+      ? "unlinked their LINE from Manut AI's account"
+      : `unlinked ${ownerName}'s LINE from Manut AI's account, so no more cards or briefs go there`,
   // A shop its owner made in the app, signed in, with no operator (docs/several-shops.md, "A shop its owner makes"). The
   // log names the owner's account by its id, which the actor says.
   "shop.made_by_owner": () => "made the shop themselves in the app, with no operator",
@@ -563,6 +634,14 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // down. The log names the link by its id only, never its title, its text or the link itself.
   "artifact.published": () => "published a page as a public link",
   "artifact.removed": () => "removed a public link",
+  // Buddy's chat with the owner (docs/connected-chat.md). The log names the thread and the message by their ids only, never
+  // a word of the chat.
+  "chat.message_sent": () => "talked with Buddy in a chat thread",
+  "chat.thread_deleted": () => "deleted a chat thread with Buddy",
+  // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): a link made, which sends nothing, and a payment Stripe
+  // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
+  "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,
+  "subscription_payment.refused": (entry) => `refused a payment${amountOf(entry)} that Stripe reported`,
 };
 
 /// " in November 2026" for an entry about a month of the model meter, or nothing for one that names none.
@@ -687,6 +766,10 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   sheet_tab_missing: "The books sheet no longer has its Books tab.",
   month_already_sent: "That month was sent to the sheet after this request was made, so nothing was written. Asked again, it says so first.",
   sheet_changed: "The books sheet changed after this request was made, so nothing was written.",
+  // Why a payment Stripe reported was not counted (stripe-payments.ts): nothing was recorded for any of them.
+  unknown_checkout: "It was for a payment link this shop never made.",
+  wrong_currency: "It was not in baht.",
+  wrong_amount: "It was not the amount the payment link asked for.",
   budget: "The shop's model budget ran out.",
   silent: "The worker stopped reporting.",
   deadline: "The attempt ran out of time.",
@@ -835,6 +918,10 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["month", "model month"],
   // An artifact link, by its id (`art-…`), which is not the link itself.
   ["artifactId", "artifact"],
+  // A chat thread with Buddy, by its id (`cht-…`).
+  ["threadId", "chat thread"],
+  // A Stripe payment link, by Stripe's id for it (`cs_…`), which is not the link itself.
+  ["checkoutId", "Stripe checkout"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {
@@ -851,6 +938,29 @@ export function auditSubjectText(subject: Record<string, string>): string {
 /// What the API said to recording a subscription payment that recorded nothing.
 export function subscriptionErrorText(error: unknown, shop: string): string {
   if (error instanceof ApiError && error.code === "slip_already_recorded") return gateWords.alreadyRecorded(shop);
+  return errorText(error);
+}
+
+/// Why no payment link was made, from the API's answer: a setting missing, Stripe refusing the key or the request (with
+/// Stripe's own code, never its message), Stripe not answering, or the shop's records not keeping the checkout. Each says
+/// that no link was made, so the operator never wonders whether something went to the owner.
+export function paymentLinkErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case "not_configured":
+        return gateWords.linkNotConfigured(error.setting);
+      case "stripe_key_rejected":
+        return gateWords.linkKeyRejected;
+      case "stripe_refused":
+        return gateWords.linkRefused(error.stripeCode);
+      case "stripe_unexpected":
+        return gateWords.linkUnexpected;
+      case "stripe_unavailable":
+        return gateWords.linkUnavailable;
+      case "checkout_unavailable":
+        return gateWords.linkNotKept;
+    }
+  }
   return errorText(error);
 }
 
@@ -1076,6 +1186,94 @@ export const modelSpendWords = {
 /// " at 10:00" or " on 23 November at 10:00", or nothing for a time that is not one.
 function whenAfter(iso: string, now: number): string {
   return Number.isNaN(Date.parse(iso)) ? "" : ` ${whenText(iso, now)}`;
+}
+
+/// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): whether a shop's owner is linked to Manut
+/// AI's own LINE account, the code that links them, and each reply's card. Operators read these; owners never do.
+export const ownerLineWords = {
+  tab: "Owner on LINE",
+  linkedTag: "Owner linked on LINE",
+  notLinkedTag: "Owner not linked on LINE",
+  title: (owner: string) => `${owner} on LINE`,
+  what: (owner: string) =>
+    `Once linked, ${owner} gets a card on LINE for each reply to approve, and a short summary at 08:00 each morning, from Manut AI's own LINE account.`,
+  linked: (owner: string, at: string, now: number = Date.now()) => `${owner} linked on LINE ${whenText(at, now)}.`,
+  notLinked: (owner: string) => `${owner} is not linked yet.`,
+  loading: "Loading",
+  tryAgain: "Try again",
+  off: "Owner messages on LINE are turned off. Codes get no answer and nothing is sent until they are turned on.",
+  noAccount:
+    "Manut AI's LINE account is not set up yet, so codes get no answer. Set it with POST /v1/admin/pilot/owner-line/account.",
+  getCode: "Get a link code",
+  newCode: "Get a new link code",
+  gettingCode: "Getting a code",
+  codeTitle: (owner: string) => `Link code for ${owner}`,
+  codeLabel: "Link code",
+  codeWhat: "link code",
+  /// How the owner uses the code, step by step, and until when it works.
+  codeSteps: (owner: string, basicId: string | undefined, expiresAt: string, now: number = Date.now()) => [
+    basicId
+      ? `Ask ${owner} to add Manut AI (${basicId}) as a friend on LINE.`
+      : `Ask ${owner} to add Manut AI's LINE account as a friend.`,
+    `${owner} sends this code in that chat. Spaces do not matter.`,
+    `It works once, until ${formatStamp(expiresAt, now)}. ${owner} gets an answer in the chat when it works. Refresh to see it here.`,
+  ],
+  unlink: "Unlink",
+  unlinkTitle: (owner: string) => `Unlink ${owner}?`,
+  unlinkText: (owner: string) =>
+    `${owner} gets no more cards or morning summaries until linked again with a new code. Nothing else changes.`,
+  unlinkConfirm: (owner: string) => `Unlink ${owner}`,
+  unlinking: "Unlinking",
+  keep: "Keep linked",
+  retry: "Send the card again",
+  retrying: "Sending",
+  /// A reply waiting for a linked owner with no card for them: its first push never began, or the owner linked after it.
+  noCard: (owner: string) => `No card was sent to ${owner} on LINE.`,
+  send: "Send the card",
+} as const;
+
+/// Why a card did not go through, in words, from the API's reason code.
+function cardReasonText(reason: string | undefined): string {
+  if (reason === "account_not_set") return "Manut AI's LINE account is not set up";
+  if (reason === "provider_unreachable" || /^provider_5\d\d$/.test(reason ?? "")) return "LINE did not answer";
+  if (reason && /^provider_4\d\d$/.test(reason)) return `LINE refused it (${reason})`;
+  return `it could not be prepared (${reason ?? "no reason given"})`;
+}
+
+/// Where a reply's card to its owner stands, for the reply's row.
+export function cardText(card: OwnerCard, owner: string, now: number = Date.now()): string {
+  switch (card.state) {
+    case "sent":
+      return `Card sent to ${owner} on LINE ${whenText(card.sentAt ?? card.lastTriedAt, now)}.`;
+    case "sending":
+      return `Sending the card to ${owner} on LINE.`;
+    case "failed":
+      return `The card to ${owner} did not go out: ${cardReasonText(card.reason)}.`;
+    case "unknown":
+      return `Not sure the card reached ${owner}: ${cardReasonText(card.reason)}. Sending it again is safe, since LINE never shows it twice.`;
+  }
+}
+
+/// What the API said to a link code or an unlink that did nothing. A 403 here is the flag, not the operator key.
+export function ownerLineErrorText(error: unknown): string {
+  if (error instanceof ApiError && error.code === "feature_disabled") return ownerLineWords.off;
+  if (error instanceof ApiError && error.code === "account_not_set") return ownerLineWords.noAccount;
+  return errorText(error);
+}
+
+/// What the API said to sending a card again that sent nothing.
+export function cardRetryErrorText(error: unknown, owner: string): string {
+  if (error instanceof ApiError) {
+    if (error.code === "reply_not_waiting") return `This reply no longer waits for ${owner}, so it needs no card.`;
+    if (error.code === "owner_not_linked") return `${owner} is not linked on LINE, so there is nowhere to send it.`;
+    if (error.code === "card_sending") return "The card is being sent right now. Refresh in a minute to see how it went.";
+  }
+  return ownerLineErrorText(error);
+}
+
+/// Whether the reply's row offers to send its card again (the API's rules, `apps/web/src/api/ownerLine.ts`).
+export function canRetryCard(card: OwnerCard | undefined, replyState: ApprovalState, now: number = Date.now()): boolean {
+  return canRetryOwnerCard(card, replyState, now);
 }
 
 /// "at 10:00" today, "on 23 November at 10:00" on any other day of the shop's calendar.
@@ -2329,3 +2527,122 @@ export const shopsWords = {
   },
   openLabel: (page: string, shop: string) => `${page} for ${shop}`,
 } as const;
+
+/// The Switches page (SwitchesView.tsx): every capability's kill switch, in the order the pilot turns them on
+/// (docs/turning-on.md, "Turning on for Cohort A"). Each row says in one line what turning it on lets happen, and shows the
+/// API's own name for it, which the docs use.
+export const switchesWords = {
+  nav: "Switches",
+  title: "Switches",
+  intro:
+    "Every capability is off until it is turned on here. A switch acts at once, for every shop on this API, with no deploy. " +
+    "Each shop's owner still has their own say: their consent, and their approval of every send. Turning a switch off " +
+    "stops that work at once, which is how to halt it in a hurry.",
+  rows: [
+    { flag: "buddyChat", name: "Buddy's chat",
+      does: "Owners write to Buddy from the app. Each message is one model call billed to the shop's monthly cap, and " +
+        "Buddy answers only once the model key is set." },
+    { flag: "officeCloud", name: "Cloud work",
+      does: "The team works for shops in the cloud: Nam, Pim and Ton's drafts, routines' runs, and every decision an owner " +
+        "makes on a reply link. Each shop's consent to cloud work still applies." },
+    { flag: "officeExternalWrites", name: "Writes that leave the app",
+      does: "A reply sent on LINE, a form submitted, a sheet appended: each only after its owner approves it, and only once." },
+    { flag: "officeInbound", name: "Messages in",
+      does: "Customers' LINE messages reach each shop's Messages tab. While it is off, LINE's deliveries are refused, and " +
+        "so is the Verify button in LINE's console." },
+    { flag: "ownerLine", name: "Owner messages on LINE",
+      does: "Manut AI's own LINE account sends each linked owner a card for every reply waiting for them, and a morning " +
+        "brief. While it is off, nothing is sent and link codes get no answer. Set Manut AI's LINE account first." },
+    { flag: "officeRoutines", name: "Routines",
+      does: "Routines run on their schedules. While it is off, each run is noted as skipped." },
+    { flag: "stripePayments", name: "Stripe payment links",
+      does: "The Pilot gate page makes a Stripe page for a shop's subscription, paid by PromptPay or card, and Stripe's " +
+        "confirmations are recorded as payments. Set Stripe's two keys first. The slip form works either way." },
+    { flag: "shopFeed", name: "Live feed",
+      does: "A connected desktop sees a change at a shop within seconds, instead of at its next read a minute later." },
+    { flag: "artifactLinks", name: "Artifact links",
+      does: "Pages published as links that anyone with the link can open. Needs ARTIFACT_ORIGIN set as well." },
+    { flag: "skillLinks", name: "Skill links",
+      does: "Bundles of coding agent skills published as links. Needs Artifact links on too." },
+    { flag: "officeSharing", name: "Sharing",
+      does: "Release 4's sharing (OFC-21): people scoped, invited or shown shared work. Off until the owner opens Release 4." },
+  ] as const satisfies readonly { flag: FeatureFlag; name: string; does: string }[],
+  on: "On",
+  off: "Off",
+  turnOn: "Turn on",
+  turnOff: "Turn off",
+  turnOnLabel: (name: string) => `Turn on ${name}`,
+  turnOffLabel: (name: string) => `Turn off ${name}`,
+  askOn: (name: string) => `Turn on ${name}?`,
+  askOff: (name: string) => `Turn off ${name}?`,
+  onNote: "It takes effect at once, for every shop on this API.",
+  offNote: "What it allows stops at once. Nothing already done is undone.",
+  keep: "Keep it as it is",
+  turning: "Turning",
+  changed: (name: string, on: boolean) => `${name} is ${on ? "on" : "off"} now.`,
+  loading: "Reading the switches",
+  /// A row's state while the switches are being read again, and once a read has failed: never the last read's on or off.
+  reading: "Reading",
+  notRead: "Not read",
+  unread: (why: string) =>
+    `The switches could not be read again, so none is shown as on or off until they are. ${why}`,
+  readAgain: "Read again",
+  anotherKey: "Enter another key",
+  tryAgain: "Try again",
+  refresh: "Refresh",
+} as const;
+
+/// Why the switches could not be read, or one could not be turned. A change that failed may have landed or not, so it says
+/// that, and says nothing of where the switch stands: the rows show that only from a read that worked.
+export function switchesErrorText(error: unknown, action: "read" | "write"): string {
+  if (action === "write" && !isAuthError(error)) return `${errorText(error)} The switch may or may not have changed.`;
+  return errorText(error);
+}
+
+/// Connecting a shop's LINE account (LineConnect.tsx; `POST /v1/admin/pilot/line-connections`). The owner hands over three
+/// things from LINE Developers Console, and the API asks LINE for the rest with the token.
+export const lineConnectWords = {
+  title: "Connect the shop's LINE account",
+  again: "Connect again",
+  againNote: "Connecting again replaces this connection: its webhook URL stops receiving, and its secrets are wiped.",
+  help:
+    "From LINE Developers Console, in the shop's Messaging API channel: the Channel ID and the Channel secret on Basic " +
+    "settings, and a long-lived channel access token issued on Messaging API. They go straight into the shop's vault and " +
+    "are never shown again.",
+  channelId: "Channel ID",
+  channelSecret: "Channel secret",
+  token: "Channel access token (long-lived)",
+  connect: "Connect",
+  connecting: "Connecting",
+  cancel: "Cancel",
+  connected: "LINE is connected.",
+  webhookLabel: "Webhook URL",
+  webhookHelp:
+    "Paste it into LINE Developers Console, Messaging API, Webhook URL, press Verify, and turn on Use webhook. Verify is " +
+    "answered only while Messages in is on (Switches).",
+  copyWhat: "the webhook URL",
+  anotherKey: "Enter another key",
+} as const;
+
+/// Why a LINE account was not connected. In every case nothing was stored: the API asks LINE before it keeps anything, and
+/// undoes a connection it could not finish.
+export function lineConnectErrorText(error: unknown): string {
+  if (error instanceof ApiError && !isAuthError(error)) {
+    switch (error.code) {
+      case "line_token_rejected":
+        return "LINE did not accept that channel access token. Check it, or issue a new long-lived one, and try again. " +
+          "Nothing was saved.";
+      case "line_unavailable":
+        return "LINE could not be asked which account the token is for. Nothing was saved; try again in a minute.";
+      case "invalid_request":
+        return "Enter the Channel ID, the Channel secret and the channel access token as LINE shows them. Nothing was saved.";
+      case "not_configured":
+        return "This API has no public address set (PUBLIC_API_ORIGIN), so it cannot give LINE a webhook URL. Nothing was saved.";
+      case "vault_unavailable":
+      case "inbound_route_unavailable":
+      case "shop_unavailable":
+        return "The API could not keep the connection. Nothing was saved; try again.";
+    }
+  }
+  return errorText(error);
+}

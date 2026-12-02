@@ -122,6 +122,50 @@ when its other place is gone. An action that needs a place that is not open (a c
 Settings › Developer) is not listed, because that place registers it while it shows (`src/palette/places.ts`), and a
 later item adds an action with one entry in `ACTIONS`.
 
+## Lane pane and terminal keys
+
+The pane beside a lane also has settable keys for showing it and its Diff, Preview and Tests chips; the bottom terminal
+panel has settable split keys. [Keyboard shortcuts](../../docs/keys.md) lists their defaults and where each acts (167f).
+
+## Back and forward
+
+Command+[ and Command+] (Ctrl+[ and Ctrl+] elsewhere) revisit the pages, chats and lanes opened in this run, in their
+opening order (item 167k). The first and last place are ends; opening a different place after Back drops the forward part.
+Opening the same place twice adds no visit. Settings remembers its subpage and its own return place. This list lives only
+in the store's memory (`src/state/navigation.ts`), starts afresh on reload, and clears when the shop changes; the existing
+resume snapshot keeps the current place as before, with no history in it.
+
+Both actions, `nav-back` and `nav-forward`, are set in Settings > Shortcuts (item 99; General > Keyboard before it), after Previous lane and
+Next lane. The key sheet's Go to group shows the person's own keys with Change, as for every other settable action (167d).
+They follow older actions in shortcut matching, so a bracket key already given to another action keeps its meaning.
+
+The keys belong to a text field, contenteditable, terminal, terminal find bar, the code pane (`data-own-find`), open menu,
+list or dialog while it has focus. A claimed key, composition, key recording, first-run setup, the palette and the key
+sheet also keep them. In particular a terminal keeps Command+[ and Command+] for its own panes. Outside those places a
+move dispatches only `ui.navigate`, restoring navigation fields, never replaying what opened the place and never flushing
+queued messages. No ask, message or approval is sent or settled.
+
+## Find in a chat
+
+Command-F (Ctrl+F off macOS) in a chat's view (Buddy's, a member's, a coding chat, a lane's, and a job's lanes side by side)
+opens a bar at the top right of the chat's column (`src/chat/find`), the terminal's own find bar in the chat's column: a field,
+"3 of 12", Match case (Aa, Alt+C), Previous and Next (Enter and Shift+Enter work from the field) and Close. Esc closes it and the
+chat box has the keyboard. It finds across the messages and the steps, case-insensitively unless Match case is on, Thai text
+and any other script alike. It is one of the keys Settings › Shortcuts lets the person change (`find`).
+
+It reads the page, not the store: only text the chat draws can be found, so a key the chat shows masked is found masked and never
+by its value (`read.ts`). A turn's steps are folded behind "Worked for 41s · 6 steps"; while a bar is open the activity line draws
+them hidden so the bar reads them the same way, and the group a match is in opens while that match is the current one and shuts
+again when the person moves on, unless they had opened it (`folds.ts`, `Activity.slot.tsx`). A step's own change, the agent's
+thinking and a subagent's rows are found only while they are open. Nothing is typed into the messages: with the CSS Custom Highlight
+API (`CSS.highlights`, tested at run time) the matches are painted by the browser, the current one in solid amber; in a web view
+with none (the macOS 11 one) a layer of boxes beside the column marks them, the current one ringed (`paint.ts`). Nothing is sent
+or kept: what was typed goes with the bar.
+
+The key is left to the page, and the chat's bar does not open, in a terminal and its find bar (which has the same key), in a pane that
+marks itself `data-own-find` (the pane beside a lane), over an open menu, list or dialog, while the palette is open, while the first-run
+setup fills the window, and when no chat is on screen (`src/chat/find/host.ts`, `src/app/shortcuts.ts`).
+
 ## Safety settings
 
 `src-tauri/tauri.conf.json` has a content security policy for the packaged app (scripts and styles from the app
@@ -130,7 +174,7 @@ ad hoc (`"-"`); there is no signing identity, notarisation or release workflow h
 
 ## Not done in this pass
 
-- The Playwright suite (`e2e/`, about 210 spec files) runs in CI as nine shards of whole spec files balanced by their
+- The Playwright suite (`e2e/`, about 270 spec files) runs in CI as eight shards of whole spec files balanced by their
   measured time (job `e2e` in `.github/workflows/ci.yml`, `.github/scripts/e2e-shards.mjs`, `e2e/timings.json`), and a
   failing spec fails the run; run one file locally with `pnpm exec playwright test e2e/<file>`. Specs of removed
   screens were deleted or skipped, each skip with its reason beside it.

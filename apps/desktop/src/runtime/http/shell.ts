@@ -19,12 +19,12 @@
 // never need the shell.
 import { NoKeychain, type CacheStore } from "./cache";
 
-export interface FetchInit {
+interface FetchInit {
   method: "GET" | "POST" | "DELETE";
   headers: Record<string, string>;
   body?: string;
 }
-export interface FetchAnswer {
+interface FetchAnswer {
   status: number;
   text(): Promise<string>;
 }

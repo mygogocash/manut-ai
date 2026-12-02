@@ -46,7 +46,7 @@ export interface BuddyTurn {
 
 /** An ask the agent raised, as its card shows it. `id` is the agent's own request id. `plan`: the plan a "Plan first"
  *  turn asks to start on (Claude Code's ExitPlanMode), shown whole on the card. */
-export interface BuddyAsk {
+interface BuddyAsk {
   id: string;
   title: string;
   command: string;
@@ -69,7 +69,7 @@ export interface BuddyChoice {
 }
 
 /** A question the agent asked (Claude Code's AskUserQuestion). `id` is the agent's own request id. */
-export interface BuddyQuestion {
+interface BuddyQuestion {
   id: string;
   question: string;
   choices?: string[];
@@ -78,7 +78,7 @@ export interface BuddyQuestion {
 }
 
 /** The steps of the agent's work the bot chat draws as they come, unchanged. */
-export type BuddyStep = "delta" | "thinking" | "status" | "tool.start" | "tool.end" | "subagent";
+type BuddyStep = "delta" | "thinking" | "status" | "tool.start" | "tool.end" | "subagent";
 const STEPS: ReadonlySet<string> = new Set<BuddyStep>(["delta", "thinking", "status", "tool.start", "tool.end", "subagent"]);
 
 /** What one answer tells the runtime, for its own turn. */
@@ -122,7 +122,7 @@ export interface BuddyMind {
 export const fileLine = (path: string) => `Attached file (a copy Manut AI saved; open it with your tools): ${path}`;
 
 /** The agents that may answer as Buddy, best first (`BUDDY_AGENTS` in src-tauri/src/buddy_chat.rs). */
-export const BUDDY_AGENTS: readonly BuiltinId[] = ["claude"];
+const BUDDY_AGENTS: readonly BuiltinId[] = ["claude"];
 
 /** How an agent of `BUDDY_AGENTS` is signed in, in a terminal (the CLI's own command; Manut AI never runs it). */
 const SIGN_IN: Record<string, string> = { claude: "claude auth login" };

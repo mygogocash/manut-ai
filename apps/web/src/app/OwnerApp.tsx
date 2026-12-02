@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
@@ -26,7 +26,7 @@ import { appStrings, type AppStrings } from "./strings";
 /// before may have changed, and an answer must go to the API to count.
 
 /// How often what waits is read again while the app is in view.
-export const REFRESH_MS = 60_000;
+const REFRESH_MS = 60_000;
 
 type Phase =
   | { name: "starting" }
@@ -77,7 +77,7 @@ function useTab(): Tab {
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
 /// second can be refused while the first sets the cookie that works.
-export async function openSession(api: PilotApi): Promise<Phase> {
+async function openSession(api: PilotApi): Promise<Phase> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       const session = await api.webShops();
@@ -91,7 +91,7 @@ export async function openSession(api: PilotApi): Promise<Phase> {
 }
 
 /// "morning", "afternoon" or "evening" on the shop's clock.
-export function partOfDay(now: number): "morning" | "afternoon" | "evening" {
+function partOfDay(now: number): "morning" | "afternoon" | "evening" {
   const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: SHOP_TIME_ZONE })
     .format(now));
   return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
@@ -132,6 +132,16 @@ export function OwnerApp() {
     window.addEventListener("hashchange", take);
     return () => window.removeEventListener("hashchange", take);
   }, []);
+  // Reads who is signed in and what that opens. One function for an `api`, so the effects that start it follow the api
+  // alone.
+  const start = useCallback(async (): Promise<void> => {
+    const next = await openSession(api);
+    setPhase(next);
+    if (next.name !== "in") {
+      setNeeds(null);
+      setReadAt(null);
+    }
+  }, [api]);
   const flow = useCodeSignIn(js, {
     api,
     exchange: (address, code) => api.webSignIn({ email: address, code }),
@@ -143,25 +153,19 @@ export function OwnerApp() {
     document.title = s.documentTitle;
   }, [s]);
 
-  async function start(): Promise<void> {
-    const next = await openSession(api);
-    setPhase(next);
-    if (next.name !== "in") {
-      setNeeds(null);
-      setReadAt(null);
-    }
-  }
-
   useEffect(() => {
     // Opening the app reads who is signed in once; everything after follows from what it said.
     void start();
-  }, [api]);
+  }, [start]);
 
-  // Opened offline: try again by itself once the phone says it is back online.
+  // Opened offline: try again by itself once the phone says it is back online. Only coming back online starts it; the
+  // phase is read as it stands then, without the effect following it.
+  const phaseNow = useRef(phase);
+  phaseNow.current = phase;
   useEffect(() => {
-    if (online && phase.name === "unreachable" && phase.offline) void start();
-    // Only coming back online starts it; the phase it reads is the one this render has.
-  }, [online]);
+    const p = phaseNow.current;
+    if (online && p.name === "unreachable" && p.offline) void start();
+  }, [online, start]);
 
   const shops = phase.name === "in" ? phase.shops : null;
 
@@ -194,21 +198,23 @@ export function OwnerApp() {
 
   // Read on signing in, when the shops change, when the phone comes back online, when the app comes back into view, and
   // every minute while it is in view.
+  // the newest `read`, which reads the shops this render has; the effect follows the shops and being online
+  const readNow = useRef(read);
+  readNow.current = read;
   useEffect(() => {
     if (!shops || !online) return;
-    void read();
+    void readNow.current();
     const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void read();
+      if (document.visibilityState !== "hidden") void readNow.current();
     }, REFRESH_MS);
     const visible = () => {
-      if (document.visibilityState === "visible") void read();
+      if (document.visibilityState === "visible") void readNow.current();
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", visible);
     };
-    // `read` reads the shops it closes over, which this effect follows.
   }, [shops, online]);
 
   // Leaving Needs you clears what was answered here; its outcomes are in Answered lately by then.
@@ -307,7 +313,7 @@ export function OwnerApp() {
       <div
         className="col"
         style={{
-          maxWidth: 560,
+          maxWidth: tab === "mac" ? 1180 : 560,
           padding: "max(16px, env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom))",
           gap: 14,
           // As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge.
@@ -404,7 +410,7 @@ type SignedInProps = {
 };
 
 /// The four tabs of a signed-in person, as the phone board has them: Today, Needs you, Chat, and their Shops.
-export function SignedIn(props: SignedInProps) {
+function SignedIn(props: SignedInProps) {
   const { s, tab } = props;
   if (tab === "chat") {
     return <Notice icon={<ChatIcon />} title={props.s.chatTitle} body={props.s.chatBody} />;

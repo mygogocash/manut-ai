@@ -13,7 +13,7 @@ export const SHOP_KEY = "manut.shop";
 /** The places the design canvas's setup offers (Onboarding.dc.html), in its order. */
 export const CHANNELS = ["line", "shopee", "lazada", "facebook", "instagram"] as const;
 export type Channel = (typeof CHANNELS)[number];
-export const isChannel = (v: unknown): v is Channel => (CHANNELS as readonly unknown[]).includes(v);
+const isChannel = (v: unknown): v is Channel => (CHANNELS as readonly unknown[]).includes(v);
 
 export interface ShopProfile {
   /** What the person wants to be called; "" when they did not say. */

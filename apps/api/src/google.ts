@@ -42,7 +42,7 @@ const TIMEOUT_MS = 15_000;
 /// The most of a Google answer read as JSON. A token answer or a new spreadsheet is a few kilobytes.
 const MAX_ANSWER_BYTES = 256 * 1024;
 /// What a spreadsheet id is: letters, digits, `-` and `_` (`@manut/sheets-rows` checks the same before an append).
-export const SPREADSHEET_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const SPREADSHEET_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /// Where Google lives for one environment. Production always uses Google's own hosts; only a test configuration may
 /// name a fake one (`TEST_GOOGLE_ORIGIN`, below).
@@ -175,7 +175,7 @@ function form(fields: Record<string, string>): RequestInit {
 /// What asking Google for tokens came to. `invalid_grant` is Google refusing the grant itself (a code used or expired,
 /// a refresh token revoked or expired), `refused` any other refusal (a client misconfigured, say), and `unreachable` no
 /// answer that could be read.
-export type TokenError = "invalid_grant" | "refused" | "unreachable";
+type TokenError = "invalid_grant" | "refused" | "unreachable";
 
 function tokenError(answered: Answered): TokenError {
   if (!answered || answered.status >= 500) return "unreachable";

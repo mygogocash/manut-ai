@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WindowEvent};
 
 pub const OPEN_ID: &str = "manut-tray-open";
 pub const QUIT_ID: &str = "manut-tray-quit";
+pub const MACHINE_ID: &str = "manut-tray-machine";
 /// The page hears this each time the close hid the window (it shows the one-time "still running" note).
 pub const HIDDEN_EVENT: &str = "window-hidden";
 
@@ -66,9 +67,9 @@ pub fn item(id: &str) -> Item {
 
 /// Show and focus the main window (tray click, "Open Manut AI", the Dock icon, a second launch).
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
+    present(&mut Surface(app), false);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
-        let _ = w.show();
         let _ = w.set_focus();
     }
 }
@@ -76,10 +77,15 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
 /// The window's close: hide it when the setting says so (`CloseRequested` -> `prevent_close` + `hide`).
 pub fn window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else { return };
-    let hides = window.app_handle().try_state::<TrayState>().is_some_and(|s| s.hides());
+    let app = window.app_handle();
+    let machine = app.try_state::<crate::run_as_machine::Machine>().is_some_and(|s| s.on()) && app.try_state::<TrayMenu<R>>().is_some();
+    let hides = machine || app.try_state::<TrayState>().is_some_and(|s| s.hides());
     if on_close(window.label(), hides) == OnClose::Hide {
         api.prevent_close();
         let _ = window.hide();
+        if window.app_handle().try_state::<crate::run_as_machine::Machine>().is_some_and(|s| s.on()) {
+            set_policy(window.app_handle(), true);
+        }
         let _ = window.app_handle().emit(HIDDEN_EVENT, ());
     }
 }
@@ -90,7 +96,11 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let open = MenuItem::with_id(app, OPEN_ID, "Open Manut AI", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT_ID, "Quit Manut AI", true, None::<&str>)?;
+    let machine = MenuItem::with_id(app, MACHINE_ID, "Manut AI is running as a machine", false, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
+    if app.state::<crate::run_as_machine::Machine>().on() {
+        menu.prepend(&machine)?;
+    }
     let mut b = TrayIconBuilder::with_id("manut-tray")
         .tooltip("Manut AI")
         .menu(&menu)
@@ -112,13 +122,17 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         b = b.icon(icon.clone());
     }
     let tray = b.build(app)?;
-    app.manage(TrayMenu { tray, open, quit });
+    let machine_on = app.state::<crate::run_as_machine::Machine>().on();
+    app.manage(TrayMenu { tray, menu, machine, machine_on: AtomicBool::new(machine_on), open, quit });
     Ok(())
 }
 
 /// The built tray, kept so the page's setting and language can change it.
 pub struct TrayMenu<R: Runtime> {
     tray: tauri::tray::TrayIcon<R>,
+    menu: tauri::menu::Menu<R>,
+    machine: tauri::menu::MenuItem<R>,
+    machine_on: AtomicBool,
     open: tauri::menu::MenuItem<R>,
     quit: tauri::menu::MenuItem<R>,
 }
@@ -126,7 +140,7 @@ pub struct TrayMenu<R: Runtime> {
 impl<R: Runtime> TrayMenu<R> {
     /// The icon shows only while the close hides the window; the labels follow the page's language.
     pub fn apply(&self, hides: bool, open: &str, quit: &str) {
-        let _ = self.tray.set_visible(hides);
+        let _ = self.tray.set_visible(hides || self.machine_on.load(Ordering::Relaxed));
         if !open.is_empty() {
             let _ = self.open.set_text(open);
         }
@@ -134,11 +148,70 @@ impl<R: Runtime> TrayMenu<R> {
             let _ = self.quit.set_text(quit);
         }
     }
+
+    pub fn machine(&self, on: bool, label: &str) {
+        if !label.is_empty() { let _ = self.machine.set_text(label); }
+        if self.machine_on.swap(on, Ordering::Relaxed) != on {
+            if on { let _ = self.menu.prepend(&self.machine); }
+            else { let _ = self.menu.remove(&self.machine); }
+        }
+        if on { let _ = self.tray.set_visible(true); }
+    }
+}
+
+/// The same presentation rule drives startup and its stand-in. A reopen always restores the ordinary app policy.
+pub trait Presentation {
+    fn accessory(&mut self, on: bool);
+    fn visible(&mut self, on: bool);
+}
+
+pub fn present(surface: &mut impl Presentation, hidden: bool) {
+    surface.accessory(hidden);
+    surface.visible(!hidden);
+}
+
+struct Surface<'a, R: Runtime>(&'a AppHandle<R>);
+impl<R: Runtime> Presentation for Surface<'_, R> {
+    fn accessory(&mut self, on: bool) { set_policy(self.0, on); }
+    fn visible(&mut self, on: bool) {
+        if let Some(w) = self.0.get_webview_window("main") {
+            if on { let _ = w.show(); } else { let _ = w.hide(); }
+        }
+    }
+}
+
+fn set_policy<R: Runtime>(app: &AppHandle<R>, accessory: bool) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(if accessory { tauri::ActivationPolicy::Accessory } else { tauri::ActivationPolicy::Regular });
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, accessory);
+}
+
+pub fn start<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
+    present(&mut Surface(app), hidden);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_start_uses_accessory_policy_and_reopen_restores_the_dock() {
+        #[derive(Default)]
+        struct Fake(Vec<(&'static str, bool)>);
+        impl Presentation for Fake {
+            fn accessory(&mut self, on: bool) { self.0.push(("accessory", on)); }
+            fn visible(&mut self, on: bool) { self.0.push(("visible", on)); }
+        }
+        let mut hidden = Fake::default();
+        present(&mut hidden, true);
+        assert_eq!(hidden.0, [("accessory", true), ("visible", false)]);
+        present(&mut hidden, false);
+        assert_eq!(&hidden.0[2..], [("accessory", false), ("visible", true)]);
+        let mut ordinary = Fake::default();
+        present(&mut ordinary, false);
+        assert_eq!(ordinary.0, [("accessory", false), ("visible", true)]);
+    }
 
     #[test]
     fn the_main_windows_close_hides_only_while_the_setting_is_on() {
@@ -156,5 +229,6 @@ mod tests {
         assert_eq!(item("manut-tray-open"), Item::Open);
         assert_eq!(item("manut-tray-quit"), Item::Quit);
         assert_eq!(item("manut-close"), Item::Other);
+        assert_eq!(item(MACHINE_ID), Item::Other);
     }
 }

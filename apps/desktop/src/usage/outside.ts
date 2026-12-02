@@ -7,7 +7,7 @@ import type { SessionRec } from "../sessions/agents";
 export type OutsideTool = "claude" | "codex";
 export const OUTSIDE_TOOLS: readonly OutsideTool[] = ["claude", "codex"];
 
-export interface OutsideRow {
+interface OutsideRow {
   day: string;
   /** The project folder's name; empty when the file named none. */
   project: string;
@@ -22,6 +22,7 @@ export interface OutsideSkipped {
   links: number;
   too_big: number;
   not_json: number;
+  /** compressed Codex sessions that could not be unpacked (corrupt or cut short); the others are read (item 106b) */
   compressed: number;
   app_started: number;
   over_limit: number;

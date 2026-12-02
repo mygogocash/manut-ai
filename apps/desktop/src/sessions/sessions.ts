@@ -1,3 +1,4 @@
+import { beginMachineInput, machineUpdateHeld } from "../remote/updateGate";
 // SESSIONS: the agent sessions manut started in this run of the app. Each one is an allow-listed agent
 // (claude, codex, omo, dsh, omh, pi, omp, grok) in a folder the person picked. Most open as a chat: Claude Code,
 // Codex, OmO, pi and oh-my-pi run in their structured mode in the desktop shell (src-tauri/src/agent_chat.rs),
@@ -23,13 +24,11 @@
 // message by its saved copy's path. An oh-my-hermes session takes no files: the bridge attaches files to a bot's
 // main chat only.
 import { useSyncExternalStore } from "react";
-import type { Terminal } from "@xterm/xterm";
-import { live } from "./term/engine";
 import { readTermSettings } from "./term/settings";
 import { forgetHistory, pruneHistory, watchHistorySetting } from "./term/history";
 import { savedPanelKeys } from "../terminal/state";
 import { LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
-import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, installLine, isBuiltin, isGone, isShell, isTerminalRec, SHELL, OPEN_KEY, opensAs, pushRecent, savedOpen, RECENT_KEY, registerAcp, sessionMode, folderName, type AgentId, type OpenAs, type Unseen, type SessionRec } from "./agents";
+import { acpRow, agentDef, agentLabel, asksFirst, continues, draftAgent, draftFolder, draftOpen, hermesOnly, installLine, isAgentId, isBuiltin, isGone, isShell, isTerminalRec, OPEN_KEY, opensAs, pushRecent, savedOpen, RECENT_KEY, registerAcp, SHELL, sessionMode, folderName, type AgentId, type OpenAs, type Unseen, type SessionRec } from "./agents";
 import { clearSuggestion, noteSuggestion } from "../chat/suggestion";
 import { suggestOn, suggestWorks } from "../lib/suggest";
 import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./titleWords";
@@ -37,22 +36,26 @@ import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type PastChat, type SessionHost } from "./host";
+import { DaemonLaneAsks } from "./daemonLaneAsks";
 import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
-import { createTerminals, loadXterm, type Xterm } from "./terminals";
+import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
+import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term/daemon";
+import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
-import { planLaneBranch, workDir, type LaneBranch } from "../code/laneBranch";
+import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
 import { openFolderInEditor } from "../code/editor";
 import { startOf, worktreeSettings } from "../lib/worktrees";
 import { forgetLane, keptLanesChanged, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { forgetPreview } from "../code/previewStore";
+import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
 import { continuesItself, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { ASK_MODE, modesOf, steersOf } from "./controls";
@@ -83,10 +86,10 @@ import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
-import { ACCOUNT_CLI, accountFor, RESIZE_SETTLE_MS, newConversationId, TERM_REOPENS, termComesBack } from "./sessionPure";
-export { ACCOUNT_CLI, accountFor, RESIZE_SETTLE_MS, newConversationId } from "./sessionPure";
+import { accountFor, TERM_REOPENS, termComesBack } from "./sessionPure";
+export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
-export { NO_RULES, signedOutSaid } from "./sessionErrors";
+import "./sessionErrors";
 import type { ModelOption, SessionsState, AgentLive, Term, ChatProc } from "./sessionTypes";
 export type { ModelOption, SessionsState, AgentLive } from "./sessionTypes";
 
@@ -112,6 +115,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const listeners = new Set<() => void>();
   const terms = new Map<string, Term>();
   const procs = new Map<string, ChatProc>();
+  const daemonAsks = new DaemonLaneAsks();
+  const daemonEventHigh = new Map<string, number>();
+  const daemonReplayStarted = new Set<string>();
+  const daemonSavedMessages = new Map<string, Msg[]>();
   /** app-store chat key per session id */
   const keys = new Map<string, string>();
   let seq = 0;
@@ -128,6 +135,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
+  /** TERMINALS rows whose program the terminal helper keeps (item 153f): their terminal takes it up again instead of starting
+   *  one, once; where the helper no longer has it the row does what a restart always did. */
+  const adopts = new Map<string, Adoptable>();
   /** Each TERMINALS session's history keeping (term/history.ts). */
   const histOf = new Map<string, { touch: () => void; stop: () => void; flush: () => void }>();
   watchHistorySetting(host);
@@ -384,35 +394,50 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!r?.cwd || !host.laneWorktree) return false;
     try {
       const current = await host.branch(r.cwd);
-      const ws = worktreeSettings();
+      // a workflow's run no longer wanted while the branch was read (item 109: its webhook's address was stopped): no folder
+      if (!stillWanted(id)) {
+        withdrawn.add(id);
+        return false;
+      }
+      // the project's own choices where it set them (item 99), every project's elsewhere
+      const ws = worktreeSettings(r.cwd);
       const plan = planLaneBranch({ title: r.title || r.promptTitle || "", current, prefix: ws.prefix });
       if (plan.kind === "none") return false;
       // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first
-      const made = await host.laneWorktree(r.cwd, plan.names, unattended.has(id) ? { ...startOf(ws), unattended: true } : startOf(ws));
+      const start = { ...startOf(ws), ...(r.laneSource ? { source: r.laneSource } : {}), ...(unattended.has(id) ? { unattended: true } : {}) };
+      if (machineStarts.get(id)?.()) return false;
+      const made = await host.laneWorktree(r.cwd, plan.names, start);
       if (!rec(id)) {
         // closed while its folder was made: the folder goes as a close takes it (nothing is in it yet)
-        void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree });
+        void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
         return false;
       }
-      patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree } });
+      patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree, ...(made.sparse_error ? { sparseError: made.sparse_error } : {}) } });
       const key = keys.get(id);
       if (key) {
-        const said = [tr("lane.note.made", { branch: made.branch, base: made.base, folder: made.dir })];
-        if (made.left > 0) said.push(made.left === 1 ? tr("lane.note.leftOne", { base: made.base }) : tr("lane.note.leftMany", { n: made.left, base: made.base }));
+        // A branch the person chose and the lane took itself (item 147) was not made from the developer's: its commits go on it, and
+        // what stayed behind is measured against its own last commit. One a folder held was copied, and reads as any lane made from a branch.
+        const own = !!r.laneSource && made.local !== "branch_taken";
+        const from = own ? made.branch : made.base;
+        const said = [own ? tr("lane.from.made", { branch: made.branch, folder: made.dir }) : tr("lane.note.made", { branch: made.branch, base: made.base, folder: made.dir })];
+        if (made.left > 0) said.push(made.left === 1 ? tr("lane.note.leftOne", { base: from }) : tr("lane.note.leftMany", { n: made.left, base: from }));
         // the one exception: the project's own agent settings git does not hold, kept out of git in the lane
         if (made.config > 0) said.push(made.config === 1 ? tr("lane.note.configOne") : tr("lane.note.configMany", { n: made.config }));
         if (made.stayed > 0) said.push(made.stayed === 1 ? tr("lane.note.stayedOne") : tr("lane.note.stayedMany", { n: made.stayed }));
         // where it started, said whenever the person asked for the remote: from it, or why from the local branch
-        if (made.from) said.push(tr("lane.note.fromRemote", { remote: made.from }));
+        if (made.local === "branch_taken") said.push(tr("lane.from.copied", { base: made.base, branch: made.branch }));
+        else if (made.from) said.push(tr("lane.note.fromRemote", { remote: made.from }));
         else if (ws.remote && made.local) said.push(tr(`lane.note.local.${made.local}` as Key, { base: made.base }));
         said.push(tr("lane.note.install"));
         store().dispatch({ type: "system.note", bot: key, text: said.join(" "), now: Date.now() });
       }
-      return true;
+      await requestLaneScripts(made.worktree, "setup");
+      return !!rec(id);
     } catch (e) {
       /* no folder of its own. A folder the person chose that cannot be used now is said: the lane then works in the session's
          folder, not where they asked, and nothing is made anywhere else. */
       const code = e instanceof Error ? e.message : String(e);
+      if (r.laneSource) patchRec(id, { error: tr("lane.from.failed", { error: code }) });
       // the repository's own config names a program or another address, and nobody is there (item 114): the run says which
       if (unattended.has(id) && code.startsWith("config:")) laneConfig.set(id, code.slice("config:".length));
       const key = keys.get(id);
@@ -425,10 +450,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   /** A closed session's lane folder goes when nothing in it would be lost: the shell keeps it when git says a file in it is
    *  changed or new (the Code page then lists it with Remove, which asks first), and the branch always stays. */
-  const letLaneGo = async (lane: LaneBranch | undefined) => {
+  const letLaneGo = async (lane: LaneBranch | undefined, project?: string) => {
     if (!lane?.worktree || !host.laneRemove) return;
-    // Settings › Worktrees: off keeps every folder of a deleted chat, listed with the kept ones
-    if (!worktreeSettings().cleanDeleted) return;
+    // Settings › Worktrees (the project's own choice, item 99): off keeps every folder of a deleted chat, listed with the kept ones
+    if (!worktreeSettings(project).cleanDeleted) return;
     try {
       // the shell's clean-up also leaves a folder whose branch has commits on no remote; an older shell only knows Remove
       if (host.laneRelease) await host.laneRelease(lane.worktree);
@@ -581,8 +606,28 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const handle = handleAgentEvent(id, proc);
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
+      if (current && typeof ev.daemon_event === "string") {
+        const split = ev.daemon_event.lastIndexOf(":");
+        const process = ev.daemon_event.slice(0, split);
+        const ordinal = Number(ev.daemon_event.slice(split + 1));
+        if (split > 0 && Number.isSafeInteger(ordinal) && ordinal > 0) {
+          if (ordinal <= (daemonEventHigh.get(process) ?? 0)) return;
+          daemonEventHigh.set(process, ordinal);
+          if (ev.replay === true && !daemonReplayStarted.has(process)) {
+            daemonReplayStarted.add(process);
+            const messages = daemonSavedMessages.get(id);
+            if (messages) {
+              // A kept process reuses its native message ids. Ordinary Resume still prefixes the saved ids because
+              // its fresh process starts its counters again. Replaying cannot duplicate an already saved answer.
+              const key = keys.get(id);
+              if (key) { store().dispatch({ type: "chat.forget", bot: key }); openChat(id, rec(id)?.model, messages); }
+              daemonSavedMessages.delete(id);
+            }
+          }
+        }
+      }
       handle(ev);
-      if (!current) return;
+      if (!current || ev.replay === true || ev.event === "session.kept" || ev.event === "session.live") return;
       // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
       runs.event(id, ev);
       for (const w of [...chatWatchers]) w(id, ev);
@@ -591,11 +636,61 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   const handleAgentEvent = (id: string, proc: ChatProc) => (ev: ChatEvent) => {
     if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
+    // A lane the terminal helper keeps says so before anything else (`session.kept`, item 153h), so a process whose first event is
+    // another runs in the app and the session is kept no longer. This is where its flag goes after a start: until then it stays,
+    // through any failure, so a Resume never runs a second agent beside a lane the helper may keep (train 18 review).
+    if (!proc.spoke && procs.get(id) === proc) {
+      proc.spoke = true;
+      if (ev.event !== "session.kept" && rec(id)?.daemonKept) patchRec(id, { daemonKept: undefined });
+    }
+    if (ev.event === "session.kept") {
+      proc.kept = true;
+      proc.adopted = ev.adopted !== false;
+      proc.replaying = ev.history_missing !== true;
+      proc.keptIdle = ev.idle === true;
+      patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || undefined, paused: undefined });
+      return;
+    }
+    if (ev.event === "session.live") {
+      proc.replaying = false;
+      return;
+    }
+    if (proc.kept || ev.replay === true || typeof ev.daemon_event === "string") daemonAsks.observe(id, ev);
+    if (ev.replay === true) {
+      // Replay rebuilds state only. In particular, it never runs Kit's dial, helper/reach requests, a title run,
+      // a watcher, a notification or a queued message left behind by a historical turn's end.
+      if (ev.event === "session.info") {
+        const patch: Partial<SessionRec> = {};
+        if (typeof ev.agent_session === "string" && ev.agent_session) patch.agentSession = ev.agent_session;
+        if (typeof ev.model === "string" && ev.model) patch.model = ev.model;
+        if (typeof ev.title === "string" && ev.title) patch.agentTitle = ev.title;
+        patchRec(id, patch);
+        const live: Partial<AgentLive> = {};
+        if (typeof ev.mode === "string") live.mode = ev.mode;
+        if (typeof ev.approval === "string") live.approval = ev.approval;
+        if (typeof ev.sandbox === "string") live.sandbox = ev.sandbox;
+        if (typeof ev.effort === "string") live.effort = ev.effort;
+        if (typeof ev.rewind === "boolean") live.rewind = ev.rewind;
+        if (Object.keys(live).length) patchLive(id, live);
+      } else if (ev.event === "session.models") {
+        set({ models: { ...state.models, [id]: Array.isArray(ev.options) ? ev.options as ModelOption[] : [] } });
+      } else if (ev.event === "session.efforts") {
+        patchLive(id, { efforts: Array.isArray(ev.levels) ? ev.levels.filter((level): level is string => typeof level === "string" && !!level) : [] });
+      } else if (ev.event === "session.commands") {
+        patchLive(id, { commands: parseCommands(ev.commands) });
+      } else if (ev.event === "session.usage" && typeof ev.used === "number" && typeof ev.max === "number" && ev.max > 0) {
+        patchLive(id, { usage: { used: ev.used, max: ev.max } });
+      } else if (!ev.event.startsWith("session.") && ev.event !== "exit") dispatchChat(id, ev, true);
+      return;
+    }
     switch (ev.event) {
       case "session.info": {
         const p: Partial<SessionRec> = {};
         const fresh = typeof ev.agent_session === "string" && !!ev.agent_session && ev.agent_session !== rec(id)?.agentSession;
-        if (typeof ev.agent_session === "string" && ev.agent_session) p.agentSession = ev.agent_session;
+        if (typeof ev.agent_session === "string" && ev.agent_session) {
+          p.agentSession = ev.agent_session;
+          p.forkFrom = undefined;
+        }
         if (typeof ev.model === "string" && ev.model) p.model = ev.model;
         // a model picked mid-turn waits for the next turn ("" = it has taken effect, or was taken back)
         if (typeof ev.model_next === "string") p.modelNext = ev.model_next || undefined;
@@ -646,6 +741,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (typeof ev.used === "number" && typeof ev.max === "number" && ev.max > 0) patchLive(id, { usage: { used: ev.used, max: ev.max } });
         return;
       case "session.error":
+        if (ev.kind === "fork_failed" && rec(id)?.forkFrom) {
+          // A refused copy can be retried through Restart, always as a fork. Its idle process has no thread to use.
+          const error = tr("lane.fork.failed", { why: errText(ev.message) });
+          proc.stopping = true;
+          procs.delete(id);
+          endLiveTurn(id, "ended");
+          patchRec(id, { status: "failed", error });
+          if (proc.hostId !== undefined) void host.chatClose(proc.hostId).catch(() => undefined);
+          return;
+        }
         // a rewind to a turn that waits for the agent's answer: the agents' refusal ("Not taken back: …", agent_chat.rs),
         // or the agent ending, fails it (rewind.ts puts the files back); any other note leaves it waiting
         if (/^Not taken back/.test(String(ev.message ?? "")) || ev.kind === "signed_out" || ev.kind === "no_chat_mode") rewinding.get(id)?.fail(String(ev.message ?? ev.kind));
@@ -713,7 +818,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const code = typeof ev.code === "number" ? ev.code : null;
         // code 0 is an orderly close: whatever the program printed (a start-up warning) is not why it ended
         const error = proc.noChat ?? (code !== 0 && typeof ev.error === "string" ? signedOutSaid(ev.error.trim()) : "");
-        patchRec(id, { status: "exited", exitCode: code, ...(error ? { error } : {}) });
+        // a kept lane that ended (while the app was away, or since) is simply ended: no Stop or Resume of a history
+        patchRec(id, { status: "exited", exitCode: code, historyMissing: undefined, daemonKept: undefined, ...(error ? { error } : {}) });
         // the turn the exit failed says "Failed after 0s"; its reason is the Ended line's, said once beside Restart
         const key = keys.get(id);
         if (key && error) store().dispatch({ type: "turn.reasonMoved", bot: key, error });
@@ -802,19 +908,35 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     });
   };
 
-  const startAgentChat = async (id: string, resume?: string) => {
+  const startAgentChat = async (id: string, resume?: string, adoptOnly = false) => {
     const r = rec(id)!;
+    // A session saved as kept in the terminal helper (item 153h): any start of it asks the helper for its lane first, and the shell
+    // starts nothing beside a kept agent when the helper cannot be asked (153h review, blocker). The flag stays through the start:
+    // the process's first event says whether the helper keeps it (`handleAgentEvent`), and a start that fails, partway through the
+    // helper's list or an attach included, leaves it for the next Resume to ask again (train 18 review).
+    const kept = r.daemonKept === true;
     const proc: ChatProc = { kind: "agent" };
     procs.set(id, proc);
+    if (!adoptOnly) patchRec(id, { historyMissing: undefined });
     // a new process can take back only what it was sent itself (its own rewind)
     if (state.live[id]?.rewind) patchLive(id, { rewind: false });
     // and so no turn kept before it can be rewound: their snapshots go
     turns.forget(id);
     try {
+      const machineDenied = machineUpdateHeld() ? "updating" : machineStarts.get(id)?.();
+      if (machineDenied) throw new Error(tr("rm.work.notStarted"));
       // a lane's agent works in the lane's own folder, and starts in the mode the person picked (a restart, a Restart, a
       // workflow's Ask): named at the start (item 89), so it holds from the first turn; none, and the shell picks the careful one
-      const mode = r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
-      proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode);
+      const mode = machineStarts.has(id) ? undefined : r.forkFrom ? ASK_MODE[r.agent] : r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
+      // the adoption flag is named only when set, so every other start calls the host exactly as before (item 153h)
+      const tail: [fork?: boolean, adoptOnly?: boolean, kept?: boolean] = kept
+        ? [r.forkFrom ? true : undefined, adoptOnly ? true : undefined, true]
+        : adoptOnly
+          ? [r.forkFrom ? true : undefined, true]
+          : r.forkFrom
+            ? [true]
+            : [];
+      proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
         void host.chatClose(proc.hostId).catch(() => undefined);
@@ -826,12 +948,28 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return;
       }
       patchRec(id, { status: "running" });
+      if ((proc.kept && proc.adopted) || adoptOnly) {
+        if (proc.keptIdle && rec(id)?.historyMissing && continues(r.agent) && rec(id)?.agentSession) await resumeHistory(id);
+        return;
+      }
       // the effort the person picked before (a restart, a Restart) is set again; the mode went with the start
       const again = rec(id);
       if (again?.effort) await host.chatInput(proc.hostId, { kind: "effort", effort: again.effort }).catch(() => undefined);
       void readBranch(id);
     } catch (e) {
       if (procs.get(id) === proc) procs.delete(id);
+      // the helper that may keep this session's agent cannot be asked: nothing was started beside it, and the row waits with its
+      // flag, saying why, for a Resume that asks again
+      if (errText(e) === KEPT_UNREACHABLE) {
+        patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, error: tr("daemon.kept.unreachable") });
+        return;
+      }
+      if (adoptOnly) {
+        // only a helper that was asked and keeps no lane of it lets the flag go; a list or an attach that failed partway proves
+        // nothing of the agent it may still keep, and the shell's connection may be dead for the rest of this launch
+        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(errText(e) === KEPT_GONE ? { daemonKept: undefined } : {}) });
+        return;
+      }
       // the shell's refusal to start an agent whose ask rules it could not prove (acp_chat.rs NO_RULES), translated
       const why = errText(e);
       const label = agentDef(r.agent).label;
@@ -851,6 +989,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   const startFolderChat = async (id: string) => {
+    if (machineUpdateHeld()) return tr("rm.work.notStarted");
     const r = rec(id)!;
     const bot = r.bot;
     const proc: ChatProc = { kind: "folder", bot };
@@ -926,11 +1065,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The local ids of messages the app itself sends (the helpers' report, item 102j), which are not the person speaking. */
   const fromApp = new Set<string>();
   const input = async (id: string, i: ChatInput) => {
+    if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
     const proc = procs.get(id);
     const r = rec(id);
     if (!proc || !r) throw new Error(tr("ss.agentNotRunning", { agent: r ? agentDef(r.agent).label : tr("ss.theAgent") }));
     if (proc.kind === "agent") {
       if (proc.hostId === undefined) throw new Error(tr("ss.stillStarting"));
+      // a kept lane whose history cannot be rebuilt takes nothing through its adapter, a Stop of its turn included:
+      // only its own Stop and Resume buttons, which close the process, act on it (the shell refuses the same)
+      if (proc.replaying || r.historyMissing) throw new Error(tr("resume.historyMissing"));
       // a message that starts a turn of a coding session: its files are kept first, so the turn can be rewound
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
@@ -945,7 +1088,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const reached = reach.wire(id, i.text);
         i = { ...i, text: !app || leads.roundsLeft(id) ? leads.wire(id, reached) : reached };
       }
-      await host.chatInput(proc.hostId, i);
+      // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
+      if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
+      const release = i.kind === "send" && key ? beginMachineInput(store().actions, key, i.id) : null;
+      try {
+        if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
+          const answer = i;
+          await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
+        } else if (i.kind === "clarify" && daemonAsks.has(id, i.request_id)) {
+          const answer = i;
+          await daemonAsks.settle(id, answer.request_id, "answer", () => host.chatInput(proc.hostId!, answer));
+        } else await host.chatInput(proc.hostId, i);
+      } catch (error) { release?.(); throw error; }
       return;
     }
     const a = store().actions;
@@ -1027,6 +1181,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  box's Cmd+Enter or Settings' choice, chat/box/keys.ts) it is handed to the running turn at once, as its ↵ does, when
    *  the agent takes a steer and nothing waits ahead of it. */
   const send = async (id: string, text: string, how?: FollowUp): Promise<boolean> => {
+    if (machineUpdateHeld()) return false;
     const t = text.trim();
     const key = keys.get(id);
     if (!t || !key) return false;
@@ -1198,10 +1353,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * used, else the first installed) in the last folder used (else home). An open draft is reused rather than
    * stacking a second one, and takes the agent picked. Nothing starts here.
    */
-  const draft = (agent?: AgentId): string => {
+  const draft = (want?: AgentId, fresh = false): string => {
+    // pi and OmO are never a draft's agent (item 170): the usual agent instead, as for one the person did not name
+    const agent = want && asksFirst(want) ? want : undefined;
     // a workflow's lane, a draft only while it starts, is never the person's
     // nor a chat Continue with made (item 97): it is tied to its lane and the chat it continues
-    const open = state.list.find((r) => r.status === "draft" && !r.workflow && !r.job && !r.helperOf && !r.continuedFrom);
+    const open = !fresh && state.list.find((r) => r.status === "draft" && !r.workflow && !r.job && !r.helperOf && !r.continuedFrom && !runs.taskQueued(r.id));
     if (open) {
       if (agent) setDraft(open.id, { agent });
       store().actions.openSession(open.id);
@@ -1228,13 +1385,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * The + menu's Chat with Kit: a New session chat on `agent` in `cwd` (none: the last folder used, else home), opened
    * as the app's chat whatever way was picked for the agent before, so its first message starts a lane (`startLane`: a
    * branch and a folder of its own) that the Code page's Lanes band lists. Nothing starts until that message: the lane's
-   * branch is named from it. An open draft is reused, as `draft` does.
+   * branch is named from it. An open draft is reused, as `draft` does. The draft carries the agent's Ask mode, so the lane's agent
+   * starts in it whatever mode the person used last (item 167g); the empty Code page's box starts its lanes through here too.
    */
-  const draftChat = (agent: AgentId, cwd?: string): string => {
-    const id = draft(agent);
+  const draftChat = (agent: AgentId, cwd?: string, fresh = false, source?: LaneSource): string => {
+    const id = draft(agent, fresh);
     if (cwd) setDraft(id, { cwd });
     // kept for the agent on this computer, as the draft's own Chat or Terminal choice is (an agent with no chat keeps none)
     setOpen(id, "chat");
+    // named on its command line when it starts (item 89), as every other lane's Ask mode is; an agent with no modes here starts in
+    // the careful one the shell picks
+    const ask = ASK_MODE[agent];
+    if (rec(id)?.status === "draft") patchRec(id, { mode: ask && modesOf(agent).includes(ask) ? ask : undefined, laneSource: source });
     return id;
   };
 
@@ -1248,6 +1410,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * no agent was started and the session is gone, since a lane working in the project's own folder is not one a workflow may
    * have. `unattended` (item 114): nobody is there, so the shell reads the repository's own config before it makes anything;
    * when that names a program or another address the answer is `{ why: "config", setting }`, with nothing started either.
+   * `still` (item 109) is asked after the branch is read and again before the agent starts: once it says no, no folder is
+   * made, or no agent starts in the one made, the session goes, and the answer is `withdrawn`.
    */
   const startWorkflowLane = async (p: {
     agent: AgentId;
@@ -1256,7 +1420,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     first: string;
     unattended?: boolean;
     made?: (id: string) => void;
-  }): Promise<"started" | "failed" | "no_lane" | { why: "config"; setting: string }> => {
+    still?: () => boolean;
+  }): Promise<"started" | "failed" | "no_lane" | "withdrawn" | { why: "config"; setting: string }> => {
+    // an agent that cannot ask before a tool runs has no lane of the app's (item 139); the runner offers none, so this only holds
+    if (!asksFirst(p.agent)) return "failed";
     const id = `s${++seq}`;
     if (p.unattended) unattended.add(id);
     const ask = ASK_MODE[p.agent];
@@ -1273,10 +1440,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ...(ask && modesOf(p.agent).includes(ask) ? { mode: ask } : {}),
     };
     set({ list: [r, ...state.list] });
+    if (p.still) workflowStill.set(id, p.still);
     p.made?.(id);
-    const started = await start(id, p.first).finally(() => unattended.delete(id));
+    const started = await start(id, p.first).finally(() => {
+      unattended.delete(id);
+      workflowStill.delete(id);
+    });
     const setting = laneConfig.get(id);
     laneConfig.delete(id);
+    if (withdrawn.delete(id)) {
+      laneless.delete(id);
+      return "withdrawn";
+    }
     if (laneless.delete(id)) return setting !== undefined ? { why: "config", setting } : "no_lane";
     const key = keys.get(id);
     if (started && key) store().dispatch({ type: "system.note", bot: key, text: tr("wf.lane.note", { name: p.workflow }), now: Date.now() });
@@ -1349,9 +1524,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * workflow's lane is, and it changes neither how they last opened the agent nor their last folder. The card's press is the only
    * caller. A folder that is not a repository makes no lane, and no agent starts in it (rule R1): the answer then says why.
    */
-  const startOpenedLane = async (p: OpenLane): Promise<{ ok: true; id: string } | { ok: false; why: string }> => {
+  const machineStarts = new Map<string, () => string | null>();
+  const startOpenedLane = async (p: OpenLane, machineMay?: () => string | null): Promise<{ ok: true; id: string } | { ok: false; why: string }> => {
     if (state.agents === null) await loadAgents();
+    const denied = machineMay?.();
+    if (denied) return { ok: false, why: denied };
     const agent = p.agent as AgentId;
+    // pi and OmO cannot ask before a tool runs, so no card opens a lane on them, whoever asked (item 139): nothing is made
+    if (!asksFirst(agent)) return { ok: false, why: tr("ss.noAskPath", { agent: agentLabel(agent, state.agents) }) };
     const id = `s${++seq}`;
     const ask = ASK_MODE[agent];
     const r: SessionRec = {
@@ -1370,6 +1550,22 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ...(p.effort ? { effort: p.effort } : {}),
     };
     set({ list: [r, ...state.list] });
+    if (machineMay) {
+      // Remote work shares 102h's reservations with helpers and issue lanes. Authority is checked when its turn comes too.
+      machineStarts.set(id, machineMay);
+      runs.enqueueTask(id, async () => {
+        try {
+          const why = machineMay();
+          if (why) { patchRec(id, { status: "failed", error: tr("rm.work.notStarted") }); return false; }
+          const started = await start(id, p.first, undefined, [], taskStart);
+          return started && rec(id)?.status === "running";
+        } catch {
+          patchRec(id, { status: "failed", error: tr("rm.work.notStarted") });
+          return false;
+        } finally { machineStarts.delete(id); laneless.delete(id); }
+      });
+      return { ok: true, id };
+    }
     const started = await start(id, p.first).catch(() => false);
     if (laneless.delete(id)) return { ok: false, why: tr("reach.noLane") };
     if (!started) return { ok: false, why: tr("reach.notStarted") };
@@ -1402,6 +1598,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    */
   const startHelperLane = async (p: StartHelper): Promise<{ ok: true; id: string } | { ok: false; why: string }> => {
     if (state.agents === null) await loadAgents();
+    // a helper on an agent that cannot ask before a tool runs never starts, and no folder is made for it (item 139)
+    if (!asksFirst(p.row.agent)) return { ok: false, why: tr("ss.noAskPath", { agent: agentLabel(p.row.agent, state.agents) }) };
     const lead = rec(p.lead);
     if (!lead?.lane?.worktree) return { ok: false, why: tr("helpers.run.why.noLead") };
     if (!host.laneHelperWorktree) return { ok: false, why: tr("helpers.run.why.noShell") };
@@ -1412,9 +1610,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       return { ok: false, why: tr("helpers.run.why.folder", { why: errText(e) }) };
     }
     const lane = { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree };
+    await requestLaneScripts(made.worktree, "setup");
     if (!rec(p.lead)) {
       // the lead was closed while the folder was made: nothing is in it yet, so it goes as a close takes it
-      void letLaneGo(lane);
+      void letLaneGo(lane, lead.cwd);
       return { ok: false, why: tr("helpers.run.why.noLead") };
     }
     const agent = p.row.agent as AgentId;
@@ -1457,6 +1656,44 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return { ok: true, id };
   };
 
+  /** Only a chat lane with a known forkable conversation can offer a copy. */
+  const canForkLane = (id: string): boolean => {
+    const r = rec(id);
+    return !!(host.laneForkWorktree && r && r.status !== "draft" && r.view !== "terminal" && r.lane?.worktree && !r.forkFrom && ["claude", "codex"].includes(r.agent) && r.agentSession?.trim());
+  };
+
+  /** Copy the current files and conversation into an independent lane. The original record is never patched. */
+  const forkLane = async (source: string): Promise<string | null> => {
+    if (!canForkLane(source)) return null;
+    const old = rec(source)!;
+    const prefix = old.lane!.name.slice(0, old.lane!.name.lastIndexOf("/") + 1);
+    const title = pickTitle(old, folderName(old.cwd)).title;
+    const sourceKey = keys.get(source);
+    const history = structuredClone(sourceKey ? store().getState().chats[sourceKey]?.messages ?? [] : []);
+    const made = await host.laneForkWorktree!(old.lane!.worktree!, laneBranchNames(title, 20, prefix));
+    const id = `s${++seq}`;
+    const r: SessionRec = {
+      id, linkId: freshLinkId(), agent: old.agent, cwd: old.cwd, startedAt: Date.now(), status: "starting", view: "chat",
+      title, account: old.account, mode: ASK_MODE[old.agent], forkFrom: old.agentSession,
+      lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree },
+    };
+    picked.set(id, { agent: true, cwd: true });
+    set({ list: [r, ...state.list] });
+    keys.set(id, `agent:${id}`);
+    registerRoute(id);
+    openChat(id, "", history);
+    store().dispatch({ type: "system.note", bot: `agent:${id}`, text: tr("lane.fork.note", { branch: made.branch, folder: made.dir }), now: Date.now() });
+    store().actions.openSession(id);
+    // The project's setup commands (item 145) are asked for every new lane before its agent starts, and a copy is a new lane: its
+    // folder is a snapshot, so nothing git ignores (installed packages, built files) came along. Not now, a failed command or
+    // closing the lane (`withdrawLaneSetup`) still lets the copy start, or not, as for any other lane.
+    await requestLaneScripts(made.worktree, "setup");
+    // Start the ordinary chat path with its copy request, without calling start/send or copying the old box.
+    await ready();
+    if (rec(id)) await startAgentChat(id);
+    return id;
+  };
+
   // ---- Continue with (item 97) ----------------------------------------------------------------------------------------
 
   /** Whether session `id`'s turn runs (an ask of it waits inside its turn). */
@@ -1491,6 +1728,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const continueWith = (id: string, pick: ContinuePick, context?: { title: string; text: string; ref: string; scope: Scope }): string | null => {
     const old = rec(id);
     if (!old || old.status === "draft" || !keys.get(id)) return null;
+    // the menu offers only agents that ask before they act; pi and OmO are refused here too, whoever asks (items 139 and 170)
+    if (!asksFirst(pick.agent)) return null;
     const linkId = old.linkId ?? freshLinkId();
     if (!old.linkId) patchRec(id, { linkId });
     const r = continuedDraft({ ...old, linkId }, pick, { id: `s${++seq}`, linkId: freshLinkId(), now: Date.now() });
@@ -1518,8 +1757,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const draftHere = (id: string): string | null => {
     const r = rec(id);
     if (!r) return null;
-    // an agent manut no longer offers: a New session on the usual agent, in the same folder
-    if (isGone(r.agent)) {
+    // an agent manut no longer offers, or one it starts nowhere (pi and OmO, item 170): a New session on the usual agent, in
+    // the same folder
+    if (isGone(r.agent) || !asksFirst(r.agent)) {
       const d = draft();
       if (r.cwd) setDraft(d, { cwd: r.cwd });
       return d;
@@ -1533,10 +1773,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * TERMINALS +: start `agent` (or the Shell, `SHELL`) in a terminal in `cwd` (none: the last folder used, else home)
    * at once, and open it. Never a chat: an agent that usually opens as manut's chat is opened as its own terminal.
    * A Shell runs `shell` (an id from the shell's list; none: Settings › Terminal › Default shell, else the login shell).
-   * `as`: the account the terminal runs as, instead of the one picked for new sessions (Settings › Accounts opens pi's
-   * terminal as the account it just added, so the person can type pi's own /login there; item 101d).
+   * `as`: the account the terminal runs as, instead of the one picked for new sessions (Settings › Accounts opened pi's
+   * terminal this way, items 101d to 170). pi and OmO get no terminal at all (item 170): null, and nothing is made.
    */
   const startTerminal = (agent: AgentId, cwd?: string, shell?: string, as?: string): string | null => {
+    if (machineUpdateHeld()) return null;
+    // pi and OmO cannot ask before a tool runs, so no terminal of theirs is made or started, whoever asked (item 170)
+    if (!asksFirst(agent)) return null;
     const at = cwd || draftFolder(state.recent, state.home);
     if (!at) return null;
     const id = `s${++seq}`;
@@ -1566,6 +1809,52 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     set({ list: [r, ...state.list], recent });
     store().actions.openSession(id);
     return id;
+  };
+
+  // ---- kept terminals the page does not have a row for (item 153f) --------------------------------------------------------
+
+  /** Kept programs a press of Stop has ended, by the helper's name, and when: one may still be in its hang-up, when the helper refuses to
+   *  attach it and a refusal it cannot attribute ends the shell's connection to it, so it is neither offered nor opened again for a while. */
+  const closingKept = new Map<string, number>();
+  const CLOSING_MS = 30_000;
+  /** The helper's names of the programs this page has a row for (taken up or about to be), and of those it is stopping, so what else it
+   *  keeps can be offered. */
+  const keptIds = (): Set<string> => {
+    const now = Date.now();
+    for (const [id, at] of closingKept) if (now - at > CLOSING_MS) closingKept.delete(id);
+    return new Set([...state.list.flatMap((r) => (r.daemon ? [r.daemon] : [])), ...[...adopts.values()].map((a) => a.daemon), ...closingKept.keys()]);
+  };
+
+  /** Open a kept program the page has no row for (its record was cleared) as a TERMINALS row: the row's terminal takes the
+   *  program up, with its screen as it stands. Null when the program is not one the page can show (an agent it does not know). */
+  const openKept = (held: DaemonHeld): string | null => {
+    // never a program some app holds now (a row's terminal, the bottom panel's shell): taking it would leave that terminal with nothing
+    if (!held.running || held.attached || held.local !== null || !isDaemonId(held.id) || keptIds().has(held.id)) return null;
+    // only the person's shell or an agent the page offers: a name it does not know is left to the list's Stop
+    const agent: AgentId | null = held.label === "shell" ? SHELL : isAgentId(held.label) && (isBuiltin(held.label) || !!acpRow(held.label)) && asksFirst(held.label) ? held.label : null;
+    if (!agent || !host.daemonAdopt) return null;
+    const id = `s${++seq}`;
+    const asTerminal = !isShell(agent) && sessionMode(state.agents, { agent }) !== "terminal";
+    const r: SessionRec = { id, linkId: freshLinkId(), agent, cwd: held.folder, startedAt: held.startedAtMs, status: "starting", view: "terminal", ...(asTerminal ? { open: "terminal" as const } : {}), fgAgent: null };
+    adopts.set(id, { daemon: held.id, auto: false });
+    set({ list: [r, ...state.list] });
+    store().actions.openSession(id);
+    return id;
+  };
+
+  /** Stop a kept program the page has no row for: only ever a press. It is taken up for a moment and then closed, as any
+   *  terminal is, so the helper hangs it up and then kills it after a grace period. False when the helper no longer has it. */
+  const stopKept = async (held: DaemonHeld): Promise<boolean> => {
+    // never a program some app holds now: Stop must not end a shell someone is typing in
+    if (!host.daemonAdopt || held.attached || held.local !== null || keptIds().has(held.id)) return false;
+    closingKept.set(held.id, Date.now());
+    try {
+      const a = await host.daemonAdopt(held.id, () => undefined, () => undefined);
+      await host.close(a.id);
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   /** The CLI running in the foreground of session `id`'s terminal (the shell's foreground-process event), or null. */
@@ -1662,13 +1951,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
   };
 
-  /** Change a draft's agent or folder (refused once it has started). */
+  /** Change a draft's agent or folder (refused once it has started). pi and OmO are never a draft's agent (item 170). */
   const setDraft = (id: string, p: { agent?: AgentId; cwd?: string }) => {
     const r = rec(id);
-    if (!r || r.status !== "draft") return;
+    if (!r || r.status !== "draft" || runs.taskQueued(id)) return;
+    if (p.agent && !asksFirst(p.agent)) p = { cwd: p.cwd };
     const patch: Partial<SessionRec> = {};
     if (p.agent) patch.agent = p.agent;
-    if (p.cwd) patch.cwd = p.cwd;
+    if (p.cwd) { patch.cwd = p.cwd; if (p.cwd !== r.cwd) patch.laneSource = undefined; }
     picked.set(id, { ...picked.get(id), ...(p.agent ? { agent: true } : {}), ...(p.cwd ? { cwd: true } : {}) });
     patchRec(id, patch);
   };
@@ -1705,14 +1995,34 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Workflow lanes being made with nobody there (item 114), and, for those the shell refused, the setting it named. */
   const unattended = new Set<string>();
   const laneConfig = new Map<string, string>();
+  /** Item 109: workflow lanes whose run is asked at each wait of its start whether it is still wanted (a webhook's delivery whose
+   *  address the person may stop meanwhile), and those it no longer was: they made no lane folder, or started no agent in the one
+   *  made, and are gone. A lane with no such question starts as it always did. */
+  const workflowStill = new Map<string, () => boolean>();
+  const withdrawn = new Set<string>();
+  const stillWanted = (id: string): boolean => workflowStill.get(id)?.() !== false;
+  /** A workflow's lane no longer wanted before its agent started: it goes (`close` lets a lane folder with nothing in it go). */
+  const withdraw = (id: string): false => {
+    withdrawn.add(id);
+    close(id);
+    return false;
+  };
+  /** Only the scheduler's invocation may start a queued draft. The permit is checked before start first awaits. */
+  const taskStart = Symbol("taskStart");
   /** A workflow's lane with no branch and folder of its own: it never starts its agent, and goes (`close`, nothing is in it). */
   const refuseLaneless = (id: string): false => {
+    if (rec(id)?.laneSource) {
+      patchRec(id, { status: "failed", error: rec(id)?.error ?? tr("lane.from.failed", { error: "no_folder" }) });
+      return false;
+    }
     laneless.add(id);
     close(id);
     return false;
   };
 
-  const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = []): Promise<boolean> => {
+  const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = [], admission?: symbol): Promise<boolean> => {
+    if (machineUpdateHeld()) return false;
+    if (runs.taskQueued(id) && admission !== taskStart) return false;
     const r0 = rec(id);
     if (!r0 || r0.status !== "draft" || !r0.cwd) return false;
     // a continued chat starts its agent in the shared lane only while the other chat there does not work (item 97)
@@ -1722,8 +2032,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!r || r.status !== "draft") return false; // closed or started meanwhile
     // a workflow's lane and a job's lane (Ask several, item 102a) are chats whatever way the person last opened the agent, and run
     // only in a lane of their own: a folder that is not a repository gets no agent (rule R1 of docs/several-agents.md)
-    const own = !!(r.workflow || r.job || r.openedBy || r.helperOf);
-    const open = own ? "chat" : draftOpen(r.agent, state.agents, state.opens);
+    const own = !!(r.workflow || r.job || r.openedBy || r.helperOf || runs.taskQueued(id));
+    const open = own || r.laneSource ? "chat" : draftOpen(r.agent, state.agents, state.opens);
     const mode = sessionMode(state.agents, { agent: r.agent, open });
     // such a lane runs only in a lane of its own, which only a chat has
     if (own && mode !== "chat") return refuseLaneless(id);
@@ -1780,7 +2090,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       registerRoute(id);
       openChat(id);
       if (!text && !withFiles) {
-        if (!r.lane && !(await startLane(id)) && own) return refuseLaneless(id);
+        if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
+        if (!stillWanted(id)) return withdraw(id);
         await startAgentChat(id);
         await setWanted(id);
         return true;
@@ -1792,7 +2103,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (!withFiles) st.dispatch({ type: "local.user", bot: key, id: lid, text, now: Date.now() });
       // the lane's own branch is there before the agent has a chance to change a file; a workflow's agent starts only in one. A
       // chat made by Continue with already has the lane it shares (item 97): no second folder or branch is made
-      if (!r.lane && !(await startLane(id)) && own) return refuseLaneless(id);
+      if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
+      // the lane's folder took a while to make: a workflow's run no longer wanted meanwhile starts no agent (item 109)
+      if (!stillWanted(id)) return withdraw(id);
       await startAgentChat(id);
       await setWanted(id);
       try {
@@ -1816,6 +2129,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     accountOf,
     nameOf,
     flag,
+    seen,
     notifyState: () => notifyState,
     tellEnd: (id, kind, detail) => tellEnd(id, kind, detail),
     setSessionFg: (id, agent) => setSessionFg(id, agent),
@@ -1826,8 +2140,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histOf,
     termAgain,
     histBack,
+    adopts,
   });
-  const { termRuns, startTerm, pressed, disposeTerm, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
+  const { termRuns, disposeTerm, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
 
   const stopChat = async (id: string) => {
     const p = procs.get(id);
@@ -1845,6 +2160,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * starts its TUI fresh while its chat stays as it was.
    */
   const setView = async (id: string, view: "chat" | "terminal") => {
+    if (rec(id)?.forkFrom) return;
     const r = rec(id);
     if (!r || r.view === view || sessionMode(state.agents, r) === "terminal") return;
     // a Hermes chat without oh-my-hermes has no terminal view: that view would start `omh`
@@ -1883,9 +2199,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /**
    * Start an ended session's agent again: a chat agent in the same chat, a terminal agent in a fresh terminal, in
    * the same folder and account. Agents in `CONTINUES` continue their conversation (Claude Code `--resume`, Codex
-   * `thread/resume`, OmO `--session`, DSH `--session-id`); the others (pi, oh-my-pi, Grok's terminal) start a new one.
+   * `thread/resume`, DSH `--session-id`); the others (oh-my-pi, Grok's terminal) start a new one. pi and OmO never start
+   * again (item 170).
    */
   const restart = async (id: string) => {
+    // pi and OmO never start again (item 170): their row says why and offers no Restart
+    const was = rec(id);
+    if (was && !asksFirst(was.agent)) return;
     lostTerminal(id);
     const r = rec(id);
     if (!r || (r.status !== "exited" && r.status !== "failed") || isGone(r.agent)) return;
@@ -1915,11 +2235,32 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     await restart(id);
   };
 
+  /** Missing history never justifies ending a running turn. These calls belong only to its explicit buttons, or
+   * to an adopted adapter that proved it was idle with no pending request. A refused close starts no replacement. */
+  const stopHistory = async (id: string): Promise<boolean> => {
+    const proc = procs.get(id);
+    if (!rec(id)?.historyMissing || !proc || proc.stopping || proc.hostId === undefined) return false;
+    proc.stopping = true;
+    try { await host.chatClose(proc.hostId); }
+    catch (error) { proc.stopping = false; note(id, errText(error)); return false; }
+    if (procs.get(id) === proc) procs.delete(id);
+    endLiveTurn(id, "interrupted");
+    patchRec(id, { status: "exited", historyMissing: undefined, daemonKept: undefined, exitCode: null });
+    return true;
+  };
+
+  const resumeHistory = async (id: string) => {
+    if (await stopHistory(id)) await restart(id);
+  };
+
   /**
-   * Start a session that was running when manut closed and did not continue by itself (pi, oh-my-pi, Grok,
-   * oh-my-hermes, a chat whose conversation id was never reported), in the same folder and account. Once only.
+   * Start a session that was running when manut closed and did not continue by itself (oh-my-pi, Grok, oh-my-hermes, a
+   * chat whose conversation id was never reported), in the same folder and account. Once only. Never pi or OmO (item 170).
    */
   const resume = async (id: string) => {
+    // pi and OmO never come back paused (item 170), and are never started here either
+    const was = rec(id);
+    if (was && !asksFirst(was.agent)) return;
     lostTerminal(id);
     const r = rec(id);
     if (!r?.paused || procs.has(id) || terms.has(id)) return;
@@ -1951,7 +2292,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * oh-my-hermes folder chat is attached again (`folder.resume`), paused with the reason when the bridge refuses; any
    * other running one comes back paused; ended ones stay ended (with Restart).
    */
-  const restore = (saved: SavedSession[]) => {
+  const restore = (saved: SavedSession[], manual = false, closedAt?: number) => {
     if (restored || state.list.length > 0) return;
     restored = true;
     if (!saved.length) {
@@ -1976,8 +2317,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     for (const kept of saved) {
       // a Grok session saved while Grok was a terminal only is that terminal (item 101b)
       const s = savedOpen(kept);
-      if (isGone(s.agent) && s.draft) {
-        // a New session never started on an agent manut no longer offers: a draft again, on the usual agent
+      if ((isGone(s.agent) || (!asksFirst(s.agent) && !s.job && !s.helperOf)) && s.draft) {
+        // a New session never started on an agent manut no longer offers, or on pi or OmO (item 170): a draft again, on the
+        // usual agent
         list.push({ id: s.id, agent: draftAgent(state.recent, state.agents), cwd: s.cwd, startedAt: s.startedAt, view: "chat", status: "draft" });
         picked.set(s.id, { cwd: true });
         seq = Math.max(seq, Number(s.id.slice(1)) || 0);
@@ -1990,6 +2332,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         seq = Math.max(seq, Number(s.id.slice(1)) || 0);
         keys.set(s.id, `agent:${s.id}`);
         openChat(s.id, s.model ?? "", (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts })));
+        continue;
+      }
+      if (!asksFirst(s.agent) && !s.draft) {
+        // pi or OmO, saved before item 170 (a terminal, or a chat from before item 139): ended, with its name, one plain line
+        // saying why and no Restart or Resume (SessionView's Ended). Nothing is started, now or later: the app starts them
+        // nowhere, since neither can ask before a tool runs
+        list.push({ id: s.id, agent: s.agent, cwd: s.cwd, startedAt: s.startedAt, view: "terminal", status: "exited", exitCode: null, ...(s.title ? { title: s.title } : {}), ...(s.modelTitle ? { modelTitle: s.modelTitle } : {}), ...(s.agentTitle ? { agentTitle: s.agentTitle } : {}), ...(s.promptTitle ? { promptTitle: s.promptTitle } : {}) });
+        seq = Math.max(seq, Number(s.id.slice(1)) || 0);
         continue;
       }
       // a job's lane that was still starting when the app closed: it never ran, and a draft of the person's it is not
@@ -2028,12 +2378,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const terminalOnly = !isTerminalRec(state.agents, { agent: s.agent, open: s.open, status: "exited" });
       // a helper lane is not started again by itself: it comes back paused, and its round, saved with its lead, comes back held
       // for the person's Land what they did and Report to Kit (items 102h and 102j-2)
-      const auto = !terminalOnly && s.running && mode === "chat" && continuesItself(s) && !s.helperOf;
+      const auto = !manual && !terminalOnly && s.running && mode === "chat" && continuesItself(s) && !s.helperOf;
       // a TERMINALS Claude Code or Codex session that was running continues its own conversation in a fresh terminal;
       // an oh-my-hermes one starts again, and `omh` reopens what it dropped there
-      const termAuto = !terminalOnly && s.running && mode === "terminal" && termComesBack(s);
+      const termAuto = !manual && !terminalOnly && s.running && mode === "terminal" && termComesBack(s);
+      // a terminal the helper kept through the restart is taken up again, whatever it would have done without the helper (item
+      // 153f): the row starts, and its terminal adopts the program. Nothing starts if the helper no longer has it.
+      const adoptable = !terminalOnly && s.running && mode === "terminal" && !!s.daemon && !!host.daemonAdopt && !s.helperOf;
       // an oh-my-hermes folder chat that was running is attached again (rule 3: only one the bridge made)
-      const folderAuto = s.running && mode === "hermes" && !!s.agentSession && !!s.bot && !folderTaken.has(`${s.bot}\0${s.agentSession}`);
+      const folderAuto = !manual && s.running && mode === "hermes" && !!s.agentSession && !!s.bot && !folderTaken.has(`${s.bot}\0${s.agentSession}`);
       if (folderAuto) folderTaken.add(`${s.bot}\0${s.agentSession}`);
       const r: SessionRec = {
         id: s.id,
@@ -2043,10 +2396,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a chat agent comes back as its chat (its terminal view would start the program on sight)
         view: mode === "terminal" ? "terminal" : "chat",
         ...(s.open === "terminal" ? { open: s.open } : {}),
-        status: auto || termAuto || folderAuto ? "starting" : s.failed ? "failed" : "exited",
+        status: auto || termAuto || folderAuto || adoptable ? "starting" : s.failed ? "failed" : "exited",
         exitCode: s.running ? null : (s.exitCode ?? null),
         ...(s.error && !s.running ? { error: s.error } : {}),
         ...(s.agentSession ? { agentSession: s.agentSession } : {}),
+        ...(s.daemonKept ? { daemonKept: true } : {}),
+        ...(s.forkFrom ? { forkFrom: s.forkFrom } : {}),
         ...(s.resumeFailed && s.agentSession && !s.running ? { resumeFailed: true } : {}),
         ...(s.used && s.agentSession ? { used: true } : {}),
         ...(s.account ? { account: s.account } : {}),
@@ -2068,23 +2423,25 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.continuedIn ? { continuedIn: s.continuedIn } : {}),
         ...(s.job ? { job: s.job } : {}),
         ...(s.helperOf ? { helperOf: s.helperOf } : {}),
-        ...(s.running && !auto && !termAuto && !folderAuto ? { paused: true } : {}),
+        ...(s.running && !auto && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
       };
       list.push(r);
+      if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
       seq = Math.max(seq, Number(s.id.slice(1)) || 0);
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
+        if (s.daemonKept) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
         // fresh ids: the agent's own message ids start over in its new process
         const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
         if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
         else openChat(s.id, s.model ?? "", msgs);
       }
-      if (auto) again.push({ id: s.id, resume: s.agentSession! });
+      if (auto) again.push({ id: s.id, resume: (s.forkFrom ?? s.agentSession)! });
       if (termAuto) termAgain.add(s.id);
       if (termAuto && TERM_REOPENS.includes(s.agent)) omhLater.push(s.id);
       if (folderAuto) folderAgain.push(s.id);
       if (!terminalOnly && mode === "terminal") histBack.add(s.id);
-      else if (s.running && s.agentSession && !isBuiltin(s.agent) && !acpRow(s.agent) && !terminalOnly) later.push(s.id);
+      else if (!manual && s.running && s.agentSession && !isBuiltin(s.agent) && !acpRow(s.agent) && !terminalOnly) later.push(s.id);
     }
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
@@ -2127,8 +2484,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (go.length && typeof document !== "undefined") void loadXterm().then((m) => go.forEach((id) => startOffPage(m, id)));
     });
     if (again.length) void ready().then(() => Promise.all(again.filter(({ id }) => !procs.has(id)).map(({ id, resume: rid }) => startAgentChat(id, rid))));
+    const kept = saved.filter((s) => !manual && s.running && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat");
+    if (kept.length) void ready().then(async () => {
+      if (!(await host.daemonEnabled?.().catch(() => false))) return;
+      await Promise.all(kept.map(async (s) => {
+        if (procs.has(s.id) || !rec(s.id)?.paused) return;
+        patchRec(s.id, { status: "starting" });
+        await startAgentChat(s.id, s.agentSession, true);
+      }));
+    });
     // their terminals are made and started now, off the page (a view that opens one later takes it as it is)
-    const now = [...termAgain].filter((id) => !omhLater.includes(id));
+    const now = [...new Set([...termAgain, ...adopts.keys()])].filter((id) => !omhLater.includes(id));
     if (now.length && typeof document !== "undefined") void loadXterm().then((m) => now.forEach((id) => startOffPage(m, id)));
     // the folder chats once the bridge has put back the bots: refused or failed, a row is paused with the reason
     if (folderAgain.length)
@@ -2246,7 +2612,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const list = was.filter((s) => s.id !== id);
     set({ list });
     const ui = store().getState().ui;
-    if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list));
+    // main's own move to the next row after the one in view closed: no person asked for that session, so it moves no window (item 163l)
+    if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list), { automatic: true });
     return true;
   };
 
@@ -2282,6 +2649,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  kept row says what it was. */
   const close = (id: string) => {
     const r = rec(id) ?? heldRecs.get(id);
+    if (r?.lane?.worktree) withdrawLaneSetup(r.lane.worktree);
     heldRecs.delete(id);
     picked.delete(id);
     histOf.get(id)?.stop();
@@ -2293,7 +2661,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the lane's folder goes once its agent has stopped, when nothing in it would be lost
     // a lane two chats share (Continue with, item 97) keeps its folder until the last of them is closed
     const free = !r || laneFree(state.list, r);
-    void stopChat(id).then(() => Promise.all([host.removeFiles(id).catch(() => undefined), free ? letLaneGo(r?.lane) : undefined]));
+    void stopChat(id).then(() => Promise.all([host.removeFiles(id).catch(() => undefined), free ? letLaneGo(r?.lane, r?.cwd) : undefined]));
     turns.forget(id);
     sentFiles.forget(id);
     // a helper lane that had not reported is back as stopped by the person; a lead's helper lanes stop and land nothing (item 102h)
@@ -2324,7 +2692,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     delete unseen[id];
     set({ list, models, notes, live, unseen });
     const ui = store().getState().ui;
-    if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list));
+    // main's own move to the next row after the one in view closed: no person asked for that session, so it moves no window (item 163l)
+    if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list), { automatic: true });
   };
 
   /** A person's own agent was removed on Settings › Agents: each open session of it ends cleanly (its program is
@@ -2470,6 +2839,25 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     endAgent,
     draft,
     draftChat,
+    /** The Tasks actions enter 102h's shared scheduler and use the draft's existing start path. */
+    queueTaskLane: (id: string, first: string, title: string) => runs.enqueueTask(id, async () => {
+      try {
+        const ok = await start(id, first, undefined, [], taskStart);
+        rename(id, title);
+        return ok && rec(id)?.status === "running";
+      } catch (e) {
+        patchRec(id, { status: "failed", error: errText(e) });
+        note(id, errText(e));
+        return false;
+      }
+    }),
+    taskLaneWaiting: (id: string) => runs.taskQueued(id) && rec(id)?.status === "draft",
+    taskLaneCounts: (n: number) => runs.taskCounts(n),
+    /** Suggestions count ordinary working lanes too; unstarted personal drafts take no room. */
+    machineLoad: () => {
+      const load = runs.load();
+      return { working: load.working + state.list.filter((r) => !r.job && !r.helperOf && !runs.taskQueued(r.id) && (r.status === "starting" || !!chatOf(keys.get(r.id) ?? "")?.turn)).length, waiting: load.waiting };
+    },
     startWorkflowLane,
     startJob,
     /** Hear every chat's events after the session handled them (a workflow's run); the returned function stops it. */
@@ -2480,11 +2868,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       };
     },
     draftHere,
+    canForkLane,
+    forkLane,
     continueWith,
     stopIdle,
     /** The chat linked by Continue with that works in session `id`'s lane now, so `id` waits (null: none). */
     waitsFor,
     startTerminal,
+    keptIds,
+    openKept,
+    stopKept,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
@@ -2527,7 +2920,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     route: (id: string, text: string): Promise<boolean> => route(id, text),
     /** Starts an ordinary lane at the person's Start lane on a card that showed its title, agent and brief whole (item 102k's, item
      *  103d's): in its agent's Ask mode, beside the person's drafts, not opened in front of them, the brief its first message. */
-    openLane: (p: OpenLane): Promise<{ ok: true; id: string } | { ok: false; why: string }> => startOpenedLane(p),
+    openLane: (p: OpenLane, machineMay?: () => string | null): Promise<{ ok: true; id: string } | { ok: false; why: string }> => startOpenedLane(p, machineMay),
     /** The person's yes (`yes`) or no on reach card `askId` of session `id`: checked again, settled once in approval-core, and only
      *  then read, sent or opened (item 102k). */
     answerReach: (id: string, askId: string, yes: boolean) => reach.answer(id, askId, yes),
@@ -2580,6 +2973,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     moveRow,
     restart,
     startFresh,
+    stopHistory,
+    resumeHistory,
     resume,
     restore,
     send,
@@ -2650,6 +3045,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     },
     /** Session `id` has a terminal in this page load (an ended one keeps its output until it is closed). */
     hasTerm: (id: string) => terms.has(id),
+    /** Session `id`'s terminal owner, null while it has no terminal in this page load: what a display of it in another window is
+     *  carried through (item 163j; windows/owner.ts). */
+    terminalOwner: (id: string): TermOwner | null => terminals.ownerFor(id),
     previewHistory,
     /** Changes each time Restart starts session `id`'s terminal program again. */
     termRun: (id: string) => termRuns.get(id) ?? 0,

@@ -7,7 +7,6 @@ import { clock, limitName } from "../../sidebar/usageFormat";
 import type { LoginStatus } from "./native";
 import { t } from "../../i18n";
 
-export const CLIS: AccountCli[] = ["claude", "codex", "pi", "omp", "grok", "gemini"];
 export const CLI_NAME: Record<AccountCli, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -17,17 +16,17 @@ export const CLI_NAME: Record<AccountCli, string> = {
   gemini: "Gemini CLI",
 };
 /** How another subscription is added: the app runs the CLI's own sign-in (`run`: `claude auth login`, `codex login`,
- *  `grok login`), or a session of the CLI is opened with the account's home and the person types its own /login there
- *  (`session`: pi, item 101d). Oh-my-pi and Gemini: not yet. */
-export const SIGN_IN: Record<AccountCli, "run" | "session" | null> = {
+ *  `grok login`). Oh-my-pi and Gemini: not yet. pi's was a pi terminal the app opened with the account's home, from item
+ *  101d until item 170, when the app stopped starting pi anywhere (it cannot ask before a tool runs), so pi has none and the
+ *  shell lists no pi accounts. */
+export const SIGN_IN: Record<AccountCli, "run" | null> = {
   claude: "run",
   codex: "run",
-  pi: "session",
+  pi: null,
   omp: null,
   grok: "run",
   gemini: null,
 };
-
 
 /** "max_20x" -> "Max 20x", "pro" -> "Pro", "chatgpt" -> "" (a login method is not a plan). */
 export function planName(plan?: string | null): string {
@@ -58,7 +57,7 @@ const METHOD: Record<string, () => string> = {
 
 /** Where the login lives, the same words for every CLI: "This computer" (the CLI's own) or "Added in manut". When
  *  the title already says "This computer", the login method stands in ("ChatGPT login"). */
-export function rowSource(a: Account & { method?: string | null }): string {
+function rowSource(a: Account & { method?: string | null }): string {
   if (a.source === "cpa") return "CLIProxyAPI";
   if (a.id !== "default") return t("acc.addedHere");
   if (a.email) return t("acc.thisComputer");
@@ -217,8 +216,8 @@ export interface LapseNotice {
   resets_at: number;
 }
 
-export const LAPSE_WITHIN_S = 60 * 60;
-export const LAPSE_UNDER_PERCENT = 50;
+const LAPSE_WITHIN_S = 60 * 60;
+const LAPSE_UNDER_PERCENT = 50;
 
 /**
  * Windows that reset within the hour with under half used, for signed-in accounts of `cli` that are not in
@@ -298,6 +297,11 @@ export function setResetFirst(cli: AccountCli, on: boolean): void {
   }
 }
 
+/** The CLIs whose accounts the page shows nowhere: pi since item 170. The app starts pi nowhere (it cannot ask before a tool
+ *  runs), so an account of pi's would name a home for nothing; the shell no longer lists one, and this keeps a list that still
+ *  holds one (a stand-in, an older shell) from showing it, in the groups or the line of CLIs not on this computer. */
+const NOT_SHOWN: readonly AccountCli[] = ["pi"];
+
 /** Groups to show (on this computer, or holding added accounts) and the names of the rest. */
 export function splitGroups(
   groups: AccountGroup[],
@@ -306,6 +310,7 @@ export function splitGroups(
   const shown: AccountGroup[] = [];
   const missing: string[] = [];
   for (const g of groups) {
+    if (NOT_SHOWN.includes(g.cli)) continue;
     const here = onComputer?.[g.cli] ?? g.installed;
     if (here || g.accounts.length > 1) shown.push(g);
     else missing.push(CLI_NAME[g.cli]);

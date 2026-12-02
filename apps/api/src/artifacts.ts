@@ -5,10 +5,10 @@
 /// and no page is served anywhere. The records are the shop's TenantObject's (artifact-store.ts).
 ///
 /// - The owner's routes take the shop's session as the owner's other routes do (`callerOf`): `GET /v1/artifacts` lists the
-///   links, `POST /v1/artifacts` publishes one, `POST /v1/artifacts/remove` removes one at once. A helper's session is told
+///   links, `POST /v1/artifacts` publishes one, the three removal steps ask, decide and consume an exact core approval. A helper's session is told
 ///   they are the owner's (`owner_only`), and a person's own sign-in, which is no shop, is answered 404 `not_found`. Every
-///   change goes through the desktop's ask first (the person sees the title, the kind, the size and that anyone with the
-///   link can open it); this API is only reached once that ask settled. Listing and removing stay open while the switch is
+///   publish goes through the desktop's ask first. Removal is enforced here too: a settled, unexpired owner yes
+///   naming this shop and link is consumed transactionally with the deletion. Listing and removing stay open while the switch is
 ///   off, so an owner can always take a link down; only publishing is refused.
 /// - The public read, `GET /a/{link}`, is answered only on the artifact origin's host. On any other host, the app's own
 ///   above all, a path under `/a/` answers the same 404 and reaches nothing, so another person's page can never run on, or
@@ -41,7 +41,9 @@ import {
   type SkillEntry,
 } from "./artifact-store";
 import { readJsonBody } from "./body";
-import { callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { sha256Hex } from "./auth";
+import { maskSecrets } from "@manut/mask-secrets";
+import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type PeopleEnv } from "./people";
 import { tenantCall } from "./tenant-data";
 
 export type ArtifactEnv = PeopleEnv & {
@@ -54,10 +56,12 @@ export type ArtifactEnv = PeopleEnv & {
 
 export type ArtifactFlags = () => Promise<{ artifactLinks: boolean; skillLinks: boolean }>;
 
-export const ARTIFACTS_PATH = "/v1/artifacts";
-export const ARTIFACTS_REMOVE_PATH = "/v1/artifacts/remove";
+const ARTIFACTS_PATH = "/v1/artifacts";
+const ARTIFACTS_REMOVE_PATH = "/v1/artifacts/remove";
+const ARTIFACTS_REMOVAL_PATH = "/v1/artifacts/removal";
+const ARTIFACTS_REMOVAL_DECISION_PATH = `${ARTIFACTS_REMOVAL_PATH}/decision`;
 /// Where a link's page is read, on the artifact origin's host only.
-export const PUBLIC_PREFIX = "/a/";
+const PUBLIC_PREFIX = "/a/";
 
 /// The most a publish's body may be: the text at its cap, escaped as JSON at worst six characters for one, and the title.
 const MAX_BODY_BYTES = 6 * MAX_ARTIFACT_BYTES + 16 * 1024;
@@ -67,7 +71,7 @@ const LINK = /^\/a\/([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{32})(\.json)?$/;
 /// How long one Worker keeps its read of the switch for the public read: a busy page then reads it from the AuthObject at
 /// most twice a minute for each Worker instance, instead of on every visit, so a page many people open never slows anyone's
 /// sign-in. Turning the switch off therefore stops every link within 30 seconds.
-export const SWITCH_READ_MS = 30 * 1000;
+const SWITCH_READ_MS = 30 * 1000;
 
 /// What every answer on the artifact host carries, whatever it is. The page may show what it holds and its own inline styles
 /// and `data:` images, and nothing else: no script, no form, no frame, no request anywhere, and no origin of its own, so it
@@ -145,18 +149,21 @@ function withLink(artifact: ArtifactView, origin: string | null) {
 /// The answers that carry a link say no cache may keep them: a link is the way to open the page.
 const NO_STORE = { "cache-control": "no-store" };
 
-/// `GET /v1/artifacts`, `POST /v1/artifacts` and `POST /v1/artifacts/remove`. Answers null for any other path. In the order
+/// The artifact reads, publishes and three removal steps. Answers null for any other path. In the order
 /// every owner's route keeps: who is asking (401 or 503), the role (403), the method (405), the query and the body (400 or
 /// 413), then for a publish the switch (403 `feature_disabled`) and the origin (503 `artifact_origin_not_configured`), and
 /// only then the shop's record, so nothing is read or written for a request any of those refuse.
 export async function artifactsRoute(request: Request, url: URL, env: ArtifactEnv, flags: ArtifactFlags):
   Promise<Response | null> {
   const removing = url.pathname === ARTIFACTS_REMOVE_PATH;
-  if (url.pathname !== ARTIFACTS_PATH && !removing) return null;
+  const opening = url.pathname === ARTIFACTS_REMOVAL_PATH;
+  const deciding = url.pathname === ARTIFACTS_REMOVAL_DECISION_PATH;
+  const removal = removing || opening || deciding;
+  if (url.pathname !== ARTIFACTS_PATH && !removal) return null;
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return caller;
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
-  const allowed = removing ? ["POST"] : ["GET", "POST"];
+  const allowed = removal ? ["POST"] : ["GET", "POST"];
   if (!allowed.includes(request.method)) return json({ error: "method_not_allowed" }, 405);
   if (queryNamesSession(url)) return json({ error: "invalid_request" }, 400);
   let body: Record<string, unknown> | null = null;
@@ -165,14 +172,14 @@ export async function artifactsRoute(request: Request, url: URL, env: ArtifactEn
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
     // The session names the shop and the owner. Nothing in the body may, so a body with any other field is refused. A bundle
     // of skills carries `skills` where a page carries `text`.
-    const fields = removing ? ["id"] : isRecord(parsed.value) && parsed.value.kind === "skills" ? ["title", "kind", "skills"]
+    const fields = opening ? ["id", "title"] : deciding ? ["approval", "seenRevision", "approve"] : removing ? ["id", "approval"] : isRecord(parsed.value) && parsed.value.kind === "skills" ? ["title", "kind", "skills"]
       : ["title", "kind", "text"];
     if (!isRecord(parsed.value) || !hasExactly(parsed.value, fields)) {
       return json({ error: "invalid_request" }, 400);
     }
     body = parsed.value;
   }
-  const publishing = body !== null && !removing;
+  const publishing = body !== null && !removal;
   if (publishing) {
     const refused = publishRefusal(body!);
     if (refused) return refused;
@@ -181,31 +188,39 @@ export async function artifactsRoute(request: Request, url: URL, env: ArtifactEn
     if (body!.kind === "skills" && !on.skillLinks) return json({ error: "feature_disabled", feature: "skillLinks" }, 403);
     if (!artifactOrigin(env)) return json({ error: "artifact_origin_not_configured" }, 503);
   }
-  if (removing && (typeof body!.id !== "string" || body!.id.length === 0 || body!.id.length > 64)) {
+  const bounded = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(v);
+  if (removal && ((!deciding && !bounded(body!.id)) || (!opening && !bounded(body!.approval)) ||
+      (opening && !isArtifactTitle(body!.title)) ||
+      (deciding && (typeof body!.approve !== "boolean" || !Number.isSafeInteger(body!.seenRevision) || Number(body!.seenRevision) < 1)))) {
     return json({ error: "invalid_request" }, 400);
   }
   // Links are a pilot shop's. A person's own sign-in is the owner of its own tenant, which is no shop, and is answered as
   // the owner's other routes answer it.
   try {
-    if (!(await readShop(env, caller.shop))) return json({ error: "not_found" }, 404);
+    const shop = await readShop(env, caller.shop);
+    if (!shop) return json({ error: "not_found" }, 404);
+    if (opening) body = { ...body, shopName: maskSecrets(shop.name) };
   } catch {
     return json({ error: "artifacts_unavailable" }, 503);
   }
   const shop = caller.shop;
   const actor = ownerActor(caller);
   if (body === null) return list(env, shop, flags);
-  const path = removing ? "/artifacts/remove" : "/artifacts/publish";
+  const path = opening ? "/artifacts/removal" : deciding ? "/artifacts/removal/decision" : removing ? "/artifacts/remove" : "/artifacts/publish";
+  const authority = removal ? { owner: caller.accountId ?? OWNER_SESSION,
+    ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}) } : {};
   const answer = await tenantCall(env, shop, path, { method: "POST",
     headers: { "content-type": "application/json", "x-artifacts": "1" },
-    body: JSON.stringify({ tenant: shop, ...body, actor }) }).catch(() => null);
+    body: JSON.stringify({ tenant: shop, ...body, ...authority, actor }) }).catch(() => null);
   if (!answer) return json({ error: "artifacts_unavailable" }, 503);
   const read = (await answer.json().catch(() => null)) as Record<string, unknown> | null;
   if (answer.ok && read) {
+    if (opening || deciding) return json(read, 200, NO_STORE);
     if (removing) return json({ id: read.id });
     return json({ artifact: withLink(read.artifact as ArtifactView, artifactOrigin(env)) }, 200, NO_STORE);
   }
   // The object's own refusals: a link that is not there, the shop's cap, a page over the size, a bundle it would not take.
-  if (read && [400, 404, 409, 413].includes(answer.status)) return json(read, answer.status);
+  if (read && [400, 403, 404, 409, 410, 413].includes(answer.status)) return json(read, answer.status);
   return json({ error: "artifacts_unavailable" }, 503);
 }
 
@@ -266,7 +281,7 @@ async function linksOn(flags: ArtifactFlags): Promise<{ artifactLinks: boolean; 
 
 /// An answer on the artifact host: `body` with its type, `PUBLIC_HEADERS`, and `extra`. Anything else the answer had, a
 /// cookie above all, is dropped.
-export function publicAnswer(body: string | null, status: number, type: string, extra: Record<string, string> = {}): Response {
+function publicAnswer(body: string | null, status: number, type: string, extra: Record<string, string> = {}): Response {
   return new Response(body, { status, headers: { ...PUBLIC_HEADERS, "content-type": type,
     "cache-control": status === 200 ? PAGE_CACHE : "no-store", ...extra } });
 }
@@ -346,7 +361,7 @@ export async function artifactPublicRoute(request: Request, url: URL, env: Pick<
 
 /// A bundle as one plain-text page a browser shows as it is: its title, what it holds and what a skill is, then every file
 /// under a line naming its skill, its path and its size. Plain text only, so nothing in a file can run or be drawn as a page.
-export function skillsListing(title: string, skills: readonly SkillEntry[]): string {
+function skillsListing(title: string, skills: readonly SkillEntry[]): string {
   const files = skills.reduce((n, skill) => n + skill.files.length, 0);
   const lines = [
     title,

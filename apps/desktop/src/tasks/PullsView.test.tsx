@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
-import { checksWord, methodsOf, PullDetailView, PullsListView, reviewWord, rowKey, type PullsListViewProps } from "./PullsView";
+import { checksWord, retainedPull, methodsOf, PullDetailView, PullsListView, reviewWord, rowKey, type PullsListViewProps } from "./PullsView";
 import type { BoardRow } from "./board";
 import type { PullDetail, PullRow } from "./types";
 
@@ -168,4 +168,25 @@ describe("another host's requests (item 100b)", () => {
     const html = renderToString(<PullsListView state={{ rows: [], others: [], otherRepos: [], errors: [], repos: [], at: 1 }} noProjects={false} selected={null} isLane={() => false} onOpen={noop} onRetry={noop} now={NOW} />);
     expect(html).toContain('data-testid="prs-norepos"');
   });
+});
+
+
+it("offers Start lane on a request, including a fork, and refuses an invalid list number", () => {
+  for (const same of [true, false]) {
+    const html = renderToString(<PullDetailView row={row(pull(12, { same, head: "--not-a-refspec" }))} detail={null} error={null} onStartLane={noop} onClose={noop} onOpenUrl={noop} />);
+    expect(html).toContain('data-testid="prs-start-lane"');
+    expect(words(html)).toContain("Start lane on this request");
+    expect(html).not.toContain('disabled=""');
+  }
+  const html = renderToString(<PullDetailView row={row(pull(0))} detail={null} error={null} onStartLane={noop} onClose={noop} onOpenUrl={noop} />);
+  expect(html).toMatch(/disabled=""[^>]*data-testid="prs-start-lane"/);
+});
+
+
+it("keeps a selected request after close removes its open row, so its separate Reopen ask remains reachable", () => {
+  const selected: BoardRow = { source: "github", repo: "shop/site", folder: "/code/site", pull: pull(12) };
+  expect(retainedPull([], selected)).toBe(selected);
+  expect(retainedPull([], null)).toBeUndefined();
+  const updated = { ...selected, pull: { ...selected.pull, title: "Updated title" } };
+  expect(retainedPull([updated], selected)).toBe(updated);
 });

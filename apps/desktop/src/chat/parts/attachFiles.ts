@@ -4,7 +4,7 @@ import type { AttachKind, AttachResult } from "../../lib/protocol";
 import { extOf } from "./mediaLines";
 import { t } from "../../i18n";
 
-export const MAX_FILES = 20;
+const MAX_FILES = 20;
 export const MAX_BYTES = 100 * 1024 * 1024;
 
 /** Hermes' own image extensions (`cli._IMAGE_EXTENSIONS`); anything else that is not a PDF goes as a file. */

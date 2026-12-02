@@ -97,15 +97,17 @@ describe("the shell's answers about a lane's folder", () => {
   it("takes a made folder only with a branch Kit makes and absolute folders", () => {
     const ok = { branch: "kit/qr", base: "main", dir: "/h/.manut/lanes/a/qr", worktree: "/h/.manut/lanes/a/qr", left: 2, from: "", local: "", config: 3, stayed: 1 };
     expect(readMade(ok)).toEqual(ok);
+    expect(readMade({ ...ok, sparse_error: "refused ••••" })).toEqual({ ...ok, sparse_error: "refused ••••" });
+    expect(readMade({ ...ok, sparse_error: 42 })).toEqual(ok);
     expect(readMade({ ...ok, left: undefined })).toEqual({ ...ok, left: 0 });
     // a shell older than item 72 says nothing of the agent settings that came along
     expect(readMade({ ...ok, config: undefined, stayed: -1 })).toEqual({ ...ok, config: 0, stayed: 0 });
-    for (const bad of [null, "x", { ...ok, branch: "main" }, { ...ok, dir: "relative" }, { ...ok, worktree: "" }, { ...ok, base: "" }]) expect(readMade(bad), JSON.stringify(bad)).toBeNull();
+    for (const bad of [null, "x", { ...ok, branch: "-option" }, { ...ok, dir: "relative" }, { ...ok, worktree: "" }, { ...ok, base: "" }]) expect(readMade(bad), JSON.stringify(bad)).toBeNull();
   });
 
   it("lists the kept folders it can read, and counts it cannot as unknown", () => {
     const k = { worktree: "/h/.manut/lanes/a/qr", dir: "/h/.manut/lanes/a/qr", branch: "kit/qr", base: "main", made: 5, exists: true, changed: 2, ahead: 0, unpushed: 1 };
-    expect(readKept([k, { ...k, branch: "main" }, null, { ...k, worktree: "" }, { ...k, changed: -1, ahead: "2", unpushed: -1, exists: "yes" }])).toEqual([k, { ...k, changed: null, ahead: null, unpushed: null, exists: false }]);
+    expect(readKept([k, { ...k, branch: "-option" }, null, { ...k, worktree: "" }, { ...k, changed: -1, ahead: "2", unpushed: -1, exists: "yes" }])).toEqual([k, { ...k, changed: null, ahead: null, unpushed: null, exists: false }]);
     expect(readKept({})).toEqual([]);
     // the files git ignores in it that may be the developer's, named when there are any
     expect(readKept([{ ...k, ignored: [".env.local", null, "data/"] }])[0].ignored).toEqual([".env.local", "data/"]);
@@ -147,6 +149,11 @@ describe("the branch prefix (Settings › Worktrees)", () => {
 });
 
 describe("the shell's answers to a clean-up", () => {
+  it("keeps cleanup results for branches chosen outside Kit's generated naming convention", () => {
+    expect(readCleaned({ removed: ["feature/Existing"], kept: [{ branch: "feature/日本語", why: "unpushed" }] })).toEqual({
+      removed: ["feature/Existing"], kept: [{ branch: "feature/日本語", why: "unpushed" }], cannot: null,
+    });
+  });
   it("takes nothing as removed unless the shell said so", () => {
     expect(readReleased({ removed: true, kept: null, changed: null, unpushed: null })).toEqual({ removed: true, kept: null, changed: null, unpushed: null });
     expect(readReleased({ removed: "yes", kept: "unpushed", changed: 0, unpushed: 2 })).toEqual({ removed: false, kept: "unpushed", changed: 0, unpushed: 2 });
@@ -154,8 +161,16 @@ describe("the shell's answers to a clean-up", () => {
     // the files git ignores a folder was kept for: strings only
     expect(readReleased({ removed: false, kept: "ignored", changed: 0, unpushed: null, ignored: [".env.local", 3, "", "dev.db"] })).toEqual({ removed: false, kept: "ignored", changed: 0, unpushed: null, ignored: [".env.local", "dev.db"] });
     expect(readReleased({ removed: true, kept: null, changed: null, unpushed: null, ignored: [] })).not.toHaveProperty("ignored");
-    expect(readCleaned({ removed: ["kit/a", "main", 3], kept: [{ branch: "kit/b", why: "changes" }, { branch: "kit/c" }, null], cannot: "not_signed_in" })).toEqual({ removed: ["kit/a"], kept: [{ branch: "kit/b", why: "changes" }], cannot: "not_signed_in" });
+    expect(readCleaned({ removed: ["kit/a", "-option", 3], kept: [{ branch: "kit/b", why: "changes" }, { branch: "kit/c" }, null], cannot: "not_signed_in" })).toEqual({ removed: ["kit/a"], kept: [{ branch: "kit/b", why: "changes" }], cannot: "not_signed_in" });
     expect(readCleaned("x")).toEqual({ removed: [], kept: [], cannot: null });
     expect(readCleaned({ removed: [], kept: [], cannot: "config", setting: "filter.lfs.smudge" })).toEqual({ removed: [], kept: [], cannot: "config", setting: "filter.lfs.smudge" });
   });
+});
+
+
+it("reads an existing branch and a request branch as lanes, including a kept lane", () => {
+  for (const branch of ["feature/Existing", "日本語", "manut/pr-12", "main"]) {
+    expect(readMade({ branch, base: "main", dir: "/lanes/one", worktree: "/lanes/one" })?.branch).toBe(branch);
+    expect(readKept([{ branch, worktree: "/lanes/one" }])[0]?.branch).toBe(branch);
+  }
 });

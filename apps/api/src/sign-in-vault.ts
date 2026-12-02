@@ -94,12 +94,13 @@ export type SignInView = Omit<SignInRecord, "tenant" | "sealed" | "removedAt"> &
 
 /// The members a sign-in may name: those whose jobs run through a connection in `@manut/member-grants`' roster. Buddy
 /// routes work and never signs in to a site.
+// @public The web contract tests read this declaration by name from the raw source.
 export const SIGN_IN_MEMBERS: readonly string[] = DEFAULT_ROSTER
   .filter((member) => member.capabilities.some((capability) => capability.needsConnection))
   .map((member) => member.id);
 
-export const OUTPOST_KINDS = ["this_mac", "cloud"] as const;
-export type OutpostKind = (typeof OUTPOST_KINDS)[number];
+const OUTPOST_KINDS = ["this_mac", "cloud"] as const;
+type OutpostKind = (typeof OUTPOST_KINDS)[number];
 
 /// A machine the team's browser runs on: this Mac through the desktop app, or a cloud outpost.
 type OutpostRecord = {
@@ -116,7 +117,7 @@ type OutpostRecord = {
 export type OutpostView = Omit<OutpostRecord, "tenant" | "credentialHash"> & { status: "online" | "asleep" };
 
 /// An outpost beats every 30 seconds while it is awake, so one silent for 90 has missed three beats and is asleep.
-export const ONLINE_WINDOW_MS = 90_000;
+const ONLINE_WINDOW_MS = 90_000;
 
 /// One outpost's permission to type one sign-in for one attempt's member, once, within a minute.
 type GrantRecord = {
@@ -146,7 +147,7 @@ export type GrantBinding = { signInId: string; taskId: string; attemptId: string
 export type SignInGrant = { grantId: string; signInId: string; site: string; outpostId: string; expiresAt: string };
 
 /// A grant lives one minute.
-export const GRANT_TTL_MS = 60_000;
+const GRANT_TTL_MS = 60_000;
 /// Dead grants are deleted when the next one is issued, once they have been dead this long.
 const GRANT_KEEP_MS = 10 * 60_000;
 
@@ -807,11 +808,11 @@ async function resealSignIns(storage: DurableObjectStorage, vaultKeys: SignInVau
 
 /// The steps a worker may queue in its own words, each of them reading: going to a page, reading its text, and signing in
 /// so that it can read. Any other kind is refused here (`step_kind_not_allowed`).
-export const READ_STEP_KINDS = ["open", "read", "sign_in"] as const;
+const READ_STEP_KINDS = ["open", "read", "sign_in"] as const;
 /// Every kind of step, with the one that writes: `submit`, a write an approved approval-core request names exactly
 /// (browser-writes.ts). It is queued only through its own path, with what the Worker read from the approved request.
-export const STEP_KINDS = [...READ_STEP_KINDS, "submit"] as const;
-export type StepKind = (typeof STEP_KINDS)[number];
+const STEP_KINDS = [...READ_STEP_KINDS, "submit"] as const;
+type StepKind = (typeof STEP_KINDS)[number];
 type ReadStepKind = (typeof READ_STEP_KINDS)[number];
 
 /// How an outpost may say a step failed: a fixed list, so a report can never carry free text, or anything a page or a
@@ -827,6 +828,7 @@ type ReadStepKind = (typeof READ_STEP_KINDS)[number];
 /// asked for more than the saved sign-in (a check that you are a person, a code sent to a phone, "verify it's you"), so
 /// the outpost stopped there; the sign-in was not refused, so the worker does not report it broken. `timed_out` and
 /// `browser_error`: anything else.
+// @public The web contract tests read this declaration by name from the raw source.
 export const STEP_FAILURES = ["origin_not_allowed", "page_unavailable", "selector_not_found", "sign_in_refused",
   "grant_refused", "submit_refused", "not_run", "navigation_refused", "sign_in_interrupted", "timed_out",
   "browser_error"] as const;
@@ -835,11 +837,11 @@ export const STEP_FAILURES = ["origin_not_allowed", "page_unavailable", "selecto
 /// steps every few seconds and a page loads in seconds, so a step normally ends well inside a minute; two leave room for
 /// a slow site, and stay well inside the attempt's five-minute lease, so a worker waiting on its step keeps its attempt.
 /// A step for an outpost that stopped answering fails within two minutes rather than holding the worker up.
-export const STEP_TTL_MS = 120_000;
+const STEP_TTL_MS = 120_000;
 /// The most a read brings back: 4 KB once written as JSON in UTF-8, some 4,000 letters of English or 1,300 of Thai. It
 /// goes into the task's events whole, as part of one agent event (which may take 8 KB), and it is what a worker's model
 /// will read, so a step reads the part of a page it needs (a selector) rather than all of it.
-export const MAX_READ_TEXT_BYTES = 4 * 1024;
+const MAX_READ_TEXT_BYTES = 4 * 1024;
 /// Steps one outpost holds at once, waiting, running or reported, so no worker can fill the shop's vault.
 const MAX_OPEN_STEPS = 20;
 /// Steps one fetch hands out, and so the attempts one fetch reads.

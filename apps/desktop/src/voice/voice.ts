@@ -11,7 +11,7 @@ import { changes } from "../lib/changes";
 export const SPOKEN = ["th-TH", "en-US"] as const;
 export type Spoken = (typeof SPOKEN)[number];
 /** Each spoken language's name in the app's language. */
-export const SPOKEN_NAME: Record<Spoken, Key> = { "th-TH": "voice.lang.th", "en-US": "voice.lang.en" };
+const SPOKEN_NAME: Record<Spoken, Key> = { "th-TH": "voice.lang.th", "en-US": "voice.lang.en" };
 export const spokenName = (lang: Spoken): string => t(SPOKEN_NAME[lang]);
 
 /** Whether the person let this app use the microphone or speech recognition, as macOS keeps it (src-tauri `Access`). */

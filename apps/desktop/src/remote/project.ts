@@ -18,14 +18,15 @@
 // counts only for the very command the person saw (approval-core's `seenRevision`).
 import { maskSecrets, revealHidden, showCommand } from "../lib/secrets";
 
-export type ChatState = "working" | "needs_you" | "done";
+type ChatState = "working" | "needs_you" | "done";
 
-export interface SourceMessage {
+interface SourceMessage {
   readonly kind: "message";
   readonly id: string;
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly ts: number;
+  readonly pictures?: readonly { index: number; name: string }[];
 }
 
 export interface SourceApproval {
@@ -83,15 +84,16 @@ export interface ChatRow {
   readonly updatedAt: number;
 }
 
-export interface MessageView {
+interface MessageView {
   readonly id: string;
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly ts: number;
+  readonly pictures?: readonly { index: number; name: string }[];
 }
 
 /** What a phone may answer an approval with. */
-export type PhoneOption = "once" | "deny";
+type PhoneOption = "once" | "deny";
 
 export type AskView =
   | {
@@ -140,9 +142,9 @@ export interface ChatView {
 }
 
 /** The newest messages a snapshot carries; older ones stay on the Mac. */
-export const MAX_MESSAGES = 100;
+const MAX_MESSAGES = 100;
 /** Settled asks a snapshot carries besides every open one. */
-export const MAX_SETTLED_ASKS = 20;
+const MAX_SETTLED_ASKS = 20;
 /** The longest command a phone is sent, as the card's plan is cut at 20,000 too: a longer one arrives as its start, marked
  *  `long`, and offers only No, since a person must not allow from a phone what it cannot show whole. */
 export const PHONE_COMMAND_CHARS = 20_000;
@@ -159,7 +161,7 @@ export function askBinding(chat: string, ask: string): string {
   return JSON.stringify([chat, ask]);
 }
 
-export function chatState(source: ChatSource): ChatState {
+function chatState(source: ChatSource): ChatState {
   if (source.items.some((i) => i.kind !== "message" && i.open)) return "needs_you";
   return source.working ? "working" : "done";
 }
@@ -268,9 +270,9 @@ export class Projector {
 
   view(source: ChatSource): ChatView {
     const messages = source.items
-      .filter((i): i is SourceMessage => i.kind === "message" && i.text.trim() !== "")
+      .filter((i): i is SourceMessage => i.kind === "message" && (i.text.trim() !== "" || !!i.pictures?.length))
       .slice(-MAX_MESSAGES)
-      .map((m) => ({ id: m.id, role: m.role, text: maskSecrets(m.text), ts: m.ts }));
+      .map((m) => ({ id: m.id, role: m.role, text: maskSecrets(m.text), ts: m.ts, ...(m.pictures?.length ? { pictures: m.pictures.map((p) => ({ index: p.index, name: maskSecrets(p.name) })) } : {}) }));
     const all = source.items.filter((i): i is SourceApproval | SourceQuestion => i.kind !== "message");
     const settled = all.filter((i) => !i.open).slice(-MAX_SETTLED_ASKS);
     const asks = all

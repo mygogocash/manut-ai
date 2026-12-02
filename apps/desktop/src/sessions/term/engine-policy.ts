@@ -17,7 +17,7 @@ export interface WebglDecision {
 }
 
 /** Software rasterizers: drawing with these is slower than the standard renderer. */
-export const SOFTWARE_RENDERER = /\b(swiftshader|llvmpipe|softpipe|software rasterizer|software adapter|basic render|microsoft basic|virgl|svga3d)\b/i;
+const SOFTWARE_RENDERER = /\b(swiftshader|llvmpipe|softpipe|software rasterizer|software adapter|basic render|microsoft basic|virgl|svga3d)\b/i;
 
 /** `auto` by platform alone, before anything is asked of WebGL: no platform is ruled out, so the hardware rule below
  *  decides everywhere. The standard (DOM) renderer draws block and box characters from the font, a hair short of

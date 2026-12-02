@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEdges, jobsWorking, working } from "./power";
+import { MachineSetting, type MachineStatus } from "../remote/machine";
 
 describe("power busy edges", () => {
   it("sends busy once and idle only after the quiet spell", () => {
@@ -35,6 +36,49 @@ describe("power busy edges", () => {
     e.reset();
     e.update(true, 12_000);
     expect(sent).toEqual([true, true]);
+  });
+});
+
+describe("machine mode and the General keep-awake choice", () => {
+  const mocked = ["../sessions/sessions", "../sessions/termActivity", "../sessions/agents", "../state/store", "../sessions/host", "../remote/machine"];
+  afterEach(() => {
+    for (const path of mocked) vi.doUnmock(path);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.resetModules();
+  });
+  it("preserves the General choice and still sends the idle edge after machine mode changes during work", async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) });
+    vi.stubGlobal("window", {});
+    const status = (on: boolean): MachineStatus => ({ on, loginItem: on ? "enabled" : "notRegistered", keepAwake: { enabled: true, held: false }, hidden: false });
+    const machine = new MachineSetting({ read: async () => status(false), set: async (on) => status(on) });
+    const store = { ui: { lang: "en" }, bots: [{ running: true }] };
+    const power = vi.fn(async (_busy: boolean, _now: boolean) => undefined);
+    vi.doMock("../sessions/sessions", () => ({ getSessions: () => ({ getState: () => ({ list: [], agents: [] }) }) }));
+    vi.doMock("../sessions/termActivity", () => ({ termActs: { get: () => ({}) } }));
+    vi.doMock("../sessions/agents", () => ({ isShell: () => false, isTerminalRec: () => false }));
+    vi.doMock("../state/store", () => ({ getStore: () => ({ getState: () => store, subscribe: () => () => undefined }), notifyEnabled: () => false }));
+    vi.doMock("../sessions/host", () => ({ getHost: () => ({ power }) }));
+    vi.doMock("../remote/machine", () => ({ machineSetting: () => machine, machineEnabled: () => machine.snapshot().status?.on === true }));
+    const { startPower, awakeEnabled, awakePreference, setAwakeEnabled } = await import("./power");
+    await startPower();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(power.mock.calls).toEqual([[true, false]]);
+    await machine.switch(true);
+    await machine.accept();
+    store.bots[0]!.running = false;
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(power.mock.calls).toEqual([[true, false], [false, false]]);
+    setAwakeEnabled(false);
+    expect(awakePreference()).toBe(false);
+    expect(awakeEnabled()).toBe(true);
+    await machine.switch(false);
+    expect(awakeEnabled()).toBe(false);
+    expect(saved.get("manut.awake")).toBe("off");
+    expect(power.mock.calls.at(-1)).toEqual([false, true]);
   });
 });
 

@@ -20,6 +20,8 @@ export interface BoxPlace {
 }
 
 export interface Places {
+  /** The active lane, available even while its pane is hidden. */
+  laneFiles?: { dir: string; chatKey: string; open(path: string): void };
   box?: BoxPlace;
   /** the Lanes band's New lane, for the project open on the Code page */
   lane?: { newLane(): void };
@@ -52,7 +54,7 @@ const rebuild = () => {
 };
 
 /** Register a place until the returned function is called. */
-export function registerPlace<K extends keyof Places>(key: K, value: NonNullable<Places[K]>): () => void {
+function registerPlace<K extends keyof Places>(key: K, value: NonNullable<Places[K]>): () => void {
   const token = {};
   ((held[key] ??= []) as Entry<K>[]).push({ token, value });
   rebuild();
@@ -66,7 +68,6 @@ export function registerPlace<K extends keyof Places>(key: K, value: NonNullable
 }
 
 export const getPlaces = (): Places => snapshot;
-export const placesVersion = () => version;
 
 const subscribe = (f: () => void) => {
   subs.add(f);

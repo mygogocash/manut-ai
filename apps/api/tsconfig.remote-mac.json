@@ -11,7 +11,10 @@
     "noEmit": true,
     "resolveJsonModule": true,
     "types": [],
-    "paths": { "@manut/remote-channel": ["../../packages/remote-channel/src/index.ts"] }
+    "paths": {
+      "@manut/remote-channel": ["../../packages/remote-channel/src/index.ts"],
+      "@manut/machine-client": ["../../packages/machine-client/src/index.ts"]
+    }
   },
   "files": ["test/remote-mac.test.ts", "test/remote-phone.test.ts", "test/remote-mac.env.d.ts"]
 }

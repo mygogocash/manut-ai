@@ -78,16 +78,22 @@ type LineCall = { url: string; init: RequestInit };
 let lineCalls: LineCall[] = [];
 let pushAnswer: () => Response = () => Response.json({ sentMessages: [{ id: "461230966842064897" }] },
   { headers: { "x-line-request-id": "fixture-request-1" } });
+/// LINE's answer to `GET /v2/bot/info`, in the documented shape (connectors/line.ts cites it).
+const botInfo = () => Response.json({ userId: BOT, basicId: "@216ruabc", displayName: "Baan Somtam", chatMode: "chat",
+  markAsReadMode: "manual" });
+let botInfoAnswer: () => Response | Promise<Response> = botInfo;
 
 beforeEach(async () => {
   await setFlags({ officeInbound: true, officeCloud: true, officeExternalWrites: true });
   lineCalls = [];
   pushAnswer = () => Response.json({ sentMessages: [{ id: "461230966842064897" }] },
     { headers: { "x-line-request-id": "fixture-request-1" } });
+  botInfoAnswer = botInfo;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     lineCalls.push({ url, init: init ?? {} });
     if (url === "https://api.line.me/v2/bot/message/push") return pushAnswer();
+    if (url === "https://api.line.me/v2/bot/info") return botInfoAnswer();
     if (url.startsWith("https://api.line.me/v2/bot/profile/")) return Response.json({ displayName: "Somchai", userId: CUSTOMER });
     return Response.json({ error: "unexpected_outbound_call" }, { status: 599 });
   });
@@ -262,6 +268,86 @@ describe("LINE webhook", () => {
     expect((await deliver(shop.connectionId, { destination: BOT, events: [textEvent("old url")] })).status).toBe(404);
     expect((await deliver(replaced.body.connectionId, { destination: BOT, events: [textEvent("new url")] })).status).toBe(200);
     expect((await messages(shop.tenant)).map((message) => message.text)).toEqual(["new url"]);
+  });
+});
+
+describe("connecting LINE with the channel's id, secret and token alone", () => {
+  /// A shop with no LINE account connected yet.
+  async function newShop(): Promise<string> {
+    const created = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops",
+      { name: "Baan Somtam", ownerName: "Khun Ploy" });
+    expect(created.status).toBe(200);
+    return created.body.tenant;
+  }
+
+  /// The shop as the console lists it.
+  async function listed(tenant: string): Promise<Record<string, unknown> | undefined> {
+    const shops = await admin<{ shops: Record<string, unknown>[] }>("GET", "/v1/admin/pilot/shops");
+    return shops.body.shops.find((candidate) => candidate.tenant === tenant);
+  }
+
+  const threeOnly = (tenant: string) =>
+    ({ tenant, channelId: CHANNEL_ID, channelSecret: CHANNEL_SECRET, channelAccessToken: CHANNEL_TOKEN });
+
+  it("asks LINE for the bot behind the token, once, and receives what is sent to that bot", async () => {
+    const tenant = await newShop();
+    const connected = await admin<{ connectionId: string; webhookUrl: string }>("POST",
+      "/v1/admin/pilot/line-connections", threeOnly(tenant));
+    expect(connected.status).toBe(200);
+    expect(connected.body.webhookUrl).toBe(`https://api.manut.test/v1/inbound/line/${connected.body.connectionId}`);
+    // One call, to LINE's bot info, carrying the token in its Authorization header and nowhere else.
+    expect(lineCalls.map((entry) => entry.url)).toEqual(["https://api.line.me/v2/bot/info"]);
+    expect(new Headers(lineCalls[0]!.init.headers).get("authorization")).toBe(`Bearer ${CHANNEL_TOKEN}`);
+    expect(JSON.stringify(connected.body)).not.toContain(CHANNEL_TOKEN);
+    // The bot LINE named is the one the webhook's `destination` must name: a message to it is kept, one to another
+    // bot is dropped (lineTextEvents), so the id found is the one in force.
+    const shop: Shop = { tenant, ...connected.body };
+    const kept = await deliver(shop.connectionId, { destination: BOT, events: [textEvent("มีของไหมคะ")] });
+    expect(kept.status).toBe(200);
+    expect((await messages(tenant)).map((message) => message.text)).toEqual(["มีของไหมคะ"]);
+    expect((await listed(tenant))?.lineConnectionId).toBe(connected.body.connectionId);
+  });
+
+  it("does not ask LINE when the operator names the bot", async () => {
+    await setupShop();
+    expect(lineCalls.filter((entry) => entry.url === "https://api.line.me/v2/bot/info")).toEqual([]);
+  });
+
+  it("refuses a token LINE refuses, and stores nothing", async () => {
+    for (const status of [401, 403]) {
+      const tenant = await newShop();
+      botInfoAnswer = () => Response.json({ message: "Authentication failed" }, { status });
+      const refused = await admin("POST", "/v1/admin/pilot/line-connections", threeOnly(tenant));
+      expect(refused).toEqual({ status: 400, body: { error: "line_token_rejected" } });
+      expect((await listed(tenant))?.lineConnectionId).toBeUndefined();
+    }
+  });
+
+  it("answers line_unavailable, and stores nothing, when LINE cannot say which bot it is", async () => {
+    const answers: (() => Response | Promise<Response>)[] = [
+      () => Response.json({ message: "busy" }, { status: 500 }),
+      () => Response.json({ message: "slow down" }, { status: 429 }),
+      () => Promise.reject(new TypeError("network down")),
+      () => Response.json({ basicId: "@216ruabc" }),
+      () => Response.json({ userId: "not-a-bot" }),
+      () => new Response("not json", { headers: { "content-type": "application/json" } }),
+    ];
+    for (const answer of answers) {
+      const tenant = await newShop();
+      botInfoAnswer = answer;
+      const failed = await admin("POST", "/v1/admin/pilot/line-connections", threeOnly(tenant));
+      expect(failed).toEqual({ status: 503, body: { error: "line_unavailable" } });
+      expect((await listed(tenant))?.lineConnectionId).toBeUndefined();
+    }
+  });
+
+  it("refuses a malformed bot id it is given without asking LINE", async () => {
+    const tenant = await newShop();
+    for (const botUserId of ["not-a-bot", 42, null, ""]) {
+      const refused = await admin("POST", "/v1/admin/pilot/line-connections", { ...threeOnly(tenant), botUserId });
+      expect(refused).toEqual({ status: 400, body: { error: "invalid_request" } });
+    }
+    expect(lineCalls).toEqual([]);
   });
 });
 
@@ -899,7 +985,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     const deleted = await admin("POST", "/v1/admin/pilot/deletions", { tenant: shop.tenant, confirmName: "Sabai Tea" });
     expect(deleted.status).toBe(200);
     expect(deleted.body).toEqual({ tasksWiped: 0, connectionsWiped: 0, schedulesWiped: 0, occurrencesWiped: 0,
-      sessionsWiped: 0, deletedAt: expect.any(String) });
+      sessionsWiped: 0, deletedAt: expect.any(String), companyIndexPruned: [], companyIndexFailed: [] });
     expect((await deletionRecord(shop.tenant)).confirmation).toBeNull();
   });
 
@@ -1379,7 +1465,7 @@ describe("a deletion that stops part way", () => {
     const again = await tenantDelete(bindings, shop.tenant);
     expect(again.status).toBe(200);
     expect(await again.json()).toEqual({ tasksWiped: 0, connectionsWiped: 0, schedulesWiped: 0, occurrencesWiped: 0,
-      sessionsWiped: 0, deletedAt: expect.any(String) });
+      sessionsWiped: 0, deletedAt: expect.any(String), companyIndexPruned: [], companyIndexFailed: [] });
   });
 
   it("answers as before for a shop whose deletion finished, or that never was one", async () => {

@@ -23,12 +23,14 @@ import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
 import { cmp } from "./zh/cmp";
 import { cn } from "./zh/cn";
+import { codevisit } from "./zh/codevisit";
 import { computer } from "./zh/computer";
 import { conn } from "./zh/conn";
 import { cont } from "./zh/cont";
 import { copy } from "./zh/copy";
 import { ctl } from "./zh/ctl";
 import { customize } from "./zh/customize";
+import { daemon } from "./zh/daemon";
 import { dev } from "./zh/dev";
 import { diff } from "./zh/diff";
 import { disk } from "./zh/disk";
@@ -40,6 +42,7 @@ import { ef } from "./zh/ef";
 import { ew } from "./zh/ew";
 import { failed } from "./zh/failed";
 import { fb } from "./zh/fb";
+import { files } from "./zh/files";
 import { find } from "./zh/find";
 import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
@@ -56,6 +59,7 @@ import { inbox } from "./zh/inbox";
 import { job } from "./zh/job";
 import { jobview } from "./zh/jobview";
 import { key } from "./zh/key";
+import { keysheet } from "./zh/keysheet";
 import { kit } from "./zh/kit";
 import { lane } from "./zh/lane";
 import { lang } from "./zh/lang";
@@ -63,7 +67,10 @@ import { later } from "./zh/later";
 import { list } from "./zh/list";
 import { live } from "./zh/live";
 import { lk } from "./zh/lk";
+import { local } from "./zh/local";
 import { look } from "./zh/look";
+import { machine } from "./zh/machine";
+import { machines } from "./zh/machines";
 import { make } from "./zh/make";
 import { mark } from "./zh/mark";
 import { mcp } from "./zh/mcp";
@@ -72,9 +79,11 @@ import { memory } from "./zh/memory";
 import { mention } from "./zh/mention";
 import { menu } from "./zh/menu";
 import { mode } from "./zh/mode";
+import { move } from "./zh/move";
 import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
 import { needs } from "./zh/needs";
+import { nextstep } from "./zh/nextstep";
 import { note } from "./zh/note";
 import { older } from "./zh/older";
 import { omh } from "./zh/omh";
@@ -116,11 +125,15 @@ import { rt } from "./zh/rt";
 import { run } from "./zh/run";
 import { rw } from "./zh/rw";
 import { sched } from "./zh/sched";
+import { scripts } from "./zh/scripts";
+import { second } from "./zh/second";
 import { sessions } from "./zh/sessions";
 import { set } from "./zh/set";
+import { setfind } from "./zh/setfind";
 import { several } from "./zh/several";
 import { shops } from "./zh/shops";
 import { side } from "./zh/side";
+import { sims } from "./zh/sims";
 import { skills } from "./zh/skills";
 import { skl } from "./zh/skl";
 import { snap } from "./zh/snap";
@@ -187,12 +200,14 @@ export const zh: Record<Key, string> = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,
   ...copy,
   ...ctl,
   ...customize,
+  ...daemon,
   ...dev,
   ...diff,
   ...disk,
@@ -204,6 +219,7 @@ export const zh: Record<Key, string> = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,
@@ -220,6 +236,7 @@ export const zh: Record<Key, string> = {
   ...job,
   ...jobview,
   ...key,
+  ...keysheet,
   ...kit,
   ...lane,
   ...lang,
@@ -227,7 +244,10 @@ export const zh: Record<Key, string> = {
   ...list,
   ...live,
   ...lk,
+  ...local,
   ...look,
+  ...machine,
+  ...machines,
   ...make,
   ...mark,
   ...mcp,
@@ -236,9 +256,11 @@ export const zh: Record<Key, string> = {
   ...mention,
   ...menu,
   ...mode,
+  ...move,
   ...mp,
   ...nav,
   ...needs,
+  ...nextstep,
   ...note,
   ...older,
   ...omh,
@@ -280,11 +302,15 @@ export const zh: Record<Key, string> = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
+  ...second,
   ...sessions,
   ...set,
+  ...setfind,
   ...several,
   ...shops,
   ...side,
+  ...sims,
   ...skills,
   ...skl,
   ...snap,

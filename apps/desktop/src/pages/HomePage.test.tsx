@@ -7,6 +7,7 @@ import { createStore, selectAsks, type ApprovalItem } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED, CLARIFY_SEED } from "../runtime/mock/seed";
 import { settleApproval } from "../chat/cards/respond";
+import { holdAsks, resetAskDisplay } from "../windows/askDisplay";
 import { HomeView, needsYouRows, workingRows, type HomeAskRow, type HomeViewProps, type WorkingRow } from "./HomePage";
 import { DraftsView, draftWords, type DraftRow } from "./HomeDrafts";
 
@@ -74,10 +75,11 @@ describe("Home's ask box", () => {
     expect(html).toMatch(/<input[^>]*placeholder="What should the team work on next\?"[^>]*data-testid="home-ask"/);
     // the box is named for what it does
     expect(html).toMatch(/<label[^>]*for="home-ask"[^>]*>Give the team a job<\/label>/);
-    expect(html).toMatch(/role="group" aria-label="Where this goes"/);
-    expect(text).toMatch(/Chat Team Code/);
-    expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="home-mode-team"/);
-    expect(html).toMatch(/aria-pressed="false"[^>]*data-testid="home-mode-chat"/);
+    // the mode at the top left, as ChatGPT names its model there: the brand and the mode in use, a menu behind it
+    expect(html).toMatch(/aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-label="Mode: Team. Change the mode"[^>]*data-testid="home-mode-pick"/);
+    expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Team</);
+    // the title stays for screen readers
+    expect(html).toMatch(/<h1[^>]*class="vh"[^>]*>Home<\/h1>/);
     expect(html).toMatch(/<button type="submit"[^>]*aria-label="Send"[^>]*disabled=""[^>]*data-testid="home-send"/);
   });
 
@@ -254,6 +256,36 @@ describe("Home on the demo runtime", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(store.getState().ui).toMatchObject({ view: "chat", thread: null, focusAsk: { bot: "nam", id: ask.item.id } });
     expect(store.getState().selectedBot).toBe("nam");
+  });
+
+  it("offers no Approve for an ask whose lane another window holds, keeps its one row with Look first, and the press that still arrives settles nothing", async () => {
+    vi.useFakeTimers();
+    setLang("en");
+    const store = await demoStore();
+    await store.actions.selectBot("nam");
+    const sent = store.actions.send("/approve");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await sent;
+    const [ask] = selectAsks(store.getState());
+    const reached = vi.spyOn(store.actions, "respondApproval");
+    const release = holdAsks("nam");
+    try {
+      // by the app's own display state, and by a display a test names
+      for (const rows of [needsYouRows(store.getSnapshot(), [], {}, Date.now(), noop), needsYouRows(store.getSnapshot(), [], {}, Date.now(), noop, () => "elsewhere")]) {
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ title: APPROVAL_SEED.title, who: "Nam" });
+        expect(rows[0].approve).toBeUndefined();
+        expect(typeof rows[0].look).toBe("function");
+      }
+      // a press made from a row drawn before the lane moved is refused at the settlement entry, which sends nothing
+      expect(await settleApproval(store, "nam", ask.item as ApprovalItem, "once", undefined, { from: "home" })).toBe("Answer this in the other window");
+      expect(reached).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    // the lane came back: the row offers Approve again
+    expect(needsYouRows(store.getSnapshot(), [], {}, Date.now(), noop)[0].approve).toBeTypeOf("function");
+    resetAskDisplay();
   });
 
   it("shows an approval settled here as its settled line, and a question with Look first only", async () => {

@@ -18,8 +18,9 @@ keeps them:
 
 - Whatever an agent, a webhook, another app or another machine starts still asks the person as it would in a chat.
   No feature below adds a way round the ask.
-- The look is the brand's one look (`docs/design-audit.md`: no accent to pick). Themes for the whole app are a
-  decision for the owner, not a default.
+- The brand's look is the default (`docs/design-audit.md`). The owner chose full themes for the whole app on 27 Nov
+  2026 (item 99b): a person may make a theme of their own or import a VS Code theme, and every theme keeps text at 4.5
+  to 1.
 - Other machines, a tunnel and a public address cost money or open the Mac to the network, so each is built switched
   off and the owner turns it on.
 
@@ -27,7 +28,7 @@ keeps them:
 
 | Feature | Today | Plan |
 | --- | --- | --- |
-| Open source; you bring your own AI subscriptions | part: the person's own CLI sign-ins, no model key of ours. No LICENSE file | 111 (owner: the licence) |
+| Open source; you bring your own AI subscriptions | has: MIT, the `LICENSE` file at the root (the owner, 27 Nov 2026), and the person's own CLI sign-ins, no model key of ours | 111a |
 | Desktop app | has (Mac, 0.1.1) | |
 | A web app against your own instances | part: `apps/web` is the shop owner's pages and the phone app, not a front end to a Mac | 108 |
 | iOS and Android apps | part: an installable web app; the phone's Your Mac tab is item 78c | 111 |
@@ -35,7 +36,7 @@ keeps them:
 | Linux | part: the code and CI tests are there, no build is released | 111 |
 | Windows, Windows ARM | part: an installer builds by hand and is not published; no ARM | 111 |
 | Stable and nightly channels | part: a signed in-app updater, one channel | 111 |
-| Imports your threads and projects on first launch | has (item 101e): the first launch after the setup offers the folders Claude Code and Codex worked in that are still on this Mac, with their conversations counted; the picked ones join the Code page and their conversations show in History, where they continue. History's Bring over… offers it again. Read-only; Codex's compressed sessions are skipped and counted (106b) | 101 |
+| Imports your threads and projects on first launch | has (item 101e): the first launch after the setup offers the folders Claude Code and Codex worked in that are still on this Mac, with their conversations counted; the picked ones join the Code page and their conversations show in History, where they continue. History's Bring over… offers it again. Read-only; Codex's compressed sessions are read like plain ones, and one that cannot be unpacked is skipped and counted (106b) | 101 |
 | Thread switching on a bad connection | no (only the phone link's catch-up) | 108 |
 
 ## Agents and models
@@ -45,7 +46,7 @@ keeps them:
 | Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Muse Code, Pi | part: all but Muse Code. Cursor and Antigravity run as chats over ACP (item 101a): replies, steps, asks and Cursor's questions, each held to the modes in which it asks; a Cursor whose own settings say Run Everything does not start. Grok runs as a chat over its ACP server too, and still as its own terminal (item 101b): held to its asking mode, never sent its `/always-approve`, and not started while its own settings (or Claude's `defaultMode`, which it reads) skip asks, which this Mac's do today; not yet run signed in. Muse Code (Meta's `muse` CLI, whose server speaks its own MSP, not ACP) is not installed here, so nothing was built for it: needs the owner | 101 |
 | The ACP registry, and any ACP agent by hand | has (item 101c): any ACP agent by hand, and the registry's agents on Settings, Providers, From the ACP registry, with a search, from a pinned release compiled in and never fetched (`v2026.11.26-3667256`, 46 agents: 23 offered, 14 already in Providers, the rest not offered with the reason). Add… opens the same confirm card, drafted as a bot's draft is, with the line to install it or the archive to download, which the app never runs or fetches. Not done: agents that need an environment variable, and holding a registry agent to the modes in which it asks (it has none of its own read here) | 101 |
 | Reuses installed agents and their sign-ins | has | |
-| Several accounts of one provider | part: Claude Code, Codex, Grok and pi (item 101d); Grok signs in with `grok login`, pi through its own /login in a pi terminal opened as the account; Grok and pi show no usage or limit; not oh-my-pi or Gemini CLI; off on Windows | 101 |
+| Several accounts of one provider | part: Claude Code, Codex and Grok (item 101d; pi's went with item 170, since the app starts pi nowhere); Grok signs in with `grok login`; Grok shows no usage or limit; not oh-my-pi or Gemini CLI; off on Windows | 101 |
 | Pick the model that writes titles, commit messages and PR words | part: chat titles and PR words by Claude Code only, off by default; no commit messages | 96 |
 
 ## Orchestration
@@ -73,12 +74,12 @@ keeps them:
 | One-click updates everywhere | no (this Mac's app only) | 108 |
 | Copy an MCP address | no | 103 |
 | Permissions for each remote connection | part: one fixed set for every phone, Face ID for each Allow | 108 |
-| Threads started by a webhook, held up to a day | no (earlier decided against; now planned, starting only a workflow the person allowed) | 109 |
+| Threads started by a webhook, held up to a day | off (item 109): an address on an allowed workflow's card starts that workflow, in its careful lane, when a pull request opens on GitHub or a payment succeeds on Stripe; checked at the API (signature, freshness, the delivery's id) and held there up to a day while the Mac is away; nothing of a delivery reaches the agent. Built switched off: the owner turns on `HOOKS_ENABLED` beside the relay | 109 |
 | Move a project to another machine | no | 108 |
 | Open in VS Code, remote too | no | 107 (local), 108 (remote) |
 | A remote browser in the app | no (outposts drive a browser for the shop's team, not shown in the app) | 108 |
 | Pictures and video over a remote link | no | 108 |
-| Phone simulators in the app | no (item 79 said not planned) | 110 |
+| Phone simulators in the app | has, never run against a real simulator (item 110, `docs/phone-simulators.md`): Code, Phone simulators lists this Mac's iPhone simulators and Android virtual devices when Xcode's or Android's tools are here (a plain line when neither is), starts one with no window, shows its screen, takes taps and typing on an Android device, shuts it down and erases it while off; a paired phone with Work lists, starts and shuts them down and sees a screen over 108g's pictures, and erasing stays on the Mac. An iPhone simulator is pictures only: `simctl` has no tap | 110 |
 
 ## The sidebar as an inbox
 
@@ -116,12 +117,12 @@ keeps them:
 | --- | --- | --- |
 | HTML an agent draws, with scripts | part (item 98): an html or svg block of an answer shows as a drawing on Show drawing, in a closed box, without its scripts: in WebKit a sandboxed script can reach the network in ways no policy covers (`docs/security/chat-drawings.md`) | 98 |
 | Files land where the agent can use them | has | |
-| Use across accounts and machines, outside sessions too | part: what Manut AI starts and, with a switch, what Claude Code and Codex write for sessions run outside it, this Mac (item 106; Codex only when not compressed; other Macs are item 108) | 106 |
+| Use across accounts and machines, outside sessions too | part: what Manut AI starts and, with a switch, what Claude Code and Codex write for sessions run outside it, this Mac (item 106; Codex's compressed sessions are read too, item 106b; other Macs are item 108) | 106 |
 | Limits left for each account | has | |
 | Send when the limit resets | has (item 95): a coding chat on a limited account offers Send at <time>; sent once when the account is usable, within the hour, else it asks first | 95 |
-| Themes, VS Code themes, chat width and fonts | part: light and dark, text size; item 85i removes the six palettes as the brand asks | 99 (owner) |
-| Keybindings you set | no | 99 |
-| Settings for a project or an environment | part: Kit's level, rules and folders for a project | 99 |
+| Themes, VS Code themes, chat width and fonts | part (item 99b, the owner's choice of 27 Nov): light and dark, text size, chat width (narrow, medium, wide), themes of the person's own (made from the look in force, six main colours edited, renamed, deleted, kept on this Mac) and VS Code themes imported from their JSON file, the terminal's colours included; each refused with why when its text reads under 4.5 to 1. Fonts not done | 99b |
+| Keybindings you set | has (items 99a and 99): Settings › Shortcuts, a page of its own, lists every shortcut by group and sets it, kept on this Mac only: Change, Add a key, a mark to remove a key and Reset for each, Reset all; a key another action has is refused with why and can be used here instead; the team's ⌘1 to ⌘9, the saved scripts' ⌃1 to ⌃9 and Stop (Esc) are set like the rest (the modifiers are the person's, the numbers stay), and the two terminal splits are one pair for the panel's terminals and a session's; what stays fixed is listed with why (an approval card's 1, 2 and 3, and the terminal's own pane and text keys). Item 150 added find in a chat, ⌘F; item 167d the key sheet, ⌘/, which lists every key by group and shows each where its action is; item 167k adds Go back and Go forward, ⌘[ and ⌘], Ctrl+[ and Ctrl+] elsewhere, through this run's pages and lanes, leaving fields, terminals and the code pane their keys | 99 |
+| Settings for a project or an environment | part: Kit's level, rules and folders for a project; its worktree choices (item 99a); and, in Settings › Source control › For one project (item 99), whether it pulls its default branch by itself, the method a merge's ask starts with and whether agent credits are left out of the message it proposes, each as all projects' or its own. The editor "Open in" uses, the terminal's look and the chat box stay for all projects | 99 |
 | A command that gathers what is wrong for an agent to fix | no | 105 |
 | Computer use (T3 Code has none) | has, never run against a real window | |
 | Voice | has, never tried with a real microphone | |

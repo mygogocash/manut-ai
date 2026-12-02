@@ -3,9 +3,17 @@
 // terminal engine (src/sessions/term: look, Orca themes, renderer, find, links, clipboard settings), imported, not
 // copied. As a TERMINALS terminal does, a pane rings (bell, OSC 9 message, OSC 777 notify: the tab's dot, no text
 // kept), takes a dropped file (saved, its path typed), and closes when its shell ends.
+//
+// What a pane's shell is given or told is the owner's (sessions/termOwner.ts, item 163k), as for a TERMINALS terminal (item 163i): its
+// output and the credit for it, the replies and the person's keys, its size, and the one place its shell is closed. The xterm drawn in
+// the panel is the main window's display of it, so a copy of its screen in the second window (windows/terminalBinding.ts) is a second
+// display, which only shows, and moving a pane there starts no shell and closing that window closes none: `paneOwner` is the one handle.
+import type { ScriptLaunch } from "./scriptTypes";
+import { scriptError } from "./scripts";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
-import { afterOpen, bracketedPaste, CELLS_EVENT, feed, isParked, live, onVisible, type Remake } from "../sessions/term/engine";
+import { afterOpen, bracketedPaste, CELLS_EVENT, isParked, live, onVisible, PICTURE_EVENT, type Remake } from "../sessions/term/engine";
+import { setTermFolder } from "../sessions/term/engine-paths";
 import { TERM_INPUT_EVENT } from "../sessions/term/paste-guard";
 import { onCwd } from "../sessions/term/engine-marks";
 import { applyLook, termOptions } from "../sessions/term/look";
@@ -15,43 +23,42 @@ import { termTheme } from "../sessions/term/themes";
 import { t } from "../i18n";
 import { sandboxSaid } from "../appStore";
 import { getShellHost } from "./host";
-import { GH_LOGIN_ENDED, closePane, ringPane, setPaneCwd, setPaneFg, setPaneSaid } from "./state";
+import { GH_LOGIN_ENDED, closePane, paneIn, ringPane, setPaneCwd, setPaneFg, setPaneSaid } from "./state";
 import { onSessionFg } from "../sessions/fg";
 import { getHost } from "../sessions/host";
 import { pathsTyped, shellQuote } from "../sessions/attach";
 import { termEnd } from "../sessions/agents";
 import { forgetHistory, restoredText, trackHistory } from "../sessions/term/history";
-
-/** A size goes to the shell once it has held this long (a drag gives one per frame). */
-const RESIZE_SETTLE_MS = 32;
-const utf8 = new TextEncoder();
+import { onShellReturn, shellReturnLine } from "../sessions/shellReturn";
+import { TermOwner, type OwnedTerm } from "../sessions/termOwner";
+import { enterName } from "../app/keyHints";
+import { isMacHere } from "../app/keys";
 
 type Xterm = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
 let load: Promise<Xterm> | null = null;
 const loadXterm = () =>
   (load ??= Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/xterm/css/xterm.css"), termFontsReady()]).then(([x, f]) => [x, f] as Xterm));
 
-interface PanelTerm {
-  /** the terminal now: reading it makes a parked one again (sessions/term/park.ts) */
-  readonly term: Terminal;
+/** One pane's terminal. It is an `OwnedTerm`: the owner reads the xterm, the shell's id, whether it ended, the host it runs in and the size it
+ *  was told from this record, and nothing else of the pane (the shell's session id is `hostId`; the pane's own key is the key of `terms`). */
+interface PanelTerm extends OwnedTerm {
   /** the xterm it has, parked or not */
   raw: Terminal;
   fit: FitAddon;
   /** makes it again after it was parked */
   remake: Remake;
   el: HTMLDivElement;
-  /** the shell's session id, once started */
-  id: number | null;
-  /** output drawn before the id came back, acknowledged once it does */
-  owed: number;
-  ended: boolean;
+  /** the owner of its shell's output and credit, the person's keys and its replies, its size and its close (sessions/termOwner.ts) */
+  readonly owner: TermOwner;
   /** the person pressed a key or pasted in it once its shell ran, not the terminal's own replies to the shell's
    *  queries (a shell that ends after that closes its pane) */
   typed: boolean;
   /** files dropped on it were saved (removed with the pane) */
   saved: boolean;
-  settle: ReturnType<typeof setTimeout> | null;
   undo: () => void;
+  /** the folder its shell started in when that is the one the pane was asked for, else null: where a file path in its output may
+   *  open from (a shell that started in the home folder because its folder was gone has no folder of its own) */
+  folder: string | null;
   /** stops following the shell's foreground CLI */
   fgOff?: () => void;
   /** stops following the folder its shell reports */
@@ -65,6 +72,8 @@ let look: "dark" | "light" = "dark";
 
 function refit(p: PanelTerm): void {
   if (!p.el.isConnected || p.el.clientWidth === 0 || p.el.clientHeight === 0) return;
+  // another display holds the terminal's size: the panel does not fit it meanwhile (the owner's one resize authority)
+  if (!p.owner.mayFit()) return;
   try {
     p.fit.fit();
   } catch {
@@ -72,7 +81,7 @@ function refit(p: PanelTerm): void {
   }
 }
 
-function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string | null): PanelTerm {
+function create([{ Terminal }, { FitAddon }]: Xterm, key: number): PanelTerm {
   const settings = readTermSettings();
   const theme = termTheme(look, settings);
   const el = document.createElement("div");
@@ -86,22 +95,14 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   const first = make(termOptions(theme, settings));
   const host = getShellHost();
   const wire = (term: Terminal) => {
-    term.onData((d) => {
-      if (p.id === null || p.ended) return;
-      void host.write(p.id, d).catch(() => undefined);
-    });
-    term.onResize(({ cols, rows }) => {
-      if (p.settle !== null) clearTimeout(p.settle);
-      p.settle = setTimeout(() => {
-        p.settle = null;
-        if (p.id !== null && !p.ended) void host.resize(p.id, cols, rows).catch(() => undefined);
-      }, RESIZE_SETTLE_MS);
-    });
+    // what the terminal sends its shell (the person's keys, paste and its own replies to queries) and its size changing go to the owner,
+    // which holds the gates (one writer, one resize authority) and the one place the shell is told a size
+    p.owner.watch(term);
     // The bell, and the notification escapes agents send instead (OSC 9 with a message, not a `9;<n>` report such as
     // the 9;4 progress bar; OSC 777 `notify`), ring as a TERMINALS terminal's do (sessions.ts): the tab's dot. Their
     // text is never shown or kept.
     const ring = () => {
-      if (!p.ended) ringPane(key);
+      if (!p.closed) ringPane(key);
     };
     term.onBell(ring);
     term.parser.registerOscHandler(9, (d) => {
@@ -113,7 +114,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
       return false;
     });
   };
-  const p: PanelTerm = {
+  const record: Omit<PanelTerm, "owner"> = {
     get term() {
       return live(this.raw);
     },
@@ -133,20 +134,37 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
       return next.term;
     },
     el,
-    id: null,
-    owed: 0,
-    ended: false,
+    hostId: null,
+    closed: false,
+    io: host,
+    run: 0,
+    told: null,
+    reflowed: false,
     typed: false,
     saved: false,
+    folder: null,
     settle: null,
     undo: () => undefined,
   };
+  // The bytes the person types in a display of this pane in another window mark it typed as the keys pressed on the page do, so a shell
+  // exited there closes its pane as one exited here does; the terminal's own replies never count (item 163k, as 163j's for a session row).
+  const p: PanelTerm = Object.assign(record, {
+    owner: new TermOwner(record, {
+      input: (_data, origin) => {
+        if (origin === "user") record.typed = true;
+      },
+    }),
+  });
   terms.set(key, p);
+  // file paths in its output (term/engine-paths.ts); the element outlives a parked terminal made again
+  setTermFolder(el, () => p.folder);
   wire(first.term);
   // the person's own keys or paste (engine-input.ts, engine-ime.ts, paste-guard.ts)
   el.addEventListener(TERM_INPUT_EVENT, () => {
-    if (p.id !== null && !p.ended) p.typed = true;
+    if (p.hostId !== null && !p.closed) p.typed = true;
   });
+  // a picture placed in it: a copy of its screen elsewhere would drift, so the owner ends that display (termOwner.ts `pictureAdded`)
+  el.addEventListener(PICTURE_EVENT, () => p.owner.pictureAdded());
   // the folder its shell reports (OSC 7) names the pane, and so the tab while it is the focused one; the element
   // outlives a parked terminal made again
   p.cwdOff = onCwd(el, (path) => setPaneSaid(key, path));
@@ -156,77 +174,105 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
 /** The history key of pane `key`. */
 const histKey = (key: number) => `panel-${key}`;
 
-async function start(key: number, p: PanelTerm, want: string | null, restored: boolean, gh?: { host: string | null }): Promise<void> {
+async function start(key: number, p: PanelTerm, want: string | null, restored: boolean, gh?: { host: string | null }, script?: ScriptLaunch): Promise<void> {
   const host = getShellHost();
+  const run = ++p.run;
+  const owns = () => terms.get(key) === p && p.run === run;
   // a tab put back after a restart shows what it showed before first, dimmed, under a divider
   if (restored) {
     const back = await restoredText(getHost(), histKey(key));
-    if (!terms.has(key)) return;
-    if (back) feed(p.term, back);
+    if (!owns()) return;
+    if (back) void p.owner.print(back);
   }
   p.hist = trackHistory(getHost(), histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
+  // this shell's side of the owner: what it prints is parsed by the terminal and then acknowledged once, in order, to this shell only (the
+  // shell reads no further ahead of the page than its credit), and what is parsed before its id is known is owed until it is
+  const port = p.owner.forRun(run, p.io);
+  const { cols, rows } = p.term;
   const begin = (onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void) =>
-    gh ? host.startGhLogin(gh.host, p.term.cols, p.term.rows, onData, onExit) : host.start(want, p.term.cols, p.term.rows, onData, onExit);
+    gh ? host.startGhLogin(gh.host, cols, rows, onData, onExit) : host.start(want, cols, rows, onData, onExit, undefined, script);
   void begin(
       (d) => {
-        // acknowledged once drawn, in order: the shell reads no further ahead of the page than its credit
-        const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;
-        feed(p.term, d, () => {
-          if (p.id === null) p.owed += bytes;
-          else host.ack(p.id, bytes);
-        });
+        if (!owns()) return;
+        void port.output(d);
         p.hist?.touch();
       },
       (code) => {
-        p.ended = true;
+        if (!owns()) return;
+        p.closed = true;
         setPaneFg(key, null);
         if (gh && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(GH_LOGIN_ENDED));
         // as a TERMINALS shell: one that ends (exit, Ctrl+D, any code once the person typed) closes its pane and the
         // pane beside it takes the room; one that ended with an error before any typing stays, saying so
         if (termEnd({ ofChat: false, shell: true, keyed: p.typed, code }) === "close") closePane(key);
-        else feed(p.term, `\r\n\x1b[2m[${code ? t("termpanel.endedCode", { code }) : t("termpanel.ended")}]\x1b[0m\r\n`);
+        else {
+          // how to start another shell is said only where Return does it (a window's display takes no key once the program has ended)
+          const advice = gh ? "" : shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
+          void p.owner.print(`\r\n\x1b[2m[${code ? t("termpanel.endedCode", { code }) : t("termpanel.ended")}]${advice ? ` ${advice}` : ""}\x1b[0m\r\n`);
+        }
       },
     )
     .then(
       (started) => {
-        if (!terms.has(key)) {
+        if (!owns()) {
           // the tab closed while the shell started
           void host.close(started.id).catch(() => undefined);
           return;
         }
-        p.id = started.id;
+        p.hostId = started.id;
+        port.known(started.id);
+        p.folder = want && started.cwd === want ? want : null;
         // the tab's mark follows the CLI in the shell's foreground
         p.fgOff = onSessionFg(started.id, (agent) => setPaneFg(key, agent));
-        if (p.owed) host.ack(p.id, p.owed);
-        p.owed = 0;
+        port.release();
+        // the shell started at this size; one that changed while it started is sent now
+        p.told = { cols, rows };
+        p.reflowed = false;
+        if (p.settle === null) p.owner.tellSize();
         setPaneCwd(key, started.cwd);
       },
       (e) => {
-        p.ended = true;
+        if (!owns()) return;
+        p.closed = true;
+        if (script) { void p.owner.print(`\x1b[31m${scriptError(e)}\x1b[0m\r\n`); return; }
         // (a terminal the App Store edition's sandbox refused is said in plain words, src/appStore.ts)
-        feed(p.term, `\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(e instanceof Error ? e.message : String(e), t) })}\x1b[0m\r\n`);
+        void p.owner.print(`\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(e instanceof Error ? e.message : String(e), t) })}\x1b[0m\r\n`);
+        const advice = gh ? "" : shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
+        if (advice) void p.owner.print(`${advice}\r\n`);
       },
     );
 }
 
 /** Put pane `key`'s terminal into `box` (made and its shell started the first time). Returns what takes it out. */
-export function attachTerm(key: number, want: string | null, box: HTMLElement, mode: "dark" | "light", restored = false, gh?: { host: string | null }): () => void {
+export function attachTerm(key: number, want: string | null, box: HTMLElement, mode: "dark" | "light", restored = false, gh?: { host: string | null }, script?: ScriptLaunch): () => void {
   look = mode;
   let gone = false;
   let detach: (() => void) | null = null;
   const mount = (m: Xterm) => {
     let p = terms.get(key);
     const fresh = !p;
-    if (!p) p = create(m, key, want);
+    if (!p) p = create(m, key);
     const pt = p;
     box.appendChild(pt.el);
     if (fresh) {
       pt.raw.open(pt.el);
       pt.undo = afterOpen(pt.raw, pt.el, readTermSettings(), pt.remake);
+      pt.el.addEventListener("keydown", (e) => {
+        onShellReturn(e, { shell: !gh, ended: pt.closed, held: false }, () => {
+          // Claim the retry before starting, so a held key cannot open a second shell.
+          pt.closed = false;
+          pt.hostId = null;
+          pt.told = null;
+          pt.typed = false;
+          pt.fgOff?.();
+          pt.hist?.stop();
+          void start(key, pt, pt.folder ?? want, false);
+        });
+      }, true);
     }
     applyLook(pt.term, termTheme(look, readTermSettings()), readTermSettings());
     refit(pt);
-    if (fresh) void start(key, pt, want, restored, gh);
+    if (fresh) void start(key, pt, want, restored, gh, script);
     const ro = new ResizeObserver(() => refit(pt));
     ro.observe(box);
     // and when its cells change size (the GPU renderer arrived after this fit, or went)
@@ -249,6 +295,16 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
     gone = true;
     detach?.();
   };
+}
+
+/** The owner (sessions/termOwner.ts) of the shell in pane `paneId` of tab `tabId`, or null: what moves the pane to the second window and
+ *  carries its screen there (windows/terminalBinding.ts) reads and drives it through this and nothing else. Both numbers must name a pane the
+ *  panel holds, in the tab that holds it: a tab's key and a pane's id are counted apart and overlap (a restored tab's one pane has the tab's
+ *  key, a split adds a pane no tab has the number of), so a pane is never found under another tab's number, and a session's id, which is a
+ *  string, never reaches this at all (item 163k). Null too for a pane that has no terminal yet, which is one whose box was never mounted. */
+export function paneOwner(tabId: number, paneId: number): TermOwner | null {
+  if (!paneIn(tabId, paneId)) return null;
+  return terms.get(paneId)?.owner ?? null;
 }
 
 /** Give pane `key`'s terminal the keyboard (after the panel opens, or a tab or pane is picked). */
@@ -274,9 +330,11 @@ export function disposeTerm(key: number): void {
   terms.delete(key);
   p.hist?.stop();
   forgetHistory(getHost(), histKey(key));
-  if (p.id !== null && !p.ended) void getShellHost().close(p.id).catch(() => undefined);
-  if (p.saved && p.id !== null) void getHost().removeFiles(filesId(p.id)).catch(() => undefined);
-  p.ended = true;
+  // The one place a pane's shell is closed: the pane was closed (its tab, its x, its shell ended). A display in another window coming or
+  // going never reaches this, so a window that closes or crashes leaves the shell running, and so does moving the pane there (item 163k).
+  p.owner.stopProgram();
+  p.owner.dispose();
+  if (p.saved && p.hostId !== null) void getHost().removeFiles(filesId(p.hostId)).catch(() => undefined);
   if (p.settle !== null) clearTimeout(p.settle);
   const wasParked = isParked(p.raw);
   p.undo();
@@ -301,14 +359,14 @@ onTermSettings(() => relookTerms());
 
 /** The folder name a panel shell's saved files go under (`~/.manut/session-files/<this>/`): `s0` and the shell's
  *  session id. A TERMINALS session's ids are `s1`, `s2`... (never a leading zero), so the two never share a folder. */
-export const filesId = (shellId: number): string => `s0${shellId}`;
+const filesId = (shellId: number): string => `s0${shellId}`;
 
 /** A file as a terminal's drop and paste hand it on. */
 export interface DroppedFile {
   name: string;
   read: () => Promise<Uint8Array>;
 }
-export const fileIn = (f: File): DroppedFile => ({ name: f.name || "pasted.png", read: async () => new Uint8Array(await f.arrayBuffer()) });
+const fileIn = (f: File): DroppedFile => ({ name: f.name || "pasted.png", read: async () => new Uint8Array(await f.arrayBuffer()) });
 export const isWindows = (): boolean => typeof navigator !== "undefined" && /^Win/.test(navigator.platform);
 
 /** A file dropped on `el`, or a picture pasted there, goes to `onFiles` (as a system terminal types a dropped file's
@@ -350,20 +408,22 @@ export function wireFileDrop(el: HTMLElement, onFiles: (files: DroppedFile[]) =>
  *  on), as TERMINALS does (sessions.ts dropOnTerminal). */
 export async function dropOnPane(key: number, files: DroppedFile[], windows = isWindows()): Promise<void> {
   const p = terms.get(key);
-  if (!p || p.id === null || p.ended) return;
-  const id = p.id;
+  if (!p || p.hostId === null || p.closed) return;
+  const id = p.hostId;
   const paths: string[] = [];
   for (const f of files) {
     try {
       paths.push(shellQuote(await getHost().saveFile(filesId(id), f.name, await f.read()), windows));
       p.saved = true;
     } catch (e) {
-      feed(p.term, `\r\n\x1b[31m${t("att.failed", { name: f.name, error: e instanceof Error ? e.message : String(e) })}\x1b[0m\r\n`);
+      void p.owner.print(`\r\n\x1b[31m${t("att.failed", { name: f.name, error: e instanceof Error ? e.message : String(e) })}\x1b[0m\r\n`);
       return;
     }
   }
-  if (!paths.length || p.ended) return;
+  if (!paths.length || p.closed) return;
   p.typed = true;
-  await getShellHost().write(id, pathsTyped(paths, bracketedPaste(p.raw)));
+  // the owner's `write`: the same gate as a key, and, as for a TERMINALS terminal (item 163j), a path the person dropped reaches the shell
+  // whichever display holds the keys, since dropping it was their own act in the window they are in
+  await p.owner.write(pathsTyped(paths, bracketedPaste(p.raw)));
   p.term.focus();
 }

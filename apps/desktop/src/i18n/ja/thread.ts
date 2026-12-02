@@ -38,4 +38,12 @@ export const thread: Record<keyof typeof en, string> = {
   "thread.cmdHint": "{name}との新しいスレッド",
   "thread.cmdFiles": "ファイルではスレッドを始められません。先に ./thread を送り、スレッドで添付してください。",
   "thread.newWith": "{name}との新しいスレッド",
+  // a thread the connected runtime marks (item 102l-2): a conversation with Buddy, or the team's work on a task
+  "thread.kind.chat": "Conversation",
+  "thread.kind.task": "Team's work",
+  // the question before a conversation is deleted for good (item 102l-6)
+  "thread.chatRemoveTitle": "Remove this conversation?",
+  "thread.chatRemoveName": "“{title}”",
+  "thread.chatRemoveBody": "This deletes every message in it for good. It cannot be taken back.",
+  "thread.chatRemoveYes": "Remove conversation",
 };

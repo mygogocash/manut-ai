@@ -1,7 +1,11 @@
+import { useScripts, runScript } from "../terminal/scripts";
+import { useFiles } from "../code/fileStore";
+import { rankFiles } from "../code/fileRead";
 // The command palette (item 77a): the box ⌘K opens. A text field over a short list of where to go, what to do and what was
 // said before, in the look of the app's other popovers. `PaletteView` draws a given list so tests can draw any state;
 // `Palette` keeps the typing and the cursor and acts. Picking a row closes the palette, gives the focus back to where it
-// was, and then does the one thing the row says: open a page, or press what a button elsewhere presses.
+// was, and then does the one thing the row says: open a page, or press what a button elsewhere presses. A row whose action has
+// a key shows it at its tail, the person's own (item 167d), and the foot says what Return and Esc do and which key opens this box.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import "./palette.css";
 import { t, type Key } from "../i18n";
@@ -12,7 +16,7 @@ import { peopleOffered } from "../pages/PeoplePane";
 import { historyDays } from "../pages/HistoryPage";
 import { useJobList } from "../pages/RecentWork";
 import { openNewSessionMenu } from "../sessions/newMenu";
-import { closePalette, usePaletteOpen } from "./state";
+import { closePalette, usePaletteOpen, usePaletteMode } from "./state";
 import { useLeaving } from "../ui/leave";
 import { getWorkflows, useWorkflows } from "../workflows/runner";
 import { standingOf } from "../workflows/allow";
@@ -25,12 +29,29 @@ import { buildGroups, flat, type Group } from "./groups";
 import type { PaletteCtx, Row } from "./registry";
 import { Icon } from "../ui/icons";
 import { AgentIcon } from "../ui/AgentIcon";
+import { LaneDot } from "../code/LaneDot";
+import { KeyCaps } from "../ui/KeyCaps";
+import { enterName, keyShown, useKeys } from "../app/keyHints";
+import { isMacHere } from "../app/keys";
+import { toggleSide } from "../sidebar/sideState";
+import { openKeySheet } from "../keysheet/state";
+import { laneRowsFrom, openLane, useLaneStores } from "../code/Lanes";
+import { openLaneSwitcher } from "../code/switcherState";
+import { currentRow } from "../sidebar/menu";
+import { returnLaneToMain } from "../windows/display";
+import { openLaneInItsWindow } from "../windows/openInWindow";
+import { useSecondWindowOn } from "../windows/secondWindowSetting";
+import { isLaneChat } from "../code/laneStore";
+import { getSessions } from "../sessions/sessions";
+import { useDisplayState } from "../windows/displayState";
 
 const LIST_ID = "palette-list";
 const optionId = (i: number) => `palette-opt-${i}`;
 
 export interface PaletteViewProps {
   query: string;
+  mode?: "commands" | "files";
+  status?: string;
   onQuery: (q: string) => void;
   groups: Group[];
   cursor: number;
@@ -51,6 +72,10 @@ export function pointerMoved(last: { x: number; y: number } | null, x: number, y
 
 export function PaletteView(p: PaletteViewProps) {
   let at = -1;
+  // the person's keys, drawn again when they change one while the palette is open
+  const keys = useKeys();
+  const mac = isMacHere();
+  const searchKey = keyShown(keys, p.mode === "files" ? "quick-open" : "search", mac);
   const total = flat(p.groups).length;
   // where the pointer was at its last move over the list (none yet: the first move only notes it)
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -61,7 +86,7 @@ export function PaletteView(p: PaletteViewProps) {
       data-testid="palette-backdrop"
       {...(p.leaving ? { "data-leaving": "", inert: true, "aria-hidden": true } : {})}
     >
-      <div className="pal" role="dialog" aria-modal="true" aria-label={t("pal.title")} onKeyDown={p.onKeyDown} data-testid="palette">
+      <div className="pal" role="dialog" aria-modal="true" aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")} onKeyDown={p.onKeyDown} data-testid="palette">
         {/* The canvas's Search board: the magnifier, the field, and Esc to say how it closes. */}
         <div className="pal-s">
         <Icon name="search" />
@@ -73,8 +98,8 @@ export function PaletteView(p: PaletteViewProps) {
           aria-expanded="true"
           aria-controls={LIST_ID}
           aria-activedescendant={total ? optionId(p.cursor) : undefined}
-          aria-label={t("pal.title")}
-          placeholder={t("pal.ph")}
+          aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")}
+          placeholder={t(p.mode === "files" ? "files.openPh" : "pal.ph")}
           value={p.query}
           onChange={(e) => p.onQuery(e.target.value)}
           autoComplete="off"
@@ -85,7 +110,8 @@ export function PaletteView(p: PaletteViewProps) {
           Esc
         </span>
         </div>
-        <ul className="pal-list" id={LIST_ID} role="listbox" aria-label={t("pal.title")} data-testid="palette-list">
+        {p.status && <p className="pal-none" role="status" data-testid="palette-status">{p.status}</p>}
+        <ul className="pal-list" id={LIST_ID} role="listbox" aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")} data-testid="palette-list">
           {p.groups.map((g) => (
             <li key={g.key} role="presentation" className="pal-g" data-testid={`palette-group-${g.key}`}>
               {g.heading && <div className="pal-h">{t(g.heading as Key)}</div>}
@@ -93,13 +119,14 @@ export function PaletteView(p: PaletteViewProps) {
                 {g.rows.map((r) => {
                   at += 1;
                   const i = at;
+                  const shown = r.keyAction ? keyShown(keys, r.keyAction, mac) : r.fixedKey;
                   return (
                     <li
                       key={r.id}
                       id={optionId(i)}
                       role="option"
                       aria-selected={i === p.cursor}
-                      className={`pal-row${i === p.cursor ? " on" : ""}`}
+                      className={`pal-row${i === p.cursor ? " on" : ""}${r.lane?.notLooked ? " unread" : ""}`}
                       // the mouse never takes the focus off the field
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseMove={(e) => {
@@ -110,10 +137,13 @@ export function PaletteView(p: PaletteViewProps) {
                       onClick={() => p.onPick(r)}
                       data-testid="palette-row"
                       data-row={r.id}
+                      {...(shown ? { "aria-keyshortcuts": shown.aria } : {})}
                     >
-                      {r.mark ? <AgentIcon id={r.mark.id} title={r.mark.title} size={16} /> : <Icon name={r.icon ?? g.icon} />}
+                      {r.lane ? <LaneDot mark={r.lane} testId="palette-lane-mark" /> : r.mark ? <AgentIcon id={r.mark.id} title={r.mark.title} size={16} /> : <Icon name={r.icon ?? g.icon} />}
                       <span className="pal-n">{r.label}</span>
+                      {r.lane && <span className="vh">{`, ${t(r.lane.words)}`}</span>}
                       {r.hint && <span className="pal-sub">{r.hint}</span>}
+                      {shown && <KeyCaps shown={shown} />}
                     </li>
                   );
                 })}
@@ -126,14 +156,36 @@ export function PaletteView(p: PaletteViewProps) {
             </li>
           )}
         </ul>
+        {/* The Search board's foot: what Return and Esc do, and, at the end, the key that opens this box (the person's own, and
+            nothing when they gave it none). */}
+        <div className="pal-foot" data-testid="palette-foot">
+          <span className="pal-fh">
+            <KeyCaps shown={{ caps: [enterName(mac)] }} />
+            {t("pal.footOpen")}
+          </span>
+          <span className="pal-fh">
+            <KeyCaps shown={{ caps: ["Esc"] }} />
+            {t("pal.footClose")}
+          </span>
+          {searchKey && (
+            <span className="pal-fh pal-fe" data-testid="palette-foot-key">
+              <KeyCaps shown={searchKey} />
+              {t("pal.footSearch")}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-function OpenPalette({ leaving }: { leaving: boolean }) {
+function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "files" }) {
   const s = useStore();
+  const laneStores = useLaneStores();
   const places = usePlaces();
+  const away = useDisplayState().away;
+  const windowOn = useSecondWindowOn();
+  const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
   const editor = useEditorChoice(getHost());
   const { jobs } = useJobList();
   const wf = useWorkflows();
@@ -143,18 +195,30 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
 
+  const scripts = useScripts();
   const groups = useMemo(() => {
+    if (mode === "files") {
+      const place = places.laneFiles;
+      const paths = rankFiles(files.files?.paths ?? [], query, files.recent).slice(0, 100);
+      return [{ key: "files" as const, heading: "lane.pane.files" as const, icon: "code" as const, rows: paths.map((path) => ({ id: `file:${path}`, label: path, run: () => place?.open(path) })) }];
+    }
     const listed = selectSidebarBots(s);
     const lead = homeBot(s.bots, listed.map((b) => b.name));
     const leadBot = s.bots.find((b) => b.name === lead);
     const ctx: PaletteCtx = {
       lang: s.ui.lang,
+      scripts: { rows: scripts, run: (id) => { void runScript(id); } },
       bots: listed.map((b) => ({ name: b.name, displayName: b.display_name })),
       // a new thread needs a member the runtime can reach that does not run on another computer, as the Team page's menu does
       buddy: leadBot && leadBot.status !== "offline" && !leadBot.host ? { name: leadBot.name, displayName: leadBot.display_name } : null,
       people: peopleOffered(),
       places,
       editor,
+      lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: s.ui.view === "session" ? s.ui.session : null, rows: laneRowsFrom(laneStores, () => true), open: openLane },
+      // the lane that is open in its own window, while there is one: the same Return as its More menu's (item 163g)
+      laneAway: away ? { back: () => void returnLaneToMain() } : null,
+      // the lane in view, opened in its own window, only while the switch is on and no lane is away (item 163n)
+      laneWindow: windowOn && !away && s.ui.view === "session" && s.ui.session && isLaneChat(getSessions().chatKey(s.ui.session)) ? { open: () => void openLaneInItsWindow(s.ui.session!) } : null,
       openPage: (page) => s.openPage(page),
       openHistory: (q) => s.openPage("history", { find: true, query: q }),
       openSettings: (page) => s.openSettings(page),
@@ -165,6 +229,10 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
         if (getStore().getState().ui.view !== "code") s.openPage("code");
         openNewSessionMenu();
       },
+      // the key sheet opens over the page and asks nothing; the side menu's switch is its Hide button's and ⇧⌘S's
+      openKeySheet: () => openKeySheet(),
+      openLaneSwitcher: () => { openLaneSwitcher(); },
+      toggleSide: () => toggleSide(),
       // what Settings › Workflows offers Run now for: none while Workflows is off, a file that is no workflow, one the person has
       // not allowed as it is now (item 91), or a run going
       workflows: wfOn ? wf.files.flatMap((f) => ("workflow" in f && !wf.live[f.file] && standingOf(f.workflow, wf.allowed) === "allowed" ? [{ file: f.file, name: f.workflow.name }] : [])) : [],
@@ -174,13 +242,13 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
         void getWorkflows().runNow(file);
       },
     };
-    // what History's own search finds for the same words: the same rows, so nothing is lost
+    // Read History's candidates, including previews, before the shared scorer matches and limits them.
     const chats: Row[] = query.trim()
-      ? historyDays(s, query, Date.now(), jobs).flatMap((d) => d.rows).map((r) => ({ id: `chat:${r.key}`, label: r.title, hint: r.who, run: r.open }))
+      ? historyDays(s, "", Date.now(), jobs).flatMap((d) => d.rows).map((r) => ({ id: `chat:${r.key}`, label: r.title, hint: r.who, keywords: [r.who, r.preview ?? ""], run: r.open }))
       : [];
     return buildGroups(ctx, query, chats);
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn]);
+  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away, windowOn]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 
@@ -197,6 +265,8 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
 
   return (
     <PaletteView
+      mode={mode}
+      status={mode === "files" ? !places.laneFiles ? t("files.noLane") : files.failed ? t("files.unavailable") : files.reading ? t("files.loading") : files.files?.cut ? t("files.listCut") : undefined : undefined}
       query={query}
       onQuery={(q) => {
         setQuery(q);
@@ -233,5 +303,6 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
  *  stands, faster than it came (ui/leave.ts); opened again meanwhile, it starts afresh. */
 export function Palette() {
   const { drawn, leaving, opened } = useLeaving(usePaletteOpen());
-  return drawn ? <OpenPalette key={opened} leaving={leaving} /> : null;
+  const mode = usePaletteMode();
+  return drawn ? <OpenPalette key={`${opened}:${mode}`} leaving={leaving} mode={mode} /> : null;
 }

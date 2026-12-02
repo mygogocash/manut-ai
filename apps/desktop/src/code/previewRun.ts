@@ -12,10 +12,12 @@ import { previewCommand, type NoneWhy } from "@manut/preview-command";
 import type { Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
 import { kindOf, previewEnv, type Need } from "./preview";
+import type { LaneScripts } from "./laneScripts";
 
 /** What a lane's folder holds for choosing the command (the shell's `preview_read`): its package.json (null: it has none; empty:
  *  one the shell could not read, which reads as unreadable), the names at its root, and its `.env.example` (null: none). */
 export interface PreviewProject {
+  laneScripts?: LaneScripts;
   packageJson: string | null;
   files: string[];
   envExample: string | null;
@@ -31,9 +33,12 @@ export function readProject(raw: unknown): PreviewProject | null {
 }
 
 /** The command that starts the preview, as the shell runs it (`argv`) and as the view names it (`label`), or why there is none. */
-export type PreviewPlan = { argv: string[]; label: string; script?: { name: string; text: string } } | { none: NoneWhy };
+export type PreviewPlan = { argv: string[]; label: string; script?: { name: string; text: string }; scriptHash?: string; scriptWorktree?: string } | { none: NoneWhy | "lane_scripts" };
 
 export function planOf(project: PreviewProject): PreviewPlan {
+  const scripts = project.laneScripts;
+  if (scripts?.unreadable) return { none: "lane_scripts" };
+  if (scripts?.run && scripts.worktree) return { argv: [], label: maskSecrets(scripts.run.commands.join("\n$ ")), scriptHash: scripts.run.hash, scriptWorktree: scripts.worktree };
   const c = previewCommand({ packageJson: project.packageJson, files: project.files });
   if ("none" in c) return { none: c.none };
   const text = scriptText(project.packageJson, c.script);
@@ -97,7 +102,7 @@ export const TAIL = 200;
 /** How many of them the view shows when it ended or printed no address. */
 export const SHOWN = 6;
 
-export type PreviewPhase =
+type PreviewPhase =
   /** Nothing runs. */
   | "idle"
   /** Start was pressed: the shell is starting it, or it runs and has not printed its address yet. */
@@ -123,6 +128,8 @@ export interface PreviewRun {
   label: string;
   /** Its address, once it printed one. */
   url: string | null;
+  /** A printed address, including one the app refused, prevents listener fallback even after its line leaves the tail. */
+  printedAddress: boolean;
   /** Its exit code, once it ended by itself (null: a signal ended it). */
   code: number | null;
   /** Why it could not start: the shell's word. */
@@ -133,7 +140,7 @@ export interface PreviewRun {
   since: number;
 }
 
-export const NOT_STARTED: PreviewRun = Object.freeze({ phase: "idle", id: null, label: "", url: null, code: null, why: null, lines: [], since: 0 }) as PreviewRun;
+export const NOT_STARTED: PreviewRun = Object.freeze({ phase: "idle", id: null, label: "", url: null, printedAddress: false, code: null, why: null, lines: [], since: 0 }) as PreviewRun;
 
 /** Whether something of it runs, or may: Start is not offered then. */
 export const isLive = (run: PreviewRun): boolean => run.phase === "starting" || run.phase === "running" || run.phase === "quiet" || run.phase === "stopping";
@@ -151,9 +158,11 @@ export const refusedRun = (run: PreviewRun, why: string): PreviewRun => ({ ...ru
  *  address of this computer among them (`findDevUrl`) is where it runs. Nothing is taken after it ended. */
 export function linesRun(run: PreviewRun, lines: readonly string[]): PreviewRun {
   if (!isLive(run) || lines.length === 0) return run;
-  const kept = [...run.lines, ...lines.map(withoutEscapes)].slice(-TAIL);
+  const plain = lines.map(withoutEscapes);
+  const kept = [...run.lines, ...plain].slice(-TAIL);
+  const printedAddress = run.printedAddress || plain.some(line => /\b[a-z][a-z0-9+.-]*:\/\/\S+/i.test(line));
   const found = run.url === null && (run.phase === "starting" || run.phase === "quiet") ? findDevUrl(lines) : null;
-  return found ? { ...run, lines: kept, url: found.url, phase: "running" } : { ...run, lines: kept };
+  return found ? { ...run, lines: kept, printedAddress, url: found.url, phase: "running" } : { ...run, lines: kept, printedAddress };
 }
 
 /** Stop was pressed. */
@@ -177,7 +186,8 @@ export const lastLines = (run: PreviewRun, n: number = SHOWN): string[] => run.l
 // ---- the words for why ------------------------------------------------------------------------------------------
 
 /** Why there is no command, in words. */
-export const NONE_WORDS: Readonly<Record<NoneWhy, Key>> = {
+export const NONE_WORDS: Readonly<Record<NoneWhy | "lane_scripts", Key>> = {
+  lane_scripts: "lane.scripts.unreadable",
   no_package_json: "lane.preview.none.no_package_json",
   unreadable: "lane.preview.none.unreadable",
   no_script: "lane.preview.none.no_script",

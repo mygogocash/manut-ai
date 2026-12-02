@@ -5,8 +5,7 @@
 // 2. filters and kinds reach the host as fixed words (list calls recorded in window.__manutTaskCalls); search filters
 //    the page; pagination asks for the next page;
 // 3. a row opens the read-only drawer (description, comments, checks for a PR, Open in browser);
-// 4. Start in thread creates a thread under the picked bot titled `#<n> <title>` whose first message is the issue's
-//    URL, title and body + "Work on this issue." (thread.create + chat.send session=<thread>);
+// 4. Start in thread and Start N lanes use coding chat drafts, each in Ask mode, with the masked issue text;
 // 5. gh not signed in: one sentence naming `gh auth login` and a button that opens a terminal shell;
 // 6. right-click the row -> Hide from sidebar; Settings › General shows it again.
 // The old seventh test, Linear's connect screen, is gone: the page offers GitHub and GitLab only (SOURCES in
@@ -16,6 +15,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, openCode, openSettings, startDone } from "./start";
+import { taskLaneCalls, taskLaneTitles, taskSends } from "./task-lanes";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -39,8 +39,6 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   expect(reply.ok, JSON.stringify(reply)).toBe(true);
   return reply.result;
 }
-type Call = { op: string; params: Record<string, any> };
-const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
 const H = 3600;
 const now = () => Math.floor(Date.now() / 1000);
@@ -90,6 +88,8 @@ async function setup(page: Page, opts: { theme?: "dark" | "light"; gh?: { instal
       }
       const w = window as unknown as { __manutTasks: unknown; __opened: unknown[] };
       w.__manutTasks = d;
+      (window as any).__manutMockAgents = ["claude", "codex"];
+      (window as any).__manutBranches = { "/home/you/code/oh-my-hermes": "main" };
       w.__opened = [];
       window.open = ((...a: unknown[]) => {
         w.__opened.push(a);
@@ -219,7 +219,7 @@ test("the open thread's repository, filters, kinds, search and pages reach the h
   expect(new Set(lists.map((c: any) => c.repo))).toEqual(new Set([REPO]));
 });
 
-test("a row opens the read-only drawer; Start in thread opens a bot thread with the issue's text", async ({ page }) => {
+test("a row opens the read-only drawer; Start in thread opens an Ask-mode coding lane with the issue's text", async ({ page }) => {
   await setup(page);
   await openThreadFolder(page);
   await openOn(page, "github");
@@ -235,25 +235,57 @@ test("a row opens the read-only drawer; Start in thread opens a bot thread with 
   expect(await page.evaluate(() => (window as any).__opened[0][0])).toBe(`https://github.com/${REPO}/issues/1836`);
   await expect(dr.getByTestId("tasks-terminal")).toBeEnabled();
 
-  // pick another bot, then start
-  await dr.getByTestId("tasks-bot").click();
-  await page.getByTestId("tasks-bot-friren").click();
+  await dr.getByTestId("tasks-agent").selectOption("codex");
   await dr.getByTestId("tasks-start").click();
   await expect(page.getByTestId("tasks-page")).toBeHidden();
-  const made = await calls("thread.create");
+  await expect.poll(async () => (await taskSends(page)).length).toBe(1);
+  const made = (await taskLaneCalls(page)).filter((c) => c.op === "chat.start");
   expect(made).toHaveLength(1);
-  expect(made[0].params.bot).toBe("friren");
-  expect(made[0].params.title).toBe("#1836 Measurement path for the Claude composer calibration");
-  await expect.poll(async () => (await calls("chat.send")).length).toBe(1);
-  const sent = (await calls("chat.send"))[0].params;
-  expect(sent.bot).toBe("friren");
+  expect(made[0]).toMatchObject({ agent: "codex", mode: "ask" });
+  await expect.poll(() => taskLaneTitles(page)).toContain("#1836 Measurement path for the Claude composer calibration");
+  const sent = (await taskSends(page))[0];
   expect(sent.session).toBeTruthy();
   expect(sent.text.startsWith(`https://github.com/${REPO}/issues/1836\n\n#1836 Measurement path for the Claude composer calibration\n\n## What`)).toBe(true);
   expect(sent.text.endsWith("\n\nWork on this issue.")).toBe(true);
   expect(new TextEncoder().encode(sent.text).length).toBeLessThan(4096 + 300);
-  // the thread is listed with the team's others, in History (the bots' thread trees left with the sidebar)
-  await page.getByTestId("menu-history").click();
-  await expect(page.getByTestId("history-row").filter({ hasText: "#1836 Measurement path" })).toBeVisible();
+  await openCode(page);
+  await expect(page.getByTestId("lane-title").filter({ hasText: "#1836 Measurement path" })).toBeVisible();
+});
+
+test("select three issues and Start 3 lanes: one Ask-mode lane each, through the shared two-at-once queue", async ({ page }) => {
+  await setup(page);
+  await openThreadFolder(page);
+  await openOn(page, "github");
+  for (const n of [1836, 1817, 1815]) await page.getByTestId(`tasks-select-${n}`).check();
+  await expect(page.getByTestId("tasks-start-lanes")).toHaveText("Start 3 lanes");
+  await expect(page.getByTestId("tasks-lanes-counts")).toHaveText("2 start now; 1 wait their turn. This Mac runs 2 at once; the rest wait their turn.");
+  await expect(page.getByTestId("tasks-lanes-agent").locator("option")).toHaveCount(2);
+  await page.getByTestId("tasks-lanes-agent").selectOption("codex");
+  await page.getByTestId("tasks-start-lanes").click();
+  await expect.poll(async () => (await taskSends(page)).length).toBe(3);
+  const starts = (await taskLaneCalls(page)).filter((c) => c.op === "chat.start");
+  expect(starts).toHaveLength(3);
+  expect(starts.every((c) => c.agent === "codex" && c.mode === "ask")).toBe(true);
+  await openCode(page);
+  await expect(page.getByTestId("lane-title")).toHaveCount(3);
+  for (const n of [1836, 1817, 1815]) await expect(page.getByTestId("lane-title").filter({ hasText: `#${n} ` })).toBeVisible();
+  expect((await taskCalls(page)).every((c: any) => ["status", "remote", "list", "view", "ghAccounts", "me", "board", "pullView", "methods", "otherRemote", "otherBoard"].includes(c.op))).toBe(true);
+});
+
+test("Select all follows the visible search; closing Tasks forgets the selection", async ({ page }) => {
+  await setup(page);
+  await openThreadFolder(page);
+  await openOn(page, "github");
+  await page.getByTestId("tasks-search").fill("routing");
+  await page.getByTestId("tasks-select-all").check();
+  await expect(page.getByTestId("tasks-start-lanes")).toHaveText("Start 2 lanes");
+  await page.getByTestId("tasks-select-all").uncheck();
+  await expect(page.getByTestId("tasks-start-lanes")).toHaveCount(0);
+  await page.getByTestId("tasks-select-1815").check();
+  await page.getByTestId("tasks-page").getByRole("button", { name: "Close tasks" }).click();
+  await openOn(page, "github");
+  await expect(page.getByTestId("tasks-start-lanes")).toHaveCount(0);
+  await expect(page.getByTestId("tasks-select-1815")).not.toBeChecked();
 });
 
 test("a PR's drawer lists its checks", async ({ page }) => {

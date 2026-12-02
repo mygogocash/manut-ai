@@ -14,10 +14,10 @@ import { MAX_ARTIFACT_BYTES, utf8Bytes } from "./artifacts";
 
 export const MAX_SKILLS = 20;
 export const MAX_SKILL_FILES = 200;
-export const MAX_SKILL_PATH = 200;
-export const SKILL_FILE = "SKILL.md";
+const MAX_SKILL_PATH = 200;
+const SKILL_FILE = "SKILL.md";
 
-export interface SkillFile {
+interface SkillFile {
   path: string;
   text: string;
 }
@@ -39,7 +39,7 @@ export interface BundleRefusal {
 }
 
 /** A skill's name, which is the one folder it is installed as. */
-export function isSkillName(value: unknown): value is string {
+function isSkillName(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value) && !value.includes("..");
 }
 
@@ -53,7 +53,7 @@ export function skillPathRefusal(path: unknown): "bad_path" | "dot_file" | null 
   return null;
 }
 
-const BINARY = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const BINARY = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /** Why `skills` cannot be a bundle, as the API says it, or null. */
 export function skillsRefusal(skills: unknown): BundleRefusal | null {
@@ -89,7 +89,7 @@ export function skillsRefusal(skills: unknown): BundleRefusal | null {
 }
 
 /** The manifest as the API stores it and counts it against the cap. */
-export const skillsText = (skills: readonly SkillEntry[]): string =>
+const skillsText = (skills: readonly SkillEntry[]): string =>
   JSON.stringify({ skills: skills.map((s) => ({ name: s.name, files: s.files.map((f) => ({ path: f.path, text: f.text })) })) });
 
 /** A bundle's size as stored, in UTF-8 bytes. */
@@ -116,12 +116,12 @@ export function secretFiles(skills: readonly SkillEntry[]): { skill: string; pat
 /** The settings at the top of a skill's markdown that only describe it or narrow when it is used. Claude Code's documentation:
  *  `name`, `description` and `when_to_use` are text; `argument-hint` is shown while typing; `disable-model-invocation` and
  *  `user-invocable` only take a way of starting the skill away; `license`, `compatibility` and `metadata` are not acted on. */
-export const HARMLESS_FIELDS: ReadonlySet<string> = new Set([
+const HARMLESS_FIELDS: ReadonlySet<string> = new Set([
   "name", "description", "when_to_use", "argument-hint", "disable-model-invocation", "user-invocable", "license", "compatibility", "metadata",
 ]);
 
 /** The settings of a Codex `agents/openai.yaml` that only change how the skill is shown. `policy` and `dependencies` are not. */
-export const HARMLESS_AGENT_FIELDS: ReadonlySet<string> = new Set(["interface"]);
+const HARMLESS_AGENT_FIELDS: ReadonlySet<string> = new Set(["interface"]);
 
 /** Why a file of a skill would be acted on by an agent by itself: a setting not on the harmless list (`field`, named), a command
  *  run when the skill loads (`command`), or a top that cannot be read as plain settings (`unreadable`). */

@@ -12,7 +12,7 @@ import { modeHint, modeLabel } from "../../sessions/controls";
 import { Icon, type IconName } from "../../ui/icons";
 
 /** A small shield: what the word beside it is about (who may act before asking). */
-export const ShieldIcon = () => (
+const ShieldIcon = () => (
   <Icon name="shield" />
 );
 
@@ -37,6 +37,8 @@ export interface ApprovalMenuProps {
   foot?: string;
   /** Test ids: `<testId>` on the button, `-menu`, `-opt` and `-own` on the parts. */
   testId: string;
+  /** Where the menu opens: above the box (a chat's, at the foot of its column), or below it (a box high on a page, item 167g). */
+  side?: "top" | "bottom";
 }
 
 export function ApprovalMenu(p: ApprovalMenuProps) {
@@ -67,7 +69,7 @@ export function ApprovalMenu(p: ApprovalMenuProps) {
         <span className="ss-pick-n">{word}</span>
         <ChevronDown />
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} side="top" align="right" width={280} label={t("box.approval")} className="ss-dpop">
+      <Popover open={open} onClose={() => setOpen(false)} side={p.side ?? "top"} align="right" width={280} label={t("box.approval")} className="ss-dpop">
         <ApprovalRows {...p} onPick={pick} />
       </Popover>
     </span>

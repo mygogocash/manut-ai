@@ -9,7 +9,8 @@
 //!
 //! What a person set for an agent on Settings › Providers is read by the shell from its own file at each start
 //! ([`crate::providers`]), never taken from the page: an agent turned off starts nothing ([`launch_with`]), a program path
-//! replaces only where the program is found, and the person's extra arguments go after every argument added here.
+//! replaces only where the program is found, and the person's extra arguments go after every argument added here. An agent
+//! that cannot ask before a tool runs (pi and OmO, [`NO_ASKS`]) starts nowhere, whatever that file says (item 170).
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -26,6 +27,20 @@ use serde::Serialize;
 
 use crate::acp_agents::{self, AcpEntry};
 use crate::platform::Os;
+#[cfg(target_os = "macos")]
+#[path = "sessions/daemon.rs"]
+mod daemon;
+
+/// Without a helper (Linux, Windows) the page reads the saved switch and nothing else, and a press finds nothing to stop.
+#[cfg(not(target_os = "macos"))]
+impl Sessions {
+    pub(crate) fn helper_status(&self, home: &Path) -> crate::term_daemon::settings::Status {
+        crate::term_daemon::settings::status(home)
+    }
+    pub(crate) fn stop_helper(&self, _named: usize) -> crate::term_daemon::settings::StopResult {
+        crate::term_daemon::settings::StopResult::NoHelper
+    }
+}
 
 /// One agent program manut may start.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,9 +63,9 @@ pub enum Mode {
     Chat,
     /// oh-my-hermes: a Hermes chat through the bridge, no new program.
     Hermes,
-    /// The agent's own terminal UI in a pseudo-terminal. No built-in opens only this way since Grok became a chat (item
-    /// 101b); every chat agent can still be opened as its terminal, and the page's agent list keeps the kind.
-    #[allow(dead_code)]
+    /// The agent's own terminal UI in a pseudo-terminal, and nothing else. Every chat agent can still be opened as its
+    /// terminal too. pi and OmO keep this mode ([`NO_ASKS`]), so a session of theirs saved before item 170 is read as a
+    /// terminal that has ended, but the app starts them nowhere since then ([`launch_with`]).
     Terminal,
 }
 
@@ -61,14 +76,18 @@ pub const AGENTS: [Agent; 9] = [
     Agent { id: "claude", program: "claude", label: "Claude Code", mode: Mode::Chat },
     Agent { id: "codex", program: "codex", label: "Codex", mode: Mode::Chat },
     // OmO (`omo-ai`, oh-my-openagent on the senpi engine) speaks pi's RPC: `omo --mode rpc`, checked against omo
-    // 5.0.0-beta.65 (get_state, prompt, agent_end; `--session <id>` continues a conversation).
-    Agent { id: "omo", program: "omo", label: "OmO", mode: Mode::Chat },
+    // 5.0.0-beta.65 (get_state, prompt, agent_end; `--session <id>` continues a conversation). The app starts it nowhere
+    // since item 170 (as a chat since item 139): its engine asks only under a preset that is not its default, and its dialog
+    // is not one the app carries as a card yet ([`NO_ASKS`]).
+    Agent { id: "omo", program: "omo", label: "OmO", mode: Mode::Terminal },
     // DSH is DeepSeek Harness (deepseek-ai/deepseek-harness), found only where the harness installs its CLI
     // ([`dsh_harness`]), never another `dsh` on PATH. It ships no terminal profile, so its chat runs one
     // `dsh --profile headless --json` per message ([`dsh_turn_args`], crate::dsh_chat), continued by `--session-id`.
     Agent { id: "dsh", program: "dsh", label: "DSH", mode: Mode::Chat },
     Agent { id: "omh", program: "omh", label: "oh-my-hermes", mode: Mode::Hermes },
-    Agent { id: "pi", program: "pi", label: "pi", mode: Mode::Chat },
+    // pi asks before nothing (its own docs/security.md), so the app starts it nowhere since item 170 ([`NO_ASKS`])
+    Agent { id: "pi", program: "pi", label: "pi", mode: Mode::Terminal },
+    // oh-my-pi's chat is held to its asking mode ([`OMP_CHAT_ARGS`]) and its own settings (crate::omp_asks, item 139)
     Agent { id: "omp", program: "omp", label: "oh-my-pi", mode: Mode::Chat },
     // Grok Build speaks the Agent Client Protocol (`grok agent stdio`, crate::acp_chat, item 101b), held there to its asking
     // mode and its own settings; a session opened as a terminal runs its own TUI, as before.
@@ -119,9 +138,51 @@ pub const CLAUDE_SUGGEST_ARGS: [&str; 2] = ["--prompt-suggestions", "true"];
 /// checked without a sign-in, so those settings are read before the start as well (`acp_chat::GROK_SETTINGS`).
 pub const GROK_CHAT_ARGS: [&str; 4] = ["--permission-mode", "default", "agent", "stdio"];
 
+/// oh-my-pi held to its asking mode (item 139, the sixth security read's H1). omp 18.22.0's own `tools.approvalMode`
+/// defaults to `yolo`, which "auto-approves all tiers" (its settings table, read from its binary and its source at tag
+/// v18.22.0), so a chat started with `--mode rpc` alone ran every command, write and edit with no card. `omp --help` lists
+/// `--approval-mode=<value>  Override tools.approvalMode for this session (always-ask|always-ask-cached|write|yolo)`. Its
+/// `main.ts` applies the flag as a runtime override, which outranks every settings layer (`Settings.getProvenance`: runtime,
+/// then a `--config` overlay, then the project's, then the person's own), and it reads the flag from the first parse of the
+/// command line, before any extension could claim the same name. `always-ask` lets read-only tools run and asks before
+/// every write and every command, as Kit's dial lets a read go alone. Written as one argument, the form the help prints.
+pub const OMP_ASKS: &str = "--approval-mode=always-ask";
+
+/// oh-my-pi's chat: its RPC mode in its asking mode ([`OMP_ASKS`]), with no extension or hook it discovers itself
+/// (`--no-extensions`: "Disable extension discovery (explicit -e paths still work)", `omp --help`) and no language server
+/// or formatter (`--no-lsp`: "Disable LSP tools, formatting, and diagnostics"), item 139b. omp imports a project's own
+/// extensions and hooks as a session starts and has no switch that leaves out only those, so all of them are left out and
+/// the person's own are named again with `-e` and `--hook` ([`crate::omp_asks::own_files`]); and it looks for a language
+/// server and a formatter in the project's own folders first, so they would run the project's code after a step the
+/// person allowed, as item 114 found for OpenCode. What else holds it to the cards (an overlay that denies its `task` tool
+/// and leaves out the project's MCP servers, its own settings read before the start, and a refusal in a folder whose own
+/// tools, plugins or `.env` would still act) is in [`crate::omp_asks`].
+pub const OMP_CHAT_ARGS: [&str; 5] = ["--mode", "rpc", OMP_ASKS, "--no-extensions", "--no-lsp"];
+
+/// The built-in agents the app never starts, as a chat, a lane or a terminal, because they cannot ask the person before a
+/// tool runs (items 139 and 170). pi has no ask at all: "it does not ask for approval before every tool call" (its
+/// `packages/coding-agent/docs/security.md`, pi-mono at cdf7406, pi 1.7.0), and the repository's own pi fixture runs a
+/// command with no dialog. OmO's engine (senpi, `@code-yeongyu/senpi` 2026.11.23, the version omo-ai 5.1.84 names) asks
+/// only under a `--permission-preset` that is not its default (`full-access`, its `docs/security.md`), and its dialog
+/// ("Permission required: …" with Allow once, Allow always, Deny) is not one the pi adapter turns into a card, so its asks
+/// would reach the person as an ordinary choice, outside approval-core. OmO is not installed here to check either against.
+/// Item 139 kept them as their own terminal, but a terminal the app starts is still the app starting an agent that never
+/// asks (the seventh security read), so [`launch_with`], which every start of an agent passes, refuses them with
+/// [`no_ask_path`] before anything is looked up or run; a chat start says so before that too. Their mode stays
+/// [`Mode::Terminal`], so [`chat_args`] has none. A person may still type `pi` in a Shell row themselves: that is their
+/// own act, and the app neither suggests nor starts it. The page keeps the same list (`NO_ASKS` in src/sessions/agents.ts)
+/// and offers them nowhere.
+pub const NO_ASKS: [&str; 2] = ["pi", "omo"];
+
+/// Why an agent of [`NO_ASKS`] did not start (the UI shows it translated, `ss.noAskPath`).
+pub fn no_ask_path(label: &str) -> String {
+    format!("{label} does not ask before it runs a command or changes a file, so Manut AI does not start it.")
+}
+
 /// The fixed arguments that start agent `id` in its structured mode, or `None` when it has none here. These
-/// are the only arguments manut ever adds besides a conversation id ([`resume_args`]). A generic ACP agent's are
-/// its row in [`crate::acp_agents::ACP_LIST`] (`acp` or `--acp`).
+/// are the only arguments manut ever adds besides a conversation id ([`resume_args`]) and, for oh-my-pi, its overlay
+/// ([`crate::omp_asks::overlay_args`]). A generic ACP agent's are its row in [`crate::acp_agents::ACP_LIST`] (`acp` or
+/// `--acp`).
 pub fn chat_args(id: &str) -> Option<&'static [&'static str]> {
     if let Some(e) = acp_agents::entry(id) {
         return Some(e.args);
@@ -130,7 +191,7 @@ pub fn chat_args(id: &str) -> Option<&'static [&'static str]> {
         Mode::Chat => Some(match id {
             "claude" => &CLAUDE_CHAT_ARGS[..],
             "codex" => &["app-server"][..],
-            "pi" | "omp" | "omo" => &["--mode", "rpc"][..],
+            "omp" => &OMP_CHAT_ARGS[..],
             "opencode" => &["acp"][..],
             "grok" => &GROK_CHAT_ARGS[..],
             _ => return None,
@@ -183,10 +244,13 @@ pub fn dsh_turn_args(patch: &Path, session: Option<&str>) -> Result<Vec<OsString
 /// The arguments a TERMINALS session of agent `id` starts with, besides none: `--session-id <uuid>` for a new Claude
 /// Code conversation whose id manut made (`new_session`), so the same conversation can be continued after manut
 /// restarts; `--resume <uuid>` (Claude Code) or `resume <uuid>` (Codex, a thread id it wrote) to continue one; and
-/// the chat-era `--session <uuid>` for OmO ([`resume_args`]). Never both; every id must be a UUID; any other agent
-/// or shape is refused.
+/// the chat-era `--session <uuid>` for OmO ([`resume_args`]; an OmO terminal never starts since item 170, [`launch_with`]).
+/// Never both; every id must be a UUID; any other agent or shape is refused. oh-my-pi's terminal starts in its asking mode
+/// as its chat does ([`OMP_ASKS`], item 139): the app starts that program itself, and omp's own default would run every
+/// tool unasked in its own screen too. Its dialogs are then omp's own, which the person answers there.
 pub fn terminal_args(id: &str, new_session: Option<&str>, resume: Option<&str>) -> Result<Vec<OsString>, String> {
     match (new_session, resume) {
+        (None, None) if id == "omp" => Ok(vec![OMP_ASKS.into()]),
         (None, None) => Ok(Vec::new()),
         (Some(_), Some(_)) => Err("a new conversation or one to continue, not both".into()),
         (Some(s), None) => {
@@ -689,11 +753,19 @@ pub fn launch_for(id: &str) -> Result<(Vec<OsString>, OsString), String> {
     launch_with(id, &crate::providers::stored_here(id))
 }
 
-/// [`launch_for`] with agent `id`'s Providers settings `mine`: refused when the person turned it off, before anything is
-/// looked for or run; the program is the path they set (checked again now), else the one found as always. Nothing else of
-/// `mine` changes the launch: the person's arguments go after the app's ([`crate::providers::extra_args`]).
+/// [`launch_for`] with agent `id`'s Providers settings `mine`: refused for an agent that cannot ask before a tool runs
+/// ([`NO_ASKS`], item 170) and when the person turned it off, before anything is looked for or run; the program is the
+/// path they set (checked again now), else the one found as always. Nothing else of `mine` changes the launch: the
+/// person's arguments go after the app's ([`crate::providers::extra_args`]).
+///
+/// This is the one place every start of an agent passes (a terminal, a chat or lane, DeepSeek Harness's turns, a title,
+/// Buddy), so the refusal of pi and OmO is here and covers each of them, and any path added later.
 pub fn launch_with(id: &str, mine: &crate::providers::Stored) -> Result<(Vec<OsString>, OsString), String> {
     let a = agent(id).ok_or_else(|| format!("unknown agent \"{id}\""))?;
+    // pi and OmO never start, whichever path asked and whatever Settings › Providers holds for them (item 170).
+    if NO_ASKS.contains(&a.id) {
+        return Err(no_ask_path(a.label));
+    }
     crate::providers::may_start(a.label, mine)?;
     program_for(id, mine)
 }
@@ -922,6 +994,8 @@ struct Live {
     writer_done: Arc<AtomicBool>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     pid: Option<u32>,
+    /// The child's original identity is kept before its reaper can release the pid.
+    started: Option<u64>,
     exited: Arc<AtomicBool>,
     /// Its output on the way to the page.
     out: Arc<Out>,
@@ -971,6 +1045,10 @@ pub(crate) const FLOW_LOW: u64 = 1024 * 1024;
 
 /// Every running session of this app. Dropped sessions are stopped; [`Sessions::close_all`] runs on exit.
 pub struct Sessions {
+    #[cfg(target_os = "macos")]
+    daemon: Mutex<Option<crate::term_daemon::client::Backend>>,
+    #[cfg(target_os = "macos")]
+    remote: Mutex<HashMap<u32, daemon::Remote>>,
     live: Mutex<HashMap<u32, Live>>,
     next: AtomicU32,
     /// (high, low) of each new session's output credit
@@ -984,6 +1062,10 @@ pub struct Sessions {
 impl Default for Sessions {
     fn default() -> Sessions {
         Sessions {
+            #[cfg(target_os = "macos")]
+            daemon: Mutex::new(None),
+            #[cfg(target_os = "macos")]
+            remote: Mutex::default(),
             live: Mutex::default(),
             next: AtomicU32::new(0),
             marks: (FLOW_HIGH, FLOW_LOW),
@@ -1040,14 +1122,25 @@ impl Sessions {
         Arc::new(Sessions::default())
     }
 
+    /// Select the dormant daemon backend only for eligible terminal starts and only behind the saved switch.
+    pub fn for_app(home: PathBuf) -> Arc<Sessions> {
+        let sessions = Self::new();
+        #[cfg(target_os = "macos")]
+        if !crate::app_store::APP_STORE && home.is_absolute() { *sessions.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::new(home)); }
+        #[cfg(not(target_os = "macos"))]
+        let _ = home;
+        sessions
+    }
+
     /// Sessions whose readers hold off at `high` and read again at `low` (the bench's sweep).
     #[cfg(all(test, unix))]
     pub(crate) fn with_marks(high: u64, low: u64) -> Arc<Sessions> {
         Arc::new(Sessions { marks: (high, low), ..Sessions::default() })
     }
 
-    /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it only through
-    /// [`Sessions::start_agent`], so argv always comes from the allow-list (tests use it directly).
+    /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it through [`Sessions::start_agent`]
+    /// (argv from the allow-list), [`Sessions::start_shell`] (the person's own shell) and `lane_scripts::execute`, whose argv
+    /// is a fixed `/bin/sh` wrapper around commands the person allowed by their exact text (item 145). Tests use it directly.
     pub(crate) fn spawn<F>(
         &self,
         argv: Vec<OsString>,
@@ -1062,6 +1155,21 @@ impl Sessions {
         F: FnMut(Output) + Send + 'static,
     {
         self.spawn_cmd(command_for(argv, cwd, path_env, account_env), cwd, account_env, cols, rows, sink)
+    }
+
+    fn spawn_kept<F>(&self, label: &str, cmd: CommandBuilder, cwd: &Path, env: &[(String, String)], cols: u16, rows: u16, sink: F) -> Result<u32, String>
+    where F: FnMut(Output) + Send + 'static {
+        #[cfg(target_os = "macos")]
+        {
+            // v1 carries UTF-8 strings. Preserve the local launch rather than silently dropping an OS variable.
+            let unicode = cmd.get_argv().iter().all(|v| v.to_str().is_some()) && cwd.to_str().is_some()
+                && cmd.get_env("PATH").is_none_or(|v| v.to_str().is_some())
+                && std::env::vars_os().all(|(k, v)| k.to_str().is_some() && v.to_str().is_some());
+            let client = if unicode { self.daemon.lock().unwrap().as_mut().and_then(|b| b.get()) } else { None };
+            if let Some(client) = client { return self.spawn_remote(label, cmd, cwd, cols, rows, client, sink); }
+        }
+        let _ = label;
+        self.spawn_cmd(cmd, cwd, env, cols, rows, sink)
     }
 
     /// [`Sessions::spawn`] with the command already built (gh's sign-in: [`gh_login_command`]).
@@ -1080,6 +1188,7 @@ impl Sessions {
         let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let killer = child.clone_killer();
         let pid = child.process_id();
+        let started = pid.and_then(crate::running::process_start);
         let exited = Arc::new(AtomicBool::new(false));
         let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
 
@@ -1116,7 +1225,7 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), cwd: cwd.to_path_buf() });
+        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, started, exited, out, account_env: account_env.to_vec(), cwd: cwd.to_path_buf() });
         Ok(id)
     }
 
@@ -1124,9 +1233,13 @@ impl Sessions {
     /// commands that keep running are read from ([`crate::running`]). With [`crate::agent_chat::ChatSessions::roots`] it
     /// is the one place that names which processes are this app's own, so nothing outside the trees under these is ever
     /// read or stopped. A session that ended is not listed (its pid may be someone else's by now).
-    pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf)> {
+    pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
         let g = self.live.lock().unwrap();
-        g.iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).filter_map(|(id, l)| Some((*id, l.pid?, l.cwd.clone()))).collect()
+        let mut roots: Vec<_> = g.iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).filter_map(|(id, l)| Some((*id, l.pid?, l.cwd.clone(), l.started))).collect();
+        drop(g);
+        #[cfg(target_os = "macos")]
+        roots.extend(self.remote_roots());
+        roots
     }
 
     /// Start allow-listed agent `agent` in `cwd`. Anything not in [`AGENTS`] is refused before a process
@@ -1153,9 +1266,9 @@ impl Sessions {
         self.start_agent_mine(agent_id, cwd, new_session, resume, link, account_env, &mine, cols, rows, sink)
     }
 
-    /// [`Sessions::start_agent`] with the agent's Providers settings `mine`, read once for the whole start: turned off, it
-    /// starts nothing; its home and variables come before the app's own variables (which win), and its arguments after
-    /// every argument added here.
+    /// [`Sessions::start_agent`] with the agent's Providers settings `mine`, read once for the whole start: turned off, or
+    /// pi or OmO (item 170), it starts nothing ([`launch_with`] refuses before any process); its home and variables come
+    /// before the app's own variables (which win), and its arguments after every argument added here.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_agent_mine<F>(
         &self,
@@ -1177,27 +1290,56 @@ impl Sessions {
         if agent_id == "dsh" {
             return Err("DeepSeek Harness has no terminal view here".into());
         }
-        let extra = terminal_args(agent_id, new_session, resume)?;
         let link_env = terminal_env(agent_id, link)?;
+        // Refuse agents that cannot ask before reading a saved conversation's arguments, so every restore says why.
         let (mut argv, path_env) = launch_with(agent_id, mine)?;
+        let extra = terminal_args(agent_id, new_session, resume)?;
         let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
         let mut env = crate::providers::session_env(agent_id, mine, account_env, true);
+        if agent_id == "claude" && crate::claude_usage::RelayHost::current().enabled() {
+            env.retain(|(k, _)| k != crate::terminal_status::ENV);
+            env.push((crate::terminal_status::ENV.into(), crate::terminal_status::new_key()));
+        }
         env.extend(link_env);
         argv.extend(extra);
         // Claude Code's status line runs manut's relay, which records the usage it reports and runs the person's own
         // status line unchanged (`claude_usage.rs`; Claude Code with the person's own status line, on macOS and Linux
-        // outside an AppImage). It reads the home the session runs with: an added account's, else the one set here.
-        let home_env = crate::providers::session_env(agent_id, mine, account_env, false);
+        // outside an AppImage). The same one-session settings add silent lifecycle hooks, with a distinct run key.
+        // It reads the home the session runs with: an added account's, else the one set here.
+        let mut home_env = crate::providers::session_env(agent_id, mine, account_env, false);
+        home_env.retain(|(k, _)| k != crate::terminal_status::ENV);
+        home_env.extend(env.iter().filter(|(k, _)| k == crate::terminal_status::ENV).cloned());
         argv.extend(crate::claude_usage::terminal_args(agent_id, cwd, &home_env, &crate::claude_usage::RelayHost::current()));
         // the person's own arguments, last
         argv.extend(crate::providers::extra_args(agent_id, mine, through_cmd)?);
-        self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)
+        self.spawn_kept(agent_id, command_for(argv, cwd, Some(path_env), &env), cwd, &env, cols, rows, sink)
+    }
+
+    /// Only this PTY's run key is read, never a path supplied by the page or the hook payload.
+    pub fn terminal_state(&self, id: u32, home: &Path) -> Option<crate::terminal_status::Record> {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            if remote.exited.load(Ordering::SeqCst) { return None; }
+            return crate::terminal_status::read(home, remote.record.meta.run_key.as_deref()?);
+        }
+        let live = self.live.lock().ok()?;
+        let l = live.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
+        let (_, key) = l.account_env.iter().find(|(k, _)| k == crate::terminal_status::ENV)?;
+        crate::terminal_status::read(home, key)
     }
 
     /// The conversation the Codex in the foreground of session `id` holds open ([`crate::fg::codex_conversation`]), in
     /// the Codex home the session started with (its account's, else the CLI's own: rule 30's
     /// [`crate::past_chats::cli_home`]); `None` while it holds none, or once the session ended. Only the id comes back.
     pub fn codex_conversation(&self, id: u32, user_home: &Path) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            if remote.exited.load(Ordering::SeqCst) { return None; }
+            let fg = remote.client.foreground(&remote.record.id)?;
+            let env: Vec<_> = remote.record.meta.codex_home.iter().map(|p| ("CODEX_HOME".into(), p.clone())).collect();
+            let root = crate::past_chats::cli_home(user_home, "codex", &env, &|k| std::env::var(k).ok())?;
+            return crate::fg::codex_conversation(fg, &root);
+        }
         let (fg, env) = {
             let g = self.live.lock().unwrap();
             let l = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
@@ -1217,10 +1359,24 @@ impl Sessions {
     where
         F: FnMut(Output) + Send + 'static,
     {
+        self.start_shell_as(cwd, shell, home, cols, rows, true, sink)
+    }
+
+    /// The same, saying whether the terminal helper may keep it. A TERMINALS Shell row's shell may (`kept`): its row saves the helper's
+    /// name for it and a later page takes it up again (item 153f). The bottom panel's shell runs in the app, as scripts and sign-in
+    /// do, until a later item adopts panel tabs: it has no row to come back to, so a shell the helper kept for it would run on with no
+    /// owner after every reload and every quit with Keep, and pile up until the helper refused new terminals.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_shell_as<F>(&self, cwd: Option<&str>, shell: Option<&str>, home: &Path, cols: u16, rows: u16, kept: bool, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
+    where
+        F: FnMut(Output) + Send + 'static,
+    {
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
         let at = shell_cwd(cwd, home);
-        Ok((self.spawn(argv, &at, None, &[], cols, rows, sink)?, at, missing))
+        let command = command_for(argv, &at, None, &[]);
+        let id = if kept { self.spawn_kept("shell", command, &at, &[], cols, rows, sink)? } else { self.spawn_cmd(command, &at, &[], cols, rows, sink)? };
+        Ok((id, at, missing))
     }
 
     /// Settings › Accounts › GitHub "Sign in to another account": gh's own sign-in (`gh auth login`, or with
@@ -1243,6 +1399,10 @@ impl Sessions {
     /// Queue `data` for session `id`'s writer thread. Never blocks: a program that is not reading its
     /// input makes this fail once the queue is full.
     pub fn write(&self, id: u32, data: &[u8]) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            return remote.client.send(crate::term_daemon::messages::Message::Input { id: remote.record.id.clone(), tape: 0 }, data);
+        }
         let input = self.live.lock().unwrap().get(&id).ok_or("no such session")?.input.clone();
         match input.try_send(data.to_vec()) {
             Ok(()) => Ok(()),
@@ -1254,12 +1414,27 @@ impl Sessions {
     /// The page has drawn `bytes` more of session `id`'s output: credit for its reader ([`FLOW_HIGH`]). A session
     /// that is gone takes none.
     pub fn ack(&self, id: u32, bytes: u64) {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            let _ = remote.client.send(crate::term_daemon::messages::Message::Ack { id: remote.record.id.clone(), bytes }, &[]);
+            return;
+        }
         if let Some(s) = self.live.lock().unwrap().get(&id) {
             s.out.flow.ack(bytes);
         }
     }
 
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            // an ended program has no terminal to resize: the page's size changes after the end are told nothing (the helper drops
+            // a resize for a program that cannot take one, as it drops any frame for one program alone; train 18 review)
+            if remote.exited.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            let size = clamp_size(cols, rows);
+            return remote.client.send(crate::term_daemon::messages::Message::Resize { id: remote.record.id.clone(), size: crate::term_daemon::records::Size { rows: size.rows, cols: size.cols } }, &[]);
+        }
         let g = self.live.lock().unwrap();
         let s = g.get(&id).ok_or("no such session")?;
         s.master.resize(clamp_size(cols, rows)).map_err(|e| e.to_string())
@@ -1267,19 +1442,69 @@ impl Sessions {
 
     /// Stop the session's program (hang-up, then a hard kill after a grace period) and forget it.
     pub fn close(&self, id: u32) {
+        #[cfg(target_os = "macos")]
+        let remote = self.remote.lock().unwrap().remove(&id);
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = remote {
+            remote.client.close(&remote.record.id);
+            return;
+        }
         let live = self.live.lock().unwrap().remove(&id);
         if let Some(s) = live {
             named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(1500)));
         }
     }
 
-    /// Stop every session now (the app is quitting).
+    /// A lane script has a deadline and its folder may go next. Finish synchronously, including background children of a
+    /// shell that already exited, before reporting completion. Only the group is signalled after the leader was reaped.
+    pub(crate) fn finish_script(&self, id: u32) {
+        let live = self.live.lock().unwrap().remove(&id);
+        if let Some(s) = live {
+            #[cfg(unix)]
+            if let Some(pid) = s.pid.filter(|p| *p > 1) {
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+            }
+            stop(s, Duration::ZERO);
+        }
+    }
+
+    /// Stop every session now, those the helper keeps included (the app is quitting and the person chose Stop, or a test).
     pub fn close_all(&self) {
+        #[cfg(target_os = "macos")]
+        self.close_kept();
+        self.close_local();
+    }
+
+    /// What a quit does with this app's sessions: Keep lets go of the helper's, which run on, and ends the rest of the
+    /// app's own; Stop ends everything. Which of them is the person's answer ([`crate::term_daemon::page::exit_choice`]).
+    pub fn quit(&self, keep: bool) {
+        #[cfg(target_os = "macos")]
+        if keep {
+            self.detach_kept();
+            self.close_local();
+            return;
+        }
+        let _ = keep;
+        self.close_all();
+    }
+
+    /// Stop every session this app itself holds (a script, a sign-in, a terminal the helper does not keep). The helper's
+    /// are not touched: they are let go of by [`Sessions::detach_kept`] or ended by [`Sessions::close_all`], by a press.
+    pub fn close_local(&self) {
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();
         let handles: Vec<_> = all.into_iter().map(|(id, s)| named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(400)))).collect();
         for h in handles {
             let _ = h.join();
         }
+    }
+
+    /// What a page load does (the page's reset): whatever an earlier page left running that the helper does not keep ends,
+    /// as it always has ("a reloaded window leaves nothing running unseen"), and the terminals the helper keeps are let
+    /// go of and never ended, so the new page can adopt them (`daemon_adopt`). Ending them is a press, never a reload.
+    pub fn close_unkept(&self) {
+        #[cfg(target_os = "macos")]
+        self.detach_kept();
+        self.close_local();
     }
 
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or
@@ -1308,7 +1533,11 @@ impl Sessions {
 
     #[cfg(test)]
     pub fn count(&self) -> usize {
-        self.live.lock().unwrap().len()
+        let count = self.live.lock().unwrap().len();
+        #[cfg(target_os = "macos")]
+        return count + self.remote.lock().unwrap().len();
+        #[cfg(not(target_os = "macos"))]
+        count
     }
 
     /// Bytes session `id`'s page was handed and has not acknowledged.
@@ -1355,6 +1584,15 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
                 Some(l) if !l.exited.load(Ordering::SeqCst) => Some((l.foreground(), l.out.io.load(Ordering::Relaxed))),
                 _ => None,
             }));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let remote = s.remote.lock().unwrap().clone();
+            for (watch, at) in watches.iter().zip(seen.iter_mut()) {
+                if let Some(r) = remote.get(&watch.id).filter(|r| !r.exited.load(Ordering::SeqCst)) {
+                    *at = Some((r.client.foreground(&r.record.id), r.client.io()));
+                }
+            }
         }
         let now = Instant::now();
         let mut i = 0;
@@ -1870,6 +2108,17 @@ mod job {
 
 #[cfg(test)]
 mod tests {
+    fn test_backends() -> Vec<Sessions> {
+        let mut backends = vec![Sessions::default()];
+        #[cfg(target_os = "macos")]
+        {
+            let daemon = Sessions::default();
+            *daemon.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::connected(crate::term_daemon::terminals::test_client()));
+            backends.push(daemon);
+        }
+        backends
+    }
+
     use super::*;
     use std::collections::HashSet;
 
@@ -1927,10 +2176,10 @@ mod tests {
             [
                 ("claude", Mode::Chat),
                 ("codex", Mode::Chat),
-                ("omo", Mode::Chat),
+                ("omo", Mode::Terminal),
                 ("dsh", Mode::Chat),
                 ("omh", Mode::Hermes),
-                ("pi", Mode::Chat),
+                ("pi", Mode::Terminal),
                 ("omp", Mode::Chat),
                 ("grok", Mode::Chat),
                 ("opencode", Mode::Chat)
@@ -1941,9 +2190,20 @@ mod tests {
             ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--replay-user-messages", "--setting-sources", "user"]
         );
         assert_eq!(chat_args("codex").unwrap(), ["app-server"]);
-        assert_eq!(chat_args("pi").unwrap(), ["--mode", "rpc"]);
-        assert_eq!(chat_args("omp").unwrap(), ["--mode", "rpc"]);
-        assert_eq!(chat_args("omo").unwrap(), ["--mode", "rpc"]);
+        // item 139: oh-my-pi's chat is its RPC mode in its asking mode, the flag as one argument (`omp --help`'s form), and
+        // no other approval mode is ever named
+        // item 139b: no extension, hook, language server or formatter it finds itself (the person's own are named at the start)
+        assert_eq!(chat_args("omp").unwrap(), ["--mode", "rpc", "--approval-mode=always-ask", "--no-extensions", "--no-lsp"]);
+        for loose in ["yolo", "write", "--auto-approve", "--yolo", "--plan-yolo"] {
+            assert!(!chat_args("omp").unwrap().iter().any(|a| a.contains(loose)), "{loose}");
+        }
+        // pi and OmO cannot ask before a tool runs: no chat at all, and since item 170 no start anywhere, with a reason
+        assert_eq!(NO_ASKS, ["pi", "omo"]);
+        for id in NO_ASKS {
+            assert_eq!(agent(id).map(|a| a.mode), Some(Mode::Terminal), "{id}");
+            assert!(chat_args(id).is_none(), "{id}");
+        }
+        assert_eq!(no_ask_path("pi"), "pi does not ask before it runs a command or changes a file, so Manut AI does not start it.");
         assert_eq!(chat_args("opencode").unwrap(), ["acp"]);
         // the generic ACP agents: the list drives both the allow-list row and the one argument that starts its ACP
         // server, as 0.2.8 had them (Gemini's `--experimental-acp` is deprecated)
@@ -2081,6 +2341,7 @@ mod tests {
     /// A New session may open any agent as its terminal (the person picks Chat or Terminal), so `start_agent` takes
     #[test]
     fn terminal_args_take_only_a_new_claude_id_or_a_claude_or_codex_one_to_continue() {
+        for s in test_backends() {
         let id = "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70";
         let x = "01a1d060-4ab7-72b2-b02b-1dbee1d5f52c";
         let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
@@ -2088,6 +2349,12 @@ mod tests {
         assert_eq!(terminal_args("claude", Some(id), None).unwrap(), os(&["--session-id", id]));
         assert_eq!(terminal_args("claude", None, Some(id)).unwrap(), os(&["--resume", id]));
         assert_eq!(terminal_args("codex", None, Some(x)).unwrap(), os(&["resume", x]));
+        // item 139: oh-my-pi's terminal starts in its asking mode, written as the one argument its help prints; no other
+        // agent's terminal gets it, and none gets a mode that skips asks
+        assert_eq!(terminal_args("omp", None, None).unwrap(), os(&["--approval-mode=always-ask"]));
+        for agent in ["claude", "codex", "omo", "pi", "grok", "opencode", "gemini", "omh"] {
+            assert_eq!(terminal_args(agent, None, None).unwrap(), Vec::<OsString>::new(), "{agent}");
+        }
         // never both, and a new id only for Claude Code
         assert!(terminal_args("claude", Some(id), Some(id)).is_err());
         for agent in ["codex", "grok", "pi", "omp", "omh", "opencode", "shell", "gemini"] {
@@ -2101,10 +2368,10 @@ mod tests {
             assert!(terminal_args("claude", None, Some(bad)).is_err(), "{bad:?}");
             assert!(terminal_args("codex", None, Some(bad)).is_err(), "{bad:?}");
         }
-        let s = Sessions::default();
         assert!(s.start_agent("claude", &std::env::temp_dir(), Some("--dangerously-skip-permissions"), None, None, &[], 80, 24, |_| {}).is_err());
         assert!(s.start_agent("codex", &std::env::temp_dir(), None, Some("--yolo"), None, &[], 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
+        }
     }
 
     /// An oh-my-hermes terminal gets its row's link id as `MANUT_TERMINAL_LINK` (OMH reopens the session it dropped in
@@ -2144,32 +2411,176 @@ mod tests {
         assert_eq!(cmd.get_argv(), &argv(), "the link changes no argument");
     }
 
-    /// every allow-listed id except `dsh` (DeepSeek Harness ships no terminal profile). The folder is relative, so
-    /// `spawn` refuses it after the program is resolved and no process ever starts, installed or not.
+    /// every allow-listed id except `dsh` (DeepSeek Harness ships no terminal profile) and the agents that cannot ask
+    /// ([`NO_ASKS`], item 170). The folder is relative, so `spawn` refuses it after the program is resolved and no process
+    /// ever starts, installed or not.
     #[test]
     fn start_agent_accepts_every_allow_listed_agent_for_a_terminal_except_dsh() {
-        let s = Sessions::default();
+        for s in test_backends() {
         for a in AGENTS.iter().chain(crate::acp_agents::ACP_LIST.iter().map(|e| &e.agent)) {
             let err = s.start_agent(a.id, Path::new("relative/dir"), None, None, None, &[], 80, 24, |_| {}).unwrap_err();
             if a.id == "dsh" {
                 assert!(err.contains("no terminal view"), "{err}");
+            } else if NO_ASKS.contains(&a.id) {
+                assert_eq!(err, no_ask_path(a.label));
             } else {
                 assert!(!err.contains("unknown agent") && !err.contains("no terminal view"), "{}: {err}", a.id);
                 assert!(err.contains("not installed") || err.contains("not a folder"), "{}: {err}", a.id);
             }
         }
         assert_eq!(s.count(), 0);
+        }
     }
 
     #[test]
     fn start_agent_refuses_an_unknown_id_before_any_process() {
-        let s = Sessions::default();
+        for s in test_backends() {
         let tmp = std::env::temp_dir();
         for bad in ["/bin/sh", "kilo"] {
             let err = s.start_agent(bad, &tmp, None, None, None, &[], 80, 24, |_| {}).unwrap_err();
             assert_eq!(err, format!("unknown agent \"{bad}\""));
         }
         assert_eq!(s.count(), 0);
+        }
+    }
+
+    /// A stand-in program for the item 170 tests: run, it writes the arguments it was given to `<name>.ran` beside itself, so
+    /// a test can tell whether a start reached a process at all. It is set as the agent's program on Settings › Providers
+    /// (`Stored::path`), which every start reads, so a start that got past its checks would run it.
+    #[cfg(unix)]
+    fn stand_in(dir: &Path, name: &str) -> (crate::providers::Stored, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let prog = dir.join(name);
+        let ran = dir.join(format!("{name}.ran"));
+        std::fs::write(&prog, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{r}.tmp'\nmv '{r}.tmp' '{r}'\n", r = ran.display())).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (crate::providers::Stored { path: prog.to_string_lossy().into_owned(), ..crate::providers::Stored::default() }, ran)
+    }
+
+    /// A folder of its own for one item 170 test, canonical (macOS's temporary folder is reached through a link).
+    #[cfg(unix)]
+    fn no_ask_dir(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("manut-noask-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base.canonicalize().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_hook_records_belong_to_a_pty_run_not_a_resumed_conversation() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = no_ask_dir("terminal-state");
+        let program = dir.join("stand-in");
+        std::fs::write(&program, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PWD/$MANUT_TERMINAL_STATUS.args.tmp\"\nmv \"$PWD/$MANUT_TERMINAL_STATUS.args.tmp\" \"$PWD/$MANUT_TERMINAL_STATUS.args\"\nread line\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mine = crate::providers::Stored { path: program.to_string_lossy().into_owned(), ..Default::default() };
+        let config = [("CLAUDE_CONFIG_DIR".into(), dir.join("config").to_string_lossy().into_owned()),
+            (crate::terminal_status::ENV.into(), "not-the-apps-key".into())];
+        let s = Sessions::default();
+        let conversation = "12345678-1234-4234-8234-123456789abc";
+        let a = s.start_agent_mine("claude", &dir, None, Some(conversation), None, &config, &mine, 80, 24, |_| {}).unwrap();
+        let b = s.start_agent_mine("claude", &dir, None, Some(conversation), None, &config, &mine, 80, 24, |_| {}).unwrap();
+        let key = |id| s.live.lock().unwrap().get(&id).unwrap().account_env.iter().find(|(k, _)| k == crate::terminal_status::ENV).unwrap().1.clone();
+        let (ka, kb) = (key(a), key(b));
+        assert_ne!(ka, kb);
+        for run in [&ka, &kb] {
+            let args = dir.join(format!("{run}.args"));
+            assert!(wait_for(|| args.exists()));
+            let text = std::fs::read_to_string(args).unwrap();
+            let words: Vec<_> = text.lines().collect();
+            assert_eq!(&words[..3], ["--resume", conversation, "--settings"]);
+            let settings: serde_json::Value = serde_json::from_str(words[3]).unwrap();
+            let hook = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].as_str().unwrap();
+            assert!(hook.ends_with(&format!("--terminal-status-relay {run} working")));
+            assert!(settings.get("statusLine").is_none());
+        }
+        let dest = crate::terminal_status::path(&dir, &ka).unwrap();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, r#"{"state":"needs_you","at":152}"#).unwrap();
+        assert_eq!(s.terminal_state(a, &dir).unwrap().state, crate::terminal_status::State::NeedsYou);
+        assert!(s.terminal_state(b, &dir).is_none());
+        assert!(s.terminal_state(u32::MAX, &dir).is_none());
+        s.close(a);
+        assert!(s.terminal_state(a, &dir).is_none());
+        s.close_all();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Item 170 (the seventh security read): pi and OmO are refused in [`launch_with`], the one place every start of an agent
+    /// passes, in the person's words, before a program is looked for: with a program path set for them on Settings ›
+    /// Providers, turned on or turned off. The same stand-in set for Grok is found, so the refusal is theirs alone.
+    #[cfg(unix)]
+    #[test]
+    fn launch_with_refuses_pi_and_omo_before_a_program_is_looked_for() {
+        let dir = no_ask_dir("launch");
+        for (id, label) in [("pi", "pi"), ("omo", "OmO")] {
+            let (mine, ran) = stand_in(&dir, id);
+            assert_eq!(launch_with(id, &mine).unwrap_err(), no_ask_path(label), "{id}");
+            let off = crate::providers::Stored { off: true, ..mine.clone() };
+            assert_eq!(launch_with(id, &off).unwrap_err(), no_ask_path(label), "{id} turned off says why it never starts");
+            assert_eq!(launch_with(id, &crate::providers::Stored::default()).unwrap_err(), no_ask_path(label), "{id} found as always");
+            assert!(!ran.exists(), "{id}");
+        }
+        let (grok, _) = stand_in(&dir, "grok");
+        assert_eq!(launch_with("grok", &grok).unwrap().0, [OsString::from(dir.join("grok"))]);
+        // the only other runner of an agent's program, the page's version and sign-in reads, names neither of them
+        for id in NO_ASKS {
+            assert!(!crate::providers::VERSION_AGENTS.contains(&id) && !crate::providers::SIGNIN_AGENTS.contains(&id), "{id}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 170: a terminal of pi or OmO never starts a process, whichever part of the app asks the shell for one through
+    /// `session_start` (`Sessions::start_agent`): the + menu's In a terminal, a row's New terminal here, Settings › Accounts'
+    /// sign-in terminal (with an added account's home) or a terminal saved before this item. The stand-in set as their program
+    /// is never run, no session is made, and the refusal says why. The same stand-in as Grok's terminal runs, so the test
+    /// would see a start.
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_of_pi_or_omo_never_starts_a_process() {
+        for s in test_backends() {
+        let dir = no_ask_dir("term");
+        let account = [("PI_CODING_AGENT_DIR".to_string(), dir.join("account").to_string_lossy().into_owned())];
+        let mut ran_files = Vec::new();
+        for (id, label) in [("pi", "pi"), ("omo", "OmO")] {
+            let (mine, ran) = stand_in(&dir, id);
+            for env in [&[][..], &account[..]] {
+                assert_eq!(s.start_agent_mine(id, &dir, None, None, None, env, &mine, 80, 24, |_| {}).unwrap_err(), no_ask_path(label), "{id}");
+            }
+            ran_files.push(ran);
+        }
+        assert_eq!(s.count(), 0);
+        let (grok, grok_ran) = stand_in(&dir, "grok");
+        s.start_agent_mine("grok", &dir, None, None, None, &[], &grok, 80, 24, |_| {}).unwrap();
+        assert!(wait_for(|| grok_ran.exists()), "the stand-in runs when a start is allowed");
+        for ran in &ran_files {
+            assert!(!ran.exists(), "{}", ran.display());
+        }
+        s.close_all();
+        let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Item 170: an OmO session saved while OmO had a chat (before item 139) holds a conversation id, which a restore or a
+    /// Restart would continue with `--session <id>`: that start is refused too, before any process, and so is one continuing
+    /// a conversation of pi's (pi has no such argument).
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_omo_or_pi_terminal_continuing_a_conversation_never_starts() {
+        for s in test_backends() {
+        let dir = no_ask_dir("resume");
+        let id = "01a1c85a-703a-72fe-ae88-c1f9ffb5c249";
+        let (omo, omo_ran) = stand_in(&dir, "omo");
+        assert_eq!(resume_args("omo", id).unwrap(), [OsString::from("--session"), OsString::from(id)], "the argument it would have had");
+        assert_eq!(s.start_agent_mine("omo", &dir, None, Some(id), None, &[], &omo, 80, 24, |_| {}).unwrap_err(), no_ask_path("OmO"));
+        let (pi, pi_ran) = stand_in(&dir, "pi");
+        assert_eq!(s.start_agent_mine("pi", &dir, None, Some(id), None, &[], &pi, 80, 24, |_| {}).unwrap_err(), no_ask_path("pi"));
+        assert_eq!(s.count(), 0);
+        thread::sleep(Duration::from_millis(200));
+        assert!(!omo_ran.exists() && !pi_ran.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
@@ -2514,7 +2925,8 @@ mod tests {
         // the one that ended is not listed: its number may be someone else's by now
         let roots = s.roots();
         assert_eq!(roots.len(), 1, "{roots:?}");
-        let (id, pid, folder) = &roots[0];
+        let (id, pid, folder, started) = &roots[0];
+        assert!(started.is_some());
         assert_eq!(*id, running);
         assert!(*pid > 1);
         assert_eq!(folder, &std::env::temp_dir().canonicalize().unwrap());
@@ -3106,6 +3518,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn providers_settings_reach_a_terminal_after_the_apps_own_arguments() {
+        for s in test_backends() {
         use crate::providers::{Stored, Var};
         use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("manut-prov-term-{}", std::process::id()));
@@ -3116,7 +3529,6 @@ mod tests {
         let seen = dir.join("seen.txt");
         std::fs::write(&prog, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{s}.tmp'\nprintf 'VAR=%s\\n' \"$MY_TOKEN\" >> '{s}.tmp'\nmv '{s}.tmp' '{s}'\n", s = seen.display())).unwrap();
         std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let s = Sessions::default();
         let id = "019a1c3b-9f55-7542-900c-c5f4dc80eefa";
         let off = Stored { off: true, path: prog.to_string_lossy().into_owned(), ..Stored::default() };
         assert!(s.start_agent_mine("codex", &dir, None, Some(id), None, &[], &off, 80, 24, |_| {}).unwrap_err().contains("turned off"));
@@ -3131,6 +3543,7 @@ mod tests {
         assert!(s.start_agent_mine("codex", &dir, None, None, None, &[], &bad, 80, 24, |_| {}).unwrap_err().contains("arg_skips:--ask-for-approval"));
         s.close_all();
         let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// The real check on a developer machine: `claude --version` / `codex --version` through the same

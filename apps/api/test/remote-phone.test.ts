@@ -7,12 +7,17 @@ import type { RelaySocket } from "../../desktop/src/remote/link";
 import { PHONE_COMMAND_CHARS, type SourceApproval } from "../../desktop/src/remote/project";
 import { FakeChats, PLAIN } from "../../desktop/src/remote/testkit/chats";
 import { TestAuthenticator } from "../../desktop/src/remote/testkit/phone";
-import { liveBackend } from "../../web/src/app/mac/live";
-import type { PairStep } from "../../web/src/app/mac/pair";
+import {
+  liveBackend,
+  type MacBackend,
+  type MacLink,
+  MacRemote,
+  type MacView,
+  type Message,
+  type PairStep,
+  type PhoneSocket,
+} from "@manut/machine-client";
 import { PasskeyCancelled, type Passkeys } from "../../web/src/app/mac/passkeys";
-import type { PhoneSocket } from "../../web/src/app/mac/relay";
-import { type MacBackend, MacRemote, type MacView } from "../../web/src/app/mac/remote";
-import type { MacLink, Message } from "../../web/src/app/mac/session";
 import { memoryVault } from "../../web/src/app/mac/vault";
 
 /// The phone's side of reaching the Mac (item 78c, apps/web/src/app/mac/), run against the REAL relay object in workerd
@@ -441,6 +446,65 @@ describe("the phone and the Mac through the real relay", () => {
     expect(exchanges.at(-1)!.got).toEqual({ t: "done", id: expect.any(Number) });
     expect(answers().at(-1)).toEqual({ action: "answer", chat: "buddy", ask: "q-1", by: kept.deviceId, answer: "Friday" });
     phone.dispose();
+    mac.turnOff();
+  }, 30_000);
+
+  it("turns on notifications: the push address reaches the Mac inside the channel, and the relay only from the Mac", async () => {
+    const carried: Carried[] = [];
+    const { mac, chats } = await macOnRelay(carried);
+    const endpoint = "https://web.push.apple.com/QGuQyavXutnMH8iVgwGGgVwKbd5Wfa1DXQWCeQGAkdaBJgJ1wUtklzp9KgAoWwPb";
+    const subscribed: string[] = [];
+    let current: string | null = null;
+    const phone = new MacRemote(
+      liveBackend({
+        origin: ORIGIN,
+        connect: (url) => socketTo(new URL(url.replace(/^wss:/, "https:")).pathname, "phone", carried),
+        vault: memoryVault(),
+        passkeys: standInPasskeys(new TestAuthenticator(0xd4)),
+        relay: async () => "on",
+        pushKey: async () => "B".padEnd(87, "x"),
+        push: {
+          supported: () => true,
+          current: async () => current,
+          subscribe: async (key) => {
+            subscribed.push(key);
+            current = endpoint;
+            return { ok: true, endpoint };
+          },
+          unsubscribe: async () => {
+            current = null;
+          },
+        },
+        name: NAME,
+        label: "Your Mac",
+      }),
+    );
+    await phone.start();
+    await pairThrough(mac, phone);
+    await vi.waitFor(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
+    expect(paired(phone.view)!.notify).toMatchObject({ offered: "yes", on: false });
+    const from = carried.length;
+    await phone.notifyOn();
+    expect(subscribed).toEqual(["B".padEnd(87, "x")]);
+    expect(paired(phone.view)!.notify).toMatchObject({ on: true, note: null });
+    await vi.waitFor(() => expect(mac.snapshot().phones[0]?.push).toBe(true), { timeout: 5_000 });
+    // The address crossed the relay sealed from the phone: the only message that carries it in the clear is the Mac's
+    // own `webpush` to its relay.
+    const needle = new TextEncoder().encode(endpoint);
+    const clear = carried.slice(from).filter((c) => (typeof c.data === "string" ? c.data.includes(endpoint) : contains(c.data, needle)));
+    expect(clear.map((c) => ({ side: c.side, way: c.way, message: JSON.parse(c.data as string) as unknown }))).toEqual([
+      { side: "mac", way: "sent", message: { t: "webpush", v: 1, id: mac.snapshot().phones[0]!.id, endpoint } },
+    ]);
+    // The phone goes away; a new ask opens on the Mac, which asks its relay to wake the phone, naming it and nothing else.
+    phone.dispose();
+    await vi.waitFor(() => expect(mac.snapshot().phones[0]?.connected).toBe(false), { timeout: 5_000 });
+    const ask: SourceApproval = { kind: "approval", id: "req-9", ts: 1_800_000_900, open: true, title: "Refund an order", command: "refund --order 9", choices: ["once", "deny"] };
+    chats.update("buddy", (items) => [...items, ask]);
+    mac.publish();
+    const pushes = () => carried.filter((c) => c.side === "mac" && c.way === "sent" && typeof c.data === "string" && c.data.includes('"t":"push"'));
+    await vi.waitFor(() => expect(pushes()).toHaveLength(1), { timeout: 5_000 });
+    expect(JSON.parse(pushes()[0]!.data as string)).toEqual({ t: "push", v: 1, kind: "decision", devices: [mac.snapshot().phones[0]!.id] });
+    expect(pushes()[0]!.data).not.toContain("Refund");
     mac.turnOff();
   }, 30_000);
 

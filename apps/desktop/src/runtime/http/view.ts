@@ -86,7 +86,7 @@ export function stateText(state: string): string {
 }
 
 /** How an action settled, in words; an unknown state stays as written. */
-export function actionStateText(state: string): string {
+function actionStateText(state: string): string {
   return ACTION_STATES.has(state) ? t(`rt.act.${state}` as Key) : state;
 }
 
@@ -140,7 +140,8 @@ function lastOf(task: ShopTask, fallback: number): number {
   return Math.max(task.updatedAt ?? 0, task.createdAt ?? 0, ...task.actions.map((a) => a.proposedAt ?? 0)) || fallback;
 }
 
-/** Every task as one of Buddy's threads, newest activity first; `needs` marks one with a request waiting for an answer. */
+/** Every task as one of Buddy's threads, newest activity first; `needs` marks one with a request waiting for an answer. Each is
+ *  marked the team's work (`kind: "task"`), so the screens tell it from a conversation with Buddy (chat.ts). */
 export function threadRows(snapshot: ShopSnapshot): ThreadRow[] {
   const needs = asking(snapshot);
   return snapshot.tasks
@@ -156,6 +157,7 @@ export function threadRows(snapshot: ShopSnapshot): ThreadRow[] {
         needs: needs.has(task.id),
         message_count: 2 + task.actions.length,
         preview: task.objective,
+        kind: "task" as const,
       };
     })
     .sort((a, b) => b.last - a.last);
@@ -221,7 +223,7 @@ const briefOf = (a: ShopApproval): { brief?: string } => {
 /** The exact action a request asks for, in words: a browser write's sentence, or a reply's own words, as its request
  *  carries them; else the action of its task it decides, which carries a worker's words; else what the request names, as
  *  the API wrote it. */
-export function askText(a: ShopApproval, task: ShopTask | undefined): string {
+function askText(a: ShopApproval, task: ShopTask | undefined): string {
   const request = a.record.request;
   const detail = detailOf(request);
   const sentence = submitSentence(a);

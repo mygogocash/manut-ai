@@ -12,6 +12,7 @@ import {
   type EmailCodeSent,
   type EmailSignIn,
   type Fact,
+  type FeatureFlags,
   type HelperRemoval,
   type Identity,
   type InboundMessage,
@@ -28,11 +29,17 @@ import {
   type NewReply,
   type NewRoutine,
   type NewShop,
+  type NewOwnerLineAccount,
   type NewSignInMembers,
   type NewSubscriptionPayment,
+  type CheckoutLink,
   type Outpost,
   type OutpostCredential,
   type OutpostRemoval,
+  type OwnerCard,
+  type OwnerLineAccount,
+  type OwnerLineStatus,
+  type OwnerLinkCode,
   type Payment,
   type People,
   type PilotApi,
@@ -195,6 +202,11 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         body: input,
         admin: true,
       }),
+    getFlags: () => request<FeatureFlags>({ method: "GET", path: "/v1/admin/flags", admin: true }),
+    setFlag: async (flag, on) => {
+      await request<unknown>({ method: "PUT", path: "/v1/admin/flags", body: { [flag]: on }, admin: true });
+      return request<FeatureFlags>({ method: "GET", path: "/v1/admin/flags", admin: true });
+    },
     listMessages: async (tenant) =>
       (
         await request<{ messages: InboundMessage[] }>({
@@ -258,6 +270,8 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
           admin: true,
         })
       ).payments,
+    createSubscriptionCheckout: (tenant) =>
+      request<CheckoutLink>({ method: "POST", path: "/v1/admin/pilot/subscription-checkouts", body: { tenant }, admin: true }),
     getGate: () => request<PilotGate>({ method: "GET", path: "/v1/admin/pilot/gate", admin: true }),
     setGateCohort: (tenant, counted) =>
       request<{ tenant: string; counted: boolean }>({ method: "POST", path: "/v1/admin/pilot/gate/cohort", body: { tenant, counted },
@@ -530,6 +544,32 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },
+
+    getOwnerLine: () => request<OwnerLineStatus>({ method: "GET", path: "/v1/admin/pilot/owner-line", admin: true }),
+    setOwnerLineAccount: (input: NewOwnerLineAccount) =>
+      request<OwnerLineAccount>({ method: "POST", path: "/v1/admin/pilot/owner-line/account", body: input, admin: true }),
+    createOwnerLinkCode: (tenant) =>
+      request<OwnerLinkCode>({ method: "POST", path: "/v1/admin/pilot/owner-line/link-codes", body: { tenant }, admin: true }),
+    unlinkOwnerLine: (tenant) =>
+      request<{ unlinked: boolean }>({ method: "POST", path: "/v1/admin/pilot/owner-line/unlink", body: { tenant },
+        admin: true }),
+    retryOwnerCard: async (tenant, actionId) =>
+      (
+        await request<{ ownerCard: OwnerCard }>({
+          method: "POST",
+          path: "/v1/admin/pilot/owner-line/cards",
+          body: { tenant, actionId },
+          admin: true,
+        })
+      ).ownerCard,
+    deliverOwnerLineWebhook: (rawBody, signature) =>
+      request<void>({
+        method: "POST",
+        path: "/v1/inbound/owner-line",
+        body: rawBody,
+        headers: { "x-line-signature": signature },
+        empty: true,
+      }),
   };
 }
 
@@ -546,7 +586,7 @@ async function answerOf(sent: Promise<Response>): Promise<WebAnswer> {
 
 /// The shops of a `POST /v1/web/shops` answer, read field by field: an entry this build cannot read (a role it does not
 /// know above all) is left out, since nothing here could act for it, and nothing else an entry held is kept.
-export function webShopsOf(body: unknown): WebShop[] {
+function webShopsOf(body: unknown): WebShop[] {
   const entries = isRecord(body) && Array.isArray(body.shops) ? body.shops : [];
   const seen = new Set<string>();
   const shops: WebShop[] = [];
@@ -646,6 +686,8 @@ function errorFrom(response: Response, parsed: unknown): ApiError {
     ...(typeof record.setting === "string" && record.setting ? { setting: record.setting } : {}),
     ...(retryAfter !== undefined ? { retryAfter } : {}),
     ...(triesLeft !== undefined ? { triesLeft } : {}),
+    ...(typeof record.feature === "string" && record.feature ? { feature: record.feature } : {}),
+    ...(typeof record.stripeCode === "string" && record.stripeCode ? { stripeCode: record.stripeCode } : {}),
   });
 }
 

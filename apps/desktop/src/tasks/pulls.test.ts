@@ -2,7 +2,7 @@
 // read at most once while its cache is fresh (never one call per lane, never on a timer), and a failed read shows nothing.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskHost } from "./host";
-import { dropPull, mergedFor, notePulls, PULLS_MAX_AGE, pullFor, readPulls, remoteOf, resetPulls, shouldRead } from "./pulls";
+import { pullLaneSource, dropPull, mergedFor, notePulls, PULLS_MAX_AGE, pullFor, readPulls, remoteOf, resetPulls, shouldRead } from "./pulls";
 import { clearOpen, getTasks, resetTasks, showPull } from "./state";
 import type { TaskItem } from "./types";
 
@@ -89,6 +89,25 @@ describe("reading the repository", () => {
     expect(pullFor("github", "o/r", "kit/promptpay-qr")?.number).toBe(12);
   });
 
+  it("reads the Pull requests list's own read where the host has one, and keeps each request's checks, review and conflict (item 167e)", async () => {
+    const row = { ...pr(12, "kit/promptpay-qr"), checks: { passed: 1, failed: 0, pending: 2, total: 3 }, review: "required" as const, conflict: true, base: "main" };
+    const board = vi.fn(async () => ({ items: [row], more: false, at: 0 }));
+    const host = fakeHost({ board } as never);
+    await readPulls(host, "github", "o/r", NOW);
+    expect(board).toHaveBeenCalledTimes(1);
+    expect(board).toHaveBeenCalledWith("github", "o/r");
+    expect(host.list).not.toHaveBeenCalled();
+    expect(pullFor("github", "o/r", "kit/promptpay-qr")).toEqual({ source: "github", repo: "o/r", number: 12, state: "open", title: "change 12", checks: { passed: 1, failed: 0, pending: 2, total: 3 }, review: "required", conflict: true });
+  });
+
+  it("leaves the review and the conflict out when the list did not say them, and says unknown checks as null", () => {
+    notePulls("github", "o/r", [pr(5, "kit/x")], NOW);
+    const p = pullFor("github", "o/r", "kit/x");
+    expect(p?.checks).toBeNull();
+    expect(p && "review" in p).toBe(false);
+    expect(p && "conflict" in p).toBe(false);
+  });
+
   it("reads again only when the answer is old", async () => {
     const host = fakeHost();
     await readPulls(host, "github", "o/r", NOW);
@@ -162,4 +181,12 @@ describe("a merged pull request, as the host said it (item 94)", () => {
     expect(mergedFor("gitlab", "g/p", "kit/x")).toBe(false);
     expect(mergedFor("gitlab", "g/p", "kit/y")).toBe(false);
   });
+});
+
+
+it("a lane starts from a listed request's integer and repository, never head text", () => {
+  expect(pullLaneSource("github", "shop/site", 12)).toEqual({ kind: "pull", source: "github", repo: "shop/site", number: 12 });
+  expect(pullLaneSource("gitlab", "team/shop/site", 999999999)).toEqual({ kind: "pull", source: "gitlab", repo: "team/shop/site", number: 999999999 });
+  for (const n of ["12a", "12", -1, 0, 1000000000, 1.5, NaN]) expect(pullLaneSource("github", "shop/site", n as number)).toBeNull();
+  expect(pullLaneSource("github", "-option/site", 12)).toBeNull();
 });

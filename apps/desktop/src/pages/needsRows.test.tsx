@@ -9,7 +9,9 @@ import { setLang } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
 import { createStore, selectAsks } from "../state/store";
-import { NeedsView, needRows, type NeedRow } from "./NeedsPage";
+import { holdAsks, resetAskDisplay } from "../windows/askDisplay";
+import { NeedsView, needRows, terminalNeedRows, type NeedRow } from "./NeedsPage";
+import type { SessionRec } from "../sessions/agents";
 
 const words = (html: string) =>
   html
@@ -100,4 +102,55 @@ describe("the rows built from the store", () => {
     const html = renderToString(<NeedsView rows={[r]} />);
     expect(words(html)).toContain(`Nam · Sales chat · Waiting since ${r.asked}`);
   });
+});
+
+describe("an ask whose lane is shown in a window of its own", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetAskDisplay();
+  });
+
+  it("is still one summary here, with Look first and no control that settles it, so the ask is listed once and answered where its card is", async () => {
+    vi.useFakeTimers();
+    setLang("en");
+    const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    await store.actions.selectBot("nam");
+    const sent = store.actions.send("/approve");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await sent;
+    const here = needRows(store.getSnapshot(), Date.now());
+    const release = holdAsks("nam");
+    const away = needRows(store.getSnapshot(), Date.now());
+    // the same one row, with the same words: the ask neither appears twice nor disappears from the list that counts it
+    expect(away).toHaveLength(1);
+    expect(away.map((r) => [r.key, r.title, r.action, r.kind])).toEqual(here.map((r) => [r.key, r.title, r.action, r.kind]));
+    const html = renderToString(<NeedsView rows={away} />);
+    expect(words(html)).toContain(APPROVAL_SEED.title);
+    expect(byId(NeedsView({ rows: away }), "needs-row")).toHaveLength(1);
+    expect(html).not.toContain("Approve</button>");
+    expect(html).not.toMatch(/data-choice/);
+    release();
+  });
+});
+
+it("lists only live terminal waits, and opening one only selects it, leaving the CLI prompt unanswered", () => {
+  const waiting: SessionRec = { id: "s152", agent: "claude", cwd: "/stand-in/shop", open: "terminal", view: "terminal", status: "running", startedAt: 1, terminalState: { state: "needs_you", at: 2000 } };
+  const open = vi.fn();
+  const rows = terminalNeedRows([
+    waiting,
+    { ...waiting, id: "done", terminalState: { state: "done", at: 3000 } },
+    { ...waiting, id: "working", terminalState: { state: "working", at: 4000 } },
+    { ...waiting, id: "ended", status: "exited" },
+    { ...waiting, id: "chat", open: undefined, view: "chat" },
+  ], null, 5000, open);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ kind: "terminal", key: "terminal:s152" });
+  const html = renderToString(<NeedsView rows={rows} />);
+  expect(words(html)).toContain("Claude Code is waiting for you in its terminal");
+  expect(words(html)).toContain("Needs you");
+  expect(html).not.toContain("Approve</button>");
+  for (const id of ["needs-look", "needs-open"]) (byId(NeedsView({ rows }), id)[0].props.onClick as () => void)();
+  expect(open.mock.calls).toEqual([["s152"], ["s152"]]);
+  expect(waiting.terminalState).toEqual({ state: "needs_you", at: 2000 });
 });

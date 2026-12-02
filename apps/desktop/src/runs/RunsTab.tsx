@@ -8,7 +8,7 @@ import type { Bot } from "../lib/protocol";
 import { cliName, lengthOf, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail } from "../lib/runs";
 import { getStore, useStore } from "../state/store";
 import { ExpandIcon, ModelIcon, Spinner } from "../ui";
-import { isMac } from "../app/shortcuts";
+import { useKeyShown, withKey } from "../app/keyHints";
 import { useNow } from "../elsewhere/useNow";
 import { t, tx } from "../i18n";
 import { frontiers } from "./boxView";
@@ -26,11 +26,11 @@ import { Icon } from "../ui/icons";
 const act = () => getStore().actions;
 
 /** How many runs a list shows before "Show all (N)": the newest, running ones first (the list comes sorted). */
-export const LIST_CAP = 12;
+const LIST_CAP = 12;
 
 /** The runs a list shows: the first `LIST_CAP` (running first, then newest), plus the open run when it is further
  *  down, so the selected row is always on screen. */
-export function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, selected: string | undefined): T[] {
+function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, selected: string | undefined): T[] {
   if (all || sorted.length <= LIST_CAP) return sorted;
   const head = sorted.slice(0, LIST_CAP);
   const sel = selected === undefined ? undefined : sorted.find((r) => r.id === selected);
@@ -40,7 +40,7 @@ export function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, s
 /** The run a `ui.runId` names (a full id, or a dag run's short name from a chat line) among the bot's own runs and
  *  the CLI agents' runs; with none named, the bot's first own run. A CLI agent's run is never picked unasked: a bot
  *  with no runs of its own opens on its empty state, not on someone's CLI session as if it were its plan. */
-export function pickRun<T extends { id: string }>(own: T[], cli: T[], runId: string | null): T | null {
+function pickRun<T extends { id: string }>(own: T[], cli: T[], runId: string | null): T | null {
   const all = [...own, ...cli];
   return all.find((r) => r.id === runId) ?? all.find((r) => runId !== null && runName(r.id) === runId) ?? own[0] ?? null;
 }
@@ -130,11 +130,17 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row" }: { r: AgentRunSummar
 function useDetail(bot: string, summary: AgentRunSummary | null) {
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // What the detail is read again for, as plain values: the run, and that the list shows it changed (its time, or its
+  // counts, since a fan-out's task that finishes moves no time of the run). The summary object itself is new at every
+  // read of the list, so it is not what the effect follows.
+  const id = summary?.id;
+  const updated = summary?.updated;
+  const counts = summary ? JSON.stringify(summary.counts) : null;
   useEffect(() => {
-    if (!summary) return;
+    if (id === undefined) return;
     let live = true;
-    act()
-      .runsGet(bot, summary.id)
+    void act()
+      .runsGet(bot, id)
       .then(
         (d) => live && setDetail(d),
         (e) => live && setError(String(e?.message ?? e)),
@@ -142,9 +148,7 @@ function useDetail(bot: string, summary: AgentRunSummary | null) {
     return () => {
       live = false;
     };
-    // re-read when the list shows the run changed: its time, or its counts (a fan-out's task that finishes moves
-    // no time of the run)
-  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts)]);
+  }, [bot, id, updated, counts]);
   // the PRs' GitHub states come apart from the run (the bridge asks `gh`, cached, 3 s at most): the graph is drawn
   // with the numbers first and takes their state marks when they come; a bridge that cannot say leaves them plain
   const [prs, setPrs] = useState<{ run: string; prs: Record<string, NodePr> } | null>(null);
@@ -265,10 +269,11 @@ function PanelRun({ bot, summary, nowS }: { bot: Bot; summary: AgentRunSummary; 
   useEffect(() => {
     if (open) drawer.current?.scrollIntoView({ block: "nearest" });
   }, [open]);
-  const fullKey = isMac() ? "⌘⇧G" : "Ctrl+Shift+G";
-  // the panel maximised in place: the same graph at full size, panned and zoomed, the node's detail over its right
+  // the panel maximised in place: the same graph at full size, panned and zoomed, the node's detail over its right; its key is the
+  // panel's own key as the person set it (item 167d)
+  const fullShown = useKeyShown("graph");
   const max = s.ui.panelMax;
-  const fullLabel = `${max ? t("panel.restore") : t("graph.full")} ${fullKey}`;
+  const fullLabel = withKey(max ? t("panel.restore") : t("graph.full"), fullShown);
   return (
     <div className={`rn-run${max ? " max" : ""}`} data-testid="run-graph-box" data-run={summary.id} data-state={summary.state}>
       <PlanHeader

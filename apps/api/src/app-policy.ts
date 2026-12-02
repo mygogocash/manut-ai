@@ -23,7 +23,7 @@ function policy(page: { fonts: boolean; app: boolean }): string {
     "script-src 'self'",
     page.fonts ? "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com" : "style-src 'self' 'unsafe-inline'",
     page.fonts ? "font-src 'self' https://fonts.gstatic.com" : "font-src 'self'",
-    "img-src 'self' data:",
+    page.app ? "img-src 'self' data: blob:" : "img-src 'self' data:",
     page.app ? "connect-src 'self' wss://*.ts.net:47100" : "connect-src 'self'",
     ...(page.app ? ["manifest-src 'self'", "worker-src 'self'"] : []),
     "object-src 'none'",

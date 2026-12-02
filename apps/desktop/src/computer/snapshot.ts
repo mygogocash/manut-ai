@@ -5,7 +5,10 @@
 // not: nothing here sends. Without Accessibility, or for a window computer use never reads, one short line says why
 // instead (SnapshotNotice.tsx), with the Open button Settings › Computer has.
 //
-// In a plain browser (dev, e2e) `window.__manutAppSnapshot(payload)` stands in for the shell's event, and with
+// What the shell took reaches this page on a channel the page makes and gives it (`snapshot_listen`), and not as an app event: an event
+// reaches every window whose page listens for its name, and the second window may listen (item 163p).
+//
+// In a plain browser (dev, e2e) `window.__manutAppSnapshot(payload)` stands in for the shell's channel, and with
 // `window.__manutSnapshotMock` set, `window.__manutSnapshot` stands in for its two Settings commands.
 import { useSyncExternalStore } from "react";
 import { t, type Key } from "../i18n";
@@ -41,7 +44,7 @@ export interface AppSnapshot {
 }
 
 /** Why nothing was read. */
-export type NothingWhy = "own" | "noFront" | "noWindow" | "locked" | "unread";
+type NothingWhy = "own" | "noFront" | "noWindow" | "locked" | "unread";
 
 /** What a press of the key took. */
 export type Taken =
@@ -229,7 +232,7 @@ export function appOpening(store: Store = getStore()): Opening {
 
 let started = false;
 
-/** Once per page load: hear the shell's snapshots (in a browser, the stand-in `window.__manutAppSnapshot`). */
+/** Once per page load: hear the shell's snapshots, on a channel handed to the shell (in a browser, the stand-in `window.__manutAppSnapshot`). */
 export function startSnapshots(): void {
   if (started || typeof window === "undefined") return;
   started = true;
@@ -241,8 +244,13 @@ export function startSnapshots(): void {
     (window as unknown as { __manutAppSnapshot?: (p: unknown) => Promise<Opened | null> }).__manutAppSnapshot = open;
     return;
   }
-  void import("@tauri-apps/api/event")
-    .then(({ listen }) => listen("app-snapshot", (e) => void open(e.payload)))
+  void import("@tauri-apps/api/core")
+    .then(async ({ Channel, invoke }) => {
+      // ready to hear before the shell may send: a press that comes the moment it holds the channel is not lost
+      const channel = new Channel<unknown>();
+      channel.onmessage = (payload) => void open(payload);
+      await invoke("snapshot_listen", { onTaken: channel });
+    })
     .catch(() => {
       started = false;
     });
@@ -269,7 +277,7 @@ export interface SnapShell {
 }
 
 /** The browser stand-in's state, the keys it treats as another app's, and each change asked of it (e2e). */
-export interface SnapMock {
+interface SnapMock {
   state: SnapState;
   taken: string[];
   sets: { on: boolean; keys: string; picture: boolean }[];

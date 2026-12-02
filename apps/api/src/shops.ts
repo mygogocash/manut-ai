@@ -41,7 +41,7 @@ import {
   type SignedInPerson,
 } from "./people";
 import type { OwnerAccount } from "./people-store";
-import { operatorIdentity } from "./pilot";
+import { operatorIdentity, withdrawClaimedDeletion } from "./pilot";
 import type { PilotShopRecord } from "./pilot-store";
 import { newShopRoute, type SelfServeEnv } from "./self-serve";
 import { sessionOpenRefusal } from "./session-limits";
@@ -457,8 +457,24 @@ async function linkOwner(env: PeopleEnv, tenant: string, typed: string, actor: A
 /// Unlinks the shop's owner account. The shop's record ends every one of its sessions in the same write, then the
 /// account's index loses the shop; a row left behind if that fails lists nothing, since every list reads the shop's
 /// record again.
+///
+/// An account whose own deletion of the shop claimed it (item 169; people-store.ts, `claim-deletion`) is unlinked only
+/// once the confirmation that claim names is withdrawn in AuthObject, so it can no longer be decided in that account's
+/// name: then the shop's record clears the claim in the unlink's own write. If the owner already said yes, nothing is
+/// unlinked and the answer is 409 `shop_deleting`: the shop is being deleted on its owner's word, and the same deletion
+/// finishes it. A withdrawal that cannot be written unlinks nothing either.
 async function unlinkOwner(env: PeopleEnv, tenant: string, actor: AuditActor): Promise<Response> {
-  const response = await peopleCall(env, tenant, "/people/unlink-owner", { actor });
+  let response = await peopleCall(env, tenant, "/people/unlink-owner", { actor });
+  if (response.status === 409) {
+    const claimed = (await response.json().catch(() => null)) as { confirmationId?: unknown } | null;
+    const confirmationId = typeof claimed?.confirmationId === "string" ? claimed.confirmationId : null;
+    const outcome = confirmationId ? await withdrawClaimedDeletion(env, tenant, confirmationId) : null;
+    if (outcome === "approved") return json({ error: "shop_deleting" }, 409);
+    if (outcome !== "withdrawn") return json({ error: "shops_unavailable" }, 503);
+    // A claim for another confirmation since (the owner's deletion asked again) refuses this too, and the operator's
+    // next press withdraws that one.
+    response = await peopleCall(env, tenant, "/people/unlink-owner", { actor, clears: confirmationId });
+  }
   if (!response.ok) {
     await response.body?.cancel();
     return response.status === 404 ? json({ error: "not_linked" }, 404) : json({ error: "shops_unavailable" }, 503);

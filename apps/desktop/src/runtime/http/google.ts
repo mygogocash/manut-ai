@@ -30,7 +30,6 @@ export const CONNECT_PATH = "/v1/google/connect";
 export const DISCONNECT_PATH = "/v1/google/disconnect";
 export const BOOKS_PATH = "/v1/google/books";
 
-type Obj = Record<string, unknown>;
 const notNull = <T>(v: T | null): v is T => v !== null;
 
 /** An ISO time from the API in seconds, as the protocol counts; undefined for anything that is not one. */
@@ -115,7 +114,7 @@ const REFUSED: Record<string, () => string> = {
   shop_not_found: () => t("google.err.notFound"),
 };
 
-export const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("google.err.failed")))());
+const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("google.err.failed")))());
 
 type Handlers = { [K in keyof GoogleOps]: (p: GoogleOps[K]["params"]) => Promise<GoogleOps[K]["result"]> };
 

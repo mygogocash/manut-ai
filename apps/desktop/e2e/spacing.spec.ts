@@ -135,7 +135,7 @@ test.describe("measure", () => {
     test.setTimeout(120_000);
     await mock("mock.threads", { bot: "kami", threads: ["Release notes", "Nightly build", "Slack alert copy", "Docs dark mode", "Gateway 502s"].map((title, i) => ({ title, ago: (i + 1) * 600 })) });
     await open(page);
-    for (const [agent, folder] of [["shell", API], ["pi", WEB], ["codex", WEB], ["claude", WEB], ["shell", API]] as const) await newTerm(page, agent, folder);
+    for (const [agent, folder] of [["shell", API], ["opencode", WEB], ["codex", WEB], ["claude", WEB], ["shell", API]] as const) await newTerm(page, agent, folder);
     await page.mouse.move(900, 600);
     for (const h of [900, 760]) {
       await page.setViewportSize({ width: 1440, height: h });
@@ -404,7 +404,7 @@ test.describe("auto split: no blank band", () => {
     test.setTimeout(120_000);
     await mock("mock.threads", { bot: "kami", threads: ["Release notes", "Nightly build", "Slack alert copy", "Docs dark mode", "Gateway 502s"].map((title, i) => ({ title, ago: (i + 1) * 600 })) });
     await open(page);
-    for (const [agent, folder] of [["shell", API], ["pi", WEB], ["codex", WEB], ["claude", WEB]] as const) await newTerm(page, agent, folder);
+    for (const [agent, folder] of [["shell", API], ["opencode", WEB], ["codex", WEB], ["claude", WEB]] as const) await newTerm(page, agent, folder);
     await page.mouse.move(900, 600);
     await page.waitForTimeout(400);
     const b900 = await bands(page);

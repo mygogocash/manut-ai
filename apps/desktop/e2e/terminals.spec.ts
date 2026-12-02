@@ -113,8 +113,8 @@ async function seedTerminals(page: Page) {
   const shellGrok = await newTerm(page, "shell", FOLDERS[1]);
   await setFg(page, shellGrok, "grok");
   const shell = await newTerm(page, "shell", FOLDERS[1]);
-  // pi ended: its row goes on as the login shell (term-exit.spec.ts)
-  const done = await newTerm(page, "pi", FOLDERS[1]);
+  // OpenCode's terminal ended: its row goes on as the login shell (term-exit.spec.ts)
+  const done = await newTerm(page, "opencode", FOLDERS[1]);
   await typeIn(page, "exit");
   // the rows are on the Code page, which takes the main column the terminal fills
   await openCode(page);
@@ -183,9 +183,12 @@ test("the + menu: Chat with Kit, then In a terminal with the Shell first and the
   // item 66 (owner, 25 Nov: both): each installed agent that runs as a chat is offered first as a chat with Kit, a lane
   // (kit-lanes.spec.ts starts one from here); Grok is one since item 101b, and stays a terminal row too
   await expect(menu.getByTestId("session-chat-head")).toHaveText("Chat with Kit");
+  // pi and OmO cannot ask before a tool runs, so they are not chat rows (item 139) and, installed here, not terminal rows
+  // either: the app starts them nowhere (item 170)
   expect(await menu.locator("[role=menuitem][data-testid^=session-chat-]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")))).toEqual(
-    ["claude", "codex", "omo", "pi", "omp", "grok", "opencode"].map((a) => `session-chat-${a}`),
+    ["claude", "codex", "omp", "grok", "opencode"].map((a) => `session-chat-${a}`),
   );
+  for (const a of ["omo", "pi"]) await expect(menu.locator(`[data-testid=session-agent-${a}], [data-testid=session-chat-${a}]`)).toHaveCount(0);
   await expect(menu.getByTestId("session-term-head")).toHaveText("In a terminal");
   // the terminal part is as it was: the Shell first, then the CLIs; the last one used (none yet: the first) has the focus
   await expect(menu.getByTestId("session-agent-claude")).toBeFocused();
@@ -300,6 +303,31 @@ test("a saved chat-mode session is not listed; a saved terminal one is", async (
   await openCode(page);
   await expect(page.getByTestId("session-s2")).toBeVisible();
   await expect(page.getByTestId("session-s1")).toHaveCount(0);
+});
+
+test("saved pi and OmO sessions show the reason with no Restart or Resume and start no program (item 170)", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).__manutMockAgents = ["claude", "pi", "omo"];
+    localStorage.setItem("manut.resume", JSON.stringify({
+      v: 1, at: Date.now(), bot: "kami", view: "home", session: null,
+      panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts: {},
+      sessions: [
+        { id: "s170", agent: "pi", cwd: "/home/you/code/web-app", startedAt: 1, view: "terminal", running: true },
+        { id: "s171", agent: "omo", cwd: "/home/you/code/manut", startedAt: 2, view: "chat", running: true, agentSession: "01a1c85a-703a-72fe-ae88-c1f9ffb5c249" },
+      ],
+    }));
+  });
+  await page.goto("/");
+  await startDone(page);
+  for (const [id, label] of [["s170", "pi"], ["s171", "OmO"]]) {
+    await openCode(page);
+    await page.getByTestId(`session-${id}`).locator(".ss-open").click();
+    await expect(page.getByTestId("session-no-asks")).toHaveText(`${label} does not ask before it runs a command or changes a file, so Manut AI does not start it.`);
+    await expect(page.getByTestId("session-restart")).toHaveCount(0);
+    await expect(page.getByTestId("session-resume")).toHaveCount(0);
+    await expect(page.getByTestId("terminal")).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => (((window as any).__manutSessionCalls ?? []) as { op: string }[]).filter((c) => c.op === "start" || c.op === "chat.start"))).toEqual([]);
 });
 
 test("scroll: 12 bots x 6 threads and 15 terminals at 900px; each region scrolls on its own; the dock of bots out of view", async ({ page }) => {

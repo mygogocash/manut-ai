@@ -18,6 +18,16 @@
 // A phone reaches the Mac by one of two roads (roads.ts): the relay's link, and, while the person has it on, the tailnet's
 // door (door.ts, item 78f-2b). Both carry the same sessions under the same pairing, K and challenges; turning the Tailscale
 // road off, or the whole switch off, closes every stream that came by it.
+//
+// "Your Mac needs you" (item 78d, push.ts): a phone's `notify` keeps its push address here and hands it to the relay; when
+// the store changes and an ask opened that no paired phone has a session to see, the relay is asked to wake the phones
+// with an address (at most once an ask, never twice within two minutes). Unpair forgets the address, and the relay's
+// `revoke` deletes it there.
+//
+// Webhook addresses (item 109, workflows/hooks.ts) ride the relay's link: at every `ready` the relay lists the addresses it
+// keeps, and one the workflows no longer keep is let go (`unhook`), as Unpair revokes a phone the relay still lists. Each
+// delivery is handed to the workflows one at a time, in the order the relay sent them, and the relay hears `taken` once the
+// workflows started its run or kept it as skipped. The card asks the relay to keep an address through `hookRoad`.
 import {
   type Channel,
   type MacSessionHandshake,
@@ -25,14 +35,30 @@ import {
   type RelyingParty,
   DecisionChallenges,
   acceptSession,
+  pushAddressOk,
 } from "@manut/remote-channel";
+import { DESKTOP_NAME } from "@manut/machine-client";
 import { type Keyring, type PairedPhone, RemoteVault } from "./keys";
+import { type Level, OFFERED_LEVELS } from "./levels";
 import { type LinkState, type RelayProbe, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
 import { PairingDoor, type PairingView } from "./pairing";
 import { DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
-import { Projector } from "./project";
+import { Projector, askBinding } from "./project";
+import { type PushStore, PushPlan, memoryPushStore } from "./push";
+import { askTold, toldReady } from "../lib/askTold";
 import { type ChatSources, type MacActions, Server } from "./serve";
+import type { MachineViews } from "./views";
+import type { MachineSimulators } from "./simulators";
+import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
+import type { MachineMoves } from "./moves";
+import type { MachineWork } from "./work";
+import type { MachineManagement } from "./manage";
+import { machineText } from "./manage";
+import type { HookAnswer, HookDelivery, HookDesk, HookKind, HookRoad } from "../workflows/hooks";
+
+/** How long the card waits for the relay to answer a `hook` before saying no answer came. */
+export const HOOK_ANSWER_MS = 15_000;
 
 export interface RemoteMacDeps {
   readonly keyring: Keyring;
@@ -43,12 +69,31 @@ export interface RemoteMacDeps {
   readonly probe: RelayProbe;
   readonly chats: ChatSources;
   readonly actions: MacActions;
+  readonly work?: MachineWork;
+  readonly terminals?: MachineTerminals;
+  readonly views?: MachineViews;
+  /** This Mac's phone simulators for a device with Work (item 110, simulators.ts). */
+  readonly simulators?: MachineSimulators;
+  readonly moves?: MachineMoves;
+  readonly manage?: MachineManagement;
   now(): number;
   readonly timers?: Timers;
   readonly random?: RandomBytes;
   /** The shell's Tailscale door (item 78f); absent where there is none (a browser, the tests that do not use it). */
   readonly door?: DoorShell;
+  /** The shell's local-network door (item 108j, src-tauri/src/local_door.rs); absent where there is none. Its `on` answers
+   *  with the private addresses it listens on. */
+  readonly localDoor?: DoorShell<string[]>;
+  /** Where each phone's push address is kept (item 78d, push.ts); in memory when absent. */
+  readonly pushes?: PushStore;
+  /** The workflows' side of webhook addresses (item 109, workflows/runner.ts `hookDesk`); absent: deliveries are taken and
+   *  start nothing. */
+  readonly hooks?: HookDesk;
 }
+
+/** The local-network road (item 108j), as Settings shows it: off; starting; on at the private addresses the door listens
+ *  on; or failed. */
+export type LocalRoad = { state: "off" | "starting" | "failed" } | { state: "on"; addresses: string[] };
 
 /** The Tailscale road, as Settings shows it: off; starting; on under the Mac's tailnet name; or failed, with why. */
 export type TailscaleRoad = { state: "off" } | { state: "starting" } | { state: "on"; name: string; port: number } | { state: "failed"; why: string };
@@ -56,11 +101,18 @@ export type TailscaleRoad = { state: "off" } | { state: "starting" } | { state: 
 /** What the Settings page shows. */
 export interface RemoteSnapshot {
   readonly on: boolean;
+  readonly terminals?: readonly RemoteTerminalRow[];
   /** `no_origin`: the app is not connected to an API the page may open a socket to (Practice, or another host). */
   readonly link: LinkState | "no_origin" | "no_keychain";
   readonly pairing: PairingView;
-  readonly phones: readonly (PairedPhone & { readonly connected: boolean })[];
+  /** `push`: the phone turned on "Tell me when my Mac needs me", and this Mac keeps its push address. */
+  readonly phones: readonly (PairedPhone & { readonly connected: boolean; readonly push: boolean })[];
   readonly tailscale: TailscaleRoad;
+  /** Absent in a snapshot made before 108j, which reads as off. */
+  readonly local?: LocalRoad;
+  /** Item 109: the webhook addresses the relay keeps for this Mac, as its last `ready` listed them while the link is up; null
+   *  while the relay takes none (webhooks are off at the server); absent while the link is not up. */
+  readonly hooks?: readonly string[] | null;
 }
 
 const encoder = new TextEncoder();
@@ -90,7 +142,7 @@ const systemTimers: Timers = {
 
 /** The relying party a phone's passkey is bound to: the exact host of the API origin, whose `/app/` the phone runs, so a
  *  passkey made on dev never answers in production (docs/remote-access.md, "Domain"). */
-export function relyingParty(origin: string): RelyingParty {
+function relyingParty(origin: string): RelyingParty {
   const url = new URL(origin);
   return { id: url.hostname, origin: `${url.protocol}//${url.host}` };
 }
@@ -105,21 +157,39 @@ export class RemoteMac {
   #link: Roads | null = null;
   #rpOrigin: string | null = null;
   #tailscale: TailscaleRoad = { state: "off" };
+  #local: LocalRoad = { state: "off" };
+  #localTurn = 0;
   #pairing: PairingDoor | null = null;
   #server: Server | null = null;
   #challenges = new DecisionChallenges();
   /** Each ask's revision and what each phone was shown, for this app's life: kept across the switch going off and on,
    *  so a phone's revision binds across a reconnect (project.ts). */
   readonly #projector = new Projector();
+  readonly #pushes: PushStore;
+  /** Which asks were pushed for, or let go by, and when the last push went (push.ts). */
+  readonly #pushPlan = new PushPlan(askTold("push"));
   #on = false;
   #linkState: LinkState | "no_origin" | "no_keychain" = "stopped";
   #pairingView: PairingView = { phase: "idle" };
   /** Bumped by each turn on or off, so work that awaited across one stops there. */
   #generation = 0;
+  #statusTimer: unknown = null;
+  /** Item 109: the relay's own link, for webhook addresses, which only it carries. */
+  #relay: RelayLink | null = null;
+  /** The relay's last list of addresses while its link is up (see RemoteSnapshot `hooks`). */
+  #hooks: readonly string[] | null | undefined = undefined;
+  /** The card's `hook` waiting for the relay's answer, by address. */
+  readonly #hookWaits = new Map<string, (answer: HookAnswer) => void>();
+  /** Deliveries are handed to the workflows one at a time. */
+  #deliveries: Promise<void> = Promise.resolve();
 
   constructor(deps: RemoteMacDeps) {
     this.#deps = deps;
     this.#timers = deps.timers ?? systemTimers;
+    this.#pushes = deps.pushes ?? memoryPushStore();
+    deps.terminals?.subscribe(() => this.#changed());
+    // the asks that opened before the ledger of earlier lives was read are weighed once it is (push.ts `consider`)
+    void toldReady().then(() => this.#maybePush());
   }
 
   get isOn(): boolean {
@@ -140,14 +210,81 @@ export class RemoteMac {
   }
 
   snapshot(): RemoteSnapshot {
-    const connected = new Set([...this.#streams.values()].flatMap((s) => (s.state.kind === "open" ? [s.state.deviceId] : [])));
+    const connected = this.#connected();
+    const book = this.#pushes.read();
     return {
       on: this.#on,
+      terminals: this.#deps.terminals?.list() ?? [],
       link: this.#linkState,
       pairing: this.#pairingView,
-      phones: (this.#vault?.phones() ?? []).map((p) => ({ ...p, connected: connected.has(p.id) })),
+      phones: (this.#vault?.phones() ?? []).map((p) => ({ ...p, connected: connected.has(p.id), push: p.id in book })),
       tailscale: this.#tailscale,
+      local: this.#local,
+      ...(this.#hooks !== undefined ? { hooks: this.#hooks } : {}),
     };
+  }
+
+  /** Item 109: asks the relay to keep webhook address `id` with `secret`, and answers what it said. Only while the relay's link
+   *  is up and the relay takes addresses. */
+  keepHook(id: string, kind: HookKind, secret: string): Promise<HookAnswer> {
+    const relay = this.#relay;
+    if (!relay?.isReady || this.#hooks === undefined) return Promise.resolve("down");
+    if (this.#hooks === null) return Promise.resolve("hooks_off");
+    return new Promise((resolve) => {
+      // a second ask for the same address ends the first's wait
+      this.#hookWaits.get(id)?.("timeout");
+      let timer: unknown = null;
+      const finish = (answer: HookAnswer) => {
+        if (this.#hookWaits.get(id) !== finish) return;
+        this.#hookWaits.delete(id);
+        if (timer !== null) this.#timers.clear(timer);
+        resolve(answer);
+      };
+      this.#hookWaits.set(id, finish);
+      timer = this.#timers.set(() => finish("timeout"), HOOK_ANSWER_MS);
+      if (!relay.keepHook(id, kind, secret)) finish("down");
+    });
+  }
+
+  /** Item 109: lets webhook address `id` go at the relay now while its link is up; otherwise its next `ready` does. */
+  dropHook(id: string): void {
+    this.#relay?.dropHook(id);
+  }
+
+  /** The road the Workflows card asks the relay through (item 109). */
+  hookRoad(): HookRoad {
+    return { keep: (id, kind, secret) => this.keepHook(id, kind, secret), drop: (id) => this.dropHook(id) };
+  }
+
+  /** The relay's list at a `ready`: an address the workflows no longer keep is let go there, then the workflows hear the list. */
+  #onHooks(ids: readonly string[] | null): void {
+    this.#hooks = ids;
+    const desk = this.#deps.hooks;
+    if (ids && desk) {
+      const wanted = desk.wanted();
+      for (const id of ids) if (!wanted.has(id)) this.#relay?.dropHook(id);
+    }
+    desk?.listed(ids);
+    this.#changed();
+  }
+
+  /** One delivery: handed to the workflows after the ones before it, and `taken` once they are done with it, started or
+   *  skipped. A delivery the workflows could not handle is taken all the same: it was noted before anything started, so
+   *  sending it again would start nothing. */
+  #onDelivery(relay: RelayLink, delivery: HookDelivery): void {
+    const desk = this.#deps.hooks;
+    this.#deliveries = this.#deliveries.then(async () => {
+      try {
+        await desk?.deliver(delivery);
+      } catch {
+        // kept as taken: see above
+      }
+      relay.taken(delivery.hook, delivery.id);
+    });
+  }
+
+  #endHookWaits(): void {
+    for (const finish of [...this.#hookWaits.values()]) finish("down");
   }
 
   subscribe(listener: (snapshot: RemoteSnapshot) => void): () => void {
@@ -158,6 +295,7 @@ export class RemoteMac {
   #changed(): void {
     const snapshot = this.snapshot();
     for (const listener of this.#listeners) listener(snapshot);
+    this.#server?.publishStatus();
   }
 
   /** Reads the paired phones without making anything, for the page while the switch is off. */
@@ -206,26 +344,41 @@ export class RemoteMac {
       onFrame: (stream, payload) => this.#onFrame(stream, payload),
       onClose: (stream) => this.#onClose(stream),
     });
-    link.setRoad(
-      "relay",
-      new RelayLink({
-        url,
-        identity,
-        connect: this.#deps.connect,
-        probe: this.#deps.probe,
-        timers: this.#timers,
-        events: {
-          ...link.eventsFor("relay"),
-          onState: (state) => {
-            this.#linkState = state;
-            this.#changed();
-          },
+    const relay: RelayLink = new RelayLink({
+      url,
+      identity,
+      connect: this.#deps.connect,
+      probe: this.#deps.probe,
+      timers: this.#timers,
+      events: {
+        ...link.eventsFor("relay"),
+        onState: (state) => {
+          this.#linkState = state;
+          // the relay's list of addresses holds only while its link is up
+          if (state !== "ready") {
+            this.#hooks = undefined;
+            this.#endHookWaits();
+          }
+          this.#changed();
         },
-      }),
-    );
+        onPushGone: (device) => this.#pushGone(device),
+        onHooks: (ids) => this.#onHooks(ids),
+        onDelivery: (delivery) => this.#onDelivery(relay, delivery),
+        onHookAnswer: (id, answer) => this.#hookWaits.get(id)?.(answer),
+      },
+    });
+    link.setRoad("relay", relay);
+    this.#relay = relay;
     this.#link = link;
     this.#rpOrigin = rp.origin;
     for (const [id, hash] of vault.tokenHashes()) link.allowDevice(id, hash);
+    // Each paired phone's push address goes to the relay with its device; an address of a phone no longer paired goes.
+    const book = this.#pushes.read();
+    for (const id of Object.keys(book)) if (!vault.has(id)) delete book[id];
+    this.#pushes.write(book);
+    for (const [id, endpoint] of Object.entries(book)) link.setWebPush(id, endpoint);
+    // Asks open as the switch turns on are not pushed for: the person is at the Mac.
+    this.#pushPlan.seed(this.#openAsks());
     this.#server = new Server({
       chats: this.#deps.chats,
       actions: this.#deps.actions,
@@ -235,6 +388,45 @@ export class RemoteMac {
       now: () => this.#deps.now(),
       push: (deviceId, message) => this.#push(deviceId, message),
       projector: this.#projector,
+      notify: (deviceId, endpoint) => this.#notify(deviceId, endpoint),
+      work: this.#deps.work ? { ...this.#deps.work, status: async () => {
+        const status = await this.#deps.work!.status();
+        const pairing = this.#pairingView;
+        return { ...status, tailscale: this.#tailscale.state, roads: { relay: this.#linkState === "ready", tailnet: this.#tailscale.state === "on", local: this.#local.state === "on" },
+          pairing: pairing.phase === "showing" ? { phase: pairing.phase, link: pairing.link, expiresAt: pairing.expiresAt } : { phase: pairing.phase } };
+      } } : undefined,
+      terminals: this.#deps.terminals,
+      views: this.#deps.views,
+      simulators: this.#deps.simulators,
+      revoke: (deviceId) => this.unpair(deviceId),
+      manage: this.#deps.manage,
+      devices: {
+        connections: () => vault.phones().map((p) => ({ id: p.id, name: machineText(p.name), grant: p.grant, lastSeen: p.lastSeen ?? p.pairedAt })),
+        setLevel: async (id, grant, may) => {
+          const setting = vault.setLevel(id, grant, may);
+          // A narrower grant is held at once, so a terminal it no longer allows closes now, not at the next thing the shell
+          // prints or the device types.
+          this.#changed();
+          try { await setting; } finally { this.#changed(); }
+        },
+        pairCode: async (may) => {
+          if (may() || !await this.#pairing?.start(may)) return null;
+          const view = this.#pairingView;
+          return view.phase === "showing" ? { phase: view.phase, link: view.link, expiresAt: view.expiresAt } : null;
+        },
+        pairAllow: async (digits, grant, may) => !may() && (await this.#pairing?.typeCode(digits, grant, may)) === true,
+      },
+      timers: this.#timers,
+      // A move over the relay is held to the relay's limit: the machine reads the road its own roads table says, never the client.
+      moves: this.#deps.moves,
+      road: (_device, session) => {
+        const road = this.#link?.roadOf(Number(session));
+        return road === "local" || road === "door" ? "door" : road === "relay" ? "relay" : null;
+      },
+      pushSession: (device, session, message) => {
+        const stream = Number(session), s = this.#streams.get(stream);
+        if (s?.state.kind === "open" && s.state.deviceId === device) return this.#send(stream, s, message);
+      },
     });
     this.#pairing = new PairingDoor({
       hostId: identity.hostId,
@@ -257,15 +449,24 @@ export class RemoteMac {
     });
     link.setPresence("available", Math.floor(this.#deps.now() / 1000));
     link.start();
+    const statusTick = () => {
+      if (!this.#on || generation !== this.#generation) return;
+      this.#server?.publishStatus();
+      this.#statusTimer = this.#timers.set(statusTick, 5_000);
+    };
+    this.#statusTimer = this.#timers.set(statusTick, 5_000);
     this.#changed();
   }
 
   /** The switch went off: the pairing ends, every channel and challenge with it, the journals are dropped and the socket
    *  closes. The paired phones stay paired, so turning it on again needs no new pairing. */
   turnOff(): void {
+    this.turnLocalOff();
     if (!this.#on) return;
     this.#on = false;
     this.#generation += 1;
+    if (this.#statusTimer !== null) this.#timers.clear(this.#statusTimer);
+    this.#statusTimer = null;
     this.#pairing?.cancel();
     this.#pairing = null;
     for (const stream of [...this.#streams.keys()]) this.#endStream(stream);
@@ -274,6 +475,9 @@ export class RemoteMac {
     this.#challenges = new DecisionChallenges();
     const link = this.#link;
     this.#link = null;
+    this.#relay = null;
+    this.#hooks = undefined;
+    this.#endHookWaits();
     if (link) {
       // The relay turns phones away with "off" rather than "offline" while the socket closes.
       link.setPresence("off", Math.floor(this.#deps.now() / 1000));
@@ -320,18 +524,21 @@ export class RemoteMac {
     return this.#tailscale.state === "on";
   }
 
-  /** The `road` message (item 78f-2c): the Mac's tailnet name and the door's port while the Tailscale road is on, else none,
-   *  so a phone tries the tailnet first only while it can work. A tailnet name is no secret: turning on HTTPS for a tailnet
-   *  publishes it in public certificate logs. */
-  #road(): Record<string, unknown> {
+  /** The `road` message (item 78f-2c) for `deviceId`: the Mac's tailnet name and the door's port while the Tailscale road is
+   *  on, else none, so a phone tries the tailnet first only while it can work. A tailnet name is no secret: turning on
+   *  HTTPS for a tailnet publishes it in public certificate logs. A paired desktop also hears `local`, where this machine's
+   *  local door listens or null (item 108j); a phone never does, since only the desktop's shell can dial that road and the
+   *  design gives the address to a paired desktop alone. Which one a device is, is the name it paired by (`DESKTOP_NAME`). */
+  #road(deviceId: string): Record<string, unknown> {
     const road = this.#tailscale;
-    return road.state === "on" ? { t: "road", name: road.name, port: road.port } : { t: "road", name: null };
+    const base = road.state === "on" ? { t: "road", name: road.name, port: road.port } : { t: "road", name: null };
+    const desktop = this.#vault?.phones().some((p) => p.id === deviceId && p.name === DESKTOP_NAME) ?? false;
+    return desktop ? { ...base, local: this.#local.state === "on" ? this.#local.addresses : null } : base;
   }
 
-  /** Every open session hears the road as it is now. */
+  /** Every open session hears the road as it is now, each as its device may. */
   #announceRoad(): void {
-    const message = this.#road();
-    for (const [stream, s] of this.#streams) if (s.state.kind === "open") this.#send(stream, s, message);
+    for (const [stream, s] of this.#streams) if (s.state.kind === "open") this.#send(stream, s, this.#road(s.state.deviceId));
   }
 
   /** The Tailscale road switched off: every stream that came by it closes, Tailscale stops serving the door, and the
@@ -344,6 +551,54 @@ export class RemoteMac {
     }
     const was = this.#tailscale.state;
     this.#tailscale = { state: "off" };
+    if (was === "on") this.#announceRoad();
+    this.#changed();
+  }
+
+  /** The local-network road switched on, after its own consent (item 108j, R9): only while the main switch is on, and only
+   *  where the shell has a door. The shell opens the door on this machine's private addresses and is told the same devices
+   *  and state the relay is; a session that comes by it is served exactly as one by the relay, by the same server, which reads
+   *  each device's level from the channel and never from the road. Until this is asked for, no door is made. */
+  async turnLocalOn(): Promise<boolean> {
+    const roads = this.#link, hostId = this.hostId, origin = this.#rpOrigin, shell = this.#deps.localDoor;
+    if (!this.#on || !roads || !hostId || !origin) return false;
+    if (!shell) {
+      this.#local = { state: "failed" };
+      this.#changed();
+      return false;
+    }
+    if (this.#local.state === "on") return true;
+    if (this.#local.state === "starting") return false;
+    const turn = ++this.#localTurn;
+    this.#local = { state: "starting" };
+    this.#changed();
+    const door = new DoorLink({ shell, hostId, origin, events: roads.eventsFor("local") });
+    try {
+      const addresses = await door.open();
+      // Off already queued shell.off after this on, even when the IPC reply is still pending.
+      if (turn !== this.#localTurn || this.#link !== roads) return false;
+      roads.setRoad("local", door);
+      this.#local = { state: "on", addresses };
+      this.#announceRoad();
+    } catch {
+      if (turn === this.#localTurn) {
+        this.#local = { state: "failed" };
+        void shell.off().catch(() => undefined);
+      }
+    }
+    this.#changed();
+    return this.#local.state === "on";
+  }
+
+  /** The local-network road switched off, or taken with the main switch: every stream that came by it closes, and the shell
+   *  closes every socket its door holds, the ones still waiting for a hello too. Whatever the road was doing, an `on` still
+   *  under way is voided, and the shell is asked to close after it. */
+  turnLocalOff(): void {
+    ++this.#localTurn;
+    const was = this.#local.state;
+    this.#local = { state: "off" };
+    if (this.#link?.has("local")) this.#link.removeRoad("local");
+    else if (was !== "off") void this.#deps.localDoor?.off().catch(() => undefined);
     if (was === "on") this.#announceRoad();
     this.#changed();
   }
@@ -378,6 +633,50 @@ export class RemoteMac {
     }
   }
 
+  /** Sets what a paired phone may do from afar, from Settings: Watch, Answer or Work. Serving reads each phone's level
+   *  from the vault at every request, so it applies
+   *  to that phone's next request on any session it has open; a narrower level is held before the keychain write is
+   *  awaited (keys.ts). */
+  async setLevel(id: string, level: Level): Promise<void> {
+    if (!OFFERED_LEVELS.includes(level)) throw new Error("not_offered");
+    const vault = this.#vault ?? (await RemoteVault.open(this.#deps.keyring, false));
+    if (!this.#vault) this.#hold(vault);
+    const setting = vault.setLevel(id, { level, terminal: false, manage: false });
+    // Shown at once: a narrower level is already held.
+    this.#changed();
+    try {
+      await setting;
+    } finally {
+      this.#changed();
+    }
+  }
+
+  /** Only the local Settings screen can bootstrap Manage; a remote grant always passes the manager's ceiling. */
+  async setManage(id: string, on: boolean): Promise<void> {
+    const vault = this.#vault ?? (await RemoteVault.open(this.#deps.keyring, false));
+    if (!this.#vault) this.#hold(vault);
+    const grant = vault.grant(id);
+    if (!grant || grant.level !== "work") throw new Error("not_offered");
+    const setting = vault.setLevel(id, { ...grant, manage: on });
+    this.#changed();
+    try { await setting; } finally { this.#changed(); }
+  }
+
+  /** Only the local Settings screen gives Terminal, to a connection that already holds Work: a connection with Manage can
+   *  give it only up to what it holds itself (`mayGive`). Off closes that device's open terminals at once. */
+  async setTerminal(id: string, on: boolean): Promise<void> {
+    const vault = this.#vault ?? (await RemoteVault.open(this.#deps.keyring, false));
+    if (!this.#vault) this.#hold(vault);
+    const grant = vault.grant(id);
+    if (!grant || grant.level !== "work") throw new Error("not_offered");
+    const setting = vault.setLevel(id, { ...grant, terminal: on });
+    this.#changed();
+    try { await setting; } finally { this.#changed(); }
+  }
+
+  /** Close, from the machine's own window. The person's press is the only way in, and the device is told why. */
+  closeTerminal(id: string): Promise<void> { return this.#deps.terminals?.close(id, "machine") ?? Promise.resolve(); }
+
   /** Keeps the vault the page reads its phones from, and ends a phone's sessions the moment the vault forgets it, by
    *  Unpair or by a pairing cancelled while the keychain wrote. */
   #hold(vault: RemoteVault): void {
@@ -394,11 +693,66 @@ export class RemoteMac {
     this.#challenges.revoke(id);
     this.#server?.left(id);
     this.#projector.forgetDevice(id);
+    // Its push address goes too; the relay's `revoke`, sent by whoever forgot it, deletes it there.
+    this.#forgetPush(id);
   }
 
-  /** The store changed: phones watching a chat hear what moved. */
+  /** The store changed: phones watching a chat hear what moved, and phones away from it are woken for a new ask. */
   publish(): void {
     this.#server?.publish();
+    this.#maybePush();
+  }
+
+  /** Every device with a session open now, by either road. */
+  #connected(): Set<string> {
+    return new Set([...this.#streams.values()].flatMap((s) => (s.state.kind === "open" ? [s.state.deviceId] : [])));
+  }
+
+  /** Every ask waiting on the person now, in every chat, as `askBinding` names it. */
+  #openAsks(): string[] {
+    return this.#deps.chats.list().flatMap((chat) => chat.items.flatMap((item) => (item.kind !== "message" && item.open ? [askBinding(chat.key, item.id)] : [])));
+  }
+
+  /** An ask opened: when no paired phone has a session open, the relay is asked to wake every paired phone with a push
+   *  address, at most once for each ask and never twice within `PUSH_GAP_MS` (push.ts). */
+  #maybePush(): void {
+    const link = this.#link;
+    const vault = this.#vault;
+    if (!this.#on || !link || !vault) return;
+    const devices = Object.keys(this.#pushes.read()).filter((id) => vault.has(id));
+    const canPush = devices.length > 0 && this.#connected().size === 0;
+    if (this.#pushPlan.consider(this.#openAsks(), this.#deps.now(), canPush)) link.push(devices);
+  }
+
+  /** A phone's `notify` (serve.ts): its push address, kept and handed to the relay, or forgotten with null. Only an
+   *  address on a known push service is taken, the same rule the relay checks. */
+  #notify(deviceId: string, endpoint: string | null): string | null {
+    if (!this.#vault?.has(deviceId)) return "unknown_device";
+    if (endpoint !== null && !pushAddressOk(endpoint)) return "push_address";
+    const book = this.#pushes.read();
+    if ((book[deviceId] ?? null) !== endpoint) {
+      if (endpoint === null) delete book[deviceId];
+      else book[deviceId] = endpoint;
+      this.#pushes.write(book);
+      this.#link?.setWebPush(deviceId, endpoint);
+      this.#changed();
+    }
+    return null;
+  }
+
+  /** The relay forgot a phone's push address because its push service said it is gone: forgotten here too. The phone
+   *  sends a new one at its next session if it still has notifications on. */
+  #pushGone(deviceId: string): void {
+    this.#forgetPush(deviceId);
+    this.#link?.setWebPush(deviceId, null);
+  }
+
+  #forgetPush(deviceId: string): void {
+    const book = this.#pushes.read();
+    if (!(deviceId in book)) return;
+    delete book[deviceId];
+    this.#pushes.write(book);
+    this.#changed();
   }
 
   #onOpen(stream: number, device: string): void {
@@ -441,7 +795,7 @@ export class RemoteMac {
         }
         s.state = { kind: "open", channel, deviceId };
         // the phone learns, inside the channel, where this Mac's door over the tailnet is, or that it has none (78f-2c)
-        this.#send(stream, s, this.#road());
+        this.#send(stream, s, this.#road(deviceId));
         void vault.seen(deviceId, this.#deps.now()).catch(() => undefined);
         this.#changed();
         return;
@@ -451,7 +805,7 @@ export class RemoteMac {
         if (message === null) return;
         const server = this.#server;
         if (!server) throw new Error("off");
-        for (const reply of await server.handle(state.deviceId, message)) this.#send(stream, s, reply);
+        for (const reply of await server.handle(state.deviceId, message, String(stream))) this.#send(stream, s, reply);
         return;
       }
       default:
@@ -459,8 +813,8 @@ export class RemoteMac {
     }
   }
 
-  #send(stream: number, s: Stream, message: Record<string, unknown>): void {
-    if (s.state.kind !== "open") return;
+  #send(stream: number, s: Stream, message: Record<string, unknown>): Promise<void> {
+    if (s.state.kind !== "open") return Promise.resolve();
     const { channel, deviceId } = s.state;
     s.sending = s.sending
       .then(async () => {
@@ -470,6 +824,7 @@ export class RemoteMac {
         for (const frame of await channel.seal(encoder.encode(JSON.stringify(message)))) this.#link?.sendFrame(stream, frame);
       })
       .catch(() => this.#endStream(stream));
+    return s.sending;
   }
 
   #push(deviceId: string, message: Record<string, unknown>): void {
@@ -496,6 +851,7 @@ export class RemoteMac {
     const state = s.state;
     s.state = { kind: "dead" };
     if (state.kind === "open") {
+      this.#server?.endSession(state.deviceId, String(stream));
       state.channel.close();
       const still = [...this.#streams.values()].some((o) => o.state.kind === "open" && o.state.deviceId === state.deviceId);
       if (!still) this.#server?.left(state.deviceId);

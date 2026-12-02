@@ -1,10 +1,19 @@
 import { useState, type FormEvent } from "react";
-import { REPLY_MAX_LENGTH, useApi, type InboundMessage, type ProposedReply, type ReplyAction, type Shop } from "../api";
+import {
+  REPLY_MAX_LENGTH,
+  useApi,
+  type InboundMessage,
+  type OwnerCard,
+  type ProposedReply,
+  type ReplyAction,
+  type Shop,
+} from "../api";
 import { formatStamp, langOf } from "../format";
 import { ChatIcon } from "../ui/marks";
 import { CopyButton } from "./CopyButton";
+import { LineConnect } from "./LineConnect";
 import type { Loaded } from "./useLoad";
-import { errorText, stateAdvice, stateTag } from "./words";
+import { canRetryCard, cardRetryErrorText, cardText, errorText, ownerLineWords, stateAdvice, stateTag } from "./words";
 
 /// The pilot's one team member. Operators write as Nam; the owner sees Nam's name on every request.
 const PILOT_MEMBER = "Nam";
@@ -30,11 +39,16 @@ export function MessagesTab({
   messages,
   actions,
   onChanged,
+  onShopChanged,
+  onForget,
 }: {
   shop: Shop;
   messages: Loaded<InboundMessage[]>;
   actions: Loaded<ReplyAction[]>;
   onChanged: () => void;
+  /// The shop's own record changed (its LINE account was connected), so the console reads the shops again.
+  onShopChanged: () => void;
+  onForget: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const actionById = new Map((actions.data ?? []).map((a) => [a.actionId, a]));
@@ -44,6 +58,7 @@ export function MessagesTab({
   return (
     <div className="split" role="tabpanel" id="panel-messages" aria-labelledby="tab-messages">
       <div className="pane" style={{ padding: 16, gap: 20 }}>
+        <LineConnect shop={shop} onConnected={onShopChanged} onForget={onForget} />
         <section aria-labelledby="messages-title" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <div className="band">
             <h2 id="messages-title" className="h2" style={{ fontSize: 13, color: "inherit" }}>
@@ -141,8 +156,9 @@ export function MessagesTab({
                 <ActionRow
                   key={action.actionId}
                   action={action}
-                  ownerName={shop.ownerName}
+                  shop={shop}
                   customer={customerName(messageById.get(action.messageId))}
+                  onChanged={onChanged}
                 />
               ))}
             </ul>
@@ -173,7 +189,18 @@ export function MessagesTab({
   );
 }
 
-function ActionRow({ action, ownerName, customer }: { action: ReplyAction; ownerName: string; customer: string }) {
+function ActionRow({
+  action,
+  shop,
+  customer,
+  onChanged,
+}: {
+  action: ReplyAction;
+  shop: Shop;
+  customer: string;
+  onChanged: () => void;
+}) {
+  const ownerName = shop.ownerName;
   const tag = stateTag(action.state, ownerName);
   const advice = stateAdvice(action.state, ownerName);
   const steps = [`Proposed ${formatStamp(action.proposedAt)}`];
@@ -196,9 +223,71 @@ function ActionRow({ action, ownerName, customer }: { action: ReplyAction; owner
             {advice}
           </span>
         )}
+        {/* A reply waiting for a linked owner always says where its card stands, even when none was tried for them. */}
+        {(action.ownerCard || (shop.ownerLinkedAt && action.state === "proposed")) && (
+          <CardLine card={action.ownerCard} action={action} shop={shop} onChanged={onChanged} />
+        )}
       </div>
       {action.state === "proposed" && <CopyButton text={action.approvalUrl} label="Copy link" what="approval link" />}
     </li>
+  );
+}
+
+/// Where the owner's card about this reply stands on LINE, and, while the reply still waits and the card may not have
+/// arrived, a way to send it again, or to send it at all when none was tried for the owner linked now. Every push for one
+/// owner link carries the same retry key, so LINE never shows it twice.
+function CardLine({
+  card,
+  action,
+  shop,
+  onChanged,
+}: {
+  card: OwnerCard | undefined;
+  action: ReplyAction;
+  shop: Shop;
+  onChanged: () => void;
+}) {
+  const api = useApi();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function retry() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.retryOwnerCard(shop.tenant, action.actionId);
+      onChanged();
+    } catch (err) {
+      setError(cardRetryErrorText(err, shop.ownerName));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <span className="mut" style={{ fontSize: 12.5 }}>
+        {card ? cardText(card, shop.ownerName) : ownerLineWords.noCard(shop.ownerName)}
+      </span>
+      {canRetryCard(card, action.state) && (
+        <button
+          type="button"
+          className="lk"
+          style={{ alignSelf: "flex-start", fontSize: 12.5 }}
+          disabled={busy}
+          aria-busy={busy ? true : undefined}
+          onClick={() => void retry()}
+        >
+          {busy ? ownerLineWords.retrying : card ? ownerLineWords.retry : ownerLineWords.send}
+        </button>
+      )}
+      {error && (
+        <span className="help err" role="alert">
+          {error}
+        </span>
+      )}
+    </>
   );
 }
 

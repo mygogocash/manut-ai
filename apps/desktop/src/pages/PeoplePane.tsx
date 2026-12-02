@@ -571,7 +571,7 @@ const COPIED_MS = 1400;
 /** The page's state and handlers, read when the page is shown and again when the switcher shows another shop. `shop` is the shop the
  *  switcher shows (null while the person is in none) and `row` its entry in their list. Null on a runtime that is not this
  *  computer's own or the API (the loopback bridge of the Playwright suite): a helper's name or LINE ID is never sent there. */
-export function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
+function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
   const offered = peopleOffered();
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);
@@ -602,12 +602,14 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   // The list is read again when the window comes back to the front: a helper may have joined through the link while the owner was
   // away (Mint opens the invite on their phone), and the page must not go on saying Invited. It is read quietly, as after a
   // refusal that says the list moved on, and never over a change that began meanwhile.
+  // followed by whether the page says "helper only", not by the words it says it with
+  const helperOnly = !!only;
   useEffect(() => {
-    if (!offered || only) return;
+    if (!offered || helperOnly) return;
     const onFocus = () => again.current();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [offered, shop, only === null]);
+  }, [offered, shop, helperOnly]);
 
   const ask = async <K extends Op>(op: K, params: OpParams<K>): Promise<OpResult<K>> => {
     const own = client.current;

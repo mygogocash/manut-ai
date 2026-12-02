@@ -4,6 +4,7 @@
 // else in the app, each calling the function that button calls; every definition names where else it is pressed
 // (`elsewhere`, found in the app's own files), and a test fails when that place is gone. Nothing here approves, sends,
 // removes or pays: an ask stays an ask on its own card (registry.test.ts holds the registry to that).
+import { openQuickOpen } from "./state";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import type { MenuPage } from "../state/store";
 import { APP_PAGES, LIST_ICON } from "../settings/pages";
@@ -11,10 +12,19 @@ import { MENU_ROWS, rowPage, type MenuRow } from "../sidebar/menu";
 import type { Places } from "./places";
 import type { IconName } from "../ui/icons";
 import type { EditorInfo } from "../code/editor";
+import type { LaneMark } from "../code/laneMark";
+import type { TerminalScript } from "../terminal/scriptTypes";
+import { scriptKey } from "../terminal/scripts";
+import type { KeyShown } from "../app/keyHints";
+import { isMacHere } from "../app/keys";
+import type { KeyAction } from "../app/keys";
+import { laneMarkOf } from "../code/laneMark";
+import type { LaneRow } from "../code/Lanes";
 
 /** What the registry needs of the app: plain data and the functions the app's own buttons call. */
 export interface PaletteCtx {
   lang: Lang;
+  scripts?: { rows: TerminalScript[]; run(id: string): void };
   /** the members the menu lists, in its order, with the name each shows */
   bots: { name: string; displayName: string }[];
   /** the member Home's Chat mode talks to (Buddy) while a new thread with them can be started, else null */
@@ -24,6 +34,12 @@ export interface PaletteCtx {
   places: Places;
   /** the editor "Open in" uses now (the saved choice, else the first installed), or null while none is installed */
   editor?: EditorInfo | null;
+  lanes?: { codeMode: boolean; current: string | null; rows: readonly LaneRow[]; open(id: string): void };
+  /** The lane that is open in its own window brought back here, while there is one (item 163g); null when none is away. */
+  laneAway?: { back(): void } | null;
+  /** The lane in view, offered in its own window while the switch in Settings › Under the hood › Developer is on and the lane is here
+   *  (item 163n); null otherwise, which it always is with the switch off. */
+  laneWindow?: { open(): void } | null;
   openPage(page: MenuPage): void;
   /** History with `query` in its search box and the focus there */
   openHistory(query: string): void;
@@ -33,6 +49,12 @@ export interface PaletteCtx {
   setLanguage(lang: Lang): void;
   /** the Code page's + menu, as ⌘N opens it */
   openNewSessionMenu(): void;
+  /** the key sheet, as ⌘/ opens it (item 167d) */
+  openKeySheet(): void;
+  /** The lane switcher without held keys, for arrows, Enter and Esc. */
+  openLaneSwitcher(): void;
+  /** the side menu, shown or hidden, as its Hide button and ⇧⌘S do (item 167d) */
+  toggleSide(): void;
   /** the workflows Settings › Workflows offers Run now for at this moment (Workflows on, the file readable, no run going) */
   workflows: { file: string; name: string }[];
   /** Settings › Workflows' Run now for workflow `file`, on its page */
@@ -44,11 +66,21 @@ export interface Row {
   label: string;
   /** a quiet second line or tail (who a chat is with) */
   hint?: string;
+  /** Search terms in addition to the visible title, such as a lane's branch. */
+  keywords?: string[];
   /** the row's icon, from the brand's set: every row of the command menu has one before its word (the canvas's Search
    *  board); a row given none takes its group's */
   icon?: IconName;
   /** a product the row names (an editor), drawn by its own logo in the icon's place: an id AgentIcon knows, and its name */
   mark?: { id: string; title: string };
+  /** the lane the row stands for, as its one mark (code/laneMark.ts, item 167b): the kit's status dot in the icon's place, and the title
+   *  in weight 600 while the lane was not looked at. */
+  lane?: LaneMark;
+  /** the app's key for this row's action, if it has one: drawn at the row's tail as the canvas's Search board does, always as the
+   *  person set it on Settings › Shortcuts (item 99, item 167d), and nothing when they gave it none */
+  keyAction?: KeyAction;
+  /** A fixed key whose position follows the saved script bar. */
+  fixedKey?: KeyShown | null;
   run(): void;
 }
 
@@ -78,10 +110,11 @@ export function goRows(c: PaletteCtx): Row[] {
   const pages: Row[] = MENU_ROWS.map((row) => ({ id: `go:${row}`, label: t(MENU_WORDS[row]), icon: MENU_ICON[row], run: () => c.openPage(rowPage(row)) }));
   const settings = t("set.title");
   // each Settings page by the icon its entry in Settings' list leads with (item 122); a member's page by Settings' own
-  const own = (id: string, name: string, icon: IconName = "gear"): Row => ({ id: `go:settings:${id}`, label: `${settings} › ${name}`, icon, run: () => c.openSettings(id) });
+  const own = (id: string, name: string, icon: IconName = "gear", keyAction?: KeyAction): Row => ({ id: `go:settings:${id}`, label: `${settings} › ${name}`, icon, ...(keyAction ? { keyAction } : {}), run: () => c.openSettings(id) });
   return [
     ...pages,
-    own("general", t("set.general")),
+    // ⌘, opens Settings, on General until the person has been to another page, so the key is this row's
+    own("general", t("set.general"), "gear", "settings"),
     own("bots", t("set.allBots"), LIST_ICON.bots),
     ...c.bots.map((b) => own(`bot:${b.name}`, b.displayName)),
     ...(c.people ? [own("people", t("set.people"), LIST_ICON.people)] : []),
@@ -102,6 +135,16 @@ export interface ActionDef {
 
 export const ACTIONS: ActionDef[] = [
   {
+    id: "terminal-script",
+    elsewhere: "script-run",
+    offer: (c) => (c.scripts?.rows ?? []).map((s, index) => ({ id: `do:terminal-script:${s.id}`, label: t("scripts.run", { name: s.name }), icon: "terminal", fixedKey: scriptKey(index, isMacHere()), run: () => c.scripts?.run(s.id) })),
+  },
+  {
+    id: "quick-open",
+    elsewhere: "lane-files-quick",
+    offer: (c) => c.places.laneFiles ? [{ id: "do:quick-open", label: t("files.quickOpen"), keyAction: "quick-open", icon: "code", run: () => openQuickOpen() }] : [],
+  },
+  {
     // the Team page's member menu, "New thread with ..."; the chat box offers it too
     id: "new-chat",
     elsewhere: "s.newThread(b.name)",
@@ -110,7 +153,7 @@ export const ACTIONS: ActionDef[] = [
   {
     id: "new-session",
     elsewhere: "session-new",
-    offer: (c) => [{ id: "do:new-session", label: t("sessions.new"), icon: "terminal", run: () => c.openNewSessionMenu() }],
+    offer: (c) => [{ id: "do:new-session", label: t("sessions.new"), icon: "terminal", keyAction: "new-session", run: () => c.openNewSessionMenu() }],
   },
   {
     id: "new-lane",
@@ -128,6 +171,35 @@ export const ACTIONS: ActionDef[] = [
     id: "open-editor-session",
     elsewhere: "lane-open-editor",
     offer: (c) => (c.editor && c.places.editorSession ? [{ id: "do:open-editor:session", label: t("editor.openSession", { name: c.editor.label }), icon: "code", mark: { id: c.editor.id, title: c.editor.label }, run: () => c.places.editorSession!.open() }] : []),
+  },
+  {
+    // the side menu's Hide button and the top left button that shows it again: the same switch as ⇧⌘S
+    id: "side-menu",
+    elsewhere: "menu-hide",
+    offer: (c) => [{ id: "do:side-menu", label: t("key.sidebar"), icon: "panel-left", keyAction: "sidebar", run: () => c.toggleSide() }],
+  },
+  {
+    // the key sheet opens over the page and changes nothing; Settings › Shortcuts has the same button
+    id: "key-sheet",
+    elsewhere: "keys-sheet-open",
+    offer: (c) => [{ id: "do:key-sheet", label: t("key.sheet"), icon: "keyboard", keyAction: "key-sheet", run: () => c.openKeySheet() }],
+  },
+  {
+    // the lane open in its own window, brought back: the same call as its More menu's Return and its placeholder's (windows/display.ts)
+    id: "lane-return",
+    elsewhere: "lane-return",
+    offer: (c) => (c.laneAway ? [{ id: "do:lane-return", label: t("second.returnHere"), icon: "arrow-left", run: () => c.laneAway!.back() }] : []),
+  },
+  {
+    // the lane in view, opened in its own window: the same call as its More menu's and its header's (windows/openInWindow.ts)
+    id: "lane-window",
+    elsewhere: "openLaneInItsWindow(laneId)",
+    offer: (c) => (c.laneWindow ? [{ id: "do:lane-window", label: t("second.openHere"), icon: "box-arrow-out", keyAction: "open-window", run: () => c.laneWindow!.open() }] : []),
+  },
+  {
+    id: "lane-switcher",
+    elsewhere: "openLaneSwitcher(c,",
+    offer: (c) => (c.lanes?.rows.length ? [{ id: "do:lane-switcher", label: t("pal.switcher"), icon: "code", keyAction: "lane-switcher", run: () => c.openLaneSwitcher() }] : []),
   },
   {
     id: "microphone",
@@ -186,4 +258,13 @@ export const ACTIONS: ActionDef[] = [
 /** "Do": what the open screen and the app offer, in the registry's order. */
 export function doRows(c: PaletteCtx): Row[] {
   return ACTIONS.flatMap((a) => a.offer(c));
+}
+
+/** Opening uses the band's own press, including its unanswered card in view. */
+export function laneRows(c: PaletteCtx): Row[] {
+  return (c.lanes?.rows ?? []).map((r) => ({
+    id: `lane:${r.id}`, label: r.title, hint: r.branch?.name,
+    keywords: r.branch ? [r.branch.name] : [],
+    lane: laneMarkOf(r.status, r.notLooked), run: () => c.lanes!.open(r.id),
+  }));
 }

@@ -17,8 +17,9 @@
 //   is `unavailable`, never done, and the page reads the list again to see.
 // - A change that got no answer (offline, too slow, a 5xx) is never sent again from here: the API may have it, and the page's next
 //   read of the list says. Every 5xx reaches this build as no answer, `memory_unavailable` among them.
-// - Nothing the owner typed or the API sent is kept here: not in the host, the saved read of the shop, an event or a log. The page
-//   holds the list in its own state, and what the team knows stays out of the file kept for offline use. While only a kept read of
+// - The live removal binding holds only the exact request until Forget succeeds. Successful Forget drops every binding for
+//   that fact. Facts and requests never enter the saved read of the shop, an event or a log. The page holds the list in its
+//   own state, and what the team knows stays out of the file kept for offline use. While only a kept read of
 //   the shop is shown (the API cannot be reached), nothing here is sent or read: the kept read holds none of it, and a change made
 //   blind could act on a list that moved on.
 import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";
@@ -27,16 +28,16 @@ import { factIdOk, factTextRefusal, type MemoryFact, type MemoryOps, type Memory
 import { OpError } from "../mock/host";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
+import { RemovalRequests } from "./removal";
 import { isObj } from "../../lib/guards";
 
 /** The shop's facts: `GET` lists them. */
-export const MEMORY_PATH = "/v1/memory";
-export const REMEMBER_PATH = "/v1/memory/remember";
-export const CONFIRM_PATH = "/v1/memory/confirm";
-export const CORRECT_PATH = "/v1/memory/correct";
-export const FORGET_PATH = "/v1/memory/forget";
+const MEMORY_PATH = "/v1/memory";
+const REMEMBER_PATH = "/v1/memory/remember";
+const CONFIRM_PATH = "/v1/memory/confirm";
+const CORRECT_PATH = "/v1/memory/correct";
+const FORGET_PATH = "/v1/memory/forget";
 
-type Obj = Record<string, unknown>;
 /** A time or a count from the API: a finite number, else null. */
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -101,7 +102,7 @@ const REFUSED: Record<string, () => string> = {
   full: () => t("memory.refuse.full", { max: MAX_FACTS }),
 };
 
-export const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("rt.change.refused")))());
+const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("rt.change.refused")))());
 
 /** A shop that is not one of the person's, or a read of one the API has no record of: not in this shop, whatever it was. */
 const shopGone = (): OpError => new OpError("not_found", t("rt.notFound"));
@@ -110,6 +111,7 @@ type Handlers = { [K in keyof MemoryOps]: (p: MemoryOps[K]["params"]) => Promise
 
 /** The five memory ops over `link`. */
 export function memoryHandlers(link: OwnerLink): Handlers {
+  const removals = new RemovalRequests();
   /** The JSON of an answer that did what it said, or the refusal to throw. `changing`: the request made a change, so an API that
    *  does not answer leaves it unknown whether it was made, which the words say (the page reads the list again to see). */
   const ok = (answer: ShopAnswer, shop: string, changing: boolean): unknown => {
@@ -187,13 +189,38 @@ export function memoryHandlers(link: OwnerLink): Handlers {
       return { fact: changed(ok(await link.write(shop, CORRECT_PATH, { id, text }), shop, true), id) };
     },
 
+    "memory.removal": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const id = fact(p.fact);
+      words(p.text);
+      const json = ok(await link.write(shop, `${MEMORY_PATH}/removal`, { id, text: p.text }), shop, true);
+      const approval = removals.opened(json, shop, id, { action: "memory.forget", factId: id, text: p.text });
+      if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));
+      return approval;
+    },
+    "memory.removalDecision": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const held = removals.get(p.approval.id, shop);
+      if (!held || held.request.revision !== p.approval.revision) throw refusal("approval_required");
+      const json = ok(await link.write(shop, `${MEMORY_PATH}/removal/decision`, {
+        approval: p.approval.id, seenRevision: p.approval.revision, approve: p.approve,
+      }), shop, true);
+      if (!removals.decided(p.approval.id, json, p.approve)) throw new OpError("unavailable", t("rt.change.unreadable"));
+      return {};
+    },
     "memory.forget": async (p) => {
       link.live();
       const shop = target(p.shop);
       const id = fact(p.fact);
-      const json = ok(await link.write(shop, FORGET_PATH, { id }), shop, true);
+      const held = typeof p.approval === "string" ? removals.get(p.approval, shop, id) : null;
+      if (!held?.approved) throw refusal("approval_required");
+      if (held.request.expiresAt! <= Date.now()) throw refusal("approval_expired");
+      const json = ok(await link.write(shop, FORGET_PATH, { id, approval: p.approval }), shop, true);
       // The answer names the fact and holds none of it: the words are gone, and nothing here asks for them back.
       if (!isObj(json) || json.id !== id) throw new OpError("unavailable", t("rt.change.unreadable"));
+      removals.consumed(p.approval!);
       return { fact: id };
     },
   };

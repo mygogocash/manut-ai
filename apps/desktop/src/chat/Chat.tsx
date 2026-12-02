@@ -5,8 +5,9 @@ import { Timeline } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
 import { promptsOf } from "./parts/promptHistory";
 import { t } from "../i18n";
-import { can } from "../runtime";
+import { answersOnSend, can, runtimeKind } from "../runtime";
 import { ThreadChat } from "../threads/ThreadChat";
+import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
@@ -45,7 +46,7 @@ export function Chat() {
     <>
       <Header bot={bot} />
       <div className="pane" data-pane={bot.name}>
-        <Timeline bot={bot} />
+        <Timeline bot={bot} answersOnSend={answersOnSend()} />
         <Composer
           key={bot.name}
           bot={bot}
@@ -65,8 +66,9 @@ export function Chat() {
           reply={s.replyTo[bot.name] ?? null}
           onClearReply={() => s.setReplyTo(null, bot.name)}
           onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first)}
-          // a member with no box of its own (once the runtime said so, so Buddy's box does not flash a second model first)
-          tools={box ? <AgentBoxTools bot={bot.name} box={box} /> : Picker && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
+          // a member with no box of its own (once the runtime said so, so Buddy's box does not flash a second model first),
+          // on a runtime whose models the person picks: Connected answers with the API's, so its box has no model menu
+          tools={box ? <AgentBoxTools bot={bot.name} box={box} /> : Picker && can("models") && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
           onFolder={box ? pickFolder : undefined}
           mentions={box ? teammates(s.bots, bot.name) : undefined}
           actions={!!box}
@@ -74,6 +76,8 @@ export function Chat() {
           voice={!!box}
           // a note or another chat's context made in this shop goes only to this shop's chats (item 97)
           scope={chatScope(bot.name, s.shops.current, null, null)}
+          // on Connected, the conversations Buddy may ask to reach from here, each only after a card (item 102l-3)
+          foot={runtimeKind() === "http" ? <BuddyMayReach chatKey={bot.name} /> : undefined}
         />
       </div>
     </>

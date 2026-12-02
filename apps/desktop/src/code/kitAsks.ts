@@ -167,7 +167,7 @@ export function savesAlone(ev: EventOf<"approval.request">, ctx: AskContext, now
 
 /** The files a read of what is saved found a key in, added to session `chat`'s own count so its card names them. Nothing is
  *  taken away. */
-export function noteSaved(chat: string, files: readonly string[]): void {
+function noteSaved(chat: string, files: readonly string[]): void {
   const before = keys.get(chat) ?? {};
   const after = { ...before };
   for (const f of files) after[f] = Math.max(after[f] ?? 0, 1);

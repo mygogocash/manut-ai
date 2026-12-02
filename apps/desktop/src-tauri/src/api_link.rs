@@ -536,6 +536,13 @@ pub(crate) mod scratch_keychain {
     }
 
     pub fn scratch(tag: &str) -> Scratch {
+        // No test may show a keychain dialog. On 1 Dec 2026 two test runs side by side on the owner's Mac made a scratch
+        // keychain ask for its password in a window on the owner's screen, and on a locked screen such a window waits for
+        // nobody. With dialogs off for the whole test process, the keychain answers that call with an error at once and
+        // the test fails where it stands. They are never turned back on: tests run in parallel, and one test ending must
+        // not turn dialogs on again under another.
+        static NO_DIALOGS: std::sync::Once = std::sync::Once::new();
+        NO_DIALOGS.call_once(|| std::mem::forget(SecKeychain::disable_user_interaction().unwrap()));
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("manut-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -776,6 +783,13 @@ mod tests {
             assert_eq!(mac::read(&s.keychain), Ok(None));
             // clearing what is not there is not an error
             mac::clear(&s.keychain).unwrap();
+        }
+
+        #[test]
+        fn a_scratch_keychain_turns_keychain_dialogs_off_for_the_whole_test_process() {
+            use security_framework::os::macos::keychain::SecKeychain;
+            let _s = scratch("no-dialogs");
+            assert!(!SecKeychain::user_interaction_allowed().unwrap(), "a test could still show the owner a keychain dialog");
         }
     }
 }

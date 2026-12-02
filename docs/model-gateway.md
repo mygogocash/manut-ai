@@ -30,7 +30,10 @@ Nothing here can reach a real provider until the owner acts. Until then every ca
 A var that is set but cannot be read as a plain whole number (`33.90`, `3,390`, an empty string) stops the
 gateway with 503 `not_configured` naming it, rather than pricing calls at some other number. Vars go in each
 environment's `vars` in `apps/api/wrangler.jsonc`, or `.dev.vars` for `wrangler dev`. The secret never goes in a
-file in the repository.
+file in the repository. A var may be written in quotes (`"3400"`) or as a bare number (`3400`): Wrangler hands the
+Worker a string for the first and a number for the second (checked 1 Dec 2026), and both are read the same; a bare
+number must be a whole number in range too (`33.9` stops the gateway as `"33.90"` does). The steps for dev are in
+`docs/turning-on.md`, "Turning on for Cohort A".
 
 Other calls left to the owner, none needed to start:
 
@@ -227,8 +230,21 @@ const result = await callModel(env, tenant, {
 - 503 `meter_unavailable`: the ledger could not hold the call, so it was not made.
 - 502 or 503 `provider_error` with `retryable` and `callId`.
 
-There is no HTTP route that makes a model call. The Phase 4 workers call `callModel` in code. A route would let
-anyone holding the operator key spend money from outside.
+One HTTP route makes a model call, and no other may: Buddy's chat, `POST /v1/chat/messages` (item 102l-1;
+`docs/pilot-api.md`, "Chat"). Everything else calls `callModel` in code, as the Phase 4 workers do. The rule was that a
+route would let anyone holding the operator key spend money from outside, and the chat keeps what it protected:
+
+- It takes the shop's owner's own session and nothing else. The operator key, a helper's session, a link's token and an
+  outpost's credential are refused before the gateway is asked, so nothing is held, called or counted for them.
+- The shop is the session's, never a field, so an owner spends only on their own shop, inside that shop's own cap, and
+  every refusal of the gateway's (`budget_exceeded`, `not_counted_in`, `not_configured`) reaches the owner as it is.
+- It is behind its own switch (`buddyChat`), off by default; it needs the shop's consent to cloud work; and it allows 60
+  messages an hour per shop, so even the owner's session cannot run up calls faster than a person types.
+- It sends, posts, pays, deletes and starts nothing: Buddy only talks.
+
+Each message is one call, held and settled like any other, so the shop's ledger shows one record per message. A new route
+that calls a model needs the same: the owner's session, the shop's own cap, its own switch and its own tests that every
+other credential is refused first.
 
 ## Operator routes
 

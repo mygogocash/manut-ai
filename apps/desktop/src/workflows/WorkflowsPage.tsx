@@ -8,6 +8,11 @@
 // until then Run now cannot be pressed and the card says why. The press allows the text the card drew (its digest), never the
 // file as it may be by the time the press lands.
 //
+// Item 109: a workflow whose file names a `webhook` says what starts it under Steps and project, and once it is allowed its card
+// offers a webhook address (hooks.ts): GitHub's with a secret made here and shown once, Stripe's with the secret Stripe makes,
+// pasted in. The address rides the relay link of Settings › Sharing and access, so the card says when that is off, or when
+// the server takes no addresses. The secret is held in this page's state only while it is shown, and never stored.
+//
 // `WorkflowsView` draws a given state so a test can draw each one; `WorkflowsPage` reads the workflows store and acts.
 import { useEffect, useId, useState } from "react";
 import "./workflows.css";
@@ -22,13 +27,24 @@ import type { RunRec } from "./history";
 import { getWorkflowsHost } from "./host";
 import { getHost } from "../sessions/host";
 import { standingOf, type Allowances, type Standing } from "./allow";
-import { getWorkflows, useWorkflows, type LiveRun, type RunRefusal, type WorkflowsState } from "./runner";
+import { getWorkflows, useWorkflows, type HookRefusal, type LiveRun, type RunRefusal, type WorkflowsState } from "./runner";
+import { bindingOf, hookAddress, hookKind, stripeSecretOk, type HookBinding, type HookBindings } from "./hooks";
+import { remoteMac, useRemote } from "../remote/state";
+import { readRuntimeSetting } from "../runtime/setting";
 import { keptOk, useWorkflowSettings, type WorkflowSettings } from "./settings";
-import { fileWhyWords, nextWords, refusedWords, runLine, standingWords, whenWords } from "./words";
+import { fileWhyWords, hookRefusalWords, hookStartsWords, nextWords, refusedWords, runLine, standingWords, whenWords } from "./words";
 import { Icon } from "../ui/icons";
 
 /** How many runs each workflow shows; the rest stay kept, within the history's bounds. */
-export const HISTORY_SHOWN = 10;
+const HISTORY_SHOWN = 10;
+
+/** What a card's webhook panel says now (item 109): GitHub's secret to show once, why a press did not work, or a press under
+ *  way. */
+export type HookNote = { secret: string } | { why: HookRefusal } | { busy: true };
+
+/** The relay link as webhooks need it: not up ("down": Sharing and access is off, or the link is not connected), up and taking
+ *  no addresses (null), or up with the addresses it keeps. */
+export type RelayHooks = readonly string[] | null | "down";
 
 export interface WorkflowsViewProps {
   settings: WorkflowSettings;
@@ -56,6 +72,20 @@ export interface WorkflowsViewProps {
   /** "Allow this workflow to run": `digest` is the text the card drew */
   onAllow: (file: string, digest: string) => void;
   onDisallow: (file: string) => void;
+  /** item 109: which webhook address starts which workflow file */
+  hooks: HookBindings;
+  relayHooks: RelayHooks;
+  /** the API origin addresses are made at; null where none can be (Practice) */
+  origin: string | null;
+  /** what each card's webhook panel says now, by file */
+  hookNotes: Record<string, HookNote>;
+  onMakeHook: (file: string) => void;
+  onNewHookSecret: (file: string) => void;
+  onStripeSecret: (file: string, secret: string) => void;
+  onStopHook: (id: string, file: string) => void;
+  onHookNoteDone: (file: string) => void;
+  onCopy: (text: string) => void;
+  onOpenSharing: () => void;
 }
 
 /** The number "Skipped runs kept" holds, or null when it is not one the page takes. */
@@ -92,6 +122,11 @@ function Look({ wf, standing, agents, onAllow, onDisallow }: { wf: Workflow; sta
         <Icon name="chevron-down" className="wf-chev" />
       </button>
       <div id={id} className="wf-look-p" role="region" aria-label={t("wf.look")} hidden={!open} data-testid="workflow-steps">
+        {wf.webhook && (
+          <p className="wf-sub" data-testid="workflow-trigger">
+            {hookStartsWords(wf.webhook)}
+          </p>
+        )}
         <dl className="wf-facts">
           <dt>{t("wf.look.project")}</dt>
           <dd className="mono" data-testid="workflow-project">
@@ -127,11 +162,148 @@ function Look({ wf, standing, agents, onAllow, onDisallow }: { wf: Workflow; sta
   );
 }
 
+/** One line of an address, with Copy. */
+function HookLine({ label, value, testId, onCopy }: { label: string; value: string; testId: string; onCopy: (text: string) => void }) {
+  return (
+    <div className="wf-hook-line">
+      <span className="wf-sub">{label}</span>
+      <code className="wf-hook-val mono" data-testid={testId}>
+        {value}
+      </code>
+      <button type="button" className="st-btn" onClick={() => onCopy(value)} data-testid={`${testId}-copy`}>
+        {t("copy.copy")}
+      </button>
+    </div>
+  );
+}
+
+/** Item 109: a workflow's webhook address. It is made only for an allowed workflow while the relay link is up and the server
+ *  takes addresses; once made it can be stopped whatever else holds. */
+function HookPanel(props: {
+  wf: Workflow & { webhook: NonNullable<Workflow["webhook"]> };
+  allowed: boolean;
+  hit: { id: string; binding: HookBinding } | null;
+  relay: RelayHooks;
+  origin: string | null;
+  note: HookNote | undefined;
+  p: WorkflowsViewProps;
+}) {
+  const { wf, allowed, hit, relay, origin, note, p } = props;
+  const [typed, setTyped] = useState("");
+  const [changing, setChanging] = useState(false);
+  const kind = hookKind(wf.webhook);
+  const up = Array.isArray(relay);
+  const busy = note !== undefined && "busy" in note;
+  const address = hit ? hookAddress(origin, hit.id) : null;
+  const lost = !!hit?.binding.kept && up && !(relay as readonly string[]).includes(hit.id);
+  // the file now names another webhook than the one the address was made for: its deliveries start nothing, and no new
+  // secret repairs that, since an address checks one sender's signing
+  const other = !!hit && hit.binding.event !== wf.webhook;
+  const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing);
+  let status: string | null = null;
+  if (other) status = t("wf.hook.mismatch");
+  else if (relay === "down") status = t("wf.hook.needsLink");
+  else if (relay === null) status = t("wf.hook.serverOff");
+  else if (!hit && !allowed) status = t("wf.hook.allowFirst");
+  else if (lost) status = t("wf.hook.lost");
+  // an address on a workflow not allowed as its file is now starts nothing: the card's standing line says why, not "Ready";
+  // and nothing runs while Workflows is off
+  else if (hit?.binding.kept && allowed) status = p.settings.on ? t("wf.hook.ready") : t("wf.off");
+  return (
+    <div className="wf-hook" data-testid="workflow-hook" data-hook={hit ? (other ? "other" : lost ? "lost" : hit.binding.kept ? "kept" : "waiting") : "none"}>
+      <div className="wf-hist-h">{t("wf.hook.title")}</div>
+      <div className="wf-sub">{hookStartsWords(wf.webhook)}</div>
+      {hit && address && <HookLine label={t("wf.hook.address")} value={address} testId="workflow-hook-address" onCopy={p.onCopy} />}
+      {status && (
+        <div className="wf-sub" role="status" data-testid="workflow-hook-status">
+          {status}
+          {relay === "down" && (
+            <button type="button" className="st-btn wf-hook-go" onClick={p.onOpenSharing} data-testid="workflow-hook-sharing">
+              {t("set.remote")}
+            </button>
+          )}
+        </div>
+      )}
+      {note && "secret" in note && (
+        <div className="wf-hook-once" data-testid="workflow-hook-secret-once">
+          <HookLine label={t("wf.hook.secret")} value={note.secret} testId="workflow-hook-secret" onCopy={p.onCopy} />
+          <p className="wf-sub">{t("wf.hook.github.steps")}</p>
+          <button type="button" className="st-btn" onClick={() => p.onHookNoteDone(wf.file)} data-testid="workflow-hook-done">
+            {t("wf.hook.done")}
+          </button>
+        </div>
+      )}
+      {askSecret && (
+        <div className="wf-hook-once">
+          <p className="wf-sub">{t("wf.hook.stripe.steps")}</p>
+          <span className="st-pair">
+            <input
+              type="password"
+              className="dev-in wf-hook-in"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value.trim())}
+              aria-label={t("wf.hook.stripe.secret")}
+              aria-invalid={typed !== "" && !stripeSecretOk(typed)}
+              autoComplete="off"
+              spellCheck={false}
+              data-testid="workflow-hook-stripe-secret"
+            />
+            <button
+              type="button"
+              className="st-btn"
+              disabled={!up || busy || !stripeSecretOk(typed)}
+              onClick={() => {
+                p.onStripeSecret(wf.file, typed);
+                setTyped("");
+                setChanging(false);
+              }}
+              data-testid="workflow-hook-stripe-save"
+            >
+              {t("wf.hook.stripe.save")}
+            </button>
+          </span>
+          {typed !== "" && !stripeSecretOk(typed) && <span className="wf-sub">{t("wf.hook.stripe.bad")}</span>}
+        </div>
+      )}
+      {note && "why" in note && (
+        <div className="wf-sub" role="status" data-testid="workflow-hook-refused">
+          {hookRefusalWords(note.why)}
+        </div>
+      )}
+      {!hit && allowed && up && <p className="wf-sub">{t("wf.hook.consent")}</p>}
+      <span className="st-pair">
+        {!hit && (
+          <button type="button" className="st-btn" disabled={!allowed || !up || busy} onClick={() => p.onMakeHook(wf.file)} data-testid="workflow-hook-make">
+            {t("wf.hook.make")}
+          </button>
+        )}
+        {hit && kind === "github" && !lost && !other && (
+          <button type="button" className="st-btn" disabled={!up || busy} onClick={() => p.onNewHookSecret(wf.file)} data-testid="workflow-hook-new-secret">
+            {t("wf.hook.newSecret")}
+          </button>
+        )}
+        {hit && kind === "stripe" && hit.binding.kept && !changing && !lost && !other && (
+          <button type="button" className="st-btn" onClick={() => setChanging(true)} data-testid="workflow-hook-stripe-change">
+            {t("wf.hook.stripe.change")}
+          </button>
+        )}
+        {hit && (
+          <button type="button" className="st-btn" onClick={() => p.onStopHook(hit.id, wf.file)} data-testid="workflow-hook-stop">
+            {t("wf.hook.stop")}
+          </button>
+        )}
+      </span>
+    </div>
+  );
+}
+
 export function WorkflowsView(p: WorkflowsViewProps) {
   const kept = keptOf(p.keptText);
   const keptChanged = p.keptText.trim() !== String(p.settings.skippedKept);
   const readable = p.files.flatMap((f) => ("workflow" in f ? [f.workflow] : []));
   const bad = p.files.flatMap((f) => ("why" in f ? [f] : []));
+  // item 109: an address whose workflow is not a readable workflow that names a webhook now, so it can still be stopped
+  const orphans = Object.entries(p.hooks).filter(([, b]) => !readable.some((wf) => wf.file === b.file && wf.webhook));
   return (
     <div className="st-page" data-testid="workflows-page">
       <div className="st-gh st-gh0">{t("set.workflows")}</div>
@@ -216,6 +388,17 @@ export function WorkflowsView(p: WorkflowsViewProps) {
               </div>
             )}
             <Look wf={wf} standing={standing} agents={p.agents} onAllow={() => p.onAllow(wf.file, wf.digest)} onDisallow={() => p.onDisallow(wf.file)} />
+            {wf.webhook && (
+              <HookPanel
+                wf={{ ...wf, webhook: wf.webhook }}
+                allowed={standing === "allowed"}
+                hit={bindingOf(p.hooks, wf.file)}
+                relay={p.relayHooks}
+                origin={p.origin}
+                note={p.hookNotes[wf.file]}
+                p={p}
+              />
+            )}
             {l && (
               <div className={`wf-live${p.waiting.includes(wf.file) ? " ask" : ""}`} data-testid="workflow-live">
                 <span>{liveWords(l, p.waiting.includes(wf.file))}</span>
@@ -258,6 +441,24 @@ export function WorkflowsView(p: WorkflowsViewProps) {
           </section>
         );
       })}
+      {orphans.length > 0 && (
+        <>
+          <div className="st-gh">{t("wf.hook.orphans")}</div>
+          <div className="st-grp">
+            {orphans.map(([id, b]) => (
+              <div key={id} className="st-row wf-bad" data-testid="workflow-hook-orphan" data-file={b.file}>
+                <div className="st-k">
+                  <b className="mono">{b.file}</b>
+                  <span className="mono">{hookAddress(p.origin, id) ?? id}</span>
+                </div>
+                <button type="button" className="st-btn" onClick={() => p.onStopHook(id, b.file)} data-testid="workflow-hook-orphan-stop">
+                  {t("wf.hook.stop")}
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       {bad.length > 0 && (
         <>
           <div className="st-gh">{t("wf.bad")}</div>
@@ -291,6 +492,20 @@ export function WorkflowsPage() {
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
+  const remote = useRemote();
+  // item 109: what each card's webhook panel says; a GitHub secret lives here only while it is shown
+  const [hookNotes, setHookNotes] = useState<Record<string, HookNote>>({});
+  const setting = readRuntimeSetting();
+  const origin = setting.mode === "connected" ? setting.origin : null;
+  const relayHooks: RelayHooks = remote.link === "ready" && remote.hooks !== undefined ? remote.hooks : "down";
+  const note = (file: string, next: HookNote | null) =>
+    setHookNotes((all) => {
+      const out = { ...all };
+      if (next) out[file] = next;
+      else delete out[file];
+      return out;
+    });
+  const road = () => remoteMac().hookRoad();
   const asks = selectAsks(app);
   const waiting = Object.entries(wf.live).flatMap(([file, l]) => {
     const key = l.session ? getSessions().chatKey(l.session) : null;
@@ -333,6 +548,35 @@ export function WorkflowsPage() {
       onStopAfter={(file) => getWorkflows().stopAfterStep(file)}
       onAllow={(file, digest) => void getWorkflows().allow(file, digest)}
       onDisallow={(file) => getWorkflows().disallow(file)}
+      hooks={wf.hooks}
+      relayHooks={relayHooks}
+      origin={origin}
+      hookNotes={hookNotes}
+      onMakeHook={(file) => {
+        note(file, { busy: true });
+        void getWorkflows()
+          .makeHook(file, road())
+          .then((made) => note(file, made.ok ? (made.secret ? { secret: made.secret } : null) : { why: made.why }));
+      }}
+      onNewHookSecret={(file) => {
+        note(file, { busy: true });
+        void getWorkflows()
+          .newHookSecret(file, road())
+          .then((made) => note(file, made.ok && made.secret ? { secret: made.secret } : { why: made.ok ? "hook_failed" : made.why }));
+      }}
+      onStripeSecret={(file, secret) => {
+        note(file, { busy: true });
+        void getWorkflows()
+          .keepStripeSecret(file, secret, road())
+          .then((why) => note(file, why ? { why } : null));
+      }}
+      onStopHook={(id, file) => {
+        getWorkflows().stopHook(id, road());
+        note(file, null);
+      }}
+      onHookNoteDone={(file) => note(file, null)}
+      onCopy={(text) => void navigator.clipboard?.writeText(text).catch(() => undefined)}
+      onOpenSharing={() => getStore().actions.openSettings("remote")}
     />
   );
 }

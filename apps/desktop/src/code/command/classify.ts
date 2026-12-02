@@ -15,6 +15,7 @@ import { changeFolder } from "./cd";
 import { guardedPath } from "./protected";
 import { lang, pip, python } from "./languages";
 import { deployer, docker, web } from "./deploy";
+import { phoneTool } from "./phone";
 
 /** pnpm, npm, yarn and bun. */
 function packageManager(words: string[], where: Where): Verdict {
@@ -108,6 +109,18 @@ export function classify(words: string[], where: Where): Verdict {
   const name = raw.split(/[\\/]/).pop() ?? raw;
   const from = (k: number) => at$(classify(words.slice(k), where), k);
 
+  // Check the path before recognizing wrappers too: `./scripts/nice` can run anything, regardless of its basename.
+  // Only a tool in the project's own node_modules/.bin is read by its name once `..` is taken out (item 116).
+  if (/[\\/]/.test(raw)) {
+    const abs = resolve(raw, where.cwd || where.root, where.home);
+    const p = abs === null ? null : parts(abs).list;
+    const inBin = p !== null && p.length >= 3 && p[p.length - 3] === "node_modules" && p[p.length - 2] === ".bin";
+    if (inBin && abs !== null && within(abs, where.root)) return classify([p[p.length - 1], ...words.slice(1)], where);
+    // A script of the project's own is known by name only when it deploys.
+    const base = name.replace(/\.[A-Za-z0-9]+$/, "");
+    return /deploy|release|publish/i.test(base) ? live() : unknownProgram(raw);
+  }
+
   // wrappers: the program after them speaks
   if (["time", "nohup", "command", "builtin", "exec", "stdbuf", "caffeinate"].includes(name)) return from(1);
   if (name === "nice") return from(words[1] === "-n" ? 3 : 1);
@@ -139,19 +152,6 @@ export function classify(words: string[], where: Where): Verdict {
     return unknownProgram(name);
   }
 
-  // A tool run by its path is the tool of that name only where the path really leads, `..` taken out, to a
-  // `node_modules/.bin` of the project or of a folder in it (item 116). Any other path is a program nobody has read.
-  if (/[\\/]/.test(raw)) {
-    const abs = resolve(raw, where.cwd || where.root, where.home);
-    const p = abs === null ? null : parts(abs).list;
-    const inBin = p !== null && p.length >= 3 && p[p.length - 3] === "node_modules" && p[p.length - 2] === ".bin";
-    if (inBin && abs !== null && within(abs, where.root)) return classify([p[p.length - 1], ...words.slice(1)], where);
-  }
-  if (raw.includes("/") || raw.includes("\\")) {
-    // a script of the project's own, run by its path: known by name only when it deploys
-    const base = name.replace(/\.[A-Za-z0-9]+$/, "");
-    return /deploy|release|publish/i.test(base) ? live() : unknownProgram(raw);
-  }
   if (["pnpm", "npm", "yarn", "bun"].includes(name)) return packageManager(words, where);
   if (name === "git") return (git(words, where));
   if (name === "gh") return gh(words, where);
@@ -276,9 +276,9 @@ export function classify(words: string[], where: Where): Verdict {
     // as printenv does, so they are read as it is. A field or a key called env (`.env`, `{env: 1}`) and jq's own `$env`
     // variable are only names. yq's `load` and its kinds (`load_str`, `load_xml`) read any file the expression names,
     // which no word shows as a path (item 116), and yq's `eval` runs an expression built from strings as it runs (item 120).
-    if (looked.some((w) => /(?<![.\w$])(?:env|strenv|envsubst)\b(?!\s*:)|\$ENV\b|\$__prog_args\b/.test(w))) return thisMac();
-    if (name === "yq" && looked.some((w) => /(?<![.\w$])load(_\w+)?\s*\(/.test(w))) return thisMac();
-    if (name === "yq" && looked.some((w) => /(?<![.\w$])eval\s*\(/.test(w))) return unknownProgram(name);
+    if (looked.some((w) => /(?:^|[^.\w$])(?:env|strenv|envsubst)\b(?!\s*:)|\$ENV\b|\$__prog_args\b/.test(w))) return thisMac();
+    if (name === "yq" && looked.some((w) => /(?:^|[^.\w$])load(_\w+)?\s*\(/.test(w))) return thisMac();
+    if (name === "yq" && looked.some((w) => /(?:^|[^.\w$])eval\s*\(/.test(w))) return unknownProgram(name);
     return (v("read", say("kit.say.read"), undefined, { text: new Set(ops.slice(0, 1)) }));
   }
   if (name === "sort") return (hasIn("ktST", words.slice(1), "-o", "--output") ? v("change", say("kit.say.change"), 1) : v("read", say("kit.say.read")));
@@ -362,6 +362,9 @@ export function classify(words: string[], where: Where): Verdict {
     if (sub === "deploy") return live();
     return (v("change", say("kit.say.run"), sub ? 2 : 1));
   }
+  // installing an app on a real phone or sending one to a store goes live (item 110); the rest of those tools asks below
+  const phone = phoneTool(name, words);
+  if (phone) return phone;
   const d = deployer(name, words);
   if (d) return (d);
   if (["docker", "podman"].includes(name)) return (docker(words));

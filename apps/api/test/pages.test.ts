@@ -74,6 +74,9 @@ describe("the pages Worker", () => {
       expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
       expect(response.headers.get("cache-control"), path).toBeNull();
     }
+    expect(APP_POLICY).toContain("img-src 'self' data: blob:;");
+    expect(PAGE_POLICY).not.toContain("blob:");
+    expect(JOIN_POLICY).not.toContain("blob:");
     expect(APP_POLICY).toContain("script-src 'self';");
     // item 78f-2c: the web app's sockets may also reach a paired Mac's own door over a tailnet, on its one port, and nothing wider
     expect(APP_POLICY).toContain("connect-src 'self' wss://*.ts.net:47100;");

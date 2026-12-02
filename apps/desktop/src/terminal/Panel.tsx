@@ -6,29 +6,33 @@
 // evens them out. A tab whose shell rang while it was not in front carries a dot. The top edge drags to
 // resize, the height is saved on this computer. Hiding it stops nothing: shells keep running and keep their
 // scrollback. Esc stays the shell's.
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import "./panel.css";
+import { ScriptBar } from "./ScriptBar";
 import { useStore } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
 import { CloseIcon, PlusIcon, ChevronDown } from "../ui";
 import { t } from "../i18n";
 import { FindBar } from "../sessions/term/find-bar";
 import { FIND_EVENT, type FindRequest } from "../sessions/term/engine-find";
-import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
+import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, returnPane, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
 import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
-import { clampRatio, isPane, MAX_PANES, paneKey, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
+import { clampRatio, isPane, MAX_PANES, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
 import { readTermSettings } from "../sessions/term/settings";
 import { useDimStyle } from "../sessions/SplitView";
 import { isMac } from "../app/shortcuts";
+import { keyedProps, useKeyShown } from "../app/keyHints";
 import { composing } from "../lib/ime";
 import { markPaneClosed } from "../app/menuClose";
 import { fgName, TermRowMark } from "../sessions/TermRowMark";
 import { Icon } from "../ui/icons";
+import { panelPaneKey } from "./panelKeys";
+import { keysRecording } from "../app/keys";
 
 /** The thread view's hook (re-exported from ./state, which loads no terminal code): the open thread's folder. */
-export { setTerminalCwd } from "./state";
+import "./state";
 
-export const PANEL_H_KEY = "manut.termpanel.h";
+const PANEL_H_KEY = "manut.termpanel.h";
 export const PANEL_H_DEFAULT = 260;
 export const PANEL_H_MIN = 120;
 /** what the view above keeps at the least */
@@ -64,22 +68,38 @@ const paneMinH = () => {
   return Math.ceil(t.fontSize * t.lineHeight) * PANE_MIN_ROWS + 12;
 };
 
-/** The split key named for this platform, for a button's tooltip. */
-const splitKeys = () => (isMac() ? "⌘D" : "Ctrl+Shift+D");
-
 type NodeProps = { tab: TermTab; front: boolean; shown: boolean; split: boolean; mode: "dark" | "light"; focus: number };
+
+/** The slot of a pane that is open in the second window (item 163k): its terminal and shell are untouched and drawn there, so this only says
+ *  so and offers to bring it back. The slot is the pane's own place in its tab's layout, which is where the terminal returns to. */
+function PanePlaceholder() {
+  return (
+    <div className="termpanel-away" role="status" data-testid="termpanel-away">
+      <div className="termpanel-away-inner">
+        <p className="termpanel-away-title">{t("second.termAwayTitle")}</p>
+        <p className="termpanel-away-note">{t("second.termAwayNote")}</p>
+        <button type="button" className="termpanel-away-return" onClick={() => returnPane()} data-testid="termpanel-away-return">
+          {t("second.termReturnHere")}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /** One pane: `front`, its tab is the one in front; `shown`, and the panel shows. */
 function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & { pane: TermPane }) {
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [find, setFind] = useState<FindRequest | null>(null);
+  // in the second window the pane has no box: its terminal is kept for the page's life, and is put into the box again when it comes
+  // back, which starts no shell (attachTerm starts one only the first time a pane is made)
+  const away = !!pane.away;
   useEffect(() => {
-    if (!box.current) return;
-    return attachTerm(pane.id, pane.want, box.current, mode, !!pane.restored, pane.gh);
-    // made once per pane; theme changes go through relookTerms
+    if (away || !box.current) return;
+    return attachTerm(pane.id, pane.want, box.current, mode, !!pane.restored, pane.gh, pane.script);
+    // made once per pane (and again when it comes back); theme changes go through relookTerms
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pane.id]);
+  }, [pane.id, away]);
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
@@ -93,12 +113,17 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
     };
   }, [pane.id]);
   const focused = tab.focus === pane.id;
-  useEffect(() => showTerm(pane.id, shown), [shown, pane.id]);
+  // a terminal that is in the second window is not on this page: it is neither shown nor given the keyboard here
+  useEffect(() => showTerm(pane.id, shown && !away), [shown, away, pane.id]);
   useEffect(() => {
-    if (!shown || !focused) return;
+    if (!shown || !focused || away) return;
     // after the panel is laid out: the terminal is measured, then takes the keyboard
     const r = requestAnimationFrame(() => focusTerm(pane.id));
     return () => cancelAnimationFrame(r);
+    // `away` is read but is not a trigger (item 163p): a pane that comes back by itself must not take the keyboard from the chat box just
+    // because its terminal is on the page again. A return the person asked for, or one that finds the keyboard free, moves `focus`
+    // (state.ts `setPaneAway`), and that is what runs this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, focus, focused, pane.id]);
   return (
     <div
@@ -109,11 +134,12 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
       data-tab={tab.key}
       data-pane={pane.id}
       data-focused={focused ? "true" : "false"}
+      data-away={away ? "true" : undefined}
       onFocusCapture={() => focusPane(pane.id)}
       onPointerDownCapture={() => focusPane(pane.id)}
     >
-      <div className="term-box" ref={box} />
-      {find && shown && <FindBar req={find} onClose={() => setFind(null)} />}
+      {away ? <PanePlaceholder /> : <div className="term-box" ref={box} />}
+      {find && shown && !away && <FindBar req={find} onClose={() => setFind(null)} />}
     </div>
   );
 }
@@ -209,9 +235,12 @@ function giveBackFocus(last: HTMLElement | null): void {
 }
 
 /** The pane keys, taken on the way down inside the panel (before xterm, which would send ⌘D/Ctrl+Shift+D on). */
-function onPaneKey(e: globalThis.KeyboardEvent): void {
-  if (composing(e)) return;
-  const k = paneKey(e, isMac());
+export function onPaneKey(e: globalThis.KeyboardEvent): void {
+  if (composing(e) || keysRecording() || e.defaultPrevented) return;
+  // A find field in the panel is text editing, even though its shell takes the pane's layout keys.
+  const target = e.target as Element | null;
+  if (target?.closest?.('input, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"]') || (target?.closest?.("textarea") && !target.closest(".xterm"))) return;
+  const k = panelPaneKey(e, isMac());
   if (!k) return;
   const s = getTermPanel();
   const tab = s.tabs.find((x) => x.key === s.active);
@@ -298,6 +327,10 @@ export function TerminalPanel() {
     };
   }, []);
   const front = p.tabs.find((x) => x.key === p.active);
+  // Hide's key is the panel's own key as the person set it (item 167d), not a Ctrl+` written into the words
+  const hideKey = useKeyShown("terminal");
+  const splitRightKey = useKeyShown("terminal-split-right");
+  const splitDownKey = useKeyShown("terminal-split-down");
 
   const set = (v: number) => {
     const c = clampPanelH(v, window.innerHeight);
@@ -315,7 +348,7 @@ export function TerminalPanel() {
       ref={section}
       className={`termpanel${drag !== null ? " dragging" : ""}`}
       hidden={!p.open}
-      style={{ height }}
+      style={{ height, "--script-space": `${Math.max(120, winH - height - 24)}px` } as CSSProperties}
       aria-label={t("termpanel.label")}
       data-testid="termpanel"
       data-open={p.open ? "true" : "false"}
@@ -351,6 +384,7 @@ export function TerminalPanel() {
           set(height + (e.key === "ArrowUp" ? step : -step));
         }}
       />
+      <ScriptBar />
       <div className="termpanel-bar">
         <div className="termpanel-tabs" role="tablist" aria-label={t("termpanel.tabs")}>
           {p.tabs.map((tab) => {
@@ -392,15 +426,18 @@ export function TerminalPanel() {
         <button
           type="button"
           className="termpanel-ib"
-          aria-label={t("termpanel.splitRight", { keys: splitKeys() })}
-          title={t("termpanel.splitRight", { keys: splitKeys() })}
+          aria-label={t("termpanel.splitRightAction")}
+          {...keyedProps(t("termpanel.splitRightAction"), splitRightKey)}
           data-testid="termpanel-split-right"
           disabled={!front || front.panes.length >= MAX_PANES}
           onClick={() => splitPane("right")}
         >
           <SplitIcon />
         </button>
-        <button type="button" className="termpanel-ib" aria-label={t("termpanel.hide")} title={t("termpanel.hide")} data-testid="termpanel-hide" onClick={toggleTerminal}>
+        <button type="button" className="termpanel-ib" aria-label={t("termpanel.splitDownAction")} {...keyedProps(t("termpanel.splitDownAction"), splitDownKey)} data-testid="termpanel-split-down" disabled={!front || front.panes.length >= MAX_PANES} onClick={() => splitPane("down")}>
+          <Icon name="rows-2" />
+        </button>
+        <button type="button" className="termpanel-ib" aria-label={t("termpanel.hide")} {...keyedProps(t("termpanel.hide"), hideKey)} data-testid="termpanel-hide" onClick={toggleTerminal}>
           <ChevronDown />
         </button>
       </div>

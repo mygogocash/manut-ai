@@ -122,6 +122,8 @@ describe("resume snapshot", () => {
     // a folder that is not absolute, or one without the other, is no folder: never a guess at where to work
     expect(back({ ...lane, dir: "relative/x" })).toEqual({ name: "kit/promptpay-qr", base: "main" });
     expect(back({ ...lane, worktree: undefined })).toEqual({ name: "kit/promptpay-qr", base: "main" });
+    expect(back({ ...lane, sparseError: "git refused ••••" })).toEqual({ ...lane, sparseError: "git refused ••••" });
+    expect(back({ ...lane, sparseError: 42 })).toEqual(lane);
     // a branch Kit does not make, or no base, is no lane
     expect(back({ ...lane, name: "main" })).toBeUndefined();
     expect(back({ ...lane, base: "" })).toBeUndefined();
@@ -219,7 +221,7 @@ function quietBridge(): BridgeLike {
 const saved = (): ResumeSnap["sessions"] => [
   { id: "s2", agent: "claude", cwd: "/w/web-app", startedAt: T, view: "chat", running: true, agentSession: "11111111-2222-4333-8444-555555555555", account: "work", messages: [{ id: "m1", role: "user", text: "fix it", ts: 1 }] },
   { id: "s3", agent: "codex", cwd: "/w/api", startedAt: T, view: "terminal", running: true, agentSession: "codex-thread-1" },
-  { id: "s4", agent: "pi", cwd: "/w/pi", startedAt: T, view: "chat", running: true, promptTitle: "Port the parser", agentTitle: "Parser port", title: "Mine" },
+  { id: "s4", agent: "omp", cwd: "/w/pi", startedAt: T, view: "chat", running: true, promptTitle: "Port the parser", agentTitle: "Parser port", title: "Mine" },
   { id: "s5", agent: "grok", cwd: "/w/g", startedAt: T, view: "terminal", running: true },
   { id: "s6", agent: "claude", cwd: "/w/done", startedAt: T, view: "chat", running: false, exitCode: 0, agentSession: "22222222-2222-4333-8444-555555555555" },
 ];
@@ -279,12 +281,43 @@ describe("sessions restore", () => {
     await ss.resume("s4");
     await ss.resume("s4");
     await ss.resume("s6"); // not paused: nothing
-    const pi = (g.__manutSessionCalls as { op: string; agent?: string }[]).filter((c) => c.op === "chat.start" && c.agent === "pi");
-    expect(pi).toHaveLength(1);
+    const omp = (g.__manutSessionCalls as { op: string; agent?: string }[]).filter((c) => c.op === "chat.start" && c.agent === "omp");
+    expect(omp).toHaveLength(1);
     expect(by("s4").paused).toBeUndefined();
     // new sessions get the next id, never a restored one's
     const id = ss.draft();
     expect(id).toBe("s7");
+  });
+
+  // items 139 and 170: pi and OmO cannot ask before a tool runs, so a session of theirs saved before then (a chat from before
+  // item 139, or a terminal) comes back ended, never paused, and nothing starts it as a chat or a terminal: not the restore,
+  // Resume or Restart (its row says why, with neither button)
+  it("a pi or OmO session saved before item 170 comes back ended and never starts", async () => {
+    const g: Record<string, unknown> = {};
+    const store = createStore(quietBridge());
+    const ss = createSessions(new MockHost(g), () => store);
+    ss.restore([
+      { id: "s8", agent: "pi", cwd: "/w/pi", startedAt: T, view: "chat", running: true },
+      { id: "s9", agent: "omo", cwd: "/w/omo", startedAt: T, view: "chat", running: false, exitCode: 0, agentSession: "01a1c85a-703a-72fe-ae88-c1f9ffb5c249" },
+      { id: "s10", agent: "omo", cwd: "/w/omo", startedAt: T, view: "terminal", running: true, agentSession: "01a1c85a-703a-72fe-ae88-c1f9ffb5c249" },
+      { id: "s11", agent: "pi", cwd: "/w/pi", startedAt: T, view: "chat", running: true, job: "j1", workflow: "Review", lane: { name: "kit/review", base: "main", dir: "/w/lane" } },
+      { id: "s12", agent: "omo", cwd: "/w/omo", startedAt: T, view: "chat", running: true, helperOf: { lead: "s1", job: "j1", round: "r1", index: 0 } },
+    ]);
+    await ss.loadAgents();
+    await new Promise((r) => setTimeout(r, 30));
+    const by = (id: string) => ss.getState().list.find((r) => r.id === id)!;
+    for (const id of ["s8", "s9", "s10", "s11", "s12"]) {
+      expect(by(id), id).toMatchObject({ view: "terminal", status: "exited", exitCode: null });
+      expect(by(id).paused, id).toBeUndefined();
+      await ss.resume(id);
+      await ss.restart(id);
+    }
+    await ss.resume("s8");
+    await ss.restart("s9");
+    await ss.resume("s10");
+    await ss.restart("s10");
+    expect(((g.__manutSessionCalls ?? []) as { op: string }[]).filter((c) => c.op === "chat.start" || c.op === "start")).toEqual([]);
+    for (const id of ["s8", "s9", "s10", "s11", "s12"]) expect(by(id).status, id).toBe("exited");
   });
 
   it("a New session chat that never started comes back as a draft and is never started; its unsent text too", async () => {

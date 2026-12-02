@@ -9,6 +9,7 @@ import {
   type ModelCap,
   type ModelCounts,
   type ModelUsage,
+  type OwnerCard,
   type People,
   type PilotGate,
   type Routine,
@@ -24,6 +25,8 @@ import {
   auditSubjectText,
   auditWords,
   callOutcomeTag,
+  canRetryCard,
+  cardText,
   CONNECTIONS_MOVED_ON,
   connectionMemberName,
   connectionsErrorText,
@@ -55,10 +58,12 @@ import {
   nextRunText,
   noNextReasons,
   outpostTag,
+  ownerLineWords,
   peopleChangedBy,
   peopleChangesOf,
   peopleErrorText,
   peopleWords,
+  paymentLinkErrorText,
   percentUsed,
   routineReasonText,
   routinesErrorText,
@@ -73,6 +78,9 @@ import {
   subscriptionErrorText,
   teamTag,
   unfinishedText,
+  isAuthError,
+  switchesErrorText,
+  switchesWords,
 } from "../src/ops/words";
 // The vault's own list of how an outpost may say a step failed, read as text for the reason apiAuditLog.ts gives.
 import signInVaultSource from "../../api/src/sign-in-vault.ts?raw";
@@ -214,6 +222,33 @@ describe("the Pilot gate's words", () => {
       "This slip is already recorded for Baan Mali. Nothing was recorded again.");
     expect(subscriptionErrorText(new ApiError(400, "invalid_request"), "Baan Mali")).toBe(
       "The API did not accept this (invalid_request).");
+  });
+
+  it("says why no payment link was made, naming the setting or Stripe's code and never Stripe's message", () => {
+    const said = (code: string, details: ConstructorParameters<typeof ApiError>[3] = {}) =>
+      paymentLinkErrorText(new ApiError(code.startsWith("stripe") || code === "checkout_unavailable" ? 502 : 503, code,
+        undefined, details));
+    expect(said("not_configured", { setting: "STRIPE_SECRET_KEY" })).toBe(
+      "Stripe's key is not set on this API (STRIPE_SECRET_KEY), so no link was made. docs/turning-on.md says how to set it.");
+    expect(said("not_configured", { setting: "WEB_ORIGIN" })).toBe(
+      "WEB_ORIGIN is not set on this API, so Stripe would have no page to send the owner back to. No link was made.");
+    expect(said("stripe_key_rejected")).toBe("Stripe refused this API's key, so no link was made. Check STRIPE_SECRET_KEY.");
+    expect(said("stripe_refused", { stripeCode: "amount_too_small" })).toBe(
+      "Stripe refused the request (amount_too_small), so no link was made.");
+    expect(said("stripe_refused")).toBe("Stripe refused the request, so no link was made.");
+    expect(said("stripe_unexpected")).toBe(
+      "Stripe answered with a page other than the one asked for, so it was not shown. Try again.");
+    expect(said("stripe_unavailable")).toBe("Stripe could not be reached, so no link was made. Try again in a minute.");
+    expect(said("checkout_unavailable")).toBe(
+      "Stripe made the page, but the shop's records could not keep it, so it was not shown and nobody can pay it. Try again.");
+    expect(paymentLinkErrorText(new ApiError(403, "feature_disabled", undefined, { feature: "stripePayments" }))).toBe(
+      "Stripe payment links is switched off on this API, so nothing was done. The Switches page turns it on, once the owner has said so.");
+    expect(paymentLinkErrorText(new ApiError(404, "shop_not_found"))).toBe("Not found (shop_not_found). It may have been removed.");
+  });
+
+  it("names a payment Stripe confirmed by Stripe's payment id, and a slip as a slip", () => {
+    expect(gateWords.listItem(49900, "pi_3Mfixture", "stripe")).toBe("฿499 by Stripe, pi_3Mfixture");
+    expect(gateWords.listItem(49900, "KB-1")).toBe("฿499, slip KB-1");
   });
 });
 
@@ -517,6 +552,34 @@ describe("the model spend page's words", () => {
   it("holds the form's refusals, which name the limit from the API's own", () => {
     expect(modelSpendWords.badCap).toBe("Write the cap in baht, like 300 or 300.50. It must be more than ฿0.");
     expect(modelSpendWords.tooBigCap).toBe("The cap can be at most ฿10,000,000.");
+  });
+});
+
+describe("the console's refusals and the Switches page's words", () => {
+  it("offers another key only when the key or the Access sign-in was refused, and names a switch that is off", () => {
+    // A refused key or sign-in: a 401, the admin gate's own 403, a 403 from Cloudflare Access before the Worker, no key.
+    for (const error of [new ApiError(401, "unauthorized"), new ApiError(403, "forbidden"), new ApiError(403, "http_403"),
+      new ApiError(0, "operator_key_missing")]) {
+      expect(isAuthError(error), error.code).toBe(true);
+    }
+    // The API refusing the request itself: another key would change nothing, so it is not offered.
+    for (const code of ["feature_disabled", "consent_required", "owner_only"]) {
+      expect(isAuthError(new ApiError(403, code)), code).toBe(false);
+      expect(errorText(new ApiError(403, code))).not.toContain("operator key");
+    }
+    expect(errorText(new ApiError(403, "feature_disabled", undefined, { feature: "officeCloud" })))
+      .toBe("Cloud work is switched off on this API, so nothing was done. The Switches page turns it on, once the owner has said so.");
+    expect(errorText(new ApiError(403, "feature_disabled"))).toMatch(/^That is switched off on this API/);
+  });
+
+  it("never says a change that failed was read again, and names each switch the API has once", () => {
+    const failed = switchesErrorText(new ApiError(503, "auth_unavailable"), "write");
+    expect(failed).toBe("The API answered with an error (auth_unavailable). The switch may or may not have changed.");
+    expect(failed).not.toMatch(/read again/);
+    expect(switchesErrorText(new ApiError(403, "forbidden"), "write")).toBe(errorText(new ApiError(403, "forbidden")));
+    expect(switchesWords.unread("Could not reach the API.")).toMatch(/^The switches could not be read again, so none is shown/);
+    const flags = switchesWords.rows.map((row) => row.flag);
+    expect(new Set(flags).size).toBe(flags.length);
   });
 });
 
@@ -1695,5 +1758,47 @@ describe("the Routines page's words", () => {
 
   it("treats exactly the one refusal that says the routine is gone as the list having moved on", () => {
     expect([...ROUTINES_MOVED_ON]).toEqual(["not_found"]);
+  });
+});
+
+describe("the words for owner messages on LINE", () => {
+  const TRIED = "2026-11-23T03:02:00Z";
+  const card = (overrides: Partial<OwnerCard>): OwnerCard => ({ state: "sent", attempts: 1, lastTriedAt: TRIED, ...overrides });
+
+  it("says where each card stands", () => {
+    expect(cardText(card({ sentAt: TRIED }), "Fon", SAME_DAY)).toBe("Card sent to Fon on LINE at 10:02.");
+    expect(cardText(card({ sentAt: TRIED }), "Fon", NEXT_DAY)).toBe("Card sent to Fon on LINE on 23 November at 10:02.");
+    expect(cardText(card({ state: "sending" }), "Fon", SAME_DAY)).toBe("Sending the card to Fon on LINE.");
+    expect(cardText(card({ state: "failed", reason: "provider_429" }), "Fon", SAME_DAY))
+      .toBe("The card to Fon did not go out: LINE refused it (provider_429).");
+    expect(cardText(card({ state: "failed", reason: "account_not_set" }), "Fon", SAME_DAY))
+      .toBe("The card to Fon did not go out: Manut AI's LINE account is not set up.");
+    expect(cardText(card({ state: "failed", reason: "vault_unavailable" }), "Fon", SAME_DAY))
+      .toBe("The card to Fon did not go out: it could not be prepared (vault_unavailable).");
+    expect(cardText(card({ state: "unknown", reason: "provider_unreachable" }), "Fon", SAME_DAY))
+      .toBe("Not sure the card reached Fon: LINE did not answer. Sending it again is safe, since LINE never shows it twice.");
+    expect(cardText(card({ state: "unknown", reason: "provider_500" }), "Fon", SAME_DAY))
+      .toBe("Not sure the card reached Fon: LINE did not answer. Sending it again is safe, since LINE never shows it twice.");
+  });
+
+  it("offers to send a card again only when it may not have arrived and the reply still waits", () => {
+    expect(canRetryCard(card({ state: "failed" }), "proposed", SAME_DAY)).toBe(true);
+    expect(canRetryCard(card({ state: "unknown" }), "proposed", SAME_DAY)).toBe(true);
+    expect(canRetryCard(card({ state: "failed" }), "confirmed", SAME_DAY)).toBe(false);
+    expect(canRetryCard(card({ state: "sent" }), "proposed", SAME_DAY)).toBe(false);
+    // A push still under way is left alone for two minutes; after that it was cut off.
+    expect(canRetryCard(card({ state: "sending" }), "proposed", Date.parse(TRIED) + 60_000)).toBe(false);
+    expect(canRetryCard(card({ state: "sending" }), "proposed", Date.parse(TRIED) + 120_000)).toBe(true);
+  });
+
+  it("tells the operator how a link code is used, and when it stops working", () => {
+    expect(ownerLineWords.codeSteps("Dao", "@manutai", "2026-11-23T03:30:00Z", SAME_DAY)).toEqual([
+      "Ask Dao to add Manut AI (@manutai) as a friend on LINE.",
+      "Dao sends this code in that chat. Spaces do not matter.",
+      "It works once, until 10:30. Dao gets an answer in the chat when it works. Refresh to see it here.",
+    ]);
+    expect(ownerLineWords.codeSteps("Dao", undefined, "2026-11-23T03:30:00Z", SAME_DAY)[0])
+      .toBe("Ask Dao to add Manut AI's LINE account as a friend.");
+    expect(ownerLineWords.linked("Fon", "2026-11-20T03:00:00Z", SAME_DAY)).toBe("Fon linked on LINE on 20 November at 10:00.");
   });
 });

@@ -1,0 +1,298 @@
+import { MASK } from "../lib/secrets";
+import type { WindowBridge } from "./bridge";
+import { createIntentRunner, type IntentRunner, type Outcome } from "./intentRunner";
+import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
+import type { ViewState } from "./viewClient";
+
+export { DEADLINE_MS, SETTLE_MS, type Outcome } from "./intentRunner";
+
+// What a person does in a lane's window, as checked intents for main to carry out (item 163g, docs/second-window.md "A small shell
+// bridge, not arbitrary remote method calls"). Nothing here sends a message, stops an agent or answers an ask: it asks main to, through
+// the shell's mailbox, and then reads what became of the request. The composer's words are the owner's draft: they are passed to main
+// as typed, and a move back to main finds them there.
+//
+// A message goes once. Each action is one operation with an id of its own; a press while one is going is no second operation; an intent the
+// shell refuses before it queued it, or main refuses before it began, had no effect and may be made again against what the view now
+// holds; and an outcome nobody can know (the answer was lost, or main did not finish in time) is never tried again by itself.
+// This module imports nothing of the owner, so it is part of a secondary's page.
+
+/** Typing reaches main this long after the last key, so a burst of keys is one draft intent and not one for each. Each one is a new view
+ *  of the lane that main publishes. */
+export const DRAFT_MS = 300;
+/** And at least this often while the person keeps typing, so a window that goes loses at most this much of what was typed. */
+export const DRAFT_MAX_MS = 1_500;
+/** How long a return waits for the words in the box to reach main before it gives up and leaves the lane where it is. */
+export const FLUSH_MS = 3_000;
+/** The most the box holds, which is what main's own draft keeps (app/drafts.ts, held equal by laneActions.test.ts). */
+export const MAX_DRAFT_CHARS = 20_000;
+
+/** Whether words carry the mask (`MASK`, what main's view shows in place of a key). Main's copy of its draft in a view carries it where
+ *  it hid something, and a copy that does is for reading only (item 163o): neither this window's box nor main's owner lets it be written
+ *  back or sent, since the mask would replace the key it stands for. One predicate for both halves, so they cannot disagree. */
+export const carriesMask = (words: string): boolean => words.includes(MASK);
+
+/** What a person is told beside the box, by the key `second.note*` of its words. */
+export type BoxNote = "not_sent" | "unconfirmed" | "not_saved" | "not_kept" | "nothing_to_stop" | "return_failed";
+/** What a person is told beside an ask's buttons. */
+export type AskNote = "not_taken" | "unconfirmed";
+
+export interface LaneState {
+  /** What the box shows. Typed here, and held by main as the lane's draft. */
+  readonly text: string;
+  /** A send is going: Send is not offered again until it ends, so a second press is no second message. */
+  readonly sending: boolean;
+  readonly stopping: boolean;
+  /** Return was asked for and main took it: the window is about to close. */
+  readonly returning: boolean;
+  readonly note: BoxNote | null;
+  /** The asks whose answer is going. */
+  readonly answering: readonly string[];
+  readonly askNotes: Readonly<Record<string, AskNote>>;
+  /** The draft in the first view carries the mask, so it holds a key this window is not shown. What the box shows is a copy for reading
+   *  (item 163o): typing, a Design note and Send are off, and nothing is passed to main as the draft, so the mask never replaces the key.
+   *  The words stay in main, which sends the real ones when the lane is back there. */
+  readonly locked: boolean;
+}
+
+export interface LaneActions {
+  getState(): LaneState;
+  subscribe(listener: () => void): () => void;
+  /** The box's text changed. Held here at once, and passed on to main as the draft shortly. */
+  type(text: string): void;
+  /** Adds words after what is in the box, as a paragraph of their own, and says whether the box had room for them. Nothing is sent: they are
+   *  the box's words like any other, which the person reads, changes and sends when they choose (a Design note from the pane, item 163h). */
+  append(words: string): boolean;
+  /** Sends the box's words. One at a time: a press while a send is going does nothing. */
+  send(): Promise<Outcome>;
+  stop(): Promise<Outcome>;
+  /** Answers an ask with one of the choices it offers. One at a time for each ask. */
+  answer(itemId: string, choiceId: string): Promise<Outcome>;
+  /** Passes on any words not yet held by main, then asks main to give the lane back. The lane is not returned when the words could not be
+   *  passed on, since the window would take them with it. */
+  giveBack(): Promise<Outcome>;
+  /** Ends the timers. The words typed and not yet passed on are not sent from here once it is called. */
+  dispose(): void;
+}
+
+interface LaneActionsDeps {
+  readonly client: {
+    getSnapshot(): ViewState;
+    send(input: unknown): Promise<Result<Receipt>>;
+    resync(): Promise<void>;
+  };
+  /** For reading the receipt of an intent that was queued. */
+  readonly bridge: Pick<WindowBridge, "receipt">;
+  /** What main held as the lane's draft in the first view this page got, which is what the box starts with. After that the box is the
+   *  only thing that changes it, so a later view's words (which main masks) are never taken back into the box. When it carries the mask
+   *  the box is locked (`LaneState.locked`), and nothing typed here is ever passed on as the draft. */
+  readonly draft: string;
+  readonly now?: () => number;
+  /** The one runner of the window's intents. The pane beside the lane shares it, so that the window's operation ids count up together and its
+   *  intents go in their turn; a lane that has no pane makes its own. */
+  readonly runner?: IntentRunner;
+  /** Called before the lane is asked back, after the words in the box have reached main: what else the window holds that main does not, which
+   *  is the pane's unsaved edit. False when it could not be passed on, and then the lane is not returned, since the window would take it. */
+  readonly beforeReturn?: () => Promise<boolean>;
+}
+
+const none: readonly string[] = Object.freeze([]);
+const noNotes: Readonly<Record<string, AskNote>> = Object.freeze({});
+
+/** The ask rows of a view, by their item id. */
+function askOf(snapshot: Snapshot, itemId: string): Extract<ViewItem, { kind: "ask" }> | null {
+  if (snapshot.view.kind !== "lane") return null;
+  const row = snapshot.view.items.find((i) => i.kind === "ask" && i.itemId === itemId);
+  return row && row.kind === "ask" ? row : null;
+}
+
+export function createLaneActions(deps: LaneActionsDeps): LaneActions {
+  const { client, bridge } = deps;
+  const now = deps.now ?? Date.now;
+  const runner = deps.runner ?? createIntentRunner({ client, bridge, now });
+  const run = runner.run;
+
+  let state: LaneState = Object.freeze({ text: deps.draft, sending: false, stopping: false, returning: false, note: null, answering: none, askNotes: noNotes, locked: carriesMask(deps.draft) });
+  const listeners = new Set<() => void>();
+  const set = (patch: Partial<LaneState>) => {
+    state = Object.freeze({ ...state, ...patch });
+    for (const fn of [...listeners]) fn();
+  };
+
+  // The words main holds as the draft, as far as this page knows: null when that is not known (a send has just used them up). Typed words
+  // that differ from it are on their way.
+  let held: string | null = deps.draft;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // when the words in the box first differed from what main holds, while the person has not paused: a draft goes by `DRAFT_MAX_MS` from it
+  let typingSince: number | null = null;
+  let giving = false;
+  let pumping: Promise<boolean> | null = null;
+  let failures = 0;
+  let disposed = false;
+
+  // ---- the box --------------------------------------------------------------------------------------------------------
+
+  const dirty = () => held === null || state.text !== held;
+  const schedule = (ms: number) => {
+    if (disposed || timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      typingSince = null;
+      void pump();
+    }, ms);
+  };
+  /** Another key: the draft goes after a pause, or by the longest wait since the person started typing. */
+  const typed = () => {
+    if (disposed) return;
+    typingSince ??= now();
+    clearTimeout(timer);
+    timer = undefined;
+    schedule(Math.max(0, Math.min(DRAFT_MS, typingSince + DRAFT_MAX_MS - now())));
+  };
+
+  /** Passes the box's words to main as the draft until main holds what the box shows. False when it could not. */
+  function pump(): Promise<boolean> {
+    if (pumping) return pumping;
+    const work = (async () => {
+      while (!disposed && !state.sending && dirty()) {
+        const words = state.text;
+        const outcome = await run(() => ({ kind: "draft", text: words }));
+        if (outcome.kind === "done") {
+          held = words;
+          failures = 0;
+          if (state.note === "not_saved") set({ note: null });
+          continue;
+        }
+        // The draft is the same words however often it is set, so setting it again is safe, unlike a send. A window that is not answering
+        // is tried again every second, and said so once it has failed a few times in a row.
+        failures += 1;
+        if (failures >= 3 && state.note !== "not_saved") set({ note: "not_saved" });
+        schedule(1000);
+        return false;
+      }
+      return !dirty();
+    })().finally(() => {
+      pumping = null;
+    });
+    pumping = work;
+    return work;
+  }
+
+  /** Waits, for at most `FLUSH_MS`, for main to hold the words in the box. */
+  async function flush(): Promise<boolean> {
+    clearTimeout(timer);
+    timer = undefined;
+    typingSince = null;
+    let give: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<boolean>((resolve) => (give = setTimeout(() => resolve(false), FLUSH_MS)));
+    // a pump that is going is awaited, and one more is started for words typed while it ran
+    const settled = (async () => {
+      for (let round = 0; round < 3; round++) {
+        if (!(await pump())) return false;
+        if (!dirty()) return true;
+      }
+      return !dirty();
+    })();
+    return Promise.race([settled, limit]).finally(() => clearTimeout(give));
+  }
+
+  const actions: LaneActions = {
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    type(text) {
+      if (state.locked) return;
+      const words = text.length > MAX_DRAFT_CHARS ? text.slice(0, MAX_DRAFT_CHARS) : text;
+      if (words === state.text) return;
+      // a note about the last send is about words that are not the words in the box any more
+      set({ text: words, ...(state.note === "not_sent" || state.note === "unconfirmed" ? { note: null } : {}) });
+      typed();
+    },
+    append(words) {
+      if (disposed || state.locked || !words) return false;
+      const next = state.text.trim() ? `${state.text.replace(/\s+$/, "")}\n\n${words}` : words;
+      if (next.length > MAX_DRAFT_CHARS) return false;
+      actions.type(next);
+      return true;
+    },
+    async send() {
+      const words = state.text;
+      if (state.sending || state.locked || !words.trim()) return { kind: "unavailable" };
+      set({ sending: true, note: null });
+      clearTimeout(timer);
+      timer = undefined;
+      typingSince = null;
+      // the draft in flight, if any, ends first: it is the same words, and main's send uses the draft up
+      if (pumping) await pumping;
+      const outcome = await run(() => ({ kind: "send", text: words }));
+      if (outcome.kind === "done") {
+        // words typed since are the person's own and stay; the words that went are cleared, from the box and, by the next pump, from main
+        held = null;
+        set({ sending: false, ...(state.text === words ? { text: "" } : {}) });
+      } else {
+        set({ sending: false, note: outcome.kind === "unknown" ? "unconfirmed" : "not_sent" });
+      }
+      schedule(0);
+      return outcome;
+    },
+    async stop() {
+      if (state.stopping) return { kind: "unavailable" };
+      set({ stopping: true, note: null });
+      const outcome = await run(() => ({ kind: "interrupt" }));
+      // main says there was nothing to stop when no turn runs, and did nothing
+      set({ stopping: false, note: outcome.kind === "refused" && outcome.reason === "not_available" ? "nothing_to_stop" : null });
+      return outcome;
+    },
+    async answer(itemId, choiceId) {
+      if (state.answering.includes(itemId)) return { kind: "unavailable" };
+      const { [itemId]: _gone, ...rest } = state.askNotes;
+      set({ answering: [...state.answering, itemId], askNotes: rest });
+      // built from the ask as the view shows it when its turn comes, so a receipt that moved on is the one sent, and an ask that is no longer
+      // open or no longer offers the choice is no answer at all
+      const outcome = await run((view) => {
+        const row = askOf(view, itemId);
+        if (!row || row.state !== "open" || !row.options.some((o) => o.id === choiceId)) return null;
+        return { kind: "approval-response", itemId: row.itemId, requestId: row.requestId, renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion, choiceId };
+      });
+      const answering = state.answering.filter((id) => id !== itemId);
+      // an answer that was carried out needs no note: the ask's own row says what became of it
+      set({ answering, askNotes: outcome.kind === "done" ? state.askNotes : { ...state.askNotes, [itemId]: outcome.kind === "unknown" ? "unconfirmed" : "not_taken" } });
+      return outcome;
+    },
+    async giveBack() {
+      // one return however often it is pressed: the first is going, or main has taken it
+      if (state.returning || giving) return { kind: "unavailable" };
+      giving = true;
+      try {
+        set({ note: null });
+        // the words in the box reach main first: the window takes whatever is not there with it
+        if (!(await flush())) {
+          set({ note: "not_saved" });
+          return { kind: "unavailable" };
+        }
+        // and so does an edit of a file, which main holds in its buffer and must hold whole before the lane goes
+        if (deps.beforeReturn && !(await deps.beforeReturn())) {
+          set({ note: "not_kept" });
+          return { kind: "unavailable" };
+        }
+        const outcome = await run(() => ({ kind: "return" }));
+        if (outcome.kind === "done") set({ returning: true });
+        else set({ note: "return_failed" });
+        return outcome;
+      } finally {
+        giving = false;
+      }
+    },
+    dispose() {
+      disposed = true;
+      clearTimeout(timer);
+      timer = undefined;
+      listeners.clear();
+      // A runner made here is this page's own and ends with it: the poll for a receipt still pending stops (item 163o). One that was lent is
+      // its owner's to end, since the pane beside the lane runs on it too.
+      if (!deps.runner) runner.dispose();
+    },
+  };
+  return actions;
+}

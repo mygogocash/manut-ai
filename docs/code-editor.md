@@ -7,7 +7,8 @@ terminal.
 
 The desktop's Code page (`apps/desktop/src/pages/CodePage.tsx`) is the fork's coding sessions and terminals, grouped by
 folder (`src/sessions/`), then the Tasks row (`src/tasks/`). A coding session runs the developer's own agent (Claude
-Code, Codex, pi and others) in a folder on this Mac, through the shell (`src-tauri/src/agent_chat.rs`).
+Code, Codex, oh-my-pi and others) in a folder on this Mac, through the shell (`src-tauri/src/agent_chat.rs`). pi and OmO are
+not offered or started until they have an approval path (item 170).
 
 Each state below says whether the desktop **has** it, has **part** of it, or **lacks** it, and where. **Owner** marks a
 state that needs the owner: a real GitHub account, money, a real sign-in or real secrets.
@@ -16,16 +17,48 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Lanes: a band with New lane, a row per lane with its title, "Kit, Careful" and a status tag | Part (this branch): the Kit panel opens with a Lanes band with a quiet New lane link (drawn even while the project has no lane), a row for each coding session that runs as a chat, with its title, "Kit · Claude Code", its branch and a state tag. Terminals stay in their folder groups below. Under the lanes, Kit's folders kept: a lane's folder that outlived its session, with Show folder and Remove. A lane is started from the + menu's Chat with Kit (item 66), or from New lane in the band, which opens that menu (item 68; see [Starting a lane](#starting-a-lane)). No effort word | `code/Lanes.tsx`, `code/KeptLanes.tsx`, `code/KitPanel.tsx`, `sessions/SessionsSection.tsx` (`ChatWay`) |
+| Lanes: a band with New lane, a row per lane with its title, "Kit, Careful" and a status tag | Part (this branch): the Kit panel opens with a Lanes band with a quiet New lane link (drawn even while the project has no lane), a row for each coding session that runs as a chat, with its title, "Kit · Claude Code", its branch and a state tag. Terminals stay in their folder groups below. Under the lanes, Kit's folders kept: a lane's folder that outlived its session, with Show folder and Remove. A lane is started from the + menu's Chat with Kit (item 66), or from New lane in the band, which opens that menu (item 68; see [Starting a lane](#starting-a-lane)). No effort word. The board keeps the band over an open lane; since item 167a the side menu lists every project's lanes instead while the code mode is open, each with one state mark and the open one marked, and ⌥⌘↑ and ⌥⌘↓ open the previous and next (see [Lanes in the side menu](#lanes-in-the-side-menu-item-167a)) | `code/Lanes.tsx`, `code/KeptLanes.tsx`, `code/KitPanel.tsx`, `sessions/SessionsSection.tsx` (`ChatWay`), `sidebar/MenuLanes.tsx` |
 | The lane's own branch (`kit/promptpay-qr`): "Kit works on a separate branch. Nothing is live." | Has (this branch): a chat session gets a branch of its own as it starts, named from its first message and made from the branch the developer's folder is on, checked out in a folder of its own (a git worktree under `~/.manut/lanes`), where its agent works. Several lanes work at once, none touching another's files or the developer's folder, whose branch, index, stash and HEAD never change because of a lane. The row and the composer's foot show the branch. Nothing is pushed or merged but through the asks of [Source control](#source-control). See [Where a lane works](#where-a-lane-works) | `code/laneBranch.ts`, `src-tauri/src/lane.rs`, `sessions/sessions.ts` (`startLane`) |
 | "Checked: 14 tests passed" | Has (this branch): read from the test run's output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test and Python's `unittest`). A run that cannot be read is Not confirmed, never Checked | `code/testRun.ts`, `code/lane.ts` |
 | Revert this turn | Has: Rewind, on the line under the box beside the branch, puts back the files and the chat of a kept turn; the newest is picked first. Claude Code and Codex only. The agent's own Edit on the last message still takes back the chat only, and then the lane says the files stay as they are | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs`, `code/lane.ts` |
-| Open pull request | Has (item 75): Put up for review under a lane's row and in its pane pushes the lane's branch and opens its pull request through `gh` or `glab`, after one ask that names the repository, branch, base, title and body exactly as sent, settled once; an open one then offers Merge, asked with its method and exact message. A lane whose branch has an open pull request shows "Pull request #12 (Open)" quietly under its title, and pressing it opens Tasks on that repository with the request selected (item 76, [Pinned, snoozed, settled and archived](#pinned-snoozed-settled-and-archived)). See [Source control](#source-control) | `code/Review.tsx`, `code/reviewAsk.ts`, `src-tauri/src/review.rs`, `tasks/pulls.ts`, `code/Lanes.tsx` |
+| Open pull request | Has (item 75): Put up for review under a lane's row and (item 167e) as the one dark button in the lane's top bar pushes the lane's branch and opens its pull request through `gh` or `glab`, after one ask that names the repository, branch, base, title and body exactly as sent, settled once; an open one then offers Merge, asked with its method and exact message. A lane whose branch has an open pull request shows "Pull request #12 (Open)" quietly under its title, and pressing it opens Tasks on that repository with the request selected (item 76, [Pinned, snoozed, settled and archived](#pinned-snoozed-settled-and-archived)). The top bar holds the lane's branch and its state as the board's tags, and names the request's checks and review beside Merge (see [The lane's top bar](#the-lanes-top-bar)). See [Source control](#source-control) | `code/LaneStep.tsx`, `code/Review.tsx`, `code/reviewAsk.ts`, `src-tauri/src/review.rs`, `tasks/pulls.ts`, `code/Lanes.tsx` |
 | The request, "Edited 3 files and ran 14 tests", Kit's note, the changed files with their counts | Part: the session's timeline shows each step and a file edit's diff, and (this branch) the pane beside a lane lists the changed files with their counts. No line that counts the files and the tests together | `chat/activity/Work.tsx` (`DiffView`), `code/LanePane.tsx` |
 | Tell Kit what to change, add a file, the Code chip | Has: the session's composer (item 80, the same box as Buddy's), in two rows as the canvas draws it: the text, then a + for Add context (Files; Folder, named in the message by its path and never copied; Actions and skills, the agent's `/` menu, also over text already typed), the agent, the model with its effort, the approval level, the microphone and voice mode (item 81, the Mac app: speak the message, or talk with Kit and hear the answer, the asks still on their cards; `docs/voice.md`) and Send. No Mention: a coding agent knows no team | `sessions/SessionView.tsx`, `chat/box/`, `chat/parts/Attach.tsx`, `chat/parts/Composer.tsx`, `voice/` |
 | "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
-| Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change; from the chat's own events where the shell cannot read. Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; none of the run's output, which the lane never kept. Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
+| Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read. Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; none of the run's output, which the lane never kept. Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
 | The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only | |
+
+## The Lanes Board (item 162)
+
+The Lanes band has List and Board, remembered on this Mac as `manut.lanes.view`. List starts as before. Board
+shows columns in the switcher’s order of what needs the person: Needs you, Not looked at, Working, Checked or
+Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly. The columns scroll
+horizontally within the band when they do not fit.
+
+The first three columns and the latest-movement order come from `code/switcherCycle.ts` (`bucketLanes`, item
+167c). The remaining lanes split by the request the app has read: merged first, then open or draft in In review,
+then the other resting lanes in Checked or Tests failed. A resting lane without a confirmed test result keeps
+its actual mark, including Failed, Reverted, Not confirmed or Not run yet; the column never marks it Checked.
+An ask, an unseen result or a running turn takes precedence over a request’s state. Every session lane is shown
+once, including snoozed and archived lanes; job and helper lanes each stand in their own column, with a helper’s
+lead still named. List keeps its grouping and put-away line.
+
+Each card reuses the list’s row: its one `laneMarkOf` mark, title, branch, ports and quiet state line. Opening it
+calls the same `openLane` as Answer Kit and the switcher: only the selected session changes. A lane asking a
+question or permission opens with its card in view, unanswered. Arrows move focus between cards, skipping
+empty columns horizontally and keeping the nearest row; Enter opens. Nested controls keep their own keys.
+Cards cannot be dragged between columns, and no column has a write path for a lane’s state.
+
+Removed holds the existing kept-folder rows from `code/KeptLanes.tsx`. These have no session to open; Show
+folder, Start a lane from here and Remove keep their existing behavior, including the exact removal ask.
+Switching views neither starts a lane nor removes a folder.
+
+`code/laneBoard.test.tsx` checks every state and request bucket, priority, recency, empty columns, row contents,
+keys and opening with a stand-in store: both click and Enter permit only `ui.session`, retaining chats and
+both open asks by identity with no bridge call. A temporary automatic question answer makes both safety tests
+fail. `code/laneView.test.ts` checks persistence and unavailable storage. `e2e/lane-board.spec.ts` covers the
+view choice across reloads and opening an asking lane by mouse and keyboard; it is written for CI and was not
+run by this helper.
 
 ## StatesCode: lanes, test output and artifacts
 
@@ -39,6 +72,42 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | Artifacts: Building, Private preview, Needs you, Live, Rolled back, Failed | Lacks: the Artifacts page is empty. Going live reaches customers (Owner) | `pages/ArtifactsPage.tsx` |
 
 ## StatesCodeDev: for developers
+
+### The first visit to Code (item 167j)
+
+The first visit asks three things on the Code page, one card at a time: a project (Add a folder or item 100b's New
+project), the preferred agent, and how much Kit does alone. Next and Skip move to the next card; Skip all ends the
+visit. Finishing or skipping the last card ends it too. The visit then gives way to item 167g's existing "What should
+Kit build?" box wherever the page is empty. Each new card's heading receives keyboard focus. There is no setup modal.
+
+The record (`manut.code.visit`) and preferred project and agent (`manut.code.preferences`) stay in this Mac's local
+storage beside the shop's first-run state. A quit partway through resumes at that card; a completed or skipped visit
+never returns. Settings › Under the hood › Code keeps all three choices available without restarting the visit. Its
+entry follows Terminal, uses the set's laptop icon, and is also reached by the command palette's Settings › Code row.
+Each card says "You can change this later in Settings". The Code page and side menu share the preferred project's fallback
+after a restart. A folder is added to the Code page's existing list, and New project
+opens its existing panel. Bring over Claude Code and Codex work opens item 101e's existing offer, with its own picks
+and confirmation; opening it does not bring anything over.
+
+The agent list and each status line reuse Settings › Providers' discovery and wording, including an agent that is
+off, missing or signed out. Reading sign-in checks the active account, including Grok's, before any provider fallback;
+it does not run Providers' version checks or account auto-switch. Choosing an agent records a preference only. It
+never signs in, switches accounts, starts an agent, sends a message or writes an agent's settings. The empty Code
+page uses that preference only while its Chat with Kit menu offers that agent. pi and OmO (`NO_ASKS`) are excluded
+both when listing providers and when accepting a choice, including a stale choice.
+
+The dial is the existing project setting (`manut.kit.projects`), with Asks every time chosen for a project with no
+saved level, and "Going live always asks, at every level" under it. Rendering, Next and Skip do not change a level;
+only a person's press can make it looser. An existing explicit project level is preserved. If no project is available
+after skipping the project card, the dial shows Asks every time with disabled levels and explains that adding a
+project enables them; no broader default is invented. The existing approval path still asks before going live at
+every level, even with a kept project rule.
+
+`code/FirstVisit.test.tsx` covers order, resuming, Skip and Skip all, returning to the build box, Settings, provider
+states and preference-only writes with every stand-in host and bridge call recorded. It holds the safe default and
+tests going-live decisions at all four levels. Temporarily changing `DEFAULT_KIT_LEVEL` to `edits_alone` made its
+default assertion fail; it was restored and the tests rerun. `e2e/code-first-visit.spec.ts` covers Skip all across a
+reload and skipping through the cards. Browser execution and visual verification are left to CI and the lead.
 
 ### What Kit may do
 
@@ -110,7 +179,7 @@ The states whose rules are pure functions, with their tests, then the screens th
   names nothing is read by the words the shell writes on it.
 - `apps/desktop/src/code/project.ts`: each project's level, kept rules, folders Kit may read and stopped steps, on this
   computer.
-- `apps/desktop/src/code/secrets.ts`: keys in Kit's changes, counted with the app's one masker (`src/lib/secrets.ts`). Since
+- `apps/desktop/src/code/secrets.ts`: keys in Kit's changes, counted with the app's one masker (`packages/mask-secrets`, through `src/lib/secrets.ts`). Since
   item 113 the masker also knows private key blocks, provider-prefixed keys, JSON web tokens, credentials in HTTP headers,
   `password:` and `"password":` values, the password in `scheme://user:pass@host`, quoted `KEY="..."` and `--password value`,
   so a change holding any of them makes a commit or a push ask too. Item 117 added `name = value` with blanks round the
@@ -253,6 +322,13 @@ program or reaches the network. What it does not understand is `unknown`, and as
   another host, a fetch, pull, clone or push to an address rather than a remote's name, a registry named on the command
   line and a package named by its address all ask, as anything that sends does. `git fetch` from a remote the project
   has stays a read.
+- **A real phone or a store goes live** (item 110, `docs/phone-simulators.md`). `adb install`, `install-multiple`,
+  `install-multi-package` and `uninstall`, `xcrun devicectl device install` and `device uninstall`, and `xcrun altool
+  --upload-app`, `--upload-package` and `--upload-asset-pack` put an app on a phone or in a store, so they ask at every
+  level and keep no rule, and the card says so (`kit.say.phone`); `xcrun altool --validate-app` and `xcrun notarytool
+  submit` send the app to Apple and are read as sending (`src/code/command/phone.ts`). `xcrun`'s and adb's own options
+  before the tool or command are stepped over as their help lists them, and one the reader does not know leaves the
+  command unknown. The simulators' own commands (`xcrun simctl`, `emulator`) ask as before.
 - **What cannot be read in advance.** xargs (the words it adds are not known), awk with any redirect or pipe after a
   print, gawk's `@`, a program that sets ARGV or reads ENVIRON, unpacking an archive, applying a patch, making a link
   (a later change to its path lands where it leads), `git clean -x`, zsh's `=word` and `>!`, and `>& file` read as the
@@ -467,6 +543,61 @@ it. Not read: what the person's own git settings already make such a push send (
 branch both sides have, `upstream` the branch it tracks, `remote.<name>.push` maps a branch elsewhere), and the upstream
 git sets by itself for a branch made from a remote one. A lane's branch is made with `--no-track`.
 
+#### Item 177: the fuzzer
+
+Every test of the reader before this was an example. `src/code/command.fuzz.test.ts` reads two corpora from seed
+`0x177c0de`, 2,048 lines each, made by `command/fuzz.ts`, which imports nothing of the reader:
+
+- **Constructed lines**, whose meaning is known by construction: a read, a read outside the project, a write by an option,
+  a delete, a check, a push to `main` and a check that opens a debugger on an address, each spelled with every quoting,
+  escape and line continuation, joined by lists and pipes, with redirections, here-documents, quoted digits before a
+  redirect, programs run by a path and quoted random punctuation; and expansions (substitutions, process substitutions,
+  zsh's variable forms, arithmetic, globs, brace lists, `$'…'`), which must ask. A verdict safer than the construction's,
+  an outside path it misses, or, where the reader lets a line go alone, any difference in its programs, words, redirects or
+  writes fails. This half needs no shell and runs everywhere, CI included.
+- **Raw lines**: random pieces (programs, paths, every operator, quotes, escapes, blanks, characters zsh reads specially)
+  run together, with no meaning claimed. Wherever the reader neither asks nor calls a line opaque, its simple commands
+  (separator, words, redirect targets, writes) must be what zsh's own tokenizer makes of the line. At the default size 80
+  lines are compared; the test fails if fewer than one in 50 is, so an adapter that refused everything could not pass.
+
+The oracle is zsh, the shell Codex and Claude Code run commands in on a Mac, which can split a line into its words without
+running it. It never runs what it reads: `command/fuzz-oracle.zsh` is a fixed script, and each line reaches it only as a
+positional argument (`zsh -f <script> <line>…` from `execFileSync`, with no shell between, an environment of `PATH` and
+`LC_ALL` alone, five seconds and 64 lines a call). Checked against this Mac's zsh 5.9 manuals: `-f` is NO_RCS (`zshoptions`,
+single letter options), so only `/etc/zshenv` is read, which zsh cannot skip and this Mac does not have; after the script's
+name every argument is a positional parameter (`zsh`, INVOCATION); `emulate -R zsh` resets every option to zsh's defaults
+(`zshbuiltins`); `(Z+C+)` splits a value into words "using shell parsing", comments removed, and `(Q)` removes one level of
+quotes (`zshexpn`, Parameter Expansion Flags); `printf` takes only `%s`, since a numeric format evaluates its argument as
+arithmetic (`zshbuiltins`). Every expansion in the script is quoted. Not used anywhere: `eval`, `-c`, `source`, `(e)`,
+`(%)`, `(P)`, a numeric format. A test hands the oracle substitutions, process substitutions, arithmetic, prompt escapes, a
+function, a redirect and a `-c`, each naming a marker file, and checks that the marker never appears.
+
+CI's desktop job runs on GitHub's `ubuntu-26.04` image, which has no zsh, so there the three zsh tests are skipped and the
+constructed half runs. Nothing is installed for them; they run on every Mac that runs the suite.
+
+Found and fixed, each first a failing test in `command.fuzz-regressions.test.ts` with the exact line found:
+
+- A line continuation inside double quotes hid a path outside the project (`<"..\`, a line break, `/private.txt"`) and an
+  option that writes (`sort "--out\`, a line break, `put=out.txt"`): the reader kept both characters, zsh and bash drop them.
+- A program run by a path was read as the wrapper of its name (`./scripts/nice vitest run` as a check). The path rule of item
+  116 now comes before every wrapper and runner, so `/usr/bin/time pnpm test` asks too.
+- A quoted or escaped digit before a redirect (`'6'>out.txt`, `\2>out.txt`) was read as a stream's number, so a program
+  nobody had read looked like a plain write. So were two digits or more (`22>ls`, found by the raw lines): zsh takes one
+  digit as a stream's number and runs a program named `22`, where bash opens stream 22. Such a line now asks.
+
+Recorded, not fixed (`docs/decisions/177-command-fuzzer.md`): a quoted here-document asks though its body is literal, and
+after a backslash at the very end of a line zsh hands on an empty word that the reader, bash and sh drop. Every earlier
+reader test passes unchanged.
+
+Mutation-checked: item 112's `$` rule put back to its earlier list of characters, item 116's real-path rule for
+`node_modules/.bin` put back to a match on the path as written, and item 88's `<>` write removed each failed the corpus
+(42, 72 and 82 lines); each was restored.
+
+Run `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run src/code/command.fuzz.test.ts`. For a
+longer run, set `MANUT_COMMAND_FUZZ_COUNT` (1 to 1,000,000, 2,048 by default); each long test is given a millisecond a line.
+On this Mac 50,000 lines of each corpus took 8 seconds and 200,000 took 30, all clean. A clean run says the reader agrees with
+zsh on these lines, not on every line a shell takes.
+
 #### Files a change to which always asks (item 88)
 
 An edit inside the project goes alone at Edits alone, except to a file that makes a program run later or changes what an
@@ -498,15 +629,17 @@ shell reads only a lane's folder.
 The Code page's + menu (the Terminals header's +, the empty section's New session, the background menu's New session, ⌘N and
 ⌘T) offers each coding agent two ways, as the owner chose on 25 November (item 66). Under its folder chip:
 
-- **Chat with Kit**, first: one row for each installed agent that runs as the app's chat (`chatAgents`: Claude Code, Codex, OmO,
-  pi, oh-my-pi, Grok (since item 101b), OpenCode, DeepSeek Harness, the ACP agents (Cursor and Antigravity among them since
-  item 74) and a person's own, in the menu's order), with the account a new session runs as. An agent turned off on Settings ›
+- **Chat with Kit**, first: one row for each installed agent that runs as the app's chat (`chatAgents`: Claude Code, Codex,
+  oh-my-pi, Grok (since item 101b), OpenCode, DeepSeek Harness, the ACP agents (Cursor and Antigravity among them since
+  item 74) and a person's own, in the menu's order), with the account a new session runs as. pi and OmO are not among them
+  since item 139, and not in the terminal part either since item 170: they cannot ask before a tool runs, so the app offers
+  and starts them nowhere (see [pi and OmO start nowhere](#pi-and-omo-start-nowhere-item-170)). An agent turned off on Settings ›
   Providers is in neither part of the menu (`offeredAgents`), and the shell would refuse its start anyway (see [Providers](#providers-each-agents-settings)). Never oh-my-hermes. Picking one opens its New session chat in the
   folder the chip names (`draftChat`), as a chat whatever way the draft last kept for that agent. Nothing runs until the first
   message: it names the lane's branch, the shell makes the lane's folder (see [Where a lane works](#where-a-lane-works)), and the
   agent starts there. The chat then has the pane beside it, and the Code page's Lanes band lists the lane; TERMINALS does not.
-- **In a terminal**, as since 16 November and unchanged: the Shell (with Shell ▸), the installed agents and More agents with their
-  install lines. The first focus is still the last agent's terminal row, so ⌘N then Enter starts a terminal.
+- **In a terminal**, as since 16 November: the Shell (with Shell ▸), the installed agents and More agents with their install
+  lines, never pi or OmO (item 170). The first focus is still the last agent's terminal row, so ⌘N then Enter starts a terminal.
 - **Not installed.** Not in Chat with Kit: More agents names it with its install line, and once it is installed it shows in both
   parts. With no agent that can chat installed, Chat with Kit says so in one line.
 - **New lane.** The Lanes band of Kit's panel has a quiet New lane link (the canvas's), drawn while the project has lanes and
@@ -515,6 +648,35 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   the project the band shows and the first Chat with Kit row focused, so which agent and which folder are chosen where they
   always were, and `draftChat` and `ChatWay` are the only code that starts one. The + button, ⌘N and ⌘T still focus the terminal
   row. With no project at all there is no Kit panel, so no link; the + button is the way in.
+- **The empty Code page's box (item 167g).** While the project the Code page shows has nothing in it yet (no lane, terminal or chat,
+  `offersNextStep`), and while there is no project, the page asks "What should Kit build?" under the Lanes band, over the lane's own
+  chat box (Paradev's "What should we build next?"); a project with a lane or a terminal keeps New lane, so open work stays in view:
+  the agent (the menu's Chat with Kit rows, so never pi or OmO) and its approval level (the agent's Ask mode, the only one on offer,
+  with Kit's dial for the folder under it) in the box's row, and under it the folder (the Code page's project, else where a New
+  session would start, with the menu chip's choices) and the branch a lane starts from ("From main", read only; "No branch" for a
+  folder that is not a repository). Three suggestions (explain the project, fix a small bug, add missing tests) fill the box and send
+  nothing. Send is the menu's own path and nothing else (`startNextLane` in `code/NextStep.tsx`): `draftChat` in the chip's folder,
+  then the draft's own first message (`start`), so the lane's chat opens in front with its branch, folder and pane. `draftChat` names
+  the agent's Ask mode on its draft (Claude Code `default`, Codex `ask`), for the menu and the box alike; an agent with no modes here
+  starts in the careful one the shell picks, as before.
+- **From a branch (item 147).** New lane opens the same + menu, whose From a branch lists the project's local branches and
+  remote branches git already knows (`for-each-ref` through the shell's runner; opening the list never fetches). Choosing one
+  then an agent opens a fresh chat draft that names the starting point. The first message makes its folder and starts the
+  agent in its Ask mode (`default` for Claude Code, `ask` for Codex). Its draft stays a chat and says where its lane starts.
+  The menu's own step shows the choice in the case it was written (the label above it is in capitals), and is brought into view
+  when it opens, since the menu hangs from the Terminals header, which a window of ordinary height leaves below the fold. A lane that takes the
+  chosen branch itself says that what Kit commits there goes on that branch, and measures the files that stayed behind
+  against it; one made from a branch another folder holds says it was made from it. Nothing in the selected branch runs on
+  selection or checkout, and the setup item 145 adds asks first. An explicit start that fails keeps a failed session with
+  the reason and starts no agent in the developer's folder. Each row of the list is checked by the rules of `git
+  check-ref-format --branch` without a git process of its own, so a project with hundreds of remote branches lists at once;
+  the chosen branch is checked by git itself when the lane starts.
+- **Make again (item 147).** Each of Kit's kept folders offers Make again, even when its folder is gone: the same agent
+  choice and fresh draft, starting from its kept branch. It brings committed work only; files not committed in the old folder
+  stay there. A branch still checked out in the old folder gets a newly named lane branch, as From a branch does.
+- **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
+  each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
+  palette and Show every shortcut (`code/LaneOpens.tsx`).
 - **Not signed in, said before the first message.** Where the app already reads a sign-in, the row (in both parts of the menu)
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own
@@ -539,7 +701,120 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   a copy outside its folder and named by path, and Mention a teammate.
 
 `newMenu.test.ts` pins which agents each part lists, `ChatWay.test.tsx` draws the part and presses a row, `lanes.test.ts` takes a
-pick through to the lane, and `e2e/kit-lanes.spec.ts`, `terminals.spec.ts` and `integrate.spec.ts` walk the menu in a browser.
+pick through to the lane, `code/NextStep.test.tsx` the box's chips, suggestions and Send (with the Ask mode `draftChat` names), and
+`e2e/kit-lanes.spec.ts`, `terminals.spec.ts`, `integrate.spec.ts` and `next-step.spec.ts` walk the menu and the box in a browser.
+
+### oh-my-pi asks first (item 139)
+
+The sixth security read (H1) found that oh-my-pi's own `tools.approvalMode` defaults to `yolo`, which "auto-approves all
+tiers", and that the app started its chats with `--mode rpc` alone: every command, write and edit of an oh-my-pi chat or lane
+ran with no card, while the cards that start a lane said every step asks. Everything below was read in oh-my-pi itself (18.22.0
+here): its `--help`, `omp config list --json --scope=…` in scratch folders, and its source at tag v18.22.0 (commit 3e8cff3).
+No message was sent to any agent.
+
+- **Its asking mode.** An oh-my-pi chat starts as `omp --mode rpc --approval-mode=always-ask --no-extensions --no-lsp` (`OMP_CHAT_ARGS` in
+  `src-tauri/src/sessions.rs`), and its terminal as `omp --approval-mode=always-ask`. omp applies the flag as a runtime override,
+  which outranks every settings layer (a `--config` overlay, the project's, the person's own), and reads it before any extension
+  could claim the same name. `always-ask` lets read-only tools run and asks before every write and every command, as Kit's dial
+  lets a read go alone. Settings › Providers shows both lines.
+- **Its helpers.** omp runs the helpers its `task` tool starts in `yolo` ("Subagents run headless"), so one card the person allowed
+  let a helper run every command and change after it with no card. Every chat therefore loads an overlay the app writes,
+  `~/.manut/omp/asks.yml` (`--config`, `src-tauri/src/omp_asks.rs`), which sets `tools.approval.task: deny`: an overlay outranks the
+  project's and the person's settings, and a `deny` wins in every mode. omp's chats in the app run without helpers. Code the person
+  allowed in an `eval` step can still start one, as a command they allow can run a script.
+- **Its own settings, before the start.** A per-tool `tools.approval` policy of `allow` is "honored in every approval mode", so one
+  would run that tool unasked under the flag. omp merges its project layer from the chat's folder alone, out of seven kinds of file
+  in six tools' folders (`.omp/config.yml`, `.omp/settings.json`, `.claude/settings.json`, `.codex/config.toml`,
+  `.cursor/settings.json`, `.gemini/settings.json`, `opencode.json(c)`, `.opencode/opencode.json(c)`), and its global layer from the
+  `config.yml` of the agent folder its profile or `PI_CODING_AGENT_DIR` picks. The shell asks omp itself for both, in the chat's
+  folder and with the chat's variables (`omp config list --json --scope=global` and `--scope=project`, about 0.06 s each), and the
+  chat does not start, with nothing sent, when a layer sets `tools.approvalMode` to anything but `always-ask` or
+  `always-ask-cached`, or any `tools.approval` policy to anything but `prompt` or `deny`. The chat says why and what to change.
+  It does not start either while `PI_CONFIG_FILES` is set (overlay files a listing does not show), or when a listing fails: then it
+  says Manut AI could not check. omp has no switch that leaves the project layer out. A change the agent makes to any of those
+  files during a chat asks at every level ([Files a change to which always asks](#files-a-change-to-which-always-asks-item-88)),
+  and omp's own folder is outside the project. A terminal of oh-my-pi gets the flag but no check: its dialogs are omp's own there.
+  Since item 139b a project's `.env` that sets one of omp's own variables refuses the chat too (below).
+- **A project's own code (item 139b).** omp imports a project's extension modules and hooks as a chat starts (`.omp/extensions`,
+  an `extensions` entry in any of its project settings files, `.omp/hooks/pre` and `post`, `.claude/hooks`, `.codex/hooks`), with no
+  card, and has no switch that leaves out only the project's. So every chat starts with `--no-extensions`, which turns off all of
+  omp's own discovery of extensions and hooks, and the shell names the person's own again, `-e` for each extension module and
+  `--hook` for each hook (`omp_asks::own_files`). They are found as omp finds them in its own folder, the one `omp config path`
+  prints when run in the app's folder `~/.manut/omp` with the chat's variables (so no project chooses it; a failure says Manut AI
+  could not check): each `.ts` or `.js` file of its `extensions/`, the files a folder there declares in its `package.json`
+  (`omp.extensions`, else `pi.extensions`), else the folder's `index.ts` or `index.js`, and each `.ts` or `.js` file of `hooks/pre/`
+  and `hooks/post/`, less the ones their own layer's `disabledExtensions` turns off. Three things act whatever `--no-extensions`
+  says. A project's MCP servers are programs omp starts with the chat, so the overlay also sets `mcp.enableProjectConfig: false`,
+  which leaves out every server a project file names and keeps the person's own. A folder with its own custom tools (anything in
+  `.omp/tools`, `.claude/tools` or `.codex/tools`), with plugins installed for the project (a `.omp/plugins` in the folder or one
+  above it, below the home folder), or with a `.env` line that sets a `PI_` or `OMP_` variable refuses the chat before omp runs,
+  naming what it found (`omp_asks::project_code`, `ss.ompProjectCode`): omp imports such tools for every session, and sets each
+  variable of the project's `.env` that the chat did not set before it reads its folders and overlays (`.env.local` and the other
+  dotenv files set nothing). With omp 18.22.0 here, a project's `PI_CODING_AGENT_DIR` became omp's own folder and its
+  `PI_CONFIG_FILES` an overlay that allowed every command, which neither layer listing showed. `--no-lsp` keeps omp from starting a
+  language server or a formatter it finds in the project's own folders first, as item 114 did for OpenCode. Skills, rules and
+  context files (`AGENTS.md`, `.omp/rules`, a project's skills) are words, not code, and still load: every step they lead to asks,
+  as the project's instructions reach Claude Code and OpenCode as text (item 93). Seen with omp itself, started in its RPC mode in
+  scratch folders with no model and nothing sent: with these arguments only the person's own extension and hook loaded, while the
+  project's extension, its two hooks and its MCP server did not, and its custom tool still did. A terminal of oh-my-pi is
+  unchanged: there the person runs omp themselves, as in any terminal.
+- **pi and OmO.** pi asks before nothing ("it does not ask for approval before every tool call", its own
+  `packages/coding-agent/docs/security.md`). OmO's engine, senpi, asks only under `--permission-preset ask`, its default being
+  `full-access`, and its dialog ("Permission required: …" with Allow once, Allow always, Deny) is not one the pi adapter turns into
+  a card; OmO is not installed here to check it. So neither runs as a chat (`NO_ASKS`, in the shell and in
+  `src/sessions/agents.ts`): the + menu's Chat with Kit does not list them, a card's lane, a helper row, a workflow, Ask several and
+  an outside program's `open_chat` refuse them before any folder is made, and the shell refuses their chat start itself. Item 139
+  kept them as their own terminal; since item 170 the app does not start that either (below).
+
+`laneAsks.test.ts`, `omp_asks.rs` and the live start test in `agent_chat/live.rs` pin it; `real_omp_settings_refuse_each_unsafe_layer`
+(ignored, needs oh-my-pi) runs the real omp's listings over made-up layers in temporary folders, and
+`real_omp_loads_only_the_persons_own_extensions_and_hooks` (ignored) starts the real omp with a chat's arguments in made-up
+folders, sends nothing, and checks which modules it imported.
+
+### pi and OmO start nowhere (item 170)
+
+The seventh security read found that item 139 kept pi and OmO "In a terminal" as the person's own typing, while the app itself
+still started them there: `terminal_args("pi", None, None)` gave no arguments and `start_agent_mine` ran pi, so an app-started pi
+ran every command and change with no card, and the `NO_ASKS` refusal stood on the chat path only. Since item 170 the app starts
+neither anywhere until each has a way to ask that the app can carry as a card.
+
+- **The shell refuses every start.** `launch_with` in `src-tauri/src/sessions.rs` is the one place every start of an agent
+  passes (a terminal, a chat or lane, DeepSeek Harness's turns, a title, Buddy), and it refuses pi and OmO first, before the
+  Providers switch is read or a program is looked for, in the person's words: "pi does not ask before it runs a command or changes
+  a file, so Manut AI does not start it." (`no_ask_path`, shown translated as `ss.noAskPath`). A chat start says so earlier too, as
+  since item 139. Terminal starts call the guard before reading conversation arguments too, so a restored pi conversation gets
+  the same reason, rather than "pi sessions cannot be resumed". A test per path supplies a stand-in program as the launcher's
+  Providers settings, without changing this Mac's settings, and sees it never run: a new
+  terminal and one with an added account's home (`a_terminal_of_pi_or_omo_never_starts_a_process`), a saved OmO terminal
+  continuing its conversation (`a_restored_omo_or_pi_terminal_continuing_a_conversation_never_starts`), a chat or lane with or
+  without a conversation id (`a_chat_or_lane_of_pi_or_omo_never_starts_a_process`, in `agent_chat/live.rs`), and `launch_with`
+  itself, turned on or off (`launch_with_refuses_pi_and_omo_before_a_program_is_looked_for`); the same stand-in as Grok's or Claude
+  Code's program does run. The page's version and sign-in reads, the only other runners of an agent's program, name neither.
+- **Offered nowhere.** `offeredAgents` leaves them out, so neither part of the + menu lists them, installed or not, More agents
+  names no install line for them, and the empty section's tooltip, Ask several, Continue with and the drafts do not name them.
+  `opensAs` gives them no way to open, a draft is never on them (`draftAgent`, `draft`, `setDraft`; one asked for on them is on the
+  usual agent), Continue with refuses them, and `startTerminal` makes no row for them, whoever asks.
+- **Saved before item 170.** A pi or OmO session saved before this item (a terminal, or a chat from before item 139) comes back
+  ended, never paused, with that one line and no Restart or Resume (`Ended` in `SessionView.tsx`); Restart and Resume do nothing
+  for it, its row has no New terminal here, and New session here opens the usual agent in its folder. A draft on them comes back on
+  the usual agent. A terminal view of theirs, however it was mounted, ends with the line and never asks the host
+  (`startTerm` in `src/sessions/terminals.ts`), and the browser stand-in refuses their terminal as the shell does.
+- **Settings › Providers** still lists both, so the person can see why: the row has no switch, and its settings are one line,
+  "pi is not offered: it does not ask before it runs a command or changes a file, so Manut AI does not start it in a chat, a lane or
+  a terminal.", with where the program was found and no field, install line or command line (`view_of` gives neither a chat nor a
+  terminal line).
+- **Settings › Accounts** lists no pi accounts (`LISTED_CLIS`, `session_cli`): an account only said which home a pi session the app
+  started ran in, and its sign-in was a pi terminal the app opened as the account. Folders added before this item stay where they
+  are, unlisted; nothing is deleted.
+- **A person's own typing.** A person may still type `pi` in a Shell row themselves. That is their own act, as in any terminal; the
+  app neither suggests nor starts it (the row's mark follows the CLI in the foreground, as for any program).
+- **oh-my-pi** is unchanged: its chats and lanes stay held to its asking mode, and its terminal starts with
+  `--approval-mode=always-ask` (item 139).
+
+`noPiStart.test.ts`, `newMenu.test.ts`, `resume.test.ts` and `laneAsks.test.ts` pin the page's side, including saved workflow and
+helper lanes and a person's own `pi` typing through the shell stand-in. `settings/providers/providers.test.tsx` renders each
+refusal in all four languages and checks that no settings or launch command are offered. `e2e/agents-settings.spec.ts`,
+`terminals.spec.ts` and `accounts.spec.ts` cover the browser behavior, including ended saved sessions; CI runs these specs.
 
 ### Providers: each agent's settings
 
@@ -556,6 +831,9 @@ start, so a file changed by hand never starts what the page would refuse.
   `models`, item 101b; no check is made up
   for any other agent) and a switch. oh-my-hermes, offered nowhere, is not
   listed. Pressing a row opens its settings under it.
+- **Not offered (items 139 and 170).** pi's and OmO's settings are one line saying Manut AI does not start them in a chat, a lane
+  or a terminal, since they cannot ask before a tool runs. Their row has no switch and shows no field, install line or command
+  ([pi and OmO start nowhere](#pi-and-omo-start-nowhere-item-170)).
 - **Off.** Offered nowhere: neither part of the + menu, the empty section's tooltip, a new draft, Buddy (which says where to turn
   it on). The shell refuses its start before any program is looked up: terminals and chats (`sessions::launch_with`), Buddy
   (`start_buddy_mine`), DeepSeek Harness, and a person's own agent before its entry is resolved. Sessions already running
@@ -565,8 +843,9 @@ start, so a file changed by hand never starts what the page would refuse.
   `.exe`, or a shim `cmd.exe` takes whole), checked again at each start. It replaces only where the program is found: the
   arguments, the chat mode and the asks stay the app's, and the install-layout warning is not shown for a path the person
   chose.
-- **Home folder.** The agent's own home variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` for pi and
-  oh-my-pi, `GROK_HOME`, `GEMINI_CLI_HOME`: the ones an added account already sets), an existing folder. It is what "This
+- **Home folder.** The agent's own home variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` for oh-my-pi
+  (and pi, whose settings the page no longer shows since item 170), `GROK_HOME`, `GEMINI_CLI_HOME`: the ones an added account
+  already sets), an existing folder. It is what "This
   computer" means for that agent: a session without an added account gets it, the "This computer" row's sign-in is read
   there, and an added account's settings are linked from it. A session as an added account gets the account's own folder
   instead, never both, and a variable of the same name is refused, so the two never fight.
@@ -828,6 +1107,130 @@ undo toast, the picked time, the Working group and a quiet chat settling, in lig
   is not tried again within the five minutes, and a missing or signed-out `gh` shows no pull request. Nothing is written to GitHub or
   GitLab. `tasks/pulls.ts`.
 
+### Lanes in the side menu (item 167a)
+
+Paradev keeps its workspaces in a sidebar that is always there (`docs/paradev-ux.md`, "Navigation: where a lane is"). The code
+mode keeps its lanes in view the same way, in the side menu rather than a new column. `sidebar/laneGroups.ts` decides which lanes
+and in what order, `sidebar/MenuLanes.tsx` draws them, each with its tests beside it, and `e2e/menu-lanes.spec.ts` walks them
+from the menu and by the keys (`MENU_LANES_SHOTS=<dir>` keeps pictures in light and dark).
+
+- **When.** While the Code row is current (the Code page, Tasks, or a lane or a terminal open) and a lane is listed, the lanes take
+  the place of Recent and the Working group, which are Buddy's chats. Recent is back on Home, History, a member's page and anywhere
+  else, and stays where it is while no lane is listed.
+- **Which, and in what order.** Every project's lanes, each project under a quiet heading with its name (its list named "Lanes in
+  <project>" for a screen reader). The project the Code page shows leads (its picker; the newest session's by default), then the
+  others in the Code page's order. In a group the lanes are in the Lanes band's order and marks (`Lanes.tsx` `laneOrder`, fed by the
+  band's own functions, so the two cannot part): pinned on top with the pin, then the rest newest first, with a job's lanes where
+  its first lane stands and a helper lane indented under its lead, then the settled ones, small and quiet, with their reason.
+  Snoozed and archived lanes are left out, as Recent leaves out snoozed and archived chats; the band's line still opens them, and a
+  lane that asks is never put away.
+- **A row** is Recent's (`.rec`) with the kit's status dot before the title, in the colour of the band's tag (Checked green, Working
+  blue, Needs you amber, Failed and Tests failed red, the rest grey), and the state's words after the title for a screen reader and
+  in the tooltip. Only the working dot pulses. Since item 167b the dot is the lane's one mark (`LaneDot.tsx`), the same as the
+  palette's and the open lane's header's (see [One mark a lane](#one-mark-a-lane-item-167b)). The open lane has the hover fill and the ink, as KitNavigation marks an open Recent
+  item (`aria-current="true"`; the Code row keeps `aria-current="page"`). Its More menu is the band's (`LaneMore`: Pin, Snooze, Done
+  for now, Archive, Open in the editor), on the "more" button that shows on hover and while the row has the keyboard focus, and on
+  a right-click. Dragged onto an open chat's box, a row brings its lane's context, as the band's row does.
+- **The project the Code page shows** is kept while the app runs (`code/codeProject.ts`) rather than in Kit's panel, so the menu reads
+  it too. Opening a lane does not change it: the groups stay where they are as the person goes from lane to lane, and the keys step
+  through one order.
+- **The previous and next lane.** Two settable actions in Settings › Shortcuts (General › Keyboard until item 99), after the terminal sessions' (`keys.ts`
+  `lane-prev` and `lane-next`): ⌥⌘↑ and ⌥⌘↓ on macOS, Ctrl+Alt+Shift+↑ and ↓ elsewhere, Paradev's keys for its previous and next
+  workspace. They open the previous and next lane in the menu's order, wrapping at the ends, and the first or the last with no lane
+  open. They work from anywhere, as ⌘⇧] does for terminal sessions; off macOS a terminal keeps them, as it keeps every Ctrl key.
+- **Opening a lane answers nothing.** A row and a key only open the lane (`openSession`, as the band's row does): no ask is answered,
+  nothing is sent, no approval is touched, and a lane that asks opens with its card in view. `sidebar/MenuLanes.test.tsx` watches
+  every action of the app's store and every call of the sessions store while the keys and a row open lanes, and the spec checks that
+  no input reached an agent and that the card still waits.
+
+### One mark a lane (item 167b)
+
+Paradev rolls an agent's status up by priority and draws one glyph for a row (`docs/paradev-ux.md`, principle 2 and "An agent's
+state, and needing the person"). A lane is the same: `laneStatus` (`code/lane.ts`) decides its state once, in its own order of
+priority (an ask, a turn running, a session that ended in an error, a rewind, then what its tests said), and `code/laneMark.ts`
+turns that state into the one thing every place draws, so no two places can say different things about one lane.
+
+- **Where, and how it is drawn.** The Lanes band draws it as the kit's tag, which has the room for its words. The side menu's rows,
+  the palette's rows and the open lane's header draw it as the kit's status dot (`LaneDot.tsx`, `laneDot.css`; KitStatus's `dotst`)
+  with the words beside it, or after the title for a screen reader where there is no room. Each is the same `LaneMark`: its tone
+  (Checked green, Working blue, Needs you amber, Failed and Tests failed red, the rest grey; colour keeps its four meanings), its
+  words, and whether it moves. A row draws exactly one mark.
+- **What moves.** Only work in progress: the working mark pulses. Needs you, a failure and every other state appear and stay still
+  (`docs/motion.md`: approvals and errors do not bounce). Paradev's pinging dots are kept out on purpose. `laneMark.test.tsx` reads
+  `laneDot.css` and fails when any dot but the working one has an animation, and the header's own old dot, which pulsed whenever the
+  session ran, Needs you included, is off for a lane (`.ss-head-st.lane::before`).
+- **The open lane's header** says the mark once, from the same facts the band reads (`laneFactsOf`). For Working and Needs you it is the
+  dot beside the header's own words (the state's words; Needs you in amber, still, where the header's old dot pulsed whenever the
+  session ran). For what the lane's work showed once a turn is over (Checked, Tests failed, Not confirmed, Not run yet, Reverted) it is
+  the tag after the branch that the lane's next step put there (item 167e, `LaneStep.tsx`, the Code board's top bar), with the plain
+  word Ready beside it and no dot: the dot that said Ready was green, which says Checked and only passed tests do, and a dot and a tag
+  for one state would be two marks. `HEAD_TAGGED` (`laneMark.ts`) lists the tag's states, and both read their tone and words from
+  `laneMarkOf`. A session that ended, or waits for Resume, says how in its own words as before.
+- **Not looked at.** Paradev's ready for review: an agent that stopped and has not been looked at, cleared when its pane is
+  focused. A lane whose turn ended while its chat was not on screen is not looked at until the person opens it. It has no colour of
+  its own: the mark is still the state's, the title is weight 600 (the brand's one emphasis), and its line says when it finished
+  ("Finished at 14:32.", with the day first on another day), in front of what its state says in the band, as a quiet second line in
+  the menu (a settled lane's reason takes its place there), and in the menu row's tooltip, and "Not opened yet" follows the state's
+  words for a screen reader. Opening the lane clears it. An ask always takes over, and so do a turn that runs and a failure: the
+  weight and the line show only over a lane that reads by its tests or by a rewind (`laneMarkOf`).
+  - **Where the mark is kept.** The sessions store already keeps it, in memory for this run (`unseen`, `sessions/sessions.ts`
+    `flag` and `seen`): it is flagged when a turn ends done while the person is not watching the lane (`windowWatched` and the lane
+    open, so it is never flagged for the lane on screen), put behind by the lane's next turn, and cleared when the lane is opened
+    with the window in front of the person. Nothing of it is saved, so a restarted app has none. The lane's own record gained
+    one fact, when its last turn ended (`LaneRecord.endedAt`), for the line's time.
+- **While a turn waits on its card** nothing is being worked on: no working ring turns beside the face, the activity line has no
+  spinner and its words do not shimmer (a still amber dot and the words Needs you instead), and the face wears the kit's waiting
+  look (KitFaces' Needs you: the amber frame that breathes, the one loop for something that waits for the person, and the
+  question badge; `ui/Avatar.tsx` `WaitingFace`). It is drawn over the face's footprint as the ring is, so nothing moves, around a
+  team member's face and around a coding session's agent mark; Buddy's blue face has no frame to wear and stays plain, as the boards
+  draw it. `turnWaits` (`chat/parts/liveFace.ts`) says it: an ask is open and the turn's status says it waits, which tells a turn's
+  card from a shop's request. With reduced motion the frame stands still.
+- **The palette** lists lanes (item 167c). Its row carries the lane's mark (`Row.lane`): the dot
+  in the icon's place, the state's words for a screen reader, and weight 600 while the lane was not looked at.
+- **Tests.** `code/laneMark.test.tsx` (the mark for every combination of the facts, what moves, not looked at),
+  `code/notLooked.test.ts` (the sessions store flags and clears it, never for the lane on screen), `code/Lanes.test.tsx` and
+  `sidebar/MenuLanes.test.tsx` (the band's and the menu's rows), `palette/Palette.test.tsx`, `chat/parts/liveFace.test.ts` and
+  `chat/parts/waitingLook.test.tsx` (no ring, spinner or shimmer while a card waits), and `e2e/lane-mark.spec.ts`
+  (`LANE_MARK_SHOTS=<dir>` keeps pictures in light and dark).
+
+### The palette and held lane switcher (item 167c)
+
+In code mode, an empty command palette leads with **Lanes**, then the open lane's existing palette actions (currently
+Open in the editor, when available), then Go to and Actions. Type a title or branch to find a lane, including from
+outside code mode. Lanes, commands and History's chats share one score from Paradev's lifted `rankCommands.ts`:
+exact titles, prefixes, words, substrings, then keywords, with provider order breaking ties. Chat previews remain
+searchable and the five-chat cap applies after ranking. The final Search History row remains a search-more action.
+
+**Option+Command+L** opens the switcher on macOS. Off macOS, `lane-switcher` has **no default key** (an empty list).
+Settings > Shortcuts can assign it a key, and the key sheet lists it under Go to; both plainly show **None**
+when it has no key. Saved choices still take precedence. The first release is Mac only (the owner, 25 Nov); a safe
+Windows and Linux chord waits for their pass. Win+L locks Windows, Ctrl+Alt can conflict with AltGr and desktop locks,
+and a required Shift interferes with Shift-for-back. The chord parser still does not accept Tab.
+
+The palette's **Switch lanes** command opens the same switcher without a held modifier on every system, even when no
+key is assigned. Arrows move, Enter or a click opens, and Esc cancels. Releasing the key that chose the palette command
+does not open a lane. Its footer names these keys instead of asking for a modifier release.
+
+The switcher lists Needs you, finished and not opened yet, Working, then Recent. Each group is newest first by the
+lane row's latest known message, finish, turn or start time, preserving input order on ties. It includes every
+non-draft coding chat across projects, including put-away lanes; opening one does not change its row marks. The
+current lane keeps its status bucket. The order freezes during one hold so an agent's update cannot move the choice.
+
+Press the chord to select the next lane (the first from a page), press again to advance, hold Shift to go back, then
+release a required modifier to open. Arrows also move; Return or a click opens; Esc, backdrop or window blur cancels.
+Shift reverses an unshifted binding; if the binding itself requires Shift, it moves forward and Up moves back.
+With no lanes it does nothing. A lane removed during the hold is not opened. Fields, terminals, code editors, menus,
+dialogs, composing text and shortcut recording keep their keys; the palette and key sheet hold the keyboard too.
+
+Both entry points call the band's `openLane`, the same path as Answer Kit: its card comes into view unanswered. No
+message, approval, question answer or agent start is replayed. `code/switcherState.test.tsx` uses a stand-in bridge and
+store with both an approval and a question: only `ui.session` changes, the chats keep their identity, and no bridge
+request runs. Temporarily answering the question in `openLane` fails both entry-point tests. The ranker's 13 upstream
+tests are ported to Vitest; `switcherCycle.test.ts` covers buckets and pure cycling; `e2e/lane-switcher.spec.ts` covers
+three lanes, release, cancellation, title/branch search and the unanswered card. The browser spec sets an explicit
+`lane-switcher` binding in Settings' `manut.keys` storage before startup, so it also works in CI's Linux browsers. It is
+for CI. Unit tests cover palette opening on macOS, Windows and Linux, arrows, Enter, Esc and ignored key releases.
+
 ### Titles and words by a model (item 96)
 
 Settings › General › Titles and words lets the person's own Claude Code write a chat's title and a pull request's words. It is **off**
@@ -890,6 +1293,9 @@ session's events showed and what the app already knows:
 | Tests failed | the last test run failed | "1 of 14 tests failed. Nothing is live." and the failing tests |
 | Not confirmed | the last test run could not be read | that the result could not be read, and that nothing is marked as passed |
 | Not run yet | no test ran, or a file changed after the last run | nothing, or that the code changed after the last run |
+
+A lane whose turn ended while its chat was off screen is also not looked at, over any of the states from Reverted down, until it is
+opened (see [One mark a lane](#one-mark-a-lane-item-167b)).
 
 A lane stops being Reverted when a turn starts, and when its files are brought back. After Bring it back it reads by its
 tests again, which the rewind cleared, so it says Not run yet, with "You brought the files back at 10:02. The chat stays
@@ -957,9 +1363,10 @@ for it, which its changelog says); this Mac has 3.9, so that line was not run.
 
 ### The pane beside a lane
 
-The canvas's Code board puts a pane beside an open lane: "What to look at", with the chips Diff, Preview and Tests. The desktop
+The canvas's Code board puts a pane beside an open lane: "What to look at", with the chips Diff, Preview, Tests and Files (item 149). The desktop
 draws it beside the chat of every lane (`isLaneChat`: a coding session that runs as a chat in the app; not the terminal view of
-the same session, and not a Hermes folder chat), opened on Diff. It looks at what the session did and changes nothing; the one
+the same session, and not a Hermes folder chat), initially opened on Diff, then on that lane's last chosen chip (item 167f).
+It looks at what the session did and changes nothing; the one
 thing it starts is the lane's preview, when the person presses Start.
 
 - **Where it is.** To the right of the chat while the session view holds both: the chat takes `3 1 440px` and the pane
@@ -968,6 +1375,14 @@ thing it starts is the lane's preview, when the person presses Start.
   side pane goes under the page under 920px: a top rule, at most 45% of the window's height, a scroll of its own, so the chat
   keeps its box for typing. The width is the session view's own (a container query), not the window's, since the side menu and
   the Plans panel take theirs first. `e2e/lane-pane.spec.ts` measures both.
+- **Width and keys (167f).** Drag the pane's left edge to keep a width on this Mac, between 240 and 880px and fitted to leave
+  the chat 360px. Double-click the edge, or press Return with it focused, to restore the automatic width described above
+  (and the wider side-by-side Diff below). Left and Right resize it by 16px, Shift by 64px. The vertical edge hides in the
+  narrow layout. The lane header's pane button and Command+L show or hide it. Command+Option+D/P/T show Diff, Preview and
+  Tests and reveal the pane if hidden; Control replaces Command elsewhere. These four keys and the terminal panel's two
+  split keys are settable in Settings > Shortcuts and shown in each action's tooltip. They start no preview or
+  agent. Pane keys leave fields, terminals and the code pane their own meaning. The chip is kept separately for every lane;
+  width and visibility are shared on this Mac (`code/paneState.ts`). See [Keyboard shortcuts](keys.md).
 - **Diff.** What really changed in the lane's own folder, read from git (item 71; `code/laneFolder.ts`, `code/useLaneFolder.ts`,
   `src-tauri/src/lane_diff.rs`): every file that differs from the commit the lane started from, uncommitted work, files git has
   not seen yet and the lane's own commits included, the file that changed last first. Each is drawn by the timeline's own diff
@@ -997,6 +1412,104 @@ thing it starts is the lane's preview, when the person presses Start.
     commit where the lane and the base branch parted stands in, so only the lane's own work shows.
   - **Renames.** Git pairs a deleted and an added file among the tracked ones (its default 50% similarity); a new file git has
     not tracked yet shows as new next to the deleted old one until it is added.
+- **Files (item 149).** The fourth chip lists the lane's tracked and new files from its own shell runner's
+  `git ls-files --cached --others --exclude-standard -z`. Ignored files, metadata under `.git`, missing files and links
+  outside are absent. A link inside the lane is shown only when its resolved target is listed too, so an ignored file
+  cannot be exposed through a listed link. The list is at most 20,000 input paths, 16 MiB of git output and 15 seconds
+  including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws 200 paths
+  at a time with Show more; Quick open searches the full bounded list. Refresh reads again, as does a lane change event
+  while the Files chip is shown. The file reader is above the list and is focused and scrolled into view after a successful pick.
+  - **Quick open.** Command+P (Ctrl+P elsewhere), settable as `quick-open` in Settings > Shortcuts and shown on the
+    key sheet, opens a file list inside the existing palette. It is offered only for the open lane, including while its pane
+    is hidden; Return opens the selected file and reveals Files, Esc returns focus. With no query the last successful opens
+    lead, kept as at most 100 relative names per lane on this computer (`manut.lane.files.recent`); contents never go into
+    storage. Typed queries rank with VS Code's scorer, lifted whole as Paradev ported it with both MIT notices (CREDITS.md).
+    The palette draws its first 100 results; typing narrows all listed paths. Older user-assigned chords take precedence
+    over the new default. A terminal off macOS keeps Ctrl+P for its program.
+  - **Find in files.** A fixed-string query is given to the same Git runner, never a shell string: `git grep --no-ext-grep
+    --no-textconv --no-recurse-submodules --no-color --no-heading --no-break --no-column --no-full-name --untracked --exclude-standard -I -F -z -n -H --threads=1 -e <query> --
+    <checked paths>`. `-e` consumes a query beginning with `-`; `--` ends options and revisions before literal pathspecs
+    (`GIT_LITERAL_PATHSPECS=1`). In git's syntax `-e -- <query>` would search for `--`, so that is not the argument order.
+    NUL-separated filenames and line numbers keep colons and line breaks in names unambiguous. Checked paths are batched
+    below the OS argument limit. At most 500 matches and 1 MiB of snippets, from the same 20,000 paths and 15-second budget;
+    any cut is said. The shell checks each matching file's whole source, at most 2 MiB: snippets become `••••` when that
+    context needs masking or cannot be read whole, including multiline private keys and split provider tokens.
+  - **Read only.** A selected file is never written. Text is masked in the shell before it is capped at 256 KiB, with a cut
+    notice; Markdown uses the app's Markdown renderer. PNG, JPEG, GIF and WebP are drawn from bounded data URLs, at most
+    2 MiB, sniffed by signature; an image whose metadata needs masking is withheld as binary. SVG and HTML are text, not
+    executable previews. Other binary files show their name and the reason without their bytes. A cut UTF-8 character is
+    omitted rather than turning a large text file into a binary one. The page masks again.
+  - **Paths and the editor.** Every page path is relative, with no `..`, absolute path, `.git` component, drive prefix or
+    backslash. The shell checks both the named path and its canonical target inside the lane and its Git list. On Unix the
+    canonical path is then opened one component at a time without following links, starting at the filesystem root, so a
+    link swapped into the lane root or any ancestor after validation is refused. On other systems the ordinary file open
+    is followed by another real-path check; concurrent reparse-point replacement has not been validated there. Open in
+    an editor resolves the person's existing saved choice through `openFileInEditor`, adds these lane checks in
+    `lane_file_editor`, then calls item 148's `folder_open::open_in_editor` and its fixed launchers and path check. No new
+    editor command or launcher is added. No file or folder mutation is offered here.
+- **Review (item 146).** The same Diff, read as a review (`code/PaneDiff.tsx`, `code/paneReview.ts`, `code/diffPrefs.ts`, drawn by
+  the same `DiffView`; no new dependency: Paradev draws its diffs with `@pierre/diffs`, which is not used). A bar of three switches
+  heads it:
+  - **Which changes** (where the shell can read the folder). *All changes* is the list above, as it always was. *Not committed*
+    is the folder against HEAD, files git has not seen yet included, under the heading "Not committed yet". *Commits* is one section
+    for each of the lane's own commits, newest first (at most 30, then "and N more commits"): its short id, its subject (masked, one
+    line) and how many files it changed, its heading a button that opens its files, the newest open and the rest shut. A commit
+    whose files git could not list, or that the answer's time did not reach, says so; a merge is not one of the lane's commits, so a
+    lane that took its base in by merging does not show the base's work as its own. Where the shell cannot read (a plain browser, the
+    developer's own folder) there are no scopes and the list is the chat's events, as before.
+  - **Unified or side by side.** Each line is numbered from its hunk's header (old and new beside a line of context, the old alone
+    beside a removed line, the new alone beside an added one; a line no header placed has none, never a guess). Side by side puts the
+    file before the change on the left and after it on the right, a change's removed and added lines paired one against one, the
+    extra lines opposite an empty cell and a line of context on both sides (`chat/activity/diffLayout.ts`). It wraps each side in the
+    pane's width, and while it is chosen the pane takes more of the chat's room (up to 880px, only while the column holds both).
+  - **The list or one at a time.** One at a time shows one file under Prev, its place ("2 of 7") and Next, which stop at the ends,
+    walking the files of the scope in the order they are drawn (a file changed in two commits is two). The place follows the file
+    by its path and section when the list is read again and it has moved, and holds its number once it is gone. The file takes the
+    height its lines need; the pane scrolls it.
+  - Unified or side by side, and the list or one at a time, are kept on this computer (`manut.pane.diff` in `localStorage`), so every
+    lane opens as the person left it, after a restart too. The scope is not kept: the pane opens on All changes.
+  - **Viewed and folding (item 167h).** Every file header has a Viewed box, with "N of M viewed" above the files of the
+    current scope (including files inside shut commits and generated groups). Viewed only marks the version read: it hides no
+    lines, sends nothing and changes no file. A mark names the path and a SHA-256 hash of its diff, so a different diff is unmarked;
+    the shell's full bounded text is hashed before the page cuts it to 400 lines. Marks live in memory per lane in `diffPrefs.ts`,
+    survive closing and reopening that lane during the run, and clear on app reload. Layout preferences keep their existing
+    `localStorage` entry; marks are never written there. When the shell supplies only a binary, too-large or omitted note, the mark
+    can follow only that note and the text supplied, not file contents the shell did not read.
+  - **Collapse all and Expand all** beside the layout switches shut or open the files' bodies while keeping their headers and
+    Viewed marks. Each header's arrow opens or shuts that file alone. Expand all also opens generated groups; commit headings
+    keep their own disclosure. `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `*.min.js` and `*.map` are folded
+    under one row per section, such as "3 generated files", opened by a press. An existing diff answer carrying `generated: true`
+    or `linguist-generated: true` joins that group; no new git call reads attributes. In one-at-a-time mode a selected generated
+    file stays behind its own counted row. Binary files keep their existing note. Folding never reads past the shell's caps.
+  - **Try again** appears with "The lane's folder could not be read just now." after a failed read, including All changes and a
+    failed refresh of an already shown scope. The last successful view stays until a new read succeeds. A press requests one read
+    through the same rate-limited reader, and the button waits while that read runs. It adds no polling and no write operation.
+  - **What the shell reads for the sections** (`lane_review`, `lane_diff::review`): the same folder through the same runner and the
+    same checks as the Diff (a folder the app made, listed by git as a worktree of the recorded repository, in a repository whose own
+    config names no program git would run; `--no-ext-diff --no-textconv`; no hook, no file monitor, no prompt, no optional lock; a
+    submodule never read), and it only reads. Its caps are shared by every section of one answer: 100 files in all (the work not
+    committed first, then the commits newest first; the rest counted), 1 MiB of diff text, a file's diff over 256 KiB "Too large to
+    show", 15 seconds, and 30 commits. Every diff and every subject passes `mask_secrets` before it leaves and the page's masker
+    again where it is drawn. It is read only while the pane shows Not committed or Commits, by the Diff's own rule (when the lane
+    opens and when the chat's events say something changed, at most once a second, never on a timer, never two at once); a read that
+    fails keeps what was shown and says it could not read.
+  - **A note on selected lines.** Text selected in the Diff's lines and added as a note (item 97's "Add a note", Cmd+Shift+N) is quoted
+    as the patch lines they are, with their `+` and `-`, and carries where they are: the file and the line range
+    (`chat/activity/diffNote.ts`). The popover says where before it is added, the chip above the box begins with the file's last two
+    parts and the lines, and the message goes out with the place as the quote's first line, `src/checkout.tsx:L13-L14`, Paradev's
+    form for a comment on lines (`formatAgentPromptWithFileContext`). Deleted lines are numbered as the file was before the change
+    and say so, a range across deleted and added lines is the new file's numbers and says so. In the side by side layout a selection
+    takes the side it began on, so the two sides' words are never mixed. A selection that begins in one file and ends in another,
+    or that is not in the Diff's lines, is a note on text as before. Nothing is sent by adding it: the chip waits above the box,
+    kept like any chip, and the person sends it as any message; where Paradev's comment goes to an agent at once, this never does.
+- **Ahead and behind.** Each lane row with a branch of its own says, under its line, how far the branch is from its remote
+  (`code/LaneSync.tsx`, `code/laneRemote.ts`, `src-tauri/src/lane_remote.rs`): "2 ahead of origin/kit/x", "5 behind", "2 ahead and 1
+  behind", "Level with", or for a branch no remote has "3 not pushed yet" (and nothing for one with none, or in a repository with no
+  remote). The remote branch is the upstream when git has one set, else the branch of the same name on `origin`, which a push leaves
+  behind as a remote-tracking branch without setting an upstream. It counts what git already holds, at most 1,000 commits each way
+  (shown `999+`), and fetches nothing, so "behind" is as of the last fetch or push (the row's tooltip says so). It is read when the
+  row appears, when the window is looked at again, when the lane's state changes and once a minute, as the main-moved note is, and
+  never two at once, through the same runner and checks as the Diff; a failed read keeps what was shown.
 - **Preview.** The lane's project run with its own dev server in the lane's own folder (`LanePreview.tsx`; see
   [The preview of a lane](#the-preview-of-a-lane)): the command named first with Start, its state as it runs, its page in a frame
   that fills the view while it runs ([The page in the pane](#the-page-in-the-pane)), the names of the
@@ -1018,9 +1531,124 @@ thing it starts is the lane's preview, when the person presses Start.
   so the list holds what the chat still holds. A subagent's own edits come as `subagent` events, not `tool.diff`, and are not
   listed.
 
-The words are in en, ko, ja and zh. `LanePane.test.tsx` draws each view and the chips from props, the preview's states among
-them, `changes.test.ts` drives the chat's own reducer through a rewind, `Work.test.tsx` holds the diff view's ids and its scroll,
-and `e2e/lane-pane.spec.ts` walks the pane in a browser (`e2e/preview-run.spec.ts` the preview's run).
+The words are in en, ko, ja and zh (the review's, item 146, in English first, copied into the other three). `LanePane.test.tsx`
+draws each view and the chips from props, the preview's states among them, and the review's scopes, layouts, one file at a time and
+sections; `diffLayout.test.ts` holds the numbering and the side by side pairing, `diffNote.test.ts` and `carry.test.ts` the note's
+file and lines, `paneReview.test.ts` the scopes, Prev and Next and the kept choices, `laneRemote.test.ts` and `LaneSync.test.tsx`
+the row's line, `changes.test.ts` drives the chat's own reducer through a rewind, `Work.test.tsx` holds the diff view's ids and its
+scroll, `lane_diff.rs` and `lane_remote.rs` hold the shell's reads against real git, and `e2e/lane-pane.spec.ts` and
+`e2e/lane-review.spec.ts` walk the pane in a browser, the review's with the shell's answers staged (`e2e/preview-run.spec.ts` the
+preview's run). Item 167h adds `viewedDiff.test.ts` for version keys, lane isolation, counts and generated classification,
+`useLaneFolder.test.ts` for deferred retry reads and retained results, and the Viewed/folding cases in `LanePane.test.tsx`.
+`e2e/lane-review-viewed.spec.ts` stages two files, marks both and changes one through the stand-in to clear its mark and drop
+its count; it was written without a local browser run, for CI after the lead commits.
+
+### The lane's top bar
+
+Item 167e (`docs/paradev-ux.md`, "Review"): the canvas's Code board draws the lane's top bar with its branch, its state and one dark
+button. The desktop draws them in the session's header while a lane's chat is open (`code/LaneStep.tsx`; the header itself is
+`sessions/SessionView.tsx`'s, as for every session), with Paradev's one-face ship control as the idea: one button that names the step
+the branch is at. Its `ShipControl.tsx` was read at `b0b0cdc6` and none of its presses taken: Paradev commits, pushes and opens a
+pull request on a press, and Manut AI asks first.
+
+- **The branch and the state.** After the header's own words (Ready, Working, Needs you), the lane's branch as a mono tag with where
+  it was made as its tooltip, and the lane's state as the band's row says it (`laneRowOf`, `laneTag`): Checked, Tests failed, Not
+  confirmed, Not run yet or Reverted, with the row's line as its tooltip. Working, Needs you and an ending are the header's own words
+  already, so no tag repeats them.
+- **The one button.** Put up for review while the branch has no open pull request; Merge once its request is open and not a draft.
+  Beside it, before it, the request's number (`#12`, which opens Tasks › Pull requests with the request selected, as the chat's own
+  link does) and its state in the words a row of Tasks › Pull requests says it: its checks (`Checks passed`, `1 running`,
+  `1 failing`, `No checks`, coloured as Tasks colours them), its review (`Review needed`, `Changes asked`, `Approved`) and
+  `Conflicts with its base`. A draft says Draft and offers no button, as the row's Merge never did; once the host said the request
+  merged (`mergedFor`, item 94) the bar says `Pull request merged` and offers none. Which button, if any, is decided by one function,
+  `nextStep`. A lane with no folder of its own (one in the developer's folder) has no step, as before.
+- **A press opens item 75's very steps.** The draft (its words from the lane's commits) or the method, in a panel under the header at
+  its right, above the chat and the pane, which keep their place under it; then Ask; then the one ask through approval-core, settled
+  once (`code/reviewAsk.ts`). The steps are `ReviewFlow` (`code/Review.tsx`), which the panel under a lane's row on the Code page
+  walks too, so the words and the settling are the same. A press asks the shell for nothing that writes and answers no ask, and a
+  second press while a step is open starts nothing over (`pressStep`). The panel shows what the last answer did until the next press,
+  and leaving the lane takes a waiting ask back.
+- **What is not there, on purpose.** No Commit button (commits are Kit's, through the dial), no Push of its own, no merge or request
+  made by a press alone, and no Discard in the Diff: Rewind and Bring it back are the ways back. The pane beside the lane starts with
+  its chips, as the board's does: its quiet link went (the row's under a lane on the Code page stays).
+- **Where the request's state comes from.** The same cache the lane's row reads (`tasks/pulls.ts`), now read with the Pull requests
+  list's own call (`pulls_board`, item 100), which carries each request's review and whether it conflicts beside its checks; one
+  call for the repository, at most every five minutes and never on a timer, as before, and GitHub answers an unchanged list without
+  counting it. A request the app noted itself as it opened it says no checks until the next read.
+- **How the header gives way.** A lane's header gives way one item after another: the path first, then the branch (to a few letters),
+  then the request's state (to its number), then the title (to its ellipsis); the state tag and the button never do. Flex shares a
+  shortfall by factor and size, so the factors are far apart enough that a word is never cut while the path has room
+  (`code/lanestep.css`).
+
+`LaneStep.test.tsx` holds the button for each branch state (no request, checks running, passing, failing, review asked, merged,
+draft), the request's words, that no state offers a Commit, a Push or a Discard, and the flow from a press to the settle (with
+stand-ins and with the app's stand-in shell itself), mutation-checked; `e2e/lane-next-step.spec.ts` walks both buttons in a browser
+with pictures in dark and light.
+
+### Project commands for a lane (item 145)
+
+A new lane, a helper lane included, reads the project's own `.manut/lane.json`, else `.paradev/config.json`, else
+`.superset/config.json`, in the shell (`src-tauri/src/lane_scripts.rs`). The first existing file wins as a whole. It may
+contain only `setup`, `teardown` and `run`, each a list of strings. Missing lists are empty. A file over 64 KiB, a list over
+20 commands, a command over 2,000 Unicode characters, a control character other than tab, an unknown field, a repeated
+field, invalid JSON or UTF-8, a link or a non-file refuses the whole source. There is no fallback past an unreadable file.
+The lane says so once, and nothing from that file runs. No home-folder override, `config.local.json`, `cwd` field or
+implicit `.sh` file is read. Paradev's [Project Lifecycle Scripts](https://github.com/paradevai/paradev/blob/c22acdd92481294aa322b6e56c5c46b980790626/apps/docs/content/docs/setup-teardown-scripts.mdx)
+was read for compatibility; its automatic execution and overrides are deliberately not adopted.
+
+- **Setup.** Before a new lane's agent starts, a card shows every command in order, whole, with the app's secret masker
+  and invisible-character marks. Allow keeps the SHA-256 of that exact ordered string list for that project and that
+  kind of list on this Mac, in `~/.manut/lane-script-allow.json`, written atomically for this account only. The shell
+  rereads the source both at Allow and before starting; a changed list runs nothing. Like item 91's workflow allowance,
+  allowing a replacement replaces the previous digest. JSON whitespace and changes to another list do not change the
+  list allowed. Kit's dial never answers this card. Not now runs nothing, takes its card away and starts the lane as before. Matching allowed
+  setup runs without another question. A failure stops the sequence and is shown; the lane still starts. Setup has a
+  ten-minute limit so an unattended install cannot hold the lane indefinitely. A workflow's lane that the clock starts
+  (item 114) asks the same card and waits for it, as a run waits at any ask (item 77b): nothing runs for it without Allow
+  or that exact list allowed before.
+- **Its terminal.** Setup and teardown run through the existing PTY session manager, in the lane's working folder, using
+  `/bin/sh` without login or interactive startup files. Commands are passed as positional arguments to a fixed sequential
+  wrapper; no command text is interpolated into the wrapper. The next command runs only after the previous exits zero.
+  The card keeps the result and the terminal's last 64 KiB of output, masked, after completion; the Terminal panel's own tabs
+  start only the person's login shell, so they do not show it. Closing a waiting setup
+  card with Not now, or closing its lane, starts no command; a new lane that gets the folder name of a closed one asks
+  again, since what was withdrawn and what was said about an unreadable file belong to the lane, not to the path. An executing list holds the same lane lock as removal and
+  landing, so its folder cannot disappear while it runs. A removal asks before it takes any lock, and while a list runs
+  it answers at once that the folder cannot go yet (`lane_scripts_running`) rather than waiting behind the lock, which
+  would hold the one lock every new lane needs: a deleted chat's folder stays among the kept ones, and a merged-lane
+  clean-up keeps it with the reason `scripts`.
+- **Teardown.** Every removal path passes the shell's guard, including a deleted chat and merged-lane clean-up. After
+  the existing checks for lost files pass, an unanswered teardown keeps the folder while its card is shown. Allow runs
+  the exact list; an existing allowance does the same without another question. Skip and remove the folder runs no
+  teardown. Completion or Skip gives that lane one removal receipt for the current digest; a changed list needs another
+  answer. The whole teardown has two minutes, including terminal shutdown. A nonzero exit, inability to start or timeout
+  is shown and removal continues through its existing checks. Commands cannot remove extra files by widening that
+  removal approval. Skip takes its card away; a result (finished, failed or timed out) stays visible, after the lane closes too,
+  until the person closes it. The merged-lane clean-up (Settings › Worktrees) keeps a
+  folder whose teardown nobody has answered, with the reason `scripts`, and the page then asks the card for each such lane
+  in turn; a lane whose commands still run, or whose answer did not settle, stays kept for them.
+- **Run.** A nonempty `run` replaces the preview command. Preview shows the whole masked list before its existing Start.
+  Start uses the same exact-list card and allowance, independently of setup and teardown. A list changed since it was
+  shown is shown again without starting it. A list already allowed starts with no card of its own, since the preview showed
+  its commands whole, and an answered Run card goes away: the preview says what runs and how it ends. The preview uses its existing process group, sample-secret environment,
+  output, local-address detection and Stop. An absent or empty Run list keeps the `package.json` preview; an unreadable
+  configuration starts neither path.
+- **Variables.** Every list gets `MANUT_ROOT_PATH` (the recorded developer project folder), `MANUT_LANE_NAME` (the lane's
+  branch) and `MANUT_LANE_PATH` (its working folder). The same values reach `PARADEV_ROOT_PATH`, `PARADEV_WORKSPACE_NAME`,
+  `PARADEV_WORKSPACE_PATH`, `SUPERSET_ROOT_PATH`, `SUPERSET_WORKSPACE_NAME` and `SUPERSET_WORKSPACE_PATH`. The app copies no
+  developer `.env`; a command that copies one must appear whole on the card.
+- **Agents.** The shell checks visible known agent launches, including paths, shell operators, common wrappers and
+  escaped executable names. pi and OmO reuse `sessions::NO_ASKS`; options of other built-in and ACP agents reuse
+  Providers' `check_args`, independently for each option so a prompt cannot hide a later refused flag. A refused list
+  says which agent and offers no Allow. This conservatively rejects options Providers does not accept; it does not
+  interpret programs a script might launch, shell aliases or computed command names. Those scripts are the exact code
+  the person chose to allow, not a claim that arbitrary shell code has been proved safe. What an allowed command itself runs,
+  such as a package's own script in the lane's folder, is not pinned by the list's text.
+
+The cards live over the current page (`code/LaneScriptCards.tsx`) so an unanswered setup, or teardown after closing a
+chat, stays reachable. The shell owns the authoritative hash and agent checks; the browser host records every stand-in
+start for desktop and CI browser tests. Words are English in all four area dictionaries, as the owner's 27 Nov rule
+requires. No snapshot directory exists in this checkout.
 
 ### The preview of a lane
 
@@ -1050,7 +1678,9 @@ lane's own folder, says where it runs, and Open hands that address to the person
   of secret it is through `previewEnv` too, so a shop ID is all zeros whatever its line wrote. Its other variables (`PORT`) are
   left to the project. Nothing else of the app's environment reaches it. The view names the secrets that run on samples; no
   value is ever on the page.
-- **Its states.** Starting, until it prints an address of this computer (`@manut/dev-url`) or for a minute. Running at that
+- **Its states.** Starting, until it prints an address of this computer (`@manut/dev-url`), its own listening port is discovered
+  while it has printed no address at all (item 155), or for a minute. A printed address the app refuses blocks listener fallback
+  for that run, even after its line leaves the output tail. Running at that
   address, with Open and Stop. After a minute with no address: that it runs but has printed no address the app can open, with
   its last lines and Stop (an address printed later still counts). Stopping, then Stopped. Ended by itself, with its exit code
   and its last six lines, each through the app's masker. Could not start, with why in words: not a lane's folder, a command or a
@@ -1089,7 +1719,7 @@ whose buttons are then Reload, Open in browser and Stop (`LanePreview.tsx`, `Pag
 line says what does not open in it. The frame goes the moment the run is no longer Running: Stop pressed, stopped, ended, its
 session closed.
 
-- **Which address.** Only the one its own lane's preview printed and runs at, as `@manut/dev-url` read it, and only when it passes
+- **Which address.** Only the one its own lane's preview printed and runs at, as `@manut/dev-url` read it, or a loopback address the shell derived from that preview's own listener when it printed none (item 155), and only when it passes
   the rule Open keeps in the shell (`loopbackUrl` on the page, `loopback_url` in preview.rs, one table for both:
   `code/__fixtures__/loopback.json`). Then only on `localhost`, the one host the CSP names; never the app page's own origin (in a
   debug build the dev server is the app's page to Tauri, so a frame there would be the app, with its origin); and never on Windows.
@@ -1121,7 +1751,7 @@ session closed.
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
   from the frame's origin is refused by Tauri's check, since no capability names a remote page (`src-tauri/src/outpost/mod.rs`'s test keeps it so, and lib.rs's sends every command from a preview's origin). Tauri
   lets one command skip that check for any page with the key (`plugin:__TAURI_CHANNEL__|fetch`, a channel's data), which is why
-  the frame stays off on Windows: WebView2 puts every script in every frame. The app listens to no `message` from a frame.
+  the frame stays off on Windows: WebView2 puts every script in every frame. The app accepts only Design selection messages from the current preview frame, as described below (item 156).
 - **macOS versions.** Drawn on every macOS the app supports, with no version gate. Checked on this Mac (macOS 27.2.1, Safari 27.2's
   WebKit) with a scratch Tauri program on the app's Tauri, CSP and sandbox, page served from `tauri://localhost`: the frame draws;
   it has no `__TAURI_INTERNALS__`; a guessed key and the real key (handed over by the scratch, which a frame can never get) both
@@ -1154,6 +1784,17 @@ its agent there, and everything that reads a lane reads it there: Kit's dial, th
 main-moved note and what keeps running (`workDir` in `code/laneBranch.ts`). Several lanes work at once, none touching
 another's files or the developer's folder.
 
+- **An existing branch (item 147).** From a branch and Make again check out the selected local branch itself: commits made
+  in the lane land on that branch. A branch already checked out in the developer's folder or any other worktree gets a new
+  branch named with the lane's usual prefix and first-message words, made from the selected tip; the lane says which branch
+  it uses and why. A remote branch gets a same-named local branch tracking it. An existing local branch is never reset or
+  repointed: if it differs from the selected remote or tracks another ref, the start refuses with `branch_exists`. A busy
+  local branch can instead be copied from the selected remote tip. Branch names are checked with git's
+  `check-ref-format --branch`, with leading `-` and revision shorthand refused. New records use version 2 to accept these
+  branch names; version 1 records keep their old validation. Counts and removal use qualified branch refs so a name such as
+  `@` cannot hide commits by resolving as HEAD. With `unattended`, item 114's config checks and item 118's empty worktree,
+  second config read and guarded checkout apply to every starting point. A rollback that undoes a failed checkout preserves
+  a branch that existed before it.
 - **Where the folders live.** `~/.manut/lanes/<project>/<words>`, or `<chosen folder>/<project>/<words>` when the person chose
   a folder in Settings › Worktrees (last bullet of this list): never inside the developer's folder or its `.git`. `<project>` is the repository folder's name as one plain word, `<words>` the branch's words after
   `kit/` (`kit/promptpay-qr` works in `~/.manut/lanes/web-app/promptpay-qr`), with `-2`, `-3` … when that name is on disk
@@ -1177,8 +1818,8 @@ another's files or the developer's folder.
   install, a generated file) happens by itself. The chat says it as the lane starts: where Kit works, how many of the
   developer's changed files did not come along, and that nothing is installed there yet. The app installs nothing; Kit may,
   and the dial asks first, as for any install.
-- **A helper lane** (item 102f, `src-tauri/src/lane_helper.rs`; [several agents](several-agents.md), R8) is the one lane
-  made otherwise: from a snapshot of its lead lane's folder, so it starts with the lead's uncommitted work and new files
+- **A helper lane** (item 102f, `src-tauri/src/lane_helper.rs`; [several agents](several-agents.md), R8) is also
+  made from current files: from a snapshot of its lead lane's folder, so it starts with the lead's uncommitted work and new files
   (never what git ignores). The lead's index is copied to a temporary index of the shell's own and the snapshot written there
   (`git add -A`, `write-tree`, `commit-tree` on top of the lead's HEAD as "Manut AI"), kept by
   `refs/manut/helpers/<job>/<folder>`; the lead's index, HEAD, branch, stash and files never change. The helper lane is a
@@ -1189,6 +1830,32 @@ another's files or the developer's folder.
   `jobs/helperRuns.ts`), in its agent's Ask mode, as many at once as the shell's memory read allows (`machine_memory`); its row in
   the Lanes band is indented under its lead's and offers no main-moved merge and no Put up for review, since its work goes back
   by landing.
+- **Try another way from here** (item 157). A chat lane's row menu and header offer this only for Claude Code or Codex
+  once its conversation id is known. It makes a new independent lane beside the source, on the first free normal lane branch
+  name, from the source folder as it is now, including staged, unstaged and new files (nothing git ignores). This reuses
+  102f's isolated snapshot path (`lane_fork_worktree`, `lane_helper::fork`); the source's files, index, HEAD, branch, stash and
+  lane record do not change. The new lane has no helper or landing relationship; its branch keeps its snapshot commit, and
+  its project agent settings come from the developer's folder as for a helper. Its base is the source's own base (`main` for
+  a lane made from `main`), not the source's branch, so Put up for review can open its pull request into a branch the remote
+  has and main-moved reads the project's branch; a helper lane's base stays its lead's branch, since its work goes back by
+  landing. Its chat shows the earlier discussion and an empty box, leaving any unsent text in the source's box. Nothing is
+  sent until the person writes a message. The project's setup commands (item 145) are asked for the copy's folder as for any
+  new lane, before its agent starts, since a snapshot holds nothing git ignores (installed packages included); the row menu
+  closes at the click so that card is never under it.
+  Claude Code continues a copy with `--resume <id> --fork-session`; Codex's chat runs `app-server`, whose `thread/fork`
+  accepts the source thread and the new working folder (checked against the installed 0.169.0 schema). `chat_start` with
+  `fork` set is the ordinary start path with one difference: it ignores any mode the caller names and starts in the agent's
+  careful mode (`start_mode(agent, None)`), so a looser mode never follows a conversation into a new folder: Claude Code
+  `--permission-mode default`, Codex `approvalPolicy: untrusted` and `sandbox: workspace-write`, followed by that policy on
+  every turn. The page names Ask too (`ASK_MODE`, again on each restart of a pending copy) and the browser stand-in keeps
+  the rule, but the shell does not rely on it. The shell refuses any agent but Claude Code and Codex, and any id the agent
+  did not report, before a process exists (`not a forkable conversation`). A pending copy keeps `forkFrom` across restarts
+  until the agent supplies its new conversation id, so a retry cannot resume the source; Terminal view waits for that new
+  id. A refused Codex fork, or one returning the source id or no id, reports the error and never resumes the source or
+  starts a replacement conversation. Other agents, a terminal view, a draft and a lane without an id offer no copy.
+  `sessions/forkLane.test.ts` (with a mutation check of each clause of the offer and of the Ask rule),
+  `sessions/forkHost.test.ts`, `ForkLaneAction.test.tsx`, the Rust `fork_lane` tests (argv, Codex's `thread/fork`, the
+  snapshot) and `e2e/fork-lane.spec.ts` cover the path with stand-ins; no real agent is started.
 - **Landing a helper lane's work** (item 102g, `src-tauri/src/lane_land.rs`; [several agents](several-agents.md), R8):
   `lane_land` with the helper lane's folder only. One landing at a time per lead folder (a helper lane's snapshot and a
   lane's removal wait for it too). The helper lane's change since its snapshot, committed or not, with build output cut and
@@ -1253,6 +1920,21 @@ another's files or the developer's folder.
     `lane_release`'s checks pass: nothing changed or new, nothing ignored that may be the developer's, git not busy there, and
     no session still works in it. The branch
     stays. Each folder it leaves is listed with why (not merged, not in the default branch yet, changes of its own, ...).
+  - *For one project: Folders for new lanes* (item 164). Add or remove folders relative to the repository, kept on this Mac
+    with that project's other Worktrees choices. An empty list means the whole checkout. New lanes use git's cone mode:
+    selected folders and their descendants, plus files at the repository's top and along the selected folders' parents.
+    Existing lanes stay as they are. Settings and the shell refuse absolute paths (including drive and network paths), a
+    `..` segment, a leading `-`, control characters, more than 50 folders or a folder over 200 UTF-8 bytes, with a reason in
+    Settings. The shell validates before running git. Through the same `Git` runner as every lane operation, the new
+    worktree is added with `--no-checkout`, then `git sparse-checkout set --cone -- <folders>` runs there before
+    `reset --hard --no-recurse-submodules --quiet` writes its files. An unattended lane's config is read again before either
+    command, as items 114 and 118 require. If sparse setup fails or git is too old, sparse mode is disabled and all files
+    are checked out. The lane's row keeps one note, "Whole checkout: git refused the chosen folders", with git's message
+    masked and bounded by the shell's existing error reader. If even undoing partial sparse state or checking out fails,
+    the usual lane-creation failure takes the new folder back rather than offering an incomplete checkout. Lane removal
+    is unchanged. `SparseFolders.test.tsx`, `worktrees.test.ts`, `lanes.test.ts`, `Lanes.test.tsx` and `lane.rs` test the
+    boundaries, per-project storage, runner arguments and environment, real cone checkout and whole-checkout recovery;
+    `e2e/sparse-lanes.spec.ts` covers the Settings flow and the row.
 - **While the session is listed** the folder stays, through the agent's end, a Restart and a restart of the app: a lane's
   branch and folder are saved with its session, so Resume and Restart start its agent in its own folder again, never in the
   developer's. A lane whose folder is gone does not start, with the shell's words.
@@ -1497,7 +2179,7 @@ included; the variables that would send git to another repository's files or obj
 of what git inherits; an alternates file names only where objects are read and runs nothing; and git's own `safe.directory`
 and `safe.bareRepository` are left as the person set them (the app never widens them).
 
-**Put up for review** (`code/Review.tsx`, under a lane's row and at the top of its pane, for a lane with a folder and a branch of
+**Put up for review** (`code/Review.tsx`, under a lane's row and, since item 167e, from the lane's top bar, for a lane with a folder and a branch of
 its own and no open pull request yet). The link opens a draft: a title (the one commit's subject, else the lane's title) and a
 description (the commits' subjects), both the person's to change. Ask has the shell read the lane now (`review.rs` `ask_open`):
 the app's own folder, on its own branch, with commits the base on the remote lacks, a GitHub or GitLab remote that is not a
@@ -1554,6 +2236,40 @@ that repository only, to rewrite to the bare folder, and stand-ins for `gh` and 
 reaches a real remote. `glab` is not installed on the Mac this was built on, so its argv follows its documentation and is
 covered by the stand-in only.
 
+### Tasks: issues into lanes (item 161)
+
+Tasks still reads GitHub and GitLab through the person's signed-in CLI. On a repository's Issues list, each row has a
+checkbox. Select all selects or clears the visible page, including its search. The selection stays only while Tasks is
+open, and clears when its repository, account, scope, kind, filter or page changes. Pull requests have no multi-selection.
+
+With issues selected, a bar offers **Start N lanes** and one agent for all of them. The choices are exactly the + menu's
+installed, enabled **Chat with Kit** agents. It says how many start now and how many wait their turn, with item 102h's
+"This Mac runs N at once; the rest wait their turn." A known clone folder is needed. All selected descriptions are read
+before any draft is made; a failed read or an empty rendered template starts nothing and leaves the selection for another
+try. Closing Tasks or changing its list while those reads are pending cancels the start.
+
+The drawer's **Start in thread** uses that same path, for an issue or a request: `tasks/lanes.ts` calls `draftChat` and
+queues its ordinary `start`. The Me scope's `t` key opens that drawer to choose the agent. Each issue gets a fresh chat
+draft, then a branch and folder through the existing lane maker, with the masked Start in thread text as its first
+message and its agent's Ask mode named at launch. A folder that cannot become a lane starts no agent. This action
+writes nothing to GitHub or GitLab and answers no ask.
+
+Issue entries join 102h's existing admission list and serial maker in `jobs/helperRuns.ts`. Helpers wait only in 102d's
+rounds and keep their first-approved lead order, including later rounds of that lead. Issue lanes reserve places under
+the same memory cap (2 through 8 GiB, 3 through 16 GiB, 4 above; unreadable memory means 2), alongside outstanding
+helpers and working Ask several lanes. An issue's first turn ending, its agent exiting, a refused start or closing its
+chat returns its place; Ask several freeing capacity also wakes waiting issues. Other sessions' events do not change
+when helper rounds are pumped. A waiting draft says **Waiting for a place**; it cannot be repurposed or manually sent to ahead
+of the queue. Closing it cancels its start. An ordinary issue lane keeps its own chat's lifecycle, without the helper
+budget or automatic landing and reports. Like the existing scheduler, the queue is not resumed after an app restart.
+
+**Settings > Providers**, under each chat agent's settings, has an **Issue prompt template** with literal slots
+`{title}`, `{number}`, `{link}` and `{body}`. It is saved per agent on this Mac, with token-like text masked before
+storage. **Use default template**, then **Save**, restores today's URL, `#number title`, description and "Work on this
+issue." exactly, including the omitted empty body and 4 KiB UTF-8 body cap. Both single and multi-start use the saved
+template. Custom templates substitute slots once, cap the body as before, and mask the whole result before sending;
+an issue's slot-looking text is never expanded a second time. Templates never change an agent's permission mode.
+
 ### Pull requests across projects (item 100)
 
 **Tasks › Pull requests** (`tasks/PullsView.tsx`, `tasks/board.ts`, `src-tauri/src/pulls.rs`) is the Tasks page's third scope. It
@@ -1564,6 +2280,116 @@ opened it, when it changed, its checks and review, and whether it is a lane's or
 ...,reviewDecision,mergeable,baseRefName` and `glab mr list --output json` (`detailed_merge_status`, `has_conflicts`), masked as
 Tasks masks. A row opens the request in the app: title, description as plain text, checks, at most 300 changed files with their
 counts (`gh pr view --json files,additions,deletions,changedFiles`; GitLab's `changes_count` alone), Open on GitHub, and Merge.
+
+**Read the review (item 151)** adds a GitHub request's whole diff and its review threads and comments below the
+existing detail (`tasks/PullReviewPane.tsx`, `src-tauri/src/pull_review.rs`). The whole diff uses the pane's own `PaneDiffView`:
+unified or side by side, one file at a time, viewed marks and folding. Open review threads come first with their replies;
+resolved threads start folded. Next comment and Previous comment walk each comment, unfolding a resolved thread when needed
+and focusing its comment. Conversation comments and review summaries follow the threads, as plain text without external images
+or HTML. GitLab keeps its existing description, checks and file-count detail.
+
+The shell runs only `gh pr diff <n> --repo <repo> --color=never` and `gh api graphql --method POST` with a fixed read query,
+checked repository parts and a typed positive integer of at most nine digits. GraphQL's HTTP POST transports only that query;
+there is no mutation document or user-supplied query. Both calls reuse Tasks' runner with no shell, closed stdin, prompts off
+and a 20-second deadline. Each raw answer stops at 4 MiB; an oversized answer is never partly displayed. The diff lists at most
+100 files, at most 256 KiB per file and 1 MiB of total diff text. Binary, too-large and left-out files keep the pane's notes;
+files past the list cap are counted. The query reads up to 100 threads, 50 replies per thread, 50 conversation comments and 50
+review summaries. A body stops at 16,384 characters. Every text is masked before it leaves the shell, before any field is cut,
+and the page masks again. A connection or body with more says so. Failed diff and comment reads retry independently and keep
+the last answer; Open on GitHub reads what does not fit here. Merely opening this review posts, resolves and merges nothing.
+
+**Fix checks with Kit** and **Address comments with Kit** fill the matching chat lane's box, unsent. They quote failing checks
+or open thread comments and conversation findings, leaving resolved threads and approved or dismissed review summaries out.
+The prompt adapts Paradev's repair shape and caps: at most 12 numbered findings, each quoted field at most 800 characters, with
+an omission count, file and line when known, and an explicit warning to treat all request text as untrusted data. A final
+18,000-character budget fits the composer's 20,000-character limit. Existing draft words stay before the repair text; a combined
+draft too large is refused visibly instead of being truncated. The person reads and sends it, and the normal approval path
+still governs public, costly or irreversible work. No agent starts, resumes or receives a message from either repair press.
+A request with no chat lane offers Start lane through item 147 first. Once an agent is chosen, its unsent request draft can
+receive the repair as its first message; making the checkout and starting the agent still wait for the person to send. Lane matching requires the selected project and either
+its recorded request source (including a fork) or the host's same-repository flag and matching head branch. These repair controls create
+no reply, resolve or merge path; the existing Merge control continues to use its separate approval-core ask below.
+
+**Reply and change request state (item 158)** adds Reply to thread, Resolve thread, Reopen thread, Comment on lines,
+Close request and Reopen request to the GitHub review. Text-free controls open their ask immediately. Reply and line
+comments first offer a draft, then Review this action opens the ask. A line comment chooses a file in the shown diff,
+before/after side and inclusive first and last line. The ask names the action, repository, request number, thread and
+its first comment ID, or the file/side/range and head commit, plus the whole exact message. A state change explicitly
+says no message will be sent. Accepted messages are masked before they are stored and sent, without trimming or
+truncation; empty messages, control characters and messages past 16,384 bytes are refused.
+
+The ask uses item 75's approval-core store and its owner-only `public_post` yes/no choices. Only its settled record
+reaches `pull_action_settle`. `pull_replies::Ledger` checks that record against its entire immutable ask before claiming
+it under a lock. The shell derives fixed `gh api` argv from that stored ask alone, never from new settlement text.
+Reply, resolve and unresolve use fixed GraphQL documents and separate raw fields; line comments use REST raw message,
+path and pinned commit fields with typed line fields. Close and reopen PATCH only the chosen state. Calls pin
+`github.com`, use Tasks' closed stdin and disabled prompts, and have a 20-second deadline and 4 MiB answer cap.
+Numbers reuse item 151's typed positive nine-digit check; bounded node IDs are checked for shape and read back to
+verify the thread belongs to this repository/request and still has the original first comment. State is read before
+the ask and again before writing. A line comment also refuses a changed head commit.
+
+Cancel sends no write. Closing the pane withdraws a pending ask. A second press, concurrent decision or retry cannot
+claim the plan again, and a changed word, action, target or revision matches no approval. Successful writes consume
+the approval only after a valid success answer; declines, refusals and uncertain answers consume no successful write
+and authorize no retry. Permission, closed-request and gone-thread errors use the app's words. For a timeout or
+unreadable answer, inspect GitHub before making a fresh ask. The selected detail stays when Close removes its open
+list row, so Reopen remains available until it is dismissed. The list still shows open requests only. GitHub ultimately
+decides a host-side change racing the final preflight read. Kit's repair buttons remain draft-only and unsent.
+
+**Stacked requests (item 159)** (`tasks/pullStack.ts`, `tasks/PullStackPanel.tsx`, `tasks/StackChip.tsx`,
+`src-tauri/src/pull_stacks.rs`). A GitHub request whose base is another open request's head branch belongs to a stack.
+Paradev's inference is lifted whole with its tests (`tasks/stack/pull-request-stack.ts`, `CREDITS.md`) and walks one
+complete snapshot of the repository's open requests, which the shell reads with one fixed GraphQL query (at most 100 open
+requests, forks left out, nothing from the page). A stack of two or more shows a chip, **Stack 3 · All green**, on the
+request's row in Tasks › Pull requests, on its lane's row and header, and above the review in the request's detail. The chip
+carries one verdict, the first that holds: **A check failing** (a status that is not passing), **Behind its base** (behind
+it, or in conflict with it), **A review waiting** (a review or changes asked, a draft, or no clean answer from GitHub yet),
+else **All green**. An answer that is missing or pending never reads all green.
+
+**Restack** fills the lane's box on that request with a message to its agent naming every request, its head branch and its
+base, masked, unsent and after the person's own words (the branch names are marked untrusted, as item 151's repair prompts
+mark theirs). The person reads and sends it, and the message tells the agent to ask before any rebase or push. The app
+rebases and pushes nothing. A request with no lane offers Start lane first.
+
+**Merge stack** opens one approval-core ask (item 75's store, its owner-only `public_post` yes/no choices) that names every
+request in merge order, bottom first: its branch, where it lands, its head commit and its merge method. The person picks one
+of the methods the repository allows, for the whole stack. A request whose base branch uses a merge queue says it will be
+added to that queue with the queue's own method, and that the requests above it are left untouched. Only the settled record
+reaches `pull_stack_settle`. `pull_stacks::Ledger` compares it with the whole immutable ask it kept (repository, every
+layer, the options' effects, revision, owner and decision) and claims it once under a lock, before any write.
+
+The shell then reads the open requests again, checks every approved head, base and state, and that the stack is still one
+straight line, before the first write, and runs one fixed GraphQL mutation per request through `gh api graphql --hostname github.com`: `mergePullRequest`, or
+`enqueuePullRequest` for a queue, each with `expectedHeadOid` set to the commit the ask named, so GitHub itself refuses a
+moved head. The repository goes through Tasks' `check_repo`, request numbers are typed positive integers of at most nine
+digits (as item 147 checks them), node ids and commits are checked for shape, and each call has a 20-second deadline, closed
+stdin and no prompt. Before every write after the first the request is read again: a changed head, branch, draft state,
+fork flag, queue flag or method stops the run there, with the earlier merges left merged.
+
+A request above the first merges onto the first one's base, the trunk, once GitHub has moved it there, which GitHub does when
+the branch below is deleted after its merge (the repository's "Automatically delete head branches"). While a request still
+sits on the branch that merged, the shell reads it again up to eight times, two seconds apart, and then stops with "not moved"
+rather than merge it onto a branch that has already merged, where it would never reach the trunk. A base nobody approved stops
+the run at once. The app never moves a base itself. The first failure ends the run and says which request and why. A queued
+request also ends it: the person reads the stack again once the queue has merged it.
+
+Cancel, closing the pane (which withdraws a waiting ask), a changed word, a second press, a replay, an ask older than 15
+minutes and two presses at once merge nothing further. A claimed ask is never claimed again, even after a failure or an
+answer the shell could not read, so after one of those the person reads GitHub and makes a new ask. No stack is offered
+when the shell cannot read it whole (more than 100 open requests, an answer past 4 MiB: a request's detail then says nothing
+about stacks, and any other failed read offers Read again), when it splits (two requests on
+one base), when a request is a draft, a fork's or already closed, or when it has fewer than two or more than 25 requests.
+`apps/desktop/scripts/check-pull-stacks-mutations.py` proves the head match and the settle-once guards by mutation.
+
+**Start lane on this request (item 147)** opens the Code page, where the + menu lives (newMenu.ts keeps the press until that
+page has mounted), at that menu's agent choice, and then an unsent chat draft in the row's project, including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks
+selected (including the host), for at most `FETCH_LIMIT` (10 seconds), with terminal, askpass and credential-manager prompts
+disabled. GitHub fetches `refs/pull/<n>/head:refs/heads/manut/pr-<n>`; GitLab fetches
+`refs/merge-requests/<n>/head:refs/heads/manut/mr-<n>`. The number comes from the list as a positive JSON integer of at most
+nine digits, never head text or a URL. The fetch writes no other ref, FETCH_HEAD, tag or submodule and runs no maintenance.
+It never forces: an existing request branch that git cannot fast-forward, or that another worktree has checked out, stops
+the start and says why. From a branch can make another lane from that branch's already-fetched commits. The resulting lane
+uses the same `make_with` rules and Ask-mode draft as a branch start; nothing is pushed, merged or installed by this action.
 
 **Merge from the list is the lane's ask.** A lane's request goes to `review_ask_merge` with the lane's folder, as the lane's own
 Merge does. Any other goes to `review_ask_merge_pull` (`review.rs` `ask_merge_pull`) with the project's folder: the folder's
@@ -1700,7 +2526,7 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   `.credentials.json`, `.claude.json`. On macOS Claude Code keeps an account's sign-in in the keychain under its config folder,
   so the shared files carry none. Left as before: Claude Code's servers added with `claude mcp add` (user scope, and a folder's
   local scope) live in its `.claude.json` beside the account's own details, and Claude Code rewrites that file while it runs,
-  so no part of it is split off; Grok, pi and oh-my-pi accounts; and every added account on Windows, where a link needs
+  so no part of it is split off; Grok and oh-my-pi accounts (pi has none since item 170); and every added account on Windows, where a link needs
   rights a person rarely has.
 - **An ACP agent** (`acp_mcp.rs`). Each ACP agent reads its own MCP configuration itself. It is now also handed, at
   `session/new`, `session/load` and `session/resume`, the project's `.mcp.json` servers that Claude Code would connect in
@@ -1829,7 +2655,12 @@ text, and what that still leaves out is in [A project's own instructions, as tex
 not read back. Buddy's chat, in its own empty folder, no longer reads a CLAUDE.md in the folders above it (`~/CLAUDE.md`).
 OpenCode: the project's `opencode.json` and `.opencode` folder no longer apply; its instruction files come as text from the app
 too (item 93); and the formatters and language servers the person's own config switches on are off (item 114), so files the
-agent writes are not formatted for it and it gets no diagnostics from a language server. What stays,
+agent writes are not formatted for it and it gets no diagnostics from a language server. oh-my-pi (item 139b): the project's
+extensions, hooks and MCP servers do not load, a folder with its own tools, plugins or `PI_` and `OMP_` lines in `.env` starts no
+chat, and there is no language server, formatter or diagnostics; of the person's own, the extension paths in their settings,
+installed plugins' extensions and hooks, hooks in another tool's folder they turned on, and omp's code-written commands (its own
+`/green`, `/annotate` and `/review` among them) are left out too, since `--no-extensions` turns them off with the project's and
+the app names back only the files in omp's own folder; those load as before. What stays,
 as a terminal would have it: the person's own settings, CLAUDE.md, rules, skills, commands, subagents and the plugins their
 own settings turn on, the MCP servers in `~/.claude.json` and their claude.ai connectors (read whatever the sources, Agent SDK
 page), managed settings, and auto memory. Kit's dial and the cards are unchanged. A developer who wants a project's own setup
@@ -1852,12 +2683,19 @@ held by the source list (neither can run a program or allow a tool on its own).
 | Cursor | `.cursor/cli.json` (`permissions.allow`), `.cursor/hooks.json` (needs workspace trust), `.cursor/mcp.json` (needs approval) | none found; `--trust` is the opposite and is refused | open |
 | Antigravity | not read: its hooks, MCP and project pages were not reached | `--include-default-customizations=false` is untested | open |
 | Grok | `.grok/config.toml` (`[permission]` rules, MCP servers, plugins, and `[env]` in a trusted folder), `.claude/settings.json` and `.claude/settings.local.json` up to the repository's root (permission rules, `defaultMode`), `.mcp.json`, and hooks, project skills and `AGENTS.md` after folder trust | folder trust (`--trust`, `GROK_FOLDER_TRUST`), whose `0` lets all of them in and is refused as a variable; none found that leaves out a project's permission rules | a `defaultMode` that skips asks refuses the start (item 101b); a project's allow rules: open |
-| pi | `.pi/extensions` (code), `.pi/settings.json` (`packages`, `extensions`), loaded after project trust (`defaultProjectTrust`, agent-folder settings only) | none for the rpc mode found | open (not installed here) |
-| oh-my-pi | `.omp/` hooks and extensions, `.omp/mcp.json` | `--no-extensions` also drops the person's own; `--approval-mode` unconfirmed against project settings | open |
-| OmO, DeepSeek Harness, a person's own agent | not read (not installed here, or the person's) | | open |
+| pi | `.pi/extensions` (code), `.pi/settings.json` (`packages`, `extensions`), loaded after project trust (`defaultProjectTrust`, agent-folder settings only) | none for the rpc mode found | no app-started chat, lane or terminal since item 170; a person's own typing in a Shell row is unchanged |
+| oh-my-pi | extensions, hooks and custom tools in `.omp/` (hooks and tools in `.claude/` and `.codex/` too), plugins in `.omp/plugins`, MCP servers in its own and other tools' files, `PI_` and `OMP_` variables in `.env`, and a `tools.approval` policy in any of seven files of six tools' folders (`.omp/config.yml` and `settings.json`, `.claude/settings.json`, `.codex/config.toml`, `.cursor/settings.json`, `.gemini/settings.json`, `opencode.json(c)` and `.opencode/`) | none that leaves out only the project's extensions, hooks, tools or settings (`--no-extensions` drops the person's own too); `mcp.enableProjectConfig` for MCP | item 139: `--approval-mode=always-ask` outranks every layer's mode, and a project or person that allows a tool refuses the start. Item 139b: `--no-extensions` and `--no-lsp`, the person's own extensions and hooks named again, the project's MCP servers left out by the overlay, and a folder with its own tools, plugins or omp variables in `.env` refuses the start |
+| OmO | not read (not installed here) | | no app-started chat, lane or terminal since item 170 |
+| DeepSeek Harness, a person's own agent | not read (not installed here, or the person's) | | open |
 
 Grok ran only as its own terminal until item 101b, where its own prompts apply. As a chat it reads a project's own files as
 in the row below; `docs/decisions/101b-grok-muse-chat.md` has the calls.
+
+**The one path where a project's files name commands, and it asks (item 145).** `.manut/lane.json`, `.paradev/config.json` and
+`.superset/config.json` name setup, teardown and run lists. No agent reads them: the shell reads them from the developer's own
+folder, never from a lane's, so an agent working in a lane cannot change what is asked. Each list is shown whole on a card and
+runs only on Allow or when that exact list was allowed before for the project
+([Project commands for a lane](#project-commands-for-a-lane-item-145)).
 
 ### A project's own instructions, as text
 
@@ -2036,11 +2874,155 @@ from `Previews::roots`): one row, the preview's own program (`pnpm run dev`), wi
 Preview instead of Running and named by its lane. Its Stop goes through the preview's own stop, which ends its process group, so
 its pane says Stopped.
 
+**Machine resources** (item 154). The same panel shows CPU and Memory for Manut AI's own process, every running terminal,
+lane chat and preview of the selected project, and each listed command. A session's total includes its program and its
+bounded process tree, including an agent's helpers; a command's total includes only that command and what it started. These
+are overlapping views, never figures to add together. Picking another project filters the session totals as it does commands;
+the app's own figure stays. The rows keep the panel's existing tags, quiet text and links to their sessions. Stop still belongs
+only to a command or preview, never to a resource total.
+
+`running_resources` takes only `reset`, never a pid or a folder. The shell chooses `roots_of` from `Sessions`, `ChatSessions`
+and `Previews`, and uses the same bounded `subtree` and `command_roots` as the list and Stop. A session retains its original
+start time before a reaper can release its pid; the worker refuses a root with another start time before walking it and again
+after the walk, before any counters are read. It captures
+each descendant's program and start time, then checks both again before reading that pid's counters, as before a signal, and discards a reading if the
+identity changed during it too. No known start, an ended process, an unreadable process or a reused number supplies no figure.
+Each pid is sampled once per look, even when a session and a command both include it. The app's own pid is the only additional
+process read: unrelated processes and macOS's separate WebKit processes are not counted. Linux's existing `/proc` parent map
+still reads parent links to find the attributed trees; resource counters are read only by attributed pid.
+
+On macOS, `proc_pid_rusage(RUSAGE_INFO_V4)` supplies `ri_phys_footprint`, the physical footprint Activity Monitor calls Memory,
+ported from Paradev's `packages/macos-process-metrics/src/addon.cc` with the already installed `libc` (source and commit in
+`CREDITS.md`). Linux reads this process's CPU ticks and resident pages from `/proc/<pid>/stat` using the system's clock tick
+and page sizes. Memory uses decimal MB or GB. CPU is the change in this process's own user and system times between two
+readings divided by elapsed monotonic time: one occupied core is 100%, and a tree using several cores can exceed 100%.
+Children's historical CPU counters are excluded to avoid counting them twice. macOS's cumulative CPU values are Mach absolute
+time units, converted to nanoseconds with `mach_timebase_info`, then checked in tests against this process's `getrusage` times.
+
+`src/running/resources.ts` asks immediately on mounting the panel, then every 2 seconds while the Code page and window show.
+It stops with the last reader, skips hidden-window reads, never overlaps calls, and discards an answer arriving after unmount.
+Starting again, or reading after a hidden-window interval, resets the CPU pair. The shell holds only the previous sample in
+memory and starts no timer or worker of its own. The first CPU figure says Measuring; a failed or missing reading says
+Unavailable instead of zero, and the next scheduled read retries. Command discovery retains its own 3-second interval and
+its existing post-Stop looks; those calls never collect resource counters. No measurement is saved, logged or sent away.
+
 **Files.** `src-tauri/src/running.rs` (the walk, its tests with a table of processes and with real ones, `running_list`
 and `running_stop` in `lib.rs`; `Sessions::roots` and `ChatSessions::roots` give the programs; `fg.rs` lends its readers).
 `src/running/model.ts` (the words of a row), `feed.ts` (the polling and Stop's states), `host.ts` (the shell, and a mock
 for a browser: `window.__manutMockRunning` seeds it and `window.__manutRunningCalls` records each stop),
-`RunningPanel.tsx` and `running.css`. `e2e/running.spec.ts` walks it in a browser, with Kit's panel and its project picker.
+`RunningPanel.tsx`, `resources.ts` (the metric host, polling, decoder and words) and `running.css`. `e2e/running.spec.ts` walks it
+in a browser, with Kit's panel and its project picker; its metric stand-in is `window.__manutMockResources`.
+
+### Design in the preview (item 156)
+
+Design turns on a hover outline in the lane's allowed preview frame. Click an element, write what should change,
+and press Add to chat. The existing note chip appears above that lane's box, unsent and removable. Before adding it,
+the panel shows, shut until asked for, exactly the text the chip will carry. Only the person's normal Send sends it.
+Escape stops picking: the app hears it, since keyboard focus stays on the Design button while the person hovers the
+preview and a frame would never hear the key, and the page's script also stops on an Escape its own frame hears.
+Reload, navigation, a changed lane or an ended preview cancels the pick. The existing eight-note and 3,000-character
+quote budgets still apply, with the usual truncation notice; the quote puts the tag, the component and the text before
+the attributes and styles, so a cut takes the least useful part. The person's own note goes in as written (one line
+of at most 500 characters): only words from the page are masked, and masking the note would hide "make the password
+field wider".
+
+`design_mode.rs` builds the main window from its existing config, with `create: false` preventing a duplicate, and
+calls `WebviewWindowBuilder::initialization_script_for_all_frames`. Its name and implementation were read in the
+locked tauri 2.12.7 source, `src/webview/webview_window.rs:1053`. Only `designModeScript.js` and two public policies
+are injected. Tauri's credential-bearing initialization remains main-frame-only on macOS and Linux. CSP,
+capabilities, sandbox and item 155's listener fallback are unchanged.
+
+The script is inert in the top window, nested frames, unnamed frames, foreign origins, the app's own page and
+Windows. An iframe name carries only its preview address and parent origin. Before installing a listener the script
+requires the exact current preview origin, a strict localhost root address and an origin different from the parent's.
+It accepts Design controls only from its direct parent window and exact parent origin. It calls no IPC and includes
+no key. After the click it removes the overlay and posts one JSON string to the exact parent origin.
+
+The shadow-root overlay, hit test, text walk, React name lookup, attribute list, computed styles and limits are adapted
+from Paradev at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` (MIT, credited in the files, `CREDITS.md` and third-party
+notices). Text is capped at 200 characters, component names at 500, class at 200, other attributes and each of the
+sixteen chosen styles at 500. Only the thirteen named safe attributes and six named aria attributes are captured.
+No event handlers, input values, editable/form-control text, React props, HTML, source files or screenshots are taken.
+URL attributes allow http/https only and lose query and fragment. An address that masking refuses (credentials in it,
+or the long slug a relative link took from its page's path), a data URL and any other scheme are left out, empty: the
+page rejects a URL attribute that is not a URL, so a masked address is never sent as the word `[redacted]`, which would
+make that element impossible to pick with nothing said. A tag keeps its name when it has a name's shape (letters,
+digits and hyphens, at most 50) and is called `unknown` otherwise; the long-run rule that masks text is not applied to
+it, for the same reason. Both boundaries mask token patterns and Paradev's secret words before caps; oversized raw
+values are redacted. Text walks inspect at most 80 nodes and 16 KiB, React lookup at most 35 fibers. Missing React
+development metadata gives no component name.
+
+The parent listens only while this preview is mounted, and accepts a pick only while Design is armed (`designArrival`),
+from that iframe's own `contentWindow` and exact origin, after `framePlan` passes again (`designMessage`). Data must be
+a JSON string of at most 24 KiB with exactly the fixed fields and bounded safe dictionaries. Invalid shapes, extra
+fields, unsafe attributes, wrong types and oversized fields are ignored. It masks again and renders through React
+text, never HTML. The switch that turns Design on or off goes to the preview's exact origin, never `*`
+(`sendDesignControl`), so a frame that has gone to another address is told nothing, and it carries no more than the
+switch. Captured context explicitly gives no permission to act, and the normal agent approval rules still apply.
+A page can still post a well formed pick while Design is armed: it is indistinguishable from the page's own script, so
+it is only ever words the person sees, in the panel, before choosing to add them.
+
+`designMode.test.tsx` runs the injected script itself in a stand-in DOM (a closed shadow root, a hit test, the frame's
+name, origin and parent) and tests: the guard (a top window, a frame inside the preview's own page, a foreign origin,
+the app's own origin, a name that is missing, too long, of another prefix or naming an address the frame's rules
+refuse, a parent that is not one of the app's, Windows); that what the script sends is what the page reads (a long
+custom element name, a link whose page path holds a slug, other schemes, credentials); the safe list, caps and masking
+on both sides, including the page's own pass over a message the script did not make; the page's boundary (another
+window, another origin, no frame, Design not armed, a wrong shape, an oversized field); the switch's exact target
+origin; the script's source for words that reach the shell, a key, HTML, storage or another page (the same list is in
+`design_mode.rs`, which CI runs only with a Rust change); and the chip, unsent, with the person's note as written and
+the panel showing the chip's own quote. Each of 23 one-edit mutants of the origin, window, shape, arming and sandbox
+rules (11 in the script, 10 in the page, 2 in the frame) fails a test of that file; the check was run by hand (the
+decision file lists what each removes). `e2e/design-mode.ts` holds the browser cases, run in Chromium by
+`design-mode.spec.ts` and in WebKit, the engine of the macOS webview, by `design-mode-webkit.spec.ts` (which skips
+itself on CI's Linux and on a Mac without WebKit, as `preview-frame-webkit.spec.ts` does; it passed here in Safari
+27.2's WebKit). They run the same script through `addInitScript`, which also runs at document start in every frame as
+the shell's initializer does, on a stand-in preview, and walk: pick, note, chip, explicit Send; the one message on the
+wire (fixed shape, no control's contents, handler or token); messages ignored when Design is off or from the wrong
+window, origin or shape, HTML shown as text, reload; a frame that has gone to another address; Escape. Five mutants of
+them (page origin, page window, arming, the script's frame origin, Escape) fail them in Chromium. `design_mode.rs` tests
+that the configured window is created once with the script and that the script has no IPC. Not checked: the real
+WKWebView with a `tauri://localhost` parent and Tauri's own injection, since the app's window was not opened (the shell
+is only run in Tauri's mock runtime), and a person using Design in the app. Those are the lead's to look at once.
+
+### The lane's ports (item 155)
+
+The Lanes band and the side menu's lane rows show quiet chips for the TCP listeners in each lane's own session trees.
+A chip names the port, with its optional project label, and selects the terminal or chat that started it. A preview's chip
+selects its lane. This opens a place only: it starts no process, sends no message and settles no ask. A source the page no
+longer knows is disabled. A port from another lane or a terminal outside the lane is never placed on that row.
+
+`lane_ports` takes no page argument. The shell chooses `roots_of`, keeps only real lane folders using Preview's existing
+`lane_folder` check, and walks each bounded session tree. It retains the root's original spawn-time identity, captures
+each descendant's program and start time, checks identities before and after reading `ports(pid)`, and refuses a root
+replaced during the walk. The readers remain libproc on macOS and /proc on Linux; no external scanner is run. Failed reads
+remove stale claims. There is one shared page feed for the band and menu, at What keeps running's 3-second cadence, only
+while a lane list or an open lane is shown and the window is visible. Closing the last reader clears the snapshot; nothing is saved.
+
+For a preview that printed no address, the shell derives `http://localhost:<port>/` from the lowest observed port of that
+preview's own tree. Its kind, shell session id and lane folder must match the current run before the pane uses it. The
+preview must still run, and its listener must remain in the latest reading. A chat or terminal with the same numeric id,
+another lane's preview, and a port mentioned only in output supply no frame address. A printed address still takes
+precedence. The sandbox, CSP, localhost-only host, own-origin refusal, Windows refusal and IPC rules above are unchanged.
+Discovery cannot infer HTTPS or distinguish two servers in the same preview tree, so the printed address is preferred.
+
+Labels use Paradev's MIT `ports.json` form in the lane's folder:
+
+```json
+{ "ports": [{ "port": 3000, "label": "Web" }] }
+```
+
+Only a regular file, never a file link, of at most 64 KiB is read, at most 256 entries. The shell sends only the port and
+masked label fields, drops unknown fields, refuses labels with invisible controls, and shortens labels after masking to 120 characters; the page validates
+Paradev's integer-port, non-empty-label and duplicate-port rules too and strips terminal escapes and invisible controls.
+A missing, invalid, unreadable or oversized file gives no labels. A label never adds a listener, a command or an address.
+A line such as `Local: http://...` in a lane's terminal or preview requests a new read immediately, with split banners
+joined in a small per-stream tail. Hints arriving during a read coalesce into one follow-up. They never supply ownership.
+
+Tests: `running.rs` records every pid whose ports were read, refuses reused identities, checks real TCP listeners and
+cross-lane frame refusal; `running/{ports,portHints,staticPorts,LanePorts,portSources}.test.*`, the lane/menu and preview
+tests cover the feed, labels, selection and existing frame rules. `e2e/lane-ports.spec.ts` covers both row locations and the
+silent preview with the sandbox intact; it is written for CI and was not run by this helper.
 
 ## Rewind to before a turn
 
@@ -2150,8 +3132,10 @@ turns it on.
 `steps` (1 to 20, each 1 to 4,000 characters) are needed. `schedule` is a routine's trigger from `@manut/routine-rules`: `daily`,
 `weekly` with `weekdays` (0 is Sunday) or `monthly` with `day` (1 to 28, or `"last"`), each with `at` (24-hour `HH:MM`); without
 one the workflow runs only on Run now. `timeZone` is an IANA name; without one the time is this computer's. `version` may be left
-out or be 1. Any other field is refused by name. JSON and not T3 Code's TypeScript workflows: a file of data runs no code of its
-own, and the app's other files are JSON (decisions, 25 Nov 2026).
+out or be 1. `webhook` (item 109) is `"github.pull_request.opened"` or `"stripe.payment_intent.succeeded"`: the event whose
+delivery may start the workflow, through an address made on its card (below). Any other field is refused by name. JSON and not
+T3 Code's TypeScript workflows: a file of data runs no code of its own, and the app's other files are JSON (decisions, 25 Nov
+2026).
 
 **Reading it.** The shell (`src-tauri/src/workflows.rs`, `workflows_read`) lists the folder's `.json` files in name order, at most
 100, each with its text or why it did not read it: a name that is not plain, a link (never read through one, nor a folder that is
@@ -2227,6 +3211,20 @@ is there and chose to act on that project, so git runs with their settings and t
   stopped. The mark (`SessionRec.workflow`) is saved with the session, so a lane that comes back after a restart stays careful. The
   lane's box shows that level and says why instead of the dial; the chat says it as the lane starts; the page says it under the
   switch.
+
+**Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
+when a pull request opens on GitHub"), so allowing it allows that too. Once it is allowed, and while Settings › Sharing and access
+› Reach this Mac from your phone is on, its card offers Make a webhook address: an address at the API (`/v1/inbound/hook/<id>`,
+naming no Mac and holding no secret), with a secret the app makes and shows once for GitHub, or the signing secret pasted from
+Stripe. A delivery to it is checked at the API (its signature, its freshness, its id never seen before), held there for up to a
+day while the Mac is away, and handed to the Mac with nothing of its own but its event, id and time. The run then starts through
+`begin` as `by: "webhook"`: only while the file is exactly the text allowed and names that event, as nobody's press (item 114),
+careful, one at a time (a delivery while it runs is kept as skipped, "Its last run was still going"), and the steps it sends are
+the allowed ones, never a word of the delivery. Stop this address forgets it at the API; pressed while a delivery is still
+being started (the folder's read, the project's check, the lane's own branch read and folder), it starts no lane, and the run
+is kept as skipped ("Its webhook address was stopped before the run began."), while a run whose agent has started goes on
+until it ends, Stop after this step, or its lane closes. The design and its safety rules are
+`docs/remote-access.md`, "Threads started by a webhook (item 109)".
 
 **When it runs by itself.** Only while the app is open, the Mac is awake and Workflows is on: no service is installed and nothing
 wakes the Mac (Settings › General's "Keep the computer awake while agents work" applies to a workflow's lane as to any lane). The
@@ -2315,8 +3313,9 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   one for this item.
 - From item 72 (MCP servers and skills): Claude Code's own MCP servers (user and local scope, in its `.claude.json`) in an
   added Claude Code account, which would need a safe way to write a file Claude Code rewrites while it runs; added accounts of
-  Grok, pi and oh-my-pi, and every added account on Windows; the lists of the agents other than Claude Code and Codex on
-  Settings › MCP and Skills (each reads its own files in its own format, to be checked against its documentation); Codex's
+  Grok and oh-my-pi (pi accounts are not offered since item 170), and every added account on Windows; the lists of the agents
+  other than Claude Code and Codex on Settings › MCP and Skills (each reads its own files in its own format, to be checked
+  against its documentation); Codex's
   plugins' servers and skills on that page, and whether Codex connected a server; project files of the other agents
   (Gemini's `.gemini/`, OpenCode's) in a lane; a skill that is a link, or a nested repository, in the developer's folder,
   which a lane leaves behind.
@@ -2345,12 +3344,12 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 - A closed lane's conversation: Claude Code and Codex keep it for the folder they ran in, the lane's own, so the + menu's
   past conversations of the project do not list it. And closing a lane says nothing at that moment about its folder being
   kept: the kept list on the Code page is where it shows.
-- Test output from OpenCode and the other ACP agents, and from pi: their steps hand on none, so their runs are Not
+- Test output from OpenCode and the other ACP agents, and from the retained pi fixtures: their steps hand on none, so their runs are Not
   confirmed. More runners than the nine: Cypress, ava, `deno test` and `cargo nextest` are recognised as test runs and always
   Not confirmed, since no reader takes their output yet. A mocha run whose counts the shell's 8 KiB tail cut off is Not
   confirmed (mocha prints its counts before its failures); the shell could hand on more of a long output.
 - Ask Kit to fix it on a lane, and the effort word. (Open pull request is item 75's Put up for review.)
-- A sign-in the app cannot read (pi, oh-my-pi, OpenCode, OmO, DeepSeek Harness, the ACP agents): no mark before the first
+- A sign-in the app cannot read (oh-my-pi, OpenCode, DeepSeek Harness, the ACP agents): no mark before the first
   message, only the chat's own words after it. A status command for each would need the shell's fixed list in
   `src-tauri/src/accounts.rs` to grow.
 - The pane beside a lane: a way to hide it (it is always there for a lane); the totals of a file's several changes, not only the
@@ -2408,6 +3407,141 @@ is never put into a shell string, and nothing is run in it.
   developer's own. When no editor is installed the action is not offered; a failure is said in the app's own words under the
   chat, under the lane, or at the top of the Code page.
 
+## Saved terminal scripts (item 160)
+
+The bottom terminal panel has a Scripts… button and a bar above its tabs. Scripts… opens a small sheet to add a
+script, pick a saved one to edit, or remove it. A script has a name, commands with one command per line, a folder
+picked from known projects, lanes and saved script folders, or the focused terminal's folder, and two ways to open:
+
+- **One new tab, one after another:** type the commands in their written order into one new login shell.
+- **Split panes, one command each:** one new tab with one login shell for each command, using the panel's existing
+  four-pane limit. Each pane starts in the same chosen folder.
+
+The list stays in app-local storage on this Mac (`manut.terminal.scripts`), as keyboard settings do. New scripts go
+at the end, editing keeps their positions and removing closes the gap. Up to 50 scripts are kept, with up to 20
+commands in one tab, or four for split panes, and 2,000 characters per command. No path can be typed into the folder
+picker. A fixed chosen folder remains known through its saved script after its last terminal closes; the focused
+option uses the selected panel pane's starting folder at Run. A terminal's OSC 7 path remains a title, as for the
+panel's own splits. A missing folder refuses the script instead of starting it in home.
+
+Control+1 through Control+9 run the first nine scripts in bar order, including from inside a terminal. Their buttons
+show those keys with item 167d's key caps, tooltips and `aria-keyshortcuts`, and each script is a palette action with
+the same key and the same Run function. Scripts after the ninth have buttons and palette actions without keys.
+Command+1 through Command+9 still open team members. Off macOS a saved script takes its Control digit before the
+older team-member fallback. Composition, repeated keys, key recording and open modal surfaces do not launch scripts.
+
+**The person's typing.** These commands go to the existing terminal PTY writer as if typed, separated by Return.
+They do not pass through Kit's dial or create an approval card. They differ from item 145's lists read from a
+project, which still ask first. The shell stays usable afterward; a script is not an unattended workflow. A command
+that reads terminal input can consume following typing, just as when the person types several lines themselves.
+The saved commands are never replayed by restoring a tab after restart or by pressing Return to retry an ended shell.
+
+**The agent rule.** Save invokes `terminal_script_check` in Rust. Run checks again before making a layout, and each
+actual `shell_start` takes the full list, launch mode and command index through `terminal_scripts::start_with`.
+Before the shell starts any process or writes any command, the entire list passes the single
+`lane_scripts::agent_refusal` from item 145, now `pub(crate)`. pi and OmO are refused, and every visible known agent
+option Providers refuses is refused here too. The public reason names only the agent, never arguments or command
+text; nothing in the script runs. This inherits item 145's conservative check of visible launches, not an interpreter
+of arbitrary aliases, scripts or computed executable names.
+
+Rust tests use a recording process factory at the same boundary `shell_start` calls: a safe first command followed
+by a refused one creates no process in either mode. Removing the run-time whole-list check must fail that assertion,
+independently of Save's tests. Desktop tests cover refused saves with why, persistence, order, key caps, folder choices,
+launch layouts, one-shot retry, the Tauri payload and palette actions. `e2e/terminal-scripts.spec.ts` covers these user
+flows in the terminal specs' mock style; the helper leaves it to CI and does not run Playwright.
+
+The focused checks, from the repository root:
+
+```sh
+UPDATE_I18N_SNAPSHOT=1 pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run --maxWorkers=2 src/terminal/scripts.test.ts src/terminal/ScriptBar.test.tsx src/terminal/scriptHost.test.ts src/terminal/scriptKeys.test.ts src/terminal/scriptTauri.test.ts src/terminal/state.test.ts src/terminal/terms.test.ts src/app/keys.test.ts src/app/keyList.test.ts src/app/shortcuts.test.ts src/palette/registry.test.ts src/palette/Palette.test.tsx src/keysheet/KeySheet.test.tsx src/settings/KeysRows.test.tsx src/i18n/areas.test.ts src/i18n/i18n.test.ts src/i18n/literals.test.ts src/i18n/oneModule.test.ts
+pnpm --config.verify-deps-before-run=false typecheck
+pnpm --config.verify-deps-before-run=false --filter @manut/desktop build
+```
+
+From `apps/desktop/src-tauri`, run
+`CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2 cargo test --locked scripts::tests --lib` (the new module and item 145's shared check).
+For the mutation check, temporarily remove only `check(&launch.commands, launch.mode)?;` from `start_with` and run
+that same Cargo command with the filter
+`terminal_scripts::tests::terminal_script_refused_run_never_starts_any_process`. It must fail with
+`a refused script created a process`; restore the check and rerun the module tests. The recording factory does not
+execute the command text, even while the check is deliberately absent.
+
+## A terminal waiting for you (item 152)
+
+An app-started Claude Code terminal on macOS or Linux outside an AppImage gets observation hooks in its one-run
+`--settings` JSON (`claude_usage.rs`, `terminal_session_settings`). The person's settings files are never changed;
+Claude Code merges the hooks with their own. Their status line still runs through the existing usage relay, unchanged.
+Without a personal status line, the override contains hooks only and reserves no extra status row.
+
+- `UserPromptSubmit` and `PreToolUse` report Working. `PermissionRequest` reports Needs you immediately;
+  `Notification` matches only `permission_prompt|idle_prompt`. `Stop` reports done. These names and payloads come from
+  [Claude Code's hooks reference](https://code.claude.com/docs/en/hooks), checked with installed Claude Code 2.1.332.
+- Every command runs `manut --terminal-status-relay <run-key> <fixed-state>`, handled before app startup. This is a
+  separate mode from the status-line relay: it runs no command, accepts at most 64 KiB (reads one extra byte to detect
+  overflow), never echoes its input, emits no stdout or stderr, and exits 0 on every recognized invocation. Malformed and oversized inputs are ignored. A subagent's ask is shown too; its working or completion cannot clear the main terminal's wait.
+  Only state and time are recorded, atomically under `.manut/terminal-status`, using a new key for each PTY run.
+- The row and open terminal header reuse a lane's one dot: Working blue and moving, Needs you amber and still, done
+  grey. A finished turn not opened yet uses the sessions store's own unread mark, title weight 600 and the lane's
+  finished-time line. Looking clears that finish mark; a new turn puts it behind. A permission wait stays until a
+  later hook changes state, even if the terminal is opened. No terminal completion claims tests passed.
+- Needs you lists a waiting terminal, and its menu count includes it. Look first opens that terminal. It sends no
+  input, chooses no permission, and settles no approval. Answer in the CLI's own prompt. Kit's terminal dial (item 30)
+  is unchanged. A restart or exit clears page state; a new run never reads an older run's file.
+
+Codex is unchanged. Its installed 0.169.0 config schema and hooks guide document prompt, tool, permission and stop
+hooks, but no equivalent idle notification. There is no invented `Notification` hook, trust bypass or change to its
+configuration. Windows and AppImage terminals retain the existing relay restriction.
+
+`terminal_status_relay.rs` runs the actual binary with stand-in payloads and a temporary home, checking empty stdout,
+empty stderr and exit 0, including malformed and oversized inputs. Rust tests cover fixed settings and separate PTY
+runs; desktop tests cover the shared mark and Needs you's open-only action. `e2e/terminal-needs-you.spec.ts` covers the
+visible states and PTY writes with the mock host. It is run by CI, not by the item helper.
+
+## Terminal fixes from Paradev (item 148)
+
+Three fixes lifted from Paradev's terminal (`docs/paradev-parity.md`, "Terminals"; the files are in `CREDITS.md`), each with its
+tests ported to vitest, all in `src/sessions/term/`, and no new dependency.
+
+- **The keyboard and mouse given back when an agent dies uncleanly** (`engine-reclaim.ts`, `leaked-input-modes.ts`). An agent
+  killed or crashed in the middle of its screen never writes the escapes that turn its input modes off, so every key reached
+  the shell encoded (Ctrl+C as `^[[99;5u`) and the mouse printed reports until Reset. Paradev's reclaimer decides which of the
+  Kitty keyboard protocol, mouse reporting and focus reporting the program left on, from the escapes xterm's parser saw it
+  send. Paradev knows the shell is back by a marker its own shell wrappers print; Manut AI puts no hook into the person's
+  shell and never edits its configuration, so the sign is the end of the agent program the shell of this app started for the
+  terminal: `terminals.ts` calls `programEnded` from that program's exit, the same exit that makes the row go on as the login
+  shell. It writes the escapes at once (so the line that says the agent ended is drawn on the screen the terminal goes back
+  to) and again once what the program printed has been read, and writes nothing when the agent turned its modes off itself.
+  Bracketed paste and application cursor keys it left on are turned off too (what Paradev turns off for a brand-new shell over
+  stale content), and so is the alternate screen when the program entered it with `?1049h`; Paradev does not leave it. The
+  shell then draws on the screen and the scrollback it had, and the last frame of the dead agent goes, as after a clean exit.
+  A Shell row, and an agent the person starts by hand inside one, give nothing back: `session-fg` says only which program is
+  in front, so the app cannot tell an agent that ended from one stopped with Ctrl+Z, whose modes it still needs. Reset in the
+  terminal's menu is still there for that.
+- **Cmd+click on a file path** (`engine-paths.ts`, with Paradev's parser as `link-parsing.ts` and `link-fallbacks.ts`).
+  `path:line:col`, `path:line`, a path alone and the other forms compilers and agents print (`path(12,5)`, `File "path", line 3`,
+  `path#L12`) are links across rows the terminal wrapped. Only a file that exists inside the terminal's session folder (a TERMINALS
+  row's folder, or a lane's own; a bottom-panel pane's when its shell started in the folder it was asked for) is one. The page asks
+  the shell about the paths of a line at once (`session_files_in_folder`: the real path is read, so a `..` that climbs out and a link
+  that leads out are outside, and a folder, a missing file and an outside file all answer none), and it never asks about a path that
+  reads as outside the folder. The click goes through item 107's call (`openFileInEditor`, `session_open_in_editor` with the file):
+  the editor is one of its fixed list named by id, the file is named from the folder and checked again by the shell before anything
+  starts, and with no editor installed there is no link. The line goes only where the editor's own documentation says how: VS Code
+  and Cursor `--goto <file>:<line>:<col>` (each one's `--help`, read on this Mac; VS Code's command line page), Zed
+  `<file>:<line>:<col>` (zed.dev/docs/reference/cli; Zed is not installed here), Xcode `xed --line <n> <file>` (`xed --help`, read on
+  this Mac). Windsurf's documentation (docs.windsurf.com) names no option, so its file opens with no line. On a Mac with the app
+  bundle, the program inside the bundle that takes a line is run (VS Code's and Cursor's `Contents/Resources/app/bin/`, read here;
+  Zed's `Contents/MacOS/cli`, zed.dev/docs/macos; Xcode's `xed`), never the `code` on the PATH, which on this Mac is Cursor's; with
+  none, `open -a <app> <file>` and no line. No editor was started to check: the argument lists are tested. A refusal is said beside
+  the link in the app's own words (`editorWhy`). Left out of Paradev's: `bareWebUrl` (it needs the `tldts` package), the word and
+  styled-text links and the whole-line fallback (each would ask the shell about every hovered line), and its search for a file by name.
+- **Copying by Ghostty's whitespace rules** (`engine-copy.ts`). The spaces a row is padded with are not copied, blank lines at the end
+  go, rows the terminal wrapped join into the line they were, a wide character is copied once, and a rectangular selection is copied
+  cell by cell. Every copy uses it: the copy key off macOS, copy on select, the menu's Copy, and the terminal's `copy` event (Cmd+C from
+  the Edit menu), which is answered again after xterm's own raw text. Paradev's 48 test cases run, its Ghostty `selectionString` cases
+  among them, on a real xterm 6 (it used `@xterm/headless`, which is not a dependency here). The selection mode lives in a private field
+  of xterm; `e2e/term-copy.spec.ts` fails when a bump of xterm takes it away, and copying then falls back to xterm's text with the
+  padding trimmed.
+
 ## Bring over Claude Code and Codex work (item 101e)
 
 A person who already used Claude Code or Codex on this Mac is offered their folders as projects, and those folders'
@@ -2426,8 +3560,9 @@ list), `src/importPast/offer.ts` (the rules and what this computer keeps), `Impo
   person typed something in it, and a Codex subagent's thread or a fork is not one. Each file is read from its start
   only until its folder and a typed line are found (at most 256 KiB), the newest 3,000 of each agent and 256 MiB in all.
   A link anywhere under those folders is refused. Nothing is written, and only folders and counts reach the page.
-- **What is skipped, and said.** A folder no longer on this Mac, a Codex rollout written compressed (`.jsonl.zst`,
-  item 106b), a file that cannot be read or is not JSON lines, and files past the bounds are each counted, and the offer
+- **What is skipped, and said.** A folder no longer on this Mac, a Codex rollout written compressed (`.jsonl.zst`)
+  that cannot be unpacked (corrupt or cut short; the others are read like plain ones, item 106b), a file that cannot be
+  read or is not JSON lines, and files past the bounds are each counted, and the offer
   says how many of each in one line. Never offered: the home folder itself, the disk's root, and folders under the app's
   own `~/.manut` (its lanes and account homes).
 - **The offer.** Each folder newest first, with its conversations of each agent and how long ago the newest changed;
@@ -2449,3 +3584,87 @@ the folders never offered, and that nothing under the home changes); `offer.test
 `broughtOver.test.ts` and `historyLanes.test.tsx` hold the rules, the dialog and History's rows; `e2e/import-past.spec.ts`
 walks the offer, the confirmation, the result in History and on the Code page, a second run and Not now on the mock host,
 with pictures in light and dark (`MANUT_SHOTS`).
+
+## Edit files inside a lane (item 165)
+
+Files keeps item 149's preview until **Edit** is pressed. CodeMirror 6 then edits one file with line numbers,
+syntax highlighting for JS/TS (including JSX/TSX), JSON, HTML, CSS, Markdown, Python and Rust, undo/redo and
+Command+S / Ctrl+S. Other extensions edit as plain text. Only complete, unmasked UTF-8 text up to **256 KiB** is
+editable. A cut, binary or masked file stays a preview and can be opened in the person's external editor. File
+contents and drafts live in memory only, separately by lane and path. Switching files or panes keeps an open draft;
+closing a dirty editor asks before discarding it. Quitting the app does not persist drafts. There is no auto save.
+
+**Save** calls `lane_file_save` with the lane folder, a relative path, the draft and the SHA-256 hash of the opened
+bytes. The shell reuses `lane_files.rs`'s ownership, config and path checks: the lane is one this app made, both the
+named file and its resolved target are inside that lane, and neither is git metadata or ignored. The ignore check
+uses `check-ignore --no-index` so even a tracked file that became ignored cannot be written. No page-supplied absolute
+file path is accepted. The cap counts UTF-8 bytes, not JavaScript characters.
+
+The shell compares the current bytes to the opened hash. A mismatch writes nothing and returns only a conflict hash.
+The banner has three explicit answers:
+
+- **Keep editing** keeps the draft and the originally opened hash. A later Save checks that version again.
+- **Load from disk** replaces the draft with a fresh bounded, masked read and its hash. A failed read preserves the draft.
+- **Overwrite** saves the draft against the version the banner checked. If disk changed again, the banner remains and
+  asks again. No unconditional force flag and no automatic merge exist.
+
+On Unix the write opens each canonical parent with `openat` and `O_NOFOLLOW`, creates a random temporary file in the
+same folder with `O_EXCL` and mode 0600, writes and syncs the whole draft, rechecks the path and hash, then atomically
+renames it into place. Ordinary read/write/execute permissions are retained; setuid/setgid bits are not copied.
+Failed/abandoned attempts remove their temporary entry. This app serializes its own mutations. Another process's final
+write and this rename cannot be a single filesystem transaction: a process writing in the short interval after the
+last hash check can still race. There is no claim of cross-process locking. Non-Unix writes fail closed until an
+equivalent handle-based implementation is available.
+
+**New file** asks for a relative filename (its parent must exist) and creates an empty file. **Rename** changes the
+basename in its current folder. **Move** asks for a full lane-relative destination. Existing destinations are never
+replaced, including if created after the question opened. **Delete** names the file and asks first; if git does not
+track it, the question says it cannot be brought back. A file becoming untracked during the question requires the
+warning to be acknowledged again. Only files are removed, never folders. Rename and Delete refuse a final symbolic
+link rather than silently acting on its target. These are the person's own local things (decision 175): they do not
+make an approval-core request, stage changes, commit, run a shell command, publish or touch the developer's checkout.
+
+While the lane's agent has a turn in progress, the editor says it may be changing files. Saving remains available and
+keeps the same hash check. All new `files.*` words are English first in the four area dictionaries.
+
+`lane_file_write.rs` tests path refusals as a table, tracked-but-ignored files, changed hashes (including a second
+Overwrite conflict), byte caps, masked/partial/binary refusal, inode replacement with an old descriptor still seeing
+the original bytes, preserved permissions, temporary cleanup, exclusive destinations, rename/move/delete and swapped
+links/parents. `scripts/check-file-editor-mutations.py` deliberately bypasses both hash guards as one contract, then
+the write-only ignore guard, and requires each mutated regression to fail before restoring and rerunning the source.
+Desktop tests walk Save and each banner answer, Delete/Cancel, failure recovery and the saved-preview cache.
+`e2e/file-editor.spec.ts` covers the real CodeMirror surface and local operations against the stand-in shell; helpers
+do not run it, CI does after the lead commits.
+
+`bundleCompatibility.test.ts` builds the desktop in memory and scans **every emitted JavaScript chunk**, including
+lazy editor chunks, for `(?<=` and `(?<!`. Either fails the test. CodeMirror's exact package versions are in the
+lockfile and credited in `CREDITS.md`. The first scan also found existing application regexes and Markdown's
+`mdast-util-gfm-autolink-literal` 2.1.2: the former use equivalent non-lookbehind expressions and the latter has a
+pnpm patch moving the same prefix tests into matcher callbacks. Markdown and security-boundary regressions remain
+covered. This syntax check does not replace a release smoke test on an actual macOS 11 machine.
+
+To repeat the desktop checks from the repository root (two workers avoid this Mac's known parallel i18n scan timeout):
+
+```sh
+UPDATE_I18N_SNAPSHOT=1 pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run --maxWorkers=2 \
+  src/code/fileEdit.test.ts src/code/FileEditor.test.tsx src/code/CodeMirrorFile.test.ts \
+  src/code/LaneFiles.test.tsx src/code/LanePane.test.tsx src/code/fileRead.test.ts \
+  src/code/fileStore.test.ts src/code/fuzzy-scorer.test.ts src/code/command.test.ts \
+  src/code/command.hostile.test.ts src/code/bundleCompatibility.test.ts \
+  src/sessions/laneFilesHost.test.ts src/sessions/laneFileWrites.test.ts \
+  src/runtime/skillBundle.test.ts src/chat/parts/markdownCompatibility.test.tsx \
+  src/lib/notify.test.ts src/lib/notify.ask.test.ts src/lib/notify.outside.test.ts \
+  src/lib/notify.device.test.ts src/i18n/i18n.test.ts src/i18n/areas.test.ts \
+  src/i18n/literals.test.ts src/i18n/oneModule.test.ts
+pnpm --config.verify-deps-before-run=false typecheck
+python3 apps/desktop/scripts/check-file-editor-mutations.py
+```
+
+From `apps/desktop/src-tauri`, run the affected shell tests, using the same target directory as the mutation checker:
+
+```sh
+CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2 cargo test --locked --lib lane_files:: -- --test-threads=1
+```
+
+The helper's broader Rust gate is `cargo test --locked -- --test-threads=2` with those same environment variables.
+The Playwright spec is left for CI after the lead commits; no local browser or app window is needed for the commands above.

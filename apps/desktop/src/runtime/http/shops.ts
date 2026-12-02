@@ -49,13 +49,13 @@ export interface Left {
 export type ShopsRead = { ok: true; parts: ShopPart[]; unreadable: unknown[]; left: Left[] } | { ok: false; failure: ReadFailure; left: Left[] };
 
 /** What `GET /v1/approvals?state=open` reads for one shop: its asks. */
-export const OPEN_ASKS = "/v1/approvals?state=open";
+const OPEN_ASKS = "/v1/approvals?state=open";
 /** What an owner's session also reads of a shop (docs/several-shops.md, slice 4), each minute: its tasks from the task
  *  list (shop.ts `readTaskList`), with each member's runs and newest draft; its schedules and its attention items; and its
  *  team with its routines. It never reads the shop's export, which holds every task's whole history. */
-export const TEAM_ROUTINES = "/v1/routines";
-export const SHOP_SCHEDULES = "/v1/schedules";
-export const SHOP_ATTENTION = "/v1/inbound/attention";
+const TEAM_ROUTINES = "/v1/routines";
+const SHOP_SCHEDULES = "/v1/schedules";
+const SHOP_ATTENTION = "/v1/inbound/attention";
 
 /** One shop's answers in a read: its asks, and for a shop the person owns its tasks, routines, schedules and attention
  *  items. */
@@ -84,7 +84,6 @@ function workOf(a: ShopAnswers, unreadable: unknown[]): ShopWork | null | ReadFa
 /** A shop session is opened again this long before it ends, so an ending one is never sent. */
 export const SHOP_EARLY_MS = 60_000;
 
-type Obj = Record<string, unknown>;
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 const ms = (v: unknown): number | null => {
   const t = typeof v === "string" ? Date.parse(v) : NaN;

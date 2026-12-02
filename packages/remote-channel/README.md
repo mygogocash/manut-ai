@@ -20,11 +20,13 @@ all have. No dependency.
 | `acceptSession` → `receiveFinish` | Mac | Answer a hello, with the K kept for the device it names |
 | `Channel.seal`, `Channel.open`, `Channel.close` | Both | Encrypted, numbered messages, split into relay frames |
 | `importSharedSecret` | Both | Turn K into a Web Crypto key that script cannot read back |
-| `DecisionChallenges.issue`, `.verify`, `.revoke` | Mac | The one-use 60-second challenge for one decision, the check of the phone's answer, and dropping a device's challenges at Unpair |
+| `DecisionChallenges.issue`, `.verify`, `.spend`, `.revoke` | Mac | The one-use 60-second challenge for one decision, the check of the phone's answer, spending the challenge of an answer refused before its check, and dropping a device's challenges at Unpair |
 | `decisionChallenge` | Phone | Recompute the challenge from what its screen shows, to pass to `navigator.credentials.get` |
 | `answerOption` | Both | The choice an answer to a question binds its challenge to: a digest of the exact words |
 | `verifyPasskeyRegistration` | Mac | Check the passkey the phone makes at pairing, and keep its key |
 | `verifyPasskeyAssertion` | Mac | Check a passkey answer (used by `DecisionChallenges.verify`) |
+| `REQUEST_TABLE`, `STAYS_ON_MACHINE`, `ruleFor`, `covers`, `isGrant`, `within`, `mayGive`, `LEVELS`, `DEFAULT_GRANT`, `OFFERED_LEVELS` | Mac, browser | Permissions for each connection (item 108b, `docs/multi-machine.md` part 11): the request-by-level table, what a connection holds, and the rules over them. The machine checks every request against its own record of the device; the browser reads the same table only to hide what the machine would refuse (item 108d) |
+| `pickMachine` | Browser, desktop | The freest-machine suggestion (items 108c and 108d): a pure ranking, shown before Start and never a start by itself |
 | `RemoteChannelError`, `REMOTE_CHANNEL_MESSAGES` | Both | The one error, with a fixed sentence per problem |
 
 Times are milliseconds since the Unix epoch, given by the caller. Random bytes come from `crypto.getRandomValues`
@@ -189,7 +191,9 @@ read: the phone's session handshake its K and throwaway key at the welcome, the 
   an answer's challenge to its exact words with `answerOption`. Pass the decision on (`settleApproval`, or the
   question's answer) only after `verify` says `ok`, storing its `signCount`, and only if the ask still shows the
   revision the challenge was bound to. If two answers from one device are checked at once, store their counters in
-  the order they were checked, or check one device's answers one at a time.
+  the order they were checked, or check one device's answers one at a time. An answer refused before `verify` reads it
+  (its ask closed or changed meanwhile) still spends its challenge: call `spend` for it, so it does not wait out its
+  minute in the device's share.
 - Refuse a credential id already registered to another device, and keep K, the door token and the passkey record
   where the design says (keychain on the Mac, IndexedDB as non-extractable keys on the phone).
 - Close the channel and open a new session on any refusal, on `exhausted`, and when the relay closes the stream. The

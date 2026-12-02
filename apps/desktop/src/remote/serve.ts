@@ -1,5 +1,5 @@
 // The only code that turns a paired phone's request into something the Mac does (docs/remote-access.md, "The first
-// version"). A phone may ask for exactly six things, and anything else is refused by name:
+// version"). The original phone requests and 108c's Work requests share this boundary:
 //
 //   list      the chats, each Working, Needs you or Done
 //   open      one chat: its messages, its current step and its asks, with a cursor into its journal
@@ -11,16 +11,42 @@
 //             challenge bound to the exact answer (the package's `answerOption`), since an answer steers the agent as much
 //             as an Allow does. A stolen unlocked phone can say No and Stop, and nothing else.
 //   stop      stop the chat's running turn
+//   notify    this phone's push address, or null to take it away (item 78d): the relay may then wake this same phone
+//             with a push that carries nothing. It needs no passkey: it acts on nothing of the Mac's and reaches no one
+//             but the phone that asked, and only an address on a known push service is taken (`push_address`).
+//   status    selected machine state and agent readiness, with no paths or credentials
+//   projects  known project ids and their cross-machine identity, with Work
+//   start     an ordinary Ask-mode lane through openLane and the shared waiting list, with Work
+//   send      words to an existing coding chat through route, with Work
+//   picture   a raster attached to a chat, selected by bubble and index, with Watch
+//   revoke    the host's Unpair, at any level; a passkey each time unless removing itself
+//   sim_list  this Mac's phone simulators (item 110): the tools found, and each device's id, name, system and state, with
+//             Work and no passkey
+//   sim_power start or shut down one of them, with Work and the session's passkey; erasing one stays on the Mac
+//             (`sim_erase` is refused by name). A simulator's screen is a view: `view_open` with `simulator` for `port`
 //
-// Always allow, Allow for the session, Kit's dial, pairing, Unpair and the switch stay on the Mac whatever a phone sends
-// (`STAYS_ON_MAC`), and an ask the card marks as needing an app update is answered by nothing. Who is speaking is always
-// the channel's own device id (the package's `channel.deviceId`), never anything the relay or the request says.
+// Work's first start or send on each channel, and the first after 15 idle minutes, needs its device's passkey before
+// acting. The challenge binds the channel and exact request; the grace period never answers a lane's asks for it. A preview's
+// picture, a release of its control and its close never ask (`viewQuiet`): past the 15 minutes a picture is refused as
+// `passkey_required`, and the other two are done.
+//
+// Always allow, Allow for the session, Kit's dial, a mode, pairing, Unpair, a road, the switch, the consent, a sign-in,
+// the vault and Settings stay on the Mac whatever a phone sends (levels.ts's `STAYS_ON_MACHINE`), and an ask the card
+// marks as needing an app update is answered by nothing. Who is speaking is always the channel's own device id (the
+// package's `channel.deviceId`), never anything the relay or the request says.
+//
+// Each phone holds a level (item 108b, levels.ts): Watch may list, open, catch up, say No, stop and give its push
+// address; Answer, which every phone paired before that item holds, may also Allow once and answer. Every request is
+// checked against the level in that phone's own record, read by the channel's device id, before anything is done, and
+// again right before anything is settled, as Unpair is; a level named in a hello or a request is never read. A request
+// the level does not cover is refused whole as `level`, with no challenge issued and nothing settled.
 //
 // Messages in the channel are JSON. Every request carries a number `id` the phone chose, and every answer names it:
 //   phone -> Mac   {"t":"allow","id",chat,ask,revision}, then again with "option":"once" and "answer":<passkey answer>
 //                  {"t":"reply","id",chat,ask,revision,"no":true}
 //                  {"t":"reply","id",chat,ask,revision,"answer":<text>} or with "answers":{<question id>:<text or null>}
 //                  for an interview, then again with the same answer and "passkey":<passkey answer>
+//                  {"t":"notify","id","endpoint":<push address or null>}
 //                  where a passkey answer is {challengeId,credentialId,clientDataJSON,authenticatorData,signature}
 //                  (base64url, challengeId being the challenge's nonce)
 //   Mac -> phone   {"t":"chats","id",chats} | {"t":"chat","id",view,cursor} | {"t":"events","id",chat,events,cursor}
@@ -33,34 +59,41 @@ import {
   type QuestionAnswer,
   type RelyingParty,
   type StoredPasskey,
+  DEVICE_ID,
   RemoteChannelError,
   answerOption,
   fromBase64Url,
   toBase64Url,
 } from "@manut/remote-channel";
 import { type Cursor, EventJournal } from "./journal";
+import { type Grant, type Rule, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayGive } from "./levels";
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatEvents, chatRow } from "./project";
+import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
+import type { MachineManagement, ManageDevices } from "./manage";
+import { MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
+import { MachineViews, VIEW_REQUESTS, viewAction, viewQuiet, type ViewTarget } from "./views";
+import { SIM_ACTIONS, SIM_ID, type SimAction } from "@manut/machine-client";
+import { SIM_REQUESTS, type MachineSimulators } from "./simulators";
+import type { ViewAction } from "@manut/machine-client";
+import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
+import type { MachineMoves } from "./moves";
+import type { Timers } from "./link";
 
-/** The six requests a phone may make. */
-export const REQUESTS = ["list", "open", "catchup", "allow", "reply", "stop"] as const;
-export type RequestName = (typeof REQUESTS)[number];
-
-/** Asked for by name from a phone, and refused as staying on the Mac. */
-export const STAYS_ON_MAC: ReadonlySet<string> = new Set([
-  "always",
-  "allow_always",
-  "session",
-  "allow_session",
-  "folder",
-  "dial",
-  "pair",
-  "unpair",
-  "switch",
-  "consent",
+/** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
+export const REQUESTS = ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
+type RequestName = (typeof REQUESTS)[number];
+const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
+/** The fields each step of a move may carry, besides `t` and `id`. A name or step outside this table, and a field outside its step's
+ *  set, refuses the request whole. The passkey's words are `[name, payload]` over the first fields of `open`, in this order. */
+const MOVE_FIELDS: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> = new Map([
+  ["move_list", new Map([["", ["project", "branches"]]])],
+  ["move_out", new Map([["open", ["step", "project", "branches", "digest", "passkey"]], ["read", ["step", "move", "part", "index", "offset"]], ["end", ["step", "move"]]])],
+  ["move_in", new Map([["open", ["step", "digest", "folder", "passkey"]], ["plan", ["step", "move", "plan", "bundle"]], ["write", ["step", "move", "part", "index", "offset", "data"]], ["finish", ["step", "move"]], ["end", ["step", "move"]]])],
 ]);
 
-/** Why a request was refused. `stays_on_mac` and `unknown_request` name a request the phone may never make; the rest
- *  say why this one was not done; and every `DecisionChallenges.verify` refusal is passed on by its own name. */
+/** Why a request was refused. `stays_on_mac` and `unknown_request` name a request the phone may never make; `level`
+ *  one its level does not cover; the rest say why this one was not done; and every `DecisionChallenges.verify` refusal
+ *  is passed on by its own name. */
 export type Refusal = string;
 
 /** What the Mac does for a phone, each through the same store action its own buttons use (fromStore.ts). Each answers
@@ -78,10 +111,12 @@ export interface ChatSources {
   get(chat: string): ChatSource | null;
 }
 
-/** What serving needs of the paired phones: each one's passkey and a place to note it was seen. */
-export interface PhoneRecords {
+/** What serving needs of the paired phones: each one's passkey, what it may do, and a place to note it was seen. */
+interface PhoneRecords {
   has(id: string): boolean;
   passkey(id: string): StoredPasskey | undefined;
+  /** The level its own record holds; undefined when there is no record this Mac can read, which is refused everything. */
+  grant(id: string): Grant | undefined;
   seen(id: string, at: number, signCount?: number): Promise<void>;
 }
 
@@ -97,6 +132,25 @@ export interface ServeDeps {
   readonly journal?: EventJournal<ChatEvent>;
   /** The revisions and what each phone was shown, kept by the RemoteMac across this server's life (project.ts). */
   readonly projector?: Projector;
+  /** Keeps a device's push address, or forgets it with null (item 78d, host.ts); null when taken, otherwise why not.
+   *  Without it `notify` is not offered. */
+  notify?(deviceId: string, endpoint: string | null): Refusal | null;
+  readonly work?: MachineWork;
+  readonly terminals?: MachineTerminals;
+  readonly views?: MachineViews;
+  /** This Mac's phone simulators (item 110, simulators.ts). Without it `sim_list` and `sim_power` are not served. */
+  readonly simulators?: MachineSimulators;
+  /** Moving a project, as the source and as the target (item 108i, moves.ts). Without it the three `move_` requests are not served. */
+  readonly moves?: MachineMoves;
+  /** The road a channel came by, so a move over the relay is held to the relay's smaller limit; null when it is not known, which
+   *  counts as the relay. */
+  road?(device: string, session: string): "relay" | "door" | null;
+  /** The host's existing Unpair path closes every road and forgets authority before awaiting the keychain. */
+  revoke?(deviceId: string): Promise<void>;
+  readonly manage?: MachineManagement;
+  readonly devices?: ManageDevices;
+  readonly timers?: Timers;
+  pushSession?(device: string, session: string, message: Record<string, unknown>): void | Promise<void>;
 }
 
 type Message = Record<string, unknown>;
@@ -138,6 +192,8 @@ export class Server {
   /** One device's passkey answers (Allow and answers to questions) are checked one at a time, so its passkey counters
    *  are stored in the order checked. */
   readonly #decisionChains = new Map<string, Promise<unknown>>();
+  readonly #workSessions = new Map<string, { device: string; last: number | null }>();
+  readonly #statusWatches = new Map<string, { device: string; session: string; last: number; value: string; newest: string | null; timer: unknown; reading: boolean }>();
   /** Set when the switch goes off: nothing that was awaiting acts after it. */
   #closed = false;
 
@@ -151,8 +207,12 @@ export class Server {
     return this.#journal;
   }
 
+  get requests(): readonly string[] {
+    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+  }
+
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
-  async handle(deviceId: string, message: Uint8Array): Promise<Message[]> {
+  async handle(deviceId: string, message: Uint8Array, sessionId = deviceId): Promise<Message[]> {
     let request: Message;
     try {
       const value: unknown = JSON.parse(decoder.decode(message));
@@ -165,9 +225,29 @@ export class Server {
     const name = typeof request.t === "string" ? request.t : null;
     const refuse = (reason: Refusal): Message[] => [{ t: "refused", id, request: name !== null && /^[a-z_.]{1,32}$/.test(name) ? name : null, reason }];
     if (name === null || id === null) return refuse("malformed");
-    if (!(REQUESTS as readonly string[]).includes(name)) return refuse(STAYS_ON_MAC.has(name) ? "stays_on_mac" : "unknown_request");
+    const replies = await this.#dispatch(deviceId, sessionId, id, name, request, refuse);
+    // Every passkey answer spends the challenge it names, whatever becomes of it (item 108m). One that is checked spends it
+    // in `DecisionChallenges.verify`; one refused before its check spends it here, as an Allow's step two spent its own by
+    // reaching its check before anything the ask did could refuse it. Otherwise an answer to a question closed or reworded
+    // while the person looked at Face ID, a move whose list changed, or a step two from a phone narrowed meanwhile left its
+    // challenge to wait out its minute in the four its device may hold. An Allow carries its passkey answer as `answer`,
+    // every other request as `passkey`.
+    if (replies[0]?.t === "refused") this.#spendUnchecked(deviceId, name === "allow" ? request.answer : request.passkey);
+    return replies;
+  }
+
+  /** `handle` for a message that is a request with a name and an id. */
+  async #dispatch(deviceId: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[]): Promise<Message[]> {
+    if (!this.requests.includes(name)) return refuse(STAYS_ON_MACHINE.has(name) ? "stays_on_mac" : "unknown_request");
     // A phone unpaired while its session was open is answered by nothing: the host closes its channels too.
     if (!this.#deps.phones.has(deviceId)) return refuse("unknown_device");
+    // What it may do, from its own record, before anything is looked up, challenged or settled.
+    const rule = ruleFor(name, request, (name === "revoke" || name === "set_level") && request.device === deviceId);
+    if (rule === null) return refuse("unknown_request");
+    const allowed = this.#covered(deviceId, rule);
+    if (allowed !== null) return refuse(allowed);
+    if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
+    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -176,12 +256,404 @@ export class Server {
       case "catchup":
         return this.#catchUp(deviceId, id, request, refuse);
       case "allow":
-        return this.#allow(deviceId, id, request, refuse);
+        return this.#allow(deviceId, id, request, refuse, rule);
       case "reply":
-        return this.#reply(deviceId, id, request, refuse);
+        return this.#reply(deviceId, id, request, refuse, rule);
       case "stop":
-        return this.#stop(deviceId, id, request, refuse);
+        return this.#stop(deviceId, id, request, refuse, rule);
+      case "notify":
+        return this.#notify(deviceId, id, request, refuse, rule);
     }
+    return refuse("unknown_request");
+  }
+
+  async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
+    const fields: Record<string, string[]> = {
+      view_open: ["port", "simulator", "passkey"], view_input: ["view", "action", "passkey"], view_close: ["view", "passkey"],
+      term_open: ["project", "cols", "rows", "passkey"], term_input: ["terminal", "data"], term_resize: ["terminal", "cols", "rows"], term_close: ["terminal"],
+      status: [], projects: [], start: ["project", "agent", "model", "effort", "title", "message", "passkey"],
+      send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
+      sim_list: [], sim_power: ["simulator", "action", "passkey"],
+      update: ["now", "turns", "passkey"], report: [], pair_code: ["passkey"], pair_allow: ["digits", "grant", "passkey"], set_level: ["device", "grant", "passkey"],
+    };
+    if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
+    const work = this.#deps.work;
+    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
+    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    if (name === "view_open") {
+      // Exactly one of a preview's port and a simulator's id: the passkey binds whichever it is, as it bound the port.
+      if ((request.port === undefined) === (request.simulator === undefined)) return refuse("malformed");
+      if (request.simulator !== undefined) {
+        if (typeof request.simulator !== "string" || !SIM_ID.test(request.simulator)) return refuse("malformed");
+        payload = { simulator: request.simulator };
+      } else {
+        if (typeof request.port !== "number" || !Number.isInteger(request.port) || request.port < 1 || request.port > 65535) return refuse("malformed");
+        payload = { port: request.port };
+      }
+    } else if (name === "sim_power") {
+      if (typeof request.simulator !== "string" || !SIM_ID.test(request.simulator) || !SIM_ACTIONS.includes(request.action as SimAction)) return refuse("malformed");
+      payload = { simulator: request.simulator, action: request.action as SimAction };
+    } else if (name === "view_input" || name === "view_close") {
+      const view = text(request.view, 64);
+      if (!view) return refuse("malformed");
+      if (name === "view_input") {
+        const action = viewAction(request.action);
+        if (!action) return refuse("malformed");
+        payload = { view, action };
+      } else payload = { view };
+    } else if (name === "term_open") {
+      if (!(request.project === null || text(request.project, 128)) || !terminalSize(request.cols, request.rows)) return refuse("malformed");
+      payload = { project: request.project as string | null, cols: request.cols as number, rows: request.rows as number };
+    } else if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
+      if (!text(request.terminal, 64) || name === "term_input" && (typeof request.data !== "string" || !request.data.length || new TextEncoder().encode(request.data).length > TERMINAL_PART)
+        || name === "term_resize" && !terminalSize(request.cols, request.rows)) return refuse("malformed");
+    } else if (name === "start") {
+      const project = text(request.project), agent = text(request.agent, 128), title = text(request.title, 120), message = text(request.message, 32_000);
+      if (!project || !agent || !title?.trim() || !message?.trim() || ["model", "effort"].some((key) => request[key] !== undefined && text(request[key], 256) === null)) return refuse("malformed");
+      payload = { project, agent, title, message, ...(request.model === undefined ? {} : { model: request.model as string }), ...(request.effort === undefined ? {} : { effort: request.effort as string }) };
+    } else if (name === "send") {
+      const chat = text(request.chat), message = text(request.message, 32_000);
+      if (!chat || !message?.trim()) return refuse("malformed");
+      payload = { chat, message };
+    } else if (name === "picture") {
+      const chat = text(request.chat), message = text(request.message), index = request.index, offset = request.offset ?? 0;
+      if (!chat || !message || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return refuse("malformed");
+      payload = { chat, message, index, offset };
+    } else if (name === "revoke") {
+      const target = text(request.device);
+      if (!target || !DEVICE_ID.test(target)) return refuse("malformed");
+      payload = { device: target };
+    } else if (name === "update") {
+      if (typeof request.now !== "boolean" || !Array.isArray(request.turns) || request.turns.length > 1000 || !request.turns.every((t) => text(t) !== null) || new Set(request.turns).size !== request.turns.length || !request.now && request.turns.length > 0) return refuse("malformed");
+      payload = { now: request.now, turns: request.turns as string[] };
+    } else if (name === "pair_allow" || name === "set_level") {
+      const raw = request.grant;
+      if (!isGrant(raw) || Object.keys(raw).some((k) => !["level", "terminal", "manage"].includes(k))) return refuse("malformed");
+      const grant = { level: raw.level, terminal: raw.terminal, manage: raw.manage };
+      if (name === "pair_allow") {
+        if (typeof request.digits !== "string" || !/^\d{4}$/.test(request.digits)) return refuse("malformed");
+        payload = { digits: request.digits, grant };
+      } else {
+        const target = text(request.device);
+        if (!target || !DEVICE_ID.test(target)) return refuse("malformed");
+        payload = { device: target, grant };
+      }
+      if (!mayGive(this.#deps.phones.grant(device)!, grant, name === "set_level" && request.device === device)) return refuse("level");
+    }
+    // What a view request does to the person's authority: a picture, a release and a close never ask for a passkey (item 108l).
+    const quiet = viewQuiet(name, name === "view_input" ? (payload as { action: ViewAction }).action : undefined);
+    const sessionKey = JSON.stringify([device, sessionId]);
+    // The version is taken from this channel's last status, never from an update request. The passkey binds it too.
+    const expectedVersion = name === "update" ? this.#statusWatches.get(sessionKey)?.newest : null;
+    if (name === "update" && !expectedVersion) return refuse("changed");
+    let session = this.#workSessions.get(sessionKey);
+    if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
+    const current = session;
+    const may = () => {
+      const denied = this.#workSessions.get(sessionKey) === current ? this.#mayAct(device, rule) : "unknown_device";
+      if (denied) return denied;
+      if ((name === "set_level" || name === "pair_allow") && !mayGive(this.#deps.phones.grant(device)!, (payload as { grant: Grant }).grant, name === "set_level" && request.device === device)) return "level";
+      return null;
+    };
+    const perform = async (): Promise<Message[]> => {
+      const denied = may();
+      if (denied) return refuse(denied);
+      if ((VIEW_REQUESTS as readonly string[]).includes(name)) {
+        const views = this.#deps.views;
+        if (!views) return refuse("not_offered");
+        if (name === "view_open") {
+          const view = await views.open(device, sessionId, payload as ViewTarget, may);
+          current.last = this.#deps.now();
+          return [{ t: "done", id, view }];
+        }
+        const p = payload as { view: string; action: ViewAction };
+        const result = name === "view_input" ? await views.action(device, sessionId, p.view, p.action)
+          : await views.closeOwned(device, sessionId, p.view) ? {} : null;
+        if (may()) return refuse("level");
+        // A page that was still loading took none of it, and the hold stands: its own word, which the viewer reads as keep your
+        // hold, where `not_taken` says that none stands. Like any refusal it renews nothing.
+        if (result === "loading") return refuse("loading");
+        // Typing into a phone simulator that did not finish (item 110): said by its own word, and it renews nothing.
+        if (result === "uncertain") return refuse("uncertain");
+        if (result === null) return refuse("not_taken");
+        // Looking at a page does not extend permission to act, and neither does letting go of it, which asks nobody: only an
+        // opening, Take control, a click and typing renew Work's session grace, or a release would re-arm a lapsed one.
+        if (name === "view_open" || name === "view_input" && quiet === null) current.last = this.#deps.now();
+        return [{ t: "done", id, ...result }];
+      }
+      if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
+        const terms = this.#deps.terminals;
+        if (!terms || !this.#deps.pushSession) return refuse("not_offered");
+        if (name === "term_open") {
+          const terminal = await terms.open(device, sessionId, payload as TerminalOpen, may, (message) => this.#deps.pushSession!(device, sessionId, message));
+          return [{ t: "done", id, terminal }];
+        }
+        const terminal = request.terminal as string;
+        const ok = name === "term_input" ? await terms.input(device, sessionId, terminal, request.data as string)
+          : name === "term_resize" ? await terms.resize(device, sessionId, terminal, request.cols as number, request.rows as number)
+          : await terms.closeOwned(device, sessionId, terminal);
+        return ok ? [{ t: "done", id }] : refuse("no_terminal");
+      }
+      if ((SIM_REQUESTS as readonly string[]).includes(name)) {
+        const sims = this.#deps.simulators;
+        if (!sims) return refuse("not_offered");
+        if (name === "sim_list") {
+          const simulators = await sims.list();
+          const after = may();
+          return after ? refuse(after) : [{ t: "simulators", id, simulators }];
+        }
+        const p = payload as { simulator: string; action: SimAction };
+        const why = await sims.power(p.simulator, p.action, may);
+        if (why) return refuse(why);
+        current.last = this.#deps.now();
+        return [{ t: "done", id }];
+      }
+      if (name === "update") {
+        const p = payload as { now: boolean; turns: string[] };
+        const why = await this.#deps.manage!.update(p.now, p.turns, may, expectedVersion!);
+        return why ? refuse(why) : [{ t: "done", id }];
+      }
+      if (name === "report") {
+        const report = await this.#deps.manage!.report();
+        const after = may();
+        return after ? refuse(after) : [{ t: "report", id, report, connections: this.#deps.devices?.connections() ?? [] }];
+      }
+      if (name === "pair_code") {
+        const pairing = await this.#deps.devices!.pairCode(may);
+        const after = may();
+        return after ? refuse(after) : pairing ? [{ t: "pair_code", id, pairing }] : refuse("not_taken");
+      }
+      if (name === "pair_allow") {
+        const p = payload as { digits: string; grant: Grant };
+        return await this.#deps.devices!.pairAllow(p.digits, p.grant, may) ? [{ t: "done", id }] : refuse("not_taken");
+      }
+      if (name === "set_level") {
+        const p = payload as { device: string; grant: Grant };
+        await this.#deps.devices!.setLevel(p.device, p.grant, may);
+        return [{ t: "done", id }];
+      }
+      if (name === "status" || name === "projects" || name === "picture") {
+        const result = name === "status" ? await work!.status() : name === "projects" ? await work!.projects() : await work!.picture(payload as PictureRequest);
+        const after = may();
+        if (after) return refuse(after);
+        if (result === null) return refuse("no_picture");
+        const reply = { t: name, id, ...(name === "status" ? { status: this.#statusFor(device, result), grant: this.#deps.phones.grant(device), requests: this.requests, binding: askBinding("machine-work", sessionKey) } : name === "projects" ? { projects: result } : { picture: result }) };
+        if (name === "status") this.#watchStatus(device, sessionId, reply);
+        return [reply];
+      }
+      if (name === "revoke") {
+        await this.#deps.revoke!((payload as { device: string }).device);
+      } else if (name === "start") {
+        const result = await work!.start(payload as WorkStart, may);
+        if (!result.ok) return refuse(result.why);
+        current.last = this.#deps.now();
+        return [{ t: "done", id, chat: result.chat }];
+      } else {
+        const { chat, message } = payload as { chat: string; message: string };
+        const why = await work!.send(chat, message, may);
+        if (why) return refuse(why);
+        current.last = this.#deps.now();
+      }
+      return [{ t: "done", id }];
+    };
+    try {
+      // Letting go of control and closing a view take authority away, so they are done whenever they come and with whatever
+      // passkey they carry or lack (`viewQuiet`).
+      if (rule.passkey === "none" || quiet === "release") return await perform();
+      // The exact request and the channel session are signed, so an assertion can authorize neither changed words nor a reconnect.
+      const optionId = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));
+      const bound = { chat: "machine-work", askId: sessionKey, revision: 1, optionId };
+      if (request.passkey !== undefined) return await this.#oneAtATime(device, async () => {
+        const why = await this.#checkPasskey(device, bound, request.passkey);
+        if (why) return refuse(why);
+        return perform();
+      });
+      if (rule.passkey === "session" && current.last !== null && this.#deps.now() >= current.last && this.#deps.now() - current.last < WORK_IDLE_MS) return await this.#oneAtATime(device, async () => {
+        if (current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS) return refuse("passkey_required");
+        return perform();
+      });
+      // A picture only looks, so once the 15 minutes have passed it is refused here and never challenged: nobody answers a
+      // challenge for a poll, and each one issued would hold one of the four places that this device's Allow and Start share
+      // (`DECISION_DEVICE_LIMIT`) for a whole minute.
+      if (quiet === "look") return refuse("passkey_required");
+      const issued = await this.#deps.challenges.issue({ deviceId: device, requestId: askBinding(bound.chat, bound.askId), revision: 1, optionId }, this.#deps.now());
+      return [{ t: "challenge", id, binding: askBinding(bound.chat, bound.askId), revision: 1, option: optionId, nonce: toBase64Url(issued.nonce), expiresAt: issued.expiresAt }];
+    } catch {
+      // Only fixed codes cross the channel; an OS or agent error may contain a path, command or credential.
+      return refuse("not_taken");
+    }
+  }
+
+  /** Moving a project (item 108i; docs/multi-machine.md, part 10 and rule R12). Three names, each with a fixed set of fields for each of
+   *  its steps; a field outside the set refuses the request whole, as it does for every other. Only the two requests that begin a
+   *  move ask for a passkey, each bound to a digest of the list shown (and, for the target, to the folder): `move_out`'s `open` at
+   *  the source, `move_in`'s `open` at the target. Everything after one names the move this machine made for this device and this
+   *  channel, and reads or writes only what the plan names; a move is nobody's else, and an unknown one is `no_move`. Every step is
+   *  checked against this connection's Work on this channel, and again by `moves.ts` after anything it awaited. */
+  async #move(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
+    const moves = this.#deps.moves;
+    if (!moves) return refuse("not_offered");
+    const step = name === "move_list" ? "" : request.step;
+    // Maps, not objects: a step is a word the client chose, and `constructor` or `__proto__` must be no step at all.
+    const fields = typeof step === "string" ? MOVE_FIELDS.get(name)?.get(step) : undefined;
+    if (!fields || Object.keys(request).some((key) => key !== "t" && key !== "id" && !fields.includes(key))) return refuse("malformed");
+    // Every field the step names is there and has its shape, but the passkey (read by the one that checks it) and `move_list`'s
+    // optional branches. What a field means is judged by moves.ts and the shell; this only says what it is.
+    const isCount = (v: unknown): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+    const shape: Record<string, (v: unknown) => boolean> = {
+      project: (v) => text(v) !== null,
+      folder: (v) => text(v) !== null,
+      move: (v) => typeof v === "string" && MOVE_ID.test(v),
+      branches: (v) => Array.isArray(v) && v.length <= MOVE_BRANCHES_MAX && v.every((b) => branchName(b)) && (name !== "move_out" || v.length > 0),
+      part: (v) => MOVE_PARTS.includes(v as MovePart),
+      index: isCount,
+      offset: isCount,
+      digest: isDigest,
+      data: chunkText,
+      plan: (v) => v !== null && typeof v === "object" && !Array.isArray(v),
+      bundle: (v) => v !== null && typeof v === "object" && !Array.isArray(v),
+    };
+    for (const key of fields) {
+      if (key === "passkey" || key === "step") continue;
+      const value = request[key];
+      if (value === undefined ? !(key === "branches" && name === "move_list") : !shape[key]?.(value)) return refuse("malformed");
+    }
+    const project = text(request.project) ?? "";
+    const folder = text(request.folder) ?? "";
+    const branches = Array.isArray(request.branches) ? (request.branches as string[]) : undefined;
+    const part = request.part as MovePart;
+    const sessionKey = JSON.stringify([device, sessionId]);
+    let session = this.#workSessions.get(sessionKey);
+    if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
+    const current = session;
+    // Asked again after every wait: the person can narrow this connection, or the channel can end, at any of them.
+    const may = () => (this.#workSessions.get(sessionKey) === current ? this.#mayAct(device, rule) : "unknown_device");
+    const denied = may();
+    if (denied) return refuse(denied);
+    const road: MoveRoad | null = this.#deps.road?.(device, sessionId) ?? null;
+    try {
+      if (name === "move_list") {
+        const listed = await moves.list(project, branches, may);
+        return listed.ok ? [{ t: "move_list", id, list: listed.list }] : refuse(listed.why);
+      }
+      if (step === "open") {
+        const digest = request.digest as string;
+        // What the machine can refuse before the person is asked to touch anything (a list that changed, a folder that exists, a
+        // move too large for the road) is refused here, so a refusal never costs a touch.
+        const why = name === "move_out" ? await moves.checkOut(project, branches ?? [], digest, road, may) : await moves.checkIn(digest, folder, may);
+        if (why) return refuse(why);
+        const payload = name === "move_out" ? { step: "open", project, branches, digest } : { step: "open", digest, folder };
+        const perform = async (): Promise<Message[]> => {
+          if (name === "move_out") {
+            const opened = await moves.openOut(device, sessionId, project, branches ?? [], digest, road, may);
+            return opened.ok ? [{ t: "done", id, move: opened.move, bundle: opened.bundle }] : refuse(opened.why);
+          }
+          const opened = await moves.openIn(device, sessionId, digest, folder, may);
+          return opened.ok ? [{ t: "done", id, move: opened.move }] : refuse(opened.why);
+        };
+        // The exact request and the channel session are signed, so an assertion can authorize neither another list nor another
+        // folder, and none can be carried to another connection or another reconnect.
+        const optionId = await answerOption(JSON.stringify([name, payload]));
+        const bound = { chat: "machine-work", askId: sessionKey, revision: 1, optionId };
+        if (request.passkey !== undefined) return await this.#oneAtATime(device, async () => {
+          const refused = await this.#checkPasskey(device, bound, request.passkey);
+          if (refused) return refuse(refused);
+          return perform();
+        });
+        const issued = await this.#deps.challenges.issue({ deviceId: device, requestId: askBinding(bound.chat, bound.askId), revision: 1, optionId }, this.#deps.now());
+        return [{ t: "challenge", id, binding: askBinding(bound.chat, bound.askId), revision: 1, option: optionId, nonce: toBase64Url(issued.nonce), expiresAt: issued.expiresAt }];
+      }
+      const moveId = request.move as string;
+      if (name === "move_out") {
+        if (step === "end") { moves.end(device, sessionId, moveId, "out"); return [{ t: "done", id }]; }
+        const read = await moves.readOut(device, sessionId, moveId, part, request.index as number, request.offset as number, may);
+        return read.ok ? [{ t: "move_data", id, part, index: request.index, offset: request.offset, data: read.data, total: read.total }] : refuse(read.why);
+      }
+      if (step === "end") { moves.end(device, sessionId, moveId, "in"); return [{ t: "done", id }]; }
+      if (step === "plan") {
+        const planned = await moves.planIn(device, sessionId, moveId, request.plan, request.bundle, road, may);
+        return planned.ok ? [{ t: "done", id }] : refuse(planned.why);
+      }
+      if (step === "write") {
+        const wrote = await moves.writeIn(device, sessionId, moveId, part, request.index as number, request.offset as number, request.data as string, may);
+        return wrote.ok ? [{ t: "done", id }] : refuse(wrote.why);
+      }
+      const finished = await moves.finishIn(device, sessionId, moveId, may);
+      return finished.ok ? [{ t: "done", id, moved: { name: finished.name } }] : refuse(finished.why);
+    } catch {
+      // Only fixed codes cross the channel; an OS or agent error may contain a path, a command or a credential.
+      return refuse("not_taken");
+    }
+  }
+
+  /** A channel's Work authorization never survives its close, even when this device has another road open. */
+  endSession(device: string, session: string): void {
+    const key = JSON.stringify([device, session]);
+    this.#deps.terminals?.endSession(device, session);
+    this.#deps.views?.endSession(device, session);
+    this.#deps.moves?.endSession(device, session);
+    this.#workSessions.delete(key);
+    const watch = this.#statusWatches.get(key);
+    if (watch?.timer !== null && watch?.timer !== undefined) this.#deps.timers?.clear(watch.timer);
+    this.#statusWatches.delete(key);
+  }
+
+  #statusFor(device: string, status: unknown): unknown {
+    if (!status || typeof status !== "object") return status;
+    const { pairing, ...row } = status as Record<string, unknown>;
+    return this.#deps.phones.grant(device)?.manage && pairing ? { ...row, pairing } : row;
+  }
+
+  #watchStatus(device: string, session: string, reply: Message): void {
+    const key = JSON.stringify([device, session]);
+    const old = this.#statusWatches.get(key);
+    if (old?.timer !== null && old?.timer !== undefined) this.#deps.timers?.clear(old.timer);
+    const { id: _id, ...message } = reply;
+    this.#statusWatches.set(key, { device, session, last: this.#deps.now(), value: JSON.stringify(message), newest: (reply.status as import("./work").MachineStatus).update?.newest ?? null, timer: null, reading: false });
+  }
+
+  /** Coalesce changed rows per channel, preserving its own binding and omitting the pairing code from other grants. */
+  publishStatus(): void {
+    this.#deps.terminals?.enforce();
+    this.#deps.views?.enforce();
+    if (this.#closed || !this.#deps.work || !this.#deps.pushSession) return;
+    for (const [key, watch] of this.#statusWatches) {
+      if (watch.reading || watch.timer !== null) continue;
+      const wait = 5_000 - (this.#deps.now() - watch.last);
+      if (wait > 0) {
+        if (this.#deps.timers) watch.timer = this.#deps.timers.set(() => { watch.timer = null; this.publishStatus(); }, wait);
+        continue;
+      }
+      watch.reading = true;
+      void this.#deps.work.status().then((status) => {
+        if (this.#closed || this.#statusWatches.get(key) !== watch || this.#mayAct(watch.device, { level: "watch", permission: null, passkey: "none" })) return;
+        const message = { t: "status", status: this.#statusFor(watch.device, status), grant: this.#deps.phones.grant(watch.device), requests: this.requests, binding: askBinding("machine-work", key) };
+        const value = JSON.stringify(message);
+        if (value === watch.value) return;
+        watch.last = this.#deps.now(); watch.value = value;
+        watch.newest = status.update?.newest ?? null;
+        this.#deps.pushSession!(watch.device, watch.session, message);
+      }).catch(() => { /* A transient status failure sends no stale or unmasked error. */ }).finally(() => { watch.reading = false; });
+    }
+  }
+
+  /** Whether the device's own record covers `rule`: null when it does, `level` when it does not, and `unknown_device`
+   *  for a record this Mac cannot read, which is never read as Answer. */
+  #covered(deviceId: string, rule: Rule): Refusal | null {
+    const grant = this.#deps.phones.grant(deviceId);
+    if (!grant) return "unknown_device";
+    return covers(grant, rule) ? null : "level";
+  }
+
+  /** This phone's push address, or null to take it away: only ever for the device the channel proved. */
+  #notify(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Message[] {
+    const endpoint = request.endpoint;
+    if (endpoint !== null && typeof endpoint !== "string") return refuse("malformed");
+    if (!this.#deps.notify) return refuse("not_offered");
+    const may = this.#mayAct(deviceId, rule);
+    if (may !== null) return refuse(may);
+    const why = this.#deps.notify(deviceId, endpoint);
+    return why === null ? [{ t: "done", id }] : refuse(why);
   }
 
   #watch(deviceId: string, source: ChatSource): { view: ChatView; cursor: Cursor } {
@@ -236,9 +708,9 @@ export class Server {
     return { source, ask };
   }
 
-  async #allow(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[]): Promise<Message[]> {
+  async #allow(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
     const option = request.option ?? "once";
-    if (option !== "once") return refuse(typeof option === "string" && STAYS_ON_MAC.has(option) ? "stays_on_mac" : "not_offered");
+    if (option !== "once") return refuse(typeof option === "string" && STAYS_ON_MACHINE.has(option) ? "stays_on_mac" : "not_offered");
     const chat = text(request.chat);
     const askId = text(request.ask);
     const revision = request.revision;
@@ -260,14 +732,31 @@ export class Server {
     return this.#oneAtATime(deviceId, async () => {
       const why = await this.#checkPasskey(deviceId, { chat, askId, revision, optionId: "once" }, request.answer);
       if (why !== null) return refuse(why);
-      // The ask may have moved on while the person looked at Face ID: what is allowed must be what they saw.
-      if (!this.#mayAct(deviceId)) return refuse("unknown_device");
+      // The ask may have moved on while the person looked at Face ID: what is allowed must be what they saw, by a phone
+      // still paired and still at a level that allows it.
+      const may = this.#mayAct(deviceId, rule);
+      if (may !== null) return refuse(may);
       const found = this.#approval(chat, askId);
       if (typeof found === "string") return refuse(found);
       if (found.ask.revision !== revision) return refuse("changed");
       const taken = await this.#deps.actions.allowOnce(chat, askId, deviceId);
-      return taken === null ? [{ t: "done", id }] : refuse("not_taken");
+      return taken === null ? [{ t: "done", id }] : refuse(this.#notTaken(chat, askId));
     });
+  }
+
+  /** Why an Allow or a No the Mac did not take was not. The Mac lets one answer at a time through for an ask (item 163e), so a phone
+   *  that lost to its card, a notification or another window finds the ask closed now and is told so, as it is told of any closed ask,
+   *  never "done" for an answer that was not its own. An ask still waiting is one the Mac could not take it for. */
+  #notTaken(chat: string, askId: string): Refusal {
+    const found = this.#approval(chat, askId);
+    return typeof found === "string" ? found : "not_taken";
+  }
+
+  /** Spends the challenge a refused passkey answer names, when it waits for this device (`DecisionChallenges.spend`). */
+  #spendUnchecked(deviceId: string, raw: unknown): void {
+    const body = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Message) : null;
+    const challengeId = text(body?.challengeId, 64);
+    if (challengeId !== null) this.#deps.challenges.spend(challengeId, deviceId);
   }
 
   /** Runs one device's step two after its earlier ones, so its passkey counters are stored in the order checked. */
@@ -331,7 +820,7 @@ export class Server {
     return given === null ? null : { answer: given, bound: given };
   }
 
-  async #reply(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[]): Promise<Message[]> {
+  async #reply(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
     const chat = text(request.chat);
     const askId = text(request.ask);
     const source = chat === null ? null : this.#deps.chats.get(chat);
@@ -346,9 +835,10 @@ export class Server {
       if (typeof found === "string") return refuse(found);
       if (request.revision !== found.ask.revision || !this.#projector.wasShown(deviceId, chat, askId, found.ask.revision)) return refuse("changed");
       if (!found.ask.offers.includes("deny")) return refuse("not_offered");
-      if (!this.#mayAct(deviceId)) return refuse("unknown_device");
+      const may = this.#mayAct(deviceId, rule);
+      if (may !== null) return refuse(may);
       const why = await this.#deps.actions.decline(chat, askId, deviceId);
-      return why === null ? [{ t: "done", id }] : refuse("not_taken");
+      return why === null ? [{ t: "done", id }] : refuse(this.#notTaken(chat, askId));
     }
     // An answer steers the agent as much as an Allow, so it takes the same challenge, bound to the exact words.
     if (!ask.open) return refuse("ask_closed");
@@ -371,7 +861,8 @@ export class Server {
     return this.#oneAtATime(deviceId, async () => {
       const why = await this.#checkPasskey(deviceId, { chat, askId, revision, optionId }, request.passkey);
       if (why !== null) return refuse(why);
-      if (!this.#mayAct(deviceId)) return refuse("unknown_device");
+      const may = this.#mayAct(deviceId, rule);
+      if (may !== null) return refuse(may);
       const found = this.#question(chat, askId);
       if (typeof found === "string") return refuse(found);
       if (found.revision !== revision) return refuse("changed");
@@ -380,19 +871,22 @@ export class Server {
     });
   }
 
-  async #stop(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[]): Promise<Message[]> {
+  async #stop(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
     const chat = text(request.chat);
     const source = chat === null ? null : this.#deps.chats.get(chat);
     if (!source) return refuse("no_chat");
     if (!source.working) return refuse("no_turn");
-    if (!this.#mayAct(deviceId)) return refuse("unknown_device");
+    const may = this.#mayAct(deviceId, rule);
+    if (may !== null) return refuse(may);
     const why = await this.#deps.actions.stop(source.key);
     return why === null ? [{ t: "done", id }] : refuse("not_taken");
   }
 
-  /** Checked again right before acting: the phone may have been unpaired, or the switch turned off, while this waited. */
-  #mayAct(deviceId: string): boolean {
-    return !this.#closed && this.#deps.phones.has(deviceId);
+  /** Checked again right before acting: the phone may have been unpaired, or narrowed to a level that no longer allows
+   *  this, or the switch turned off, while this waited. Null when it may act; otherwise why not. */
+  #mayAct(deviceId: string, rule: Rule): Refusal | null {
+    if (this.#closed || !this.#deps.phones.has(deviceId)) return "unknown_device";
+    return this.#covered(deviceId, rule);
   }
 
   #advance(chat: string, watched: { view: ChatView; devices: Set<string> }, view: ChatView): { event: ChatEvent; cursor: Cursor }[] {
@@ -408,6 +902,7 @@ export class Server {
   /** The store changed: each chat a phone has open is projected again, its changes numbered in the journal and sent, as
    *  they happen, to every device watching it. */
   publish(): void {
+    this.publishStatus();
     for (const [chat, watched] of this.#watched) {
       const source = this.#deps.chats.get(chat);
       if (!source) continue;
@@ -424,6 +919,11 @@ export class Server {
    *  revisions stay (only asks gone from the store let go of what they showed), so a phone that comes back cannot answer
    *  an ask that changed while it was away at the revision it saw before. */
   left(deviceId: string): void {
+    this.#deps.terminals?.endSession(deviceId);
+    this.#deps.views?.endSession(deviceId);
+    this.#deps.moves?.endSession(deviceId);
+    for (const watch of this.#statusWatches.values()) if (watch.device === deviceId) this.endSession(deviceId, watch.session);
+    for (const [key, session] of this.#workSessions) if (session.device === deviceId) this.#workSessions.delete(key);
     for (const [chat, watched] of this.#watched) {
       watched.devices.delete(deviceId);
       if (watched.devices.size === 0) {
@@ -437,9 +937,15 @@ export class Server {
   /** Everything ends: the switch went off. */
   clear(): void {
     this.#closed = true;
+    this.#deps.terminals?.clear();
+    this.#deps.views?.clear();
+    this.#deps.moves?.clear();
     this.#watched.clear();
     this.#journal.clear();
     this.#decisionChains.clear();
+    this.#workSessions.clear();
+    for (const watch of this.#statusWatches.values()) if (watch.timer !== null) this.#deps.timers?.clear(watch.timer);
+    this.#statusWatches.clear();
   }
 
   /** The chats a device watches, for tests. */

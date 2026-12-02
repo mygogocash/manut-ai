@@ -7,8 +7,8 @@
 import { useSyncExternalStore } from "react";
 import { changes } from "../../lib/changes";
 
-export type ConfigFrom = "home" | "local" | "project" | "plugin";
-export type ConfigState = "on" | "off" | "ask";
+type ConfigFrom = "home" | "local" | "project" | "plugin";
+type ConfigState = "on" | "off" | "ask";
 export type SeenStatus = "connected" | "failed" | "needs_auth" | "pending" | "off" | "other";
 
 export interface ConfigItem {

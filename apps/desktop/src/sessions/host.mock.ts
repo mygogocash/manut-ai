@@ -1,21 +1,24 @@
 // The mock session host for the browser and e2e: echoes terminal typing and answers chats with the same events as the shell. Split out of host.ts (item 125c); host.ts re-exports it.
-import { AGENTS, acpRow, agentDef, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
+import { readFiles, readFile, readSearch, relativeFile } from "../code/fileRead";
+import { AGENTS, acpRow, agentDef, asksFirst, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { MockTurnFiles, type MockTurnGlobals, type TurnFilesHost } from "./turnFiles";
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
 import { withMine, type RegistryList } from "../settings/agents/acpRegistry";
 import type { AskTool } from "../lib/protocol";
-import { t } from "../i18n";
 import { steersOf } from "./controls";
 import { withoutHelperPolicy } from "../jobs/helperPolicy";
 import { withoutReachNote } from "../jobs/reachList";
 import { readHelperBrief } from "../jobs/helperBrief";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
+import { KEPT_GONE, KEPT_UNREACHABLE, plainModes, type DaemonAdopted, type DaemonHeld, type DaemonQuit, type DaemonQuitAsk, type DaemonStatus, type DaemonStopAnswer } from "./term/daemon";
 import { type GitView } from "../code/moved";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
-import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved } from "../code/laneBranch";
+import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type LaneSource, type ProjectBranch } from "../code/laneBranch";
+import { readLaneFolder, readLaneReview } from "../code/laneFolder";
+import { readLaneRemote } from "../code/laneRemote";
 import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
 import { readPulled, readTools, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
@@ -57,9 +60,14 @@ export interface MockCall {
     | "power.busy"
     | "lane.worktree"
     | "lane.helper"
+    | "lane.fork"
     | "lane.land"
     | "lane.takeBack"
     | "lane.remove"
+    | "lane.file.save"
+    | "lane.file.create"
+    | "lane.file.rename"
+    | "lane.file.remove"
     | "lane.root"
     | "lane.release"
     | "lane.clean"
@@ -78,9 +86,20 @@ export interface MockCall {
     | "buddy.closeAll"
     | "buddy.file"
     | "providers"
-    | "providerSave";
+    | "providerSave"
+    | "daemon.status"
+    | "daemon.adopt"
+    | "daemon.stopAll"
+    | "daemon.set"
+    | "daemon.quit";
   /** editor: the id of the editor the folder `cwd` was opened in */
   editor?: string;
+  /** daemon.stopAll: the number the card named; daemon.quit: the answer and whether it was saved; daemon.set: what it set */
+  expected?: number;
+  answer?: string;
+  always?: boolean;
+  on?: boolean;
+  quit?: DaemonQuit;
   /** providerSave: the fields the patch named (never a variable's value) */
   fields?: string[];
   id?: number | string;
@@ -95,6 +114,10 @@ export interface MockCall {
   cols?: number;
   rows?: number;
   resume?: string;
+  /** chat.start: the conversation was asked to be copied (`resume` names the source), and the permission mode it started in; a
+   *  copy always starts in Ask, as the shell's `start_agent_fork_mine_in` does (item 157) */
+  fork?: boolean;
+  mode?: string;
   /** start: the id manut made for a new Claude Code conversation (`--session-id`) */
   sessionId?: string;
   account?: string;
@@ -105,6 +128,8 @@ export interface MockCall {
   name?: string;
   size?: number;
   path?: string;
+  /** lane.file.rename: the relative destination, never file contents. */
+  to?: string;
   keep?: string[];
   /** lane.helper: the lead lane's folder a helper lane was made from, and its job (item 102f) */
   lead?: string;
@@ -118,6 +143,8 @@ export interface MockCall {
    *  lane.clean: the folders a session still held */
   root?: string;
   remote?: boolean;
+  source?: LaneSource;
+  sparse?: string[];
   held?: string[];
   /** main.moved: the paths whose two diffs were asked for */
   show?: string[];
@@ -157,7 +184,7 @@ const MOCK_ACP: readonly AcpRow[] = mockAcpAgents;
 const PROMPT = "\x1b[2m›\x1b[0m ";
 
 /** One step of a mock terminal's output: a message handed to the terminal (`feed`), or its acknowledgement. */
-export interface MockFlow {
+interface MockFlow {
   op: "feed" | "ack";
   id: number;
   bytes: number;
@@ -171,8 +198,10 @@ const FLOOD_MESSAGE = `${"build output ".repeat(5).slice(0, 62)}\r\n`.repeat(102
 
 /** What Settings › Worktrees asks of a new lane: where its folder is made ("" is the default) and whether it starts from the remote. */
 export interface LaneStart {
+  source?: LaneSource;
   root: string;
   remote: boolean;
+  sparse?: string[];
   /** Item 114: the lane is made with nobody there (a workflow by the clock). The shell then reads the repository's own config
    *  first, as the automatic pull does, and answers `config:<setting>` instead of making anything when it names a program or
    *  another address. A lane the person starts themselves never sets it. */
@@ -192,7 +221,30 @@ export interface MockLane {
   helper?: { job: string; lead: string };
 }
 
+/** What e2e stages for one lane's folder (item 146): the shell's own answers to `lane_diff`, `lane_review` and `lane_remote`. */
+export interface StagedFolder {
+  diff?: unknown;
+  review?: unknown;
+  remote?: unknown;
+  files?: unknown;
+  contents?: Record<string, unknown>;
+  search?: Record<string, unknown>;
+}
+
+/** What the mock terminal helper keeps (`window.__manutMockDaemon`, e2e): `screen` is what an adopted terminal shows first. */
+export interface MockDaemon {
+  /** the saved switch (unset: off) and quit answer (unset: ask) */
+  on?: boolean;
+  quit?: DaemonQuit;
+  version?: string;
+  held: (DaemonHeld & { screen?: string })[];
+}
+
 export type MockGlobals = MockTurnGlobals & {
+  /** e2e: the mock terminal helper (item 153f); none = the shell says nothing of one, as an older shell does */
+  __manutMockDaemon?: MockDaemon;
+  /** e2e: the shell asks at a quit (`daemon-quit-ask`): calls what listens, with how many terminals and agents run */
+  __manutMockQuitAsk?: (ask: DaemonQuitAsk) => void;
   /** Free bytes the mock's disk watch reads (src/lib/disk.ts); unset = 100 GB. */
   __manutDiskFree?: number;
   __manutPickFolder?: string | null;
@@ -207,6 +259,13 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: every message a mock terminal's program printed and every acknowledgement of one, in the order they happened */
   __manutSessionFlow?: MockFlow[];
   __manutMockAgents?: AgentId[];
+  /** A kept native lane's output, supplied only by daemon lifecycle tests; `exit`: it ended while the app was away. */
+  __manutMockKeptChats?: Record<string, { events: ChatEvent[]; history_missing?: boolean; idle?: boolean; exit?: number | null }>;
+  __manutMockDaemonOn?: boolean;
+  /** The helper cannot be asked although the switch is on (a refused hand-over, two failed starts, a connection that died). */
+  __manutMockLaneUnreachable?: boolean;
+  /** The helper's list or attach fails partway through a start with this error (a 5 s or 60 s wait that ran out). */
+  __manutMockLaneFails?: string;
   /** e2e: Hermes is here and `omh` is not (the oh-my-hermes row reads "Hermes" and opens a Hermes chat) */
   __manutMockNoOmh?: boolean;
   /** e2e: the next file saves fail with this message */
@@ -218,10 +277,13 @@ export type MockGlobals = MockTurnGlobals & {
   __manutMockImport?: Partial<Record<ImportApp, ImportProfile[]>>;
   /** e2e: the branch of each folder (none = not a repository) */
   __manutBranches?: Record<string, string>;
+  __manutProjectBranches?: Record<string, ProjectBranch[]>;
   /** e2e: the names of branches that exist already, so a lane's branch of that name is made with a number after it */
   __manutMockTaken?: string[];
   /** e2e: the lanes' working folders the mock shell made (its records), as `lane_list` lists them */
   __manutLanes?: MockLane[];
+  /** e2e: the shell's answers for a lane's folder (`lane_diff`, `lane_review`, `lane_remote`), by worktree, `*` for any lane (item 146) */
+  __manutLaneFolder?: Record<string, StagedFolder>;
   /** e2e: this computer's memory in bytes, as the shell reads `hw.memsize` (item 102h); unset = 8 GB, the smallest Mac; null = it
    *  could not be read */
   __manutMemory?: number | null;
@@ -240,6 +302,7 @@ export type MockGlobals = MockTurnGlobals & {
   __manutLaneUnpushed?: Record<string, number>;
   /** e2e: the remote branch (`origin/main`) a folder's base starts a lane from when asked to; a folder left out has no remote */
   __manutRemoteFrom?: Record<string, string>;
+  __manutSparseError?: Record<string, string>;
   /** e2e: what the shell says of git, gh and glab for Settings › Source control (its `source_tools` answer) */
   __manutSourceTools?: unknown;
   /** e2e: what a pull of each project's default branch answers, by folder (the shell's `source_pull` answer) */
@@ -282,6 +345,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutEditors?: { id: string; label: string }[];
   /** e2e: the text the mock shell refuses an Open in editor with */
   __manutEditorFails?: string;
+  /** e2e: the files, from the folder, that exist in every session's folder (the default is `MOCK_FILES`). */
+  __manutFiles?: string[];
   /** e2e: the conversations Claude Code and Codex keep (none = the built-in ones) */
   __manutPastChats?: PastChat[];
   /** e2e: reads of those conversations, apart from the session calls (opening the + menu lists them) */
@@ -294,6 +359,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutImportLooks?: number;
   /** e2e: the conversation each mock pty's Codex holds open (pty id -> UUID), as a real Codex once its rollout exists */
   __manutMockCodexOwn?: Record<number, string>;
+  /** A stand-in lifecycle record for each mock PTY. No real agent or settings file is used. */
+  __manutMockTerminalState?: Record<number, import("./terminalState").TerminalState>;
   /** e2e: the Dock / taskbar count manut last set */
   __manutBadge?: number;
   /** e2e: the mock's copy of manut's custom-agents file (`agents` of `~/.manut/custom-agents.json`, as written) */
@@ -326,7 +393,7 @@ export type MockGlobals = MockTurnGlobals & {
 };
 
 /** What the mock keeps for one agent on Settings › Providers, as the shell's file does. */
-export interface MockProvider {
+interface MockProvider {
   off?: boolean;
   name?: string;
   path?: string;
@@ -339,6 +406,9 @@ export interface MockProvider {
 const MOCK_PROGRAMS: Record<string, string> = { "cursor-agent": "/opt/homebrew/bin/cursor-agent", "acme-agent": "/opt/homebrew/bin/acme-agent", "stub-acp": "/usr/local/bin/stub-acp" };
 
 /** The mock's past conversations: two Claude Code and one Codex conversation in the e2e folders. */
+/** The files the mock shell finds in a session's folder (item 148), from the folder: what a terminal may link to. */
+const MOCK_FILES = ["src/app.ts", "src/checkout/cart.ts", "README.md"];
+
 const MOCK_EDITORS = [
   { id: "vscode", label: "Visual Studio Code" },
   { id: "cursor", label: "Cursor" },
@@ -392,9 +462,16 @@ export class MockHost implements SessionHost, BuddyHost {
   async reset() {
     this.log({ op: "reset" });
     this.live.clear();
+    // like the shell's reset: what the helper keeps is let go of and runs on, and the new page adopts it
+    for (const h of this.g.__manutMockDaemon?.held ?? []) {
+      h.attached = false;
+      h.local = null;
+    }
+    this.adopted.clear();
     for (const c of this.chats.values()) c.stop();
     this.chats.clear();
   }
+  async daemonEnabled() { return this.g.__manutMockDaemonOn === true; }
   async agents(): Promise<AgentInfo[]> {
     const installed = this.g.__manutMockAgents ?? ["claude", "codex", "omh"];
     const noOmh = !!this.g.__manutMockNoOmh;
@@ -419,7 +496,9 @@ export class MockHost implements SessionHost, BuddyHost {
     const custom = !!a.acp && "custom" in a.acp && !!a.acp.custom;
     const builtin = !custom;
     const args = p.args ?? [];
-    const fixed = a.acp?.args ?? (a.id === "claude" ? ["-p", "--input-format", "stream-json"] : a.id === "codex" ? ["app-server"] : []);
+    // oh-my-pi's chat and terminal start in its asking mode, as the shell's `chat_args` and `terminal_args` name it (item 139)
+    const fixed = a.acp?.args ?? (a.id === "claude" ? ["-p", "--input-format", "stream-json"] : a.id === "codex" ? ["app-server"] : a.id === "omp" ? ["--mode", "rpc", "--approval-mode=always-ask", "--no-extensions", "--no-lsp"] : []);
+    const termFixed = a.id === "omp" ? ["--approval-mode=always-ask"] : [];
     const found = a.path;
     return {
       id: a.id,
@@ -441,7 +520,8 @@ export class MockHost implements SessionHost, BuddyHost {
       version: versionAgent(a.id),
       signin: a.id === "claude" || a.id === "codex" || signinAgent(a.id),
       chat: found && (a.mode ?? "chat") === "chat" && a.id !== "dsh" ? [found, ...(custom ? (a.acp?.args ?? []) : fixed), ...(custom ? [] : args)].join(" ") : null,
-      terminal: found && !custom && a.id !== "dsh" ? [found, ...args].join(" ") : null,
+      // none for pi and OmO, which the app starts nowhere (providers.rs `view_of`, item 170)
+      terminal: found && !custom && a.id !== "dsh" && asksFirst(a.id) ? [found, ...termFixed, ...args].join(" ") : null,
     };
   }
   async providers(): Promise<ProviderView[]> {
@@ -618,6 +698,85 @@ export class MockHost implements SessionHost, BuddyHost {
     this.disk.heard.add(fn);
     return () => void this.disk.heard.delete(fn);
   }
+
+  // ---- the terminal helper (src-tauri/src/term_daemon/page.rs), over `__manutMockDaemon` --------------------------------------------
+  /** A terminal this page started is the helper's when the helper is on: it is listed, and held by this page under its id. */
+  private keep(id: number, agent: string, cwd: string, cols: number, rows: number) {
+    const d = this.daemon();
+    if (!d?.on) return;
+    const digits = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    const held = `s${id}-${digits}`;
+    d.held.push({ id: held, label: agent, folder: cwd, startedAtMs: Date.now(), cols, rows, running: true, exitCode: null, attached: true, local: id, screen: "" });
+    this.adopted.set(held, id);
+  }
+  /** the helper's id of each kept terminal this page has adopted, to the mock pty's id */
+  private adopted = new Map<string, number>();
+  private daemon(): MockDaemon | undefined {
+    return this.g.__manutMockDaemon;
+  }
+  async daemonStatus(): Promise<DaemonStatus | null> {
+    this.log({ op: "daemon.status" });
+    const d = this.daemon();
+    if (!d) return null;
+    const on = !!d.on;
+    // like the shell: what the helper keeps is read only while the switch is on
+    const held: DaemonHeld[] = on ? d.held.map(({ screen: _, ...h }) => ({ ...h, local: this.adopted.get(h.id) ?? h.local ?? null })) : [];
+    return { enabled: on, state: on ? "running" : "off", version: on ? (d.version ?? "0.1.1") : null, sessions: held.filter((h) => h.running).length, quit: d.quit ?? "ask", held };
+  }
+  async daemonAdopt(id: string, onData: (d: Uint8Array | string) => void, onExit: (c: number | null) => void): Promise<DaemonAdopted> {
+    this.log({ op: "daemon.adopt", id });
+    const d = this.daemon();
+    const kept = d?.on ? d.held.find((h) => h.id === id) : undefined;
+    if (!d || !kept) throw new Error("gone");
+    const n = nextMockPty();
+    const out = (text: string) => onData(text);
+    // as the shell: the terminal is the page's now, and what the program prints later comes on the channel
+    kept.attached = true;
+    if (kept.running) {
+      this.live.set(n, { agent: kept.label, line: "", out, exit: onExit });
+      this.adopted.set(kept.id, n);
+    } else setTimeout(() => onExit(kept.exitCode), 0);
+    return { id: n, label: kept.label, folder: kept.folder, cols: kept.cols, rows: kept.rows, startedAtMs: kept.startedAtMs, dropped: 0, running: kept.running, modes: plainModes(), replay: utf8.encode(kept.screen ?? "") };
+  }
+  async daemonStopAll(expected: number): Promise<DaemonStopAnswer> {
+    this.log({ op: "daemon.stopAll", expected });
+    const d = this.daemon();
+    if (!d?.on) return { result: "no_helper" };
+    const running = d.held.filter((h) => h.running).length;
+    // the shell's rule (S9): only the number the card named
+    if (running !== expected) return { result: "count_changed", now: running };
+    // each terminal this page has adopted hears one exit with no code, as the shell's `stop` sends
+    for (const h of d.held) {
+      const n = this.adopted.get(h.id);
+      const s = n === undefined ? undefined : this.live.get(n);
+      if (s && n !== undefined) {
+        this.live.delete(n);
+        setTimeout(() => s.exit(null), 0);
+      }
+    }
+    this.adopted.clear();
+    d.held = [];
+    return { result: "stopped", ended: running };
+  }
+  async daemonSet(patch: { on?: boolean; quit?: DaemonQuit }) {
+    this.log({ op: "daemon.set", ...(patch.on !== undefined ? { on: patch.on } : {}), ...(patch.quit ? { quit: patch.quit } : {}) });
+    const d = (this.g.__manutMockDaemon ??= { held: [] });
+    if (patch.on !== undefined) d.on = patch.on;
+    if (patch.quit) d.quit = patch.quit;
+    return { enabled: !!d.on, quit: d.quit ?? "ask" };
+  }
+  async daemonQuit(answer: "keep" | "stop" | "cancel", always?: boolean) {
+    this.log({ op: "daemon.quit", answer, always: always === true });
+    if (always && answer !== "cancel" && this.g.__manutMockDaemon) this.g.__manutMockDaemon.quit = answer;
+  }
+  private quitHeard = new Set<(ask: DaemonQuitAsk) => void>();
+  onDaemonQuitAsk(fn: (ask: DaemonQuitAsk) => void) {
+    this.quitHeard.add(fn);
+    this.g.__manutMockQuitAsk = (ask) => {
+      for (const f of this.quitHeard) f(ask);
+    };
+    return () => void this.quitHeard.delete(fn);
+  }
   async home() {
     return "/home/you";
   }
@@ -630,6 +789,8 @@ export class MockHost implements SessionHost, BuddyHost {
     if (link !== undefined && agent !== "omh") throw new Error(`${agent} sessions are not given a terminal link`);
     const id = nextMockPty();
     this.log({ op: "start", id, agent, cwd, cols, rows, ...(resume ? { resume } : {}), ...(sessionId ? { sessionId } : {}), ...(link ? { link } : {}), ...(account ? { account } : {}) });
+    // the shell's own refusal where every start passes (sessions::launch_with, item 170): pi and OmO never start, in its words
+    if (!asksFirst(agent)) throw new Error(`${agentDef(agent).label} does not ask before it runs a command or changes a file, so Manut AI does not start it.`);
     if (this.g.__manutMockMissing?.includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
     // as Claude Code: `--session-id` of a conversation it wrote is refused, `--resume` of one it never wrote too
     const convs = agent === "claude" ? this.convs() : {};
@@ -653,6 +814,7 @@ export class MockHost implements SessionHost, BuddyHost {
       onData(d);
     };
     this.live.set(id, { agent, line: "", out, exit: onExit, ...(conv ? { conv } : {}) });
+    this.keep(id, agent, cwd, cols, rows);
     mockPtyOut(id, out);
     setTimeout(() => {
       // a continued Claude Code shows the conversation so far (its first message) above the prompt
@@ -742,17 +904,50 @@ export class MockHost implements SessionHost, BuddyHost {
   async close(id: number) {
     this.log({ op: "close", id });
     this.live.delete(id);
+    // a program the helper kept for it goes with it, as a close ends the program
+    const d = this.daemon();
+    for (const [heldId, n] of [...this.adopted]) {
+      if (n !== id) continue;
+      this.adopted.delete(heldId);
+      if (d) d.held = d.held.filter((h) => h.id !== heldId);
+    }
   }
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
   private chats = new Map<number, MockChat>();
-  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string) {
+  private keptChats = new Map<number, (event: ChatEvent) => void>();
+  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, savedKept?: boolean) {
+    if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
+    // as the shell's `try_attach_lane`: a session the page saved as kept, or comes back to, starts nothing when the helper cannot be
+    // asked (the switch off, a refused hand-over), never a second agent beside a kept one
+    if (session && (agent === "claude" || agent === "codex") && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
+    // as `try_attach_lane` when the helper is asked and its list or attach fails partway: the start fails with the shell's own words
+    if (session && (agent === "claude" || agent === "codex") && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
+    if (fork) mode = agent === "claude" ? "default" : "ask";
     const id = ++this.next;
-    this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}) });
+    this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
+    // as the shell's `start_lane_with`: a Claude Code or Codex session still kept by the helper is handed back by any
+    // start of that session, never started beside it; only an adoption-only start fails when there is none. A helper that cannot be
+    // asked hands nothing back, so a start that does not say the session is kept starts afresh, as the shell's does
+    const kept = session && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && (agent === "claude" || agent === "codex") ? this.g.__manutMockKeptChats?.[session] : undefined;
+    if (kept) {
+      delete this.g.__manutMockKeptChats![session!];
+      this.keptChats.set(id, onEvent);
+      onEvent({ event: "session.kept", history_missing: kept.history_missing === true, idle: kept.idle === true, adopted: true });
+      for (const event of kept.events) onEvent({ ...event, replay: true });
+      if (!kept.history_missing && kept.exit === undefined) onEvent({ event: "session.live" });
+      if (kept.exit !== undefined) {
+        this.keptChats.delete(id);
+        onEvent({ event: "exit", code: kept.exit, error: "" });
+      }
+      return id;
+    }
+    if (adoptOnly) throw new Error(KEPT_GONE);
     // as the shell's `start_mode`: a mode the agent does not offer starts nothing, and none is its careful one (item 89)
     if (mode !== undefined && !(MOCK_MODES[agent] ?? []).includes(mode)) throw new Error(MOCK_MODES[agent] ? `not a mode Manut AI offers: ${mode}` : `${agent} has no permission mode here (${mode})`);
-    const c = new MockChat(agent, onEvent, resume, cwd, {
+    const c = new MockChat(agent, onEvent, fork ? undefined : resume, cwd, {
       mode: mode ?? MOCK_CAREFUL[agent],
+      fork,
       noChat: !!this.g.__manutMockNoChat?.includes(agent),
       // the generic ACP agents are signed out on the mock host unless a test signs them in, as on a fresh Mac; a
       // person's own agent answers unless a test signs it out
@@ -768,12 +963,19 @@ export class MockHost implements SessionHost, BuddyHost {
   }
   async chatInput(id: number, input: ChatInput) {
     this.log({ op: "chat.input", id, input });
+    const kept = this.keptChats.get(id);
+    if (kept) {
+      if (input.kind === "approve") kept({ event: "approval.resolved", request_id: input.request_id, choice: input.choice });
+      if (input.kind === "clarify") kept({ event: "clarify.resolved", request_id: input.request_id, answer: input.answer });
+      return;
+    }
     const c = this.chats.get(id);
     if (!c) throw new Error("no such session");
     c.input(input);
   }
   async chatClose(id: number) {
     this.log({ op: "chat.close", id });
+    if (this.keptChats.delete(id)) return;
     this.chats.get(id)?.stop();
     this.chats.delete(id);
   }
@@ -910,10 +1112,16 @@ export class MockHost implements SessionHost, BuddyHost {
    *  `__manutMockTaken` the names that exist already, and `__manutLanes` the folders made, as the shell's records. */
   async laneWorktree(cwd: string, names: string[], start?: LaneStart): Promise<LaneMade> {
     const folders = (this.g.__manutBranches ??= { "/home/you/code/manut": "feat/session-controls" });
-    const base = folders[cwd];
-    if (!base) throw new Error("not_a_repository");
+    const source = start?.source;
+    const selected = source?.kind === "branch" ? source.branch : source?.kind === "pull" ? `manut/${source.source === "github" ? "pr" : "mr"}-${source.number}` : undefined;
+    const current = folders[cwd];
+    if (!current) throw new Error("not_a_repository");
     const taken = (this.g.__manutMockTaken ??= []);
-    const branch = names.find((n) => !taken.includes(n));
+    // As lane_source.rs does (item 147): a chosen branch no folder holds is the lane's own branch, and the lane is made from the
+    // developer's, as ever; one a folder holds gets a branch of the usual name, made from it.
+    const busy = !!selected && Object.values(folders).includes(selected);
+    const base = busy ? selected : current;
+    const branch = selected && !busy ? selected : names.find((n) => !taken.includes(n));
     if (!branch) throw new Error("taken");
     const lanes = (this.g.__manutLanes ??= []);
     const project = (cwd.split("/").filter(Boolean).pop() ?? "project").replace(/[^A-Za-z0-9._-]+/g, "-");
@@ -924,11 +1132,14 @@ export class MockHost implements SessionHost, BuddyHost {
     taken.push(branch);
     folders[worktree] = branch;
     lanes.unshift({ worktree, dir: worktree, branch, base, project: cwd, made: Math.floor(Date.now() / 1000) });
-    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote } : {}) });
+    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote, source, ...(start.sparse?.length ? { sparse: [...start.sparse] } : {}) } : {}) });
     // e2e: `__manutRemoteFrom` names the remote branch a folder's base has; without one a lane asked to start from the remote
     // says the folder has no remote
     const remoteFrom = start?.remote ? (this.g.__manutRemoteFrom?.[cwd] ?? "") : "";
-    return { branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
+    return { ...(start?.sparse?.length && this.g.__manutSparseError?.[cwd] ? { sparse_error: this.g.__manutSparseError[cwd] } : {}), branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: busy ? "branch_taken" : start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
+  }
+  async laneBranches(cwd: string): Promise<ProjectBranch[]> {
+    return this.g.__manutProjectBranches?.[cwd] ?? [...new Set([this.g.__manutBranches?.[cwd], ...(this.g.__manutMockTaken ?? [])].filter((b): b is string => !!b))].map((branch) => ({ branch, remote: "" }));
   }
   /** As the shell lands a helper lane's work (src-tauri/src/lane_land.rs): e2e sets `__manutMockLanded[helper]` to the answer, else
    *  it landed one file; `__manutMockLandRefused` rejects the next landing with that code. */
@@ -944,6 +1155,27 @@ export class MockHost implements SessionHost, BuddyHost {
   async laneTakeBack(helper: string): Promise<{ files: string[]; filesTotal: number }> {
     this.log({ op: "lane.takeBack", helper });
     return { files: ["src/a.ts"], filesTotal: 1 };
+  }
+  /** As the shell does it (src-tauri/src/lane_helper.rs `fork`, item 157): a copy of a lane folder the mock shell made, on the first of
+   *  `names` no branch has, in a folder beside the source's, with no helper or landing relationship. The snapshot itself is the
+   *  shell's: here the folder is only listed, and the source's own record is left as it was. */
+  async laneForkWorktree(source: string, names: string[]): Promise<LaneMade> {
+    const lanes = (this.g.__manutLanes ??= []);
+    const rec = lanes.find(l => l.worktree === source);
+    if (!rec) throw new Error("not_a_lane");
+    if (!names.length || names.some(n => !isLaneBranch(n))) throw new Error("bad_name");
+    const taken = (this.g.__manutMockTaken ??= []);
+    const branch = names.find(n => !taken.includes(n));
+    if (!branch) throw new Error("taken");
+    const worktree = `${source.slice(0, source.lastIndexOf("/"))}/${branch.slice(branch.lastIndexOf("/") + 1)}`;
+    const dir = rec.dir && rec.dir.startsWith(`${source}/`) ? `${worktree}${rec.dir.slice(source.length)}` : worktree;
+    taken.push(branch);
+    (this.g.__manutBranches ??= {})[dir] = branch;
+    // as the shell does it: the copy keeps the source's own base (what the source was made from), not the source's branch, which a
+    // pull request could never go into (src-tauri/src/lane_helper.rs `make_snapshot`)
+    lanes.unshift({ worktree, dir, branch, base: rec.base, project: rec.project, made: Math.floor(Date.now() / 1000) });
+    this.log({ op: "lane.fork", cwd: source, branch, path: worktree });
+    return { branch, base: rec.base, dir, worktree, left: 0, from: "", local: "", config: 0, stayed: 0 };
   }
   /** As the shell does it (src-tauri/src/lane_helper.rs, item 102f): only for a lane folder the mock shell made that is not itself a
    *  helper lane's, on the first `<lead>-help-<n>` no branch has, in a folder beside the lead's, its record naming the job and the
@@ -1140,6 +1372,8 @@ export class MockHost implements SessionHost, BuddyHost {
     const unpushed = this.g.__manutLaneUnpushed?.[worktree] ?? 0;
     if (changed > 0) return { removed: false, kept: "changes", changed, unpushed: null };
     if (unpushed > 0) return { removed: false, kept: "unpushed", changed: 0, unpushed };
+    const { requestLaneScripts } = await import("../code/laneScripts");
+    await requestLaneScripts(worktree, "teardown");
     this.g.__manutLanes = (this.g.__manutLanes ?? []).filter((l) => l !== lane);
     this.log({ op: "lane.release", path: worktree });
     return { removed: true, kept: null, changed: null, unpushed: null };
@@ -1174,15 +1408,88 @@ export class MockHost implements SessionHost, BuddyHost {
     const changed = this.g.__manutLaneChanged?.[worktree] ?? 0;
     const ahead = ask.branch ? (this.g.__manutLaneAhead?.[worktree] ?? 0) : null;
     if ((changed > 0 && changed !== ask.changed) || (ask.branch && ahead !== ask.ahead && ahead !== 0)) return { removed: false, deleted: false, changed, ahead, error: null };
+    const { requestLaneScripts } = await import("../code/laneScripts");
+    await requestLaneScripts(worktree, "teardown");
     this.g.__manutLanes = lanes.filter((l) => l !== lane);
     if (this.g.__manutBranches) delete this.g.__manutBranches[worktree];
     if (ask.branch) this.g.__manutMockTaken = (this.g.__manutMockTaken ?? []).filter((b) => b !== lane.branch);
     this.log({ op: "lane.remove", path: worktree, size: changed, ...(ask.branch ? { branch: lane.branch } : {}) });
     return { removed: true, deleted: ask.branch, changed: null, ahead: null, error: null };
   }
-  async laneDiff() {
-    // a browser reads no folder: the pane shows what the chat's events say
-    return null;
+  /** A browser reads no folder: the pane shows what the chat's events say, unless e2e staged the shell's answers for a lane's folder
+   *  (`__manutLaneFolder`, by worktree, `*` for any). They are the shell's own JSON, so the page reads them as it reads the shell's. */
+  async laneDiff(worktree: string) {
+    const staged = this.stagedFolder(worktree);
+    return staged?.diff ? readLaneFolder(staged.diff) : null;
+  }
+  async laneFiles(worktree: string) { return readFiles(this.stagedFolder(worktree)?.files); }
+  async laneFile(worktree: string, path: string) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    const raw = this.stagedFolder(worktree)?.contents?.[path];
+    const file = readFile(raw);
+    if (!file.cut && (file.kind === "text" || file.kind === "markdown") && (raw as { content?: unknown })?.content === file.content && new TextEncoder().encode(file.content).length <= 256 * 1024) {
+      file.hash = await mockFileHash(file.content);
+    }
+    return file;
+  }
+  async laneFileSave(worktree: string, path: string, content: string, hash: string) {
+    if (new TextEncoder().encode(content).length > 256 * 1024) throw new Error("too_large");
+    const file = await this.laneFile(worktree, path);
+    const current = file.hash ?? await mockFileHash(file.content);
+    if (current !== hash) return { status: "conflict" as const, hash: current };
+    if (!file.hash) throw new Error("not_editable");
+    const next = await mockFileHash(content);
+    this.stagedFolder(worktree)!.contents![path] = { ...file, content, hash: next };
+    this.log({ op: "lane.file.save", cwd: worktree, path, size: new TextEncoder().encode(content).length });
+    return { status: "saved" as const, hash: next };
+  }
+  async laneFileNew(worktree: string, path: string) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    const staged = this.stagedFolder(worktree);
+    if (!staged) throw new Error("not_a_lane");
+    if (staged.contents?.[path]) throw new Error("already_exists");
+    staged.contents ??= {};
+    staged.contents[path] = { path, kind: /\.(md|markdown)$/i.test(path) ? "markdown" : "text", content: "", cut: false, tracked: false };
+    const files = readFiles(staged.files);
+    staged.files = { paths: [...(files?.paths ?? []), path].sort(), cut: files?.cut ?? false };
+    this.log({ op: "lane.file.create", cwd: worktree, path });
+  }
+  async laneFileRename(worktree: string, path: string, to: string) {
+    if (!relativeFile(to)) throw new Error("path_refused");
+    const file = await this.laneFile(worktree, path);
+    const staged = this.stagedFolder(worktree)!;
+    if (staged.contents?.[to]) throw new Error("already_exists");
+    staged.contents![to] = { ...file, path: to, tracked: false, kind: file.kind === "text" || file.kind === "markdown" ? /\.(md|markdown)$/i.test(to) ? "markdown" : "text" : file.kind };
+    delete staged.contents![path];
+    const files = readFiles(staged.files);
+    staged.files = { paths: [...(files?.paths ?? []).filter((p) => p !== path), to].sort(), cut: files?.cut ?? false };
+    this.log({ op: "lane.file.rename", cwd: worktree, path, to });
+  }
+  async laneFileRemove(worktree: string, path: string, untracked: boolean) {
+    const file = await this.laneFile(worktree, path);
+    if (!file.tracked && !untracked) throw new Error("untracked");
+    const staged = this.stagedFolder(worktree)!;
+    delete staged.contents![path];
+    const files = readFiles(staged.files);
+    staged.files = { paths: (files?.paths ?? []).filter((p) => p !== path), cut: files?.cut ?? false };
+    this.log({ op: "lane.file.remove", cwd: worktree, path });
+  }
+  async laneFindFiles(worktree: string, query: string) { return readSearch(this.stagedFolder(worktree)?.search?.[query] ?? { hits: [], cut: false }); }
+  async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    await this.openInEditor(worktree, editor, { path, row });
+  }
+  async laneReview(worktree: string) {
+    const staged = this.stagedFolder(worktree);
+    return staged?.review ? readLaneReview(staged.review) : null;
+  }
+  async laneRemote(worktree: string) {
+    const staged = this.stagedFolder(worktree);
+    return staged?.remote ? readLaneRemote(staged.remote) : null;
+  }
+  private stagedFolder(worktree: string): StagedFolder | undefined {
+    const all = this.g.__manutLaneFolder;
+    return all?.[worktree] ?? all?.["*"];
   }
   async laneKeys() {
     // nor what a commit would save: a commit or a push asks
@@ -1213,11 +1520,28 @@ export class MockHost implements SessionHost, BuddyHost {
   async editors() {
     return this.g.__manutEditors ?? MOCK_EDITORS;
   }
-  async openInEditor(cwd: string, editor: string) {
-    this.log({ op: "editor", cwd, editor });
+  async openInEditor(cwd: string, editor: string, at?: { path: string; row?: number; col?: number }) {
+    this.log({ op: "editor", cwd, editor, ...(at ? { file: at.path, row: at.row, col: at.col } : {}) });
     // a spec makes the shell refuse, with the shell's own words
     const refuse = this.g.__manutEditorFails;
     if (refuse) throw new Error(refuse);
+  }
+  /** As the shell (folder_open.rs `files_in_folder`): the paths a spec says are files in the folder (`__manutFiles`, from the
+   *  folder, default a few), kept only when they sit inside it once `.` and `..` are read; the others answer null. */
+  async filesInFolder(cwd: string, paths: string[]) {
+    const known = this.g.__manutFiles ?? MOCK_FILES;
+    const root = cwd.replace(/\/+$/, "");
+    return paths.map((p) => {
+      if (!p || p.includes("\0")) return null;
+      const parts: string[] = [];
+      for (const seg of (p.startsWith("/") ? p : `${root}/${p}`).split("/")) {
+        if (seg === "..") parts.pop();
+        else if (seg && seg !== ".") parts.push(seg);
+      }
+      const full = `/${parts.join("/")}`;
+      const rel = full.startsWith(`${root}/`) ? full.slice(root.length + 1) : null;
+      return rel !== null && known.includes(rel) ? rel : null;
+    });
   }
   async pastChats(agent: "claude" | "codex", cwds: string[]) {
     (this.g.__manutPastReads ??= []).push({ op: "list", agent, cwds });
@@ -1267,12 +1591,24 @@ export class MockHost implements SessionHost, BuddyHost {
     if (!s || s.agent !== "codex") return null;
     return this.g.__manutMockCodexOwn?.[id] ?? null;
   }
+  async terminalState(id: number) {
+    return this.live.get(id)?.agent === "claude" ? this.g.__manutMockTerminalState?.[id] ?? null : null;
+  }
   async badge(count: number) {
     this.g.__manutBadge = count;
   }
   async power(busy: boolean, now: boolean) {
     this.log({ op: "power.busy", busy, now });
   }
+}
+
+/** Anthropic models by these labels, then two from another provider below the fold, as a pi-engine agent lists them. */
+function providerModels(anthropic: string[]): { id: string; label: string; provider: string }[] {
+  return [
+    ...anthropic.map((label) => ({ id: `anthropic/${label.toLowerCase().replace(/ /g, "-").replace(/\./g, "-")}`, label, provider: "anthropic" })),
+    { id: "opengateway/gpt-6", label: "GPT-6 (gateway)", provider: "opengateway" },
+    { id: "opengateway/gemini-4-carbon", label: "Gemini 4 Carbon (gateway)", provider: "opengateway" },
+  ];
 }
 
 const MOCK_MODELS: Record<string, { id: string; label: string; provider?: string }[]> = {
@@ -1286,17 +1622,11 @@ const MOCK_MODELS: Record<string, { id: string; label: string; provider?: string
     { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
   ],
   pi: [{ id: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5" }],
-  omp: [{ id: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5" }],
-  // as real omo lists them on this Mac: many anthropic models, then two from another provider below the fold
-  omo: [
-    ...["Claude Fable 5.1", "Claude Opus 5", "Claude Opus 4.7", "Claude Sonnet 5.5", "Claude Sonnet 5", "Claude Haiku 5.5", "Claude Haiku 4.5", "Claude Opus 4.5", "Claude Sonnet 4.5", "Claude Opus 4.1", "Claude Sonnet 4", "Claude Opus 4", "Claude Haiku 4", "Claude 3.7 Sonnet"].map((label) => ({
-      id: `anthropic/${label.toLowerCase().replace(/ /g, "-").replace(/\./g, "-")}`,
-      label,
-      provider: "anthropic",
-    })),
-    { id: "opengateway/gpt-6", label: "GPT-6 (gateway)", provider: "opengateway" },
-    { id: "opengateway/gemini-4-carbon", label: "Gemini 4 Carbon (gateway)", provider: "opengateway" },
-  ],
+  // as real omo lists them on this Mac: many anthropic models, then two from another provider below the fold. oh-my-pi lists its
+  // models across providers too (`--model` takes `provider/id`), so its chat shows the same list, its own default first: OmO, whose
+  // list this was, runs only as its own terminal since item 139
+  omp: providerModels(["Claude Sonnet 5.5", "Claude Fable 5.1", "Claude Opus 5", "Claude Opus 4.7", "Claude Sonnet 5", "Claude Haiku 5.5", "Claude Haiku 4.5", "Claude Opus 4.5", "Claude Sonnet 4.5", "Claude Opus 4.1", "Claude Sonnet 4", "Claude Opus 4", "Claude Haiku 4", "Claude 3.7 Sonnet"]),
+  omo: providerModels(["Claude Fable 5.1", "Claude Opus 5", "Claude Opus 4.7", "Claude Sonnet 5.5", "Claude Sonnet 5", "Claude Haiku 5.5", "Claude Haiku 4.5", "Claude Opus 4.5", "Claude Sonnet 4.5", "Claude Opus 4.1", "Claude Sonnet 4", "Claude Opus 4", "Claude Haiku 4", "Claude 3.7 Sonnet"]),
   opencode: [
     { id: "opencode/big-pickle", label: "OpenCode/Big Pickle" },
     { id: "opencode/beam-free", label: "OpenCode/Beam Free" },
@@ -1518,7 +1848,7 @@ class MockChat {
     private emit: (ev: ChatEvent) => void,
     resume?: string,
     private cwd = "",
-    private how: { noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string } = {},
+    private how: { fork?: boolean; noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string } = {},
   ) {
     this.model = MOCK_MODELS[agent]?.[0]?.label ?? agentDef(agent).label;
     this.session = resume ?? `${agent}-mock-${Math.random().toString(16).slice(2, 10)}-0000-0000-000000000000`;
@@ -1526,6 +1856,7 @@ class MockChat {
     if (agent === "opencode" && !resume) this.session = "ses_e34e28c01ffeKlpLA61p3XV1cy";
     // the id a real OmO 5.1.56 session reported (its subagents' records are keyed by it; mock.sessionRun agent omo)
     if (agent === "omo" && !resume) this.session = "01a1ce7b-1c30-7e45-8913-aa00b3b32296";
+    if (how.fork) this.session = crypto.randomUUID();
     if (how.gone) this.session = `codex-mock-${Math.random().toString(16).slice(2, 10)}-0000-0000-000000000000`;
     // DeepSeek Harness names its session `session-<uuid>` and reports no model in its headless stream
     if (agent === "dsh") {
@@ -2202,3 +2533,9 @@ const MOCK_IMPORT: Partial<Record<ImportApp, ImportProfile[]>> = {
   ],
 };
 
+
+// The browser's stand-in uses the same SHA-256 contract, without logging file contents or keeping them in storage.
+async function mockFileHash(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}

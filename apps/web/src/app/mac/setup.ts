@@ -4,12 +4,10 @@
 /// host and the relay lives beside it: the Mac names the same host for both (apps/desktop/src/remote/host.ts,
 /// `relyingParty`). A page served from anywhere else says "not available yet", as the tab does while the relay is off.
 import type { ApiMode } from "../../api";
-import { liveBackend, relayFromHealth } from "./live";
-import { phoneName } from "./pair";
+import { browserConnect, healthOf, liveBackend, preferenceStore, type MacBackend, phoneName } from "@manut/machine-client";
+import { browserPush } from "./notify";
 import { browserPasskeys } from "./passkeys";
 import { PRACTICE_MAC_OFF, practiceBackend, type PracticeBackend } from "./practice";
-import { browserConnect } from "./relay";
-import type { MacBackend } from "./remote";
 import { indexedDbVault, memoryVault } from "./vault";
 
 export type MacSetup = { readonly backend: MacBackend; readonly practice: PracticeBackend | null };
@@ -20,7 +18,7 @@ export type OpenedLink = { readonly link: string; readonly installed: boolean };
 
 /// Whether this page runs as the app on the Home Screen. On an iPhone a link opened from the camera or a message lands
 /// in Safari, whose storage the installed app does not share, so a pairing made there would be lost to it.
-export function runsInstalled(): boolean {
+function runsInstalled(): boolean {
   if (typeof window === "undefined") return false;
   const standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
   return standalone || (typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches);
@@ -39,20 +37,27 @@ export function takeOpenedLink(): OpenedLink | null {
 export function macSetup(mode: ApiMode, label: string, apiOrigin: string | undefined = import.meta.env.VITE_API_ORIGIN): MacSetup {
   if (mode === "fake") {
     const off = window.location.search.includes(PRACTICE_MAC_OFF);
-    const practice = practiceBackend(off ? { relay: "off", paired: true } : { relay: "on" });
+    const machines = window.location.search.includes("demo=machines");
+    const practice = practiceBackend(off ? { relay: "off", paired: true } : machines ? { relay: "on", paired: true, machines: 2, grant: { level: "work", terminal: false, manage: false } } : { relay: "on" });
     return { backend: practice, practice };
   }
   const origin = window.location.origin;
   const api = apiOrigin?.trim() === "same-origin" ? origin : apiOrigin?.trim();
   const here = api === origin;
+  // One read of the health answer serves both the relay's switch and the push key: the tab asks for the switch first.
+  let health: ReturnType<typeof healthOf> | null = null;
+  const readHealth = () => (health = here ? healthOf(origin) : Promise.resolve({ relay: "off" as const, webPush: null }));
+  const push = browserPush();
   const backend = liveBackend({
     origin,
     connect: browserConnect,
     vault: here && typeof indexedDB !== "undefined" ? indexedDbVault() : memoryVault(),
     passkeys: browserPasskeys(),
-    relay: async () => (here ? relayFromHealth(origin) : "off"),
+    relay: async () => (await readHealth()).relay,
+    pushKey: async () => (await (health ?? readHealth())).webPush,
+    push,
     name: phoneName(navigator.userAgent),
     label,
   });
-  return { backend, practice: null };
+  return { backend: { ...backend, preferences: preferenceStore(localStorage) }, practice: null };
 }

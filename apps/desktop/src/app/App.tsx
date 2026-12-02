@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
 import "../theme/fonts.css";
 import "../theme/tokens.css";
+// after the tokens: more contrast for the people who ask the system for it (item 136)
+import "../theme/contrast.css";
 import "../theme/base.css";
 import "../theme/motion.css";
 import "./app.css";
@@ -9,13 +11,18 @@ import { MentionContext, type Mentions } from "../chat/parts/Mention";
 import { botResolver } from "../chat/parts/mentions";
 import { slots } from "../features";
 import { Sidebar } from "../sidebar/Sidebar";
+import { SideResizer, SideShow, useSideDrag, useSideOnWindow } from "../sidebar/SideEdge";
 import { Chat } from "../chat/Chat";
 import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
 import { TermMenu } from "../sessions/term/TermMenu";
 import { CloseToasts } from "../sessions/CloseToasts";
+import { WindowNote } from "../windows/WindowNote";
+import { DaemonQuitCard } from "../sessions/term/DaemonCards";
 import { SnapshotNotice } from "../computer/SnapshotNotice";
 import { Palette } from "../palette/Palette";
+import { KeySheet } from "../keysheet/KeySheet";
+import { LaneSwitcher } from "../code/LaneSwitcher";
 import { SettingsView } from "./SettingsView";
 import { AutomationsPage } from "../pages/Automations";
 import { PluginsPage } from "../pages/Plugins";
@@ -32,9 +39,15 @@ import { ActivityPage } from "../pages/ActivityPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
+import { RemoveConversation } from "../threads/RemoveConversation";
 import { McpCards } from "../threadsMcp/Cards";
+import { LaneScriptCards } from "../code/LaneScriptCards";
+import { MachineChatSheet } from "../machines/MachineChat";
+import { NewMachineThreadSheet } from "../machines/NewMachineThread";
+import { MoveProjectSheet } from "../machines/MoveProject";
 import { startMcp } from "../threadsMcp/start";
 import { useLookAttributes, useThemeAttribute } from "./theme";
+import { useThemeSheet } from "../theme/apply";
 import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
 import { startPower } from "../lib/power";
@@ -62,6 +75,8 @@ export function App() {
   const s = useStore();
   useThemeAttribute(s.ui.theme);
   useLookAttributes(s.ui.look);
+  // the person's own theme, or the brand's look (item 99b): a stylesheet after tokens.css and contrast.css
+  useThemeSheet(s.ui.look.palette);
   useShortcuts();
   useAsksBadge();
   const term = useTermPanel();
@@ -109,6 +124,10 @@ export function App() {
   const close = () => s.togglePanel(false);
   const MenuPageView = isMenuPage(s.ui.view) ? MENU_PAGE_VIEWS[s.ui.view] : null;
 
+  // the side menu's width and whether it shows, on the window (sidebar/SideEdge.tsx)
+  const [sideDrag, setSideDrag] = useSideDrag();
+  useSideOnWindow(sideDrag);
+
   // The first-run setup fills the window, as the canvas's Welcome and Onboarding boards have no side menu. The store
   // still starts behind it (the effect above), so Home and the team are ready when it ends.
   if (firstRun) return <Onboarding />;
@@ -117,6 +136,8 @@ export function App() {
     <MentionContext.Provider value={mentions}>
     <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" lang={s.ui.lang}>
       <Sidebar />
+      <SideResizer drag={sideDrag} onDrag={setSideDrag} />
+      <SideShow />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
         {MenuPageView ? <MenuPageView /> : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
           <AutomationsPage />
@@ -160,14 +181,29 @@ export function App() {
       {/* The undo toasts of a closed terminal belong to the app, not to the Code page's list: ⌘W closes the terminal in
           view, and the list is not drawn then. */}
       <CloseToasts />
+      {/* why a terminal stayed here when asked for in its own window (item 163n): nothing while the switch is off */}
+      <WindowNote />
+      {/* a quit that finds terminals kept in the helper asks here: keep them running, stop them, or stay (item 153f) */}
+      <DaemonQuitCard />
       {/* a press of the snapshot's key that read nothing says why, over whatever is showing (item 104) */}
       <SnapshotNotice />
       {/* ⌘K and the menu's Search open it over whatever is showing */}
       <Palette />
+      <LaneSwitcher />
+      {/* ⌘/, the palette's Show every shortcut and Settings' button open the key sheet, over whatever is showing (item 167d) */}
+      <KeySheet />
       {/* Bring over's offer, over whatever is showing: once on a first launch, then from History */}
       <ImportPast />
+      {/* the question before a conversation with Buddy is removed for good, over whatever is showing (item 102l-6) */}
+      <RemoveConversation />
       {/* a program outside Manut AI asking to be let in, to read a chat or to send one a message, over whatever is showing (item 103) */}
       <McpCards />
+      <LaneScriptCards />
+      {/* a machine's chat, and New thread on a machine, over whatever is showing (item 108e): nothing is drawn until one is opened */}
+      <MachineChatSheet />
+      <NewMachineThreadSheet />
+      {/* Move to another machine (item 108i), opened from a project's menu: nothing is drawn until it is */}
+      <MoveProjectSheet />
     </div>
     </MentionContext.Provider>
   );

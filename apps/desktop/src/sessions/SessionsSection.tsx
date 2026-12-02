@@ -16,21 +16,27 @@
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { ProjectIcon } from "../code/ProjectIcon";
+import { FromBranch } from "../code/FromBranch";
+import { sourceName, type LaneSource } from "../code/laneBranch";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { getStore, useStore } from "../state/store";
-import { CloseIcon, LiveRing, PlusIcon, Popover, TypingDots } from "../ui";
-import { busyFor, shortTime } from "../app/time";
+import { CloseIcon, KeyCaps, PlusIcon, Popover } from "../ui";
+import { keyedProps, useKeyShown } from "../app/keyHints";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import { AgentMark } from "./AgentMark";
-import { agentDef, agentLabel, chatAgents, draftFolder, folderChoices, folderName, installLine, offeredAgents, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
+import { agentDef, agentLabel, asksFirst, chatAgents, draftFolder, folderChoices, folderName, installLine, offeredAgents, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
 import { TermRowMark } from "./TermRowMark";
+import { terminalMark, TerminalStateMark } from "./terminalState";
+import { laneMarkOf, finishedWords } from "../code/laneMark";
 import { SplitGlyph, splitWith, useSplit, useSplitPrune } from "./SplitView";
 import { pressToSplit } from "./splitDrag";
 import { groupOf, groupSessions, paneOf } from "./splitState";
 import type { Layout } from "../terminal/layout";
 import { usePendingRequests } from "./termShare";
 import { countRender, useAnyFlowing, useTermFace } from "./termActivity";
+import { keptMinutes } from "./term/daemon";
+import { keptLine } from "./term/daemonWords";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, pathKey, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { rowChoices } from "../sidebar/RowMenu";
@@ -43,6 +49,12 @@ import { pickTitle } from "./titles";
 import { useTitleModel } from "../lib/titleModel";
 import { wantsTitle } from "./titleWords";
 import { onOpenNewSessionMenu, useShells, type NewMenuStart } from "./newMenu";
+import { openMoveProject, openNewMachineThread } from "../machines/chat";
+import { moveTargets } from "../machines/moveRun";
+import { localMoves } from "../remote/localMoves";
+import { useMachines } from "../machines/client";
+import { chipTarget, MachineChip } from "../machines/MachineChip";
+import { threadMachines } from "../machines/view";
 import { AskSeveralPanel } from "../jobs/AskSeveralPanel";
 import { offersAskSeveral } from "../jobs/ask";
 import { useAgentChoices } from "../jobs/choices";
@@ -70,7 +82,7 @@ export function sessionAccountSuffix(groups: AccountGroup[] | null, agent: Agent
   return `as ${name}`;
 }
 
-export { openNewSessionMenu } from "./newMenu";
+import "./newMenu";
 
 /** "New folder…" (the TERMINALS background menu and a folder header's menu): the native folder dialog, opened at the
  *  last folder used, else home. Its own New Folder button makes a new one; manut makes none. The folder picked is
@@ -104,6 +116,8 @@ export function SessionsHeader() {
   // how the menu was asked for: the + button asks for none, the Lanes band's New lane asks for the chat choice in its folder
   const [start, setStart] = useState<NewMenuStart | undefined>(undefined);
   const plus = useRef<HTMLButtonElement>(null);
+  // the + menu's key, as the person set it, in the button's tooltip (item 167d)
+  const newKey = useKeyShown("new-session");
   useEffect(
     () =>
       onOpenNewSessionMenu((s) => {
@@ -123,7 +137,7 @@ export function SessionsHeader() {
           type="button"
           className="ss-plus"
           aria-label={t("sessions.new")}
-          title={t("sessions.new")}
+          {...keyedProps(t("sessions.new"), newKey)}
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => {
@@ -153,14 +167,14 @@ const ROW_CLEAR = 2;
 /** Opened above its row, the menu keeps at least this much air under the row above it: a band of the sidebar's own
  *  colour (`.ss-pop.ui-pop-top::before`, the same height) covers what lies there. Sidebar rows stand 2px apart, so the
  *  air reaches into the next row's empty top padding, which the band hides; no row shows half. */
-export const MENU_AIR = 6;
+const MENU_AIR = 6;
 
 /** Where the + menu goes, how tall it may be in all (`max`) and, opened above its row, how tall the band of air over
  *  it is (`air`). It opens under its row when the whole list fits above the sidebar's bottom rows (Automations,
  *  Plugins, Settings, You), else on the side with more room. A list that fits whole above its row is never cut: the
  *  sidebar row its top edge would cross is hidden whole by the band instead. A list that does not fit scrolls
  *  inside, and its edge stops on a row boundary. Either way no row shows half. */
-export function fitMenu(
+function fitMenu(
   anchor: { top: number; bottom: number },
   natural: number,
   gap: number,
@@ -230,8 +244,12 @@ function useMenuFit(box: RefObject<HTMLDivElement | null>, ready: boolean, shape
       setFit({ side: f.side, max: Math.max(0, Math.floor(f.max - chrome)) });
     };
     measure();
+    // The branch listing arrives after the menu is placed, so its rows need the same bounds as the agent rows.
+    const changes = new MutationObserver(measure);
+    if (box.current) changes.observe(box.current, { childList: true, subtree: true });
     addEventListener("resize", measure);
     return () => {
+      changes.disconnect();
       removeEventListener("resize", measure);
       // the next thing shown in this box (an agent's past conversations) keeps the plain band
       pop?.style.removeProperty("--ss-air");
@@ -290,11 +308,40 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   const [past, setPast] = useState<PastAgent | null>(null);
   // the folder it starts in: the chip at the top (the last folder used, else home)
   const [folder, setFolder] = useState<string | null>(start?.folder ?? null);
+  const [source, setSource] = useState<LaneSource | undefined>(start?.source);
+  // Where a Chat with Kit goes: this Mac (what the menu has always done), the freest machine, or one machine (item 108e). Shown only
+  // while a machine is connected and this desktop holds Work there; a machine that goes away puts the chip back on this Mac.
+  const [machineTarget, setMachineTarget] = useState("this");
+  const machineTargets = threadMachines(useMachines());
+  const [branches, setBranches] = useState(false);
   const [folders, setFolders] = useState(false);
   // measured again whenever its rows change (the folded agents, the folder list)
-  const fit = useMenuFit(box, ready && !past, `${unfold ? "open" : "folded"}:${folders ? "folders" : ""}:${asking ? "ask" : ""}`);
+  const fit = useMenuFit(box, ready && !past, `${unfold ? "open" : "folded"}:${folders ? "folders" : ""}:${asking ? "ask" : ""}:${branches}:${!!source}`);
   // once placed (a hidden menu cannot take focus)
   const placed = fit !== null;
+  useEffect(() => {
+    const menu = box.current;
+    if (!source || !placed || !menu) return;
+    menu.querySelector<HTMLButtonElement>('[data-testid^="session-chat-"][role="menuitem"]')?.focus({ preventScroll: true });
+    // The menu hangs from the Terminals header, which a window of ordinary height leaves below the fold, and this step is short:
+    // it is brought into view whole, so a press in Tasks or on Make again shows where the choice of agent is. A page that has only
+    // just opened is still filling in below the menu, which moves it out of view after it was placed, so the menu is watched and
+    // brought back each time, for five seconds at most and until the person scrolls, after which the scrolling is theirs.
+    const watch = new IntersectionObserver((seen) => {
+      if (seen.some((e) => e.intersectionRatio < 1)) menu.scrollIntoView({ block: "nearest" });
+    }, { threshold: [0, 1] });
+    watch.observe(menu);
+    const leave = () => {
+      watch.disconnect();
+      clearTimeout(stop);
+      removeEventListener("wheel", leave);
+      removeEventListener("touchmove", leave);
+    };
+    const stop = setTimeout(leave, 5000);
+    addEventListener("wheel", leave, { passive: true });
+    addEventListener("touchmove", leave, { passive: true });
+    return leave;
+  }, [source, placed]);
   const list = useRef<HTMLDivElement>(null);
   const more = useMoreBelow(list, placed, unfold);
   const first = parts ? menuFocus(parts.shown, ss.recent) : null;
@@ -324,7 +371,12 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   /** Chat with Kit ▸ an agent: its New session chat in the chip's folder, where the person says what Kit should do. */
   const pickChat = (id: AgentId) => {
     close("pick");
-    getSessions().draftChat(id, at || undefined);
+    // On a machine, the thread is New thread there (item 108e), where the pick is named again before Start; a lane from a branch
+    // is always this Mac's, since a branch is a folder here.
+    const target = chipTarget(machineTarget, machineTargets);
+    if (!source && target !== "this") return openNewMachineThread({ agent: id, target, folder: at || null });
+    if (source) getSessions().draftChat(id, at || undefined, true, source);
+    else getSessions().draftChat(id, at || undefined);
   };
   /** Shell ▸: a Shell row that runs shell `shell` (an id from the shell's own list). */
   const pickShell = (shell: string) => {
@@ -416,6 +468,24 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
       </button>
     );
   };
+  if (source)
+    return <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={MENU_W} label={t("lane.from.title")} className={`ss-pop${!fit ? " ss-pop-measuring" : ""}`}>
+      <div ref={box} role="menu" aria-label={t("lane.from.title")} data-testid="session-menu" onKeyDown={(e) => {
+        const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+        const i = items.indexOf(document.activeElement as HTMLButtonElement);
+        const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
+        if (to === null || !items.length) return;
+        e.preventDefault();
+        items[(to + items.length) % items.length]?.focus({ preventScroll: true });
+      }}>
+        <p className="ss-h">{t("lane.from.startOn")}</p>
+        <p className="ss-from mono" data-testid="lane-source" title={sourceName(source)}>{sourceName(source)}</p>
+        <div className="ss-scroll" style={fit ? { maxHeight: fit.max } : undefined}>
+          <button type="button" role="menuitem" className="ss-item" onClick={() => { setSource(undefined); setBranches(false); }}>{t("lane.from.back")}</button>
+          {ready && <ChatWay agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))} onPick={pickChat} />}
+        </div>
+      </div>
+    </Popover>;
   if (asking)
     return (
       <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={ASK_W} label={t("several.title")} className={`ss-pop${!fit ? " ss-pop-measuring" : ""}`}>
@@ -510,8 +580,11 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
             </button>
           </div>
         )}
+        <MachineChip targets={machineTargets} value={machineTarget} onChange={setMachineTarget} />
         <div className="ss-sep" />
         <div ref={list} className={`ss-scroll${more ? " more" : ""}`} style={fit ? { maxHeight: fit.max } : undefined} data-testid="session-menu-list">
+        {ready && !!at && <button type="button" role="menuitem" className="ss-item" aria-expanded={branches} onClick={() => setBranches((v) => !v)} data-testid="lane-from-branch">{t("lane.from.title")}</button>}
+        {branches && <FromBranch cwd={at} onPick={(s) => { setSource(s); setBranches(false); }} />}
         {ready && (
           <ChatWay
             agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))}
@@ -781,6 +854,8 @@ function PastList({ agent, onBack, onPick }: { agent: PastAgent; onBack: () => v
  *  nothing else shows, nothing is centred or boxed. */
 function SessionStart() {
   const ss = useSessions();
+  // the key beside what the empty section opens, as the person set it (item 167d)
+  const newKey = useKeyShown("new-session");
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -801,11 +876,13 @@ function SessionStart() {
           title={tip}
           aria-haspopup="menu"
           aria-expanded={open}
+          aria-keyshortcuts={newKey?.aria}
           onClick={() => setOpen((v) => !v)}
           data-testid="session-start"
         >
           <PlusIcon />
           {t("sessions.new")}
+          {newKey && <KeyCaps shown={newKey} className="ss-keys" />}
         </button>
         {open && <NewSessionMenu onClose={() => setOpen(false)} trigger={btn} />}
       </div>
@@ -1151,11 +1228,15 @@ function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: nu
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [onDismiss]);
+  // Move to another machine (item 108i): only where this Mac can read its own project and a paired machine gives it Work.
+  const machines = useMachines();
+  const canMove = !!localMoves() && moveTargets(machines).length > 0;
   const items: [string, string, () => void, IconName][] = [
     ["term-folder-new", t("term.here"), () => void getSessions().startTerminal(SHELL, cwd), "square-plus"],
     ["term-folder-others", t("term.collapseOthers"), () => setFolderPrefs(collapseOthers(getFolderPrefs(), all, cwd)), "chevrons-down-up"],
     ["term-folder-reveal", revealWord(), () => void getHost().reveal(cwd).catch(() => undefined), "folder"],
     ["term-folder-add", t("term.newFolder"), () => void addTermFolder(), "folder-plus"],
+    ...(canMove ? ([["term-folder-move", t("move.menu"), () => openMoveProject({ folder: cwd }), "laptop"]] as [string, string, () => void, IconName][]) : []),
     ...(added ? ([["term-folder-remove", t("term.folderRemove"), () => (setFolderGone(cwd, false), setFolderPrefs(removeFolder(getFolderPrefs(), cwd))), "minus"]] as [string, string, () => void, IconName][]) : []),
   ];
   return (
@@ -1203,7 +1284,7 @@ function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: nu
 
 /** The row's status glyph, 12px: an amber arc spinning while output flows (static under reduced motion), the bell's
  *  warning triangle, a green outlined check on exit 0, a red x on a non-zero exit; nothing when idle. */
-export function TermStatusGlyph({ status }: { status: TermStatus }) {
+function TermStatusGlyph({ status }: { status: TermStatus }) {
   const label = status === "busy" ? t("term.st.busy") : status === "bell" ? t("ss.mark.bell") : status === "ok" ? t("ss.at.done") : status === "err" ? t("ss.mark.error") : "";
   return (
     <span className={`tst${status ? ` ${status}` : ""}`} data-testid="term-status" data-status={status ?? "idle"} role={status ? "img" : undefined} aria-label={label || undefined} title={label || undefined}>
@@ -1237,11 +1318,12 @@ export function rowMenuItems(rec: Pick<SessionRec, "cwd" | "agentSession">, edit
   return ["rename", ...(rec.cwd ? (["reveal", "terminal", ...(editor ? (["editor"] as const) : [])] as const) : []), ...(rec.agentSession ? (["copy"] as const) : []), "here", "close"];
 }
 /** A TERMINALS row's menu: Rename, Reveal, Open in the system terminal, Open in the editor (only when one is installed, item 107), Copy link (its `manut://terminal/…`),
- *  New terminal here, Close. */
-export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId">, mark?: PlaceMark | null, again = false, editor = false): RowAction[] {
+ *  New terminal here, Close. A row of pi or OmO, saved before item 170, has no New terminal here: the app starts them nowhere. */
+export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId"> & { agent?: AgentId }, mark?: PlaceMark | null, again = false, editor = false): RowAction[] {
   // Pin and Done for now come after Rename when the row's marks are given (item 76; a terminal has no Snooze or Archive)
   const marks: RowAction[] = mark === undefined ? [] : (rowChoices("terminal", mark ?? undefined) as RowAction[]);
-  return ["rename", ...(again ? (["retitle"] as const) : []), ...marks, ...(rec.cwd ? (["reveal", "terminal", ...(editor ? (["editor"] as const) : [])] as const) : []), ...(rec.linkId ? (["link"] as const) : []), "here", "close"];
+  const here: RowAction[] = rec.agent && !asksFirst(rec.agent) ? [] : ["here"];
+  return ["rename", ...(again ? (["retitle"] as const) : []), ...marks, ...(rec.cwd ? (["reveal", "terminal", ...(editor ? (["editor"] as const) : [])] as const) : []), ...(rec.linkId ? (["link"] as const) : []), ...here, "close"];
 }
 export type RowAction = "rename" | "retitle" | "reveal" | "terminal" | "editor" | "copy" | "link" | "here" | "close" | "pin" | "unpin" | "settle" | "wake";
 
@@ -1425,27 +1507,6 @@ function StateSign({ mark }: { mark: RowMark }) {
   );
 }
 
-/** The row's compact view mark. The terminal is a solid window with the prompt cut out of it, the chat an outlined
- *  bubble; the original 16 by 13 geometry scales together inside a 12 by 10 box. */
-function ViewMark({ view }: { view: "chat" | "terminal" }) {
-  return view === "terminal" ? (
-    <svg width="12" height="10" viewBox="0 0 16 13" aria-hidden="true">
-      <rect width="16" height="13" rx="3" fill="currentColor" />
-      <path d="M4 4 6.5 6.5 4 9M8.3 9.2h3.9" fill="none" stroke="var(--ss-cut)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  ) : (
-    <svg width="12" height="10" viewBox="0 0 16 13" aria-hidden="true">
-      <path
-        d="M3 .8h10a2.2 2.2 0 0 1 2.2 2.2v4.2A2.2 2.2 0 0 1 13 9.4H7.6l-3.1 2.8V9.4H3A2.2 2.2 0 0 1 .8 7.2V3A2.2 2.2 0 0 1 3 .8Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 /** A TERMINALS row. Memoised: it re-renders when its own record, unseen mark, selection or the language change, or
  *  when its terminal's output changes what it shows (useTermFace), never for another session's output. `lang` is
  *  only a key: the strings read the current language at render. */
@@ -1467,14 +1528,18 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   // a program reporting progress (OSC 9;4) is working for as long as it says so, printing or not
   // a bot's request to type into it waits on the person: the row says so as a ring does
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id);
+  const lifecycle = asked ? { ...laneMarkOf("needs_you"), status: "needs_you" as const } : terminalMark(rec, unseen);
+  const finished = finishedWords(!!lifecycle?.notLooked, rec.terminalState?.at, now);
   const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, lastOut: act.progress ? now : act.lastOut }, unseen, now);
   // the folder its shell reports now (OSC 7), when that is not the folder it started in (its group's header)
   const movedTo = act.cwd && act.cwd !== rec.cwd ? act.cwd : null;
   const markAgent = termMarkAgent(rec);
   const age = ageMs(act.lastOut ?? rec.startedAt, now);
   const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
+  // a program the terminal helper kept while the app was closed says so, until the person presses a key in it (item 153f)
+  const kept = keptLine({ minutes: keptMinutes(rec.keptSince, now), status: rec.status, exitCode: rec.exitCode });
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
-  const running = live && markAgent !== null;
+  const running = !lifecycle && live && markAgent !== null;
   const rowMark = useRowMarks()[sessionRowKey(rec)];
   const titleSettings = useTitleModel();
   // Open in <editor> is offered only while one is installed here (code/editor.ts)
@@ -1502,15 +1567,15 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   };
   const body = (
     <>
-      <TermStatusGlyph status={status} />
+      {lifecycle ? <TerminalStateMark mark={lifecycle} /> : <TermStatusGlyph status={status} />}
       {/* live: a CLI runs in it (its own, or one the shell reports in front): the amber frame; a bare shell prompt and
           an ended session keep the plain frame */}
-      <TermRowMark agent={markAgent} live={live && markAgent !== null} size={16} />
+      <TermRowMark agent={markAgent} live={!lifecycle && live && markAgent !== null} size={16} />
       {editing ? (
         <NameInput initial={title.title} auto={title.source !== "person"} onDone={endEdit} />
       ) : (
         <span
-          className={`tr-n${split ? " has-split" : ""}`}
+          className={`tr-n${split ? " has-split" : ""}${lifecycle?.notLooked ? " unread" : ""}`}
           data-testid="session-name"
           data-source={title.source}
           title={title.title}
@@ -1543,7 +1608,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
           </span>
         ) : (
           <>
-            <span className="tr-cli">{activity.cli}</span>
+            <span className="tr-cli">{lifecycle ? t(lifecycle.words) : activity.cli}</span>
             {movedTo && (
               <>
                 <span className="tr-dot" aria-hidden="true">
@@ -1554,13 +1619,13 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
                 </span>
               </>
             )}
-            {activity.line && (
+            {(kept || finished || activity.line) && (
               <>
                 <span className="tr-dot" aria-hidden="true">
                   ·
                 </span>
-                <span className="tr-line" data-testid="term-line">
-                  {activity.line}
+                <span className="tr-line" data-testid={kept ? "term-kept" : "term-line"}>
+                  {kept || finished || activity.line}
                 </span>
               </>
             )}
@@ -1577,7 +1642,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       data-testid={`session-${rec.id}`}
       data-row-key={sessionRowKey(rec)}
       data-status={rec.status}
-      data-term-status={status ?? "idle"}
+      data-term-status={lifecycle?.status ?? status ?? "idle"}
       data-fg={rec.fgAgent ?? undefined}
       onPointerDown={(e) => {
         // a drag onto the open terminal puts this session in a pane there (a press that stays put is a click)

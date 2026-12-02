@@ -2,7 +2,7 @@ import { pickTitle, type TitleSource } from "./titles";
 import { isAppStore } from "../appStore";
 import { t } from "../i18n";
 import { harness, harnessByName } from "../harness/registry";
-import type { LaneBranch } from "../code/laneBranch";
+import type { LaneBranch, LaneSource } from "../code/laneBranch";
 import type { ReachEntry } from "../jobs/reachList";
 
 // The agent programs a session can run, and the pure helpers the sidebar and the session views share.
@@ -57,10 +57,10 @@ export interface AcpRow {
 export const AGENTS: readonly AgentDef[] = [
   { id: "claude", program: "claude", label: "Claude Code", mode: "chat", main: true },
   { id: "codex", program: "codex", label: "Codex", mode: "chat", main: true },
-  { id: "omo", program: "omo", label: "OmO", mode: "chat", main: true },
+  { id: "omo", program: "omo", label: "OmO", mode: "terminal", main: true },
   { id: "dsh", program: "dsh", label: "DSH", mode: "chat" },
   { id: "omh", program: "omh", label: "oh-my-hermes", mode: "hermes" },
-  { id: "pi", program: "pi", label: "pi", mode: "chat" },
+  { id: "pi", program: "pi", label: "pi", mode: "terminal" },
   { id: "omp", program: "omp", label: "oh-my-pi", mode: "chat" },
   { id: "grok", program: "grok", label: "Grok", mode: "chat" },
   { id: "opencode", program: "opencode", label: "OpenCode", mode: "chat" },
@@ -173,7 +173,7 @@ export const isAgentId = (v: unknown): v is AgentId => typeof v === "string" && 
  *  `thread/resume`, OmO `--session`, DSH `--session-id` (DeepSeek Harness's own session), OpenCode
  *  `session/resume` (or `session/load`), Grok `session/resume` (item 101b: its ACP server offers it). pi and oh-my-pi
  *  start a new one. A generic ACP agent continues when its row says so ([`continues`]). */
-export const CONTINUES: readonly BuiltinId[] = ["claude", "codex", "omo", "dsh", "opencode", "grok"];
+const CONTINUES: readonly BuiltinId[] = ["claude", "codex", "omo", "dsh", "opencode", "grok"];
 
 /** Whether `agent`'s Restart (and a restart of manut) continues its conversation. */
 export const continues = (agent: AgentId): boolean => (isBuiltin(agent) ? CONTINUES.includes(agent) : !!acpRow(agent)?.continues);
@@ -232,12 +232,14 @@ export function hermesOnly(agents: AgentInfo[] | null | undefined): boolean {
   return !!agents?.some((a) => a.id === "omh" && a.via === "hermes" && !!a.path);
 }
 
-/** The agents Manut AI offers for a new session: every one the shell found except oh-my-hermes and the ones the person
- *  turned off on Settings › Providers (item 74), which the shell would refuse to start anyway. oh-my-hermes' chat is a
- *  Hermes chat in a folder (`folder.open`), which needed the Hermes bridge this app no longer starts, so it is not
- *  offered; the entry stays in `AGENTS` because the shell's allow-list and a saved session may still name it. Both parts
- *  of the + menu, its tooltip and the drafts read this. */
-export const offeredAgents = (agents: AgentInfo[]): AgentInfo[] => agents.filter((a) => a.id !== "omh" && !a.off);
+/** The agents Manut AI offers for a new session: every one the shell found except oh-my-hermes, pi and OmO, and the ones
+ *  the person turned off on Settings › Providers (item 74), which the shell would refuse to start anyway. oh-my-hermes' chat
+ *  is a Hermes chat in a folder (`folder.open`), which needed the Hermes bridge this app no longer starts, so it is not
+ *  offered; the entry stays in `AGENTS` because the shell's allow-list and a saved session may still name it. pi and OmO
+ *  cannot ask before a tool runs, so the app starts them nowhere since item 170 ([`NO_ASKS`]): not In a terminal, and not
+ *  under More agents with an install line either, since that would suggest an agent the app then refuses. Both parts of the
+ *  + menu, its tooltip and the drafts read this. */
+export const offeredAgents = (agents: AgentInfo[]): AgentInfo[] => agents.filter((a) => a.id !== "omh" && !a.off && asksFirst(a.id));
 
 /** How an agent is named on this computer: "Hermes" for the oh-my-hermes row of a person without `omh`. */
 export function agentLabel(id: AgentId, agents: AgentInfo[] | null | undefined): string {
@@ -290,10 +292,22 @@ export function parseOpens(raw: string | null): Opens {
   }
 }
 
+/** The built-in agents that cannot ask the person before a tool runs, so the app starts them nowhere: no chat or lane since
+ *  item 139, and since item 170 no terminal either (a terminal the app starts is still the app starting an agent that never
+ *  asks, the seventh security read). pi asks before nothing (its own security page); OmO's engine asks only under a preset
+ *  that is not its default, and its dialog is not one the app carries as a card yet. A person may still type `pi` in a Shell
+ *  row themselves, which is their own act. The shell keeps the same list (`NO_ASKS` in src-tauri/src/sessions.rs, pinned by
+ *  its tests) and refuses every start of theirs itself, where every start passes (`launch_with`). */
+export const NO_ASKS: readonly BuiltinId[] = ["pi", "omo"];
+/** Whether `agent` can ask before a tool runs, as every agent the app starts must (items 139 and 170). */
+export const asksFirst = (agent: AgentId): boolean => !(NO_ASKS as readonly string[]).includes(agent);
+
 /** Which ways `agent` can open: manut's chat and/or its own terminal. oh-my-hermes has a terminal (`omh`) but, for a
- *  person who has Hermes and no `omh`, only the Hermes chat; DSH has no terminal here. Grok has both since item 101b. */
+ *  person who has Hermes and no `omh`, only the Hermes chat; DSH has no terminal here. Grok has both since item 101b. pi
+ *  and OmO have neither: no chat since item 139 and no terminal since item 170 ([`NO_ASKS`]). */
 export function opensAs(agent: AgentId, agents?: AgentInfo[] | null): Record<OpenAs, boolean> {
   if (agent === SHELL) return { chat: false, terminal: true };
+  if (!asksFirst(agent)) return { chat: false, terminal: false };
   if (agent === "dsh") return { chat: true, terminal: false };
   if (agent === "omh" && hermesOnly(agents)) return { chat: true, terminal: false };
   // an agent the person added (Settings › Agents) runs only through ACP on pipes: the shell's terminal start knows
@@ -326,9 +340,13 @@ export function sessionMode(agents: AgentInfo[] | null | undefined, rec: Pick<Se
 
 /** `draft` = a New session chat whose agent and folder can still change: nothing runs until its first message
  *  (or Start, for an agent that opens in its terminal). */
-export type SessionStatus = "draft" | "starting" | "running" | "exited" | "failed";
+type SessionStatus = "draft" | "starting" | "running" | "exited" | "failed";
 
 export interface SessionRec {
+  /** A terminal run's hook observation, in memory only. A new process starts without it. */
+  terminalState?: import("./terminalState").TerminalState;
+  /** The explicit starting point stays on this draft until its own worktree is made. */
+  laneSource?: LaneSource;
   id: string;
   /** The session's link id (`manut://terminal/<linkId>`, termLink.ts): drawn when it is made, kept across restarts. */
   linkId?: string;
@@ -347,6 +365,8 @@ export interface SessionRec {
   open?: OpenAs;
   /** The chat's own session id (Claude Code session, Codex thread, pi session), when the agent said. */
   agentSession?: string;
+  /** A pending conversation copy. Never resume this id without the fork operation. */
+  forkFrom?: string;
   /** The chat's model, when known. */
   model?: string;
   /** A model picked while a turn ran: the agent takes it from the next turn on (Claude Code), shown until then. */
@@ -362,6 +382,16 @@ export interface SessionRec {
   used?: boolean;
   /** manut restarted while it ran and it does not continue by itself: it starts again on Resume. */
   paused?: boolean;
+  /** The kept process still runs, but its protocol history cannot be reconstructed. */
+  historyMissing?: boolean;
+  /** Native confirmed that this chat lives in the daemon; the next page tries adoption before Resume. */
+  daemonKept?: boolean;
+  /** The terminal helper's name for the program this row's terminal runs, when the helper keeps it (item 153f, behind its
+   *  switch): saved with the row, so the next page load takes the same program up again instead of starting a new one. */
+  daemon?: string;
+  /** When the app was closed, for a row whose terminal the helper kept through it: its line says how long the program ran
+   *  meanwhile. Not saved. Cleared at the person's first key. */
+  keptSince?: number;
   /** The name the person gave it (Rename); none = the automatic one. */
   title?: string;
   /** The title the agent gave its conversation (Claude Code's own title, a Codex thread name). */
@@ -426,7 +456,7 @@ export interface SessionRec {
 }
 
 /** What a helper lane's record names of its lead and its round (SessionRec `helperOf`). */
-export interface HelperOf {
+interface HelperOf {
   lead: string;
   job: string;
   round: string;
@@ -475,6 +505,16 @@ export function chatAgents(agents: AgentInfo[], list: Recent[]): AgentInfo[] {
     agents.filter((a) => !!a.path && opensAs(a.id, agents).chat && sessionMode(agents, { agent: a.id }) === "chat"),
     list,
   );
+}
+
+/** The agent a program outside the app named for a new lane (item 103's `open_chat`): one this Mac has and the person has not
+ *  turned off, named by its id, its own name or the name Settings shows (any case), and one that runs as the app's chat, so it asks
+ *  before it acts (item 139: never pi or OmO, which run only as their own terminal). Null for anything else. */
+export function laneAgentNamed(name: string, agents: AgentInfo[]): { id: AgentId; label: string } | null {
+  const want = name.trim().toLowerCase();
+  const drives = (x: AgentInfo) => opensAs(x.id, agents).chat && sessionMode(agents, { agent: x.id }) === "chat";
+  const a = agents.find((x) => !x.off && !!x.path && drives(x) && (x.id.toLowerCase() === want || x.label.toLowerCase() === want || (x.name ?? "").toLowerCase() === want));
+  return a ? { id: a.id, label: agentLabel(a.id, agents) } : null;
 }
 
 /** TERMINALS groups: sessions by folder, in the order each folder first appears in `list` (newest first). */
@@ -781,12 +821,13 @@ export function menuParts(agents: AgentInfo[], list: Recent[]): { shown: AgentIn
 }
 
 /** The agent a New session chat starts on: the last one used if it is installed, else the first installed (menu
- *  order), else the last one used or Claude Code. Before the look-up (`agents` null) the last one used stands. */
+ *  order), else the last one used or Claude Code. Before the look-up (`agents` null) the last one used stands. pi and OmO
+ *  are never one ([`NO_ASKS`], item 170), even when they were the last one used before then. */
 export function draftAgent(list: Recent[], all: AgentInfo[] | null): AgentId {
-  const last = lastAgent(list);
+  const last = lastAgent(list.filter((r) => asksFirst(r.agent)));
   if (!all) return last ?? AGENTS[0].id;
-  // an agent turned off on Settings › Providers is never a draft's agent
-  const agents = all.filter((a) => !a.off);
+  // an agent turned off on Settings › Providers is never a draft's agent, nor one the app starts nowhere
+  const agents = all.filter((a) => !a.off && asksFirst(a.id));
   const installed = (id: AgentId) => agents.some((a) => a.id === id && !!a.path);
   if (last && installed(last)) return last;
   const first = menuOrder(agents, []).find((a) => !!a.path);

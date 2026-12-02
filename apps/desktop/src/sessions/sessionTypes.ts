@@ -103,6 +103,16 @@ export type TermIo = Pick<SessionHost, "write" | "ack" | "resize" | "close">;
 /** A chat's process (agent chat in the shell) or Hermes folder chat (bridge). */
 export interface ChatProc {
   kind: "agent" | "folder";
+  /** The native host adopted this process instead of starting a new one. */
+  kept?: boolean;
+  adopted?: boolean;
+  /** Historical events may rebuild the page, but cannot trigger any input or automation. */
+  replaying?: boolean;
+  /** Native reconstruction proved there is neither a turn nor an ask. */
+  keptIdle?: boolean;
+  /** Its first event has come. A lane the terminal helper keeps says `session.kept` before anything else, so a process whose first
+   *  event is another runs in the app (train 18 review). */
+  spoke?: boolean;
   /** shell chat id (agent) */
   hostId?: number;
   /** bridge folder chat id (folder) */

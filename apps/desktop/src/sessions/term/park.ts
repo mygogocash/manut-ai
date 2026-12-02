@@ -10,6 +10,7 @@
 //
 // What the snapshot cannot carry, a terminal in that state is not parked and stays as it is (see `cannotPark`).
 import type { IModes, Terminal } from "@xterm/xterm";
+import type { CaptureReason } from "./capture-reasons";
 
 /** Off the page at least this long ... */
 export const PARK_HIDDEN_MS = 2 * 60_000;
@@ -47,8 +48,9 @@ export interface Inner {
   ground: boolean;
 }
 
-/** Why a terminal in this state cannot be parked, or null when it can. */
-export function cannotPark(i: Inner): string | null {
+/** Why a terminal in this state cannot be parked, or null when it can. The reasons are the list capture-reasons.ts keeps, which a
+ *  screen copied to another window refuses for too (sessions/termOwner.ts), so a new one is added there first. */
+export function cannotPark(i: Inner): CaptureReason | null {
   if (i.selection) return "selection";
   if (i.modes.mouseTrackingMode !== "none") return "mouse tracking"; // the snapshot keeps the protocol, not its encoding
   if (i.modes.originMode) return "origin mode"; // restoring it moves the cursor home
@@ -119,14 +121,15 @@ function readKitty(term: Terminal): KittyState | null {
   return { flags: k.flags, mainFlags: k.mainFlags, altFlags: k.altFlags, mainStack: [...k.mainStack], altStack: [...k.altStack] };
 }
 
-function writeKitty(term: Terminal, c: KittyState): void {
+export function putKitty(term: Terminal, c: KittyState): boolean {
   const k = kittyOf(term);
-  if (!k || !nums(k.mainStack) || !nums(k.altStack)) return;
+  if (!k || !nums(k.mainStack) || !nums(k.altStack)) return false;
   k.flags = c.flags;
   k.mainFlags = c.mainFlags;
   k.altFlags = c.altFlags;
   k.mainStack = [...c.mainStack];
   k.altStack = [...c.altStack];
+  return true;
 }
 
 type RawBuffer = {
@@ -180,7 +183,7 @@ export function putCarried(term: Terminal, c: Carried): void {
   writeBuffer(bs?.normal, c.normal);
   writeBuffer(bs?.alt, c.alt);
   // after the snapshot: its switch to the alternate screen (when one was shown) moved the flags already
-  if (c.kitty) writeKitty(term, c.kitty);
+  if (c.kitty) putKitty(term, c.kitty);
   if (c.scrolledUp > 0) {
     try {
       term.scrollLines(-c.scrolledUp);

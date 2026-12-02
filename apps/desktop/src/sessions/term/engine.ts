@@ -19,6 +19,8 @@ import { attachInput } from "./engine-input";
 import { attachIme } from "./engine-ime";
 import { attachMarks } from "./engine-marks";
 import { attachOsc52 } from "./engine-osc52";
+import { attachReclaim, takeBackModes } from "./engine-reclaim";
+import { attachPathLinks } from "./engine-paths";
 import { FIND_EVENT, makeFinder, type FindRequest } from "./engine-find";
 import { attachImages, detachImages, loadImages, virtualImages } from "./engine-image";
 import { GPU_OPTIONS } from "./look";
@@ -75,6 +77,8 @@ interface State {
   undo: () => void;
   /** Settings > Terminal > Show images, as this terminal last read it */
   images: boolean;
+  /** a display of its screen in another window may be reading it: never parked meanwhile (`keepLive`) */
+  pinned: boolean;
 }
 
 /** Makes a parked terminal again: a new `Terminal` at this size with its owner's options and handlers, opened on the
@@ -140,6 +144,11 @@ export const CELLS_EVENT = "manut-term-cells";
 /** Sent on a terminal's element just before it is parked, while its xterm can still be read: its owner takes what
  *  it was about to read from the screen now, as reading it after the park would make the terminal again. */
 export const PARKING_EVENT = "manut-term-parking";
+
+/** Sent on a terminal's element each time a picture is placed in it (the image add-on keeps a new one, or a Kitty virtual
+ *  placement's command is taken). Its owner (sessions/termOwner.ts) ends a display of it elsewhere: a copy of the screen has
+ *  no image add-on, so it would drift from the terminal from then on. */
+export const PICTURE_EVENT = "manut-term-picture";
 
 function cellsChanged(s: State): void {
   if (!s.gone && s.shown) s.el.dispatchEvent(new Event(CELLS_EVENT));
@@ -231,7 +240,7 @@ function images(s: State, on: boolean, placeholdersSeen = false): void {
   if (!on) return detachImages(s.term);
   void loadImages().then(
     (Ctor) => {
-      if (!s.gone && s.images) attachImages(s.term, Ctor, placeholdersSeen);
+      if (!s.gone && s.images) attachImages(s.term, Ctor, placeholdersSeen, () => s.el.dispatchEvent(new Event(PICTURE_EVENT)));
     },
     () => undefined, // the chunk would not load: no pictures
   );
@@ -282,6 +291,7 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
     el,
     undo: () => undefined,
     images: false,
+    pinned: false,
   };
   states.set(term, s);
   // CJK, emoji (a ZWJ family, a flag, a skin tone: one wide cell) and box drawing take the widths agents' TUIs
@@ -307,6 +317,8 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
   // links (Cmd/Ctrl+click), find (Cmd/Ctrl+F, the bar listens for the event) and the two clipboard settings
   const finder = makeFinder(term);
   const undoLinks = attachLinks(term);
+  // a file path with its line (`src/app.ts:12:5`) inside the terminal's session folder opens in the person's editor (engine-paths.ts)
+  const undoPaths = attachPathLinks(term, el);
   const undoInput = attachInput(term, el, () => {
     const detail: FindRequest = { term, finder };
     el.dispatchEvent(new CustomEvent<FindRequest>(FIND_EVENT, { bubbles: true, detail }));
@@ -317,6 +329,8 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
   const undoMarks = attachMarks(term, el);
   // a program's copy to the clipboard (OSC 52), copy only (engine-osc52.ts)
   const undoOsc52 = attachOsc52(term, el);
+  // which input modes a program turns on and off, so the ones a dead agent left on can be given back (engine-reclaim.ts)
+  const undoReclaim = attachReclaim(term, el);
   // a font that arrives after the terminal drew (the symbols font loads on its first glyph, or JetBrains Mono came
   // after the wait for it gave up): the cell is measured again in the font now drawn, and the GPU renderer's glyph
   // cache, which holds the fallback's shapes, is cleared
@@ -342,9 +356,11 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
     fonts?.removeEventListener?.("loadingdone", fontsLoaded);
     undoMarks();
     undoOsc52();
+    undoReclaim();
     undoIme();
     undoInput();
     undoLinks();
+    undoPaths();
     finder.dispose();
     s.gone = true;
     s.held = null;
@@ -412,8 +428,38 @@ export function live(term: Terminal): Terminal {
   return next;
 }
 
+/** The program the shell of this app started in terminal `term` has ended. An agent CLI killed or crashed in the middle of
+ *  its screen never writes the escapes that turn its input modes off, so every key would reach the next program encoded
+ *  and the mouse would print reports until `reset`: what it left on is given back (engine-reclaim.ts). That is done at
+ *  once, so the line its owner writes next (that the program ended) is drawn on the screen it goes back to and not on the
+ *  alternate one it leaves, and again when what the program printed has been read, in case its own last escapes were
+ *  still waiting. A shell, or any program that is not an agent, reclaims nothing: the modes in it are its own. */
+export function programEnded(term: Terminal, el: HTMLElement, o: { agent: boolean; write?: (escapes: string) => void }): void {
+  if (!o.agent) return;
+  // `write` is how the escapes reach the terminal: its owner passes its own, so a display of the terminal gets them too
+  const back = () => void takeBackModes(live(term), el, o.write);
+  back();
+  feed(term, "", back);
+}
+
 /** Whether `term` is parked: it has no xterm (nothing to dispose) until `live` makes it again. */
 export const isParked = (term: Terminal): boolean => parked.has(term);
+
+/** The terminal `term` stands for now, without making a parked one again. */
+function current(term: Terminal): Terminal {
+  let t = term;
+  for (let next = remade.get(t); next; next = remade.get(t)) t = next;
+  return t;
+}
+
+/** A terminal whose screen is copied to a display in another window is not parked while it has one (item 163j): the snapshot a
+ *  parked terminal keeps drops a pending wrap, so a display made from the terminal before it would differ from the terminal after.
+ *  `keep` makes a parked terminal again first (a display is being asked for, which reads it anyway) and holds it out of parking;
+ *  letting go leaves a parked terminal as it is. A terminal that is not open (no state) has nothing to hold. */
+export function keepLive(term: Terminal, keep: boolean): void {
+  const s = states.get(keep ? live(term) : current(term));
+  if (s) s.pinned = keep;
+}
 
 /** Whether the program in `term` turned on bracketed paste, read without making a parked terminal again (a parked one
  *  says what it had when it was parked). */
@@ -428,7 +474,8 @@ export function bracketedPaste(term: Terminal): boolean {
 const utf8 = new TextEncoder();
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 let serializeLoad: Promise<typeof import("@xterm/addon-serialize").SerializeAddon> | null = null;
-const loadSerialize = () =>
+/** The serialize add-on's chunk, once. The engine parks with it, and the owner of a terminal copies its screen with it. */
+export const loadSerialize = () =>
   (serializeLoad ??= import("@xterm/addon-serialize").then(
     (m) => m.SerializeAddon,
     (e) => {
@@ -447,7 +494,7 @@ function sweepWhenHidden(): void {
   }
 }
 
-const due = (s: State, now: number) => !s.gone && !s.shown && !!s.remake && s.pending === 0 && !s.held && dueToPark({ hiddenAt: s.hiddenAt, lastOut: s.lastOut, now });
+const due = (s: State, now: number) => !s.gone && !s.shown && !s.pinned && !!s.remake && s.pending === 0 && !s.held && dueToPark({ hiddenAt: s.hiddenAt, lastOut: s.lastOut, now });
 
 function sweep(): void {
   const now = Date.now();

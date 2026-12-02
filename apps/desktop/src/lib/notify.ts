@@ -12,6 +12,8 @@
 import type { BridgeEvent } from "./protocol";
 import { t } from "../i18n";
 import { outsideSettings, presentOutside, routeAction, type Outside, type PresentContext, type Shown, type ShownAction } from "./outside";
+import { askTold, toldReady } from "./askTold";
+import { bringChatForward, bringLaneForward } from "../windows/holder";
 import { isMacPlatform } from "./power";
 import { revealHidden, showCommand } from "./secrets";
 
@@ -88,7 +90,17 @@ export function spoken(text: string, max = 140): string {
     )
     .filter(Boolean);
   // `.` `!` `?` end a sentence before a space (not `c.ts`, `x.y`); full-width marks end one wherever they stand
-  const sentences = lines.flatMap((l) => l.split(/(?<=[.!?])\s+|(?<=[。！？])(?![。！？])/).map((x) => x.trim()).filter(Boolean));
+  const sentences = lines.flatMap((line) => {
+    const parts: string[] = [];
+    let start = 0;
+    // Capture the punctuation's position instead of looking behind it, which macOS 11 cannot parse.
+    for (const match of line.matchAll(/[.!?]\s+|[。！？](?![。！？])/g)) {
+      parts.push(line.slice(start, match.index + 1));
+      start = match.index + match[0].length;
+    }
+    parts.push(line.slice(start));
+    return parts.map((x) => x.trim()).filter(Boolean);
+  });
   const picked: string[] = [];
   for (const x of sentences) {
     picked.push(x);
@@ -296,6 +308,11 @@ function armFocusOpen(open: () => void): void {
 /** What the caller does for a notification's buttons: Look first (and a click on the notification) and Approve. */
 export interface Handlers {
   open?: () => void;
+  /** Brings forward the window that holds what this notification opens, when that is another window of the app (a lane in the second
+   *  window), and says whether one came forward. Then Look first raises no other window and runs no `open`, so one click moves one
+   *  window and main is not navigated to a placeholder (item 163l). False when nothing came forward, and the click does what it always
+   *  did. Asked when the button is pressed, since the lane may have moved since the notification was shown. */
+  forward?: () => Promise<boolean>;
   /** The card's own answer, Allow once. Only ever called for a notification that carried an Approve button. */
   approve?: () => void | Promise<void>;
 }
@@ -339,8 +356,10 @@ async function performed(e: { actionId?: unknown; notification?: { id?: unknown 
   const pressed = routeAction(e.actionId, rec.shown);
   try {
     if (pressed === "look") {
-      await bringToFront();
-      rec.handlers.open?.();
+      if (!(await rec.handlers.forward?.())) {
+        await bringToFront();
+        rec.handlers.open?.();
+      }
     } else if (pressed === "approve" && rec.handlers.approve && !rec.answered) {
       rec.answered = true;
       await rec.handlers.approve();
@@ -405,7 +424,8 @@ async function toSystem(shown: Shown, handlers: Handlers): Promise<void> {
 let lastWaitedShownAt: number | undefined;
 
 /** Asks already given their one chance to notify. A request asked again (a replay of the shop after a reconnect) does not
- *  ring again, and one that waited out quiet hours does not ring when they end: it waits in the app. */
+ *  ring again, and one that waited out quiet hours does not ring when they end: it waits in the app. A restart forgets this
+ *  set; `askTold` (item 153i) keeps the ids across one while the terminal helper is on. */
 const notified = new Set<string>();
 
 /** The one way anything is shown outside the window: notify-rules rules on it (quiet hours, hidden details, sound and
@@ -441,11 +461,19 @@ export async function showNote(note: Note, onClick?: () => void, focusOpen = fal
   if (note.ask) {
     if (notified.has(note.ask.id)) return false;
     notified.add(note.ask.id);
+    // A lane the terminal helper kept comes back after a restart with its waiting ask rebuilt under the agent's own request
+    // id (item 153i, rule S3), and this page has no memory of the one that went: an ask told then is not told again.
+    await toldReady();
+    const told = askTold("note");
+    if (told.earlier(note.ask.id)) return false;
+    told.keep(note.ask.id);
   }
   const src: Outside = note.ask
     ? { kind: "request", approval: note.ask.approval, member: note.ask.member, summary: note.body, canApprove: note.ask.canApprove, ...(note.ask.action === undefined ? {} : { action: note.ask.action }) }
     : { kind: "notice", title: note.title, body: note.body };
-  return showOutside(src, { open: onClick, approve }, note.tag, focusOpen, note.ask?.waiting ?? 1);
+  // the chat's key is `note.bot`, and for a session's own note its id: a lane held by the second window is that window's under either
+  const forward = async () => !!note.bot && ((await bringChatForward(note.bot)) || (await bringLaneForward(note.bot)));
+  return showOutside(src, { open: onClick, approve, forward }, note.tag, focusOpen, note.ask?.waiting ?? 1);
 }
 
 /** Work that waited while the Mac slept, shown once after it woke (`wokeAt`, ms) and only if something waited. */

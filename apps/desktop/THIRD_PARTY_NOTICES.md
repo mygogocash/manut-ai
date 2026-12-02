@@ -254,6 +254,101 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## Terminal fixes, file links and file scoring
+
+Item 148's three terminal fixes lift code from Paradev (`paradevai/paradev` at `2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20`), and
+the link parser in them is VS Code's, as Paradev ported it. Both licences are MIT, reproduced in full. The files and what they
+came from are listed in `CREDITS.md`.
+
+Item 154 ports Paradev's `packages/macos-process-metrics/src/addon.cc` (at `e21ae8734c81033fd9bba2458f4d50fe6d60bc13`) into
+`src-tauri/src/running.rs`, for a process's memory and CPU on macOS, under the same MIT licence below.
+
+Item 149 also lifts `packages/workspace-fs/src/fuzzy-scorer.ts` whole from Paradev at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` into `src/code/fuzzy-scorer.ts`, retaining both Paradev's and Microsoft's
+notices at its top. The scorer is VS Code's `src/vs/base/common/fuzzyScorer.ts` with its helpers inlined by Paradev;
+`src/code/fuzzy-scorer.test.ts` ports the fuzzy and non-fuzzy cases from VS Code's
+`src/vs/base/test/common/fuzzyScorer.test.ts`. These files use the two MIT licences below.
+
+Item 155 lifts `packages/port-scanner/src/static-ports.ts` and the hint patterns and #3372 tests from
+`port-manager.ts` and `port-manager.test.ts`, at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, into
+`src/running/staticPorts.ts`, `portHints.ts` and `portHints.test.ts`, under the same MIT licence below. Manut AI adds bounded,
+masked label reads and uses its existing libproc and /proc readers instead of Paradev's lsof scanner.
+
+Item 156 adapts the shadow-root element picker, hit test, bounded text walk, safe attributes, computed styles,
+React-name traversal and limits from `apps/desktop/src/main/lib/browser/design-mode-script.ts`,
+`design-mode-payload.ts` and `apps/desktop/src/shared/browser-design-mode.ts` at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` into `src/code/designModeScript.js`, `designMode.ts` and
+`designModePolicy.json`. It uses bounded masked postMessage data and unsent note chips, with no Electron API,
+screenshot, HTML or React props. These adaptations use the same Paradev MIT licence below. See `CREDITS.md`.
+
+Item 159 lifts `packages/shared/src/pull-request-stack/pull-request-stack.ts` and `pull-request-stack.test.ts`, at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, whole into `src/tasks/stack/pull-request-stack.ts` and `pull-request-stack.test.ts`
+(the test's import changed from `bun:test` to vitest), each keeping Paradev's notice at its top, under the same MIT licence
+below.
+
+### Paradev (paradevai/paradev)
+
+Item 153c ports `packages/pty-daemon/src/TerminalModes/{TerminalModes,types,TerminalModes.test}.ts` and
+`TerminalModes/utils/ControlSequenceScanner/ControlSequenceScanner.ts` at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` into `src-tauri/src/term_daemon/{modes.rs,modes/tests.rs,scanner.rs}`.
+The notice below covers these ports too. See `CREDITS.md`.
+
+Item 167c lifts `commandPalette/core/rankCommands.ts` and its tests at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`
+into `src/palette/rankCommands.ts` and `rankCommands.test.ts`, adapting translated titles and Vitest. See `CREDITS.md`.
+
+```
+MIT License
+
+Copyright (c) 2025-2026 Superset Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### VS Code (microsoft/vscode), as Paradev ported it
+
+Source: `src/vs/workbench/contrib/terminalContrib/links/browser/` (`terminalLinkParsing.ts`, `terminalLocalLinkDetector.ts`,
+`terminalLinkHelpers.ts`), carried into `src/sessions/term/link-parsing.ts`, `link-fallbacks.ts` and `link-buffer.ts`.
+
+```
+MIT License
+
+Copyright (c) 2015 - present Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Terminal font
 
 The terminal's default font, as Otty draws its terminal: JetBrains Mono for text and Symbols Nerd Font Mono for the
@@ -824,7 +919,9 @@ is published with it. Under the Apache License, Version 2.0, reproduced in full 
 
 Source: <https://github.com/pingdotgg/t3code> at `ae945dd`: `searchRank` in
 `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts`, lifted as `searchRank` in
-`src/settings/agents/acpRegistry.ts`.
+`src/settings/agents/acpRegistry.ts`. And at `1194aa4d` (item 110): `extractPng` in `packages/shared/src/png.ts` and
+`androidShellWord` in `apps/server/src/device/DeviceActions.ts`, ported to Rust as `first_png` and `shell_word` in
+`src-tauri/src/simulators.rs`.
 
 ```
 MIT License
@@ -849,3 +946,91 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Rust crates
+
+The desktop app's Rust side (`src-tauri/Cargo.toml`) links the crates the Cargo lockfile lists, each under its own
+licence. Only a crate added on purpose, and not through Tauri's own tree, is reproduced here.
+
+### ruzstd (KillingSpark/zstd-rs)
+
+Source: <https://github.com/KillingSpark/zstd-rs>, crate `ruzstd` 0.9.1, used without its `hash` feature. It decodes the
+`rollout-*.jsonl.zst` files Codex writes, so Manut AI can read them (`src-tauri/src/zst.rs`, item 106b). Nothing is
+copied from it into the source tree; it is linked as a library.
+
+```
+MIT License
+
+Copyright (c) 2019 Moritz Borcherding
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+
+## CodeMirror 6 (item 165)
+
+The state, view, commands, language and language parser packages listed in `CREDITS.md`.
+
+MIT License
+
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+## mdast-util-gfm-autolink-literal (item 165 compatibility patch)
+
+(The MIT License)
+
+Copyright (c) Titus Wormer <tituswormer@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

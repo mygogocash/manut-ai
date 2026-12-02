@@ -1,11 +1,13 @@
 // Each lane's preview while the app runs (src/code/previewStore.ts), driven through a host the test stands in for and a clock it moves
 // by hand: the folder read before each Start, what the shell is asked to run and with what, the lines and the end it says, Stop, the
 // minute's wait for an address, a refusal, one preview per lane, and a lane whose session closes.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { portHints } from "../running/portHints";
 import type { Need } from "./preview";
 import type { PreviewEvent, PreviewHost } from "./previewHost";
-import type { PreviewProject } from "./previewRun";
-import { chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
+import { TAIL, type PreviewProject } from "./previewRun";
+import { applyPreviewPorts, previewDisplayRun, chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
+import { answerScriptCard, getScriptHost, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, subscribeScriptCards, type ScriptMockGlobals } from "./laneScripts";
 
 const KEY = "agent:s1";
 const DIR = "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr";
@@ -16,6 +18,7 @@ type Call = { op: string; [k: string]: unknown };
 
 /** A shell the test answers: what each folder holds, how each call goes, and every call it was asked. */
 class FakeHost implements PreviewHost {
+  startScripts?: PreviewHost["startScripts"];
   readonly kind = "mock" as const;
   startWait = 60_000;
   calls: Call[] = [];
@@ -94,8 +97,77 @@ beforeEach(() => {
   setPreviewTestHooks({ host, clock });
 });
 afterEach(() => {
+  resetScriptCards();
+  setScriptHost(null);
   resetPreviewRuns();
   setPreviewTestHooks({ host: null, clock: null });
+});
+
+describe("a project's Run list uses the preview's Start and its exact-list card", () => {
+  const custom = () => {
+    const run = { commands: ["pnpm prepare", "pnpm dev"], hash: "run-one", allowed: false, refused: null };
+    const laneScripts = { source: ".manut/lane.json", worktree: DIR, unreadable: false, setup: null, teardown: null, run };
+    const globals: ScriptMockGlobals = { __manutMockLaneScripts: { [DIR]: laneScripts } };
+    setScriptHost(new MockScriptHost(globals));
+    host.project = { packageJson: null, files: [], envExample: null, laneScripts };
+    host.startScripts = async (dir, hash, env, onEvent) => {
+      host.calls.push({ op: "scripts", dir, hash, env });
+      host.emit = onEvent;
+      return ++host.next;
+    };
+    return globals;
+  };
+
+  it("shows the full list before Start and starts nothing until Allow, even without package.json", async () => {
+    custom();
+    await readPreview(KEY, DIR);
+    expect(previewRecord(KEY).plan).toMatchObject({ label: "pnpm prepare\n$ pnpm dev", scriptHash: "run-one" });
+    const start = startPreview(KEY, DIR, []); await settle();
+    expect(host.ops()).not.toContain("scripts");
+    answerScriptCard(scriptCards()[0].id, false); await start;
+    expect(host.ops()).not.toContain("scripts");
+    // an answered Run card goes: the preview says what runs and how it ends
+    expect(scriptCards()).toHaveLength(0);
+    const allow = startPreview(KEY, DIR, []); await settle();
+    answerScriptCard(scriptCards()[scriptCards().length - 1].id, true); await allow;
+    expect(host.ops().filter((op) => op === "scripts")).toHaveLength(1);
+    expect(host.ops()).not.toContain("start");
+    expect(scriptCards()).toHaveLength(0);
+  });
+
+  it("an unreadable lane-commands file starts neither the Run list nor the package's own script", async () => {
+    const laneScripts = { source: ".manut/lane.json", worktree: DIR, unreadable: true, setup: null, teardown: null, run: null };
+    host.project = { packageJson: PACKAGE, files: [], envExample: null, laneScripts };
+    host.startScripts = async () => { throw new Error("nothing may start"); };
+    await readPreview(KEY, DIR);
+    expect(previewRecord(KEY).plan).toEqual({ none: "lane_scripts" });
+    await startPreview(KEY, DIR, []);
+    expect(host.ops()).not.toContain("start"); expect(host.ops()).not.toContain("scripts");
+  });
+
+  it("a list already allowed starts at once with no card of its own, since the preview showed its commands whole", async () => {
+    custom();
+    await getScriptHost().allow(DIR, "run", "run-one");
+    await readPreview(KEY, DIR);
+    // not even drawn and taken away again: every change of the cards is looked at
+    let drawn = 0;
+    const off = subscribeScriptCards(() => { drawn = Math.max(drawn, scriptCards().length); });
+    await startPreview(KEY, DIR, []);
+    off();
+    expect(drawn).toBe(0);
+    expect(scriptCards()).toHaveLength(0);
+    expect(host.ops().filter((op) => op === "scripts")).toHaveLength(1);
+  });
+
+  it("a Run list changed since it was displayed is displayed again and starts nothing", async () => {
+    const globals = custom(); await readPreview(KEY, DIR);
+    const next = { ...host.project.laneScripts!, run: { ...host.project.laneScripts!.run!, hash: "run-two", commands: ["pnpm changed"] } };
+    host.project = { ...host.project, laneScripts: next };
+    globals.__manutMockLaneScripts![DIR] = next;
+    await startPreview(KEY, DIR, []);
+    expect(previewRecord(KEY).plan).toMatchObject({ label: "pnpm changed" });
+    expect(host.ops()).not.toContain("scripts"); expect(scriptCards()).toHaveLength(0);
+  });
 });
 
 describe("reading a lane's folder", () => {
@@ -126,6 +198,71 @@ describe("Start", () => {
     expect(run()).toMatchObject({ phase: "starting", id: 1, label: "pnpm run dev", since: 1_000 });
     expect(chatOfPreview(1)).toBe(KEY);
     expect(chatOfPreview(2)).toBeNull();
+  });
+
+  it("requests a new port read immediately when its own output prints Local", async () => {
+    await startPreview(KEY, DIR, []);
+    const hint = vi.fn();
+    const off = portHints.subscribe(hint);
+    try {
+      host.emit!({ event: "lines", lines: ["Compiling"] });
+      expect(hint).not.toHaveBeenCalled();
+      host.emit!({ event: "lines", lines: ["Local: http://localhost:3000/"] });
+      expect(hint).toHaveBeenCalledTimes(1);
+    } finally { off(); }
+  });
+
+  it("frames a silent preview only from its own shell id, kind and folder, and drops a vanished listener", async () => {
+    await startPreview(KEY, DIR, []);
+    host.emit!({ event: "lines", lines: ["Compiling the first build"] });
+    const row = { kind: "preview" as const, session: 1, folder: DIR, ports: [3000], config: null, url: "http://localhost:3000/" };
+    for (const other of [{ ...row, kind: "pty" as const }, { ...row, session: 2 }, { ...row, folder: DIR + "-other" }]) {
+      applyPreviewPorts([other]);
+      expect(previewDisplayRun(previewRecord(KEY)).url).toBeNull();
+    }
+    applyPreviewPorts([row]);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: row.url });
+    clock.move(host.startWait);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: row.url });
+    await openPreview(KEY);
+    expect(host.calls.at(-1)).toEqual({ op: "open", url: row.url });
+    applyPreviewPorts([]);
+    expect(previewDisplayRun(previewRecord(KEY)).url).toBeNull();
+    applyPreviewPorts([row]);
+    await stopPreview(KEY);
+    expect(previewDisplayRun(previewRecord(KEY)).phase).toBe("stopping");
+  });
+
+  it.each([
+    "http://192.168.1.5:5173/",
+    "http://localhost.evil.example:5173/",
+    "http://localhost:65536/",
+  ])("never substitutes a listener for the refused printed address %s", async (url) => {
+    await startPreview(KEY, DIR, []);
+    host.emit!({ event: "lines", lines: [`Local: \u001b[36m${url}\u001b[39m`] });
+    applyPreviewPorts([{ kind: "preview", session: 1, folder: DIR, ports: [5173], config: null, url: "http://localhost:5173/" }]);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "starting", url: null });
+    clock.move(host.startWait);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "quiet", url: null });
+    await openPreview(KEY);
+    expect(host.ops()).toEqual(["read", "start"]);
+  });
+
+  it("remembers a refused address after its line leaves the tail, and resets that rule for a new run", async () => {
+    await startPreview(KEY, DIR, []);
+    host.emit!({ event: "lines", lines: ["Local: HTTP://192.168.1.5:5173/", ...Array.from({ length: TAIL }, () => "Still compiling")] });
+    expect(run().lines).toHaveLength(TAIL);
+    expect(run().lines.every(line => line === "Still compiling")).toBe(true);
+    const row = { kind: "preview" as const, session: 1, folder: DIR, ports: [5173], config: null, url: "http://localhost:5173/" };
+    applyPreviewPorts([row]);
+    clock.move(host.startWait);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "quiet", url: null });
+    host.emit!({ event: "lines", lines: ["Local: http://localhost:3000/"] });
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: "http://localhost:3000/" });
+    host.emit!({ event: "exit", code: null, stopped: true });
+    await startPreview(KEY, DIR, []);
+    applyPreviewPorts([{ ...row, session: 2 }]);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: row.url });
   });
 
   it("is Running at the address it prints, Open sends that address, and Stop ends it as Stopped", async () => {

@@ -54,7 +54,6 @@ export const set = {
   "set.off": "Off",
   "set.appearance": "Appearance",
   "set.notifications": "Notifications",
-  "set.keyboard": "Keyboard",
   "set.system": "System",
   "set.updates": "Updates",
   "set.updatesHint": "This edition comes from the Mac App Store, which keeps it up to date. It does not update itself.",
@@ -73,6 +72,7 @@ export const set = {
   "set.source": "Source control",
   "set.artifacts": "Artifacts",
   "set.remote": "Sharing and access",
+  "set.machines": "Machines",
   "set.mcp": "MCP and Skills",
   // Settings › Developer: Practice or Connected, the API origin, and signing in to it
   "set.developer": "Developer",
@@ -80,4 +80,10 @@ export const set = {
   "set.voice": "Voice",
   // Settings › Workflows (item 77b): workflows run from the files in ~/.manut/workflows (src/workflows/)
   "set.workflows": "Workflows",
+  "set.updatesChannel": "Channel",
+  "set.updatesChannelNote": "Stable is the release we publish. Nightly is a new build of the work in progress, made each night it changed, and it may break. Kept on this Mac.",
+  "set.updatesStableNote": "Get the nightly build from the newest nightly-<date> release at github.com/mygogocash/manut-ai/releases.",
+  "set.channelStable": "Stable",
+  "set.channelNightly": "Nightly",
+  "set.shortcuts": "Shortcuts",
 };

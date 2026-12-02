@@ -19,10 +19,10 @@ export interface CustomEntry {
 /** Why the shell refused an entry (`Why` in custom_agents.rs); the UI shows `ag.why.<code>`. */
 export type CustomWhy = "id" | "builtin" | "label" | "program" | "path" | "shim" | "args" | "install" | "opencode" | "kilo" | "dup" | "many" | "shape" | "file" | "interp" | "json";
 
-export const WHYS: readonly CustomWhy[] = ["id", "builtin", "label", "program", "path", "shim", "args", "install", "opencode", "kilo", "dup", "many", "shape", "file", "interp", "json"];
+const WHYS: readonly CustomWhy[] = ["id", "builtin", "label", "program", "path", "shim", "args", "install", "opencode", "kilo", "dup", "many", "shape", "file", "interp", "json"];
 
 /** An entry of the file that failed its check: skipped, never run, shown so the person can remove it. */
-export interface CustomBroken {
+interface CustomBroken {
   id: string;
   why: CustomWhy;
 }
@@ -69,16 +69,16 @@ export function whyText(e: unknown): string {
 
 /** Main (Claude Code, Codex, OmO: their own adapters), ACP (the generic agents and OpenCode, on the ACP adapter), or
  *  another built-in. */
-export type Tier = "main" | "acp" | "builtin";
+type Tier = "main" | "acp" | "builtin";
 
-export interface BuiltinRow {
+interface BuiltinRow {
   id: string;
   label: string;
   tier: Tier;
   installed: boolean;
 }
 
-export interface MineRow {
+interface MineRow {
   id: string;
   label: string;
   /** The program (its found path, else as typed) and EVERY stored argument: never hides one while it is missing. */

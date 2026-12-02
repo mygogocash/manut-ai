@@ -61,6 +61,9 @@ const API_AUDIT_ACTIONS = [
   "owner.session_opened",
   "owner.session_ended",
   "helper.session_ended",
+  "owner_line.code_issued",
+  "owner_line.linked",
+  "owner_line.unlinked",
   "shop.made_by_owner",
   "cohort.added",
   "cohort.removed",
@@ -90,6 +93,10 @@ const API_AUDIT_ACTIONS = [
   "model.cap_reached",
   "artifact.published",
   "artifact.removed",
+  "chat.message_sent",
+  "chat.thread_deleted",
+  "subscription_checkout.created",
+  "subscription_payment.refused",
 ];
 
 const NOW = "2026-11-24T03:00:00.000Z";

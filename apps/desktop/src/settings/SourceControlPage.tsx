@@ -9,15 +9,17 @@
 //   method, what a merge's ask starts with ("the last one I chose" by default). Every merge is still asked (code/Review.tsx).
 // - Remove agent credits when merging (off by default): the recognised lines, fixed in `src/lib/agentCredits.json` and shown here
 //   as they are, go from the message the app proposes for a merge; every human co-author stays (src-tauri/src/credits.rs).
+// - For one project (item 99, ProjectSource.tsx): a project follows the three choices above or sets its own of them.
 //
 // `SourceControlView` draws a given state so a test can draw each one; `SourceControlPage` reads the shell and acts.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { t, type Key } from "../i18n";
 import { getHost } from "../sessions/host";
 import { MERGE_METHODS, type MergeMethod, type SourceTool, type SourceTools } from "../code/source";
 import { setSourceSettings, SOURCE_DEFAULTS, useSourceSettings, type SourceSettings } from "../lib/sourceControl";
 import { Toggle } from "../pages/kit";
 import { Row } from "./DevRow";
+import { ProjectSource } from "./ProjectSource";
 import CREDITS from "../lib/agentCredits.json";
 
 export interface SourceControlViewProps {
@@ -31,6 +33,8 @@ export interface SourceControlViewProps {
   onAutoPull?: (on: boolean) => void;
   onMergeMethod?: (method: MergeMethod | "last") => void;
   onDropCredits?: (on: boolean) => void;
+  /** What comes after the Repositories rows: the page's per-project choices (ProjectSource.tsx). */
+  children?: ReactNode;
 }
 
 /** The two CLIs, with the words each one's rows use. */
@@ -41,7 +45,7 @@ const CLIS = [
 
 /** What a CLI's row says: missing (with where to get it and how to sign in), signed out (how to sign in), or its version and
  *  the accounts by name, the one the CLI uses now first. */
-export function cliLine(tool: SourceTool, cli: (typeof CLIS)[number]): string {
+function cliLine(tool: SourceTool, cli: (typeof CLIS)[number]): string {
   if (!tool.installed) return t("src.cli.missing", { program: cli.program, site: cli.site, login: cli.login });
   const version = tool.version ? t("src.version", { version: tool.version }) : t("src.versionUnknown");
   if (!tool.signedIn) return t("src.cli.signedOut", { program: cli.program, version, login: cli.login });
@@ -127,6 +131,7 @@ export function SourceControlView(p: SourceControlViewProps) {
       <div className="st-note" data-testid="src-credits-list">
         {t("src.credits.list", { emails: CREDITS.emails.join(", "), names: CREDITS.githubNoreplyNames.join(", "), agents: CREDITS.agents.join(", ") })}
       </div>
+      {p.children}
       <div className="st-note">
         <button type="button" className="st-btn" onClick={p.onCheck} disabled={reading && !p.failed} data-testid="src-check">
           {t("src.check")}
@@ -165,5 +170,9 @@ export function SourceControlPage() {
     return () => window.removeEventListener("focus", again);
   }, [read]);
   const saved = useSourceSettings();
-  return <SourceControlView tools={tools} failed={failed} onCheck={() => read(true)} saved={saved} onAutoPull={(autoPull) => setSourceSettings({ autoPull })} onMergeMethod={(mergeMethod) => setSourceSettings({ mergeMethod })} onDropCredits={(dropCredits) => setSourceSettings({ dropCredits })} />;
+  return (
+    <SourceControlView tools={tools} failed={failed} onCheck={() => read(true)} saved={saved} onAutoPull={(autoPull) => setSourceSettings({ autoPull })} onMergeMethod={(mergeMethod) => setSourceSettings({ mergeMethod })} onDropCredits={(dropCredits) => setSourceSettings({ dropCredits })}>
+      <ProjectSource />
+    </SourceControlView>
+  );
 }

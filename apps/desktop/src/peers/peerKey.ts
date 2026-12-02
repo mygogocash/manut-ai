@@ -4,7 +4,7 @@
 import type { Bot } from "../lib/protocol";
 
 /** True for a bot that lives on another computer (a namespaced `<peer>:<name>`). */
-export const isRemote = (bot: Pick<Bot, "name"> | string | null | undefined): boolean =>
+const isRemote = (bot: Pick<Bot, "name"> | string | null | undefined): boolean =>
   !!bot && (typeof bot === "string" ? bot : bot.name).includes(":");
 
 /** The bot a folder chat (SESSIONS > oh-my-hermes) may run on: `pick` when it is on this computer, else the first

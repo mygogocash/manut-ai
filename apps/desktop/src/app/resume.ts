@@ -10,6 +10,7 @@ import { parseEntries, type ReachEntry } from "../jobs/reachList";
 import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
+import { isDaemonId } from "../sessions/term/daemon";
 
 export const RESUME_KEY = "manut.resume";
 export const RESUME_VERSION = 1;
@@ -42,8 +43,13 @@ export interface SavedSession {
   open?: "chat" | "terminal";
   /** Its program ran (or was starting) when manut closed. */
   running: boolean;
+  /** Only a native kept-process event sets this marker; ordinary paused chats stay paused. */
+  daemonKept?: boolean;
   /** A New session chat that never started: it comes back as a draft and is never started by the restart. */
   draft?: boolean;
+  /** The terminal helper's name for the program its terminal ran, when the helper kept it (item 153f): the next page load takes
+   *  that program up again when the helper still has it, and does what a restart always did when it does not. */
+  daemon?: string;
   /** Ended ones: how. */
   failed?: boolean;
   /** Its CLI could not continue its conversation: it also offers a new one (SessionRec `resumeFailed`). */
@@ -54,6 +60,8 @@ export interface SavedSession {
   error?: string;
   /** The agent's own conversation id (Claude Code session, Codex thread). */
   agentSession?: string;
+  /** A pending conversation copy. Never resume this id without the fork operation. */
+  forkFrom?: string;
   /** The Settings › Accounts login it ran as. */
   account?: string;
   /** oh-my-hermes: the bot it ran on. */
@@ -94,12 +102,13 @@ export interface SavedSession {
   helperRounds?: SavedRounds;
 }
 
-export interface SavedLane {
+interface SavedLane {
   name: string;
   base: string;
   /** Where its agent works, and the worktree that holds it: both, or neither (a lane made before lanes had folders). */
   dir?: string;
   worktree?: string;
+  sparseError?: string;
 }
 
 export interface ResumeSnap {
@@ -139,7 +148,8 @@ function parseLane(v: unknown): SavedLane | null {
   if (!name?.startsWith("kit/") || !base) return null;
   const dir = str(v.dir);
   const worktree = str(v.worktree);
-  return absolute(dir) && absolute(worktree) ? { name, base, dir, worktree } : { name, base };
+  const sparseError = str(v.sparseError, 200);
+  return absolute(dir) && absolute(worktree) ? { name, base, dir, worktree, ...(sparseError ? { sparseError } : {}) } : { name, base };
 }
 
 /** A helper lane's `helperOf` read back: its lead's session id, a job's id the shell takes, the round's id and its place, else null. */
@@ -166,8 +176,11 @@ function parseSession(v: unknown): SavedSession | null {
     startedAt: v.startedAt,
     view: v.view === "terminal" ? "terminal" : "chat",
     running: v.running === true,
+    ...(v.daemonKept === true ? { daemonKept: true } : {}),
   };
   if (isLinkId(v.linkId)) out.linkId = v.linkId;
+  // a name the helper could have made, only for a terminal that ran: anything else is left out, and the row is read as it always was
+  if (isDaemonId(v.daemon) && v.running === true && v.view === "terminal") out.daemon = v.daemon;
   if (v.open === "chat" || v.open === "terminal") out.open = v.open;
   if (v.failed === true) out.failed = true;
   if (v.resumeFailed === true && v.running !== true) out.resumeFailed = true;
@@ -179,7 +192,7 @@ function parseSession(v: unknown): SavedSession | null {
   if (typeof v.exitCode === "number" || v.exitCode === null) out.exitCode = v.exitCode;
   const error = str(v.error, MAX_TEXT);
   if (error) out.error = error;
-  for (const k of ["agentSession", "account", "bot", "model", "title", "modelTitle", "agentTitle", "promptTitle", "mode", "effort", "workflow", "continuedFrom", "continuedIn", "modelWant", "job"] as const) {
+  for (const k of ["agentSession", "forkFrom", "account", "bot", "model", "title", "modelTitle", "agentTitle", "promptTitle", "mode", "effort", "workflow", "continuedFrom", "continuedIn", "modelWant", "job"] as const) {
     const s = str(v[k], 200);
     if (s) out[k] = s;
   }
@@ -297,5 +310,5 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
 /** Chats whose agent continues a conversation (Claude Code, Codex, OmO: `CONTINUES`; a generic ACP agent whose row
  *  says so) continue it by themselves after a restart; anything else waits for Resume. The caller checks the agent
  *  runs as a chat on this machine. */
-export const continuesItself = (s: Pick<SavedSession, "agent" | "view" | "agentSession">): boolean =>
-  continues(s.agent) && !!s.agentSession;
+export const continuesItself = (s: Pick<SavedSession, "agent" | "view" | "agentSession" | "forkFrom">): boolean =>
+  continues(s.agent) && !!(s.agentSession || s.forkFrom);

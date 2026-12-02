@@ -1,6 +1,7 @@
 // The one reducer: every action and every bridge event, applied to the state. Split out of store.ts (item 125d),
 // which re-exports what it exported before.
 import type { BridgeStatus } from "../lib/bridge";
+import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
 import type { FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
@@ -147,6 +148,8 @@ export type Action =
   | { type: "ui.activity" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
   | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
+  /** A history move restores navigation fields only. It never replays the action that opened the place. */
+  | { type: "ui.navigate"; place: Place }
   | { type: "ui.lang"; lang: Lang }
   /** The person and their shop as now kept on this computer (the first-run setup). */
   | { type: "ui.shop"; shop: ShopProfile }
@@ -178,6 +181,9 @@ export type Action =
   /** A SESSIONS chat ended with `error`: its last turn, failed with that same reason, no longer repeats it (the
    *  Ended line above the composer says it once, beside Restart). */
   | { type: "turn.reasonMoved"; bot: string; error: string }
+  /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
+   *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
+  | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
@@ -200,7 +206,7 @@ export type Action =
   | { type: "reach.ask"; bot: string; item: ReachAskItem }
   /** What became of a reach card: pressed yes (then the lane it opened, or what went wrong), pressed no, or gone. Only an open card
    *  changes, but for a yes's outcome. */
-  | { type: "reach.done"; bot: string; id: string; done: NonNullable<ReachAskItem["done"]>; lane?: string; error?: string };
+  | { type: "reach.done"; bot: string; id: string; done: NonNullable<ReachAskItem["done"]>; lane?: string; thread?: string; error?: string };
 
 /** The bots whose "will brief you here" line was already shown (`localStorage["manut.briefNoticed"]`). */
 export function briefNoticed(): string[] {
@@ -241,6 +247,9 @@ function askingReach(t: Turn): Turn {
   return t.status === status ? t : { ...t, status };
 }
 
+/** The longest a `turn.start` may say its work began before it (`since`): well past the longest a model call is waited for. */
+const SINCE_MAX_MS = 10 * 60_000;
+
 function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   if (ev.session && ev.event !== "folder.closed") {
     if (ev.event === "bot.status") return state; // a folder chat's turn never moves the bot's own status
@@ -260,7 +269,11 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // a lead lane's turn with Helpers on: its helper blocks are hidden and read by the app (item 102e)
         // a coding chat's turn with chats on its "Kit may reach" list: its reach blocks likewise (item 102k)
         const marks = { ...(ev.helpers === true ? { helpers: true as const } : {}), ...(ev.reach === true ? { reach: true as const } : {}) };
-        const turn = marks.helpers || marks.reach ? patchTurn(started, (t) => ({ ...t, ...marks })) : started;
+        const marked = marks.helpers || marks.reach ? patchTurn(started, (t) => ({ ...t, ...marks })) : started;
+        // the work began before the runtime could say a turn had (`since`): the line counts from then. Only a time just
+        // behind this one is taken, so a wrong clock can never show a turn that ran for a day or one that ends before it began.
+        const since = typeof ev.since === "number" && ev.since < now && now - ev.since <= SINCE_MAX_MS ? ev.since : null;
+        const turn = since === null ? marked : patchTurn(marked, (t) => ({ ...t, startedAt: since }));
         return { ...turn, early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       });
     case "status": {
@@ -625,11 +638,11 @@ export function reduce(state: AppState, a: Action): AppState {
       return touchChat(state, a.bot, (c) =>
         withItems(
           c,
-          // an open card takes what became of it; a card already pressed yes takes only what its press then did (the lane it opened,
-          // or what went wrong)
+          // an open card takes what became of it; a card already pressed yes takes only what its press then did (the lane or, on
+          // Connected, the conversation it opened, or what went wrong)
           c.items.map((i) =>
             i.kind === "reachAsk" && i.id === a.id && (!i.done || (i.done === "yes" && a.done === "yes"))
-              ? { ...i, done: a.done, ...(a.lane ? { lane: a.lane } : {}), ...(a.error ? { error: a.error } : {}) }
+              ? { ...i, done: a.done, ...(a.lane ? { lane: a.lane } : {}), ...(a.thread ? { thread: a.thread } : {}), ...(a.error ? { error: a.error } : {}) }
               : i,
           ),
         ),
@@ -641,6 +654,15 @@ export function reduce(state: AppState, a: Action): AppState {
           c.items.map((i) => (i.kind === "threadRoute" && i.id === a.id ? { ...i, done: a.done, error: a.error } : i)),
         ),
       );
+    case "chat.older":
+      // a page that lands after its chat was removed or forgotten brings no chat back
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) => {
+        const have = new Set(c.items.map((i) => i.id));
+        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
+        const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
+        return a.older === null ? rest : { ...rest, older: a.older };
+      });
     case "thread.gone": {
       const list = state.threads[a.bot];
       const key = threadKey(a.bot, a.thread);
@@ -792,6 +814,8 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "job", back: backOf(state.ui), job: a.job } };
     case "ui.activity":
       return { ...state, ui: { ...state.ui, view: "activity", back: backOf(state.ui) } };
+    case "ui.navigate":
+      return { ...state, selectedBot: a.place.selectedBot, ui: { ...state.ui, ...a.place.ui } };
     case "ui.page":
       // A menu page is a place of its own, not a page in front of one, so it keeps no way back: the shortcuts that
       // leave a page for the chat (⌘., ⌘⇧G) call closeSettings, and from here that must land on the chat.

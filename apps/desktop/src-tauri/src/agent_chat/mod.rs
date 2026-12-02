@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::acp_chat::{acp_agent, is_acp_session_id, no_rules, Acp, RuleProbe};
@@ -45,6 +45,8 @@ use crate::sessions::{agent, chat_args, cmd_path_arg, coalesce, is_uuid, layout,
 mod claude;
 mod codex;
 mod live;
+#[cfg(target_os = "macos")]
+mod daemon;
 mod pi;
 mod subagents;
 pub(crate) use subagents::{call_detail, exit_turn_end, exit_why, last_line, mcp_parts, thinking_event, tool_kind};
@@ -59,7 +61,7 @@ use pi::Pi;
 /// file is already named in `text` by its saved copy's path. `id` is manut's own id for the message's bubble: a
 /// message sent while a turn runs comes back as `message.queued`, then `message.taken` when the agent takes it (or
 /// `message.dropped` when Stop threw it away).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Input {
     Send { text: String, #[serde(default)] images: Vec<Picture>, #[serde(default)] id: String },
@@ -224,6 +226,10 @@ impl Waiting {
     fn keep_queued(&mut self) {
         self.sent.retain(|(_, busy)| *busy);
     }
+    /// Nothing sent still waits for the agent to take it: a message that does is work the agent runs next.
+    fn is_empty(&self) -> bool {
+        self.sent.is_empty()
+    }
 }
 
 impl Input {
@@ -259,6 +265,12 @@ pub struct Picture {
 impl From<String> for Picture {
     fn from(path: String) -> Picture {
         Picture { path, ..Picture::default() }
+    }
+}
+
+impl Serialize for Picture {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.path)
     }
 }
 
@@ -302,6 +314,12 @@ pub trait Adapter: Send {
     fn on_input(&mut self, input: Input) -> Result<Step, String>;
     /// Whether a turn is running (so an exit mid-turn ends it as an error).
     fn in_turn(&self) -> bool;
+    /// Native replay filters historical asks against the adapter's final open requests.
+    fn pending_requests(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// An idle turn alone does not prove that a background command or helper is finished.
+    fn safe_idle(&self) -> bool { false }
     /// The line to show for an exit reason, from the useful lines of the program's stderr ([`exit_why`]): a missing
     /// login in plain words, else the last line.
     fn explain(&self, err: &str) -> String {
@@ -330,8 +348,9 @@ pub fn adapter_for(id: &str, cwd: &str, resume: Option<&str>) -> Option<Box<dyn 
     match id {
         "claude" => Some(Box::new(Claude::new(cwd))),
         "codex" => Some(Box::new(Codex::new(cwd, resume))),
-        // OmO speaks pi's RPC (senpi engine): the same adapter, under its own name
-        "pi" | "omp" | "omo" => Some(Box::new(Pi::new(cwd, label))),
+        // oh-my-pi speaks pi's RPC. pi and OmO (which speaks it too) have no chat since item 139 (`sessions::NO_ASKS`), so the
+        // adapter's OmO parts serve its tests and a later chat of OmO, not a start
+        "omp" => Some(Box::new(Pi::new(cwd, label))),
         _ if acp_agent(id).is_some() => Some(Box::new(Acp::new(acp_agent(id)?, cwd, resume))),
         _ => None,
     }

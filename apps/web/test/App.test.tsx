@@ -23,6 +23,9 @@ describe("routing", () => {
     expect(matchRoute("/join/inv1.cGlsb3Q.4f2a")).toEqual({ name: "join", token: "inv1.cGlsb3Q.4f2a" });
     expect(matchRoute("/join/abc/")).toEqual({ name: "join", token: "abc" });
     expect(matchRoute("/ops")).toEqual({ name: "ops" });
+    expect(matchRoute("/paid")).toEqual({ name: "paid" });
+    expect(matchRoute("/paid/")).toEqual({ name: "paid" });
+    expect(matchRoute("/paid/cs_test_1")).toEqual({ name: "notFound" });
     expect(matchRoute("/")).toEqual({ name: "home" });
     expect(matchRoute("/approve/")).toEqual({ name: "notFound" });
     expect(matchRoute("/approve/a/b")).toEqual({ name: "notFound" });

@@ -1,14 +1,14 @@
 // Settings view (main column while `ui.view === "settings"`), as the design canvas's Settings board draws it (item
 // 85h): a quiet list of its pages beside one reading column. The list leads with the everyday pages (General, Voice),
 // then the team (Bots: one page per bot, Profile, Model, Work) and the shop's People; the developer pages (Terminal,
-// Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Developer) live under one entry,
+// Code, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Developer) live under one entry,
 // "Under the hood", which opens their list. Each App page is one entry in pages.ts, with the component that draws it
 // (item 128), so a new page adds nothing here. Providers (item 74) is the coding agents with their settings, the person's
 // own agents and the accounts, in every mode; the page ids of the two pages it replaced, `agents` and `accounts`, open
 // it (`accounts` at its accounts). Pages are `bot:<name>` and the App page names; the page lives in the store
 // (`ui.settingsPage`) so the model popover can deep-link to a bot, and a link to a page under the hood opens the hood.
 // Oh My Hermes also had Providers (`hermes auth`) and Remote machines (Hermes over SSH) here; both needed its bridge.
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import "./settings.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
@@ -26,7 +26,8 @@ import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
 import { Toggle } from "../pages/kit";
-import { awakeEnabled, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
+import { awakePreference, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
+import { machineSetting } from "../remote/machine";
 import { isAppStore } from "../appStore";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { ShopSettings } from "../onboarding/ShopSettings";
@@ -37,6 +38,14 @@ import { modLabel, setAfterSend, setFollowUp, useAfterSend, usePickedFollowUp, t
 import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
 import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../lib/titleModel";
 import { Icon, type IconName } from "../ui/icons";
+import { Row } from "./DevRow";
+import { availableChannels, isNightlyBuild, parseChannel, setUpdateChannel, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
+import { SEARCH_PAGES } from "./search/entries";
+import { searchSettings } from "./search/find";
+import { SearchBanner } from "./search/SearchBanner";
+import { SearchField } from "./search/SearchField";
+import { clearSettingsQuery, scopeTo, useSettingsQuery } from "./search/state";
+import { useTidy } from "./search/tidy";
 
 export const slot = "settings";
 
@@ -106,77 +115,129 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // An App page is drawn by the component its entry in pages.ts names; General has none and is drawn here.
   const View = APP_PAGES.find((p) => p.id === current)?.view;
 
+  // The search over every page's rows (item 167i): the list keeps the pages that have a result, each with its count, and the page
+  // shown keeps the rows that match. A page the search does not cover (a team member's, the shop's people) has no result to show.
+  const query = useSettingsQuery();
+  const found = useMemo(() => searchSettings(query), [query, s.ui.lang]);
+  const covered = SEARCH_PAGES[current] ? current : null;
+  // the rows drawn below read it (state.ts): set as the page is drawn, so a row knows its page the moment it draws
+  scopeTo(covered);
+  const whole = !!covered && found.whole.has(covered);
+  const body = useRef<HTMLDivElement>(null);
+  useTidy(body, found.active && !!covered && !whole);
+  // a search changes what the page is, so the page is looked at from its top: a column the person had scrolled would show the middle
+  // of the matches. A row no longer asks about a page once Settings is left (state.ts)
+  useEffect(() => {
+    // not returned: where a web view's scrollTo gives back a promise, an effect must return nothing but a clean-up
+    body.current?.scrollTo?.({ top: 0 });
+  }, [query]);
+  useEffect(() => () => scopeTo(null), []);
+  const sought = useRef<string | null>(null);
+  const was = useRef(marked);
+  useEffect(() => {
+    const moved = was.current !== marked;
+    was.current = marked;
+    if (!found.active || found.total === 0 || found.counts[marked]) return;
+    // someone went to a page with no result on purpose (the palette, a link): the search gives way to where they went
+    if (moved && sought.current !== marked) {
+      clearSettingsQuery();
+      return;
+    }
+    sought.current = found.pages[0]!;
+    s.openSettings(found.pages[0]!);
+    // `s` is the store's state, new at every change; the page and the results are what this follows
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found, marked]);
+  const shown = (id: string) => !found.active || !!found.counts[id];
+  const count = (id: string) => found.active && <span className="st-count">{found.counts[id]}</span>;
+  const hoodPages = HOOD_PAGES.filter((p) => shown(p.id));
+
   return (
     <div className="st" data-testid="settings-view">
       <nav className="st-nav" aria-label={t("set.sections")}>
-        {EVERYDAY_PAGES.map((p) => (
+        <SearchField />
+        {EVERYDAY_PAGES.filter((p) => shown(p.id)).map((p) => (
           <NavItem key={p.id} id={p.id} current={marked} onPick={s.openSettings}>
             <NavIcon name={p.icon} />
             <span className="st-nav-n">{t(p.label)}</span>
+            {count(p.id)}
           </NavItem>
         ))}
-        <div className="st-sh">{t("set.bots")}</div>
-        <NavItem id="bots" current={current} onPick={s.openSettings}>
-          <NavIcon name={LIST_ICON.bots} />
-          <span className="st-nav-n">{t("set.allBots")}</span>
-          <span className="st-count">{s.bots.length}</span>
-        </NavItem>
-        {s.bots.map((b) => (
-          <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
-            <Avatar bot={b.name} size={18} />
-            <span className="st-nav-n">{b.display_name}</span>
-          </NavItem>
-        ))}
-        {/* who can use Manut AI for the shop the switcher shows: the shop's owner's, so it sits with the shop and not with the app */}
-        {peopleOffered() && (
+        {!found.active && (
           <>
-            <div className="st-sh">{t("set.shop")}</div>
-            <NavItem id="people" current={current} onPick={s.openSettings}>
-              <NavIcon name={LIST_ICON.people} />
-              <span className="st-nav-n">{t("set.people")}</span>
+            <div className="st-sh">{t("set.bots")}</div>
+            <NavItem id="bots" current={current} onPick={s.openSettings}>
+              <NavIcon name={LIST_ICON.bots} />
+              <span className="st-nav-n">{t("set.allBots")}</span>
+              <span className="st-count">{s.bots.length}</span>
             </NavItem>
+            {s.bots.map((b) => (
+              <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
+                <Avatar bot={b.name} size={18} />
+                <span className="st-nav-n">{b.display_name}</span>
+              </NavItem>
+            ))}
+            {/* who can use Manut AI for the shop the switcher shows: the shop's owner's, so it sits with the shop and not with the app */}
+            {peopleOffered() && (
+              <>
+                <div className="st-sh">{t("set.shop")}</div>
+                <NavItem id="people" current={current} onPick={s.openSettings}>
+                  <NavIcon name={LIST_ICON.people} />
+                  <span className="st-nav-n">{t("set.people")}</span>
+                </NavItem>
+              </>
+            )}
           </>
         )}
-        <button
-          type="button"
-          className={`st-hood${!hood && inHood(current) ? " holds" : ""}`}
-          aria-expanded={hood}
-          aria-controls="st-hood-list"
-          onClick={toggleHood}
-          data-testid="settings-hood"
-        >
-          <NavIcon name={LIST_ICON.hood} />
-          <span className="st-nav-n">{t("set.hood")}</span>
-          <HoodChevron />
-        </button>
-        {hood && (
+        {hoodPages.length > 0 && (
+          <button
+            type="button"
+            className={`st-hood${!(found.active || hood) && inHood(current) ? " holds" : ""}`}
+            aria-expanded={found.active || hood}
+            aria-controls="st-hood-list"
+            // while a search is on the list shows the pages that have a result, the hood's among them: there is nothing to open or
+            // shut, and a press must not change what the hood is remembered as for the next visit
+            aria-disabled={found.active || undefined}
+            onClick={found.active ? undefined : toggleHood}
+            data-testid="settings-hood"
+          >
+            <NavIcon name={LIST_ICON.hood} />
+            <span className="st-nav-n">{t("set.hood")}</span>
+            <HoodChevron />
+          </button>
+        )}
+        {(found.active || hood) && hoodPages.length > 0 && (
           <div className="st-hood-list" id="st-hood-list" role="group" aria-label={t("set.hood")} data-testid="settings-hood-list">
-            {HOOD_PAGES.map((p) => (
+            {hoodPages.map((p) => (
               <NavItem key={p.id} id={p.id} current={current} onPick={s.openSettings}>
                 <NavIcon name={p.icon} />
                 <span className="st-nav-n">{t(p.label)}</span>
+                {count(p.id)}
               </NavItem>
             ))}
           </div>
         )}
       </nav>
-      <div className="st-body" data-testid={`settings-page-${current.replace(":", "-")}`}>
-        {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css) */}
-        <Fragment key={current}>
-        {bot ? (
-          <BotPage bot={bot} />
-        ) : current === "bots" ? (
-          <BotsPage />
-        ) : current === "people" ? (
-          <PeoplePage />
-        ) : current === DELETE_PAGE ? (
-          <DeleteAccountPage />
-        ) : View ? (
-          <View page={page} />
-        ) : (
-          <GeneralPage />
+      <div className="st-body" ref={body} data-testid={`settings-page-${current.replace(":", "-")}`} data-find={found.active ? (whole ? "whole" : "rows") : undefined}>
+        {found.active && <SearchBanner query={query} total={found.total} />}
+        {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css); with nothing found there is no page to open */}
+        {found.active && found.total === 0 ? null : (
+          <Fragment key={current}>
+            {bot ? (
+              <BotPage bot={bot} />
+            ) : current === "bots" ? (
+              <BotsPage />
+            ) : current === "people" ? (
+              <PeoplePage />
+            ) : current === DELETE_PAGE ? (
+              <DeleteAccountPage />
+            ) : View ? (
+              <View page={page} />
+            ) : (
+              <GeneralPage />
+            )}
+          </Fragment>
         )}
-        </Fragment>
       </div>
     </div>
   );
@@ -204,31 +265,6 @@ function NavItem({
     >
       {children}
     </button>
-  );
-}
-
-function Row({
-  title,
-  hint,
-  icon,
-  children,
-}: {
-  title: string;
-  hint?: string;
-  icon?: React.ReactNode;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="st-row">
-      <div className="st-k">
-        <b className={icon ? "st-kt" : undefined}>
-          {icon}
-          {title}
-        </b>
-        {hint && <span>{hint}</span>}
-      </div>
-      {children !== undefined && <div className="st-v">{children}</div>}
-    </div>
   );
 }
 
@@ -436,35 +472,6 @@ function BotCard({ bot }: { bot: Bot }) {
   );
 }
 
-const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-const SHORTCUTS: [string, Key][] = [
-  [`${MOD}1 … ${MOD}9`, "key.openBot"],
-  [`${MOD}K`, "key.search"],
-  [`${MOD}.`, "key.details"],
-  [`${MOD},`, "key.settings"],
-  [`${MOD}J`, "key.nextAsk"],
-  [MOD === "⌘" ? `${MOD}N · ${MOD}T` : `${MOD}N`, "key.newSession"],
-  [MOD === "⌘" ? "⌘D · ⌘⇧D" : "Ctrl+Shift+D · Alt+Shift+D", "key.splitPane"],
-  [MOD === "⌘" ? "⌘W" : "Ctrl+Shift+W", "key.closePane"],
-  [MOD === "⌘" ? "⌘⌥ ←↑↓→" : "Ctrl+Alt+ ←↑↓→", "key.focusPane"],
-  [MOD === "⌘" ? "⌘] · ⌘[" : "Ctrl+Tab · Ctrl+Shift+Tab", "key.stepPane"],
-  [MOD === "⌘" ? "⌘⇧⌥ ←↑↓→" : "Ctrl+Alt+Shift+ ←↑↓→", "key.movePane"],
-  [MOD === "⌘" ? "⌘⇧↩" : "Ctrl+Shift+Enter", "key.zoomPane"],
-  [MOD === "⌘" ? "⌘⌃=" : "Ctrl+Alt+=", "key.equalizePanes"],
-  [MOD === "⌘" ? "⌘= · ⌘- · ⌘0" : "Ctrl+= · Ctrl+- · Ctrl+0", "key.termFont"],
-  ...(MOD === "⌘"
-    ? ([
-        ["⌘← · ⌘→ · ⌘⌫ · ⌘⌦", "key.termLine"],
-        ["⌥← · ⌥→", "key.termWord"],
-        ["⌘K", "key.termClear"],
-      ] as [string, Key][])
-    : ([["Ctrl+Shift+C · Ctrl+Shift+V · Ctrl+Insert · Shift+Insert", "key.termCopyPaste"]] as [string, Key][])),
-  [MOD === "⌘" ? "⌘Home · ⌘End" : "Ctrl+Home · Ctrl+End", "key.termScroll"],
-  [MOD === "⌘" ? "⌘⇧C" : "Alt+Shift+C", "key.copyLink"],
-  ["1 · 2 · 3", "key.cardKeys"],
-  ["Esc", "key.stop"],
-];
-
 function NotifySeg() {
   const [on, setOn] = useState(notifyEnabled());
   return (
@@ -613,12 +620,13 @@ function TasksBarToggle() {
   return <Toggle on={tk.bar} label={t("tasks.barSetting")} onChange={setBar} testId="set-tasks-bar" />;
 }
 
-function CloseSeg() {
+function CloseSeg({ machine }: { machine: boolean }) {
   const [hide, setHide] = useState(closeHides());
   return (
     <Modes
       label={t("win.close")}
-      value={hide ? "tray" : "quit"}
+      value={machine || hide ? "tray" : "quit"}
+      disabled={machine}
       options={[
         { value: "tray", label: t("win.closeTray") },
         { value: "quit", label: t("win.closeQuit") },
@@ -632,11 +640,30 @@ function CloseSeg() {
   );
 }
 
-function AwakeToggle() {
-  const [on, setOn] = useState(awakeEnabled());
+/** Settings › General › Updates: a stable build cannot install a nightly signed with the nightly's own key. */
+function UpdateChannelSeg() {
+  const [channel, setChannel] = useState<UpdateChannel>(updateChannel());
+  return (
+    <Modes
+      label={t("set.updatesChannel")}
+      value={channel}
+      options={availableChannels().map((value) => ({ value, label: t(value === "stable" ? "set.channelStable" : "set.channelNightly") }))}
+      onChange={(v) => {
+        const next = parseChannel(v);
+        setUpdateChannel(next);
+        setChannel(next);
+      }}
+      testId="update-channel-seg"
+    />
+  );
+}
+
+function AwakeToggle({ machine }: { machine: boolean }) {
+  const [on, setOn] = useState(awakePreference());
   return (
     <Toggle
-      on={on}
+      on={machine || on}
+      disabled={machine}
       label={t("awake.title")}
       onChange={(v) => {
         setAwakeEnabled(v);
@@ -756,6 +783,8 @@ function FollowUpSeg() {
 
 function GeneralPage() {
   const s = useStore();
+  const setting = machineSetting();
+  const machine = useSyncExternalStore(setting.subscribe, setting.snapshot, setting.snapshot).status?.on === true;
   const h = s.hello;
   return (
     <div className="st-page">
@@ -836,29 +865,25 @@ function GeneralPage() {
       <TitlesRows />
       <div className="st-gh">{t("set.system")}</div>
       <div className="st-grp" data-testid="set-system">
-        <Row title={t("win.close")} hint={t(isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
-          <CloseSeg />
+        <Row title={t("win.close")} hint={t(machine ? "machine.general" : isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
+          <CloseSeg machine={machine} />
         </Row>
-        <Row title={t("awake.title")} hint={t("awake.hint")}>
-          <AwakeToggle />
+        <Row title={t("awake.title")} hint={t(machine ? "machine.general" : "awake.hint")}>
+          <AwakeToggle machine={machine} />
         </Row>
         {/* the App Store edition's updates come from the store, so it says so where a person looks for updates
             (docs/app-store.md); the GitHub build's own updater shows itself in the side menu when one is found */}
-        {isAppStore() && (
+        {isAppStore() ? (
           <Row title={t("set.updates")} hint={t("set.updatesHint")}>
             <Value>{t("set.updatesValue")}</Value>
           </Row>
-        )}
-      </div>
-      <div className="st-gh">{t("set.keyboard")}</div>
-      <div className="st-grp" data-testid="shortcuts">
-        {SHORTCUTS.map(([keys, what]) => (
-          <Row key={keys} title={t(what)}>
-            <Value>
-              <kbd className="st-kbd">{keys}</kbd>
-            </Value>
+        ) : (
+          // the channel is kept on this Mac and read at every check (src/sidebar/updateChannel.ts); the App Store
+          // edition has none, since the store updates it
+          <Row title={t("set.updates")} hint={t(isNightlyBuild() ? "set.updatesChannelNote" : "set.updatesStableNote")}>
+            <UpdateChannelSeg />
           </Row>
-        ))}
+        )}
       </div>
       <div className="st-gh">{t("set.runtime")}</div>
       <div className="st-grp">

@@ -4,6 +4,61 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (2 Dec 2026, morning): train 22 merged (99, 109, 110 and two Dependabot bumps); its reviews' points are 99c, 109a and 110a
+
+The owner moved to a Mac with 18 cores and 64 GB (an M5 Max) and asked to use all of it and every AI account to go as fast
+as possible, to be asked whenever something is a bottleneck, and (later that night) to run every command without asking.
+Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each item in flight is on its own branch, and
+`docs/briefs/README.md` lists them with their briefs. `docs/backlog.md` lists everything left.
+
+- Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix, 163i, and train
+  13 (153b, 108k, 178, 179, and CI measuring a merge from its green item), train 14 (163f, the portable Codex runner, and
+  file-editor.spec's older race fixed), train 15 (177, 153c, 153d and `claude-run.sh`), and trains 16 and 17 as
+  one merge (108g, 163g, 153e, 153g, 163h and 153h, tests that never show a keychain dialog; train 16's CI failed on two
+  things 153h had already fixed, so train 17 carried it), 108j on its own after two rounds of
+  fixes (the door token never on the wire; queues in bytes), the host key's Debug, 180 (CI's run time: eight
+  Playwright shards and the macOS Rust tests in two halves; a run alone takes about 10 minutes, and it is 18 jobs, so
+  bursts queue), train 18 (153f, 153i and 163j, with every finding of five reviews; 153f's Settings is the first
+  place a person can turn the terminal helper on), and train 19 (108l, the API suite's `rows.filter` line, and the
+  daemon's proof deadline that failed the S2 test in most macOS runs), 163k (the bottom panel's shells in the second
+  window), 163l (focus, menus and keys for the second window), 163o (the second window's review follow-ups), and train 20 (108m, three network points the
+  reviews left; 153l, the daemon's startup under load), 153m (the daemon opens a program that ends at once), 163m (the second window's lifecycle), and train 21 (163p, the second window's remaining review
+  points; 108n, 108m's probe tests isolated; gated on this Mac for macOS Rust when CI's macOS runners never started)), and 163n (the second window's final pass: its
+  opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191), the owner's #134 to #136 on GitHub (sign-in codes through Resend, Stripe's payment links, off), and train 22 (pull requests #129 to #131 and Dependabot's #71 and #72: 99's Shortcuts page and source control for one project, 109's threads started by a webhook, off, and 110's phone simulators; the webhook limiter moved off the namespace ids Stripe's had taken, to 2026112365 to 68; 163n's window spec reads Settings › Shortcuts; macOS Rust gated on this Mac while CI's macOS runners waited).
+- In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). No item of the lead's is in flight.
+- Next: 99c, 109a and 110a, the points the lead's reviews of train 22 left (none a blocker; 109a comes before webhooks
+  are turned on). Everything else waits on the owner (`docs/backlog.md`, "Waiting on the owner"): 191 (turn on the
+  second window after its checks), 192 (turn on threads started by a webhook), 193 (phone simulators checked on a real
+  Mac), 181 (release signing, which frees 141b and 153j), 182 (pilot into `main`), and the rest; and the
+  owner's call on CI's macOS runners (helper branches without macOS Rust, trains and pilot keeping it).
+- Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
+  helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).
+  The `~/.claude-info` folder is signed in as `sub3`, so `info` and `sub3` share one five-hour limit, and since the evening
+  of 1 Dec the lead's own session runs there. Each reaches its five-hour limit after a few hours of Opus and leaves its work in the worktree, and a continuation
+  brief picks it up after the reset. Accounts `sub1` and `sub9` belong to an organisation that has turned Claude Code off.
+- CI since train 13: a push to the pilot branch is measured from the nearest green commit it holds (the merged item's or
+  train's head), so a merge and its marked plan run only the docs' short jobs (`docs/decisions/2026-11-30-ci-green-trees.md`).
+  Merge trains check several items with one run (lead-merge skill); a train is where items that met are fixed (train 13
+  found two exports 179 removed and 178's tests import).
+- This Mac, set up on 30 Nov with the owner's yes: Rust stable by rustup (cargo 1.100.1, on PATH through `~/.zshenv`); pnpm
+  12.23's native binary linked, so `pnpm` and Paradev's install step work; Playwright's Chromium and WebKit installed.
+  Codex is Paradev's (`~/.paradev/bin/codex`) with four signed-in homes, two of them out of credits on 30 Nov. Each Rust item
+  builds in its own target folder (`~/Library/Caches/manut-ai-cargo-target-<item>`). Permission prompts are off through the
+  Paradev worktree's `.claude/settings.local.json` (the committed deny rules still hold). Local Rust suites leave the keychain
+  tests to CI (`cargo test --locked -- --skip keychain`; the owner, 1 Dec: "skip this",
+  `docs/decisions/2026-12-01-keychain-tests-locally.md`).
+- Codex's sandbox (Codex retired 1 Dec; kept for what it taught): about 24 keychain and system Rust tests fail inside it and pass in CI; launchd's 256 open files are too few
+  for the API suite (the runner raises it); OpenAI's filter stops work that looks like attack tooling (177's fuzzer), which
+  then goes to a Claude helper, unless the owner applies for OpenAI's Daybreak access.
+- The owner allowed fast-check as a dev dependency for 178 (30 Nov). The owner's answers of 30 Nov are in
+  `docs/decisions/2026-11-30-owner-answers.md`. Codex was retired by the owner on 1 Dec, so building
+  and reviews are on Claude helpers.
+- CodeRabbit reviews every pull request (30 Nov): treat its comments as a reviewer's (fix what is right, answer in the thread
+  what is not); never change its settings or add a `.coderabbit.yaml` without asking Fronk; a review skipped for a seat goes to
+  Fronk. It is not a merge gate: item branches still merge through the lead without a pull request.
+- Seen and left for later: an uncaught `rows.filter is not a function` logged by the API suite from `shops-store.ts`'s wipe
+  path (`dropShopRows`), older than these items; the suite passes. `pnpm lint`'s four errors are item 167h's test file.
+
 ## What this is
 
 Manut AI: one desktop app for Thai shop owners who are not technical. A chat with Buddy, an AI team (Nam sales
@@ -327,7 +382,163 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    for 102l (the owner's). The owner chose on 27 Nov to leave iOS for now. Then a fix (the sign-in
    vault hands browser steps out in the order they were asked for) merged, and refactor pass 1
    (`docs/decisions/2026-11-27-refactor-pass-1.md`) merged; pass 2 (`docs/decisions/2026-11-27-refactor-pass-2.md`: the steer
-   queue and terminals out of sessions.ts, one money rule, the approvals index cached, and `pnpm lint`) is in its pull request. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
+   queue and terminals out of sessions.ts, one money rule, the approvals index cached, and `pnpm lint`) merged too. The owner
+   merged pilot/week-1 into main (#49, then #48, both squashed); pilot/week-1 was made again from main. 99a (the person's own
+   keys, and worktree choices for one project) and 136 (more contrast when the system asks, a hidden window draws nothing)
+   merged. Then, on the owner's answers of 27 Nov: 106b (Codex's compressed sessions, ruzstd), 111a to 111d (the MIT licence,
+   Linux and Windows releases, a nightly channel; no workflow has run yet), 99b (full themes and chat width), 78d (the push
+   "Your Mac needs you"; the relay is on in dev only), 137 (the side menu slides, sizes and hides; Home's mode at the top
+   left) and the designs of 108 (`docs/multi-machine.md`) and 102l (`docs/connected-chat.md`) merged; 102l-1 (Buddy's chat on
+   the API, off, waiting on the owner's Anthropic key) merged, and 102l-2 (the desktop's side of it: Buddy's main chat and conversations on Connected, `runtime/http/chat.ts`)
+   merged too; 102l-3 (the reach cards over those conversations, `jobs/buddyReach.ts`) merged as well, so item 102 is built but for
+   102l-4, the owner's key. Dev was deployed
+   again on 27 Nov with the chat route, which stays off there until the operator turns `buddyChat` on. The 38 unused names
+   `pnpm lint` found outside tests are removed.
+   After 102l-2: on Connected, Buddy's chat has no model menu and no "no model yet" line (the runtime's `models` capability is
+   off there), and the answer's line says how long Buddy took (`turn.start`'s `since`). While the API works on an
+   answer the chat shows Buddy's typing bubble with no turn (`answersOnSend`), so a refused message is still only a message not sent.
+   That fix merged on 27 Nov (pull request 68), with `e2e/timings.json` refreshed from its green run. Two lead sessions had
+   started in the same worktree that evening; one stood back, so one lead merges. At 98% disk the shared Rust cache's
+   app-crate builds (30 GB) and incremental cache were cleared. Then 102l-5 (`feat/chat-lines-apart`) started as a helper in
+   its own `cc-item…` worktree, beside a sixth security read over everything merged since the fifth (26 Nov, 14:10). 108b
+   stays proposed: it waits for the owner's answers to item 108's nine questions (`docs/multi-machine.md`).
+   Then the owner set the goal: every feature not done yet, macOS first, then iOS, and Paradev (`ParadevAI/Paradev`, MIT)
+   as a resource for the code mode (`docs/decisions/2026-11-27-macos-then-ios.md`). So 108b started after all
+   (`feat/machine-levels`, on the recommended answers), with item 138, a study of Paradev for the code mode
+   (`docs/paradev-parity`), whose rows from 139 come next. iOS follows the macOS items, design first. The merge scripts
+   now take the lead's worktree in `LEAD_WORKTREE` (the T3 folder they named is gone).
+   The SIXTH SECURITY READ (findings only, over everything merged since the fifth, 26 Nov 13:34 to 27 Nov 22:19) found no
+   critical, one high, three medium and seven low; its write-up was kept outside the repository and each fix's commit says
+   what was wrong. The high: oh-my-pi lanes and chats ran every tool with no card (omp's own default is `yolo`), item 139.
+   The rest are items 140 to 144. Found sound: item 103's door, the Tailscale road but two lows, the phone's push, and the
+   landing of helper patches.
+   Item 144 (the lead's tools) merged on 28 Nov. Early on 28 Nov the account reached its five-hour limit with
+   five helpers mid-work (102l-5, 108b, 138, 139, 140; only 102l-5 had commits). It reset at 02:50, and 102l-5, 139 and
+   138 were sent on in their own threads; 140 and 108b wait for a slot, as five heavy helpers at once reached the limit.
+   102l-5 merged at 03:08 on 28 Nov (Manut AI's note and sent-on mark are fields of a chat message, never the owner's
+   words), the first merge through the fixed `finish-item.sh`; 140 was sent on in its slot.
+   138 merged at 03:25 (`docs/paradev-parity.md`: Paradev, MIT, checked feature by feature for the code mode, 117 features,
+   rows 145 to 166, iOS design pass last). Then 148 (terminal fixes lifted from Paradev) and 150 (find in a chat) started.
+   Needs the owner from 138: CodeMirror 6 for row 165's editor, and which iOS app (111e).
+   140 merged at 03:32 (a former owner can no longer finish a stopped deletion on a shop they lost); 141 started.
+   The account then reached its five-hour limit again with four helpers (139, 141, 148, 150); it reset at 07:50
+   and 139, 150 and 148 were sent on. 139 merged at 08:16: oh-my-pi asks before every tool, pi and OmO run only In a
+   terminal (row 139b: a project's own omp hooks and extensions still run in a lane).
+   150 merged at 08:35 (find in a chat: Command+F across messages and folded steps).
+   148 merged at 08:50 (terminal fixes lifted from Paradev: keys back after an agent dies, Command+click on path:line
+   opens the editor at that line, Ghostty's copy rules); the owner can try the link with VS Code installed. 102l-6 and 146
+   started. Lead's note: push marks right after a merge, never while another item waits to merge on CI, or it must merge
+   the lead's branch and run CI once more.
+   141 merged at 09:02 (signing secrets in environments, a nightly key of its own; the owner's steps are under Needs the owner).
+   The account's limit then stopped 102l-6, 146 and 108b; it reset at 12:50 and they were sent on at 12:55. 108b merged at 13:40 (a
+   Watch or Answer level for each paired phone, checked on the Mac). On the owner's word of 28 Nov the repository's commits
+   are authored as KunanonJ (its no-reply address, in the clone's own git config); item 167, a study of Paradev's interaction
+   and UX for the code mode, started (`docs/decisions/2026-11-28-paradev-ux.md`).
+   146 merged at 13:55 (review in the pane beside a lane: side by side, one file at a time, scopes, notes on lines, ahead
+   and behind); 139b (a project's own oh-my-pi extensions and hooks) and 143 (the chat API's two lows) started.
+   102l-6 merged at 14:07 (on Connected, Remove a conversation asked first, and Show older); the question's wording is
+   Claude's and the owner may change it.
+   The limit then stopped 167, 139b and 143 (167 and 143 had pushed green work); it reset at 17:50. 167 merged at
+   18:08 (`docs/paradev-ux.md`: Paradev's eight interface principles and rows 167a to 167k, no new dependency); 167a (lanes
+   in the side menu) and 167d (keys where the actions are) started, and 139b was sent on.
+   143 merged at 18:21 (the shop's name masked in Buddy's prompt; CHAT_LIMITER on /v1/chat/*; the deploy is the owner's).
+   139b merged at 18:33: omp chats start with --no-extensions --no-lsp, the person's own extensions and hooks passed back;
+   a folder with omp custom tools, project plugins or a PI_/OMP_ line in its .env refuses the chat (a .env PI_CONFIG_FILES had
+   slipped past item 139's check). 167e (the lane's next step in its top bar) started.
+   167a merged at 18:50 (lanes in the side menu in the code mode, previous and next lane on Option+Command+Up/Down); 167b
+   (one mark a lane) started. The design canvas boards the 167 rows touch are updated by the lead once a few have merged.
+   167d merged at 19:20 (keys shown where the actions are; Command+/ opens a sheet of every key); 167g (the empty Code
+   page offers the next step) started.
+   The account's limit then stopped 167b, 167g and 167i (started meanwhile: search in Settings); it reset at 22:50. 167e
+   merged at 22:54 (the lane's next step in its top bar: one dark button, Put up for review then Merge, each opening item
+   75's one ask), and the three were sent on.
+   167b merged at 23:19 (one mark a lane, and not looked at). On the owner's word the lead also runs helpers on the
+   owner's other plans, so work goes on while the Claude limit is spent (`docs/decisions/2026-11-28-more-helpers.md`):
+   Codex (`gpt-6.1-sol`) on 167k and 167f, and Antigravity (`gemini-4-hydrogen-xhigh`) on 154, each sandboxed in its own
+   worktree, committing only; the lead pushes, waits for CI and merges as for any item.
+   A SEVENTH SECURITY READ, by Codex in its read-only sandbox over today's merges (7184f913 to dacb6dfe), found two high,
+   three medium and one low: items 169 to 173. Found sound: item 148's path checks and editor launch, item 139/139b's omp
+   start, the phone's recheck after a passkey, the lane's git reads, item 167e's flow, the chat's note and title handling.
+   Antigravity's Starter Quota ran out on its first item (resets in about five days); its item, 154, went to Codex.
+   MERGE TRAIN 1 merged at 00:15 on 29 Nov: 174 (Gortex's read tools allowed, `docs/gortex.md`), 167g (the empty Code page
+   offers the next step), 171 (a phone's level never widens after a newer narrowing), 167f (the lane pane and the terminal
+   panel by keys) and 167k (back and forward on Command+[ and Command+]), merged one after another on one branch and checked
+   by one CI run instead of one more run per item (the routine is in the lead-merge skill, section 2). The lead fixed 167f's
+   and 167k's red runs (their key names written in zh, ja and ko; Command+] now goes forward). 167i (search in Settings) is
+   green and merges next; 154 (CPU and memory in What keeps running, by Codex) and 173 (the merge scripts refuse a lead on
+   main or a detached head) are committed and wait for their runs. Started: 172 (conversation removal through approval-core,
+   Opus), and 167h and 161 on Codex, one on each of the owner's two ChatGPT accounts; 169 and 170 are still being fixed.
+   MERGE TRAIN 2 merged at 06:40 on 29 Nov: 173, 167i (search in Settings) and 154 (CPU and memory, by Codex), one CI run
+   with both Rust jobs green (CI finished by 00:35). The Claude limit stopped 169, 170, 172 and the lead from about 00:30;
+   it reset at 03:50. From 29 Nov the owner
+   wants Opus for thinking and review only, and execution on Codex (ChatGPT, two accounts) and Gemini (Antigravity, out of
+   quota until about 3 Dec); `docs/decisions/2026-11-29-execution-off-claude.md`.
+   Train 3 (169, 167h, 161) failed CI on two tests Codex wrote blind; 169 merged alone as train 3b at 07:05, and 167h and 161
+   were fixed on their branches. The owner then left their open calls to the lead's recommendation
+   (`docs/decisions/2026-11-29-owner-delegated-calls.md`): CodeMirror 6 for 165, 141c's row, Gortex not tracked, no
+   Antigravity upgrade; merging to main stays the owner's, best once 170 and 172 land. Row 175 (removals outside
+   approval-core, from 172's survey) added. Building on Codex: 167c, 155, 141c and 175; the canvas boards for the merged 167
+   rows on a Sonnet helper.
+   TRAIN 4 merged at 07:24 on 29 Nov: 172 (a conversation's removal takes an approval naming it), 167h (Viewed marks and
+   more in the pane's review), 161 (several issues into lanes at once) and 170 (pi and OmO start nowhere). With 169, 171
+   and 173 already in, every fix of the seventh security read is now on pilot/week-1: the point the lead named for the owner
+   to merge it into main. Waiting for train 5: 141c, 167c, 155 and 175 (whose restored test found tenantDelete never pruned
+   company task lists itself). Building on Codex: 164, 149, 167j and 142.
+   Train 5 failed (155's spec, a preview safety spec 155 changed, three API tests on the wipe report's shape); 155 went back,
+   and TRAIN 5b merged at 07:54: 175, 141c and 167c. The canvas boards for the merged 167 rows were updated (a Sonnet helper,
+   backed up first). The second ChatGPT account (work) ran out of Codex credits mid-run on 147 and 145 (both saved as WIP
+   commits; finishing on the first account); adding credits is the owner's call. Waiting for train 6: 167j, 142, 164, 149, 155.
+   Then the first ChatGPT account ran out too; the owner chose to finish the half-built items on one Claude Sonnet helper at a
+   time (147, then 145, then 157), new items waiting for credits. TRAIN 6b merged at 08:41: 142, 164, 149 and 155, after
+   the lead fixed CI's findings on the train (167j left out, since fixed); 167j waits for train 7.
+   Then merged alone, each green on its own push holding pilot/week-1: 147 (lanes from a branch or a pull request) and 145
+   (a project's setup, teardown and run commands, asked first), both finished by Sonnet helpers from Codex's half-built
+   work; 167j (the Code page's first visit); 157 (fork a lane), whose Sonnet helper also made the shell force Ask on every
+   fork. The iOS design pass is in docs/ios-design.md (the owner chooses in 111e). The Claude limit stopped work again
+   from about 10:30 to 11:30. Both ChatGPT accounts are still out of credits; new building waits for them (the owner's
+   choice), and the lead keeps to reviews, merges and design.
+   The next Codex briefs are written, with the lead's design calls, in /tmp/lead-cc/codex/ on this Mac: 176 (one module for
+   removal approvals), 162 (a board of lanes), 165 (the file editor, CodeMirror 6) and 151 (a pull request's review, read only);
+   start each with start-item.sh and /tmp/lead-cc/codex-run.sh once a ChatGPT account has credits.
+   The owner then said the credits had reset: TRAIN 7 (176, 162) and TRAIN 8 (151, 160, 108a, 108c) merged, with the lead's
+   fixes on each train for what CI found. Both accounts then ran out again within hours, and the Mac's disk filled (the
+   shared Rust cache had reached 49 GB; deleted on the owner's word). Waiting for train 9: 158, 152, 165 (committed). On
+   Sonnet, two at a time (the owner's choice while Codex has no credits): 159 and 156 from Codex's saved work; then 108d
+   (saved work) and the 153 design draft.
+   Since then trains 9 and 10, 108d, 153's design and 168 merged. At 18:20 on 29 Nov a new lead session found 108e's Sonnet
+   helper stopped with its desktop screens half written: saved as a WIP commit with pilot/week-1 merged in, and finished by
+   Codex (first account). Also on Codex: 163's design draft (second account). 153a's spike cannot run in Codex's sandbox
+   (LaunchServices refuses to open the scratch app, `kLSNoExecutableErr`, and `ps` is denied), so it runs on one Sonnet
+   helper. Merged: the approval rules' exhaustive check (pull request #70), which also stores a `null` detail as none.
+   At 19:10 108e merged (CI 46259079061). 163's design is accepted by the lead (one owner, built on the six recommended
+   answers, off); 163a (terminal transfer proof) is built; both go in train 11. Building: 163b (Codex), 108h next, and
+   153a's spike on a Sonnet helper, resumed after the session restarted.
+   TRAIN 11 merged at 19:55: 163 (the second window's design, accepted), 163a and 163b (CI 46260984084, its macOS Rust
+   job green on a rerun: `lane_scripts`' removal test allowed two seconds, fixed on `fix/lane-scripts-budget`). 153a's spike
+   ran (Sonnet): the daemon child survives the app's end, a bundle swap and a relaunch, and the next ad hoc build cannot
+   read the keychain item; the note is in `docs/terminal-daemon.md` once merged. Codex's first ChatGPT account is out of
+   credits (the owner's call); 108h was finished on the second. Next: train 12 (108h, the test fix, 153a's note).
+   TRAIN 12 merged at 20:35: 108h (its buttons made 44px after the phone pass caught Update all at 34px), 153a's spike
+   note, 163c (the shell's window registry and caller guard) and the lane-scripts test fix (CI 46265998288). Next: 163d
+   and the rest of 108 (108f's web terminal needs the owner's yes to `@xterm/xterm` in apps/web).
+   At 20:30 both ChatGPT accounts were out of Codex credits (adding credits is the owner's call). 163d and 108f stopped
+   part way, saved as WIP commits, and are being finished by two Sonnet helpers, as the owner chose for this case on
+   29 Nov; new items wait for credits.
+   At about 22:05 the owner said "move from codex to here": building moved to Claude (Sonnet) helpers from the lead's
+   session, at most three (`docs/decisions/2026-11-29-execution-off-claude.md`). 108f merged at 22:55 (CI 46279401135, then
+   a docs-only re-merge). Building: 163d (finishing) and 108i (moving a project).
+   163d merged at 23:12 (CI 46281372396). Every Playwright spec whose stubbed shell answers `invoke` must now answer
+   `windows_bootstrap` too, or the page does not start. Building: 108i. Next: 163e (an ask's one window and single-flight
+   settlement), when a helper slot frees.
+   The Claude limit stopped both helpers late on 29 Nov until 02:50; they were resumed at 06:46. 163e merged at 07:51 on
+   30 Nov (CI 46329844533). Building: 108i. Next: 163f (the second window itself), then 163g and 163h.
+   108i merged on 30 Nov (moving a project; CI on its re-merged head). Building: 163f. Left of 108: 108g (pictures of a
+   machine's preview; a Screen Recording question for the owner) and 108j (the local road, the owner's).
+   On 30 Nov the owner answered: 153 all recommended, yes to 108j, yes to xterm in apps/web (108k), and the Codex
+   credits had reset, so building went back to Codex at 08:30 (`docs/decisions/2026-11-30-owner-answers.md`).
+   The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
+   Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
+   the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
    under `[ui]` in `~/.grok/config.toml` (it says always-approve, so Grok chats are refused), and Muse Code's CLI. From 101e: all 325 Codex sessions on the owner's Mac are compressed, so
    only Claude Code's conversations are offered until 106b. Needs the owner from 101a: Cursor's Approval mode set to Allowlist (it is Run Everything, so Cursor
    chats are refused), and a Cursor plan with messages left to record a real tool call. GitHub reported 7 Dependabot alerts on `main` (2 critical) at that push, for the owner to look at.
@@ -604,8 +815,33 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
 
 ## Needs the owner
 
+- Terminals that live through a quit and an update (item 153's design, `docs/terminal-daemon.md`, 29 Nov): ten open questions,
+  each with a recommendation in its "Open questions" section (quit behaviour, lanes mid-turn, a time limit for kept sessions,
+  previews, keep-awake, 108's update rule, a switch before signed builds, exact screen restore, platforms, the helper's name).
+  Only the scratch spike (153a) goes ahead before the owner's word.
+  ANSWERED 30 Nov: all ten as recommended; the spike ran (153a), and 153b to 153i go ahead. 153j still needs the owner: the
+  organization's Team ID and a real hand-over across two signed builds.
+
+- The iOS app (item 111e, from the design pass in `docs/ios-design.md`, 29 Nov): keep the installed web app through the pilot
+  (recommended), or make a store app now with Tauri 2's iOS target, the business's developer account, iOS 17 and up, and
+  whether Android comes in the same step.
+
 Every switch that turns a built part on, and what each needs from the owner, is in `docs/turning-on.md`.
 
+- **Signing secrets into GitHub Environments (item 141, `docs/releasing.md`):** make environment `release` (you as
+  required reviewer, administrators' bypass off, allowed on `main` and tags `desktop-v*`) and `nightly` (allowed on `main`);
+  move `TAURI_SIGNING_PRIVATE_KEY`, its password and the five `APPLE_*` secrets into `release` and delete the repository
+  copies; make a nightly key pair (`pnpm --filter @manut/desktop exec tauri signer generate -w ~/manut-ai-nightly-key/nightly.key`):
+  the key and its password as `nightly` secrets `NIGHTLY_SIGNING_PRIVATE_KEY` and `_PASSWORD`, the `.pub` as the repository
+  variable `NIGHTLY_UPDATER_PUBKEY`. Until then a release job names an environment with no secrets, and the nightly fails
+  before building and says why. This replaces your 27 Nov decision that the nightly signs with the stable key; say if you
+  want that back. Also yours: row 141c, whether a stable build's update row offers Nightly at all.
+- **Manut AI on more than one machine (item 108, `docs/multi-machine.md`, "Open questions for the owner"):** nine
+  questions, each with a recommendation (a local-network road, the relay's cost, Macs only, a terminal from afar, others'
+  devices, pairing from afar, when updates install, agents reaching other machines, and the consent words). On the
+  owner's goal of 27 Nov the phases are built on the recommended answers, switched off; say if any answer should differ.
+  The consent words, a second Mac, a real phone and any new dependency stay the owner's.
+  ANSWERED 30 Nov: yes to the local road (108j, as recommended) and yes to `@xterm/xterm` in apps/web (new item 108k).
 - **Confirm the console behind Access:** open https://dev.manut.xyz/ops, log in with the emailed code, and
   paste the operator key (`security find-generic-password -s manut-dev-operator-key -w | pbcopy`). The shop
   list should load. That proves the admin gate gets `ctx.access` on the deployed front door.
@@ -713,12 +949,63 @@ Every switch that turns a built part on, and what each needs from the owner, is 
 
 ## Known flaky tests (they fail only under heavy load)
 
+- Rust `preview_view::tests::probe::the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else`
+  (item 108m): on CI's macOS runner (run 46724927412, 2 Dec, on 153m's branch) the test's own shadow server could not bind
+  `127.0.0.1:36000` ("is taken"). Passed in 108m's and train 20's runs. Likely a socket a child of another test kept for a
+  moment (CI's macOS runner ignores close-on-fork, as 108m's report says) or two tests on one port; fixed in 108n (2 Dec): each test's preview on a port of its own, and a wait for a let-go socket.
+- Rust 153h lane test (a stand-in agent in Python slower than its 6 s wait on CI's macOS runner, run 46682129394): the wait
+  is 30 s since 153l. If it fails at 30 s, the stand-in is stuck, not slow.
+- Rust `term_daemon` tombstones test (item 153e): failed under load in 108m's local run and on CI's macOS runner in 163k's
+  first attempts (1 Dec evening, run 46666645955); passes alone. Seen first on 1 Dec morning in the lead's full-suite runs of
+  153e. If it fails again, read its open helper's printed message names (153e's assertion prints them). Found and fixed in 153m
+  (2 Dec): a program that ends at once was refused at the start-time step while macOS held its terminal's close.
+- Rust `lane_files` on CI's ubuntu runner: failed in 163k's first attempts (run 46666645955), passed on the retry. Not yet
+  read.
+- Rust `s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running` (`tests/terminal_daemon.rs`): once in
+  nine runs of the whole file with three copies side by side (1 Dec, the lead's check of the S2 fix, heavier than CI), a
+  daemon exited during its startup before its socket was ready (`Daemon::ready`, line 73). Not seen on CI. If it shows
+  there, read which startup step gave up (the lock, the trust probe, the bind) before changing a test. Found and fixed in 153l
+  (2 Dec): a check that a daemon runs took its free lock for a moment, and a starting daemon that met it exited.
+- Rust `s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_input` (`tests/terminal_daemon.rs`,
+  item 153e): `door::connect` was refused (`PermissionDenied`) twice on 1 Dec, in the lead's local gate of train 16 under
+  heavy load and on CI's macOS runner (run 46601511007, attempt 2); it passed alone and on each retry. `connect` gives that
+  one error for several checks (the peer's lookup, its uid and pid against the lock file, the socket's inode before and
+  after, the proof within three seconds). Found and fixed the same evening (train 19): the app's
+  three seconds for the daemon's proof started at its connect and the daemon's at its accept, which a loaded Mac
+  reaches later; the app now waits five, the daemon keeps its three, and a deadline reads as a timeout, not a refusal. Its
+  third connection, refused while two closed ones still held both places, was fixed in 153l (2 Dec).
+- `apps/api` `test/authority-history.property.test.ts` (item 178): its first test took 6.1 s of vitest's 5 on CI (run
+  46606864388); since c0612a50 each of the file's four tests has a minute.
+
+- `apps/api/test/chat.test.ts`, "refuses the 61st message in an hour, saying when to try again, and takes one once the hour
+  has room": it sends 61 messages and timed out at vitest's 5 seconds once in CI (29 Nov, run 46210619456, attempt 1) on a
+  train that changed nothing in the API; the rerun passed. If it fails again, give that test a longer timeout.
+
+- `apps/desktop/e2e/panel-max.spec.ts:314` ("a real click on the header's panel-button 180ms" and "350ms after Esc is
+  never stolen by the slide"): failed on this Mac on 27 Nov, in `maxForRound`'s five-second wait, while eight busy loops a
+  finished helper of another session had left running (`$TMPDIR/load.sh`, 16 hours) held every core. They passed alone,
+  twice each, once those were stopped. Before judging a local failure of a timing spec, read `uptime` and `ps -Ao pcpu,command -r`.
+- `apps/desktop/e2e/term-park.spec.ts:340` ("a parked terminal whose CLI ends goes on as the shell in the remade
+  xterm"): failed in three CI runs on 27 Nov, twice on both tries, and passed every time on this Mac. Found and fixed the
+  same day: the spec left its short parking thresholds on, so the xterm the shell's first lines remade was parked again a
+  few hundred milliseconds later, and a loaded runner looked for it only after that. It now stops parking once the
+  terminal is parked and before the CLI ends. If it fails again it is a new cause.
 - `apps/desktop/e2e/term-link.spec.ts:202` ("a link to a terminal it does not have says so over an open terminal
   too"): failed once and passed on its retry in item 102h's two runs on 27 Nov (and showed in several runs before).
   If it fails twice in one run, fix it.
-- Rust `a_grok_chat_reads_its_accounts_own_home_for_its_asks` (item 101d): failed once in item 102g's first whole
-  Rust run on this Mac and passed alone and on the next run; it waits a fixed 300 ms for a stand-in process. If it fails
-  again, wait on the process instead of the clock.
+- `apps/desktop/e2e/several-agents.spec.ts:231` ("the Gathered block under the columns"): failed on both tries in
+  `pilot/week-1`'s run of c528a62 and in pull request 68's push run on 27 Nov. Not load: the stand-in bridge is a
+  worker's for the whole run and this file never resets it, and the shard plan (the file has no measured time yet) put
+  `prompt-history.spec.ts` just before it in one worker, so that file's two sends were still in the log the test expected
+  empty. Fixed the same day: the test counts only what is sent after it starts, as the file's Compare test does. A spec
+  that reads the bridge's log either resets it (`mock.reset`) or counts from its own start.
+- Rust `a_grok_chat_reads_its_accounts_own_home_for_its_asks` (item 101d): failed in three loaded runs by 27 Nov and
+  passed alone each time; it slept a fixed 300 ms for a stand-in process. Fixed 27 Nov: it waits for the process's file.
+- Rust `threads_mcp::door::tests::a_call_goes_through_the_real_socket_and_back` (item 103): failed once on CI's macOS
+  runner on 27 Nov with an empty answer. Found and fixed the same day: the test ended its input right after the call,
+  and the end of input closes every call still open, by design, so the call was closed unanswered whenever its thread
+  had opened its connection first. The test now keeps its input open until the answer has come (`WaitsForAnswers`), as a
+  real program does; the relay's own round-trip test had the same race and has the same fix.
 - `apps/api` `test/task-companies.test.ts` ("non-members cannot wait on company tasks...", "deleting a company
   releases its tasks...") and `test/auth-email.test.ts` ("gives Apple's session in every way..."): timed out at 5 s in
   item 104's run 45873764860 (with a `rows.filter is not a function` uncaught in workerd), a branch that changes no API

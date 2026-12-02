@@ -15,9 +15,10 @@ import { useSessions } from "../sessions/sessions";
 import { keptLanesChanged, useKeptLanesVersion } from "./laneStore";
 import { cleanupDue, lastCleanup, markCleanup, worktreeSettings } from "../lib/worktrees";
 import type { KeptLane, LaneRemoveAsk } from "./laneBranch";
+import { openNewSessionMenu } from "../sessions/newMenu";
 
 /** How often the kept folders are read again while the page stays open: what is in a folder changes only by hand. */
-export const KEPT_POLL_MS = 60_000;
+const KEPT_POLL_MS = 60_000;
 
 /** The Remove panel of one kept folder: the numbers the person sees (read again when the shell said they changed), whether
  *  the branch goes too, a press on its way, and what went wrong. */
@@ -33,6 +34,7 @@ export interface KeptOpen {
 }
 
 export interface KeptLanesProps {
+  board?: boolean;
   rows: KeptLane[];
   home: string | null;
   open: KeptOpen | null;
@@ -44,6 +46,7 @@ export interface KeptLanesProps {
   cannot?: string | null;
   setting?: string | null;
   onShow: (lane: KeptLane) => void;
+  onMake: (lane: KeptLane) => void;
   onRemove: (lane: KeptLane) => void;
   onBranch: (on: boolean) => void;
   onConfirm: () => void;
@@ -86,12 +89,12 @@ function cleanLine(k: KeptLane, why: string | undefined): string | null {
 }
 
 export function KeptLanesView(p: KeptLanesProps) {
-  if (p.rows.length === 0 && !p.notice && !p.cannot) return null;
+  if (p.rows.length === 0 && !p.notice && !p.cannot && !p.board) return null;
   return (
     <>
-      <div className="band">
+      {!p.board && <div className="band">
         <span>{t("lane.kept.title")}</span>
-      </div>
+      </div>}
       {p.notice && (
         <p className="mut lline" role="status" data-testid="kept-notice">
           {p.notice}
@@ -102,6 +105,7 @@ export function KeptLanesView(p: KeptLanesProps) {
           {t(`lane.kept.cannot.${p.cannot}` as Key, { setting: p.setting || "?" })}
         </p>
       )}
+      {p.board && p.rows.length === 0 && <p className="mut lane-board-empty">{t("lane.board.empty")}</p>}
       {p.rows.map((k) => {
         const clean = cleanLine(k, p.why?.[k.branch]);
         const open = p.open?.worktree === k.worktree ? p.open : null;
@@ -119,6 +123,7 @@ export function KeptLanesView(p: KeptLanesProps) {
                   {t("lane.kept.show")}
                 </button>
               )}
+              <button type="button" className="lk" title={t("lane.from.againTip")} onClick={() => p.onMake(k)} data-testid="kept-make">{t("lane.from.again")}</button>
               <button type="button" className="lk" aria-expanded={!!open} onClick={() => (open ? p.onCancel() : p.onRemove(k))} data-testid="kept-remove">
                 {t("lane.kept.remove")}
               </button>
@@ -199,7 +204,7 @@ export function useLaneProjects(): string[] {
 export const askOf = (open: KeptOpen): LaneRemoveAsk => ({ changed: open.changed, branch: open.branch, ahead: open.ahead });
 
 /** Kit's folders kept for project `root`: the lanes' folders the shell made for its repository that no listed session holds. */
-export function KeptLanes({ root }: { root: string }) {
+export function KeptLanes({ root, board = false }: { root: string; board?: boolean }) {
   const ss = useSessions();
   const version = useKeptLanesVersion();
   const [rows, setRows] = useState<KeptLane[]>([]);
@@ -229,7 +234,8 @@ export function KeptLanes({ root }: { root: string }) {
     if (!host.laneCleanMerged || !root) return;
     let live = true;
     const run = () => {
-      if (!worktreeSettings().cleanMerged || !cleanupDue(Date.now(), lastCleanup(root))) return;
+      // the project's own choice where it set one (item 99)
+      if (!worktreeSettings(root).cleanMerged || !cleanupDue(Date.now(), lastCleanup(root))) return;
       markCleanup(root, Date.now());
       void host.laneCleanMerged!(root, heldRef.current).then(
         (got) => {
@@ -298,6 +304,7 @@ export function KeptLanes({ root }: { root: string }) {
 
   return (
     <KeptLanesView
+      board={board}
       rows={kept}
       home={ss.home}
       open={open}
@@ -306,6 +313,7 @@ export function KeptLanes({ root }: { root: string }) {
       cannot={cannot}
       setting={setting}
       onShow={(k) => void getHost().reveal(k.worktree).catch(() => undefined)}
+      onMake={(k) => openNewSessionMenu({ chat: true, folder: root, source: { kind: "branch", branch: k.branch } })}
       onRemove={(k) => setOpen({ worktree: k.worktree, changed: k.exists ? (k.changed ?? 0) : 0, ahead: k.ahead, branch: false, busy: false, why: null })}
       onBranch={(on) => open && setOpen({ ...open, branch: on, why: null })}
       onConfirm={() => void confirm()}

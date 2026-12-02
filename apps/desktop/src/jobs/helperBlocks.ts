@@ -13,7 +13,7 @@
 // request, because a card that shows fewer helper lanes than were asked for would not show what the agent asked.
 
 /** The words that open a helper block: the design's `manut-helpers`, and the plain `helpers` an agent may shorten it to. */
-export const HELPER_FENCES = ["manut-helpers", "helpers"] as const;
+const HELPER_FENCES = ["manut-helpers", "helpers"] as const;
 
 /** The only keys a helper takes. A block can name an agent, a model and an effort, never a mode or a permission (R3): any
  *  other key refuses the whole request, as a workflow file's unknown field does. */

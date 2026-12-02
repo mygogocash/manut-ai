@@ -18,7 +18,7 @@ import { useAllWaiting } from "../chat/box/later";
 import { LateOnHome } from "../chat/box/LaterRows";
 
 /** A place a draft can go: a box it is put into. */
-export interface DraftPlace {
+interface DraftPlace {
   key: string;
   label: string;
   pick: () => void;
@@ -122,7 +122,7 @@ export function DraftsView({ rows, dropped, onUndo }: { rows: DraftRow[]; droppe
 type S = AppState & Actions;
 
 /** The name of the chat a draft was written in, or null when it is gone. */
-export function placeName(s: S, key: string): string | null {
+function placeName(s: S, key: string): string | null {
   if (key === "home") return t("drafts.home");
   if (key.startsWith("agent:")) {
     const rec = getSessions().getState().list.find((r) => r.id === key.slice(6));
@@ -137,7 +137,7 @@ export function placeName(s: S, key: string): string | null {
 }
 
 /** Open the chat `key` names (a member's main chat, a thread or a session). */
-export function openChat(s: S, key: string): void {
+function openChat(s: S, key: string): void {
   if (key.startsWith("agent:")) return s.openSession(key.slice(6));
   const { bot, session } = chatTarget(key);
   void (session ? s.openThread(bot, session) : s.selectBot(bot));
@@ -170,7 +170,7 @@ function projects(): string[] {
 }
 
 /** Home's drafts as rows. `here` puts words into Home's own box. */
-export function draftRows(s: S, list: readonly Stashed[], nowMs: number, here: (text: string) => void): DraftRow[] {
+function draftRows(s: S, list: readonly Stashed[], nowMs: number, here: (text: string) => void): DraftRow[] {
   const members = selectSidebarBots(s);
   return list.map((e) => {
     const from = placeName(s, e.from);

@@ -84,7 +84,9 @@ program before the press that named it. It is item 102k's promise ("chats that r
 4. **A message.** "Claude asks to send this to <chat>", the words whole. Send there, or Keep out. In the chat, the message is
    drawn under "From Claude, sent on by you" and waits as 102k's held row while that chat works or an ask of it waits.
 5. **A new lane.** "Claude asks to start a lane in <project>", with its title, agent and the brief whole. Start lane, or Not
-   now. It is an ordinary lane in its agent's Ask mode, beside the person's drafts.
+   now. It is an ordinary lane in its agent's Ask mode, beside the person's drafts. The agent named must be one that runs as
+   the app's chat, so it asks before it acts: pi and OmO, which the app starts nowhere, are refused with nothing started
+   (items 139 and 170, `laneAgentNamed` in `src/sessions/agents.ts`).
 6. **A call nobody answered.** When the program gives up (it cancels, or its server ends) or ten minutes pass, the card shows
    "No longer open" and nothing happens.
 
@@ -123,12 +125,21 @@ one that ran another program between the two reads is refused. [103a]
 a shell or `env` (`sh`, `bash`, `zsh`, `dash`, `fish`, `env`, `login`), within `CHAIN` steps, shown by its `.app` bundle's name
 when it is inside one and by its file name otherwise, with its whole path under it. The name the program sends in `initialize`
 (`clientInfo`) is shown only as a second line marked "calls itself". *Test:* a relay under `/bin/zsh` under Cursor's program is
-named Cursor; a `clientInfo` of "Manut AI" changes only the second line. [103a]
+named Cursor; a `clientInfo` of "Manut AI" changes only the second line. M4 names the program that started the relay, not
+the program that asked for a tool call: a script run through an app can have that app's name on its card. The path is
+kernel evidence of the launcher, not proof of which program authored a request. [103a, 142]
 
 **M5. Not from inside Manut AI.** A relay whose parents reach this app's own process (any chat, lane, terminal or Buddy's chat
 the app started, which would get the server through the person's user-wide MCP settings, item 72) is refused: "Chats in Manut AI
 reach other chats through Kit may reach, not through this server." 102k's per-chat list stays the only road between the app's
-own chats. *Test:* a relay under a process under the app's pid is refused before any card. [103a]
+own chats. A chain that reaches launchd (pid 1) without passing a known app bundle is also refused before any card:
+"A program started outside any app cannot reach chats through this server. Nothing was done." This includes an orphaned
+relay, a shell and `env` ending at launchd, and a detached command-line program. It includes an agent run inside tmux or
+screen too, whose server hangs off launchd and not the terminal app: run the agent in a terminal app's own window to use
+this server. tmux and screen are not let through by name, since a program could start its own to cut its chain again. A chain that cannot be read or followed
+within `CHAIN` steps is refused the same way. A command-line program whose chain still passes an app is served as before.
+*Tests:* a relay under the app's pid and pid 902's chain ending at launchd are refused without any card; a chain through
+Claude or Cursor, including a command-line program under Cursor, still reaches its let-in and tool cards. [103a, 142]
 
 **M6. A program is let in once per run.** The first call of a relay (its pid and audit token as the kernel reported them)
 opens the let-in card; until the person answers, nothing else of that relay is served. Let in holds while that relay's token
@@ -179,12 +190,20 @@ shell's error strings for a refused call hold none of the call's arguments. [103
 2. The relay answers `initialize`, `ping` and `tools/list` itself, as `computer/mcp.rs` does, and checks each `tools/call`'s
    name and arguments' shape. It sends one line, `{tool, args, client}`, over the socket and waits for one line back.
 3. The shell reads the peer (M3), refuses a caller from inside (M5), finds or opens the program's run (M6), applies M1 and
-   M10, and emits one app-wide event to the page, `threads-mcp-call`, with a call id, the program's name and path, the tool and
-   its arguments. It never decides about a chat: the chats, item 97's text, `route` and `startOpenedLane` are the page's.
+   M10, and sends the page one message, a call, with a call id, the program's name and path, the tool and its arguments, on the
+   channel main's page gave `threads_mcp_listen` (item 163p: it was an app-wide event, `threads-mcp-call`, which the second window
+   could have heard; a channel reaches the page that made it, and only main may call the command). It never decides about a chat:
+   the chats, item 97's text, `route` and `startOpenedLane` are the page's.
 4. The page's `threadsMcp` store checks the list (M7), builds the card (M8) and, on the press, acts as 102k's `act` does, then
    answers with `invoke("threads_mcp_reply", {call, text, error})`. `list_chats` is answered at once once the program is let in.
 5. The shell writes the reply to the waiting connection; the relay answers the program. A connection closed first (M11) makes
-   the shell emit `threads-mcp-gone` with the call id.
+   the shell send the page the news that the call is gone, with its id, on the same channel (it was `threads-mcp-gone`).
+6. Main's page starts again (a reload, or a crash WebKit loads again) while a card waits (item 163n): the channel goes with the
+   old page, and every call handed on it is answered at once and never handed again. A call whose own card was shown is told
+   "Manut AI's window started again before the person's answer came back, so it is not known whether this was done. Check, for
+   example with read_chat, before you try it again.": the old page may have sent the message before its answer could come back,
+   and "Nothing was done" would have a program that tries again send it twice. A let-in card lost so is "not ready", with
+   "Nothing was done", since the program's own call was never handed to any page.
 
 ## Phases and slices
 

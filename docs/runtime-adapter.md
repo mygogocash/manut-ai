@@ -23,7 +23,9 @@ that left the open approvals on its own closes saying whether it was approved or
 The live feed (below) is built and tested on `feat/live-feed`, 25 Nov 2026 (December item 61), and switched off: while the API says
 it is on, a change at a shop the person is in shows within seconds instead of at the next minute's read. A shop the person helps at
 (below) is built and tested on `feat/helper-session`, 25 Nov 2026 (December item 69), the same way: it is marked as theirs to help at, its
-asks are answered with their helper session, and each page that is the owner's says so instead of an empty list.
+asks are answered with their helper session, and each page that is the owner's says so instead of an empty list. Buddy's chat on
+Connected (below) is built and tested on `feat/connected-chat-desktop`, 27 Nov 2026 (item 102l-2), the same way: a message to Buddy
+goes to the API's chat with the owner session of the shop the chat is of, and the shop's conversations are listed beside its tasks.
 
 ## Choosing it
 
@@ -110,8 +112,8 @@ signed in, a Claude Code too old for Buddy's start, or the agent's own words. Th
 or "No coding agent". In a plain browser the stand-in Claude Code of `src/sessions/host.ts` answers, saying it is one, and lists
 its stand-in models (`e2e/chat-box.spec.ts` walks the box on it).
 
-Practice therefore reaches the shell for Buddy (which agents are installed, and Buddy's chat) and for nothing else. Connected is
-unchanged: its `chat.send` is still refused, as below.
+Practice therefore reaches the shell for Buddy (which agents are installed, and Buddy's chat) and for nothing else. Connected's
+Buddy answers through the API's chat instead, on the shop owner's session (Buddy's chat on Connected, below).
 
 ## What it reads, and how each call maps to the API
 
@@ -137,8 +139,14 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | --- | --- |
 | `hello` | the runtime itself (`bridge: "real"`) |
 | `bots.list` | for a shop the person owns, Buddy and the members it has on (A shop the person owns, below); otherwise Buddy alone, standing for the team: online once the shop has been read, working while any task is `running`, `verifying` or `recovering`, or its newest run can still act |
-| `thread.list` (Buddy) | every task as one of Buddy's threads, newest activity first; `needs` marks a task with a request waiting for an answer. History and Recent list them. A member has none: their work is their jobs. |
-| `thread.open` | the task as Buddy's notes: what it is for, each action it asked for and how that settled, the draft a member wrote on it (saying nothing was sent), and where it stands now, in the app's language |
+| `thread.list` (Buddy) | every task as one of Buddy's threads, marked the team's work (`kind: "task"`), and beside them, for a shop the person owns, the shop's conversations with Buddy, marked conversations (`kind: "chat"`), read from `GET /v1/chat/threads` with that shop's owner session each time the list is asked for (Buddy's chat on Connected, below); newest activity first, and `needs` marks a task with a request waiting for an answer. History and Recent list them. A member has none: their work is their jobs. |
+| `thread.open` | a task: the task as Buddy's notes, what it is for, each action it asked for and how that settled, the draft a member wrote on it (saying nothing was sent), and where it stands now, in the app's language. A conversation: its newest 50 messages, oldest first, from `GET /v1/chat/threads/{id}` with the owner session of its shop, and `older`, the API's `next`, when it has older messages (`thread.older`, below); one made here and not sent to yet has none, and nothing is read for it |
+| `thread.older` (Buddy) | Show older, in a conversation (item 102l-6): the messages before the cursor `thread.open` or the last page gave, `GET /v1/chat/threads/{id}?before=<cursor>&limit=50` with the owner session of the conversation's shop, oldest first and drawn as `thread.open` draws them, with the cursor for the page before them (`older`, null at the first message). Refused: a cursor that is not a message id (`invalid_request`), a conversation this run does not know (`not_found`), one the API no longer has (`thread_not_found`), offline, and a page this version cannot read (`unavailable`: an answer whose `next` is no message id is not read as the end of the conversation) |
+| `thread.removal.ask` (Buddy) | `{ bot, thread, title }` opens the exact server approval for the conversation and displayed title, with its shop's owner session; answers `{ approval: { id, revision } }`, or `{ approval: null }` for an unsent conversation, with nothing sent |
+| `thread.removal.decide` (Buddy) | `{ bot, thread, approval: { id, revision }, approve }` settles the same owner's yes/no through approval-core; called by the confirmation's press, never by opening the ask; answers `{ settled: true }` |
+| `thread.remove` (Buddy) | removes one of Buddy's conversations (item 102l-6): `POST /v1/chat/threads/remove` with exactly `{ id, approval }` after `thread.removal.ask` and `thread.removal.decide`, and the owner session of the shop the conversation was listed or made for, once, after the conversation's own messages already on their way; answers `{ thread, archived: false }` and tells the screens (`thread.removed`). One made here and not sent to yet is just dropped, with nothing sent. A task and a member are refused `not_yet`, and a conversation this run no longer knows (removed already, or the sign-in ended) `not_found` ("That is not in this shop any more."), with nothing sent. Refusals are in Buddy's chat on Connected, below |
+| `chat.send` (Buddy) | for a shop the person owns, one message to `POST /v1/chat/messages`, exactly `{ text }` for a new conversation or `{ thread, text }`, with the owner session of the shop the chat is of: Buddy's main chat is the shop it was opened for, a conversation the shop it was made or listed for, never the one the switcher shows by then. Buddy's answer is the turn's events, `turn.start`, `message`, `turn.end`, once the API answered. A refusal is refused in the person's words, so the store marks the message not sent with its reason; nothing is queued or sent again. A helper's shop is refused `owner_only` and a person in no shop `no_shop`, with nothing sent; a task (`task_thread`) and a member (`not_yet`) are said nothing |
+| `thread.create` (Buddy) | a conversation prepared here for the shop the switcher shows, with nothing sent (the API makes one only with its first message); the same `key` gives the same one. Refused as `chat.send` is for a helper's shop and a person in no shop; `not_yet` for a member |
 | `chat.open` (Buddy) | the attention items as notes ("A Linear issue was changed (ISS-9)"), then, as a runtime replays asks, one approval ask per request still open, oldest first, naming the exact action ("Send on LINE: “…”"). The answers offered are yes once and no. Needs you and Home show them. |
 | `routines.list`, `automations.list` | the schedules, under Buddy, their days and time as cron and their next run exact; a schedule that is off shows as paused. For a shop the person owns, also each team routine under its member |
 | `bots.info` | counts from the read |
@@ -149,15 +157,17 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `routine.list` | the shop's team routines, then its other schedules as routines, for the shop the switcher shows, with the shop they were read for (`shop`). A shop the person only helps at is refused `owner_only` (Customize › Memory and routines, below) |
 | `routine.create`, `routine.remove`, `routine.pause`, `routine.resume`, `team.pause`, `team.resume`, and `automations.pause` and `.resume` of a team routine | for a shop the person owns, through apps/api's routines routes with that shop's session (A shop the person owns, and Customize › Memory and routines, below). Every `routine.*` change names the shop its list was read for |
 | `memory.list` | what the team knows, `GET /v1/memory`, for the shop the switcher shows, read live when the page asks and kept nowhere (Customize › Memory and routines, below) |
-| `memory.remember`, `memory.confirm`, `memory.correct`, `memory.forget` | the owner's say over a fact, to `POST /v1/memory/remember`, `/confirm`, `/correct` or `/forget`, with the shop its list was read for |
+| `memory.remember`, `memory.confirm`, `memory.correct` | the owner's say over a fact, to `POST /v1/memory/remember`, `/confirm` or `/correct`, with the shop its list was read for |
+| `memory.removal`, `memory.removalDecision`, `memory.forget` | open an exact server request, settle the owner's press once, then consume its yes with Forget |
 | `connections.list` | the shop's site sign-ins and outposts, `GET /v1/vault/sign-ins` and `GET /v1/vault/outposts`, for Customize › Connections (below) |
 | `connections.add`, `connections.password`, `connections.members`, `connections.rename`, `connections.remove` | the owner's change, to `POST /v1/vault/sign-ins`, `/v1/vault/sign-ins/password`, `/v1/vault/sign-ins/members`, `/v1/vault/outposts/rename` or `/remove` (below) |
 | `people.list` | who can use Manut AI for the shop the switcher shows, `GET /v1/people`, for Settings › People (below) |
 | `people.invite`, `people.cancelInvite`, `people.remove`, `people.setAway`, `people.clearAway` | the owner's change, to `POST /v1/people/invites`, `/invites/revoke`, `/remove`, `/away` or `/away/clear` (below) |
-| every other write (`chat.send`, `thread.create`, `automations.add`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Buddy's chat needs a model, the owner's key. |
+| every other write (`chat.steer`, `automations.add`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. |
 
 The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
-this computer (other places, plugins, restarts, coding-CLI logins) stay hidden.
+this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the
+line that says a member has no model yet (`models`): the API chooses the model Buddy answers with, so there is none to pick.
 
 While anyone is connected the shop is read again every minute, and a list asked for more than 15 seconds after the
 last read is read again first. What changed between two reads becomes the events the store already follows: a new
@@ -523,8 +533,8 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   change that got no answer is never sent again from here ("No reply from the API. Checking whether it changed."): the read
   that follows says, and is waited for before the refusal is thrown, so the list the page asks for next is that read. None of
   these sends, posts, pays or deletes anything, and approvals still settle only through the decide route. Making and removing
-  a routine and the owner's say over what the team knows are Customize › Memory and routines, below. A schedule of the shop's
-  own, Buddy's chat (which needs a model, the owner's key) and every other write stay "not yet".
+  a routine and the owner's say over what the team knows are Customize › Memory and routines, below. Buddy's chat is Buddy's
+  chat on Connected, below. A schedule of the shop's own and every other write stay "not yet".
 - **Pause everyone's words.** apps/api's pause holds the team's routines and nothing else: a job already running finishes
   and a request keeps its own expiry. The page's canvas words ("stop at the next safe point", "Nothing expires while the
   team is paused") would promise the owner what the API does not do, so `TeamState.holds` says which pause it is and the
@@ -583,6 +593,8 @@ drew an empty list for it ("No team yet", "Nothing here yet", "Nobody is working
   The runtime's own refusals stay underneath, in case a page or the palette asks anyway: `team.state`, `team.pause`, `team.resume`, every
   `routine.*`, `jobs.older` (`rt.ownerOnly`, in the owner's and the shop's names), `memory.*`, `connections.*`, `google.*` and `people.*`
   answer `owner_only` with nothing sent, and `jobs.list`, `activity.list`, `automations.list` and `thread.list` list nothing for the shop.
+  So do `chat.send` and `thread.create` (Buddy's chat on Connected, below): "Only Noi can chat with Buddy at Ran Pa Noi", since a helper's
+  message would spend the owner's money, and the API refuses a helper's session on every chat route.
 - **What a helper sees of an ask**, as `docs/people.md` says a helper may: every request that waits there, in Needs you with every other
   shop's and naming its shop; the exact action as its request carries it (a reply's own words; a browser write's sentence; for a worker's
   request, the operation and where it goes, since a helper's session reads no tasks; for Ton's books, that they wait for the owner, with the
@@ -620,6 +632,95 @@ drew an empty list for it ("No team yet", "Nothing here yet", "Nobody is working
   switcher and the row's mark, Home, Team and History in the owner's words, a reply approved with the helper's own session and money left
   for Noi with nothing sent, and nothing else sent with that session) and `e2e/shops.spec.ts` (the row's mark, and a person who only helps
   at one shop).
+
+## Buddy's chat on Connected
+
+Built on `feat/connected-chat-desktop` (item 102l-2, 27 Nov 2026; `src/runtime/http/chat.ts`, `host.ts`, `view.ts`; the screens'
+words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`, B, over the API's chat of item 102l-1 (`docs/pilot-api.md`,
+"Chat"). Before it `chat.send` and `thread.create` answered `not_yet`.
+
+- **A message.** Buddy's main chat, and each conversation, sends one message at a time to `POST /v1/chat/messages`: exactly `{ text }`
+  when it makes a new conversation, `{ thread, text }` after, trimmed, with the owner session of the shop the chat is of. Buddy's main
+  chat is the shop the switcher showed when the chat was opened (`chat.open`), whichever it shows by the time the person presses Send;
+  a chat sent to without being opened (Home's ask box) is the shop shown. A conversation is the shop it was made or listed for. The
+  main chat's first message makes a conversation, which is then listed with the others (`thread.added`), and its next messages go to it
+  until the chat is opened again (a restart, a switch of shop, a reconnect), when the next message starts another: the chat the person
+  sees then holds none of the earlier one, which stays in the list. Two messages sent at once go one after the other, so a message
+  sent while the first is making a conversation goes to that conversation, never to a second new one. A message sent while the chat is
+  still opening (its `chat.open` waits for the shop's read) belongs to the chat being opened: the opening keeps the conversation it made
+  (item 102l-3, which found the race).
+- **Buddy's answer** is the turn's events, `turn.start`, the answer as a `message` (id `<conversation>/<message>`), `turn.end` with
+  `done`, tagged with the conversation (`session`) for a conversation, and only once the API answered. A turn that started before the
+  API let the message through would end Failed for a refusal (a Failed line, a sound, a notification), where a refused message is a
+  message not sent. While the API works on the answer the chat shows Buddy's typing bubble all the same, with no turn: the runtime
+  says it answers a message before the message's request ends (`answersOnSend`, src/runtime), and the chat then draws the bubble
+  while the person's newest message is on its way (`answeringOnSend`, chat/parts/Typing.tsx: sent in this run, last in the chat, not
+  read, refused or held). A refusal ends it with the message marked not sent. The turn says when its work began (`turn.start`'s
+  `since`: the moment the message went), so its line reads how long Buddy took, "Worked for 6s", not "0s". An answer the provider refused with nothing said says "Buddy did not answer this one.", and one cut at its length says so
+  after it.
+- **Refusals**, each in the person's words, so the store marks the message "Not sent" with the reason, as any failed send; nothing is
+  queued, retried or sent again from here, and the API keeps nothing for any of them. `feature_disabled` (and the 404 of an API from
+  before the chat): "Buddy's chat is not on for this shop yet." `not_configured`: "Buddy cannot answer yet: the team's model is not set
+  up." `budget_exceeded`: the shop's spending limit for the month is reached. `not_counted_in`: the Manut AI team has not added the shop
+  to the pilot. `owner_only`: only the owner chats there. `consent_required`: the shop must allow cloud work first. `rate_limited`: at
+  most 60 an hour, and the time to try again (`retryAfter`). `thread_full`, `threads_full`, `text_too_long` with the API's limits;
+  `thread_not_found`. The gateway's other 5xx (`provider_error`, `meter_unavailable`, `chat_unavailable`): Buddy could not answer, and
+  nothing was kept. No answer at all: it is not known whether Buddy got it, and it was not sent again. Offline and signed out: the
+  runtime's own words. Refused here first, with nothing sent: a blank message, one over 8,000 characters once trimmed (counted by
+  character), a shop the person helps at (`owner_only`), a person in no shop (`no_shop`), a task (`task_thread`: "This is the team's
+  work, kept as Buddy's notes"), a member (`not_yet`), and anything while only a kept read is shown (`offline`).
+- **Conversations and tasks.** `thread.list` lists both for the shop the switcher shows, each row marked: `kind: "chat"` for a
+  conversation, `kind: "task"` for the team's work. The thread's header says "Conversation" or "Team's work" (`src/threads/kind.ts`).
+  History already lists each task once, as its job (Team), so a conversation is the one listed under Chat. A conversation's list is read each
+  time the list is asked for; a read that fails lists what this run last knew of them, and nothing is listed while only a kept read is
+  shown. A conversation's second line is its title, the owner's first words, until its messages are read.
+- **A new conversation** (`thread.create`) is prepared here, with nothing sent: the API makes a conversation only with a message (it
+  has no route that makes an empty one, and a model call needs a message), and the store asks for the conversation before the person
+  has typed anything. Its first message makes it. It keeps the id the screens gave it (`chat-new-…`) for the rest of the run, and is
+  listed by the API's id from the next start.
+- **Removal** (items 102l-6 and 172). The existing confirmation stays the person's one place to decide.
+  `thread.removal.ask` opens an exact server approval naming the conversation id, displayed title and shop, without deciding it.
+  `thread.removal.decide` sends the confirmation's yes or no with its revision. Only then can `thread.remove` consume its matching
+  settled yes with `{ id, approval }`, once, transactionally with deleting every message. All three steps use the conversation's
+  original shop session; asking and consuming wait behind messages already going to it. An unsent conversation is dropped locally.
+  Refusals stay in the question and leave the row for a fresh read to reconcile. Missing, mismatched, expired, declined or consumed
+  approvals say "This confirmation cannot remove this conversation. Cancel and choose Remove again." A lost response is uncertain;
+  the question never opens a new ask or sends a new yes automatically. A repeated consume uses the same id. Cancel, Escape and the
+  veil settle no, waiting for an opening answer if necessary; terminal/session-ended confirmations can be dismissed, transient
+  failures stay with their reason. The API rechecks the live owner session in the same transaction as consumption, so ownership
+  transfer cannot race the deletion. The steps stay available with chat switched off, and are refused while only a kept read is
+  shown. See `docs/pilot-api.md`, "Chat", and `docs/connected-chat.md`, "What 172 changed".
+- **What it keeps.** Nothing on disk: the read kept for offline use holds no chat, and the ids, titles and counts of the conversations
+  this run knows are in memory only, and go at sign-out.
+- **Show older** (item 102l-6). A conversation with more than its newest 50 messages says so in `thread.open` (`older`: the API's `next`,
+  the id of the oldest message in the page), and `thread.older` reads the 50 before it with the owner session of the conversation's shop,
+  whichever shop the switcher shows by then, giving the next cursor, null at the first message. The store holds the cursor beside the chat
+  (`Chat.older`) and puts each page above everything the chat holds, without a message it already has; a chat read again shows its newest
+  page and its own cursor. Pages are drawn as `thread.open` draws them (a sent-on mark in front from `sentOnFrom`, no reach block after
+  `noted: true`; a page never splits an exchange, as the API's counts are even). Nothing read is kept on disk, and the main chat, which
+  shows none of an earlier conversation, has none.
+- **What it does not do.** Buddy only talks: nothing here starts, sends, posts, pays or decides anything of the shop's, and approvals
+  still settle only through the decide route; the one thing deleted is a conversation with Buddy, only after the person was asked.
+  Buddy's chat has no model menu and never says a model is missing: the runtime names no model (`models.options` lists none, and the
+  API chooses Buddy's), so its `models` capability is off and the chat shows neither.
+- **The reach cards' lines** (items 102l-3 and 102l-5, `docs/connected-chat.md`, "What 102l-3 built" and "What 102l-5 changed";
+  `src/jobs/reachMarks.ts`). `chat.send` takes `note`, Buddy's note naming the conversations it may reach, which the store's reach cards
+  put beside a message while the chat's list holds one (`src/jobs/buddyReach.ts`), and `sent_on_from`, the title of the conversation the
+  words were sent on from, which a Send there or Start conversation card sets. The runtime posts each as a field of its own, `note` and
+  `sentOnFrom`, beside the words and never joined to them, so the API names a new conversation by the words and the words have all 8,000
+  characters (a longer message is refused `text_too_long` as without a note). Anything the API would refuse of either, a note that is not a
+  whole note or a title it would not keep (1 to 120 characters once trimmed, one line, no double quote), is refused `invalid_request` with
+  nothing sent. `thread.open` reads a conversation back as the screens draw it: a message with `sentOnFrom` with its mark in front
+  (`fromChatText`, as on this Mac), and the reach block of an answer to a message with `noted: true` hidden (an answer that was only the
+  block is left out). A conversation's name is the API's.
+- **Tests.** `chat.test.ts` (each op over the fake API: the session, the body, the turn, the conversation listed and opened, two at
+  once, every refusal in words with one request and no turn, blank and too long, signed out, the store marking a refused message
+  "Not sent", offline, a helper's shop, a task told from a conversation, the shop after the switcher moved, removal (exactly `{ id, approval }`, the
+  shop it was listed for, queued behind its messages, every refusal, a stale list read, a prepared conversation, the team's work) and
+  older messages (the pages, the cursor, the session, the refusals, nothing kept), and nothing kept),
+  `src/threads/kind.test.ts` (the words), `src/threads/removeAsk.test.ts`, `RemoveConversation.test.tsx` and `ShowOlderMessages.test.ts`
+  (the question and Show older), `src/state/chatOlder.test.ts` (the store's pages), and `ownerChatRoutes` in `testkit.ts`, which answers as
+  apps/api's chat does (pages by `before` and `limit`, removal by an exact settled approval).
 
 ## Older tasks
 
@@ -787,7 +888,8 @@ owner's vault and outposts"; the design is `docs/browser-control.md`, "The owner
 What the team knows, and making and removing its routines, for their owner (`src/runtime/http/memory.ts` for the facts, `host.ts` for
 the routines, beside pause and resume; the routes are `docs/pilot-api.md`, "Memory" and "Routines"; the page is
 `src/pages/CustomizePage.tsx`, its rules `memory.ts` and `routines.ts` there). The ops are in `src/runtime/memory.ts` and
-`src/runtime/routines.ts`: `memory.list`, `memory.remember`, `memory.confirm`, `memory.correct`, `memory.forget`, `routine.list`,
+`src/runtime/routines.ts`: `memory.list`, `memory.remember`, `memory.confirm`, `memory.correct`, `memory.removal`,
+`memory.removalDecision`, `memory.forget`, `routine.list`,
 `routine.create`, `routine.pause`, `routine.resume` and `routine.remove` (new: the page, the store and Practice had no way to
 remove a routine).
 
@@ -806,7 +908,9 @@ remove a routine).
 - **While offline.** With only a kept read shown, nothing is sent: every change is refused `offline`, and so is `memory.list`,
   since the kept read holds none of what the team knows. `routine.list` still lists the kept read's routines.
 - **What a fact's change sends.** Exactly what each route reads and nothing more: `{ text }` to `POST /v1/memory/remember`, `{ id }` to
-  `/confirm`, `{ id, text }` to `/correct`, `{ id }` to `/forget`, with the words trimmed. Never a `shop`, `tenant` or `role`, which
+  `/confirm`, `{ id, text }` to `/correct`, with new words trimmed. Forget opens `/removal` with `{ id, text }`, naming the
+  exact words displayed, then its press sends `{ approval, seenRevision, approve }` to `/removal/decision`. Only a settled
+  yes permits `{ id, approval }` to `/forget`. Cancel settles no and deletes nothing. Never a `shop`, `tenant` or `role`, which
   the API refuses. What the API would refuse is refused here first, by rules said once beside the protocol (`src/runtime/memory.ts`):
   words that cannot be a fact (empty, only spaces, over 280 characters, Thai counted as letters) are `invalid_text`, said by
   asking `@manut/shop-memory` itself (its `remember` on an empty memory), and an id that is not 1 to 64 characters is a fact that is
@@ -926,15 +1030,20 @@ change (`src/runtime/artifactAsks.ts`).
 - **The ask.** Share a file as a link reads an HTML or Markdown file on this Mac (nothing is sent) and opens an approval-core
   request of kind `public_post`, offering yes this once or no, whose detail is the whole plan: the shop, the title (the file's
   name), the kind, the size and the text. The page shows the title, the kind, the size and that anyone with the link can open it
-  without signing in until it is removed. Remove opens a request of kind `command` naming the link, and says the link stops at
-  once and cannot be undone. Each settles once (`answerArtifactAsk`), waits at most 15 minutes, and is taken back if the page
-  closes first.
-- **No way round it.** `artifacts.publish` and `artifacts.remove` take only an ask's id. The runtime takes that ask's own plan
+  without signing in until it is removed. Publishing settles once (`answerArtifactAsk`), waits at most 15 minutes, and is
+  taken back if the page closes first. Remove opens a server request of kind `command` naming the shop, owner, link id and
+  displayed title (item 175), and says the link stops at once and cannot be undone. It expires after ten minutes, including
+  consumption of a settled yes. Only the destructive press settles yes; Cancel settles no. `RemovalIntent` handles an early
+  Cancel and keeps the same request after an uncertain consume.
+- **No way round it.** `artifacts.publish` takes only an ask's id. The runtime takes that ask's own plan
   from approval-core (`takeSettled`) only when it was settled with a yes, only for its own kind of change, and only once; an
   ask that waits, was answered no, was withdrawn or expired, or was used already publishes nothing (`not_settled`). So what is
-  published is exactly what the person saw, and there is no other op that publishes or removes a link. An agent that asks to
+  published is exactly what the person saw. `artifacts.removal` and `artifacts.removalDecision` separately open and decide
+  the server request. `artifacts.remove` takes only that request's id after its explicit yes. Both runtime and server check
+  the binding, and the server consumes it transactionally with deletion, so the API itself cannot bypass the ask. An agent that asks to
   share a file must be shown this same ask; no agent path exists yet.
-- **What a change sends.** `{ title, kind, text }` to `POST /v1/artifacts`, or `{ id }` to `POST /v1/artifacts/remove`, with
+- **What a change sends.** `{ title, kind, text }` to `POST /v1/artifacts`; removal sends `{ id, title }` to `/removal`,
+  `{ approval, seenRevision, approve }` to `/removal/decision`, then `{ id, approval }` to `/remove`, with
   the shop's own owner session. A page the API would refuse (no title, not HTML or Markdown, empty, over 128 KiB, or a body over
   the shell's 256 KiB) is refused here first. A change that got no answer is never sent again: its ask is used, and the page
   reads the list again.
@@ -953,7 +1062,7 @@ The rules a bundle keeps are in three places that say the same thing: `apps/api/
 - **Sharing.** The Artifacts page's Share skills as a link offers the person's own skills from Settings › MCP and Skills' list
   (`from: home`, by folder name). The shell reads each folder (`skill_bundle_read`) following no link: a link, a binary, an
   over-large or special file is named and stops the publish, and dot-files are left out and named. A file in which the key masker
-  (`src/lib/secrets.ts`) finds a key stops it too, named, never shown, and so does a skill an agent would act on by itself
+  (`packages/mask-secrets`, through `src/lib/secrets.ts`) finds a key stops it too, named, never shown, and so does a skill an agent would act on by itself
   (`fileActsAlone`, below). Otherwise `askToShareSkills` opens a `public_post` whose
   detail is the exact bundle; its Yes is refused (`not_reviewed`) until every file was opened or the tick is set
   (`src/runtime/fileReview.ts`). `artifacts.publishSkills` takes only the ask's id, checks the rules and keys again, and sends

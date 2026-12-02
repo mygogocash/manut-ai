@@ -1,61 +1,10 @@
-/// The phone's passkey: made once at pairing, and used for every Allow (docs/remote-access.md, "Each decision"). The
-/// browser makes and keeps it (iCloud Keychain on an iPhone, the Google Password Manager on Android); the page only asks
-/// it to sign. Both calls need Face ID, a fingerprint or the phone's passcode (`userVerification: "required"`), and both
-/// are made straight from the person's tap, since Safari refuses a passkey prompt the person did not start.
-///
-/// What a page can never do with it: read its private key, make it sign without the person, or delete it.
+/// The browser's own passkeys, through `navigator.credentials` (the shared types and errors are
+/// `@manut/machine-client`'s, `src/passkeys.ts`). Made once at pairing and used for every Allow; both calls need Face ID,
+/// a fingerprint or the phone's passcode (`userVerification: "required"`), and both are made straight from the person's
+/// tap, since Safari refuses a passkey prompt the person did not start.
+import { PasskeyCancelled, PasskeyFailed, type Passkeys } from "@manut/machine-client";
 
-export interface PasskeyCreate {
-  /// The relying party: this page's host, which the Mac names too.
-  readonly rpId: string;
-  /// The Mac's 32 random bytes for this registration.
-  readonly challenge: Uint8Array;
-  /// This phone's device id, which the Mac sent as the passkey's user.
-  readonly userId: string;
-  /// The name the phone's passwords list shows for it.
-  readonly label: string;
-}
-
-export interface PasskeyGet {
-  readonly rpId: string;
-  /// What the passkey signs: the decision challenge the phone computed (`decisionChallenge`).
-  readonly challenge: Uint8Array;
-  readonly credentialId: Uint8Array;
-}
-
-export interface Registration {
-  readonly credentialId: Uint8Array;
-  readonly clientDataJSON: Uint8Array;
-  readonly authenticatorData: Uint8Array;
-}
-
-export interface Assertion extends Registration {
-  readonly signature: Uint8Array;
-}
-
-/// The person closed the prompt, or the browser refused it because it did not come from a tap. Either way the person
-/// can press again.
-export class PasskeyCancelled extends Error {
-  constructor() {
-    super("The passkey prompt was closed.");
-    this.name = "PasskeyCancelled";
-  }
-}
-
-/// Anything else: no passkey support, another site's relying party, a broken answer.
-export class PasskeyFailed extends Error {
-  constructor() {
-    super("The phone could not use a passkey.");
-    this.name = "PasskeyFailed";
-  }
-}
-
-export interface Passkeys {
-  /// Whether this browser can make and use a passkey at all.
-  readonly available: boolean;
-  create(request: PasskeyCreate): Promise<Registration>;
-  get(request: PasskeyGet): Promise<Assertion>;
-}
+export { PasskeyCancelled, type Passkeys } from "@manut/machine-client";
 
 const bytes = (buffer: ArrayBuffer | ArrayBufferView): Uint8Array =>
   buffer instanceof ArrayBuffer ? new Uint8Array(buffer.slice(0)) : new Uint8Array(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));

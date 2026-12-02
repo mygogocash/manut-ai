@@ -1,0 +1,85 @@
+# Backlog
+
+Everything left in [`plan.md`](plan.md), grouped by what it waits on. This file is written by
+`.claude/skills/lead-merge/scripts/backlog.py`: edit and mark the plan, then run the script, never this file by hand.
+An item's row in the plan and the design document it names are its spec; `docs/briefs/` holds the lead's brief for
+an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
+project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
+
+In flight 1, ready to build 3, waiting on another item 0, waiting on the owner 14, later 4, parked 4.
+
+## In flight (1)
+
+Started on a branch and not merged; the lead reviews each before it merges.
+
+| Item | Branch | What | Model |
+| --- | --- | --- | --- |
+| 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
+
+## Ready to build (3)
+
+Everything each depends on is done, and nothing waits on the owner.
+
+| Item | What | Model |
+| --- | --- | --- |
+| 99c | The rest of the lead's review of item 99 (#129, `docs/backlog-notes.md`): on macOS a team's or the scripts' key on ⌥ alone types a character (⌥3 is £, and # on a British ... | Sonnet |
+| 109a | Before threads started by a webhook are turned on (192), the points of the lead's review of item 109 (#130, `docs/backlog-notes.md`): each address's signing secret ... | Opus |
+| 110a | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
+
+## Waiting on another item (0)
+
+| Item | What | Waits for | Model |
+| --- | --- | --- | --- |
+
+## Waiting on the owner (14)
+
+| Item | What | Waits for |
+| --- | --- | --- |
+| 99 | The person's own keys, and settings for one project (`docs/t3code-parity.md`, the owner's list of 26 Nov): a page to set every shortcut, kept on this Mac; more of ... | the owner |
+| 102l-4 | Real answers: the owner's Anthropic key, cap and rate, in dev first | the owner |
+| 111e | Left of the old 111: native iPhone and Android apps (Live Activities and swipes need one) or the installed web app kept, Windows on ARM, a code-signing certificate for ... | the owner |
+| 141b | Signing apart from the build (the sixth read's M3, its first fix): the release and the nightly build with `tauri build --no-sign` and no secret, then one job on a fresh ... | the first signed release |
+| 153j | Hardening and the owner's check: the code requirement on a peer's audit token on signed builds (`SecCode`), the keychain's access list (no longer a gate: the owner, 30 ... | a signed build |
+| 181 | Release signing: make the GitHub Environments `release` and `nightly` and move the signing secrets (item 141's steps in `docs/releasing.md`), and say whether a stable ... | the owner |
+| 182 | Merge pull request #1 (`pilot/week-1`) into `main` when happy, which turns on Dependabot, the weekly CodeQL scan and the Deploy dev and Release desktop buttons; then the ... | the owner |
+| 183 | Confirm the dev console behind Cloudflare Access: open the console's `/ops` on dev, sign in with the emailed code, paste the operator key; the shop list should load | the owner |
+| 184 | The coding agents on the owner's Mac for item 101's checks: Grok signed in with `permission_mode = "ask"` under `[ui]` in `~/.grok/config.toml`, Muse Code's CLI ... | the owner |
+| 185 | The Notion Agent Brief: authorize the Notion connector so agents can read and update the brief, and say whether `CLAUDE.md`'s link to it goes into the repository (it ... | the owner |
+| 187 | The cloud outpost, once the owner approves its cost (`docs/browser-control.md`) | the owner |
+| 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
+| 192 | Turn on threads started by a webhook (item 109), once 109a is merged: `HOOKS_ENABLED` with the relay on, in dev first (`docs/remote-access.md`, "Threads started by a ... | the owner |
+| 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
+
+## Later (4)
+
+| Item | What |
+| --- | --- |
+| 78e | From the same list and not in the first version, each for the reason `docs/remote-access.md` gives: guest links, linked environments, a preview a paired phone can open ... |
+| 79 | Not planned from that list: a pool of device simulators (another company's alpha service), and Jujutsu (not shipped in T3 Code either) |
+| 153k | A daemon key outside the keychain, so an update between unsigned builds keeps terminals: a 0600 file, and only with a defense for threat 2 (a program a lane runs must ... |
+| 190 | The keychain's part on Windows and Linux, for the session and the sealed cache; CI has no Windows runner, so it would be built untested there (the first release is Mac ... |
+
+## Parked by the owner (4)
+
+| Item | What |
+| --- | --- |
+| 64 | Sign in with Apple's precondition (`docs/turning-on.md`): Apple sessions (`apple:`) refused on the lifted routes a person outside any shop does not need, as email ... |
+| 65 | A Thai dictionary for the desktop (`th`), wired in as the fifth language with English for every word not yet written, checked by the dictionaries' own tests, so the ... |
+| 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
+| 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
+
+## Checks left on merged items (9)
+
+What a merged row says was not verified or is left, usually a real device, account or signed build.
+
+| Item | Left |
+| --- | --- |
+| 78d | the owner's try on an iPhone (`docs/remote-access.md`, step 10) |
+| 102l-3 | the API names a new conversation by its first message, so a short first message's name in the shop's export holds the start of Manut AI's note |
+| 108e | a real pairing, relay and sheet; a Secure Enclave key once builds are signed |
+| 108f | the browser's terminal (the owner's yes to `@xterm/xterm` in apps/web), a real shell from afar |
+| 108h | a real update and a real pairing from afar |
+| 108i | a real second Mac, the relay at 256 MiB, the browser page's screen |
+| 109 | a webhook-only mode, and a redelivery more than a day after a pull request opened |
+| 110 | another machine's simulators on the desktop, and iPhone taps |
+| 163e | a question's answer from a window, Look first focusing it |

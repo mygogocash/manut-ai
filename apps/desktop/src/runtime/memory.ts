@@ -8,13 +8,14 @@
 // (`already_known`, `full`, ...) so a screen can say it in its own words. Times are seconds since the epoch, as everywhere in
 // the protocol, although the package counts milliseconds: each runtime converts at its own edge.
 //
-// Forget is the one op whose answer holds none of the fact: it says only which fact is gone. The runtime keeps nothing but a
+// Forget requires its exact settled removal approval and is the one op whose answer holds none of the fact: it says only which fact is gone. The runtime keeps nothing but a
 // fingerprint of the words, so that the team does not learn them again, and no op can ask for them back.
 //
 // What the team knows is a shop's, and only its owner sees or changes it. `memory.list` says which shop it read (`shop`, null for
 // the person's own sign-in while they are in no shop), and every change names the shop its list was read for, as the
 // Connections and People ops do, so a change never lands on another shop because the switcher moved meanwhile. A runtime refuses
 // a shop the person only helps at (`owner_only`) with nothing sent, and a shop that is not theirs (`not_found`).
+import type { RemovalApproval } from "./removalIntent";
 import { emptyState, remember } from "@manut/shop-memory";
 
 /** The longest fact id the API takes (`MAX_ID` in apps/api/src/memory-store.ts). The ids it makes ("f1", "f2", ...) are far
@@ -43,7 +44,7 @@ export type MemorySource =
   | { kind: "customer"; chat: string };
 
 /** A fact is `waiting` until the owner says it is true: something a customer said, which the team may not use. */
-export type MemoryStatus = "confirmed" | "waiting";
+type MemoryStatus = "confirmed" | "waiting";
 
 export interface MemoryFact {
   id: string;
@@ -68,6 +69,8 @@ export interface MemoryOps {
   "memory.confirm": { params: { shop: string | null; fact: string }; result: { fact: MemoryFact } };
   /** The owner's new words for a fact: confirmed, and marked as corrected. The fact keeps its source. */
   "memory.correct": { params: { shop: string | null; fact: string; text: string }; result: { fact: MemoryFact } };
+  "memory.removal": { params: { shop: string | null; fact: string; text: string }; result: RemovalApproval };
+  "memory.removalDecision": { params: { shop: string | null; approval: RemovalApproval; approve: boolean }; result: Record<string, never> };
   /** Removes the fact and its words. The answer names the fact and holds none of it. */
-  "memory.forget": { params: { shop: string | null; fact: string }; result: { fact: string } };
+  "memory.forget": { params: { shop: string | null; fact: string; approval?: string }; result: { fact: string } };
 }

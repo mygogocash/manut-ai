@@ -20,7 +20,8 @@ import { Timeline } from "../chat/parts/Timeline";
 import { CardFallback } from "../chat/parts/fallbacks";
 import { slots } from "../features";
 import { useNow } from "../elsewhere/useNow";
-import { laneTag, type LaneStatus } from "../code/lane";
+import type { LaneStatus } from "../code/lane";
+import { laneMarkOf } from "../code/laneMark";
 import { openLane, useLaneRows, type LaneRow } from "../code/Lanes";
 import { AgentMark } from "../sessions/AgentMark";
 import { SessionFace } from "../sessions/SessionFace";
@@ -33,7 +34,7 @@ import { Gathered, type GatheredInput } from "./GatheredBlock";
 import { lastAnswer, tally, answerState } from "./gathered";
 
 /** The tab that stands for the Gathered block where the columns are tabs. */
-export const GATHERED_TAB = "gathered";
+const GATHERED_TAB = "gathered";
 
 /** One column: a lane of the job as the view draws it. */
 export interface JobColumn {
@@ -81,18 +82,19 @@ export interface SideBySideProps {
   gatheredTab?: string;
 }
 
-/** A lane's state as a tag: Working with the step and its time, else the words the Lanes band uses. */
-export function StateTag({ c, now }: { c: Pick<JobColumn, "id" | "status" | "step" | "since" | "testing">; now: number }) {
-  const tag = laneTag(c.status);
+/** A lane's state as a tag: Working with the step and its time, else the words the Lanes band uses. It is the lane's one mark
+ *  (code/laneMark.ts, item 167b), the same tone and words as the band's, the menu's and the header's. */
+function StateTag({ c, now }: { c: Pick<JobColumn, "id" | "status" | "step" | "since" | "testing">; now: number }) {
+  const mark = laneMarkOf(c.status);
   return (
-    <span className={`tag ${tag.tone}`.trim()} data-testid={`jv-state-${c.id}`} data-status={c.status}>
+    <span className={`tag ${mark.tone}`.trim()} data-testid={`jv-state-${c.id}`} data-status={c.status}>
       {c.status === "working" ? (
         <>
-          {c.testing ? t("lane.testing") : c.step || t(tag.key)}
+          {c.testing ? t("lane.testing") : c.step || t(mark.words)}
           {c.since !== null && <span className="when">{elapsed(now - c.since)}</span>}
         </>
       ) : (
-        t(tag.key)
+        t(mark.words)
       )}
     </span>
   );

@@ -4,10 +4,15 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
+import { forgetKeys } from "../app/keys";
+import { NextStepView } from "./NextStep";
 import { KitPanelView, LanesEmpty, codeProjects, onlyInOwnFolders, type KitPanelProps } from "./KitPanel";
 import { laneRowOf } from "./Lanes";
 import { emptyLane, noteLane } from "./lane";
 import { emptyProject } from "./project";
+
+// Machine rows subscribe to the app's client; these pure panel tests supply them separately in machines/screens.test.tsx.
+vi.mock("../machines/MachineRows", () => ({ MachineRows: () => createElement("div", { "data-testid": "remote-machines" }) }));
 
 const root = "/Users/fon/baanmali-preorder";
 
@@ -40,6 +45,20 @@ const byId = (p: KitPanelProps, id: string) => drawn(KitPanelView(p)).filter((e)
 const html = (p: KitPanelProps) => renderToString(createElement(KitPanelView, p));
 
 afterEach(() => setLang("en"));
+
+it("places the existing kept folders inside Removed only in Board view, and passes the view switch through", () => {
+  const onLaneView = vi.fn();
+  const kept = createElement("div", { "data-testid": "kept-stand-in" }, "kit/old");
+  const p = props({ laneView: "board", onLaneView, onNewLane: vi.fn(), kept });
+  const out = html(p);
+  expect(out.match(/data-testid="kept-stand-in"/g)).toHaveLength(1);
+  expect(out.indexOf('data-testid="lane-column-removed"')).toBeLessThan(out.indexOf('data-testid="kept-stand-in"'));
+  (byId(p, "lane-view-list")[0].props.onClick as () => void)();
+  expect(onLaneView).toHaveBeenCalledWith("list");
+  const list = html({ ...p, laneView: "list" });
+  expect(list).not.toContain('data-testid="lane-board"');
+  expect(list.match(/data-testid="kept-stand-in"/g)).toHaveLength(1);
+});
 
 describe("how much Kit does alone", () => {
   it("draws the canvas's four stops with one pressed, its line, and that going live always asks", () => {
@@ -211,13 +230,22 @@ describe("the main-moved note under the dial", () => {
 });
 
 describe("the Code page with no project yet (item 85i)", () => {
-  it("opens on the canvas's grey Lanes band with New lane, over an empty state that says what a lane is", () => {
+  it("opens on the canvas's grey Lanes band with New lane, over the next step that says what a lane is (item 167g)", () => {
     setLang("en");
-    const html = renderToString(<LanesEmpty onNew={() => {}} />);
-    expect(html).toMatch(/<div class="band" data-testid="lanes-band"><span id="lanes-empty-h">Lanes<\/span><button[^>]*data-testid="lane-new"[^>]*>New lane<\/button><\/div>/);
-    expect(html).toContain('data-testid="lanes-empty-state"');
-    expect(html).toContain("No lanes yet");
-    expect(html).toContain("nothing goes live until you approve");
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    forgetKeys();
+    const html = renderToString(
+      <LanesEmpty onNew={() => {}}>
+        <NextStepView box={<textarea data-testid="composer" />} empty onFill={() => {}} />
+      </LanesEmpty>,
+    );
+    // the + menu's key stands beside the link that opens the same menu (item 167d), the person's own, here the default
+    expect(html).toMatch(/<div class="band" data-testid="lanes-band"><span id="lanes-empty-h">Lanes<\/span><span class="lk-w"><span class="kcaps"[^>]*><kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><button[^>]*data-testid="lane-new"[^>]*>New lane<\/button><\/span><\/div>/);
+    expect(html).toContain("It starts with your first message. (⌘N)");
+    expect(html).toContain('data-testid="remote-machines"');
+    vi.unstubAllGlobals();
+    // under the band, the box that starts a lane: what Kit should build, what a lane is, the box and its suggestions
+    expect(html).toMatch(/data-testid="lanes-band".*data-testid="next-step".*What should Kit build\?.*nothing goes live until you approve.*data-testid="composer".*data-testid="next-suggestions"/);
     // the empty state's drawing is the menu's Code icon, from the set: no maker's mark
     expect(html).toMatch(/<span class="ico" aria-hidden="true"><svg class="ic"[^>]*><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/);
     expect(html).not.toMatch(/<img|data-agent|data-brand/);

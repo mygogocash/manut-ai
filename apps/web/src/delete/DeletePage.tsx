@@ -23,9 +23,9 @@ import { deleteStrings, type DeleteStrings } from "./strings";
 /// still under way it reads the request again every two seconds, for a while: a deletion that stopped part way is
 /// finished by the Manut AI team, and the page says so, so it never needs to stay open.
 
-export const POLL_MS = 2000;
+const POLL_MS = 2000;
 /// About a minute of reads. The page stops after these and its words already say that Manut AI finishes the job.
-export const MAX_POLLS = 30;
+const MAX_POLLS = 30;
 
 type Phase = "loading" | "loadError" | "invalid" | "linkExpired" | "ready";
 type Busy = null | "delete" | "keep";

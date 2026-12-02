@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { closePalette, openPalette, paletteOpen, restoreFocus, togglePalette } from "./state";
+import { closePalette, openPalette, paletteOpen, openQuickOpen, paletteMode, restoreFocus, togglePalette } from "./state";
 
 const el = (connected = true) => ({ calls: 0, isConnected: connected, focus() { this.calls += 1; } });
 
@@ -46,4 +46,17 @@ describe("the palette's open state and the focus it gives back", () => {
     expect(a.calls).toBe(0);
     expect(restoreFocus(null)).toBe(false);
   });
+});
+
+it("Quick open changes the palette list in place and gives focus back to the original field", () => {
+  const a = el();
+  openPalette(a);
+  openQuickOpen();
+  expect(paletteOpen()).toBe(true);
+  expect(paletteMode()).toBe("files");
+  closePalette();
+  expect(a.calls).toBe(1);
+  openPalette(null);
+  expect(paletteMode()).toBe("commands");
+  closePalette();
 });

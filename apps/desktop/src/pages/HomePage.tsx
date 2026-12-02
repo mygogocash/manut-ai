@@ -18,6 +18,8 @@ import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { askFrom, getStore, isSessionChat, selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type Actions, type AppState, type Ask } from "../state/store";
 import { ALLOW_LABEL, settleApproval } from "../chat/cards/respond";
+import { askDisplay, type Display } from "../windows/askDisplay";
+import { useAskDisplays } from "../windows/useAskDisplay";
 import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
@@ -25,6 +27,7 @@ import { BrandMark } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
 import { Avatar } from "../ui";
 import { MenuPageFrame } from "./MenuPage";
+import { ModePicker } from "./ModePicker";
 import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWork";
 import {
   askLines,
@@ -149,6 +152,9 @@ export function HomeView(p: HomeViewProps) {
     <MenuPageFrame
       page="home"
       title={t("home.title")}
+      // the mode at the top left, as ChatGPT names its model there (the owner, 27 Nov 2026); "Home" stays for screen readers
+      lead={<ModePicker mode={p.mode} modes={p.modes} onMode={p.onMode} />}
+      hideTitle
       acts={
         p.automations && (
           <button type="button" className="btn" onClick={p.automations.open} data-testid="home-automations">
@@ -210,13 +216,7 @@ export function HomeView(p: HomeViewProps) {
             data-testid="home-ask"
           />
           <div className="askrow">
-            <div className="ui-modes" role="group" aria-label={t("home.where")}>
-              {p.modes.map((m) => (
-                <button key={m} type="button" className="ui-mode" aria-pressed={m === p.mode} onClick={() => p.onMode(m)} data-testid={`home-mode-${m}`}>
-                  {t(MODE_WORDS[m].label)}
-                </button>
-              ))}
-            </div>
+            {/* the mode is picked at the top left (ModePicker.tsx); the box's words already say where this goes */}
             <button type="submit" className="send" aria-label={t("cmp.send")} title={t(p.stays ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })} disabled={!p.canSend} data-testid="home-send">
               <SendGlyph />
             </button>
@@ -384,13 +384,16 @@ export interface RowState {
 const askKey = (a: Pick<Ask, "bot" | "item">) => `${a.bot}:${a.item.id}`;
 
 /** The Needs you rows for the store's open asks and the ones approved here (`done`), each with Look first, and with
- *  Approve where Home may settle the ask itself; Approve hands the ask to `onApprove`. */
+ *  Approve where Home may settle the ask itself; Approve hands the ask to `onApprove`. A lane shown in a window of its own has
+ *  its ask's buttons there (`display`, windows/askDisplay.ts): its row stays, as the one summary of the ask, with Look first and
+ *  no Approve. */
 export function needsYouRows(
   s: AppState & Actions,
   done: readonly DoneHere[],
   rows: Readonly<Record<string, RowState>>,
   nowMs: number,
   onApprove: (a: Ask) => void,
+  display: (chat: string) => Display = askDisplay,
 ): HomeAskRow[] {
   return homeAsks(selectAsks(s), settledAsks(s.chats, done)).map((a) => {
     const key = askKey(a);
@@ -407,7 +410,7 @@ export function needsYouRows(
       age: age(a.ts, nowMs),
       face: isSessionChat(a.bot) ? <SessionFace chatKey={a.bot} size={32} /> : <Avatar bot={a.bot} size={32} live />,
       settled: a.settled && resolved ? t(ALLOW_LABEL[resolved]) : null,
-      ...(!a.settled && canApproveHere(a.item) ? { approve: () => onApprove(a) } : {}),
+      ...(!a.settled && display(a.bot) === "main" && canApproveHere(a.item) ? { approve: () => onApprove(a) } : {}),
       look: () => void s.jumpToAsk(a.bot, a.item.id),
       busy: state?.busy ?? false,
       error: state?.error ?? null,
@@ -429,6 +432,8 @@ export function workingRows(s: AppState & Actions, nowMs: number): WorkingRow[] 
 
 export function HomePage() {
   const s = useStore();
+  // an ask whose lane moved to another window loses Approve here, and gets it back when the lane returns
+  useAskDisplays();
   const listed = selectSidebarBots(s);
   const names = listed.map((b) => b.name);
   const home = homeBot(s.bots, names);
@@ -510,7 +515,7 @@ export function HomePage() {
     inFlight.current.add(key);
     setRowStates((cur) => ({ ...cur, [key]: { busy: true, error: null } }));
     // The card's own Allow once, through the card's own path: there is one way an approval is settled.
-    const error = await settleApproval(getStore(), a.bot, a.item, "once");
+    const error = await settleApproval(getStore(), a.bot, a.item, "once", undefined, { from: "home" });
     inFlight.current.delete(key);
     setRowStates((cur) => ({ ...cur, [key]: { busy: false, error } }));
     if (!error) setDone((cur) => [...cur, { bot: a.bot, id: a.item.id }]);

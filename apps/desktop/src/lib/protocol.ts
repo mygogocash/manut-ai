@@ -37,7 +37,7 @@ export interface Bot {
 }
 
 /** Where a bot on another computer lives: the peer manut's shell links over `ssh`. */
-export interface BotHost {
+interface BotHost {
   kind: "ssh";
   peer: string;
   label: string;
@@ -45,7 +45,7 @@ export interface BotHost {
 }
 
 /** What a forwarded peer has, for the confirm card (`peers.probe`: its hello and bots.list only). */
-export interface PeerProbe {
+interface PeerProbe {
   version: string;
   hermes: { home: string; version: string };
   bots: { name: string; display_name: string; model: string; provider: string; status: BotStatus }[];
@@ -54,7 +54,7 @@ export interface PeerProbe {
 /** When a plugin change takes effect for the bot, from Hermes' own answer. live: its next conversation. reload: the
  *  bot's gateway did not reload; one press asks it again (`plugins.reload`). restart: only a restart of
  *  `restart_bot` (the host gateway, unless the bot runs its own) loads it. */
-export interface PluginLoad {
+interface PluginLoad {
   load?: "live" | "reload" | "restart";
   restart_bot?: string;
 }
@@ -122,7 +122,7 @@ export interface Msg {
 }
 
 /** The automation whose delivered result a Bot Chat answer replies to: its name and when it came in (unix s). */
-export interface WatchTag {
+interface WatchTag {
   name: string;
   ts: number;
 }
@@ -364,6 +364,9 @@ export interface ChatOpenResult {
   model: string;
   provider: string;
   reasoning: string;
+  /** A thread's `thread.open` says here that there are older messages than `messages`, as the cursor `thread.older` reads from (item
+   *  102l-6, threads/types.ts). A main chat's result has none. */
+  older?: string;
 }
 
 /** A Hermes chat the bridge created in a picked folder (SESSIONS > oh-my-hermes). */
@@ -401,7 +404,13 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
   /** `reply_to` = an elsewhere session id: the bridge adds that thread as context for the bot.
    *  manut posts nothing. */
   /** `queued`: a held message (steer queue); a still-busy Hermes runs it after its current work, never steers it. */
-  "chat.send": { params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean }; result: { input_id: string } };
+  /** `note`: on the Connected runtime, Buddy's note naming the conversations it may reach (item 102l-3, src/jobs/reachMarks.ts), which
+   *  the runtime posts as the message's `note`, a field of its own that the API gives the model and never keeps in the words (item
+   *  102l-5); every other runtime has no such list, and nothing sends it there. `sent_on_from`: on the Connected runtime, the title of the
+   *  conversation whose words (`text`, and nothing else) a reach card's Send there or Start conversation posts, posted as `sentOnFrom`
+   *  for the API to give the model as the mark, now and in every later turn; every other runtime has no reach cards on Connected's
+   *  conversations, and nothing sends it there. */
+  "chat.send": { params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string }; result: { input_id: string } };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,
    *  or Hermes refused). The bridge never sends a refused steer another way. */
@@ -570,7 +579,7 @@ export interface MediaFile {
 
 export type AccountCli = "claude" | "codex" | "pi" | "omp" | "grok" | "gemini";
 /** login = nobody is signed in there (yet). */
-export type AccountState = "active" | "ready" | "limited" | "login";
+type AccountState = "active" | "ready" | "limited" | "login";
 
 export interface Account {
   /** "default" = the CLI's own home on this computer; otherwise the manut folder name. Never a token. */
@@ -603,7 +612,7 @@ export interface AccountGroup {
   also?: { name: string; accounts: number };
 }
 
-export type UsageState = "ok" | "near" | "limited" | "stale" | "connected";
+type UsageState = "ok" | "near" | "limited" | "stale" | "connected";
 
 export interface UsageWindow {
   /** "5 hours", "Weekly", "2d"… */
@@ -680,20 +689,10 @@ export type Op = keyof OpMap;
 export type OpParams<K extends Op> = OpMap[K]["params"];
 export type OpResult<K extends Op> = OpMap[K]["result"];
 
-export interface RequestFrame {
-  id: string;
-  op: string;
-  [param: string]: unknown;
-}
-
 export interface BridgeError {
   code: string;
   message: string;
 }
-
-export type ReplyFrame =
-  | { id: string; ok: true; result: unknown }
-  | { id: string; ok: false; error: BridgeError };
 
 // ---- events ---------------------------------------------------------------------------------
 
@@ -749,8 +748,10 @@ export type ComputerAsk = {
 
 export type BridgeEvent =
   /** `helpers`: set by the app (never by an agent) on a lead lane's turn that starts with Helpers on (item 102e, src/jobs/). `reach`:
-   *  set by the app on a coding chat's turn that starts with chats on its "Kit may reach" list (item 102k). */
-  | (EventBase & { event: "turn.start"; helpers?: true; reach?: true })
+   *  set by the app on a coding chat's turn that starts with chats on its "Kit may reach" list (item 102k). `since` (ms): when the work
+   *  this turn shows began, from a runtime that learns there is a turn only once its answer came (Connected's chat: the API answers
+   *  a message whole, and a refused message is no turn), so the line says how long the answer took, not "0s". */
+  | (EventBase & { event: "turn.start"; helpers?: true; reach?: true; since?: number })
   /** `retry`: the agent tries the turn again by itself (OmO's `auto_retry_start`); the line says which try. */
   | (EventBase & { event: "status"; text: string; retry?: { attempt: number; max: number } })
   /** The agent is thinking; `text` is what it thought, when the agent sends it (SESSIONS agents). */
@@ -927,6 +928,10 @@ export interface DiffFile {
    *  no lines when it has none (a binary file, a diff too large to show, or the answer's budget ran out before it). */
   from?: string;
   note?: "binary" | "too_large" | "left_out";
+  /** Local identity of the full bounded diff, before its displayed lines are trimmed (laneFolder.ts). */
+  diffHash?: string;
+  /** Only when the existing diff answer already carries git's generated attribute. */
+  generated?: boolean;
 }
 
 /** One row of an agent's todo list. */
@@ -937,9 +942,6 @@ export interface PlanItem {
 
 export type EventName = BridgeEvent["event"];
 export type EventOf<K extends EventName> = Extract<BridgeEvent, { event: K }>;
-
-/** Platforms that are NOT "elsewhere": the bot's own front-ends. */
-export const LOCAL_SOURCES = ["tui", "cli", "local", "desktop", "acp", "api_server", "manut"] as const;
 
 export function isBridgeError(x: unknown): x is BridgeError {
   return typeof x === "object" && x !== null && typeof (x as BridgeError).code === "string";

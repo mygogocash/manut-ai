@@ -28,35 +28,42 @@ interface Setup {
   released: string[];
   /** The folder each agent was started in. */
   started: string[];
+  modes: (string | undefined)[];
   removed: { worktree: string; ask: LaneRemoveAsk }[];
 }
 
 /** The folder the fake shell makes for a lane, as lane.rs names it. */
 const laneDir = (branch: string, cwd = DEV) => `/w/.manut/lanes/${cwd.split("/").pop()}/${branch.slice(4)}`;
 
-async function setup(over: { branch?: string; left?: number; laneWorktree?: SessionHost["laneWorktree"] | null; settings?: Record<string, unknown>; release?: boolean; made?: Partial<LaneMade>; pulls?: Pick<TaskHost, "remote" | "view"> } = {}) {
+async function setup(over: { branch?: string; left?: number; laneWorktree?: SessionHost["laneWorktree"] | null; settings?: Record<string, unknown>; projects?: Record<string, unknown>; release?: boolean; made?: Partial<LaneMade>; pulls?: Pick<TaskHost, "remote" | "view"> } = {}) {
   // Settings › Worktrees are read from storage: `over.settings` is what the person saved
   const saved = over.settings ? JSON.stringify(over.settings) : null;
-  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === "manut.worktrees" ? saved : null), setItem: () => {}, removeItem: () => {} };
+  // and one project's own choices (item 99)
+  const projects = over.projects ? JSON.stringify(over.projects) : null;
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === "manut.worktrees" ? saved : k === "manut.worktrees.projects" ? projects : null), setItem: () => {}, removeItem: () => {} };
   resetKitProjects();
   resetKitAsks();
-  const s: Setup = { folders: { [DEV]: over.branch ?? "main", "/w/one": "main", "/w/two": "main" }, calls: [], made: [], started: [], removed: [], released: [] };
+  const s: Setup = { folders: { [DEV]: over.branch ?? "main", "/w/one": "main", "/w/two": "main" }, calls: [], made: [], started: [], modes: [], removed: [], released: [] };
   const sinks = new Map<string, (e: ChatEvent) => void>();
   const sent: string[] = [];
   const inputs: ChatInput[] = [];
   const base = {
     kind: "mock",
     reset: async () => {},
-    agents: async () => [{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" }],
+    agents: async () => [
+      { id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" },
+      { id: "codex", label: "Codex", mode: "chat", path: "/bin/codex" },
+    ],
     home: async () => "/w",
     pickFolder: async () => null,
     branch: async (cwd: string) => {
       s.calls.push("branch");
       return s.folders[cwd] ?? "";
     },
-    chatStart: async (_a: string, cwd: string, on: (e: ChatEvent) => void, _r?: string, _acc?: string, session?: string) => {
+    chatStart: async (_a: string, cwd: string, on: (e: ChatEvent) => void, _r?: string, _acc?: string, session?: string, _suggest?: boolean, mode?: string) => {
       s.calls.push("chatStart");
       s.started.push(cwd);
+      s.modes.push(mode);
       sinks.set(session ?? "", on);
       return sinks.size;
     },
@@ -358,6 +365,16 @@ test("makes the lane's branch under the prefix the person chose and tells the sh
   expect(bad.s.made[0].start).toEqual({ root: "", remote: false });
 });
 
+test("a project that set its own prefix and remote makes its lanes so; another project keeps every project's choices (item 99)", async () => {
+  const t = await setup({ settings: { prefix: "team/", remote: false }, projects: { [DEV]: { prefix: "shop/", remote: true } } });
+  await t.startIn("Fix the totals");
+  expect(t.s.made[0].names[0]).toBe("shop/fix-totals");
+  expect(t.s.made[0].start).toEqual({ root: "", remote: true });
+  await t.startIn("Fix the totals", "/w/one");
+  expect(t.s.made[1].names[0]).toBe("team/fix-totals");
+  expect(t.s.made[1].start).toEqual({ root: "", remote: false });
+});
+
 test("the lane's first line says where it started when the remote was asked for", async () => {
   const from = await setup({ settings: { remote: true }, made: { from: "origin/main" } });
   expect(from.notes(await from.startIn("Fix the totals"))[0]).toContain("It starts from origin/main as it is on the remote now.");
@@ -368,6 +385,16 @@ test("the lane's first line says where it started when the remote was asked for"
   // off: nothing is said about the remote, whatever the shell answered
   const off = await setup({ made: { local: "no_remote" } });
   expect(off.notes(await off.startIn("Fix the totals"))[0]).not.toContain("remote");
+});
+
+test("only new lanes receive their project's sparse folders, and a refused setup stays on that lane's row record", async () => {
+  const t = await setup({ projects: { [DEV]: { sparse: ["apps/web", "packages/shared"] } }, made: { sparse_error: "git refused ••••" } });
+  const id = await t.startIn("Fix the totals");
+  expect(t.s.made[0].start).toEqual({ root: "", remote: false, sparse: ["apps/web", "packages/shared"] });
+  expect(t.ss.getState().list.find((r) => r.id === id)?.lane?.sparseError).toBe("git refused ••••");
+  await t.startIn("Other work", "/w/one");
+  expect(t.s.made[1].start).toEqual({ root: "", remote: false });
+  expect(t.s.made).toHaveLength(2);
 });
 
 test("a chosen folder that cannot be used now says so and makes no lane anywhere else", async () => {
@@ -396,4 +423,64 @@ test("a deleted chat's folder goes through the shell's clean-up when it is on, a
   await new Promise((r) => setTimeout(r, 0));
   expect(off.s.released).toEqual([]);
   expect(off.s.removed).toEqual([]);
+});
+
+
+const EXPLICIT_SOURCES = [
+  { kind: "branch", branch: "feature/Existing", remote: "" },
+  { kind: "branch", branch: "feature/Remote", remote: "origin" },
+  { kind: "pull", source: "github", repo: "shop/site", number: 12 },
+  { kind: "pull", source: "gitlab", repo: "shop/site", number: 9 },
+  { kind: "branch", branch: "kit/kept" },
+] as const;
+test.each(EXPLICIT_SOURCES.flatMap((source) => (["claude", "codex"] as const).map((agent) => ({ source, agent }))))("an explicit starting point uses the existing draft path in Ask mode: %j", async ({ source, agent }) => {
+  const x = await setup();
+  const mode = agent === "codex" ? "ask" : "default";
+  const id = x.ss.draftChat(agent, DEV, true, source);
+  expect(x.row(id)).toMatchObject({ status: "draft", mode, laneSource: source });
+  expect(x.s.calls).toEqual([]);
+  await x.ss.start(id, "Read this branch");
+  expect(x.s.made[0].start).toEqual({ root: "", remote: false, source });
+  expect(x.s.modes).toEqual([mode]);
+  expect(x.s.started).toEqual([x.row(id)!.lane!.dir]);
+});
+
+test("an explicit branch failure stops the agent instead of running in the developer's folder", async () => {
+  const x = await setup({ laneWorktree: async () => { throw new Error("branch_exists"); } });
+  const id = x.ss.draftChat("claude", DEV, true, { kind: "branch", branch: "feature" });
+  expect(await x.ss.start(id, "Read the branch")).toBe(false);
+  expect(x.row(id)).toMatchObject({ status: "failed", error: expect.stringContaining("branch_exists") });
+  expect(x.s.started).toEqual([]);
+  expect(x.sent).toEqual([]);
+});
+
+test("a busy branch says the lane is on a newly named branch", async () => {
+  const x = await setup({ made: { local: "branch_taken", base: "feature", branch: "kit/new" } });
+  const id = x.ss.draftChat("claude", DEV, true, { kind: "branch", branch: "feature" });
+  await x.ss.start(id, "Read it");
+  expect(x.notes(id).join(" ")).toContain("feature is already checked out in another folder. Kit uses a new branch, kit/new, made from it.");
+});
+
+test("a chosen branch the lane takes itself says its commits go on it, and measures what stayed behind against it", async () => {
+  const x = await setup({ made: { branch: "feature", base: "main", left: 2 } });
+  const id = x.ss.draftChat("claude", DEV, true, { kind: "branch", branch: "feature" });
+  await x.ss.start(id, "Read it");
+  const said = x.notes(id).join(" ");
+  expect(said).toContain("Kit works on feature in a folder of its own:");
+  expect(said).toContain("What Kit commits there goes on feature.");
+  expect(said).toContain("2 changed files in your folder did not come along: Kit starts from the last commit on feature.");
+  expect(said).not.toContain("made from");
+  // a lane nobody pointed at a branch reads as before
+  const y = await setup({ made: { branch: "kit/read-it", base: "main", left: 2 } });
+  const plain = y.ss.draftChat("claude", DEV, true);
+  await y.ss.start(plain, "Read it");
+  expect(y.notes(plain).join(" ")).toContain("Kit works on kit/read-it in a folder of its own, made from main:");
+  expect(y.notes(plain).join(" ")).toContain("Kit starts from the last commit on main.");
+});
+
+test("an ordinary draft after an explicit draft clears the starting point", async () => {
+  const x = await setup();
+  const id = x.ss.draftChat("claude", DEV, false, { kind: "branch", branch: "feature" });
+  expect(x.ss.draftChat("claude", DEV)).toBe(id);
+  expect(x.row(id)?.laneSource).toBeUndefined();
 });

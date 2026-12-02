@@ -78,8 +78,9 @@ checked exactly as Apple's would be.
 
 **Built, off until the owner turns it on: a code sent by email** (`docs/pilot-api.md`, "Signing in by email"). A
 helper asks for a code at their address and gives it back to the same exchange. Their session is the lifted auth's, as
-Apple's is, and keeps the address as its email, so an email invite matches it. Turning it on needs the owner's yes, the
-Workers Paid plan and a sending domain the owner controls; until then both of its routes answer `email_not_configured`.
+Apple's is, and keeps the address as its email, so an email invite matches it. Turning it on needs the owner's yes, a
+Resend account and a domain verified in it (`docs/turning-on.md`); until then both of its routes answer
+`email_not_configured`.
 
 - **Two identities, one helper.** Signing in by email gives a tenant of its own (`email:` and the address's SHA-256),
   never the Apple one, even for the same address, as two Apple accounts are never joined. The shop knows its helper by
@@ -95,7 +96,7 @@ Workers Paid plan and a sending domain the owner controls; until then both of it
   LINE Login (a LINE Login channel on the owner's LINE account), and LINE work is parked by the owner.
 - An email invite works only for a helper whose Apple ID verifies that same address. Someone who chose Apple's "Hide My
   Email" signs in with a relay address and sees `wrong_account`. Signing in by email itself is built, off until the
-  owner turns it on (above): it needs the owner's yes, the Workers Paid plan and a sending domain the owner controls.
+  owner turns it on (above): it needs the owner's yes, a Resend account and a domain verified in it.
 
 ## The helper's session
 

@@ -219,7 +219,9 @@ export function encodeRequest(request: WireRequest | ApprovalRequest): Json {
     ...(request.turnId != null ? { turnId: request.turnId } : {}),
     ...(request.attemptId != null ? { attemptId: request.attemptId } : {}),
     ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}),
-    ...(request.detail !== undefined ? { detail: request.detail } : {}),
+    // `null` is left out as `decodeRequest` leaves it out, so a row stored before `buildRequest`
+    // dropped it still encodes to what decodes back.
+    ...(request.detail != null ? { detail: request.detail } : {}),
   };
 }
 

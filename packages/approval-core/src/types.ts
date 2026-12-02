@@ -67,7 +67,10 @@ export interface ApprovalRequest extends Stamp {
   /// until it is decided or withdrawn.
   readonly expiresAt?: number;
   /// What the person is shown: the text of a post, an amount, a recipient. The rules never read
-  /// it. It must be structured-cloneable (plain data), as Durable Object storage requires.
+  /// it. It must be plain JSON data: Durable Object storage keeps it by structured clone, but it
+  /// travels to every surface as JSON (`wire.ts`), so a `Date`, a `Map`, a `BigInt`, `NaN` or an
+  /// `undefined` inside it would not arrive as it was stored, and a `BigInt` would stop the
+  /// encoding. `null` means no detail.
   readonly detail?: unknown;
 }
 

@@ -15,15 +15,15 @@ import { bareText, firstWords, scopeRefusal, type Carried, type Scope } from "./
 /** The most characters the whole context takes, its first and last lines included. */
 export const CONTEXT_MAX = 6_000;
 /** The caps of its parts, each before the whole is fitted. */
-export const TITLE_MAX = 120;
+const TITLE_MAX = 120;
 export const FIRST_MAX = 1_500;
 export const LAST_MAX = 2_500;
-export const ASK_MAX = 600;
+const ASK_MAX = 600;
 /** The most file names listed; the rest are counted. */
 export const FILES_SHOWN = 30;
 
 /** A file the lane changed, as its diff counts it: the name and the lines added and removed. Nothing else is read. */
-export interface ChangedFile {
+interface ChangedFile {
   path: string;
   added: number;
   removed: number;

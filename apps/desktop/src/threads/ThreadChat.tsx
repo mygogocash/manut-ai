@@ -8,10 +8,14 @@ import { promptsOf } from "../chat/parts/promptHistory";
 import { Avatar } from "../ui";
 import { t } from "../i18n";
 import { threadKey } from "./types";
+import { kindWord } from "./kind";
 import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
 import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
+import { answersOnSend, runtimeKind } from "../runtime";
+import { BuddyMayReach } from "../jobs/MayReach";
+import { ShowOlderMessages } from "./ShowOlderMessages";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -38,12 +42,21 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         <span className="head-title th-head-title" data-testid="thread-title" title={title}>
           {title}
         </span>
+        {/* a conversation with Buddy or the team's work, where the runtime lists both (Connected), so neither is taken for the other */}
+        {row && kindWord(row.kind) && (
+          <span className="th-head-kind" data-testid="thread-kind" data-kind={row.kind}>
+            {kindWord(row.kind)}
+          </span>
+        )}
       </header>
       <div className="pane" data-pane={key} data-testid="thread-chat" data-thread={thread}>
         <Timeline
           bot={as}
           face={<Avatar bot={bot.name} size={28} />}
           connectionNotice={false}
+          answersOnSend={answersOnSend()}
+          // on Connected, a conversation with more than its newest 50 messages starts with Show older (item 102l-6)
+          before={<ShowOlderMessages key={key} bot={bot.name} thread={thread} />}
           emptyHint={
             !chat?.turn && (
               <div className="th-empty" data-testid="thread-empty">
@@ -75,6 +88,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           voice={!!box}
           // a note or another chat's context made in this shop goes only to this shop's chats (item 97)
           scope={chatScope(key, s.shops.current, null, null)}
+          // on Connected, the other conversations Buddy may ask to reach from this one, each only after a card (item 102l-3)
+          foot={runtimeKind() === "http" ? <BuddyMayReach chatKey={key} /> : undefined}
         />
       </div>
     </>

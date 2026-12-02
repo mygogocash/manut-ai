@@ -33,8 +33,9 @@ const pane = (page: Page) => page.getByTestId("lane-pane");
 const chip = (page: Page, view: "diff" | "preview" | "tests") => page.getByTestId(`lane-chip-${view}`);
 type Call = { op: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []).map((c) => c.op));
-/** The turn is over: the session says it is ready. */
-const ready = (page: Page) => expect(page.getByTestId("session-status")).toHaveText("Ready");
+/** The turn is over: the header's one mark (item 167b) says what the lane's state is now, and it is not working or asking. A lane that
+ *  ran its tests says so in the header, as it does in the band, so Ready is only the lane that has not. */
+const ready = (page: Page) => expect(page.getByTestId("session-status")).toHaveText(/^(Ready|Checked|Tests failed|Not confirmed|Reverted)$/);
 /** A box's place on the page, which a test of a layout reads. */
 async function box(page: Page, id: string) {
   const b = await page.getByTestId(id).boundingBox();
@@ -56,11 +57,13 @@ test("a lane has the pane beside its chat, opened on Diff, and the terminal view
   await openSession(page, id);
   await expect(pane(page)).toBeVisible();
   await expect(page.getByRole("group", { name: "What to look at" })).toBeVisible();
-  await expect(page.getByRole("group", { name: "What to look at" }).getByRole("button")).toHaveText(["Diff", "Preview", "Tests"]);
+  await expect(page.getByRole("group", { name: "What to look at" }).getByRole("button")).toHaveText(["Diff", "Preview", "Tests", "Files"]);
   await expect(chip(page, "diff")).toHaveAttribute("aria-pressed", "true");
   await expect(chip(page, "preview")).toHaveAttribute("aria-pressed", "false");
   await expect(chip(page, "tests")).toHaveAttribute("aria-pressed", "false");
   await expect(pane(page)).toHaveAttribute("data-view", "diff");
+  await expect(page.getByTestId("lane-pane-toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("lane-pane-resizer")).toBeVisible();
   // the chat is still the session's chat, and the pane is not part of it
   await expect(page.getByTestId("session-chat")).toBeVisible();
   await expect(page.getByTestId("session-chat").getByTestId("lane-pane")).toHaveCount(0);
@@ -90,8 +93,9 @@ test("Diff lists each file Kit changed with its counts, drawn as the timeline dr
   await expect(files.first()).toContainText("src/checkout.tsx");
   await expect(files.first().locator(".dv-add")).toHaveText("+6");
   await expect(files.first().locator(".dv-del")).toHaveText("−1");
-  await expect(files.first().locator(".dv-l.add")).toHaveText("  const qr = promptPayQR(SHOP_ID, total);");
-  await expect(files.first().locator(".dv-l.del")).toHaveText("  return <PayByTransfer amount={total} />;");
+  // the lines are numbered from the hunk's header (item 146), so a line's own words are in its text, not in the whole row
+  await expect(files.first().locator(".dv-l.add .dv-t")).toHaveText("  const qr = promptPayQR(SHOP_ID, total);");
+  await expect(files.first().locator(".dv-l.del .dv-t")).toHaveText("  return <PayByTransfer amount={total} />;");
   await expect(page.getByTestId("lane-diff-none")).toHaveCount(0);
   // the timeline's own diffs are drawn when a step is opened, and are the only ones with its ids
   await expect(page.getByTestId("diff-view")).toHaveCount(0);
@@ -217,6 +221,7 @@ test("at a narrow width the pane goes under the chat, which keeps its box for ty
   await ready(page);
 
   await page.setViewportSize({ width: 900, height: 760 });
+  await expect(page.getByTestId("lane-pane-resizer")).toBeHidden();
   const chat = await box(page, "session-chat");
   const side = await box(page, "lane-pane");
   // under the chat, across the same column, and no taller than the share it is given

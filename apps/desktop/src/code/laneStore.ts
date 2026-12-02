@@ -42,6 +42,9 @@ const subscribe = (l: () => void) => {
   return listeners.subscribe(l);
 };
 
+/** `wake` is called when any lane learns something (the lane's window reads the lane again, item 163h); returns how to stop. */
+export const onLanesChange = (wake: () => void): (() => void) => listeners.subscribe(wake);
+
 /** Re-renders when any lane learns something. */
 export function useLanesVersion(): number {
   return useSyncExternalStore(subscribe, () => version, () => version);

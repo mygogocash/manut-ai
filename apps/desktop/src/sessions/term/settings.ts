@@ -145,7 +145,7 @@ const one = <T extends string>(v: unknown, list: readonly T[], d: T): T => (list
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
 
 /** A stored custom theme, each colour a `#rrggbb`; anything else is dropped (no name or no colour: none). */
-export function parseCustomTheme(v: unknown): TermCustomTheme | null {
+function parseCustomTheme(v: unknown): TermCustomTheme | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   const name = typeof o.name === "string" ? o.name.replace(/\p{Cc}/gu, "").trim().slice(0, 80) : "";
@@ -222,6 +222,15 @@ export function writeTermSettings(patch: Partial<TermSettings>): TermSettings {
   }
   for (const fn of listeners) fn(next);
   return next;
+}
+
+/** Every open terminal and the Terminal page take the look again though no setting changed: the app theme brought other
+ *  terminal colours (appColors.ts). A new record, so a view that reads the settings draws again. */
+export function touchTermSettings(): void {
+  if (!listeners.size) return;
+  const next = { ...readTermSettings() };
+  current = next;
+  for (const fn of listeners) fn(next);
 }
 
 export function onTermSettings(fn: (s: TermSettings) => void): () => void {

@@ -14,4 +14,12 @@ export const run: Record<keyof typeof en, string> = {
   "run.ports": "ポート {ports}",
   "run.unnamed": "コマンド",
   "run.others": "ほかのプロジェクトで {n} 件が実行中",
+  // Machine resources are read only while this panel shows (item 154).
+  "run.resources": "Machine resources",
+  "run.app": "Manut AI",
+  "run.terminal": "Terminal",
+  "run.lane": "Lane",
+  "run.usage": "CPU {cpu} · Memory {memory}",
+  "run.measuring": "Measuring",
+  "run.unavailable": "Unavailable",
 };

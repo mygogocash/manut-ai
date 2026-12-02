@@ -1,6 +1,7 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type GateShop, type PilotGate } from "../src/api";
+import { ApiError, isAwaitingOwner, type CheckoutLink, type FeatureFlags, type GateShop, type PilotApi, type PilotGate,
+  type SubscriptionPayment } from "../src/api";
 import { createFakeApi } from "../src/api/fake";
 import { GateView } from "../src/ops/GateView";
 import { OpsConsole } from "../src/ops/OpsConsole";
@@ -75,6 +76,8 @@ describe("the Pilot gate view", () => {
       ["Som Tam Nua", "14 December", "Day 9 of 14", "Not yet", "Not yet", "09:00"],
       ["Kanom Jeen", "Not started", "Starts when LINE is connected", "Not yet", "Not yet", "None yet"],
     ]);
+    // No shop was left out (and an API from before shops were left out sends no list): nothing to name.
+    expect(screen.queryByRole("region", { name: "Left out of the count" })).toBeNull();
   });
 
   it("lists a shop its owner made in the app as not counted, past its day 14 and paid, and says when an operator added one", async () => {
@@ -114,10 +117,54 @@ describe("the Pilot gate view", () => {
     const ended = { name: "Khao Hom", trialStartedAt: "2026-12-07T03:00:00.000Z", decisions: ["2026-12-18T05:00:00.000Z"],
       subscriptionPayments: [] };
     const now = Date.parse("2027-01-10T03:00:00.000Z");
-    const left = pilotGate([{ tenant: "t1", ...ended }, { tenant: "t2", ...ended, selfServe: true }], now);
+    const left = pilotGate([{ tenant: "t1", ...ended }, { tenant: "t2", ...ended, selfServe: true }], now, []);
     expect(left.shops.map((one) => [one.selfServe, one.inCohort])).toEqual([[undefined, true], [true, false]]);
     expect(left.cohort.counted).toBe(1);
-    expect(pilotGate([{ tenant: "t2", ...ended, selfServe: true, addedToCohort: true }], now).cohort.counted).toBe(1);
+    expect(pilotGate([{ tenant: "t2", ...ended, selfServe: true, addedToCohort: true }], now, []).cohort.counted).toBe(1);
+  });
+
+  it("leaves a shop out from its owner's yes to deleting it and names it, in practice as on the API", async () => {
+    const { pilotGate } = await import("../src/api/gate");
+    const ended = { trialStartedAt: "2026-12-07T03:00:00.000Z", decisions: ["2026-12-18T05:00:00.000Z"],
+      subscriptionPayments: [] };
+    const now = Date.parse("2027-01-10T03:00:00.000Z");
+    const shops = [{ tenant: "t1", name: "Baan Mali", ...ended }, { tenant: "t2", name: "Sabai Tea", ...ended }];
+    expect(pilotGate(shops, now, []).cohort.counted).toBe(2);
+    // Sabai Tea is still being deleted, so its records are still read; Khao Hom's deletion finished and it is gone.
+    const gate = pilotGate(shops, now, [
+      { tenant: "t2", name: "Sabai Tea", confirmedAt: "2027-01-08T03:00:00.000Z" },
+      { tenant: "t3", name: "Khao Hom", confirmedAt: "2027-01-02T03:00:00.000Z", deletedAt: "2027-01-02T03:00:04.000Z" },
+    ]);
+    expect(gate.shops.map((one) => one.tenant)).toEqual(["t1"]);
+    expect(gate.cohort.counted).toBe(1);
+    expect(gate.leftOut).toEqual([
+      { tenant: "t3", name: "Khao Hom", reason: "deletion_confirmed", confirmedAt: "2027-01-02T03:00:00.000Z",
+        deletedAt: "2027-01-02T03:00:04.000Z" },
+      { tenant: "t2", name: "Sabai Tea", reason: "deletion_confirmed", confirmedAt: "2027-01-08T03:00:00.000Z" },
+    ]);
+  });
+
+  it("names each shop left out because its owner said yes to deleting it, and why, under the shops it counts", async () => {
+    const gate = gateOf([BAAN_MALI, SOM_TAM], { counted: 1, paid: measure(1, 100, 25, true), active: measure(1, 100, 50, true),
+      status: "on_track" });
+    renderGate({ ...gate, leftOut: [
+      { tenant: "t2", name: "Sabai Tea", reason: "deletion_confirmed", confirmedAt: "2026-12-12T08:00:00.000Z",
+        deletedAt: "2026-12-12T08:00:03.000Z" },
+      { tenant: "t7", name: "Khao Man Gai", reason: "deletion_confirmed", confirmedAt: "2026-12-21T02:00:00.000Z" },
+    ] });
+
+    const left = await screen.findByRole("region", { name: "Left out of the count" });
+    expect(within(left).getByText("2 shops")).toBeTruthy();
+    expect(within(left).getByText(
+      "A shop leaves the count once its owner says yes to deleting its data, even before the deletion finishes. The shares above do not include these shops.",
+    )).toBeTruthy();
+    const items = within(within(left).getByRole("list", { name: "Left out of the count" })).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Sabai TeaDeleted 12 DecemberIts owner said yes to deleting its data on 12 December.",
+      "Khao Man GaiDeletion not finishedIts owner said yes to deleting its data on 21 December.",
+    ]);
+    // They have no row among the shops counted.
+    expect(tableRows().map((row) => row[0])).toEqual(["Baan Mali", "Som Tam Nua"]);
   });
 
   it("says which share is under its line when the pilot is below the line", async () => {
@@ -237,6 +284,28 @@ describe("the Pilot gate in the console", () => {
     expect(await api.listSubscriptionPayments("shop_baanmali")).toHaveLength(1);
   });
 
+  it("leaves Baan Mali out once Fon says yes to deleting it and names it, never a deletion page's demo shop", async () => {
+    const { api } = await openGate();
+    expect(tableRows().map((row) => row[0])).toContain("Baan Mali");
+    const asked = await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Baan Mali" });
+    if (!isAwaitingOwner(asked)) throw new Error("expected Fon to be asked first");
+    const token = decodeURIComponent(asked.confirmUrl.split("/delete/")[1]!);
+    expect(await api.decideDeletion(token, true)).toMatchObject({ state: "deleted" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const left = await screen.findByRole("region", { name: "Left out of the count" });
+    expect(within(left).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Baan MaliDeleted 24 NovemberIts owner said yes to deleting its data on 24 November.",
+    ]);
+    expect(tableRows().map((row) => row[0])).not.toContain("Baan Mali");
+    // The deletion page's demo links are about copies of Khao Soi Nimman, a shop the console never lists.
+    expect(within(left).queryByText(/Khao Soi Nimman/)).toBeNull();
+    // Baan Mali was the one shop past its day 14, so nothing is counted now, and its payments are no longer offered.
+    expect(screen.getByText("Not enough data yet")).toBeTruthy();
+    const form = screen.getByRole("form", { name: "Record a subscription payment" });
+    expect((within(form).getByLabelText("Shop") as HTMLSelectElement).value).not.toBe("shop_baanmali");
+  });
+
   it("shows each shop's own payments, and a shop in the side menu goes back to its messages", async () => {
     const { nav, form } = await openGate();
     fireEvent.change(within(form).getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
@@ -247,5 +316,97 @@ describe("the Pilot gate in the console", () => {
     expect(await screen.findByRole("region", { name: "Customer messages" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page"));
+  });
+});
+
+describe("the Pilot gate's payment link", () => {
+  // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): beside the slip form, only while the stripePayments
+  // switch reads on, and never as if making a link sent it to anyone.
+  const SWITCHES: FeatureFlags = { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: false,
+    stripePayments: false };
+  const ON = { ...SWITCHES, stripePayments: true };
+  const LINK: CheckoutLink = { checkoutId: "cs_test_a1", tenant: "t1", url: "https://checkout.stripe.com/c/pay/cs_test_a1",
+    amountSatang: 49900, currency: "thb", createdAt: "2026-12-22T03:00:00.000Z", expiresAt: "2026-12-23T03:00:00.000Z" };
+  const GATE = gateOf([BAAN_MALI, SABAI_TEA], { counted: 2, paid: measure(1, 50, 25, true), active: measure(1, 50, 50, true),
+    status: "on_track" });
+
+  function renderWith(overrides: Partial<PilotApi>) {
+    const api = stubApi({ getGate: () => Promise.resolve(GATE), listSubscriptionPayments: () => Promise.resolve([]),
+      ...overrides });
+    return renderWithApi(<GateView onForget={() => {}} />, api);
+  }
+
+  it("is not there while the switch is off, or while the switches cannot be read", async () => {
+    for (const getFlags of [() => Promise.resolve(SWITCHES), () => Promise.reject(new ApiError(503, "auth_unavailable"))]) {
+      const read = vi.fn(getFlags);
+      const create = vi.fn(() => Promise.resolve(LINK));
+      const view = renderWith({ getFlags: read, createSubscriptionCheckout: create });
+      await screen.findByRole("form", { name: "Record a subscription payment" });
+      await waitFor(() => expect(read).toHaveBeenCalled());
+      await act(async () => {});
+      expect(screen.queryByRole("region", { name: "Payment link" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /payment link/ })).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      view.unmount();
+    }
+  });
+
+  it("makes one link for the chosen shop on a double press, shows it to copy, and says nothing was sent", async () => {
+    const create = vi.fn(() => Promise.resolve(LINK));
+    renderWith({ getFlags: () => Promise.resolve(ON), createSubscriptionCheckout: create });
+    const section = await screen.findByRole("region", { name: "Payment link" });
+    expect(section.textContent).toContain("Baan Mali's owner pays ฿499 by PromptPay or card. Making it sends nothing to anyone");
+    const button = within(section).getByRole("button", { name: "Make a payment link for Baan Mali" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    const field = (await within(section).findByLabelText("Payment link for Baan Mali")) as HTMLInputElement;
+    expect(field.value).toBe(LINK.url);
+    expect(field.readOnly).toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith("t1");
+    expect(within(section).getByRole("button", { name: "Copy the payment link for Baan Mali" })).toBeTruthy();
+    expect(within(section).getByRole("status").textContent)
+      .toMatch(/^Made for Baan Mali\. It works until .+\. Nothing was sent to anyone\.$/);
+
+    // A link is one shop's: choosing another shop puts it away.
+    const form = screen.getByRole("form", { name: "Record a subscription payment" });
+    fireEvent.change(within(form).getByLabelText("Shop"), { target: { value: "t2" } });
+    expect(within(section).queryByLabelText(/^Payment link for/)).toBeNull();
+    expect(within(section).getByRole("button", { name: "Make a payment link for Sabai Tea" })).toBeTruthy();
+  });
+
+  it("says why no link was made, and shows no link", async () => {
+    renderWith({ getFlags: () => Promise.resolve(ON), createSubscriptionCheckout: () =>
+      Promise.reject(new ApiError(502, "stripe_refused", undefined, { stripeCode: "amount_too_small" })) });
+    const section = await screen.findByRole("region", { name: "Payment link" });
+    fireEvent.click(within(section).getByRole("button", { name: "Make a payment link for Baan Mali" }));
+    expect((await within(section).findByRole("alert")).textContent)
+      .toBe("Stripe refused the request (amount_too_small), so no link was made.");
+    expect(within(section).queryByLabelText(/^Payment link for/)).toBeNull();
+  });
+
+  it("lists a payment Stripe confirmed by Stripe's payment id, apart from a bank slip", async () => {
+    const payments: SubscriptionPayment[] = [
+      { id: "sub-2", tenant: "t1", amountSatang: 49900, slipRef: "pi_3Mfixture", source: "stripe", checkoutId: "cs_test_a1",
+        confirmedAt: "2026-12-21T05:00:00.000Z" },
+      { id: "sub-1", tenant: "t1", amountSatang: 25000, slipRef: "KB-1", confirmedAt: "2026-12-20T05:00:00.000Z" },
+    ];
+    renderWith({ getFlags: () => Promise.resolve(SWITCHES), listSubscriptionPayments: () => Promise.resolve(payments) });
+    expect(await screen.findByText("฿499 by Stripe, pi_3Mfixture")).toBeTruthy();
+    expect(screen.getByText("฿250, slip KB-1")).toBeTruthy();
+  });
+
+  it("in practice, which has no Stripe, is offered once its switch is on and makes no link", async () => {
+    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
+    const api = createFakeApi({ operatorKey: readOperatorKey, now: () => Date.parse("2026-11-24T03:00:00Z") });
+    await api.setFlag("stripePayments", true);
+    const create = vi.spyOn(api, "createSubscriptionCheckout");
+    renderWithApi(<GateView onForget={() => {}} />, api, "fake");
+    const section = await screen.findByRole("region", { name: "Payment link" });
+    fireEvent.click(within(section).getByRole("button", { name: "Make a payment link for Baan Mali" }));
+    expect((await within(section).findByRole("alert")).textContent).toMatch(
+      /^Stripe's key is not set on this API \(STRIPE_SECRET_KEY\), so no link was made\./);
+    expect(create).toHaveBeenCalledWith("shop_baanmali");
   });
 });

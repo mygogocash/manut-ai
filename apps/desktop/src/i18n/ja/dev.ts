@@ -14,6 +14,8 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.originBad.has_credentials": "ユーザー名とパスワードは含めないでください。",
   "dev.save": "保存",
   "dev.restart": "再起動して適用",
+  "dev.secondWindow": "レーンとターミナルを専用のウインドウで",
+  "dev.secondWindowHint": "このMacでの確認が終わるまでオフです。オンにすると、レーンのその他メニューと見出し、パレット、ターミナルのメニューに「専用のウインドウで開く」が出て、キーボードでキーを設定できます。",
   "dev.restartHint": "アプリは起動時にランタイムを選びます。再起動すると、アプリで動いているターミナルとコーディングセッションは停止します。",
   "dev.signInTitle": "サインイン",
   "dev.signInHint": "アプリが自分で Apple に問い合わせられるようになるまでは、ID トークンと、その作成に使った nonce を貼り付けてください。",

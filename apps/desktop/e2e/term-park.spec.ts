@@ -334,6 +334,33 @@ test("a terminal in a mode the snapshot cannot restore (mouse tracking) is not p
   expect(await hasXterm(page, a)).toBe(true);
 });
 
+// item 163j: a terminal whose screen a display in another window may be reading is held out of parking, since the snapshot a parked
+// terminal keeps drops a pending wrap and a display made from the terminal before it would differ from it after. The owner asks for
+// that when it copies the screen (`capture`) and lets go when the display goes (`close`); asking for it makes a parked one again.
+test("a terminal a display in another window may be reading is not parked, and parks again once the display goes", async ({ page }) => {
+  const owner = (sid: string) => `(window.__manutSessions.terminalOwner(${JSON.stringify(sid)}))`;
+  const call = <T>(sid: string, fn: string) => page.evaluate(`(async () => { const o = ${owner(sid)}; return await o.${fn}; })()`) as Promise<T>;
+  await openApp(page);
+  const a = await tagged(page);
+  await tagged(page);
+  const pa = await ptyOf(page, a);
+  await out(page, pa, "a quiet terminal\r\n");
+  // hidden and quiet it parks, as before
+  await fast(page);
+  await expect.poll(() => parkedCount(page)).toBe(1);
+  expect(await hasXterm(page, a)).toBe(false);
+  // a display is asked for: the terminal is made again for it, and held
+  expect((await call<{ supported: boolean; reason?: string }>(a, "capture()")).supported).toBe(true);
+  expect(await hasXterm(page, a)).toBe(true);
+  await page.waitForTimeout(1500);
+  expect(await parkedCount(page)).toBe(0);
+  expect(await hasXterm(page, a)).toBe(true);
+  // the display goes: it is the page's again, hidden and quiet, and parks as any such terminal does
+  await call<void>(a, "close()");
+  await expect.poll(() => parkedCount(page)).toBe(1);
+  expect(await hasXterm(page, a)).toBe(false);
+});
+
 // fix2 (run manut-mt), the seams with main's terminal exit: a parked CLI whose program ends goes on as the login shell
 // in the remade xterm; what it printed before parking stays above the line that says so, and the shell's output and the
 // person's Korean typed after unparking reach it
@@ -349,19 +376,25 @@ test("a parked terminal whose CLI ends goes on as the shell in the remade xterm,
   // the CLI ends while parked (mock `after <ms> exit`, typed through the host as the person would have)
   await page.evaluate(async (p) => {
     const m = (await import("/src/sessions/host.ts" as string)) as { getHost(): { write(id: number, d: string): Promise<void> } };
-    await m.getHost().write(p, "after 1500 exit\r");
+    await m.getHost().write(p, "after 4000 exit\r");
   }, pa);
   // the echo of that line made it again; it parks again before the CLI ends
   await expect.poll(() => parkedCount(page)).toBe(0);
   await expect.poll(() => parkedCount(page)).toBe(1);
   expect(await ptyOf(page, a)).toBe(pa);
+  // Parked, with the CLI still running: from here nothing parks again. With the short thresholds left on, the xterm the
+  // shell's first lines remake was parked once more a few hundred milliseconds later, and a loaded CI runner often looked
+  // for it only after that, when nothing would ever remake it (it failed both tries in two runs of 27 Nov). The CLI ends
+  // four seconds after it was told to, so this is set well before.
+  await page.evaluate(() => (window as unknown as { __manutPark: { set(l: object): void } }).__manutPark.set({ hiddenMs: 999_999, idleMs: 999_999, sweepMs: 1000 }));
+  expect(await parkedCount(page)).toBe(1);
   const row = page.getByTestId(`session-${a}`);
   await openCode(page);
   await expect(row.getByTestId("term-row-mark")).toHaveAttribute("data-agent", "shell");
   await expect.poll(async () => (await ptyOf(page, a)) !== pa).toBe(true);
   const sp = await ptyOf(page, a);
-  await expect.poll(() => hasXterm(page, a)).toBe(true);
-  await page.evaluate(() => (window as unknown as { __manutPark: { set(l: object): void } }).__manutPark.set({ hiddenMs: 999_999, idleMs: 999_999, sweepMs: 1000 }));
+  // the shell's first lines made the xterm again, and it stays (nothing parks since the thresholds above)
+  await expect.poll(() => hasXterm(page, a), { timeout: 15_000 }).toBe(true);
   await out(page, sp, "shell output after the CLI ended\r\n");
   await show(page, a);
   const rows = page.locator('[data-testid="terminal"] .xterm-rows');

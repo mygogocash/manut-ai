@@ -17,8 +17,9 @@ export interface SessionQueue {
 import { quoteFor } from "./answers";
 import { SystemDetail } from "./SystemDetail";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
-import { LiveFace, TypingRow, awaitingFirstToken } from "./Typing";
-import { liveFaceRow } from "./liveFace";
+import { capsuleOf } from "../../ui/capsule";
+import { LiveFace, TypingRow, answeringOnSend, awaitingFirstToken } from "./Typing";
+import { liveFaceRow, turnWaits } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
@@ -28,9 +29,11 @@ import { ReachAskCard } from "../../jobs/ReachCards";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { t } from "../../i18n";
 import { useBotReady } from "../connect/ready";
+import { can } from "../../runtime";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { useArrivals } from "./arrival";
+import { ChatFind } from "../find/ChatFind";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -44,6 +47,9 @@ function divider(prev: TimelineItem | undefined, cur: TimelineItem): string | nu
 /** A bot bubble right above: the next bot bubble keeps the indent but not the face (one face per run). */
 const botSpoke = (it?: TimelineItem) => it?.kind === "assistant";
 
+/** Where `row`'s top is in the scrolling column's content: the same wherever the column is scrolled to. */
+const contentTop = (scroller: HTMLElement, row: HTMLElement) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
  *  agent's mark). Pass a stable element (useMemo): the bubbles are memoized on it. */
 export function Timeline({
@@ -54,6 +60,8 @@ export function Timeline({
   queue,
   emptyHint,
   hideOpenAsks = false,
+  answersOnSend = false,
+  before,
 }: {
   bot: Bot;
   face?: ReactNode;
@@ -65,6 +73,12 @@ export function Timeline({
   /** A card that still waits is left out: the side-by-side view (item 102b) draws it under the chat, as the same card, so it is never
    *  lost in a long scroll. Once decided it is the one grey line it is everywhere. */
   hideOpenAsks?: boolean;
+  /** The runtime answers a message before its request ends (Connected's chat, `answersOnSend` in src/runtime): the typing bubble
+   *  shows while the person's message is on its way, as no turn says the member works until the answer came. */
+  answersOnSend?: boolean;
+  /** What the column starts with, above its first row: a conversation's Show older (item 102l-6). Its height must not change while
+   *  older rows come in, since the view is kept where it was by the first row's place. */
+  before?: ReactNode;
 }) {
   const s = useStore();
   const items = selectTimeline(s, bot.name);
@@ -72,7 +86,7 @@ export function Timeline({
   const notReady = useBotReady(bot.name).status === "not";
   // the answer being written, in whole lines: never word by word, never the commentary beside a tool call
   const writing = chat?.turn ? answerSoFar(chat.turn) : "";
-  const typing = awaitingFirstToken(chat);
+  const typing = awaitingFirstToken(chat) || (answersOnSend && answeringOnSend(chat));
   // rows that arrived while this chat was open Rise once; the answer that was already on screen as it streamed, an
   // error and a note do not (docs/motion.md)
   const wasWriting = useRef(false);
@@ -88,6 +102,8 @@ export function Timeline({
   wasWriting.current = !!writing;
   // the one row of the live run that carries the bot's ringed face
   const faceRow = liveFaceRow(items, chat?.turn, typing);
+  // the turn waits on a card of its own: nothing is being worked on, so no ring turns and the face wears its waiting look (item 167b)
+  const waits = turnWaits(chat);
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastTop = useRef(0);
@@ -100,17 +116,30 @@ export function Timeline({
   const lastSent = [...items].reverse().find((i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
   // the way back: the Jump to bottom pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
+  const { measure } = nav;
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
 
+  // The first row drawn, and where it was in the column: what the view is kept by when older rows come in above it.
+  const anchor = useRef<{ id: string; top: number } | null>(null);
   // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (lastBot.current !== bot.name || pinned.current) el.scrollTop = el.scrollHeight;
+    // Rows put above the first one drawn (Show older, item 102l-6) push it down by their height. The person pressed it to read them,
+    // from a place that is not the bottom, so the view moves down by as much and what they were looking at stays where it was: the
+    // first row is found again by its id. A column at its bottom, and another chat, do what they always did.
+    const was = anchor.current;
+    const first = was && lastBot.current === bot.name && !pinned.current ? el.querySelector<HTMLElement>(`[data-row="${CSS.escape(was.id)}"]`) : null;
+    const moved = first && was ? contentTop(el, first) - was.top : 0;
+    if (first) {
+      if (moved) el.scrollTop += moved;
+    } else if (lastBot.current !== bot.name || pinned.current) el.scrollTop = el.scrollHeight;
     lastBot.current = bot.name;
-    nav.measure();
-  }, [bot.name, items, writing, typing, nav.measure]);
+    const top = el.querySelector<HTMLElement>("[data-row]");
+    anchor.current = top?.dataset.row ? { id: top.dataset.row, top: contentTop(el, top) } : null;
+    measure();
+  }, [bot.name, items, writing, typing, measure]);
 
   // Files the bot sent load after the row is drawn and make it taller: stay at the bottom if pinned.
   useEffect(() => {
@@ -176,7 +205,7 @@ export function Timeline({
         return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} />;
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
-        return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} />;
+        return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;
       }
       case "approval":
       case "clarify": {
@@ -230,6 +259,7 @@ export function Timeline({
         face={!botSpoke(slotId ? items[items.findIndex((i) => i.id === slotId) - 1] : items[items.length - 1])}
         faceEl={face}
         live={faceRow === "streaming"}
+        waiting={waits}
         quote={quoteFor(items, slotId ? items.findIndex((i) => i.id === slotId) : items.length)}
         onQuote={showMessage}
       />
@@ -242,11 +272,12 @@ export function Timeline({
   const aboveLine = !!liveId && items.some((i) => i.kind === "activity" && i.id === liveId);
   const typingRow = typing ? (
     <div className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
-      <TypingRow bot={bot.name} name={bot.display_name} face={face} />
+      <TypingRow bot={bot.name} name={bot.display_name} face={face} capsule={capsuleOf(chat?.turn) ?? "thinking"} />
     </div>
   ) : null;
 
   return (
+    <>
     <div
       className={`thread${nav.pin ? " pin-on" : ""}`}
       ref={ref}
@@ -275,6 +306,7 @@ export function Timeline({
       }}
     >
       <PinnedOwn nav={nav} />
+      {before}
       {!chat?.loaded && items.length === 0 && <div className="day">{t("tl.loading")}</div>}
       {chat?.openError && (
         <div className="day note" data-testid="chat-error">
@@ -288,8 +320,9 @@ export function Timeline({
         </div>
       )}
       {/* A Hermes installed from the setup screen has no model yet: the first chat screen says where to pick one,
-          never a terminal command. */}
-      {chat?.loaded && !chat.openError && !(chat.model || bot.model) && !(connectionNotice && notReady) && (
+          never a terminal command. Only on a runtime with a model menu to pick from: Connected answers with the API's
+          model, so no model named there is nothing missing. */}
+      {can("models") && chat?.loaded && !chat.openError && !(chat.model || bot.model) && !(connectionNotice && notReady) && (
         <div className="day note" data-testid="chat-no-model">
           {t("tl.noModel", { bot: bot.display_name })}
         </div>
@@ -311,8 +344,8 @@ export function Timeline({
             {label && <div className="day">{label}</div>}
             {aboveLine && it.id === liveId && typingRow}
             <div
-              className={`row row-${it.kind}${liveLine ? " live-line" : ""}${fresh.has(it.id) && !liveLine ? (it.kind === "approval" || it.kind === "clarify" ? " arrived-ask" : " mo-rise") : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
-              {liveFace && <LiveFace bot={bot.name} face={face} />}
+              className={`row row-${it.kind}${liveLine ? " live-line" : ""}${fresh.has(it.id) && !liveLine ? (it.kind === "approval" || it.kind === "clarify" ? " arrived-ask" : " mo-rise") : ""}`} data-kind={it.kind} data-row={it.id} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+              {liveFace && <LiveFace bot={bot.name} face={face} waiting={waits} />}
               {/* one row that cannot be drawn says so in its place; the rest of the chat, and the app, stay */}
               <ErrorBoundary source="chat" fallback={(_e, retry) => <RowFailed retry={retry} />}>
                 {render(it, label ? undefined : items[i - 1], i)}
@@ -325,6 +358,10 @@ export function Timeline({
       {!slotId && !aboveLine && typingRow}
       <JumpPill nav={nav} />
     </div>
+    {/* ⌘F in this chat (src/chat/find): a bar at the column's top right while it is open. Looking at a match is the person's own
+        move off the bottom, so the column stops following new messages until they scroll back down. */}
+    <ChatFind chat={bot.name} scroller={ref} hold={() => void (pinned.current = false)} />
+    </>
   );
 }
 

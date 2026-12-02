@@ -9,7 +9,9 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
 ## What "quiet luxury" means here, as rules
 
 - **Colour:** one black main button a view, and colour only for its four meanings (working, needs you, checked,
-  failed). No accent for the person to pick (the colour picker left Settings in item 85i).
+  failed). No accent for the person to pick (the colour picker left Settings in item 85i). The owner lifted this on 27
+  Nov 2026 (item 99b): the brand's look stays the default and everyone's first look, and a person may make a theme of
+  their own or import one from VS Code, held to the same 4.5 to 1 for text (`apps/desktop/src/theme/themes.ts`).
 - **Type:** sizes only from the scale, nothing under 12px. Weight 600 is the only emphasis: no capitals, no
   letter-spacing. Anything read at length is serif.
 - **Rhythm:** rows 44px, buttons 34px, fields 40px, 16 to 24px between groups, text never wider than 696px. Space is
@@ -42,6 +44,9 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
 4. **Settings** is the other project's: a second list 168px wide with the developer pages (Terminal, Providers,
    Worktrees, Source control, MCP and Skills, Developer) beside the everyday ones. The Settings board is one quiet
    column. Smallest change: the developer pages under one "Under the hood" entry, as the Voice board names it. Seen.
+   *Item 167i (28 Nov):* a search field heads the list, over every page's rows (Under the hood's included): the list keeps the pages
+   that have a result with a count each, the page shows only the matching rows with the words marked, and a banner says how many with
+   Clear; ⌘F in Settings goes to the field (`docs/paradev-ux.md`, "Settings for developers").
 5. **Code** opens on the old TERMINALS section with other companies' logos on an otherwise empty page. The Code board
    shows lanes, the conversation and a diff: at least a grey Lanes band and `StatesCode`'s empty state. Seen. Fixed in
    item 85i (26 Nov): it opens on the grey Lanes band with New lane over an empty state, then Terminals under a grey band
@@ -70,7 +75,8 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
    chevrons-down-up, git-branch, diff, camera, hard-drive, columns-2, message-plus, list, paperclip, audio-lines, reply,
    home, nodes. Item 122 (26 Nov, the owner's request that every menu lead with an icon) drew eleven more on the same
    grid for menu entries that had words only: at-sign, square-slash, archive, pin-off, folder-plus, clipboard,
-   text-select, eraser, rows-2, user and git-pull-request. `src/ui/icons.test.tsx` fails on a line icon drawn anywhere else (marks, faces, meters, state glyphs
+   text-select, eraser, rows-2, user and git-pull-request, and item 167d (28 Nov) one more, keyboard, for the palette's Show every
+   shortcut row. `src/ui/icons.test.tsx` fails on a line icon drawn anywhere else (marks, faces, meters, state glyphs
    and the run graph are listed with why), and `e2e/quiet-sweep.spec.ts` measures every icon on the menu's pages and in
    Settings.
 10. **Two segmented switches.** Home's is a 28px pill; Settings' (`.mseg`) are 22px rectangles with 11.5px text. Seen.

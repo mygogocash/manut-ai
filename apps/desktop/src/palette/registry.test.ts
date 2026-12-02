@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang } from "../i18n";
+import { KEY_ACTIONS, resetKeys, setKeys } from "../app/keys";
 import { ACTIONS, doRows, goRows, type PaletteCtx } from "./registry";
 import { buildGroups, CHAT_LIMIT, flat } from "./groups";
 import type { Places } from "./places";
@@ -41,6 +42,9 @@ function ctx(over: Partial<PaletteCtx> = {}, places: Places = {}): PaletteCtx {
     newThread: spy("newThread"),
     setLanguage: spy("setLanguage"),
     openNewSessionMenu: spy("openNewSessionMenu"),
+    openKeySheet: spy("openKeySheet"),
+    openLaneSwitcher: spy("openLaneSwitcher"),
+    toggleSide: spy("toggleSide"),
     workflows: [],
     runWorkflow: spy("runWorkflow"),
     ...over,
@@ -108,8 +112,8 @@ describe("every action it lists is reachable elsewhere in the app", () => {
     expect(pages).toEqual(["openPage(artifacts)", "openPage(code)", "openPage(customize)", "openPage(history)", "openPage(home)", "openPage(needs)", "openPage(team)"]);
     const settings = calls.filter((c) => c.startsWith("openSettings"));
     expect(settings).toEqual([
-      "openSettings(general)", "openSettings(bots)", "openSettings(bot:buddy)", "openSettings(bot:nam)", "openSettings(people)", "openSettings(voice)", "openSettings(remote)",
-      "openSettings(terminal)", "openSettings(providers)", "openSettings(computer)", "openSettings(worktrees)", "openSettings(source)", "openSettings(artifacts)", "openSettings(mcp)", "openSettings(workflows)", "openSettings(developer)", "openSettings(report)",
+      "openSettings(general)", "openSettings(bots)", "openSettings(bot:buddy)", "openSettings(bot:nam)", "openSettings(people)", "openSettings(shortcuts)", "openSettings(voice)", "openSettings(remote)", "openSettings(machines)",
+      "openSettings(terminal)", "openSettings(code)", "openSettings(providers)", "openSettings(computer)", "openSettings(worktrees)", "openSettings(source)", "openSettings(artifacts)", "openSettings(mcp)", "openSettings(workflows)", "openSettings(developer)", "openSettings(report)",
     ]);
   });
 
@@ -133,6 +137,30 @@ describe("an action that needs a place that is not open is not listed", () => {
     const byId = new Map(rows.map((r) => [r.id, r]));
     for (const id of ["do:new-lane", "do:microphone", "do:voice-mode", "do:pause-question", "do:runtime:connected"]) byId.get(id)!.run();
     expect(calls).toEqual(["newLane()", "toggleMic()", "toggleMode()", "pauseAsk()", "setRuntime(connected)"]);
+  });
+
+  it("offers Open in its own window for the lane in view only while the switch lets it, with the key the person set (item 163n)", () => {
+    expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:lane-window");
+    expect(doRows(ctx({ laneWindow: null })).map((r) => r.id)).not.toContain("do:lane-window");
+    const row = doRows(ctx({ laneWindow: { open: spy("openWindow") } })).find((r) => r.id === "do:lane-window")!;
+    expect(row.label).toBe("Open in its own window");
+    // the key is the person's own: none by default, so no new default key collides with a lane's (docs/second-window.md)
+    expect(row.keyAction).toBe("open-window");
+    row.run();
+    expect(calls).toContain("openWindow()");
+  });
+
+  it("offers Return for a lane open in its own window only while there is one, and presses the same call as its More menu's (item 163g)", () => {
+    expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:lane-return");
+    expect(doRows(ctx({ laneAway: null })).map((r) => r.id)).not.toContain("do:lane-return");
+    const rows = doRows(ctx({ laneAway: { back: spy("back") } }));
+    const row = rows.find((r) => r.id === "do:lane-return")!;
+    expect(row.label).toBe("Bring this lane back to this window");
+    expect(row.icon).toBeTruthy();
+    // it offers no key of its own: no new default key collides with a lane's (docs/second-window.md)
+    expect(row.keyAction).toBeUndefined();
+    row.run();
+    expect(calls).toEqual(["back()"]);
   });
 
   it("draws Open in <editor> by the editor's own logo, every other row by an icon of the set (item 122)", () => {
@@ -179,7 +207,65 @@ describe("an action that needs a place that is not open is not listed", () => {
   });
 });
 
+describe("a row shows the key of its action (item 167d)", () => {
+  it("offers the switcher by name when lanes exist, even without a default key", () => {
+    const lanes = { codeMode: false, current: null, rows: [{ id: "s1", title: "Checkout", branch: null, status: "working", notLooked: false }] as never, open: spy("openLane") };
+    const row = flat(buildGroups(ctx({ lanes }), "Switch lanes", [])).find((r) => r.id === "do:lane-switcher");
+    expect(row).toMatchObject({ label: "Switch lanes", keyAction: "lane-switcher" });
+    row!.run();
+    expect(calls).toEqual(["openLaneSwitcher()"]);
+    expect(doRows(ctx({ lanes: { ...lanes, rows: [] } })).some((r) => r.id === "do:lane-switcher")).toBe(false);
+  });
+  it("names the action only for the rows whose action is that key's: New session, Settings, the side menu and the key sheet", () => {
+    const rows = [...goRows(ctx({ people: true })), ...doRows(ctx({}, everyPlace()))];
+    const keyed = rows.filter((r) => r.keyAction).map((r) => [r.id, r.keyAction]);
+    expect(keyed).toEqual([
+      ["go:settings:general", "settings"],
+      ["do:new-session", "new-session"],
+      ["do:side-menu", "sidebar"],
+      ["do:key-sheet", "key-sheet"],
+    ]);
+    // each names an action keys.ts registers, so Settings' list and the sheet hold the key the row shows
+    for (const [, a] of keyed) expect(KEY_ACTIONS).toContain(a);
+  });
+
+  it("opens the key sheet and switches the side menu: what Settings' button and the menu's Hide press", () => {
+    const rows = new Map(doRows(ctx()).map((r) => [r.id, r]));
+    rows.get("do:key-sheet")!.run();
+    rows.get("do:side-menu")!.run();
+    expect(calls).toEqual(["openKeySheet()", "toggleSide()"]);
+    expect(rows.get("do:key-sheet")!.label).toBe("Show every shortcut");
+    expect(rows.get("do:side-menu")!.label).toBe("Show or hide the side menu");
+    expect(rows.get("do:key-sheet")!.icon).toBe("keyboard");
+  });
+
+  it("finds them by the words shown", () => {
+    const found = (q: string) => flat(buildGroups(ctx(), q, [])).map((r) => r.id);
+    expect(found("every shortcut")).toContain("do:key-sheet");
+    expect(found("side menu")).toContain("do:side-menu");
+  });
+});
+
 describe("the list for what is typed", () => {
+  it("puts lanes and the open lane's existing actions first in code mode, and searches titles and branches on the same score", () => {
+    const c = ctx({ lanes: { codeMode: true, current: "s1", rows: [
+      { id: "s1", title: "Shop checkout", branch: { name: "kit/qr" }, status: "needs_you", notLooked: false },
+      { id: "s2", title: "Team", branch: null, status: "working", notLooked: false },
+    ] as never, open: spy("openLane") }, editor: { id: "zed", label: "Zed" } }, { editorSession: { open: spy("editorSession") } });
+    expect(buildGroups(c, "", []).map((g) => g.key).slice(0, 2)).toEqual(["lanes", "lane-actions"]);
+    const rows = flat(buildGroups(c, "kit/qr", []));
+    expect(rows[0].id).toBe("lane:s1");
+    rows[0].run();
+    expect(calls).toEqual(["openLane(s1)"]);
+    // Equal title hits keep provider order; an exact command title beats a lane's prefix.
+    expect(flat(buildGroups(c, "team", [])).slice(0, 2).map((r) => r.id)).toEqual(["lane:s2", "go:team"]);
+    c.lanes!.rows = [{ ...c.lanes!.rows[1], title: "Team plans" }];
+    expect(flat(buildGroups(c, "team", [])).slice(0, 2).map((r) => r.id)).toEqual(["go:team", "lane:s2"]);
+    c.lanes!.codeMode = false;
+    c.lanes!.current = null;
+    expect(buildGroups(c, "", []).some((g) => g.key === "lanes")).toBe(false);
+    expect(flat(buildGroups(c, "Team plans", []))[0].id).toBe("lane:s2");
+  });
   const chat = (n: number) => ({ id: `chat:${n}`, label: `Refund ${n}`, hint: "Nam", run: spy(`chat${n}`) });
 
   it("is short with nothing typed: the menu's pages and what can be done, no Settings pages and no chats", () => {
@@ -188,10 +274,10 @@ describe("the list for what is typed", () => {
     expect(groups[0].rows.every((r) => !r.id.startsWith("go:settings:"))).toBe(true);
   });
 
-  it("orders the groups Go to, Do, Chats, then the History row, and finds by the words shown", () => {
+  it("ranks every kind together, then offers History, and finds by the words shown", () => {
     const groups = buildGroups(ctx({}, everyPlace()), "e", [chat(1), chat(2)]);
-    expect(groups.map((g) => g.key)).toEqual(["go", "do", "chats", "history"]);
-    const settings = buildGroups(ctx(), "voice", []).find((g) => g.key === "go")!;
+    expect(groups.map((g) => g.key)).toEqual(["results", "history"]);
+    const settings = buildGroups(ctx(), "voice", []).find((g) => g.key === "results")!;
     expect(settings.rows.map((r) => r.label)).toEqual(["Settings › Voice"]);
   });
 
@@ -205,7 +291,7 @@ describe("the list for what is typed", () => {
   it("shows the chats History's search found, at most the first few, and ends with a row that searches History", () => {
     const found = Array.from({ length: CHAT_LIMIT + 3 }, (_, i) => chat(i));
     const groups = buildGroups(ctx(), "refund", found);
-    expect(groups.find((g) => g.key === "chats")!.rows).toHaveLength(CHAT_LIMIT);
+    expect(groups.find((g) => g.key === "results")!.rows.filter((r) => r.id.startsWith("chat:"))).toHaveLength(CHAT_LIMIT);
     const last = flat(groups).at(-1)!;
     expect(last.label).toBe('Search History for "refund"');
     last.run();
@@ -216,6 +302,38 @@ describe("the list for what is typed", () => {
     const groups = buildGroups(ctx(), "zzzz", []);
     expect(groups.map((g) => g.key)).toEqual(["history"]);
   });
+
+  it("keeps preview hits and applies the chat cap after ranking, so a later exact title survives", () => {
+    const chats = Array.from({ length: CHAT_LIMIT }, (_, i) => ({ id: `chat:${i}`, label: `Parcel ${i}`, keywords: ["refund needed"], run: spy("openChat") }));
+    chats.push({ id: "chat:exact", label: "Refund", keywords: [], run: spy("openExact") });
+    const rows = flat(buildGroups(ctx(), "refund", chats)).filter((r) => r.id.startsWith("chat:"));
+    expect(rows).toHaveLength(CHAT_LIMIT);
+    expect(rows[0].id).toBe("chat:exact");
+    expect(rows[1].id).toBe("chat:0");
+  });
 });
 
 vi.mock("../sessions/newMenu", () => ({ openNewSessionMenu: () => {} }));
+
+it("offers each saved script in bar order, with its Control key and the bar's own run", () => {
+  const run = vi.fn();
+  const rows = Array.from({ length: 10 }, (_, i) => ({ id: `script-${i}`, name: `Command ${i}`, commands: ["pwd"], folder: { kind: "focused" as const }, mode: "sequence" as const }));
+  const offered = doRows(ctx({ scripts: { rows, run } })).filter((r) => r.id.startsWith("do:terminal-script:"));
+  expect(offered.map((r) => r.label)).toEqual(rows.map((s) => `Run ${s.name}`));
+  expect(offered.slice(0, 9).map((r) => r.fixedKey?.aria)).toEqual(Array.from({ length: 9 }, (_, i) => `Control+${i + 1}`));
+  expect(offered[9].fixedKey).toBeNull();
+  offered[2].run(); expect(run).toHaveBeenCalledWith("script-2");
+});
+
+it("shows the key the person set for the scripts on each script's row, and none when they gave the scripts none (item 99)", () => {
+  const rows = Array.from({ length: 3 }, (_, i) => ({ id: `script-${i}`, name: `Command ${i}`, commands: ["pwd"], folder: { kind: "focused" as const }, mode: "sequence" as const }));
+  const offered = () => doRows(ctx({ scripts: { rows, run: vi.fn() } })).filter((r) => r.id.startsWith("do:terminal-script:"));
+  try {
+    expect(setKeys("script", [{ meta: false, ctrl: false, alt: true, shift: false, code: "Digit1" }], false)).toEqual({ ok: true });
+    expect(offered().map((r) => r.fixedKey?.aria)).toEqual(["Alt+1", "Alt+2", "Alt+3"]);
+    expect(setKeys("script", [], false)).toEqual({ ok: true });
+    expect(offered().map((r) => r.fixedKey)).toEqual([null, null, null]);
+  } finally {
+    resetKeys();
+  }
+});

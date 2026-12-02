@@ -19,23 +19,28 @@ import { BringBack } from "./BringBack";
 import { projectName, sessionsWithKeys, useKeysVersion } from "./kitAsks";
 import { showPull } from "../tasks/state";
 import { useRowMarks } from "../sidebar/rows";
+import { MachineRows } from "../machines/MachineRows";
 import { laneBase, LanesView, openLane, useLaneRows, useLaneSettle, type LaneRow, type LanesProps } from "./Lanes";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { usePlace } from "../palette/places";
 import { getHost } from "../sessions/host";
 import { openFolderInEditor } from "./editor";
 import { KeptLanes, useLaneProjects } from "./KeptLanes";
+import { setLaneView, useLaneView, type LaneView } from "./laneView";
+import { LaneSync } from "./LaneSync";
 import { MainMoved } from "./MainMoved";
 import { AutoPull } from "./AutoPull";
 import { LaneReview } from "./Review";
 import { PreviewSample } from "./PreviewSample";
 import { ProjectIconView, useProjectIcon } from "./ProjectIcon";
 import { allowFolder, dropRule, mayAllow, removeFolder, setLevel, updateKitProjects, useKitProject, type KitProject } from "./project";
-import { Empty } from "../pages/MenuPage";
-import { MenuIcon } from "../sidebar/menuIcons";
+import { KeyCaps } from "../ui/KeyCaps";
+import { useKeyShown, withKey, type KeyShown } from "../app/keyHints";
+import { setCodeProject, shownProject, useCodeProject } from "./codeProject";
+import { NextStep } from "./NextStep";
 
 /** A session of this project whose changes hold a key. */
-export interface KeyNote {
+interface KeyNote {
   session: string;
   files: string[];
 }
@@ -54,6 +59,8 @@ export interface KitPanelProps {
   onOpenLane?: (id: string) => void;
   /** New lane in the Lanes band (KitPanel fills it: the + menu's Chat with Kit for this project). Without it the band has no link. */
   onNewLane?: () => void;
+  /** The key of the + menu New lane opens (item 167d), as the person set it: KeyCaps beside the link while the project has no lane. */
+  newKey?: KeyShown | null;
   /** The lane whose Bring it back is open, the link on its line that opens it, and what a lane's row shows under its line
    *  (KitPanel fills these: the panel under a Reverted lane reads the stores). */
   /** The pull request on a lane's row was pressed: Tasks opens on it (tasks/state.ts `showPull`). */
@@ -69,8 +76,12 @@ export interface KitPanelProps {
   children?: ReactNode;
   /** The lanes' folders kept on this computer, under the lanes (KitPanel fills it: KeptLanes.tsx). */
   kept?: ReactNode;
+  laneView?: LaneView;
+  onLaneView?: (view: LaneView) => void;
   /** The project's own icon (item 100b, ProjectIcon.tsx), shown before its name when its folder keeps one. */
   icon?: string | null;
+  /** The next step under the Lanes band while the project has nothing in it yet (item 167g; KitPanel fills it: NextStep.tsx). */
+  next?: ReactNode;
 }
 
 /** A folder as the developer reads it: `~` for the home folder. */
@@ -82,8 +93,10 @@ export function KitPanelView(p: KitPanelProps) {
   return (
     <section className="kitp" aria-labelledby="kit-dial-title" data-testid="kit-panel">
       {/* the project's lanes come first, as the canvas's Code board draws them: the work, then how much Kit does alone */}
-      <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onNew={p.onNewLane} {...p.laneBack} />
-      {p.kept}
+      <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onNew={p.onNewLane} newKey={p.newKey} {...p.laneBack} view={p.laneView} onView={p.onLaneView} removed={p.laneView === "board" ? p.kept : undefined} machines={<MachineRows variant="band" />} />
+      {/* with no lane yet the page offers the next step where the lanes will be (item 167g), never in place of a lane */}
+      {(p.lanes ?? []).length === 0 && p.next}
+      {p.laneView !== "board" && p.kept}
       <div className="band">
         <span id="kit-dial-title">{t("kit.dial")}</span>
         <span className="kit-proj">
@@ -194,6 +207,12 @@ export function onlyInOwnFolders(list: readonly Pick<SessionRec, "cwd" | "status
   return here.length > 0 && here.every((r) => !!r.lane?.dir);
 }
 
+/** Whether the Code page offers the next step for project `root` (item 167g): the project has nothing in it yet, no lane and no
+ *  other session (a terminal, a chat; a draft is not one), so the box never pushes work the person has open out of view. */
+export function offersNextStep(list: readonly Pick<SessionRec, "cwd" | "status">[], root: string): boolean {
+  return !list.some((r) => r.status !== "draft" && pathKey(r.cwd) === pathKey(root));
+}
+
 /** The projects the Code page lists: the folders sessions run in, newest first, then the folders the person added, then the
  *  folders lanes were made from whose folders are kept (`lanes`), so a kept folder is never out of sight. */
 export function codeProjects(cwds: readonly string[], added: readonly string[], lanes: readonly string[] = []): string[] {
@@ -202,8 +221,9 @@ export function codeProjects(cwds: readonly string[], added: readonly string[], 
 }
 
 /** What a lane's row shows under its line: Bring it back's panel, while the person has it open and the lane can still bring its
- *  files back, then the note that the branch it was made from changed the files it changed (read in the lane's own folder for its
- *  own base, while that folder is on its branch), then Put up for review for a lane with a folder and a branch of its own. */
+ *  files back, then how far its branch is from its remote (item 146), then the note that the branch it was made from changed the
+ *  files it changed (read in the lane's own folder for its own base, while that folder is on its branch), then Put up for review for
+ *  a lane with a folder and a branch of its own. */
 function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: LaneRow; backOpen: boolean; onCloseBack: () => void }) {
   // a lane that can no longer bring its files back (a turn began, or they were brought back) shuts its panel for good
   useEffect(() => {
@@ -215,28 +235,38 @@ function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: La
   return (
     <>
       {backOpen && row.canBringBack ? <BringBack id={row.id} onClose={onCloseBack} /> : null}
+      {own && row.worktree && <LaneSync worktree={row.worktree} mark={`${row.status}:${row.lastAt ?? 0}`} />}
       {own && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={own.base} branch={own.branch} lane={row.id} />}
       {own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
     </>
   );
 }
 
-/** The Lanes band with nothing under it yet: what a lane is, and New lane, which opens the + menu on its Chat with Kit. */
-export function LanesEmpty({ onNew }: { onNew: () => void }) {
+/** The Lanes band with no project yet: New lane, which opens the + menu on its Chat with Kit, over the next step (`children`, the
+ *  box of item 167g, NextStep.tsx), which says what a lane is and starts one by that same menu's path. */
+export function LanesEmpty({ onNew, children }: { onNew: () => void; children?: ReactNode }) {
+  // the + menu's key, beside the link that opens the same menu (item 167d), as the person set it
+  const key = useKeyShown("new-session");
   return (
     <section className="lanes-empty" aria-labelledby="lanes-empty-h" data-testid="lanes-empty">
       <div className="band" data-testid="lanes-band">
         <span id="lanes-empty-h">{t("lane.title")}</span>
-        <button type="button" className="lk" onClick={onNew} title={t("lane.newTip")} data-testid="lane-new">
-          {t("lane.new")}
-        </button>
+        <span className="lk-w">
+          {key && <KeyCaps shown={key} />}
+          <button type="button" className="lk" onClick={onNew} title={withKey(t("lane.newTip"), key)} data-testid="lane-new">
+            {t("lane.new")}
+          </button>
+        </span>
       </div>
-      <Empty icon={<MenuIcon row="code" />} title={t("lane.emptyTitle")} text={t("lane.emptyText")} testId="lanes-empty-state" />
+      <MachineRows variant="band" />
+      {children}
     </section>
   );
 }
 
 export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = {}) {
+  const laneView = useLaneView();
+  const newKey = useKeyShown("new-session");
   const ss = useSessions();
   const prefs = useFolderPrefs();
   useKeysVersion();
@@ -246,11 +276,13 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
     addedFolders(prefs),
     lanesMadeIn,
   );
-  const [picked, setPicked] = useState<string | null>(null);
-  const root = picked && projects.includes(picked) ? picked : (projects[0] ?? "");
+  // the project picked here, kept where the side menu reads it too: its lanes are listed there first (item 167a)
+  const picked = useCodeProject();
+  const root = shownProject(projects, picked);
   const project = useKitProject(root);
   const icon = useProjectIcon(getHost(), root);
-  const lanes = useLaneRows(root);
+  const [awayOpen, setAwayOpen] = useState(false);
+  const lanes = useLaneRows(root, laneView === "board" || awayOpen);
   // a lane whose pull request merged, or that has been quiet, settles by itself (item 94)
   useLaneSettle(lanes);
   // The command palette offers New lane while a project is open here, and presses this very link's function.
@@ -282,14 +314,18 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const closeBack = useCallback(() => setBackFor(null), []);
   // what the person did to each lane (pinned, snoozed, done for now, archived), and whether the snoozed and archived ones are open
   const rowMarks = useRowMarks();
-  const [awayOpen, setAwayOpen] = useState(false);
   // the jobs (Ask several agents, item 102a) whose lanes are listed under their row
   const [jobsOpen, setJobsOpen] = useState<string[]>([]);
   // the time a turn has run moves while one does
   const now = useNow(lanes.some((l) => l.status === "working"), 1_000);
-  // No project yet: the canvas's Lanes band with its New lane, over the empty state that says what a lane is, so the page
-  // opens on Kit's work and never on an empty list of terminals (item 85i, finding 5).
-  if (!root) return <LanesEmpty onNew={() => openNewSessionMenu({ chat: true })} />;
+  // No project yet: the canvas's Lanes band with its New lane, over the next step that says what a lane is and starts one (item
+  // 167g), so the page opens on Kit's work and never on an empty list of terminals (item 85i, finding 5).
+  if (!root)
+    return (
+      <LanesEmpty onNew={() => openNewSessionMenu({ chat: true })}>
+        <NextStep root="" />
+      </LanesEmpty>
+    );
   const keys: KeyNote[] = sessionsWithKeys()
     .map((k) => ({ session: k.chat.slice("agent:".length), files: k.files }))
     .filter((k) => pathKey(ss.list.find((r) => r.id === k.session)?.cwd ?? "") === root);
@@ -310,6 +346,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
         now={now}
         onOpenLane={openLane}
         onNewLane={() => openNewSessionMenu({ chat: true, folder: root })}
+        newKey={newKey}
         onOpenPull={(pull) => {
           // the same place Tasks opens a request: its list for that repository, with the request selected
           if (showPull(pull.source, pull.repo, pull.number, root)) getStore().actions.openTasks();
@@ -325,14 +362,17 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
           onJob: (job) => setJobsOpen((cur) => (cur.includes(job) ? cur.filter((j) => j !== job) : [...cur, job])),
           onJobView,
         }}
-        onProject={setPicked}
+        onProject={setCodeProject}
         onLevel={(level) => updateKitProjects((x) => setLevel(x, root, level))}
         onAllow={(folder) => updateKitProjects((x) => allowFolder(x, root, folder))}
         onDropRule={(rule) => updateKitProjects((x) => dropRule(x, root, rule))}
         onDropFolder={(folder) => updateKitProjects((x) => removeFolder(x, root, folder))}
         onOpenSession={(id) => getStore().actions.openSession(id)}
-        kept={<KeptLanes root={root} />}
+        laneView={laneView}
+        onLaneView={setLaneView}
+        kept={<KeptLanes root={root} board={laneView === "board"} />}
         icon={icon}
+        next={offersNextStep(ss.list, root) ? <NextStep root={root} /> : undefined}
       >
         {/* Settings › Source control › Automatically pull: what the last pull of this project's default branch did, or why not */}
         <AutoPull root={root} />

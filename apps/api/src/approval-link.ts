@@ -26,6 +26,14 @@
 /// which is how the operator console re-mints a link on every read without
 /// extending it.
 ///
+/// An approval link Manut AI's own LINE account sends the shop's owner
+/// (owner-line.ts) has one more field, the owner link it was sent under (the
+/// shop's `ownerLineGeneration`). It is signed with the rest, so it can be
+/// neither dropped nor changed, and pilot.ts refuses such a link once the shop
+/// has moved to another owner link: unlinking or replacing the owner takes back
+/// every link they were sent. The console's links carry no such field, so they
+/// are the same tokens as before and keep working.
+///
 /// The same secret also keeps sign-in codes sent by email (email-code.ts),
 /// which are not links: a code is stored only as its HMAC under a fourth
 /// domain tag, `manut-ai/email-code/v1.`, so no new secret has to be set, and
@@ -59,6 +67,8 @@ export type ApprovalClaim = {
   taskId: string;
   actionId: string;
   expiresAtMs: number;
+  /// Only on a link Manut AI's LINE account sent: the owner link it was sent under (above).
+  lineGeneration?: number;
 };
 
 export type DeletionClaim = {
@@ -152,14 +162,20 @@ function validExpiry(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value);
 }
 
+function validGeneration(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 /// Mints the token for one action. Throws when the secret is unusable or the
 /// claim is not one a token can carry.
 export async function mintApprovalToken(secret: string | undefined, claim: ApprovalClaim): Promise<string> {
   if (!usableSecret(secret)) throw new Error("approval_link_secret_unset");
-  if (!bounded(claim.tenant) || !bounded(claim.taskId) || !bounded(claim.actionId) || !validExpiry(claim.expiresAtMs)) {
+  if (!bounded(claim.tenant) || !bounded(claim.taskId) || !bounded(claim.actionId) || !validExpiry(claim.expiresAtMs) ||
+      (claim.lineGeneration !== undefined && !validGeneration(claim.lineGeneration))) {
     throw new Error("approval_claim_invalid");
   }
-  return sign(secret, APPROVAL_DOMAIN, [1, claim.tenant, claim.taskId, claim.actionId, claim.expiresAtMs]);
+  return sign(secret, APPROVAL_DOMAIN, [1, claim.tenant, claim.taskId, claim.actionId, claim.expiresAtMs,
+    ...(claim.lineGeneration !== undefined ? [claim.lineGeneration] : [])]);
 }
 
 /// Verifies an approval token and returns what it names. Anything that is not
@@ -172,13 +188,15 @@ export async function checkApprovalToken(
   nowMs: number,
 ): Promise<ApprovalCheck> {
   const fields = await open(secret, APPROVAL_DOMAIN, token);
-  if (!fields || fields.length !== 5) return { ok: false, error: "link_invalid" };
-  const [, tenant, taskId, actionId, expiresAtMs] = fields;
-  if (!bounded(tenant) || !bounded(taskId) || !bounded(actionId) || !validExpiry(expiresAtMs)) {
+  if (!fields || (fields.length !== 5 && fields.length !== 6)) return { ok: false, error: "link_invalid" };
+  const [, tenant, taskId, actionId, expiresAtMs, lineGeneration] = fields;
+  if (!bounded(tenant) || !bounded(taskId) || !bounded(actionId) || !validExpiry(expiresAtMs) ||
+      (fields.length === 6 && !validGeneration(lineGeneration))) {
     return { ok: false, error: "link_invalid" };
   }
   if (nowMs >= expiresAtMs) return { ok: false, error: "link_expired" };
-  return { ok: true, claim: { tenant, taskId, actionId, expiresAtMs } };
+  return { ok: true, claim: { tenant, taskId, actionId, expiresAtMs,
+    ...(fields.length === 6 ? { lineGeneration: lineGeneration as number } : {}) } };
 }
 
 /// Mints the token for one owner confirmation of a shop's deletion.

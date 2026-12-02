@@ -1,7 +1,9 @@
 // The page's side of item 103's door (`src-tauri/src/threads_mcp`): the switch, and the calls other programs make, each handed
-// over as an app-wide event (`threads-mcp-call`) and answered once (`threads_mcp_reply`). A call the program gave up, or that
-// waited ten minutes, comes as `threads-mcp-gone`. The shell hands the page nothing until the page says it listens
-// (`threads_mcp_listen`), so a window that is not ready answers at once instead of leaving a call to wait.
+// over on a channel this page makes and gives the shell (`threads_mcp_listen`), and answered once (`threads_mcp_reply`). A call the
+// program gave up, or that waited ten minutes, comes on the same channel as news that it is gone. It is a channel and not an app event
+// (item 163p): an event reaches every window whose page listens for its name, and the second window may listen, while a call carries a
+// program's name, its path and what it asked for. The shell hands the page nothing until the page says it listens, so a window that is
+// not ready answers at once instead of leaving a call to wait.
 //
 // In the browser specs, `window.__manutThreadsMcpMock` stands in for the shell: the spec pushes calls with `call` and `gone`,
 // and reads what the page answered from `replies`.
@@ -26,7 +28,7 @@ export interface McpProgram {
 }
 
 /** The tools a call can be, and the shell's own card for a program not yet let in. */
-export type McpTool = "let_in" | "list_chats" | "read_chat" | "send_to_chat" | "open_chat";
+type McpTool = "let_in" | "list_chats" | "read_chat" | "send_to_chat" | "open_chat";
 
 /** One call (`door::Call`). */
 export interface McpCall {
@@ -39,7 +41,7 @@ export interface McpCall {
 export interface McpShell {
   settings(): Promise<McpSettings>;
   set(on: boolean): Promise<McpSettings>;
-  /** Hears calls and calls that are gone, then tells the shell the page listens. */
+  /** Hears calls and calls that are gone on a channel, which it hands the shell, and so tells it the page listens. */
   listen(onCall: (c: McpCall) => void, onGone: (id: string) => void): Promise<void>;
   /** Answers call `id` once. False when no call of that id waits (it was answered, or it is gone). */
   reply(id: string, text: string, error: boolean): Promise<boolean>;
@@ -104,10 +106,15 @@ function tauriShell(): McpShell {
       return invoke<McpSettings>("threads_mcp_set", { on });
     },
     async listen(onCall, onGone) {
-      const [{ listen }, { invoke }] = await Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]);
-      await listen<McpCall>("threads-mcp-call", (e) => onCall(e.payload));
-      await listen<string>("threads-mcp-gone", (e) => onGone(e.payload));
-      await invoke<boolean>("threads_mcp_listen");
+      const { Channel, invoke } = await import("@tauri-apps/api/core");
+      // ready to hear before the shell may send: a call that comes the moment it holds the channel is not lost
+      const channel = new Channel<unknown>();
+      channel.onmessage = (message) => {
+        const { event, data } = (message && typeof message === "object" ? message : {}) as { event?: unknown; data?: unknown };
+        if (event === "call" && data && typeof data === "object") onCall(data as McpCall);
+        else if (event === "gone" && typeof data === "string") onGone(data);
+      };
+      await invoke<boolean>("threads_mcp_listen", { onEvent: channel });
     },
     async reply(id, text, error) {
       const { invoke } = await import("@tauri-apps/api/core");

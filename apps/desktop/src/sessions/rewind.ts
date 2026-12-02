@@ -35,7 +35,7 @@ const TITLE_CHARS = 60;
 
 /** How long a message waits for its turn's files to be kept: a slower snapshot (a folder on a stuck disk, the first
  *  read of a very large one) lets the message go without it, and that turn is not offered for rewinding. */
-export const SEND_WAIT_MS = 20_000;
+const SEND_WAIT_MS = 20_000;
 
 /** A turn whose files were kept: the id of the person's message that began it (its bubble's id). */
 export interface TurnMark {

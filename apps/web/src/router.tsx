@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
-/// Six pages need no router package: the path is read from `location`, `navigate` pushes history, and
+/// Seven pages need no router package: the path is read from `location`, `navigate` pushes history, and
 /// back and forward arrive as `popstate`. The owner's web app has a page of its own (app/index.html, `/app/`), and is
 /// also drawn here for any other path under `/app/`, which the pages Worker answers with this page.
 
@@ -10,6 +10,7 @@ export type Route =
   | { name: "join"; token: string }
   | { name: "ops" }
   | { name: "app" }
+  | { name: "paid" }
   | { name: "home" }
   | { name: "notFound" };
 
@@ -18,6 +19,8 @@ export function matchRoute(pathname: string): Route {
   if (path === "/") return { name: "home" };
   if (path === "/ops") return { name: "ops" };
   if (path === "/app" || path.startsWith("/app/")) return { name: "app" };
+  // Where Stripe sends a shop's owner once they have paid on its page (paid/PaidPage.tsx).
+  if (path === "/paid") return { name: "paid" };
   // The three kinds of link with a token in their path: the owner's reply to approve, the owner's deletion of the
   // shop's data to confirm, and an invite for a helper to join the shop.
   const linked = /^\/(approve|delete|join)\/([^/]+)$/.exec(path);
@@ -45,7 +48,7 @@ export function usePathname(): string {
   );
 }
 
-export function navigate(to: string): void {
+function navigate(to: string): void {
   window.history.pushState(null, "", to);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }

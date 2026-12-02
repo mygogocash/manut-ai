@@ -103,7 +103,7 @@ export const changeStart = (s: SignInPlace): ChangeDraft => ({ username: s.usern
 /** The one question open in the tab: a new sign-in, a change to a sign-in (a new password, or its account or addresses),
  *  who may use one, whether to remove one, a new name for an outpost, or whether to remove one. Nothing is changed until the
  *  owner answers it. */
-export type ConnAsk =
+type ConnAsk =
   | { kind: "add"; draft: AddDraft }
   | { kind: "change"; signIn: string; draft: ChangeDraft }
   | { kind: "members"; signIn: string; members: string[] }
@@ -332,7 +332,7 @@ export function membersReady(chosen: readonly string[], current: readonly string
 }
 
 /** The members named, as the team is named, joined as the owner's language joins them: "Nam and Ton". */
-export const whoText = (members: readonly string[]): string => listText(members.map(memberName));
+const whoText = (members: readonly string[]): string => listText(members.map(memberName));
 
 /** A name is ready once it is 1 to 80 letters once trimmed, with no control characters, and says something new. */
 export function nameReady(draft: string, current: string): boolean {

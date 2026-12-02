@@ -15,15 +15,16 @@ const HEAD = "b".repeat(40);
 const files = (...names) => names.map((filename) => ({ filename }));
 /** GitHub as a push run asks it: the last green run's commit on the branch, then the files changed since. A branch with
  *  no green run of its own asks for the newest green runs of every branch (`elsewhere`, newest first), and compares
- *  them with its head in turn (`statuses`, by commit; `status` for any other). */
-const github = ({ green = BASE, status = "ahead", changed = files("docs/plan.md"), elsewhere = [], statuses = {} } = {}) => {
+ *  them with its head in turn (`statuses`, by commit; `status` for any other), each comparison listing `changed`, or a
+ *  commit's own list in `changedBy`. A push to main or a pilot branch also reads that list for a nearer commit. */
+const github = ({ green = BASE, status = "ahead", changed = files("docs/plan.md"), elsewhere = [], statuses = {}, changedBy = {} } = {}) => {
   const asked = [];
   const api = async (path) => {
     asked.push(path);
     if (path.includes("/actions/workflows/ci.yml/runs?branch=")) return { workflow_runs: green ? [{ head_sha: green }] : [] };
     if (path.includes("/actions/workflows/ci.yml/runs?")) return { workflow_runs: elsewhere.map(([head_branch, head_sha]) => ({ head_branch, head_sha })) };
     const compare = /\/compare\/([0-9a-f]+)\.\.\./.exec(path);
-    if (compare) return { status: statuses[compare[1]] ?? status, files: changed };
+    if (compare) return { status: statuses[compare[1]] ?? status, files: changedBy[compare[1]] ?? changed };
     throw new Error(`unexpected ${path}`);
   };
   return { api, asked };
@@ -40,8 +41,12 @@ describe("what a changed file needs", () => {
     assert.deepEqual(on(areasOf(["apps/desktop/src-tauri/icons/icon.png"])), ["desktop", "rust"]);
   });
 
-  it("runs every app's jobs for a shared package, and never Rust, which imports none", () => {
+  it("runs every app's jobs for a shared package, and Rust only for the masker's, whose patterns the shell reads", () => {
     assert.deepEqual(on(areasOf(["packages/approval-core/src/index.ts"])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"]);
+    for (const path of ["packages/mask-secrets/src/secrets.json", "packages/mask-secrets/test/secrets.cases.json",
+      "packages/mask-secrets/src/index.ts"]) {
+      assert.deepEqual(on(areasOf([path])), ["api", "desktop", "e2e", "packages", "phones", "rust", "typecheck", "web"], path);
+    }
   });
 
   it("runs the two jobs whose tests read the docs for a change of words, and nothing heavy", () => {
@@ -134,6 +139,60 @@ describe("a push", () => {
     assert.deepEqual(on(areas), every);
     assert.match(why, /could not be read \(GitHub answered 503\)/);
     assert.deepEqual(on((await decide(push, {}, github({ green: HEAD }).api)).areas), every);
+  });
+});
+
+describe("a push to main or a pilot branch after the lead merged an item", () => {
+  const ITEM = "c".repeat(40);
+
+  it("is measured from the item's green commit it holds, so the item is not checked again", async () => {
+    const { api, asked } = github({
+      changed: files("apps/desktop/src/sessions/termOwner.ts", "apps/desktop/src/sessions/terminals.ts", "docs/plan.md"),
+      changedBy: { [ITEM]: files("docs/plan.md", "docs/handoff.md") },
+      elsewhere: [["pilot/week-1", BASE], ["refactor/terminal-owner", ITEM]],
+    });
+    const { areas, why } = await decide(push, {}, api);
+    assert.deepEqual(on(areas), ["api", "desktop"]);
+    assert.match(why, /since ccccccc, the commit CI passed on refactor\/terminal-owner that pilot\/week-1 holds, nearer than its own last green one\.$/);
+    // its own green run and comparison, the list of green runs, and the one other commit; its own is not compared twice
+    assert.deepEqual(asked.slice(1), [
+      `/repos/${REPO}/compare/${BASE}...${HEAD}`,
+      `/repos/${REPO}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=100`,
+      `/repos/${REPO}/compare/${ITEM}...${HEAD}`,
+    ]);
+  });
+
+  it("keeps its own last green commit when no other green commit it holds has fewer files since it", async () => {
+    const C = "c".repeat(40);
+    const D = "d".repeat(40);
+    const E = "e".repeat(40);
+    // C and E list fewer files, but are not in its history; D is, with more files than its own
+    const { api } = github({
+      changed: files("apps/api/src/feed.ts", "apps/api/src/chat.ts"),
+      changedBy: { [C]: files("docs/plan.md"), [D]: files("apps/api/src/feed.ts", "apps/api/src/chat.ts", "apps/web/src/App.tsx"), [E]: files("docs/plan.md") },
+      statuses: { [C]: "diverged", [E]: "behind" },
+      elsewhere: [["feat/a", C], ["feat/b", D], ["feat/c", E]],
+    });
+    const { areas, why } = await decide(push, {}, api);
+    assert.deepEqual(on(areas), ["api", "typecheck"]);
+    assert.match(why, /since aaaaaaa, the last commit CI passed on\.$/);
+  });
+
+  it("never takes as nearer a commit GitHub lists nothing for, and compares only a few", async () => {
+    const many = Array.from({ length: MOST_TRIES + 5 }, (_, i) => [`feat/x${i}`, i.toString(16).padStart(40, "c")]);
+    const { api, asked } = github({
+      changed: files("docs/plan.md", "apps/api/src/feed.ts"),
+      changedBy: Object.fromEntries(many.map(([, sha]) => [sha, []])),
+      elsewhere: many,
+    });
+    assert.deepEqual(on((await decide(push, {}, api)).areas), ["api", "desktop", "typecheck"]);
+    assert.equal(asked.filter((path) => path.includes("/compare/")).length, 1 + MOST_TRIES);
+  });
+
+  it("looks no further when its own last green commit is not in its history, and runs everything", async () => {
+    const { api, asked } = github({ status: "diverged", elsewhere: [["refactor/terminal-owner", ITEM]] });
+    assert.deepEqual(on((await decide(push, {}, api)).areas), every);
+    assert.equal(asked.length, 2);
   });
 });
 

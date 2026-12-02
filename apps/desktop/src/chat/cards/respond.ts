@@ -1,10 +1,24 @@
 // How an ask is answered from a button, kept in one place so that every button that settles an approval goes the same
-// way: the chat's ask card (Cards.slot.tsx) and Home's Approve (src/pages/HomePage.tsx) both call settleApproval, which
-// is the store's own respondApproval, and the runtime settles each approval once. There is no second way round.
+// way: the chat's ask card (Cards.slot.tsx), Home's Approve (src/pages/HomePage.tsx), Approve on a notification (state/store.ts), the
+// paired phone (src/remote/fromStore.ts), Kit's dial (sessions/sessions.ts) and a lane's own window (src/windows/owner.ts) all call
+// settleApproval, which is the store's own respondApproval, and the runtime settles each approval once. There is no second way round.
+//
+// This is also where an ask is guarded (item 163e, docs/second-window.md "An ask appears once and settles once"). Several surfaces
+// can show one ask at once, so before anything is awaited the ask is judged against the store's own item (still open, the choice
+// offered, the shop the caller saw still the current one, what the caller saw still what is shown) and reserved by its identity. A
+// second choice for an ask that is being answered waits for that answer and then reports what became of the ask, never a second
+// request. This guard decides nothing: the runtime and approval-core stay the final judge, and a request that gets through is the
+// same respondApproval it always was. The guard only keeps a second one from being made while the first is on its way, and says
+// truthfully who won.
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
+import { errText } from "../../lib/errText";
 import type { ApprovalChoice } from "../../lib/protocol";
-import type { ApprovalItem, AppState, Store } from "../../state/store";
+import { shopAskLines } from "../../lib/shops";
+import { askOpen } from "../../state/selectors";
+import type { AnswerRun } from "../../state/createStore";
+import type { ApprovalItem, AppState, AskExpiry, Store } from "../../state/store";
+import { askDisplay } from "../../windows/askDisplay";
 
 /** The words of a settled approval's line, by the choice that settled it. */
 export const ALLOW_LABEL: Record<ApprovalChoice, Key> = {
@@ -13,6 +27,24 @@ export const ALLOW_LABEL: Record<ApprovalChoice, Key> = {
   always: "card.allowedAlways",
   deny: "card.denied",
 };
+
+/** The words of a line for an ask that stopped waiting with no answer from this app. */
+export const EXPIRED_LABEL: Record<AskExpiry, Key> = {
+  timeout: "card.timedOut",
+  resolved: "card.answeredElsewhere",
+  cancelled: "card.notAnswered",
+};
+
+/** Buttons in display order; only those the request offers are shown. Deny comes first so the left-most, first-tabbed
+ *  answer is the safe one, and no answer is ever the card's default: Enter on the card does nothing, and a number key
+ *  answers only while the card has focus. The design canvas draws Allow once as the card's one black button and the
+ *  others quiet (cards.css); that is the look only, the order and the keys are these. `key` is its number while the card
+ *  has focus. A second window offers the first two only: Allow for the session stays on the card in the main window. */
+export const ANSWER_BUTTONS: { choice: ApprovalChoice; label: Key; key: string }[] = [
+  { choice: "deny", label: "card.deny", key: "1" },
+  { choice: "once", label: "card.allowOnce", key: "2" },
+  { choice: "session", label: "card.allowSession", key: "3" },
+];
 
 /** Runs a respond action. The store marks a card answered only after the runtime said ok, so a card that is still
  *  open afterwards was not answered; then this returns the store's error text, or a plain fallback when the store
@@ -25,17 +57,209 @@ export async function respond(store: { getState(): Pick<AppState, "chats" | "las
   return done ? null : st.lastError || t("card.notTaken");
 }
 
-/** Settles approval `item` of chat `bot` with `choice` through the store's respondApproval, exactly as each of the
- *  card's buttons does. `by` names who decided when it was not the person at this Mac: a paired phone's device id, once
- *  its passkey answer checked out (src/remote/serve.ts). Null once the runtime took it, otherwise why not. */
-export function settleApproval(
+// ---- one settlement at a time ---------------------------------------------------------------
+
+/** Why a settlement was turned away with nothing sent, or refused by the runtime with the ask still waiting. */
+type Refused =
+  /** this app cannot answer the ask (a kind or a state it does not know) */
+  | "outdated"
+  /** the choice is not one the ask offers */
+  | "not_offered"
+  /** the caller's view was made under another shop than the current one */
+  | "stale_shop"
+  /** what the caller saw of the ask is no longer what is shown (it was revised or replaced) */
+  | "stale_view"
+  /** the lane's asks are answered in another window, not on this surface */
+  | "held_elsewhere"
+  /** the runtime did not take it, or this app could not tell it to */
+  | "not_taken";
+
+/** What a settlement came to, said so that the caller knows who won. A null from `respond` does not: it is also what a card that is
+ *  already answered, and one that has gone, reads as. */
+export type Settlement =
+  /** the runtime took this caller's choice */
+  | { readonly kind: "accepted"; readonly choice: ApprovalChoice }
+  /** The ask is over and this caller's answer did not make it so: someone else settled it (`how` "decided", with their `choice` and,
+   *  for a paired phone, its `by`), it ended with no answer ("ended": timed out, withdrawn, revised, its turn over), or it is no
+   *  longer here ("gone"). `words` are the card's own for it. */
+  | { readonly kind: "elsewhere"; readonly how: "decided" | "ended" | "gone"; readonly words: string; readonly choice?: ApprovalChoice; readonly by?: string }
+  /** nothing was taken, and the ask still waits (or never could be answered here) */
+  | { readonly kind: "refused"; readonly why: Refused; readonly words: string }
+  /** An answer went out and none came back, or the call failed after it began: it may have been taken. Never read as taken, never as
+   *  lost, and never sent again for it; the ask is read again to find out. */
+  | { readonly kind: "unknown"; readonly words: string };
+
+/** Where a press was made, for the checks only that surface needs. Absent for the app's own code (Kit's dial). */
+type From = "card" | "home" | "notification" | "phone" | "window";
+
+export interface SettleOptions {
+  readonly from?: From;
+  /** The shop the caller's view was made under. Refused when the person's current shop is another. */
+  readonly shop?: string | null;
+  /** What the caller saw of the ask, checked against the store's own item before anything is sent: null while it still holds, otherwise
+   *  why not. A second window gives the render receipt's check here. */
+  readonly seen?: (canonical: ApprovalItem) => string | null;
+  /** Runs once the ask is reserved and before anything is sent. A second window publishes "pending" here, so every view shows the
+   *  answer on its way before it goes. The ask is judged again after it. If it throws, nothing is sent. */
+  readonly beforeSend?: () => Promise<void>;
+}
+
+/** The runtime's words for a request that is over because someone decided it first, and for one that is over with no one's decision. */
+const DECIDED = new Set(["already_decided"]);
+const ENDED = new Set(["changed", "superseded", "expired", "not_found"]);
+/** What the HTTP runtime says when no answer came back at all (runtime/http/answer.ts). */
+const NO_REPLY = "unknown";
+
+type Pending = Promise<Settlement>;
+// By the store's own actions object, so every wrapper of one store shares one book and two stores never share a reservation.
+const books = new WeakMap<object, Map<string, Pending>>();
+
+const bookOf = (store: Pick<Store, "actions">): Map<string, Pending> => {
+  let book = books.get(store.actions);
+  if (!book) books.set(store.actions, (book = new Map()));
+  return book;
+};
+
+/** An ask's identity: the chat it was asked in and the request the runtime knows it by, written so no two pairs can run together. */
+const askKey = (bot: string, requestId: string): string => JSON.stringify([bot, requestId]);
+
+const elsewhere = (how: "decided" | "ended" | "gone", words: string, who: { choice?: ApprovalChoice; by?: string } = {}): Settlement => ({
+  kind: "elsewhere",
+  how,
+  words,
+  ...(who.choice ? { choice: who.choice } : {}),
+  ...(who.by ? { by: who.by } : {}),
+});
+
+/** What an ask that is no longer open reads as: who settled it and how, or that it ended, in the words its closed card says. */
+function closed(item: ApprovalItem): Settlement {
+  if (item.resolved) return elsewhere("decided", t(ALLOW_LABEL[item.resolved]), { choice: item.resolved, ...(item.decidedBy ? { by: item.decidedBy } : {}) });
+  if (item.expired) return elsewhere(item.expired === "resolved" ? "decided" : "ended", item.expiredNote || t(EXPIRED_LABEL[item.expired]));
+  return elsewhere("ended", t("card.notAnswered"));
+}
+
+type Store2 = Pick<Store, "getState" | "actions">;
+const canonical = (store: Store2, bot: string, id: string): { item: ApprovalItem | null; items: AppState["chats"][string]["items"] } => {
+  const items = store.getState().chats[bot]?.items ?? [];
+  return { item: items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === id) ?? null, items };
+};
+
+/** Everything checked before an answer is sent, from the store's own item and never the caller's copy of it. Only reads, so what it
+ *  refuses is exact: nothing was sent. The settlement is the caller's answer when it turns it away; the item otherwise. */
+function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id">, choice: ApprovalChoice, opts: SettleOptions): ApprovalItem | Settlement {
+  const { item: now, items } = canonical(store, bot, item.id);
+  if (!now) return elsewhere("gone", t("card.notAnswered"));
+  if (!askOpen(items, now)) return closed(now);
+  // only the surface that holds an ask's buttons may use them: an answer from another is not taken, however it got there
+  if ((opts.from === "card" || opts.from === "home" || opts.from === "notification") && askDisplay(bot) === "elsewhere") return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
+  if (now.outdated) return { kind: "refused", why: "outdated", words: t("rt.updateToAnswer") };
+  // An ask of a shop where the person's role may not decide it offers no answer, and its card says who may in words of its own
+  // (the runtime says the same when asked): those words are the reason, in place of a plain "not offered".
+  if (!now.choices.includes(choice)) return { kind: "refused", why: "not_offered", words: shopAskLines(now).only ?? t("rt.ask.notOffered") };
+  // a stand-in store with no shops has no shop to be current
+  if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
+  if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
+  return now;
+}
+
+/** What the store says of the ask now that the request is over, with the runtime's own result and word for it. The runtime took it or
+ *  it did not; the card says whether someone else settled it first. */
+function after(store: Store2, bot: string, id: string, choice: ApprovalChoice, run: AnswerRun | undefined): Settlement {
+  const { item: now } = canonical(store, bot, id);
+  if (run?.ok) return { kind: "accepted", choice };
+  // A stand-in store that answers nothing, whose card is marked answered with this choice, was taken.
+  if (run === undefined && now?.resolved === choice) return { kind: "accepted", choice };
+  const said = store.getState().lastError;
+  if (!now) return elsewhere("gone", said || t("card.notAnswered"));
+  if (now.resolved || now.expired) return closed(now);
+  const code = run && !run.ok ? run.code : undefined;
+  const words = said || t("card.notTaken");
+  if (code && DECIDED.has(code)) return elsewhere("decided", words);
+  if (code && ENDED.has(code)) return elsewhere("ended", words);
+  if (code === NO_REPLY) return { kind: "unknown", words };
+  return { kind: "refused", why: "not_taken", words };
+}
+
+async function send(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "request_id">, choice: ApprovalChoice, by: string | undefined, opts: SettleOptions): Promise<Settlement> {
+  if (opts.beforeSend) {
+    try {
+      await opts.beforeSend();
+    } catch {
+      return { kind: "refused", why: "not_taken", words: t("card.notTaken") };
+    }
+    // the ask may have been revised or answered while that ran, and nothing has been sent yet
+    try {
+      const again = judge(store, bot, item, choice, opts);
+      if (again.kind !== "approval") return again;
+    } catch {
+      return { kind: "refused", why: "not_taken", words: t("card.notTaken") };
+    }
+  }
+  let run: AnswerRun | undefined;
+  try {
+    run = await (by ? store.actions.respondApproval(item.request_id, choice, bot, by) : store.actions.respondApproval(item.request_id, choice, bot));
+  } catch (e) {
+    // respondApproval says what happened instead of throwing, so this is a call that failed after it may have begun
+    return { kind: "unknown", words: errText(e) };
+  }
+  return after(store, bot, item.id, choice, run);
+}
+
+/** Settles approval `item` of chat `bot` with `choice` through the store's respondApproval, exactly as each of the card's buttons does,
+ *  and says what became of it. `by` names who decided when it was not the person at this Mac: a paired phone's device id, once its
+ *  passkey answer checked out (src/remote/serve.ts).
+ *
+ *  One answer per ask at a time. The judging and the reservation happen before the first await, so two surfaces that press at once
+ *  cannot both pass: the second waits for the first, then reports what became of the ask. If the first was refused with the ask still
+ *  waiting, the second's own choice gets its turn; if its reply never came, the second hears that it is unknown and sends nothing. */
+export async function settleApprovalOutcome(
+  store: Store2,
+  bot: string,
+  item: Pick<ApprovalItem, "id" | "request_id">,
+  choice: ApprovalChoice,
+  by?: string,
+  opts: SettleOptions = {},
+): Promise<Settlement> {
+  const book = bookOf(store);
+  const key = askKey(bot, item.request_id);
+  for (let waiting = book.get(key); waiting; waiting = book.get(key)) {
+    const first = await waiting;
+    if (first.kind === "accepted") {
+      const now = canonical(store, bot, item.id).item;
+      return elsewhere("decided", now?.resolved ? t(ALLOW_LABEL[now.resolved]) : t(ALLOW_LABEL[first.choice]), { choice: now?.resolved ?? first.choice, ...(now?.decidedBy ? { by: now.decidedBy } : {}) });
+    }
+    if (first.kind === "elsewhere" || first.kind === "unknown") return first;
+  }
+  // No await since the book was read: nothing else has run, so what is judged here is what is reserved.
+  const judged = judge(store, bot, item, choice, opts);
+  if (judged.kind !== "approval") return judged;
+  let done!: (settled: Settlement) => void;
+  const pending = new Promise<Settlement>((resolve) => (done = resolve));
+  book.set(key, pending);
+  let settled: Settlement;
+  try {
+    settled = await send(store, bot, item, choice, by, opts);
+  } catch (e) {
+    settled = { kind: "unknown", words: errText(e) };
+  } finally {
+    book.delete(key);
+  }
+  done(settled);
+  return settled;
+}
+
+/** What `settleApprovalOutcome` came to as the one line every caller before it read: null once the runtime took this caller's choice,
+ *  otherwise why not, in words. Someone else's settlement is words too, since it is not this caller's. */
+export async function settleApproval(
   store: Pick<Store, "getState" | "actions">,
   bot: string,
   item: Pick<ApprovalItem, "id" | "request_id">,
   choice: ApprovalChoice,
   by?: string,
+  opts?: SettleOptions,
 ): Promise<string | null> {
-  return respond(store, bot, item.id, () => (by ? store.actions.respondApproval(item.request_id, choice, bot, by) : store.actions.respondApproval(item.request_id, choice, bot)));
+  const settled = await settleApprovalOutcome(store, bot, item, choice, by, opts);
+  return settled.kind === "accepted" ? null : settled.words;
 }
 
 /** Passes approval `item` of chat `bot` on to its shop's owner with `note`, through the store's passOnApproval (a helper's

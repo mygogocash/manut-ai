@@ -272,11 +272,14 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
       return at0;
     };
     const sessions = new Map<string, { shop: string; role: "owner" | "helper" }>();
+    const removals = new Map<string, { shop: string; factId: string; text?: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
+    let removalSeq = 0;
     let n = 0;
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
       transformCallback: () => ++n,
       invoke: async (cmd: string, args: { url?: string; method?: string; bearer?: string | null; body?: string | null; key?: string; text?: string }) => {
+        if (cmd === "windows_bootstrap") return { label: "main", role: "main", target: null, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
         if (cmd === "api_session_read") {
           return JSON.stringify({ v: 1, origin: "https://dev.manut.xyz", tenant: "apple:owner-1", deviceId: "device-1", accessToken: "access-1", refreshToken: "refresh-1", accessExpiresAt: now + 3_600_000, signedInAt: now });
         }
@@ -340,9 +343,40 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
             f.updatedAt = f.correctedAt = Date.now();
             return reply(200, f);
           }
+          if (key === "POST /v1/memory/removal") {
+            const fact = shop.facts.find(x => x.id === body?.id);
+            if (!fact) return reply(404, { error: "not_found" });
+            if (fact.text !== body?.text) return reply(409, { error: "fact_changed" });
+            const id = `memory-removal-${++removalSeq}`;
+            const expiresAt = Date.now() + 600_000;
+            removals.set(id, { shop: at.shop, factId: fact.id, text: fact.text, expiresAt, consumed: false });
+            return reply(200, { request: { id, kind: "command", revision: 1, createdAt: Date.now(), expiresAt,
+              detail: { action: "memory.forget", tenant: at.shop, shopName: at.shop, factId: fact.id, text: fact.text },
+              options: [{ id: "remove", label: "Forget", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+            } });
+          }
+          if (key === "POST /v1/memory/removal/decision") {
+            const held = removals.get(body?.approval);
+            if (!held || held.shop !== at.shop) return reply(404, { error: "approval_not_found" });
+            if (held.answer !== undefined) return reply(409, { error: "already_decided" });
+            if (held.expiresAt <= Date.now()) return reply(410, { error: "approval_expired" });
+            if (body?.seenRevision !== 1 || typeof body?.approve !== "boolean") return reply(409, { error: "approval_mismatch" });
+            held.answer = body.approve;
+            return reply(200, { decision: { requestId: body.approval, seenRevision: 1, optionId: body.approve ? "remove" : "keep",
+              decidedBy: "owner-account-1", role: "owner", decidedAt: Date.now(),
+            } });
+          }
           if (key === "POST /v1/memory/forget") {
+            const held = removals.get(body?.approval);
+            if (!held || held.shop !== at.shop || held.factId !== body?.id) return reply(409, { error: "approval_required" });
+            if (held.consumed) return reply(409, { error: "approval_consumed" });
+            if (held.expiresAt <= Date.now()) return reply(410, { error: "approval_expired" });
+            if (held.answer !== true) return reply(409, { error: "approval_required" });
             const i = shop.facts.findIndex((x) => x.id === body?.id);
             if (i < 0) return reply(404, { error: "not_found" });
+            if (shop.facts[i].text !== held.text) return reply(409, { error: "fact_changed" });
+            held.consumed = true;
+            for (const request of removals.values()) if (request.shop === at.shop && request.factId === body.id) delete request.text;
             shop.facts.splice(i, 1);
             return reply(200, { id: body?.id });
           }
@@ -413,6 +447,8 @@ test.describe("connected to an API", () => {
     await page.getByTestId("correct-save").click();
     await expect(fact(page, "ค่ะ or ครับ")).toContainText("Corrected by you");
     await fact(page, "Free shipping").getByTestId("fact-forget").click();
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    expect((await changes(page)).filter(([path]) => path === "/v1/memory/removal/decision" || path === "/v1/memory/forget")).toEqual([]);
     await page.getByTestId("forget-yes").click();
     await expect(fact(page, "Free shipping")).toHaveCount(0);
 
@@ -420,11 +456,26 @@ test.describe("connected to an API", () => {
       ["/v1/memory/remember", OWNER_MALI, { text: "We ship on weekdays" }],
       ["/v1/memory/confirm", OWNER_MALI, { id: "f3" }],
       ["/v1/memory/correct", OWNER_MALI, { id: "f2", text: "Reply warmly and end with ค่ะ or ครับ" }],
-      ["/v1/memory/forget", OWNER_MALI, { id: "f1" }],
+      ["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Free shipping on orders over ฿800" }],
+      ["/v1/memory/removal/decision", OWNER_MALI, { approval: "memory-removal-1", seenRevision: 1, approve: true }],
+      ["/v1/memory/forget", OWNER_MALI, { id: "f1", approval: "memory-removal-1" }],
     ]);
     // nothing of a forgotten fact stays on the page, and what the team knows is in no saved read or storage
     expect(await page.content()).not.toContain("Free shipping on orders over ฿800");
     expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("We ship on weekdays");
+  });
+
+  test("Cancel settles the exact memory request with a no and deletes nothing", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    await fact(page, "Free shipping").getByTestId("fact-forget").click();
+    await page.getByTestId("forget-keep").click();
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(fact(page, "Free shipping")).toBeVisible();
+    expect(await changes(page)).toEqual([
+      ["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Free shipping on orders over ฿800" }],
+      ["/v1/memory/removal/decision", OWNER_MALI, { approval: "memory-removal-1", seenRevision: 1, approve: false }],
+    ]);
   });
 
   test("says what the API refused in the owner's words: the team already knows it, and the fact is gone", async ({ page }) => {

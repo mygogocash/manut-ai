@@ -6,7 +6,8 @@
 // app's one store, its notifications and the hook, and re-exports every name it exported when it was one file, so
 // no import elsewhere changed.
 import { useSyncExternalStore } from "react";
-import { createRuntime } from "../runtime";
+import { createRuntime, runtimeKind } from "../runtime";
+import { activeBuddyReach, withBuddyReach } from "../jobs/buddyReachBridge";
 import {
   bringToFront,
   createNoteGate,
@@ -21,6 +22,8 @@ import {
 } from "../lib/notify";
 import { noteAsk } from "../chat/cards/askNote";
 import { settleApproval } from "../chat/cards/respond";
+import { askDisplay } from "../windows/askDisplay";
+import { bringChatForward, secondaryWatching } from "../windows/holder";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { parseResume, RESUME_KEY } from "../app/resume";
 import type { BridgeEvent, Msg } from "../lib/protocol";
@@ -31,11 +34,11 @@ import { askOpen, selectAsks } from "./selectors";
 import type { Action } from "./reducer";
 import { createStore, type Actions, type Store } from "./createStore";
 
-export { BUBBLE_STYLES, PALETTES, MENU_PAGES, isMenuPage } from "./types";
+export { BUBBLE_STYLES, CHAT_WIDTHS, PALETTES, MENU_PAGES, isMenuPage } from "./types";
 export type {
   PanelTabId, Step, Turn, SubagentRow, Fanout, MessageItem, SentFile, OutFile, ActivityItem, AskExpiry, ApprovalItem,
   ClarifyItem, RoutineItem, RoutineAddedItem, PluginAddedItem, BriefNoticeItem, SystemItem, ThreadLinkItem,
-  ThreadRouteItem, HelpersAskItem, ReachAskItem, ChatItem, TimelineItem, Chat, ReplyChip, Peek, Theme, Palette, BubbleStyle, TextSize, Look,
+  ThreadRouteItem, HelpersAskItem, ReachAskItem, ChatItem, TimelineItem, Chat, ReplyChip, Peek, Theme, Palette, BubbleStyle, TextSize, ChatWidth, Look,
   MenuPage, Ui, FocusAsk, ShopsState, AppState,
 } from "./types";
 export { activityText, WORKING, THINKING, PENDING_TURN_MS, THINKING_MAX, parsePlan, liveLabel, answerSoFar, turnHasActivity } from "./activity";
@@ -53,7 +56,7 @@ export type { Ask } from "./selectors";
 export { briefNoticed, reduce } from "./reducer";
 export type { Action } from "./reducer";
 export { newWatchRows, onBridgeEvent, createStore } from "./createStore";
-export type { Actions, BridgeLike, Store, StoreOptions } from "./createStore";
+export type { Actions, AnswerRun, BridgeLike, Store, StoreOptions } from "./createStore";
 
 // ---- app singleton + hook -------------------------------------------------------------------
 
@@ -94,7 +97,9 @@ export function setNotifyErrorsEnabled(on: boolean): void {
 
 let singleton: Store | null = null;
 export function getStore(): Store {
-  return (singleton ??= createStore(createRuntime(), {
+  // On Connected, Buddy's reach cards stand in the runtime's way (item 102l-3, src/jobs/buddyReachBridge.ts); they act only once a
+  // list holds a conversation, so every other runtime is handed over as it is.
+  return (singleton ??= createStore(runtimeKind() === "http" ? withBuddyReach(createRuntime(), activeBuddyReach) : createRuntime(), {
     onEvent(ev, state) {
       notifySessionEvent(ev, state);
     },
@@ -115,6 +120,8 @@ export function getStore(): Store {
 
 /** True while the person sees chat `key`: the window has focus and shows that bot's chat or that session. */
 function watchingChat(state: AppState, key: string): boolean {
+  // The lane is in the second window and the person is in that window: they are looking at it, as at a chat in view here (item 163l)
+  if (secondaryWatching(key)) return true;
   if (!windowWatched()) return false;
   if (isSessionChat(key)) return state.ui.view === "session" && sessionKeyOf?.(state.ui.session) === key;
   return state.ui.view === "chat" && state.selectedBot === key;
@@ -180,15 +187,18 @@ export function notifySessionEvent(ev: BridgeEvent, state: AppState, store?: Pic
     else void singleton?.actions.selectBot(note.bot);
   };
   // Approve is offered only to a request the card itself can answer, and the system reads it only for a message or a reply
-  // (notify-rules): what it does is the card's Allow once
+  // (notify-rules): what it does is the card's Allow once. A lane shown in a window of its own has its ask's buttons there, and
+  // a notification is one of them (item 163e): it offers no Approve, and its click opens that window's card.
+  const held = askDisplay(note.bot) !== "main";
+  const shown: typeof note = held && note.ask?.canApprove ? { ...note, ask: { ...note.ask, canApprove: false } } : note;
   const approve =
-    ev.event === "approval.request" && note.ask?.canApprove
+    ev.event === "approval.request" && shown.ask?.canApprove
       ? () => {
           const target = app();
           return target ? approveFromNotification(target, note.bot, ev.request_id) : undefined;
         }
       : undefined;
-  noteGate.offer(note.bot, empty ? "empty" : asks ? "ask" : "plain", () => void showNote(note, open, ev.event === "message" && !!ev.watch, approve));
+  noteGate.offer(note.bot, empty ? "empty" : asks ? "ask" : "plain", () => void showNote(shown, open, ev.event === "message" && !!ev.watch, approve));
 }
 
 /** Shows Settings › People for `shop`: the shop's own page of who can use Manut AI for it, which is where a helper's new device
@@ -205,15 +215,19 @@ export async function openPeopleOf(shop: string, store: Pick<Store, "getState" |
 /** Approve pressed on a notification: the card's own Allow once, through the card's own path (`settleApproval`, the one way
  *  every button settles an approval; the runtime's decide route then settles it once). If the request is no longer waiting,
  *  or the answer was refused or no word came back, the app comes forward on that card with what happened (a refusal's
- *  words under it), so a notification never swallows an answer. */
+ *  words under it), so a notification never swallows an answer. It is one surface among several that can hold an ask's
+ *  buttons, so the entry says so (`from`), and refuses it for a lane whose asks another window holds (item 163e). */
 export async function approveFromNotification(store: Pick<Store, "getState" | "actions">, bot: string, requestId: string): Promise<void> {
   const chat = store.getState().chats[bot];
   const item = chat?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
   if (item && askOpen(chat.items, item)) {
-    const error = await settleApproval(store, bot, item, "once");
+    const error = await settleApproval(store, bot, item, "once", undefined, { from: "notification" });
     if (error === null) return;
     noteAsk(requestId, error);
   }
+  // A lane the second window holds has its card there: that window comes forward and main is neither raised nor moved. When it cannot
+  // (no lane is there, or its window is gone), main comes forward on the card as it always did (item 163l).
+  if (askDisplay(bot) === "elsewhere" && (await bringChatForward(bot))) return;
   await bringToFront();
   await store.actions.jumpToAsk(bot, item?.id ?? `approval-${requestId}`);
 }
@@ -227,15 +241,17 @@ export function notifyWatchMissed(bot: string, rows: Msg[], state: AppState): vo
 }
 
 /** A system notification for what session `id` did outside its chat (its program ended badly, it could not start, its
- *  terminal rang), unless the person is looking at that session. A clean exit only marks the row. A click opens the
- *  session. */
+ *  terminal rang), unless the person is looking at that session, in this window or in the second window that holds its lane (item
+ *  163p, as `watchingChat` asks for every chat event). A clean exit only marks the row. A click opens the session. */
 export function notifySessionNote(id: string, n: SessionNote, state: AppState): void {
   if (!notifyEnabled() || !sessionRings(n)) return;
   if (n.told && notifyErrorsEnabled()) return; // the failed turn's own notification said it
   if (windowWatched() && state.ui.view === "session" && state.ui.session === id) return;
+  const chat = sessionKeyOf?.(id) ?? null;
+  if (chat && secondaryWatching(chat)) return;
   const fire = () => void showNote(sessionNote(id, n), () => singleton?.actions.openSession(id));
   // a session with a chat can follow its ring with the question itself; a bare terminal never says more than the ring
-  const key = n.kind === "bell" ? (sessionKeyOf?.(id) ?? null) : null;
+  const key = n.kind === "bell" ? chat : null;
   if (key) noteGate.offer(key, "empty", fire);
   else fire();
 }

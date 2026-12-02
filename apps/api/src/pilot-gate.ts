@@ -6,12 +6,13 @@
 ///   working for it;
 /// - its owner's decisions on replies, which the owner's link records on each reply record (`decidedAt`), for an
 ///   approval and a decline alike;
-/// - the shop's own subscription payments to Manut AI, which an operator records against a slip.
+/// - the shop's own subscription payments to Manut AI, which an operator records against a slip;
+/// - the deletions shops' owners said yes to, from the records of them that outlive the shops (pilot-store.ts).
 ///
 /// Everything here is a pure function of those records and the time, so its edges (midnight in Bangkok, the first
 /// and last moments of the active window, the cohort's cut-off) are tested without a clock.
 
-import type { SubscriptionPayment } from "./pilot-store";
+import type { ConfirmedDeletion, SubscriptionPayment } from "./pilot-store";
 
 /// The free days before a shop pays. Day 1 is the Bangkok calendar day the trial started on, so the trial ends when
 /// day 15 begins, at midnight in Bangkok, and "active on day 14" asks about the trial's last free day.
@@ -60,7 +61,7 @@ export type GateShopInput = {
 
 /// "not_yet" until day 14 has an answer: before day 14 always, and on day 14 until a decision in its window arrives
 /// or the day ends.
-export type ActiveOnDay14 = "yes" | "no" | "not_yet";
+type ActiveOnDay14 = "yes" | "no" | "not_yet";
 
 export type GateShop = {
   tenant: string;
@@ -90,14 +91,28 @@ export type GateShop = {
 
 /// One of the gate's two shares. `percent` is rounded down, so a share never shows a line it has not reached, and is
 /// null while no shop is counted. `met` compares the exact counts, never the rounded percent.
-export type GateMeasure = { count: number; percent: number | null; thresholdPercent: number; met: boolean };
+type GateMeasure = { count: number; percent: number | null; thresholdPercent: number; met: boolean };
 
-export type GateStatus = "not_enough_data" | "on_track" | "below_line";
+type GateStatus = "not_enough_data" | "on_track" | "below_line";
+
+/// A shop the gate leaves out and names instead of counting, and why. There is one reason: its owner said yes to deleting
+/// its data, which the owner decided takes a shop out of the count from that yes (item 186, 1 Dec 2026).
+export type GateLeftOut = {
+  tenant: string;
+  name: string;
+  reason: "deletion_confirmed";
+  /// When its owner said yes, which is when it left the count.
+  confirmedAt: string;
+  /// When its deletion finished; absent until the record says so, as while it runs or after it stopped part way.
+  deletedAt?: string;
+};
 
 export type PilotGate = {
   asOf: string;
   rules: { trialDays: number; priceSatang: number; activeWindowDays: number };
   shops: GateShop[];
+  /// Shops left out of the gate, oldest yes first, each with why.
+  leftOut: GateLeftOut[];
   cohort: { counted: number; paid: GateMeasure; active: GateMeasure; status: GateStatus };
 };
 
@@ -153,11 +168,17 @@ export function gateShop(input: GateShopInput, nowMs: number): GateShop {
   };
 }
 
-/// Every shop's row, and the cohort: the shops counted (`inCohort`) whose day 14 has passed, how many of them paid and how
-/// many were active on day 14, each against its line. "not_enough_data" while no shop's day 14 has passed; "on_track" when both
-/// shares meet their lines; "below_line" when either does not.
-export function pilotGate(inputs: GateShopInput[], nowMs: number): PilotGate {
-  const shops = inputs.map((input) => gateShop(input, nowMs));
+/// Every shop's row, the shops left out, and the cohort: the shops counted (`inCohort`) whose day 14 has passed, how many of
+/// them paid and how many were active on day 14, each against its line. "not_enough_data" while no shop's day 14 has passed;
+/// "on_track" when both shares meet their lines; "below_line" when either does not.
+///
+/// A shop in `deletions` has had its owner's yes to deleting its data. From that yes it has no row and is not counted,
+/// whether its deletion is running, stopped part way or finished, and `leftOut` names it with why, so a share that moved
+/// is never a mystery. Before this rule a shop counted in full while its wipe stopped short of its own records, then
+/// dropped without a word once they were gone. A shop whose owner was only asked, or said no, counts as before.
+export function pilotGate(inputs: GateShopInput[], nowMs: number, deletions: ConfirmedDeletion[]): PilotGate {
+  const leaving = new Set(deletions.map((deletion) => deletion.tenant));
+  const shops = inputs.filter((input) => !leaving.has(input.tenant)).map((input) => gateShop(input, nowMs));
   // A self-serve shop is listed with the others and left out of the counts until an operator adds it.
   const counted = shops.filter((shop) => shop.inCohort && shop.trialEnded);
   const measure = (count: number, thresholdPercent: number): GateMeasure => ({
@@ -169,10 +190,15 @@ export function pilotGate(inputs: GateShopInput[], nowMs: number): PilotGate {
   const paid = measure(counted.filter((shop) => shop.paid).length, PAID_THRESHOLD_PERCENT);
   const active = measure(counted.filter((shop) => shop.activeOnDay14 === "yes").length, ACTIVE_THRESHOLD_PERCENT);
   const status: GateStatus = counted.length === 0 ? "not_enough_data" : paid.met && active.met ? "on_track" : "below_line";
+  const leftOut = [...deletions]
+    .sort((a, b) => parsed(a.confirmedAt) - parsed(b.confirmedAt) || (a.tenant < b.tenant ? -1 : a.tenant > b.tenant ? 1 : 0))
+    .map(({ tenant, name, confirmedAt, deletedAt }): GateLeftOut =>
+      ({ tenant, name, reason: "deletion_confirmed", confirmedAt, ...(deletedAt ? { deletedAt } : {}) }));
   return {
     asOf: new Date(nowMs).toISOString(),
     rules: { trialDays: TRIAL_DAYS, priceSatang: SUBSCRIPTION_PRICE_SATANG, activeWindowDays: ACTIVE_WINDOW_DAYS },
     shops,
+    leftOut,
     cohort: { counted: counted.length, paid, active, status },
   };
 }

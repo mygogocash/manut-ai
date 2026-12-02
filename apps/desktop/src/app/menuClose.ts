@@ -5,7 +5,12 @@
 // ended; anything else asks the shell to close the window, as the system item did (with the undo window Off, a running
 // agent is not ended on ⌘W). A press that the page already took as a pane key does not close a second pane when the
 // menu hears the same press.
+//
+// With a second window (item 163l) the shell no longer sends Close Window to every window. It keeps one request for the window that has the
+// keyboard and sends that window a hint, and this page acts only when the shell hands it that request (windows/menuRequest.ts), once: a hint
+// an event of the page's own made, a hint for the other window, and the repeat of a hint whose request was taken, close nothing.
 import { getStore } from "../state/store";
+import { shellMenu } from "../windows/menuRequest";
 import { closePane, getTermPanel } from "../terminal/state";
 import { getSplit, groupOf, splitPaneOf } from "../sessions/splitState";
 
@@ -23,6 +28,8 @@ const paneJustClosed = (): boolean => performance.now() - lastPaneClose < SAME_P
 // One press, one close: a held ⌘W repeats, and the menu hears every repeat. Without this each repeat would close the
 // next session that comes to the front, then the window. While ⌘W stays down after it closed something, the menu's
 // Close Window does nothing; letting go of W or ⌘ (or the window losing focus) ends the press.
+// A hold that began in the other window and outlives it reaches this page as repeats with no key-down before them: the first repeat counts
+// as the press, so it closes at most one thing here (item 163p).
 const MENU_FIRST_MS = 60;
 let wHeld = false;
 let closedThisPress = false;
@@ -33,7 +40,11 @@ function watchCloseKey(): void {
   addEventListener(
     "keydown",
     (e) => {
-      if (!isCloseKey(e) || e.repeat) return;
+      // A repeat of a press this page saw begin is the same press. A repeat with no press held is a hold that began in the other window and
+      // outlived it (item 163p, the lead's review of 163l): the key went down there, so this page never saw it go down, and the menu's
+      // Close Window reaches main for each repeat from now on. The first repeat arms the guard as a press would, so that hold closes at
+      // most one thing here and the rest of its repeats close nothing.
+      if (!isCloseKey(e) || (e.repeat && wHeld)) return;
       wHeld = true;
       // the menu may have heard this press a moment before the page did (a few ms; a second press is slower)
       closedThisPress = performance.now() - lastMenuClose < MENU_FIRST_MS;
@@ -51,7 +62,7 @@ type Target = { kind: "split"; session: string } | { kind: "session"; session: s
 
 /** What Close Window closes, from where the keyboard is: a TERMINALS split pane, a TERMINALS session, a bottom-panel
  *  pane, or the window. */
-export function closeTarget(active: Element | null): Target {
+function closeTarget(active: Element | null): Target {
   const panel = active?.closest?.(".termpanel");
   if (panel) {
     const p = getTermPanel();
@@ -80,9 +91,9 @@ async function closeWindow(): Promise<void> {
   w.__manutWindowCloses = (w.__manutWindowCloses ?? 0) + 1;
 }
 
-/** The menu's Close Window was chosen (or ⌘W reached the menu). */
-export async function onMenuClose(): Promise<void> {
-  lastMenuClose = performance.now();
+/** The menu's Close Window was chosen (or ⌘W reached the menu); `heard` is when the hint came. */
+async function onMenuClose(heard = performance.now()): Promise<void> {
+  lastMenuClose = heard;
   if (wHeld && closedThisPress) return;
   if (wHeld) closedThisPress = true;
   if (paneJustClosed()) return;
@@ -97,6 +108,14 @@ export async function onMenuClose(): Promise<void> {
   } else await closeWindow();
 }
 
+/** The shell's hint that the menu has a request for this window: it is acted on only if the shell hands the request over. The press
+ *  guard reads when the hint came, not when the shell answered, so the answer's own delay changes nothing about which press this is. */
+async function onMenuHint(): Promise<void> {
+  const heard = performance.now();
+  if ((await shellMenu.take()) !== "close") return;
+  await onMenuClose(heard);
+}
+
 let listening = false;
 /** Hear the shell's `menu-close` (once per page). The mock host gets `window.__manutMenuClose()` instead. */
 export function listenMenuClose(): void {
@@ -107,9 +126,7 @@ export function listenMenuClose(): void {
     (window as unknown as { __manutMenuClose?: () => Promise<void> }).__manutMenuClose = onMenuClose;
     return;
   }
-  void import("@tauri-apps/api/event")
-    .then(({ listen }) => listen("menu-close", () => void onMenuClose()))
-    .catch(() => {
-      listening = false;
-    });
+  shellMenu.listen(() => void onMenuHint()).catch(() => {
+    listening = false;
+  });
 }

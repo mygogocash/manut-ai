@@ -4,10 +4,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { turnOnBlocks, withTurnOn } from "../../apps/api/scripts/turn-on-lines.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = join(here, "check-dev-deploys.mjs");
@@ -109,6 +111,39 @@ describe("the dev deploy check", () => {
     const run = check(config("with-staging", { ...BASE, env: { ...BASE.env, staging: { name: "manut-api-staging" },
       prod: { name: "manut-api-prod", vars: { PUBLIC_API_ORIGIN: "https://manut.example" } } } }));
     assert.equal(run.status, 0, run.out);
+  });
+
+  it("passes the API config with the dev lines docs/turning-on.md gives for Cohort A, as Wrangler reads them", () => {
+    // The page's own lines (apps/api/scripts/turn-on-lines.mjs reads them), added to the repository's config with nothing
+    // else: turning sign-in and models on in dev is these lines and a deploy, so the deploy check must take them.
+    const blocks = turnOnBlocks(join(here, "..", "..", "docs", "turning-on.md"));
+    assert.deepEqual(blocks.map((block) => block.what), ["email sign-in", "models"]);
+    const wrangler = createRequire(join(api, "package.json"))("wrangler");
+    const raw = wrangler.experimental_readRawConfig({ config: join(api, "wrangler.jsonc") }).rawConfig;
+    const path = config("turned-on", withTurnOn({ ...raw, main: join(api, "src", "index.ts") }, blocks));
+    const run = check(path);
+    assert.equal(run.status, 0, run.out);
+    assert.match(run.out, /turned-on\.jsonc with --env dev deploys manut-api-dev/);
+    const dev = wrangler.unstable_readConfig({ config: path, env: "dev" }, { hideWarnings: true });
+    // Codes go out through Resend's HTTP API (2 Dec 2026): nothing is bound for it, and its key is a secret the owner puts
+    // with `wrangler secret put`, never a var on the page or in the config.
+    assert.deepEqual(dev.send_email ?? [], []);
+    assert.equal(dev.vars.RESEND_API_KEY, undefined);
+    assert.equal(dev.vars.EMAIL_SIGN_IN, "on");
+    for (const name of ["EMAIL_FROM_ADDRESS", "EMAIL_FROM_NAME", "MODEL_SATANG_PER_USD", "MODEL_DEFAULT_CAP_SATANG"]) {
+      assert.equal(typeof dev.vars[name], "string", name);
+    }
+    // Staging and production are not touched by turning dev on.
+    for (const env of ["staging", "prod"]) {
+      const other = wrangler.unstable_readConfig({ config: path, env }, { hideWarnings: true });
+      assert.equal(other.vars.EMAIL_SIGN_IN, undefined, env);
+      assert.deepEqual(other.send_email ?? [], [], env);
+    }
+  });
+
+  it("refuses a page whose dev lines leave the owner an input the check has no sample for", () => {
+    const blocks = [{ what: "x", lines: { vars: { SOMETHING_NEW: "<the owner's value>" } } }];
+    assert.throws(() => withTurnOn({ env: { dev: { name: "manut-api-dev" } } }, blocks), /SOMETHING_NEW/);
   });
 
   it("lets other vars through, the sign-in switch among them", () => {

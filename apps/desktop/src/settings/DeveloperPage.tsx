@@ -8,6 +8,9 @@
 //   keychain, never on the page. The API answers "not on yet" to the email way until the owner turns it on. In Practice
 //   there is no API, so the email way runs on a pretend code that it says aloud and sends nothing.
 //
+// - Lanes and terminals in their own window (item 163n): the second window's switch, off by default, which the owner turns on once the
+//   checks in docs/second-window-checks.md are done (windows/secondWindowSetting.ts). While it is off nothing else in the app changes.
+//
 // `DeveloperView` draws a given state, so the tests draw every one; `DeveloperPage` keeps the form's state and acts.
 // The markup is Settings' own row (DevRow.tsx, as Settings.slot.tsx `Row` draws it), so the page looks like the rest of
 // Settings.
@@ -26,6 +29,8 @@ import { EmailSignIn } from "./EmailSignIn";
 import { MakeShop, makeShopOffer } from "./MakeShop";
 import { EditorSetting } from "./EditorSetting";
 import { getHost } from "../sessions/host";
+import { Toggle } from "../pages/kit";
+import { setSecondWindowOn, useSecondWindowOn } from "../windows/secondWindowSetting";
 
 type Mode = RuntimeSetting["mode"];
 
@@ -58,6 +63,8 @@ export interface DeveloperViewProps {
   make?: ReactNode;
   /** Settings › Developer › Editor (EditorSetting.tsx), drawn in a group of its own; none when absent */
   editor?: ReactNode;
+  /** the second window's switch (`SecondWindowRow`, item 163n), drawn last in a group of its own; none when absent */
+  secondWindow?: ReactNode;
 }
 
 /** What the top row says under "Not signed in", for either way in: that the API ended the session, that a sign-out could
@@ -212,7 +219,25 @@ export function DeveloperView(p: DeveloperViewProps) {
           </div>
         </>
       )}
+      {p.secondWindow && (
+        <>
+          <div className="st-gh">{t("dev.secondWindow")}</div>
+          <div className="st-grp" data-testid="dev-second-window-group">
+            {p.secondWindow}
+          </div>
+        </>
+      )}
     </div>
+  );
+}
+
+/** The second window's switch (item 163n): off by default, and kept on this computer. */
+export function SecondWindowRow() {
+  const on = useSecondWindowOn();
+  return (
+    <Row title={t("dev.secondWindow")} hint={t("dev.secondWindowHint")}>
+      <Toggle on={on} label={t("dev.secondWindow")} onChange={setSecondWindowOn} testId="dev-second-window" />
+    </Row>
   );
 }
 
@@ -268,6 +293,7 @@ export function DeveloperPage() {
       nonce={nonce}
       email={<EmailSignIn key={origin ?? "practice"} origin={origin} held={signingIn} />}
       editor={<EditorSetting host={getHost()} />}
+      secondWindow={<SecondWindowRow />}
       make={offer ? <MakeShop key={origin ?? "practice"} practice={offer === "practice"} onMade={() => setMade(true)} /> : undefined}
       onMode={pick}
       onOriginText={setOriginText}

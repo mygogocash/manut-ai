@@ -32,6 +32,9 @@ import { useShells } from "../../sessions/newMenu";
 import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, TERM_THEMES, termThemePick, type TermTheme } from "../../sessions/term/themes";
 import { TermPreview } from "./TermPreview";
 import { TermImport, type ImportCandidate } from "./TermImport";
+import { Row } from "../DevRow";
+import { DaemonSettings } from "./DaemonSettings";
+import { HelperCard } from "../../terminal/HelperCard";
 
 type Mode = "dark" | "light";
 
@@ -52,20 +55,8 @@ const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(n
 const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const round = (n: number) => Math.round(n * 100) / 100;
 
-export function useTermSettings(): TermSettings {
+function useTermSettings(): TermSettings {
   return useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
-}
-
-function Row({ title, hints, children, testId }: { title: string; hints?: (string | null)[]; children: React.ReactNode; testId?: string }) {
-  return (
-    <div className="st-row" data-testid={testId}>
-      <div className="st-k">
-        <b>{title}</b>
-        {hints?.map((h) => h && <span key={h}>{h}</span>)}
-      </div>
-      <div className="st-v">{children}</div>
-    </div>
-  );
 }
 
 /** A number with a step either side. Typing a value in range applies it as it is typed; anything else waits and
@@ -150,6 +141,8 @@ export function TerminalPage() {
 
   return (
     <div className="st-page st-wide tm" data-testid="term-settings">
+      {/* a helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
+      <HelperCard />
       <div className="st-gh st-gh0">{t("term.theme")}</div>
       <TermPreview theme={candidate?.theme ?? picked} settings={candidate?.settings ?? term} />
       <div className="tm-bar">
@@ -185,7 +178,8 @@ export function TerminalPage() {
               <div className="tm-gh">{t(KIND[kind])}</div>
               <div className="tm-grid">
                 {list.map((th) => (
-                  <ThemeRow key={th.id} theme={th} on={th.id === picked.id} onPick={() => pick(th.id)} />
+                  // the picked entry as it is drawn: manut's own shows the app theme's terminal colours while one brings them
+                  <ThemeRow key={th.id} theme={th.id === picked.id ? picked : th} on={th.id === picked.id} onPick={() => pick(th.id)} />
                 ))}
               </div>
             </div>
@@ -332,6 +326,9 @@ export function TerminalPage() {
           />
         </Row>
       </div>
+
+      {/* the helper that keeps terminals through a quit (item 153f): drawn only where the shell says something of one */}
+      <DaemonSettings />
     </div>
   );
 }

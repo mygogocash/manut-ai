@@ -38,6 +38,12 @@
 .kitp .lk:hover {
   color: var(--ink);
 }
+/* New lane with its key beside it (item 167d): the caps first, then the link, at the band's end */
+.lk-w {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 
 /* How much Kit does alone: one stop pressed. */
 .kitp .dial {
@@ -141,6 +147,11 @@
 }
 .kitp .lane .lline {
   padding: 0 10px 2px;
+}
+/* A lane whose turn ended while the person was elsewhere (item 167b): its title in weight 600, the brand's one emphasis, until they open
+   the lane. It has no colour of its own: the tag keeps the state's, and the line says when the turn finished. */
+.kitp .lane .l1.unread {
+  font-weight: 600;
 }
 /* A lead lane with helper lanes (item 102h): its helper lanes drawn under its row, indented with a quiet rule as a job's lanes are
    (jobs/ask.css .job-lanes), each saying whose helper it is on the line under its title. */
@@ -343,3 +354,17 @@
   font-size: 12px;
   color: var(--muted);
 }
+
+/* The Board keeps the list's row and one mark, wrapping its parts within a scrollable column. */
+.kitp .lane-views { display: inline-flex; gap: 8px; margin-left: auto; margin-right: 14px; }
+.kitp .lane-views [aria-pressed="true"] { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.kitp .lane-board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding: 4px 2px 12px; margin-bottom: 10px; }
+.kitp .lane-column { flex: 0 0 280px; min-width: 0; }
+.kitp .lane-column h3 { font-size: 12px; font-weight: 600; margin: 0; padding: 8px 10px; }
+.kitp .lane-column .lane { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; padding-bottom: 6px; }
+.kitp .lane-column .rowl { flex-wrap: wrap; gap: 6px; text-align: left; }
+.kitp .lane-column .rowl .l1 { flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
+.kitp .lane-column .who { width: 100%; }
+.kitp .lane-column .tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.kitp .lane-column .lline { overflow-wrap: anywhere; }
+.kitp .lane-board-empty { font-size: 12px; padding: 0 10px; }

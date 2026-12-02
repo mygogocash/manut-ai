@@ -12,6 +12,7 @@ import {
   ShopsIcon,
   SpendIcon,
   StoreIcon,
+  SwitchesIcon,
   useColorScheme,
 } from "../ui/marks";
 import { AuditView } from "./AuditView";
@@ -24,12 +25,14 @@ import { MessagesTab } from "./MessagesTab";
 import { ModelSpendView } from "./ModelSpendView";
 import { NewShopForm } from "./NewShopForm";
 import { forgetOperatorKey, readOperatorKey, saveOperatorKey } from "./operatorKey";
+import { OwnerLineTab } from "./OwnerLineTab";
 import { PaymentsTab } from "./PaymentsTab";
 import { PeopleView } from "./PeopleView";
 import { QuestionsTab } from "./QuestionsTab";
 import { RoutinesView } from "./RoutinesView";
 import { ShopDataTab } from "./ShopDataTab";
 import { ShopsView, type ShopPage } from "./ShopsView";
+import { SwitchesView } from "./SwitchesView";
 import { useLoad } from "./useLoad";
 import { deletionOf, isDeleting, useShopDeletion } from "./useShopDeletion";
 import {
@@ -42,11 +45,13 @@ import {
   memoryWords,
   modelSpendWords,
   newShopWords,
+  ownerLineWords,
   peopleWords,
   questionsWords,
   routinesWords,
   shopDataWords,
   shopsWords,
+  switchesWords,
 } from "./words";
 
 /// The operator console for the concierge pilot, desktop first, in the canvas's side-menu layout: shops in
@@ -64,13 +69,15 @@ import {
 /// operator pauses, resumes or removes a routine, or pauses everyone and resumes: until the owner's account is linked, a pilot
 /// shop's routines are the operator's.
 
-export const REFRESH_MS = 15000;
+const REFRESH_MS = 15000;
 
-/// `questions` is a shop's first week, for a shop made from a template.
-type Tab = "messages" | "payments" | "data" | "questions";
-/// What the main column shows: the chosen shop, every shop at a glance, the Pilot gate across all of them, or one shop's
-/// audit log, memory, drafts, people, model spend, connections or routines.
-type Page = "overview" | "shop" | "gate" | "audit" | "memory" | "drafts" | "people" | "model" | "connections" | "routines";
+/// `owner` is the shop's owner on LINE: whether Manut AI's messages reach them. `questions` is a shop's first week, for a
+/// shop made from a template.
+type Tab = "messages" | "payments" | "data" | "owner" | "questions";
+/// What the main column shows: the chosen shop, every shop at a glance, the Pilot gate across all of them, one shop's audit
+/// log, memory, drafts, people, model spend, connections or routines, or the switches every shop shares.
+type Page = "overview" | "shop" | "gate" | "audit" | "memory" | "drafts" | "people" | "model" | "connections" | "routines" |
+  "switches";
 
 export function OpsConsole() {
   const { api, mode } = useApiSetup();
@@ -253,6 +260,16 @@ export function OpsConsole() {
               <RoutinesIcon />
               <span style={{ flex: 1, minWidth: 0 }}>{routinesWords.nav}</span>
             </button>
+            <button
+              type="button"
+              className="nav"
+              style={{ width: "100%" }}
+              aria-current={page === "switches" ? "page" : undefined}
+              onClick={() => setPage("switches")}
+            >
+              <SwitchesIcon />
+              <span style={{ flex: 1, minWidth: 0 }}>{switchesWords.nav}</span>
+            </button>
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 10px 4px" }}>
               <span className="mut" style={{ flex: 1, fontSize: 12 }} id="shops-label">
                 Shops
@@ -346,6 +363,8 @@ export function OpsConsole() {
           <ConnectionsView shops={shopList} tenant={tenant} onForget={forget} />
         ) : page === "routines" ? (
           <RoutinesView shops={shopList} tenant={tenant} onForget={forget} />
+        ) : page === "switches" ? (
+          <SwitchesView onForget={forget} />
         ) : (
           <>
             <div className="top">
@@ -360,6 +379,9 @@ export function OpsConsole() {
                   </span>
                   <span className={shop.consent ? "tag ok" : "tag warn"}>
                     {shop.consent ? "Owner allowed sending" : "Owner has not allowed sending yet"}
+                  </span>
+                  <span className={shop.ownerLinkedAt ? "tag ok" : "tag"}>
+                    {shop.ownerLinkedAt ? ownerLineWords.linkedTag : ownerLineWords.notLinkedTag}
                   </span>
                   {shopDeletion?.state === "awaiting_owner" && (
                     <span className="tag warn">{shopDataWords.waitingTag(shop.ownerName)}</span>
@@ -400,6 +422,17 @@ export function OpsConsole() {
                   onClick={() => setTab("data")}
                 >
                   {shopDataWords.tab}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-owner"
+                  className="tab"
+                  aria-selected={tab === "owner"}
+                  aria-controls="panel-owner"
+                  onClick={() => setTab("owner")}
+                >
+                  {ownerLineWords.tab}
                 </button>
                 {shop?.template && (
                   <button
@@ -475,9 +508,13 @@ export function OpsConsole() {
                     reloadMessages();
                     reloadActions();
                   }}
+                  onShopChanged={shops.reload}
+                  onForget={forget}
                 />
               ) : tab === "payments" ? (
                 <PaymentsTab key={shop.tenant} shop={shop} />
+              ) : tab === "owner" ? (
+                <OwnerLineTab key={shop.tenant} shop={shop} onChanged={shops.reload} />
               ) : (
                 <ShopDataTab
                   key={shop.tenant}

@@ -17,6 +17,7 @@
     "@cloudflare/vitest-plugin": "1.9.2",
     "@cloudflare/workers-types": "5.20261125.1",
     "@manut/remote-channel": "workspace:*",
+    "fast-check": "4.11.0",
     "typescript": "7.0.2",
     "vitest": "5.1.1",
     "wrangler": "^4.168.0"
@@ -26,6 +27,7 @@
     "@manut/approval-core": "workspace:*",
     "@manut/books": "workspace:*",
     "@manut/format": "workspace:*",
+    "@manut/mask-secrets": "workspace:*",
     "@manut/member-grants": "workspace:*",
     "@manut/people-rules": "workspace:*",
     "@manut/routine-rules": "workspace:*",

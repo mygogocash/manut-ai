@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeClient } from "../lib/bridge";
 import { ALL_CAPABILITIES, NO_CAPABILITIES } from "./adapter";
 import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
-import { can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime } from "./index";
+import { answersOnSend, can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime } from "./index";
 import { MockRuntime } from "./mock";
 import { RUNTIME_KEY } from "./setting";
 
@@ -30,8 +30,16 @@ describe("the runtime this computer chose", () => {
     expect(runtimeCapabilities(CONNECTED)).toEqual(HTTP_CAPABILITIES);
   });
 
+  it("says only Connected answers a message before the message's request ends, so only its chats show a member writing while one is on its way", () => {
+    expect(answersOnSend(CONNECTED)).toBe(true);
+    // the demo, and a runtime on this computer, take a message at once: their turns say when a member works
+    expect(answersOnSend()).toBe(false);
+    win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:5308/?token=e2e" };
+    expect(answersOnSend()).toBe(false);
+  });
+
   it("shows the shop's schedules when connected, and none of the groups only a runtime on this computer has", () => {
-    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false });
+    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false });
   });
 
   it("is still the WebSocket adapter when the page names a URL (the e2e suite), whatever was chosen", () => {
@@ -76,8 +84,10 @@ describe("createRuntime", () => {
   });
 
   it("hides the feature groups the in-process runtime does not have, and shows them for a full runtime", () => {
-    expect(runtimeCapabilities()).toEqual(NO_CAPABILITIES);
+    expect(runtimeCapabilities()).toEqual({ ...NO_CAPABILITIES, models: true });
     for (const f of ["elsewhere", "automations", "plugins", "restart", "accounts"] as const) expect(can(f), f).toBe(false);
+    // the demo names models for its members, so its chat box has the model menu
+    expect(can("models")).toBe(true);
     win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:1/?token=x" };
     expect(runtimeCapabilities()).toEqual(ALL_CAPABILITIES);
     expect(can("plugins")).toBe(true);

@@ -67,7 +67,7 @@ export interface WaitingAsk {
 }
 
 /** The ask a sample request is, for the person's role at its shop. */
-export function askEvent(bot: string, shop: ShopRow, kind: ApprovalKind, id: string, command: string, asked: number, passed: PassedOnNote | null): EventOf<"approval.request"> {
+function askEvent(bot: string, shop: ShopRow, kind: ApprovalKind, id: string, command: string, asked: number, passed: PassedOnNote | null): EventOf<"approval.request"> {
   const decides = mayDecide(shop.role, kind);
   const named: AskShop = { id: shop.id, name: shop.name, owner: shop.owner, role: shop.role };
   return {

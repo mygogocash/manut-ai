@@ -158,6 +158,25 @@ describe("the Your Mac tab", () => {
     expect(document.querySelector("[data-greyed]")).not.toBeNull();
   });
 
+  it("turns on and off being told when the Mac needs the person, saying what the notification holds (item 78d)", async () => {
+    const practice = show();
+    await pairInPractice(practice);
+    const toggle = screen.getByRole("switch", { name: m.notifyTitle });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText(m.notifyBody)).toBeTruthy();
+    expect(m.notifyBody).toContain(m.pushTitle);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByRole("switch", { name: m.notifyTitle }).getAttribute("aria-checked")).toBe("true"));
+    expect(await practice.push!.current()).not.toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: m.notifyTitle }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: m.notifyTitle }).getAttribute("aria-checked")).toBe("false"));
+    expect(await practice.push!.current()).toBeNull();
+    // Not inside a chat: it belongs to the Mac, not to one of its chats.
+    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    await screen.findByRole("button", { name: m.allowOnce });
+    expect(screen.queryByRole("switch", { name: m.notifyTitle })).toBeNull();
+  });
+
   it("forgets the Mac after saying what that removes, and keeps nothing of a chat anywhere", async () => {
     window.history.replaceState(null, "", "/app/#mac");
     const practice = show();
@@ -183,5 +202,66 @@ describe("a question's answer, as the Mac reads it", () => {
     expect(answerOf(["Friday", "Saturday"], "", true)).toBe('["Friday","Saturday"]');
     expect(answerOf([], "", true)).toBeNull();
     expect(answerOf([], "", false)).toBeNull();
+  });
+});
+
+describe("Your machines with Work", () => {
+  it("lists two machines, opens the chosen one, pairs another without losing either, and keeps Forget on the chat", async () => {
+    const practice = practiceBackend({ paired: true, machines: 2, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
+    const list = await screen.findByRole("complementary", { name: m.machineList });
+    await within(list).findByRole("button", { name: /Practice Mac mini/ });
+    expect(within(list).getAllByRole("button", { name: /Online/ })).toHaveLength(2);
+    fireEvent.click(within(list).getByRole("button", { name: /Practice Mac mini/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    await screen.findByRole("button", { name: m.allowOnce });
+    expect(screen.getAllByRole("button", { name: m.forget })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: m.pairMachine }));
+    await screen.findByLabelText(m.pasteLabel);
+    expect(await practice.vault.list()).toHaveLength(2);
+  });
+  it("shows a named machine chip before Start, starts a coding thread, and sends a message there", async () => {
+    const practice = practiceBackend({ paired: true, grant: { level: "work", terminal: false, manage: false }, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
+    fireEvent.click(await screen.findByRole("button", { name: m.newThread }));
+    fireEvent.change(screen.getByLabelText(m.agent), { target: { value: "claude" } });
+    expect(screen.getByTestId("machine-chip").textContent).toBe("Freest: Practice Mac");
+    fireEvent.change(screen.getByLabelText(m.threadTitle), { target: { value: "Check receipts" } });
+    fireEvent.change(screen.getByLabelText(m.firstMessage), { target: { value: "Run the tests" } });
+    fireEvent.click(screen.getByRole("button", { name: m.start }));
+    await screen.findByRole("heading", { name: "Check receipts" });
+    fireEvent.change(await screen.findByLabelText(m.messageLabel), { target: { value: "Read the result" } });
+    fireEvent.click(screen.getByRole("button", { name: m.sendMessage }));
+    expect(await screen.findByText("Read the result")).toBeTruthy();
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+  });
+  it("shows a chat's picture from memory when asked, a raster only, and lets its address go when the chat is left", async () => {
+    const created: Blob[] = [], revoked: string[] = [];
+    // jsdom has neither, so stand-ins are laid on the real URL and taken off again when the test ends.
+    const had = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    Object.assign(URL, { createObjectURL: (blob: Blob) => { created.push(blob); return `blob:stand-in-${created.length}`; }, revokeObjectURL: (url: string) => { revoked.push(url); } });
+    const practice = practiceBackend({ paired: true, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
+    expect(screen.queryByRole("img", { name: "website.png" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: m.showPicture("website.png") }));
+    expect((await screen.findByRole("img", { name: "website.png" })).getAttribute("src")).toBe("blob:stand-in-1");
+    expect(created).toHaveLength(1);
+    expect(created[0]!.type).toBe("image/png"); expect(created[0]!.size).toBe(68);
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: m.allChats }));
+    await waitFor(() => expect(revoked).toEqual(["blob:stand-in-1"]));
+    Object.assign(URL, { createObjectURL: had.create, revokeObjectURL: had.revoke });
+  });
+  it("Watch keeps No and Stop, shows whole asks, and hides Allow and question answers", async () => {
+    const practice = practiceBackend({ paired: true, grant: { level: "watch", terminal: false, manage: false }, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    await screen.findByRole("button", { name: m.no });
+    expect(screen.getByRole("button", { name: m.stop })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: m.allowOnce })).toBeNull();
+    expect(screen.queryByRole("button", { name: m.sendAnswer })).toBeNull();
+    expect(screen.queryByRole("button", { name: m.newThread })).toBeNull();
+    expect(screen.getByText("Which day should the sale start?")).toBeTruthy();
   });
 });

@@ -16,6 +16,11 @@
 // up to it, so only the branch's own changes are new. When none of the last few such commits is an ancestor, every job
 // runs.
 //
+// A push to main or a pilot branch is measured from nearer still when it can be: from a commit another branch's green run
+// checked that the push holds, when fewer files changed since it. That is the head of an item the lead just merged, so the
+// pilot branch does not check the item again (the owner, 30 Nov 2026). Any green commit in a head's history is as safe a
+// starting point as the branch's own.
+//
 // One run per commit: a branch that CI runs on its pushes (main, pilot/*, cloud/*, and the helpers' feat/*, fix/*,
 // refactor/*, test/*, docs/*, ci/* and chore/*) is checked by that run, so the pull request's run of the same commit
 // skips every job instead of doing the work twice. A pull request from any other branch, or from a fork, has no push run
@@ -61,6 +66,10 @@ function areasOfPath(path) {
   if (path.startsWith(".claude/skills/lead-merge/scripts/")) return only("desktop");
   if (path.startsWith(".github/") || path.startsWith(".claude/") || path.startsWith(".vscode/") ||
       [".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE"].includes(path)) return flags(false);
+  // The one masker's package reaches the shell too: tasks.rs reads its patterns and its table of cases with include_str!.
+  if (path.startsWith("packages/mask-secrets/")) {
+    return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e", "rust");
+  }
   // A shared package reaches every app that imports it.
   if (path.startsWith("packages/")) return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e");
   if (path.startsWith("apps/api/")) return only("typecheck", "api");
@@ -126,6 +135,13 @@ export async function decide(run, payload, api) {
         if (typeof start === "string") return all(start);
         ({ base, diff: known, from } = start);
       } else if (base === head) return all("this commit is the one CI last passed on, and it was asked for again");
+      else if (integrates(run.branch)) {
+        known = await api(`/repos/${run.repository}/compare/${base}...${head}`);
+        if (known?.status === "ahead") {
+          const closer = await closerPoint(run, base, known, api);
+          if (closer) ({ base, diff: known, from } = closer);
+        }
+      }
     } else {
       return all(`it was started as ${run.event}`);
     }
@@ -171,6 +187,42 @@ async function startingPoint(run, api) {
     if (diff?.status === "ahead") return { base: sha, diff, from: `the newest commit CI passed on ${branch} that ${run.branch} holds` };
   }
   return `${none}, and none of the last ${Math.min(candidates.length, MOST_TRIES)} commits CI passed on main or a pilot branch is in its history`;
+}
+
+/**
+ * A nearer starting point for a push to main or a pilot branch: a commit another branch's green run checked that this
+ * push holds, with fewer files changed since it than since the branch's own last green commit. This is the lead's merge
+ * (.claude/skills/lead-merge): an item's branch holds the lead's newest commit and CI passed on its head, and merging it
+ * leaves a tree CI already checked, so measured from that head only what came after it (the plan marked, the handoff) is
+ * new, where measured from the pilot branch's own last green commit the whole item counted again (the owner, 30 Nov 2026:
+ * do not check a tree CI already passed). Any commit CI passed on that the head holds is as safe a starting point as the
+ * branch's own: its run saw every file up to it, and the comparison lists everything after it. The newest green runs are
+ * tried, a few at most, and the one with the fewest changed files wins; with none nearer, the branch's own stays.
+ *
+ * @returns {Promise<null | { base: string, diff: any, from: string }>}
+ */
+async function closerPoint(run, own, ownDiff, api) {
+  if (!Array.isArray(ownDiff.files) || ownDiff.files.length === 0) return null;
+  const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=${GREEN_RUNS_READ}`);
+  const seen = new Set([own, run.sha]);
+  const candidates = [];
+  for (const each of green?.workflow_runs ?? []) {
+    const sha = each?.head_sha;
+    if (typeof sha !== "string" || seen.has(sha) || each?.head_branch === run.branch) continue;
+    seen.add(sha);
+    candidates.push({ sha, branch: each.head_branch });
+  }
+  let best = null;
+  let fewest = ownDiff.files.length;
+  for (const { sha, branch } of candidates.slice(0, MOST_TRIES)) {
+    const diff = await api(`/repos/${run.repository}/compare/${sha}...${run.sha}`);
+    // "ahead": that commit is in the head's history. An empty list would say nothing changed, which every rule here
+    // reads as not knowing, so it is never taken as nearer.
+    if (diff?.status !== "ahead" || !Array.isArray(diff.files) || diff.files.length === 0 || diff.files.length >= fewest) continue;
+    best = { base: sha, diff, from: `the commit CI passed on ${branch} that ${run.branch} holds, nearer than its own last green one` };
+    fewest = diff.files.length;
+  }
+  return best;
 }
 
 /** GitHub's REST API with the run's own token, which reads this repository only. */

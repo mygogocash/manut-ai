@@ -49,6 +49,27 @@
   font-weight: 700;
 }
 
+/* The live line of a turn that waits on a card (item 167b): nothing is being worked on, so the spinner is a still amber dot in its place,
+   the words do not shimmer, and they are the amber of what waits on the person (--needs, the root's own: --needs-text is the sidebar's
+   and the subagent rows'). */
+.act-wait {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 11px;
+  height: 11px;
+}
+.act-wait::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--needs);
+}
+.act[data-waiting="true"] .act-tick {
+  color: var(--needs);
+}
+
 /* skill chip: the one brand-gradient element in the line */
 .act-skill {
   display: inline-flex;
@@ -150,6 +171,10 @@
   margin: 3px 0 2px 5px;
   padding: 2px 0 2px 14px;
   border-left: 1px solid var(--line);
+}
+/* a folded group the find bar reads (Activity.slot.tsx) is drawn with `hidden`, which a rule that names a display would undo */
+.act-det[hidden] {
+  display: none;
 }
 .act-step {
   display: flex;

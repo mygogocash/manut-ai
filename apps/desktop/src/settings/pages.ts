@@ -16,10 +16,13 @@ import { WorktreesPage } from "./WorktreesPage";
 import { SourceControlPage } from "./SourceControlPage";
 import { ArtifactLinksPage } from "./ArtifactLinksPage";
 import { RemotePage } from "./RemotePage";
+import { MachinesPage } from "./MachinesPage";
 import { VoicePage } from "./VoicePage";
+import { ShortcutsPage } from "./ShortcutsPage";
 import { ComputerPage } from "./ComputerPage";
 import { McpSkillsPage } from "./mcp/McpSkillsPage";
 import { WorkflowsPage } from "../workflows/WorkflowsPage";
+import { CodePreferences } from "../code/FirstVisit";
 
 /** What a page's component is given: the page as it was asked for, before an old id was turned into its new page. */
 export type PageViewProps = { page: string };
@@ -33,17 +36,23 @@ export type Page = { id: string; label: Key; icon: IconName; where: "everyday" |
 
 /** Providers opens at its accounts when asked for `accounts`, the id of the page it took in with item 74. */
 const ProvidersView = ({ page }: PageViewProps) => createElement(ProvidersPage, { focus: page === "accounts" ? "accounts" : undefined });
+const CodeView = () => createElement(CodePreferences);
 
 /** Every App page, in the order Settings' list shows each part's pages. */
 export const PAGES: Page[] = [
   // drawn by Settings.slot.tsx itself (GeneralPage), which is also what an id it does not know shows
   { id: "general", label: "set.general", icon: "gear", where: "everyday" },
+  // every keyboard shortcut by group: set, add, remove and reset a key, kept on this Mac only (item 99, ShortcutsPage.tsx)
+  { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", view: ShortcutsPage },
   // the chat box's microphone and voice mode: the language spoken, this Mac or Apple, the voice (VoicePage.tsx)
   { id: "voice", label: "set.voice", icon: "mic", where: "everyday", view: VoicePage },
   // reaching this Mac from a paired phone: the switch behind a consent sheet, off by default, pairing with the typed code,
   // the paired phones and Unpair (item 78b, RemotePage.tsx). An owner's page, not a developer's, so it is not under the hood.
   { id: "remote", label: "set.remote", icon: "smartphone", where: "everyday", view: RemotePage },
+  // the machines this desktop paired with: each one's state, Pair a machine, Forget and Revoke (item 108e, MachinesPage.tsx)
+  { id: "machines", label: "set.machines", icon: "hard-drive", where: "everyday", view: MachinesPage },
   { id: "terminal", label: "set.terminal", icon: "terminal", where: "hood", view: TerminalPage },
+  { id: "code", label: "codevisit.settings", icon: "laptop", where: "hood", view: CodeView },
   // every coding agent: on or off, its program, home, arguments and variables; your own agents; the accounts (item 74)
   { id: "providers", label: "set.providers", icon: "cube", where: "hood", view: ProvidersView },
   // computer use: the two macOS permissions, read without asking, and what the agent may look at and do (ComputerPage.tsx)

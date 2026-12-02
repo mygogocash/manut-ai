@@ -1,15 +1,16 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
-import { ApiError, useApi, type GateMeasure, type GateShop, type NewSubscriptionPayment, type PilotGate,
-  type SubscriptionPayment } from "../api";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { ApiError, useApi, type CheckoutLink, type GateLeftOut, type GateMeasure, type GateShop, type NewSubscriptionPayment,
+  type PilotGate, type SubscriptionPayment } from "../api";
 import { formatBaht, formatDate, formatStamp, parseBahtToSatang } from "../format";
+import { CopyButton } from "./CopyButton";
 import { useLoad } from "./useLoad";
-import { errorText, gateWords, isAuthError, subscriptionErrorText } from "./words";
+import { errorText, gateWords, isAuthError, paymentLinkErrorText, subscriptionErrorText } from "./words";
 
 /// The Pilot gate: the roadmap's Phase 1 gate as the API measures it (`GET /v1/admin/pilot/gate`), for every shop at
 /// once rather than the one chosen in the side menu. The main column says where the pilot stands: the status, the
 /// two shares against their lines, and each shop's trial, payment and activity. The side column records a shop's
-/// own payment to Manut AI, which is what the paid share counts; customers' order payments stay in each shop's
-/// PromptPay tab.
+/// own payment to Manut AI, which is what the paid share counts, and, while the stripePayments switch is on, makes a
+/// Stripe payment link for it; customers' order payments stay in each shop's PromptPay tab.
 
 export function GateView({ onForget }: { onForget: () => void }) {
   const api = useApi();
@@ -71,6 +72,7 @@ export function GateView({ onForget }: { onForget: () => void }) {
               />
             </div>
             <CohortTable gate={data} onChanged={gate.reload} />
+            {data.leftOut && data.leftOut.length > 0 ? <LeftOutList shops={data.leftOut} /> : null}
           </div>
           <aside className="side2" aria-label={gateWords.sideLabel}>
             {data.shops.length > 0 ? (
@@ -267,6 +269,43 @@ function ShopRow({ shop, rules, measuredAt, onChanged }: { shop: GateShop; rules
   );
 }
 
+/// The shops the gate leaves out, each with why: from the moment its owner said yes to deleting its data, a shop has no
+/// row above and is not in either share, so a share that moved says why here (docs/pilot-api.md, "The pilot gate"). A
+/// deletion that has not finished is finished from the shop's own page, as anywhere else in the console.
+function LeftOutList({ shops }: { shops: GateLeftOut[] }) {
+  return (
+    <section aria-labelledby="gate-left-title" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div className="band">
+        <h2 id="gate-left-title" className="h2" style={{ fontSize: 13, color: "inherit" }}>
+          {gateWords.leftOutTitle}
+        </h2>
+        <span>{gateWords.leftOutNote(shops.length)}</span>
+      </div>
+      <p className="hint" style={{ padding: "0 10px", margin: 0 }}>
+        {gateWords.leftOutHint}
+      </p>
+      <ul aria-labelledby="gate-left-title" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {shops.map((shop) => (
+          <li key={shop.tenant} className="rowl"
+            style={{ flexWrap: "nowrap", alignItems: "flex-start", borderTop: "1px solid var(--line)" }}>
+            <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                <strong style={{ fontWeight: 500, overflowWrap: "anywhere" }}>{shop.name}</strong>
+                <span className={shop.deletedAt ? "tag" : "tag warn"}>
+                  {shop.deletedAt ? gateWords.leftOutDeleted(shop.deletedAt) : gateWords.leftOutDeleting}
+                </span>
+              </span>
+              <span className="mut" style={{ fontSize: 12.5 }}>
+                {gateWords.leftOutWhy(shop)}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /// Counts a shop its owner made in the cohort, or leaves it out again: the operator's call, once they have spoken with its
 /// owner as the pilot's owners were spoken with. The gate is read again after it, so every share says what the API holds.
 function CohortButton({ shop, onChanged }: { shop: GateShop; onChanged: () => void }) {
@@ -445,6 +484,7 @@ function RecordSubscription({ gate, onRecorded }: { gate: PilotGate; onRecorded:
           </button>
         </div>
       </form>
+      <PaymentLink tenant={tenant} shopName={shopName} priceSatang={gate.rules.priceSatang} />
       <section aria-labelledby="sub-list-title" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         <div className="band">
           <h2 id="sub-list-title" className="h2" style={{ fontSize: 13, color: "inherit" }}>
@@ -460,6 +500,90 @@ function RecordSubscription({ gate, onRecorded }: { gate: PilotGate; onRecorded:
         />
       </section>
     </>
+  );
+}
+
+/// A Stripe payment link for the chosen shop's subscription (docs/pilot-api.md, "Stripe payment links"), under the slip
+/// form, which stays as the fallback. It is drawn only while the stripePayments switch reads on: off, or not read, it is
+/// not there at all, so nobody is offered what the API would refuse. Making a link sends it to nobody: the page says so,
+/// and the operator hands the link to the owner. Once Stripe confirms the payment it shows in the list below, by Stripe.
+function PaymentLink({ tenant, shopName, priceSatang }: { tenant: string; shopName: string; priceSatang: number }) {
+  const api = useApi();
+  const flags = useLoad(() => api.getFlags(), "flags");
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState<CheckoutLink | null>(null);
+  const [failed, setFailed] = useState<{ tenant: string; text: string } | null>(null);
+  // The first press wins: state lands after a render, so a second press in the same moment would still find the button
+  // enabled and make a second link. This closes that gap at once.
+  const inFlight = useRef(false);
+
+  async function make() {
+    if (inFlight.current || !tenant) return;
+    const asked = tenant;
+    inFlight.current = true;
+    setBusy(true);
+    setMade(null);
+    setFailed(null);
+    try {
+      setMade(await api.createSubscriptionCheckout(asked));
+    } catch (err) {
+      setFailed({ tenant: asked, text: paymentLinkErrorText(err) });
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (!flags.data?.stripePayments) return null;
+  // A link, or why none was made, is one shop's: under another shop's name it is not shown, even when the answer arrives
+  // after the operator chose that other shop.
+  const shown = made?.tenant === tenant ? made : null;
+  const error = failed?.tenant === tenant ? failed.text : null;
+  return (
+    <section aria-labelledby="link-title" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <h2 id="link-title" className="h2">
+        {gateWords.linkTitle}
+      </h2>
+      <p className="hint" style={{ margin: 0 }}>
+        {gateWords.linkHint(shopName, priceSatang)}
+      </p>
+      {shown && (
+        <div className="field">
+          <label htmlFor="link-url">{gateWords.linkLabel(shopName)}</label>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              id="link-url"
+              className="input"
+              readOnly
+              spellCheck={false}
+              value={shown.url}
+              onFocus={(event) => event.currentTarget.select()}
+              style={{ flex: "1 1 12rem", minWidth: 0 }}
+            />
+            <CopyButton text={shown.url} what={gateWords.linkCopyWhat(shopName)} />
+          </div>
+          <div className="help" role="status">
+            {gateWords.linkMade(shopName, shown.expiresAt)}
+          </div>
+        </div>
+      )}
+      {error && (
+        <div className="banner err" role="alert">
+          <span className="grow">{error}</span>
+        </div>
+      )}
+      <div>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || !tenant}
+          aria-busy={busy ? true : undefined}
+          onClick={() => void make()}
+        >
+          {busy ? gateWords.linkMaking : gateWords.linkButton(shopName)}
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -501,7 +625,7 @@ function SubscriptionList({
           style={{ flexWrap: "nowrap", alignItems: "flex-start", borderTop: "1px solid var(--line)" }}
         >
           <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <span>{gateWords.listItem(payment.amountSatang, payment.slipRef)}</span>
+            <span>{gateWords.listItem(payment.amountSatang, payment.slipRef, payment.source)}</span>
             <span className="mut" style={{ fontSize: 12.5 }}>
               {gateWords.listWhen(payment.confirmedAt, measuredAt)}
             </span>

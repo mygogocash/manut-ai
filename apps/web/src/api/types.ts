@@ -75,7 +75,48 @@ export type Shop = {
   consent: boolean;
   deletion?: DeletionRequest;
   deleting?: Deleting;
+  /// When the owner linked their LINE to Manut AI's account; absent while not linked. Who they are on LINE is
+  /// never shown to operators.
+  ownerLinkedAt?: string;
 };
+
+/// Where the owner's card about one reply stands on LINE (docs/pilot-api.md, "Owner messages on LINE"): being
+/// pushed, taken by LINE, refused by LINE (nothing arrived), or not answered (it may have arrived).
+export type OwnerCardState = "sending" | "sent" | "failed" | "unknown";
+
+/// `reason` says why the latest push did not go through, as the API's code: `provider_429`, `provider_unreachable`,
+/// `account_not_set` and so on. Every push for one reply carries the same retry key, so LINE shows the card once.
+export type OwnerCard = {
+  state: OwnerCardState;
+  attempts: number;
+  lastTriedAt: string;
+  sentAt?: string;
+  reason?: string;
+};
+
+/// Manut AI's own LINE Official Account, as operators see it: never its secrets.
+export type OwnerLineAccount = {
+  channelId: string;
+  botUserId: string;
+  /// The ID owners type to add the account as a friend, like "@manutai".
+  basicId?: string;
+  webhookUrl: string;
+  connectedAt: string;
+};
+
+/// Whether owner messages on LINE are on (the `ownerLine` flag) and which account sends them.
+export type OwnerLineStatus = { enabled: boolean; account: OwnerLineAccount | null };
+
+export type NewOwnerLineAccount = {
+  channelId: string;
+  botUserId: string;
+  channelSecret: string;
+  channelAccessToken: string;
+  basicId?: string;
+};
+
+/// A one-time code for a shop's owner: eight digits, answered once, working once for 30 minutes.
+export type OwnerLinkCode = { code: string; expiresAt: string };
 
 export type InboundMessage = {
   id: string;
@@ -97,6 +138,8 @@ export type ReplyAction = {
   decidedAt?: string;
   dispatchedAt?: string;
   approvalUrl: string;
+  /// The card about this reply sent to the owner on LINE, once one was tried.
+  ownerCard?: OwnerCard;
 };
 
 export type Payment = {
@@ -109,14 +152,18 @@ export type Payment = {
   confirmedAt: string;
 };
 
-/// The shop's own payment to Manut AI, recorded once the money is seen in Manut AI's bank account. `slipRef` is the
-/// reference printed on the bank slip; one slip is recorded once per shop.
+/// The shop's own payment to Manut AI, recorded by an operator once the money is seen in Manut AI's bank account, or by
+/// Stripe's webhook once Stripe confirms a payment link was paid (docs/pilot-api.md, "Stripe payment links"). `slipRef` is
+/// the reference printed on the bank slip, or a Stripe payment's PaymentIntent id (`pi_…`); one slip is recorded once per
+/// shop, whichever way it arrived. `source` and `checkoutId` are there only for a Stripe payment.
 export type SubscriptionPayment = {
   id: string;
   tenant: string;
   amountSatang: number;
   slipRef: string;
   slipNote?: string;
+  source?: "stripe";
+  checkoutId?: string;
   confirmedAt: string;
 };
 
@@ -125,6 +172,18 @@ export type NewSubscriptionPayment = {
   amountSatang: number;
   slipRef: string;
   slipNote?: string;
+};
+
+/// A Stripe payment link an operator made for a shop's subscription (`POST /v1/admin/pilot/subscription-checkouts`): Stripe's
+/// own page, where the owner pays the gate's price by PromptPay or card, until `expiresAt`. Making one sends it to nobody.
+export type CheckoutLink = {
+  checkoutId: string;
+  tenant: string;
+  url: string;
+  amountSatang: number;
+  currency: string;
+  createdAt: string;
+  expiresAt: string;
 };
 
 /// "not_yet" before day 14, and on day 14 until a decision in its window arrives or the day ends.
@@ -159,10 +218,24 @@ export type GateMeasure = { count: number; percent: number | null; thresholdPerc
 
 export type GateStatus = "not_enough_data" | "on_track" | "below_line";
 
+/// A shop the gate leaves out and names instead of counting, and why (docs/pilot-api.md, "The pilot gate"). The one reason
+/// is that its owner said yes to deleting its data, which takes it out of the count from that yes.
+export type GateLeftOut = {
+  tenant: string;
+  name: string;
+  reason: "deletion_confirmed";
+  /// When its owner said yes, which is when it left the count.
+  confirmedAt: string;
+  /// When its deletion finished; absent until the API's record of it says so.
+  deletedAt?: string;
+};
+
 export type PilotGate = {
   asOf: string;
   rules: { trialDays: number; priceSatang: number; activeWindowDays: number };
   shops: GateShop[];
+  /// Shops left out, oldest yes first. An API from before shops were left out this way sends none, which reads as none.
+  leftOut?: GateLeftOut[];
   cohort: { counted: number; paid: GateMeasure; active: GateMeasure; status: GateStatus };
 };
 
@@ -195,11 +268,34 @@ export type NewAnswer = { tenant: string; questionId: string; text: string };
 export type NewLineConnection = {
   tenant: string;
   channelId: string;
-  botUserId: string;
+  /// The bot's own user id. Left out, the API asks LINE for it with the token (`GET /v2/bot/info`), which is what the
+  /// console does: LINE's Developers Console shows a channel's id, secret and token, but not this.
+  botUserId?: string;
   channelSecret: string;
   channelAccessToken: string;
 };
 export type CreatedLineConnection = { connectionId: string; webhookUrl: string };
+
+/// The operator's switches (`GET` and `PUT /v1/admin/flags`; docs/turning-on.md): each capability's kill switch as the API
+/// reads it now, the operator's own record where there is one and else the environment's default. Every one is off until
+/// someone turns it on, and turning one off stops that work at once, with no deploy.
+export type FeatureFlags = {
+  officeCloud: boolean;
+  officeRoutines: boolean;
+  officeExternalWrites: boolean;
+  officeInbound: boolean;
+  officeSharing: boolean;
+  shopFeed: boolean;
+  artifactLinks: boolean;
+  skillLinks: boolean;
+  buddyChat: boolean;
+  /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): Manut AI's cards and morning brief to linked owners.
+  ownerLine: boolean;
+  /// Stripe payment links for the shop's subscription (docs/pilot-api.md, "Stripe payment links"): the Pilot gate page's
+  /// Payment link, and Stripe's confirmations recorded as payments. The slip form works either way.
+  stripePayments: boolean;
+};
+export type FeatureFlag = keyof FeatureFlags;
 
 export type NewReply = { tenant: string; messageId: string; text: string };
 export type ProposedReply = { taskId: string; actionId: string; approvalUrl: string; expiresAt: string };
@@ -278,20 +374,20 @@ export type AuditQuery = { before?: string; limit?: number };
 /// What Buddy's team knows about a shop (docs/pilot-api.md, "Memory"). The facts, where each came from and the owner's
 /// say over them are `@manut/shop-memory`'s own shapes, so the console, the practice-mode fake and the API cannot
 /// disagree about them.
-export type { Fact, FactSource, FactStatus } from "@manut/shop-memory";
+export type { Fact, FactSource } from "@manut/shop-memory";
 
 /// Every fact the team holds for the shop, waiting ones included and oldest first, and how many texts it was told to
 /// forget. The fingerprints of those are never sent.
 export type Memory = { tenant: string; facts: Fact[]; forgottenCount: number };
 
 /// The owner's own fact, confirmed at once. `text` is 1 to 280 characters.
-export type NewFact = { tenant: string; text: string };
+type NewFact = { tenant: string; text: string };
 
 /// A fact the owner has a say over: "It's true" or Forget.
-export type FactRef = { tenant: string; id: string };
+type FactRef = { tenant: string; id: string };
 
 /// The owner's correction: new words for a fact.
-export type FactCorrection = { tenant: string; id: string; text: string };
+type FactCorrection = { tenant: string; id: string; text: string };
 
 /// The one account an invite or a helper is bound to (docs/pilot-api.md, "Helpers"): a LINE account id, compared exactly,
 /// or an email, compared without case.
@@ -299,7 +395,7 @@ export type Identity = { kind: "line"; id: string } | { kind: "email"; address: 
 
 /// `expired` is an invite never used in its 7 days. The API reads it from the clock, so a pending invite turns expired
 /// by itself.
-export type InviteStatus = "pending" | "used" | "revoked" | "expired";
+type InviteStatus = "pending" | "used" | "revoked" | "expired";
 
 export type InviteView = {
   id: string;
@@ -329,7 +425,7 @@ export type AwayView = { helperId: string; name: string; until: string; inForce:
 
 /// A note a helper passed on to the owner with a request they may not decide. `kind` is the request's approval-core kind;
 /// a kind this console does not know yet is shown as it is, so it is kept a string.
-export type PassedOnItem = { requestId: string; kind: string; by: string; name: string; note: string; at: string };
+type PassedOnItem = { requestId: string; kind: string; by: string; name: string; note: string; at: string };
 
 /// The account linked as a shop's owner (docs/several-shops.md), as the people list shows it: the link's id, which the audit
 /// log and the owner's decisions name; when the operator linked it; and how many devices have it signed in, one owner session
@@ -350,11 +446,11 @@ export type People = {
 };
 
 /// `name` is 1 to 80 characters once trimmed.
-export type NewInvite = { tenant: string; name: string; identity: Identity };
-export type InviteRef = { tenant: string; inviteId: string };
-export type HelperRef = { tenant: string; helperId: string };
+type NewInvite = { tenant: string; name: string; identity: Identity };
+type InviteRef = { tenant: string; inviteId: string };
+type HelperRef = { tenant: string; helperId: string };
 /// `until` is any time the API can read, in the future.
-export type NewAway = { tenant: string; helperId: string; until: string };
+type NewAway = { tenant: string; helperId: string; until: string };
 
 /// The invite as it now stands, and the link for the operator to copy: the API never sends it.
 export type CreatedInvite = { invite: InviteView; inviteUrl: string };
@@ -365,7 +461,7 @@ export type HelperRemoval = { removed: string; sessionsEnded: number; invitesRev
 
 /// The code the owner's app shows (`XXXX-XXXX`), as the operator typed it, and the shop it links the owner's account to. The
 /// API reads any case, with or without the dash or spaces, and O, I and L as 0, 1 and 1.
-export type NewOwnerLink = { tenant: string; code: string };
+type NewOwnerLink = { tenant: string; code: string };
 
 /// What linking answered: the link, which the people list then shows. The account itself is never named.
 export type LinkedOwner = { tenant: string; ownerAccount: { id: string; linkedAt: string } };
@@ -379,7 +475,7 @@ export type UnlinkedOwner = { tenant: string; unlinked: string; sessionsEnded: n
 export type EmailCodeSent = { sent: true; expiresIn: number; resendIn: number };
 
 /// `POST /v1/auth/exchange` with `provider: "email"`. `deviceId` is 1 to 128 characters; the code is six digits.
-export type EmailExchange = { email: string; code: string; deviceId: string };
+type EmailExchange = { email: string; code: string; deviceId: string };
 
 /// A signed-in session of the lifted auth, the same as Sign in with Apple's: the access token is sent as
 /// `Authorization: Bearer <accessToken>` and lasts `expiresIn` seconds (3600). `tenant` is the identity's own,
@@ -387,7 +483,7 @@ export type EmailExchange = { email: string; code: string; deviceId: string };
 export type EmailSignIn = { accessToken: string; refreshToken: string; csrf: string; expiresIn: number; tenant: string };
 
 /// A helper session for one shop (docs/people.md, "The helper's session"): `mhs1.` and the shop, 30 days, no refresh.
-export type HelperSession = { accessToken: string; expiresAt: string };
+type HelperSession = { accessToken: string; expiresAt: string };
 
 /// What a signed-in accept of an invite may hear (docs/pilot-api.md, "A helper's own routes"). Only `joined` and
 /// `wrong_account` name the shop, and `wrong_account` says only which kind of account the invite is for, never its value.
@@ -406,13 +502,13 @@ export type JoinAnswer =
 
 /// The two credentials an accept needs: the person's signed-in session, and the invite token from the link. The token
 /// travels only in the body, as `{ token }`, never in a URL.
-export type InviteAcceptance = { accessToken: string; inviteToken: string };
+type InviteAcceptance = { accessToken: string; inviteToken: string };
 
 /// The owner's web app (docs/web-app.md; docs/pilot-api.md, "The web app's session"). Its session lives in cookies the
 /// API sets and the page cannot read, so nothing here carries or answers a credential.
 
 /// A sign-in with a code sent by email, exactly as `POST /v1/web/sign-in` takes it.
-export type WebSignIn = { email: string; code: string };
+type WebSignIn = { email: string; code: string };
 
 /// One shop the signed-in person is in, as `POST /v1/web/shops` names it: its owner, the person's role there, the id their
 /// decisions there name (the linked account's or the helper's), and whether a session for it is ready.
@@ -444,7 +540,7 @@ export type WebAnswer = { status: number; body: unknown };
 export type ModelCapOverride = { capSatang: number; setAt: string; setBy: string | null };
 
 /// Where a shop's cap comes from: an operator's override for that shop, or the default every shop without one gets.
-export type ModelCapSource = "override" | "default";
+type ModelCapSource = "override" | "default";
 
 /// One model call as the meter records it (docs/model-gateway.md, "The metering record"). `at` is when its budget was
 /// reserved. `millisatang` is the exact cost in thousandths of a satang, and `satang` is that rounded up, for reading.
@@ -474,7 +570,7 @@ export type ModelCounts = { ok: number; failed: number; unreadable: number; aban
 export type ModelCrossing = { percent: number; at: string; capSatang: number; spentSatang: number; spentMillisatang: number };
 
 /// One shop on the list of shops near or at their caps: the highest threshold its month has reached, and each crossing.
-export type ModelAlertShop = { tenant: string; percent: number; crossings: ModelCrossing[] };
+type ModelAlertShop = { tenant: string; percent: number; crossings: ModelCrossing[] };
 
 /// `GET /v1/admin/model/alerts`: this Bangkok month's shops at their caps, then those near them, the latest to cross first
 /// within each, across all shops, read from one record. `truncated` is true when the month had more than one read lists.
@@ -561,8 +657,8 @@ export type Outpost = {
 
 /// Who may use a sign-in from now on: one or more of `SIGN_IN_MEMBERS`, no repeat, in the order they are sent.
 export type NewSignInMembers = { tenant: string; signInId: string; members: string[] };
-export type SignInRef = { tenant: string; signInId: string };
-export type OutpostRef = { tenant: string; outpostId: string };
+type SignInRef = { tenant: string; signInId: string };
+type OutpostRef = { tenant: string; outpostId: string };
 
 /// What removing a sign-in answers. The password is deleted with it, and a grant issued for it is refused at its redeem.
 export type SignInRemoval = { removed: true; signInId: string };
@@ -684,7 +780,7 @@ export const MAX_ROUTINES = 50;
 
 /// What a job is: a reply to a customer's message, a post about a topic, yesterday's sales summary, or a month of the books
 /// appended to the owner's Google Sheet once the owner approves its rows.
-export type WorkerJobKind = "reply" | "post" | "daily_summary" | "books_sheet";
+type WorkerJobKind = "reply" | "post" | "daily_summary" | "books_sheet";
 
 /// How a worker's job stands. `failed` carries the code the job ended with, which this console puts in words and shows as it
 /// is when it does not know the code yet. `handed_over` is a job passed on to a member who has not taken it up; a job passed
@@ -769,7 +865,15 @@ export interface PilotApi {
   /// `POST /v1/admin/questions/answer`: the owner's answer, relayed by the operator, becomes the owner's own fact. Rejects
   /// with 409 `already_answered`, 404 `not_found`, 400 `invalid_text`, or memory's 409 `already_known` or `full`.
   answerQuestion(input: NewAnswer): Promise<ShopQuestion>;
+  /// `POST /v1/admin/pilot/line-connections`: the shop's LINE channel, its secret and token sealed in the shop's vault and
+  /// never answered back. Rejects with 400 `line_token_rejected` when LINE refuses the token, 503 `line_unavailable` when
+  /// LINE cannot be asked which bot it is, and 400 `invalid_request`; in each case nothing is stored.
   createLineConnection(input: NewLineConnection): Promise<CreatedLineConnection>;
+  /// `GET /v1/admin/flags`: every switch as it stands now.
+  getFlags(): Promise<FeatureFlags>;
+  /// `PUT /v1/admin/flags` naming one switch: turns it on or off at once, for every shop on this API, then reads the switches
+  /// again, since the write answers only the operator's own record and not what each switch now reads.
+  setFlag(flag: FeatureFlag, on: boolean): Promise<FeatureFlags>;
   listMessages(tenant: string): Promise<InboundMessage[]>;
   proposeReply(input: NewReply): Promise<ProposedReply>;
   listActions(tenant: string): Promise<ReplyAction[]>;
@@ -789,6 +893,10 @@ export interface PilotApi {
   /// already recorded for the shop.
   recordSubscriptionPayment(input: NewSubscriptionPayment): Promise<SubscriptionPayment>;
   listSubscriptionPayments(tenant: string): Promise<SubscriptionPayment[]>;
+  /// `POST /v1/admin/pilot/subscription-checkouts`: a Stripe payment link for the shop's subscription, at the gate's price.
+  /// Sends nothing to anyone. Rejects with 403 `feature_disabled` while `stripePayments` is off, 503 `not_configured` naming
+  /// the missing setting, and `stripe_*` when Stripe refused or could not be reached (a refusal's `stripeCode` says why).
+  createSubscriptionCheckout(tenant: string): Promise<CheckoutLink>;
   /// The Phase 1 gate: every shop's trial, payment and activity, and the cohort against the gate's two lines.
   getGate(): Promise<PilotGate>;
   /// `POST /v1/admin/pilot/gate/cohort`: counts a shop its owner made in the gate's cohort, or leaves it out again. Rejects
@@ -837,7 +945,8 @@ export interface PilotApi {
   /// the shop there.
   linkOwner(input: NewOwnerLink): Promise<LinkedOwner>;
   /// `POST /v1/admin/shops/owner/unlink`: the account is signed out of the shop on every device in the same step. Rejects
-  /// with 400 `tenant_required` or `invalid_request`, 404 `shop_not_found` or `not_linked`, and 503 `shops_unavailable`.
+  /// with 400 `tenant_required` or `invalid_request`, 404 `shop_not_found` or `not_linked`, 409 `shop_deleting` (the owner
+  /// said yes to deleting the shop themselves, and that deletion is under way), and 503 `shops_unavailable`.
   unlinkOwner(input: { tenant: string }): Promise<UnlinkedOwner>;
 
   /// `GET /v1/admin/model/usage`: a shop's model spend, cap and calls for one Bangkok month (`YYYY-MM`), the current
@@ -942,6 +1051,23 @@ export interface PilotApi {
   webDecide(input: WebDecision): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+
+  /// Owner messages on LINE (docs/pilot-api.md): whether they are on, and Manut AI's own account.
+  getOwnerLine(): Promise<OwnerLineStatus>;
+  /// Sets Manut AI's account; the secrets go into the vault and never come back.
+  setOwnerLineAccount(input: NewOwnerLineAccount): Promise<OwnerLineAccount>;
+  /// A new code for the shop's owner to send to Manut AI's account, retiring the shop's previous one. Rejects with
+  /// 403 `feature_disabled` while owner messages are off and 409 `account_not_set` before the account exists.
+  createOwnerLinkCode(tenant: string): Promise<OwnerLinkCode>;
+  /// `POST /v1/admin/pilot/owner-line/unlink`: stops cards and briefs to the shop's owner on LINE until linked again;
+  /// `unlinked` is false when nobody was linked. Not `unlinkOwner`, which unlinks the owner's signed-in account.
+  unlinkOwnerLine(tenant: string): Promise<{ unlinked: boolean }>;
+  /// Pushes the owner's card for a reply that still waits again, under the same retry key. Rejects with 409
+  /// `reply_not_waiting`, `owner_not_linked` or `card_sending`, and 404 `reply_not_found`.
+  retryOwnerCard(tenant: string, actionId: string): Promise<OwnerCard>;
+  /// `POST /v1/inbound/owner-line`. Called by LINE, not by these pages; here so local tools and tests can deliver a
+  /// signed webhook to Manut AI's account. Resolves on 200, rejects with 401 or 404.
+  deliverOwnerLineWebhook(rawBody: string, signature: string): Promise<void>;
 }
 
 /// What an error answer carried besides its code, kept so the screens can say exactly what happened.
@@ -960,6 +1086,10 @@ export type ApiErrorDetails = {
   retryAfter?: number;
   /// How many more tries a sign-in code takes, on a 401 `wrong_code`. At 0 the code has ended.
   triesLeft?: number;
+  /// The switch that is off, on a 403 `feature_disabled` (the API's own name for it, such as `officeCloud`).
+  feature?: string;
+  /// Stripe's own error code, on a 502 `stripe_refused` from a payment link (such as `amount_too_small`).
+  stripeCode?: string;
 };
 
 /// An answer other than success. `status` is 0 when the request never got an answer. `code` is the
@@ -976,6 +1106,8 @@ export class ApiError extends Error {
   readonly setting: string | undefined;
   readonly retryAfter: number | undefined;
   readonly triesLeft: number | undefined;
+  readonly feature: string | undefined;
+  readonly stripeCode: string | undefined;
 
   constructor(status: number, code: string, view?: ApprovalView, details: ApiErrorDetails = {}) {
     super(`${status} ${code}`);
@@ -990,5 +1122,7 @@ export class ApiError extends Error {
     this.setting = details.setting;
     this.retryAfter = details.retryAfter;
     this.triesLeft = details.triesLeft;
+    this.feature = details.feature;
+    this.stripeCode = details.stripeCode;
   }
 }

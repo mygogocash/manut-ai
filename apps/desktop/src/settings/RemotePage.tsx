@@ -4,17 +4,26 @@
 // once; the paired phones with Unpair; and, while a phone is connected, one quiet line saying so. Nothing else in the
 // app changes.
 //
+// Each paired phone also shows what it may do from afar, Watch, Answer or Work (remote/levels.ts), and the person
+// sets it here; it applies to that phone's next request. Work is offered with 108c; its extra permissions wait for their requests
+// exist; a phone whose record already holds one (kept by a later build) shows it, and can be narrowed.
+//
 // `RemoteView` draws a given state so a test can draw it; `RemotePage` reads the app's RemoteMac (remote/state.ts).
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import "./remote.css";
 import { type Key, locale, t } from "../i18n";
 import { Toggle } from "../pages/kit";
+import { inTauri } from "../lib/tauri";
+import { Modes } from "../ui/Modes";
 import type { RemoteSnapshot } from "../remote/host";
+import { type Level, OFFERED_LEVELS } from "../remote/levels";
 import type { PairingView } from "../remote/pairing";
 import { QrCode } from "../remote/QrCode";
-import { acceptAndTurnOn, acceptTailscaleAndTurnOn, consentCovers, readChoice, readTailscaleChoice, remoteMac, TAILSCALE_CONSENT_VERSION, turnOff, turnOn, turnTailscaleOff, turnTailscaleOn, useRemote } from "../remote/state";
+import { acceptAndTurnOn, acceptLocalAndTurnOn, acceptTailscaleAndTurnOn, consentCovers, LOCAL_CONSENT_VERSION, readChoice, readLocalChoice, readTailscaleChoice, remoteMac, TAILSCALE_CONSENT_VERSION, turnLocalOff, turnLocalOn, turnOff, turnOn, turnTailscaleOff, turnTailscaleOn, useRemote } from "../remote/state";
 import { readTailscale, tailscaleLine, type TailscaleState } from "../remote/tailscale";
 import { Row } from "./DevRow";
+import { LocalRoadSection } from "./LocalRoadSection";
+import { MachineSection } from "./MachineSection";
 
 /** The consent sheet's points, in order. `rm.consent.operator` is the owner's to write (a marked placeholder). */
 export const CONSENT_POINTS: Key[] = ["rm.consent.encrypted", "rm.consent.relaySees", "rm.consent.operator", "rm.consent.retention", "rm.consent.boundary", "rm.consent.stop"];
@@ -27,6 +36,12 @@ const LINK_WORDS: Record<RemoteSnapshot["link"], Key> = {
   unavailable: "rm.state.unavailable",
   no_origin: "rm.state.noOrigin",
   no_keychain: "rm.state.noKeychain",
+};
+
+const LEVEL_WORDS: Record<Level, Key> = {
+  watch: "rm.level.watch",
+  answer: "rm.level.answer",
+  work: "rm.level.work",
 };
 
 const FAILED_WORDS: Record<Extract<PairingView, { phase: "failed" }>["reason"], Key> = {
@@ -48,6 +63,7 @@ function left(ms: number): string {
 }
 
 export interface RemoteViewProps {
+  readonly machine?: ReactNode;
   readonly snapshot: RemoteSnapshot;
   readonly consenting: boolean;
   readonly now: number;
@@ -60,19 +76,31 @@ export interface RemoteViewProps {
   onCopy(link: string): void;
   onCode(code: string): void;
   onUnpair(id: string): void;
+  /** Sets what a paired phone may do from afar (item 108b). */
+  onLevel?(id: string, level: Level): void;
+  onManage?(id: string, on: boolean): void;
+  onTerminal?(id: string, on: boolean): void;
+  onCloseTerminal?(id: string): void;
   /** Tailscale on this Mac (item 78f-2b), read when the page opens; null until read, or where there is no shell. */
   readonly tailscaleHere?: TailscaleState | null;
   readonly tailscaleConsenting?: boolean;
+  /** The local-network road (item 108j): shown only where the shell has a door for it (the desktop app, not a browser), and
+   *  while the main switch is on. `localConsenting` is its own sheet, asked before the door can open. */
+  readonly localHere?: boolean;
+  readonly localConsenting?: boolean;
+  onLocal?(on: boolean): void;
+  onLocalAccept?(): void;
+  onLocalDecline?(): void;
   onTailscale?(on: boolean): void;
   onTailscaleAccept?(): void;
   onTailscaleDecline?(): void;
 }
 
 /** The Tailscale sheet's points, in order. */
-export const TAILSCALE_CONSENT_POINTS: Key[] = ["rm.ts.consent.serve", "rm.ts.consent.who", "rm.ts.consent.tls", "rm.ts.consent.public"];
+const TAILSCALE_CONSENT_POINTS: Key[] = ["rm.ts.consent.serve", "rm.ts.consent.who", "rm.ts.consent.tls", "rm.ts.consent.public"];
 
 /** The Tailscale road's line: what it is doing, or why it cannot be turned on yet. */
-export function tailscaleHint(road: RemoteSnapshot["tailscale"], here: TailscaleState): string {
+function tailscaleHint(road: RemoteSnapshot["tailscale"], here: TailscaleState): string {
   if (road.state === "on") return t("rm.ts.on", { name: road.name, port: road.port });
   if (road.state === "starting") return t("rm.ts.starting");
   if (road.state === "failed") return t("rm.ts.failed", { why: road.why });
@@ -242,12 +270,15 @@ export function RemoteView(props: RemoteViewProps) {
     <div className="st-page rm" data-testid="remote-page">
       <div className="st-gh st-gh0">{t("set.remote")}</div>
       <div className="st-note">{t("rm.intro")}</div>
+      {props.machine}
       <div className="st-grp">
         <Row title={t("rm.switch")} hint={t(snapshot.on ? LINK_WORDS[snapshot.link] : "rm.state.off")}>
           <Toggle on={snapshot.on} label={t("rm.switch")} onChange={props.onSwitch} testId="remote-switch" />
         </Row>
       </div>
       {snapshot.on && props.tailscaleHere && <TailscaleRoad {...props} here={props.tailscaleHere} />}
+      {snapshot.on && props.localHere && <LocalRoadSection road={snapshot.local ?? { state: "off" }} consenting={props.localConsenting ?? false}
+        onSwitch={(on) => props.onLocal?.(on)} onAccept={() => props.onLocalAccept?.()} onCancel={() => props.onLocalDecline?.()} />}
       {connected.length > 0 && (
         <div className="st-note rm-live" role="status" data-testid="remote-connected">
           {connected.length === 1 ? t("rm.connected", { name: connected[0]!.name }) : t("rm.connectedMany", { n: connected.length })}
@@ -290,19 +321,56 @@ export function RemoteView(props: RemoteViewProps) {
         {snapshot.phones.length === 0 ? (
           <Row hint={t("rm.none")} />
         ) : (
-          snapshot.phones.map((phone) => (
-            <Row
-              key={phone.id}
-              title={phone.name}
-              hint={phone.lastSeen && phone.lastSeen !== phone.pairedAt ? t("rm.pairedSeen", { paired: when(phone.pairedAt), seen: when(phone.lastSeen) }) : t("rm.pairedAt", { paired: when(phone.pairedAt) })}
-            >
-              <button type="button" className="btn" onClick={() => props.onUnpair(phone.id)} data-testid="remote-unpair">
-                {t("rm.unpair")}
-              </button>
-            </Row>
-          ))
+          snapshot.phones.map((phone) => {
+            const line = phone.lastSeen && phone.lastSeen !== phone.pairedAt ? t("rm.pairedSeen", { paired: when(phone.pairedAt), seen: when(phone.lastSeen) }) : t("rm.pairedAt", { paired: when(phone.pairedAt) });
+            // Show the newest intent while the vault keeps authority narrow until its write succeeds.
+            const grant = phone.pendingGrant ?? phone.grant;
+            // The offered levels, and the phone's own beside them when its record holds one not offered here.
+            const levels = OFFERED_LEVELS.includes(grant.level) ? OFFERED_LEVELS : [...OFFERED_LEVELS, grant.level];
+            return (
+              <Row
+                key={phone.id}
+                title={phone.name}
+                // a phone that turned on "Tell me when my Mac needs me" on its Your Mac tab says so (item 78d)
+                hint={phone.push ? t("rm.pushOn", { line }) : line}
+              >
+                <span className="st-pair">
+                  <Modes
+                    label={t("rm.level", { name: phone.name })}
+                    value={grant.level}
+                    options={levels.map((level) => ({ value: level, label: t(LEVEL_WORDS[level]) }))}
+                    onChange={(level) => props.onLevel?.(phone.id, level as Level)}
+                    testId="remote-level"
+                  />
+                  {/* Each permission is named beside its switch: Terminal gives a shell on this Mac, so it must not be a bare switch. */}
+                  {grant.level === "work" && <span className="rm-perm"><span className="help">{t("machines.terminal.short")}</span><Toggle on={grant.terminal} label={t("machines.terminal.permission", { name: phone.name })} onChange={(on) => props.onTerminal?.(phone.id, on)} testId="remote-terminal" /></span>}
+                  {grant.level === "work" && <span className="rm-perm"><span className="help">{t("machines.manage.short")}</span><Toggle on={grant.manage} label={t("machines.manage.permission", { name: phone.name })} onChange={(on) => props.onManage?.(phone.id, on)} testId="remote-manage" /></span>}
+                  <button type="button" className="btn" onClick={() => props.onUnpair(phone.id)} data-testid="remote-unpair">
+                    {t("rm.unpair")}
+                  </button>
+                </span>
+              </Row>
+            );
+          })
         )}
       </div>
+      {!!snapshot.terminals?.length && <>
+        <div className="st-gh">{t("machines.terminal.local")}</div>
+        <div className="st-grp">{snapshot.terminals.map((term) => <Row key={term.terminal}
+          title={t("machines.terminal.device", { name: snapshot.phones.find((p) => p.id === term.device)?.name ?? term.device })}>
+          <button type="button" className="btn" onClick={() => props.onCloseTerminal?.(term.terminal)} data-testid="remote-terminal-close">{t("machines.terminal.close")}</button>
+        </Row>)}</div>
+      </>}
+      {snapshot.phones.length > 0 && (
+        <div className="st-note" data-testid="remote-levels-note">
+          {t("rm.levels")}
+        </div>
+      )}
+      {snapshot.phones.some((phone) => (phone.pendingGrant ?? phone.grant).level === "work") && (
+        <div className="st-note" data-testid="remote-terminal-note">
+          {t("machines.terminal.note")}
+        </div>
+      )}
     </div>
   );
 }
@@ -312,6 +380,7 @@ export function RemotePage() {
   const [consenting, setConsenting] = useState(false);
   const [here, setHere] = useState<TailscaleState | null>(null);
   const [tsConsenting, setTsConsenting] = useState(false);
+  const [localConsenting, setLocalConsenting] = useState(false);
   useEffect(() => {
     // what Tailscale says on this Mac, read again whenever the main switch changes; only the shell's read, nothing changed
     if (!snapshot.on) return;
@@ -337,6 +406,7 @@ export function RemotePage() {
   }, [counting]);
   return (
     <RemoteView
+      machine={<MachineSection />}
       snapshot={snapshot}
       consenting={consenting}
       now={now}
@@ -344,6 +414,7 @@ export function RemotePage() {
       onSwitch={(on) => {
         if (!on) {
           setConsenting(false);
+          setLocalConsenting(false);
           turnOff();
           return;
         }
@@ -366,6 +437,26 @@ export function RemotePage() {
       }}
       onCode={(code) => void remoteMac().typeCode(code)}
       onUnpair={(id) => void remoteMac().unpair(id)}
+      onLevel={(id, level) => void remoteMac().setLevel(id, level).catch(() => undefined)}
+      onTerminal={(id, on) => void remoteMac().setTerminal(id, on).catch(() => undefined)}
+      onCloseTerminal={(id) => void remoteMac().closeTerminal(id).catch(() => undefined)}
+      onManage={(id, on) => void remoteMac().setManage(id, on).catch(() => undefined)}
+      localHere={inTauri()}
+      localConsenting={localConsenting}
+      onLocal={(on) => {
+        if (!on) {
+          setLocalConsenting(false);
+          turnLocalOff();
+          return;
+        }
+        if (consentCovers(readLocalChoice(), LOCAL_CONSENT_VERSION)) void turnLocalOn();
+        else setLocalConsenting(true);
+      }}
+      onLocalAccept={() => {
+        setLocalConsenting(false);
+        void acceptLocalAndTurnOn();
+      }}
+      onLocalDecline={() => setLocalConsenting(false)}
       tailscaleHere={here}
       tailscaleConsenting={tsConsenting}
       onTailscale={(on) => {

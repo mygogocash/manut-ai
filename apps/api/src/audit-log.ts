@@ -28,6 +28,7 @@ import { sortableId } from "./pilot-store";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 /// What happened. Fixed, so the log can be read without parsing sentences, and so the console has words for each.
+// @public The web audit coverage tests read this declaration by name from the raw source.
 export const AUDIT_ACTIONS = [
   // Operators, through the console
   "shop.created",
@@ -92,6 +93,13 @@ export const AUDIT_ACTIONS = [
   "owner.session_opened",
   "owner.session_ended",
   "helper.session_ended",
+  // Owner messages on LINE (owner-line.ts, owner-line-store.ts): an operator gets a link code for the shop's owner, the owner
+  // sends it to Manut AI's LINE account and is linked, and an operator unlinks them. Whoever is linked receives the shop's
+  // approval cards, with its customers' words, so each change is logged; none names the code, the LINE account or its user
+  // id. The cards and briefs themselves are kept on their own records, not here.
+  "owner_line.code_issued",
+  "owner_line.linked",
+  "owner_line.unlinked",
   // A shop its owner made, signed in, with no operator (self-serve.ts): written with `shop.created`, `owner.linked` and
   // `owner.session_opened` in the one write that makes the shop, by the owner's linked account, named by its id.
   "shop.made_by_owner",
@@ -145,10 +153,22 @@ export const AUDIT_ACTIONS = [
   // ask, and removing one. Each names the link by its id, never its title, its text or the link itself.
   "artifact.published",
   "artifact.removed",
+  // Buddy's chat with the owner (chat-store.ts, docs/connected-chat.md): an exchange kept, the owner's message and Buddy's
+  // answer, and a thread the owner deleted. Each names the thread and the owner's message by their ids, never a word of
+  // either, a thread's title or what the model was sent.
+  "chat.message_sent",
+  "chat.thread_deleted",
+  // Stripe payment links for the shop's subscription (stripe-payments.ts): an operator makes a link, which sends nothing;
+  // a payment Stripe reports is written as `subscription_payment.recorded` by the system, and a signed report that cannot
+  // count (a checkout the shop never made, another currency or amount) as refused, with why. Each names the checkout by
+  // Stripe's id, never the link or anything about who paid.
+  "subscription_checkout.created",
+  "subscription_payment.refused",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /// How it ended. `ok` is an action done as asked; the rest name the result an action of that kind can have.
+// @public The web audit coverage tests read this declaration by name from the raw source.
 export const AUDIT_OUTCOMES = [
   "ok",
   "approved",
@@ -168,6 +188,7 @@ export const AUDIT_OUTCOMES = [
 export type AuditOutcome = (typeof AUDIT_OUTCOMES)[number];
 
 /// The ids an entry may name. Only ids: what they point at is read from its own record.
+// @public The web audit coverage tests read this declaration by name from the raw source.
 export const AUDIT_SUBJECT_KEYS = [
   "taskId",
   "actionId",
@@ -193,6 +214,10 @@ export const AUDIT_SUBJECT_KEYS = [
   "month",
   // An artifact link's id (`art-…`, artifact-store.ts), which is not the link's secret.
   "artifactId",
+  // A chat thread's id (`cht-…`, chat-store.ts). Its message ids (`m1`, `m2`, …) go in `messageId`.
+  "threadId",
+  // A Stripe Checkout Session's id (`cs_…`, stripe-payments.ts): the payment link it stands for is never kept.
+  "checkoutId",
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 
@@ -233,7 +258,7 @@ export type AuditRecord = Omit<AuditEntry, "id" | "at">;
 /// What the log could not write for the shop: how many entries, and the last one's action and time.
 export type AuditMissed = { count: number; lastAt: string; lastAction: string };
 
-export type AuditPage = { entries: AuditEntry[]; next: string | null; missed: AuditMissed | null };
+type AuditPage = { entries: AuditEntry[]; next: string | null; missed: AuditMissed | null };
 
 const MAX_BODY_BYTES = 16 * 1024;
 /// Entries one page reads when the caller does not say, and the most it may ask for.
@@ -267,7 +292,7 @@ function hasOnly(value: Record<string, unknown>, allowed: readonly string[]): bo
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
-export function isAuditActor(value: unknown): value is AuditActor {
+function isAuditActor(value: unknown): value is AuditActor {
   if (!isRecord(value)) return false;
   switch (value.kind) {
     case "operator":
@@ -291,7 +316,7 @@ export function isAuditActor(value: unknown): value is AuditActor {
 
 /// Whether `value` is a record the log can keep as it is: every field known, every id and code free of anything a
 /// person could have written. A field the log does not know is refused, not dropped, so a caller's mistake shows.
-export function isAuditRecord(value: unknown): value is AuditRecord {
+function isAuditRecord(value: unknown): value is AuditRecord {
   if (!isRecord(value) || !Object.keys(value).every((key) => RECORD_KEYS.has(key))) return false;
   const { actor, action, subject, outcome, reason, amountSatang } = value;
   if (!isAuditActor(actor) || typeof action !== "string" || !ACTIONS.has(action)) return false;

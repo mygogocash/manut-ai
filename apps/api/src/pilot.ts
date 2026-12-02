@@ -36,6 +36,7 @@ import { readBodyBytes, readJsonBody } from "./body";
 import { beginDispatchAction, finishDispatchAction } from "./broker-actions";
 import { isValidTenant } from "./companies";
 import {
+  fetchLineBotUserId,
   fetchLineDisplayName,
   hasLineSignatureShape,
   LINE_PUSH_OPERATION,
@@ -49,11 +50,13 @@ import {
 } from "./connectors/line";
 import { readConnectionSecret } from "./cred-broker";
 import type { FeatureFlags } from "./index";
+import type { OwnerAccount, PeopleView } from "./people-store";
 import { pilotGate, type GateShopInput } from "./pilot-gate";
 import {
   approvedDeletion,
   confirmationOpen,
   isDeletionDetail,
+  type ConfirmedDeletion,
   type DecidedConfirmation,
   type DeletionDetail,
   type DeletionGoes,
@@ -65,6 +68,7 @@ import {
   type PilotShopRecord,
   type StoredDeletion,
   type SubscriptionPayment,
+  type WithdrawnConfirmation,
 } from "./pilot-store";
 import type { ShopTemplate } from "@manut/shop-templates";
 import { checkedTemplate, newShopSetup } from "./routine-setup";
@@ -87,6 +91,12 @@ export type PilotEnv = TenantDataEnv & GoogleEnv & {
 };
 
 type Flags = () => Promise<Pick<FeatureFlags, "officeCloud" | "officeExternalWrites" | "officeInbound">>;
+
+/// What other modules hear from the pilot's routes, after the route has its answer. Owner messages on LINE
+/// (owner-line.ts) listen for a proposed reply to send its owner a card; the pilot itself knows nothing of them.
+export type PilotEvents = {
+  replyProposed?: (tenant: string, actionId: string) => void;
+};
 
 const MAX_BODY_BYTES = 256 * 1024;
 /// The pilot's single AI team member, as the owner's page presents it.
@@ -128,7 +138,7 @@ export type ApprovalView = {
 ///   shop off the console's list, may still be left for that same request);
 /// - `declined`: the owner kept the data, and nothing was deleted;
 /// - `expired`: nobody answered in time, and nothing was deleted.
-export type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "declined" | "expired";
+type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "declined" | "expired";
 
 /// What the owner's deletion page shows. `goes` is counted afresh while the
 /// shop's data is there, and once it is gone, is what the shop held when the
@@ -143,7 +153,7 @@ export type DeletionView = {
 
 /// A shop's latest deletion request as the console's shop list shows it. The
 /// link is re-minted on each read at the same expiry, like a reply's.
-export type DeletionRequest = {
+type DeletionRequest = {
   state: DeletionState;
   confirmUrl: string;
   expiresAt: string;
@@ -168,7 +178,7 @@ function bounded(value: unknown, max = 256): value is string {
 
 /// A configured origin, normalized, or null when unset or not a URL. Routes
 /// that need one refuse up front rather than hand out a broken link.
-function originOf(value: string | undefined): string | null {
+export function originOf(value: string | undefined): string | null {
   if (!value) return null;
   try {
     const parsed = new URL(value);
@@ -181,12 +191,12 @@ function originOf(value: string | undefined): string | null {
 /// A proposal still waiting for its decision past its own deadline has
 /// expired, whether or not anything has touched it since: the task object
 /// marks expiry lazily, when a decision or dispatch finds it.
-function viewState(action: ActionProposalJSON, nowMs: number): ViewState {
+export function viewState(action: ActionProposalJSON, nowMs: number): ViewState {
   if (action.state === "proposed" && Date.parse(action.expiresAt) <= nowMs) return "expired";
   return action.state;
 }
 
-async function readAction(env: PilotEnv, tenant: string, taskId: string, actionId: string): Promise<ActionProposalJSON | null> {
+export async function readAction(env: PilotEnv, tenant: string, taskId: string, actionId: string): Promise<ActionProposalJSON | null> {
   const response = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(
     new Request(`https://task/actions/${encodeURIComponent(actionId)}`, { headers: { "x-tenant": tenant } }),
   );
@@ -245,13 +255,15 @@ async function shopConsent(env: PilotEnv, tenant: string): Promise<boolean> {
   return record?.cloudWork === true;
 }
 
-async function readShop(env: PilotEnv, tenant: string): Promise<PilotShopRecord | null> {
+export async function readShop(env: PilotEnv, tenant: string): Promise<PilotShopRecord | null> {
   const response = await tenantCall(env, tenant, `/pilot/shop?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) return null;
   return ((await response.json()) as { shop: PilotShopRecord }).shop;
 }
 
-function pilotWrite(env: PilotEnv, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
+/// A write to the shop's pilot records (pilot-store.ts), with the Worker's `x-pilot` header. Stripe's payments use it too
+/// (stripe-payments.ts).
+export function pilotWrite(env: PilotEnv, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
   return tenantCall(env, tenant, path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-pilot": "1" },
@@ -267,6 +279,7 @@ export async function pilotRoute(
   env: PilotEnv,
   ctx: ExecutionContext,
   flags: Flags,
+  events: PilotEvents = {},
 ): Promise<Response | null> {
   const line = url.pathname.match(/^\/v1\/inbound\/line\/([^/]+)$/);
   if (line && request.method === "POST") return receiveLineWebhook(request, env, ctx, line[1] ?? "", flags);
@@ -274,7 +287,7 @@ export async function pilotRoute(
   if (approval) return approvalRoute(request, env, ctx, approval[1] ?? "", approval[2], flags);
   const deletion = url.pathname.match(/^\/v1\/pilot\/deletions\/([^/]+)(?:\/(decision))?$/);
   if (deletion) return deletionLinkRoute(request, env, deletion[1] ?? "", deletion[2]);
-  if (url.pathname.startsWith("/v1/admin/pilot/")) return operatorRoute(request, url, env, flags, ctx);
+  if (url.pathname.startsWith("/v1/admin/pilot/")) return operatorRoute(request, url, env, flags, ctx, events);
   return null;
 }
 
@@ -406,6 +419,13 @@ async function approvalRoute(
     const checked = await checkApprovalToken(env.APPROVAL_LINK_SECRET, token, Date.now());
     if (!checked.ok) return json({ error: checked.error }, checked.error === "link_expired" ? 410 : 404);
     const claim = checked.claim;
+    // A link Manut AI's own LINE account sent the owner (owner-line.ts) works only while the shop is still under the owner
+    // link it was sent under: unlinking or replacing the owner takes back every link they were sent, before anything is
+    // shown, consented to or decided. It answers as a link that never existed. The console's links carry no such field.
+    if (claim.lineGeneration !== undefined) {
+      const shop = await shopRecord(env, claim.tenant);
+      if (!shop || (shop.ownerLineGeneration ?? 0) !== claim.lineGeneration) return json({ error: "link_invalid" }, 404);
+    }
     if (!leaf && request.method === "GET") {
       const loaded = await loadView(env, claim);
       if (!loaded) return json({ error: "link_invalid" }, 404);
@@ -740,7 +760,8 @@ async function decideDeletionByLink(request: Request, env: PilotEnv, claim: Dele
 // an exact ADMIN_METHODS entry, all checked before this runs)
 // ---------------------------------------------------------------------------
 
-async function operatorRoute(request: Request, url: URL, env: PilotEnv, flags: Flags, ctx: ExecutionContext): Promise<Response> {
+async function operatorRoute(request: Request, url: URL, env: PilotEnv, flags: Flags, ctx: ExecutionContext,
+  events: PilotEvents): Promise<Response> {
   const route = `${request.method} ${url.pathname}`;
   if (request.method === "GET") {
     if (route === "GET /v1/admin/pilot/shops") return listShops(env);
@@ -780,7 +801,15 @@ async function operatorRoute(request: Request, url: URL, env: PilotEnv, flags: F
   const shop = await readShop(env, body.tenant);
   if (!shop) return noShop(env, body.tenant);
   if (route === "POST /v1/admin/pilot/line-connections") return connectLine(env, shop, body, actor);
-  if (route === "POST /v1/admin/pilot/replies") return proposeReply(env, shop, body, flags, actor);
+  if (route === "POST /v1/admin/pilot/replies") {
+    const proposed = await proposeReply(env, shop, body, flags, actor);
+    // Told only once the reply is proposed and its answer built, so a listener can never delay or fail it.
+    if (proposed.ok && events.replyProposed) {
+      const { actionId } = (await proposed.clone().json()) as { actionId: string };
+      events.replyProposed(shop.tenant, actionId);
+    }
+    return proposed;
+  }
   if (route === "POST /v1/admin/pilot/payments") return recordPayment(env, shop, body, actor);
   if (route === "POST /v1/admin/pilot/subscription-payments") return recordSubscriptionPayment(env, shop, body, actor);
   if (route === "POST /v1/admin/pilot/gate/cohort") return setCohort(env, shop, body, actor);
@@ -792,7 +821,7 @@ async function operatorRoute(request: Request, url: URL, env: PilotEnv, flags: F
 /// completed is known by the tombstone the wipe writes last of the shop's
 /// data; so is one whose deletion has only its last step left, taking the
 /// shop off the console's list, since its data is gone.
-async function noShop(env: PilotEnv, tenant: string): Promise<Response> {
+export async function noShop(env: PilotEnv, tenant: string): Promise<Response> {
   const deletion = (await readDeletionState(env, tenant))?.deletion ?? null;
   const deletedAt = deletion ? await deletionFinishedAt(env, tenant, deletion).catch(() => null) : null;
   if (deletion && deletedAt) {
@@ -938,7 +967,7 @@ async function deleteShop(env: PilotEnv, shop: PilotShopRecord, body: Record<str
 /// `{ cloudWork: false }` with no `updatedAt` (tenant-object.ts), which is
 /// how the schedule object tells an answer from none as well
 /// (schedule-object.ts, `liveConsent`).
-async function isLive(env: PilotEnv, shop: PilotShopRecord): Promise<boolean | null> {
+export async function isLive(env: PilotEnv, shop: PilotShopRecord): Promise<boolean | null> {
   if (shop.lineConnectionId) return true;
   const response = await tenantCall(env, shop.tenant, `/consent?tenant=${encodeURIComponent(shop.tenant)}`);
   if (!response.ok) return null;
@@ -1029,21 +1058,34 @@ async function wiped(env: PilotEnv, record: PilotDeletionRecord): Promise<OwnerS
 /// A deletion already approved, by the link or by an earlier try of this one, is finished without opening another. A shop
 /// whose own record a stopped wipe already removed is finished as the operator's same request finishes it. A shop that is
 /// gone already is done.
+///
+/// Only while `accountId` is the shop's owner now (item 140): a shop whose people record links no account, or another
+/// one, is answered `not_owner_now` and left as it is, with nothing opened, decided, logged or wiped.
+///
+/// And only while it stays the owner (item 169): before the confirmation is decided, or an approved one is wiped, the
+/// account claims the shop for it in the shop's own object, in one write with the check that it is the account linked
+/// (`claimDeletion`). From then on an operator cannot unlink it without first withdrawing that confirmation, so an unlink
+/// and a link landing in the moment between item 140's read and the decision can no longer hand the decision, or the
+/// wipe, a shop that has become someone else's: the claim is refused, the decision is refused, or the unlink is.
 export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId: string): Promise<OwnerShopDeletion> {
   const stored = await readDeletionState(env, tenant);
   if (!stored) return { ok: false, error: "audit_unavailable" };
   const shop = await shopRecord(env, tenant).catch(() => undefined);
   if (shop === undefined) return { ok: false, error: "shop_unavailable" };
-  if (!shop) {
-    const started = unfinishedDeletion(stored);
-    if (!started) return { ok: true, summary: {} };
-    const listed = await isRegistered(env, tenant);
-    if (listed === null) return { ok: false, error: "shops_unavailable" };
-    return listed ? wiped(env, started) : { ok: true, summary: {} };
-  }
-  if (stored.deletion && approvedDeletion(stored.confirmation) &&
-      stored.deletion.confirmationId === stored.confirmation?.request.id) {
-    return wiped(env, stored.deletion);
+  if (!shop) return finishGoneShop(env, tenant, stored);
+  // The caller's account must be the one the shop's people record links now. An account deletion that stopped part way
+  // keeps the shops it covered, each with the account it was asked under, and finishes them when it is sent again; an
+  // operator may have unlinked that account meanwhile, or linked someone else. Without this check the former owner would
+  // decide the confirmation as `owner` and wipe a shop that is no longer theirs. The wipe takes the shop's record and its
+  // people together, so a shop still here still has the record that says who owns it; one already gone (above) has
+  // nobody left to ask, and only what its stopped wipe left is finished. This read refuses a stale record before anything
+  // is opened; the claim below is what holds against an unlink in the moment after it.
+  const owner = await linkedOwnerOf(env, tenant);
+  if (owner === undefined) return { ok: false, error: "people_unavailable" };
+  if (owner?.id !== accountId) return { ok: false, error: "not_owner_now" };
+  const approved = stored.confirmation;
+  if (stored.deletion && approved && approvedDeletion(approved) && stored.deletion.confirmationId === approved.request.id) {
+    return claimedWipe(env, tenant, accountId, approved.request.id, stored.deletion);
   }
   const goes = await liveGoes(env, tenant).catch(() => null);
   if (!goes) return { ok: false, error: "shop_unavailable" };
@@ -1055,9 +1097,13 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
   });
   if (!opening.ok) return { ok: false, error: "audit_unavailable" };
   const opened = (await opening.json()) as OpenedConfirmation;
-  if (opened.outcome === "approved") return wiped(env, opened.deletion);
-  const actor: AuditActor = { kind: "owner", id: accountId };
   const confirmationId = opened.confirmation.request.id;
+  if (opened.outcome === "approved") return claimedWipe(env, tenant, accountId, confirmationId, opened.deletion);
+  // Claimed before anything goes to the shop's log or is decided, so a claim refused in this moment leaves only the
+  // confirmation just opened, which decides nothing and waits as one the operator asked would.
+  const claimed = await claimDeletion(env, tenant, accountId, confirmationId);
+  if (claimed !== "claimed") return claimRefused(env, tenant, claimed);
+  const actor: AuditActor = { kind: "owner", id: accountId };
   if (opened.outcome === "opened") {
     await appendAudit(env, tenant, { actor, action: "deletion.requested", subject: { confirmationId }, outcome: "ok" });
   }
@@ -1068,7 +1114,8 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
   });
   if (!deciding.ok) return { ok: false, error: "decision_unavailable" };
   const decided = (await deciding.json()) as DecidedConfirmation;
-  // Another answer may have settled it a moment before: a yes is finished, anything else deletes nothing.
+  // Another answer may have settled it a moment before: a yes is finished, anything else deletes nothing. An unlink that
+  // withdrew it since the claim (item 169) is refused here as withdrawn.
   if (!decided.result.ok && !(decided.result.refused === "already_decided" && approvedDeletion(decided.confirmation))) {
     return { ok: false, error: "decision_refused" };
   }
@@ -1079,26 +1126,106 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
   return wiped(env, record);
 }
 
-/// A shop the person began to make themselves and never finished (shops-store.ts, `personMakes`), deleted with their
-/// account: it is on no list and has no customers, so, as for a shop that never went live, its deletion is recorded and
-/// run at once, with `askedBy` the person's account. One whose object holds no shop is done: taking its make off the
-/// journal is AuthObject's (account-store.ts). One that is listed by now is an owned shop like any other, and is left to
-/// that list.
-export async function deleteUnfinishedMake(env: PilotEnv, tenant: string, askedBy: string): Promise<OwnerShopDeletion> {
-  const shop = await shopRecord(env, tenant).catch(() => undefined);
-  if (shop === undefined) return { ok: false, error: "shop_unavailable" };
-  const stored = await readDeletionState(env, tenant);
-  if (!stored) return { ok: false, error: "audit_unavailable" };
+/// A shop whose own record is gone: a stopped wipe took it, people and all, so nobody is left to own it. A deletion of it
+/// that started is finished while the shop is still on the registry, whose row the wipe takes last; anything else is done.
+async function finishGoneShop(env: PilotEnv, tenant: string, stored: StoredDeletion): Promise<OwnerShopDeletion> {
   const started = unfinishedDeletion(stored);
-  if (!shop && !started) return { ok: true, summary: {} };
+  if (!started) return { ok: true, summary: {} };
   const listed = await isRegistered(env, tenant);
   if (listed === null) return { ok: false, error: "shops_unavailable" };
-  if (started) return listed || shop ? wiped(env, started) : { ok: true, summary: {} };
-  if (listed || !shop) return { ok: true, summary: {} };
-  const record: PilotDeletionRecord = { tenant, name: shop.name, requestedAt: new Date().toISOString(), deletedBy: null,
-    askedBy };
-  if (!(await writeDeletion(env, record)).ok) return { ok: false, error: "audit_unavailable" };
+  return listed ? wiped(env, started) : { ok: true, summary: {} };
+}
+
+/// Claims the shop's deletion for `accountId` and the confirmation it decides, in the shop's own object (people-store.ts,
+/// `claim-deletion`): `claimed`, `not_owner_now` when the account is not the one linked at that moment, or null when the
+/// object could not answer. Every answer is read to the end, so the shop's object is never left holding one open.
+async function claimDeletion(env: PilotEnv, tenant: string, accountId: string, confirmationId: string):
+  Promise<"claimed" | "not_owner_now" | null> {
+  const response = await tenantCall(env, tenant, "/people/claim-deletion", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-people": "1" },
+    body: JSON.stringify({ tenant, accountId, confirmationId }),
+  }).catch(() => null);
+  if (!response) return null;
+  const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+  if (response.ok) return "claimed";
+  return response.status === 409 && body?.error === "not_owner_now" ? "not_owner_now" : null;
+}
+
+/// What a refused or failed claim comes to. The claim reads only the shop's people, so a shop wiped in the moment since it
+/// was read (by the operator's request with the owner's link, say) looks like one with no owner: it is finished as a shop
+/// gone instead of being refused.
+async function claimRefused(env: PilotEnv, tenant: string, claimed: "not_owner_now" | null): Promise<OwnerShopDeletion> {
+  if (claimed === null) return { ok: false, error: "people_unavailable" };
+  const shop = await shopRecord(env, tenant).catch(() => undefined);
+  if (shop === undefined) return { ok: false, error: "shop_unavailable" };
+  if (shop) return { ok: false, error: "not_owner_now" };
+  const stored = await readDeletionState(env, tenant);
+  if (!stored) return { ok: false, error: "audit_unavailable" };
+  return finishGoneShop(env, tenant, stored);
+}
+
+/// An approved deletion finished under the account's claim, so no operator can make the shop someone else's while it is
+/// wiped: the yes may have come from the owner's link, which claims nothing.
+async function claimedWipe(env: PilotEnv, tenant: string, accountId: string, confirmationId: string,
+  record: PilotDeletionRecord): Promise<OwnerShopDeletion> {
+  const claimed = await claimDeletion(env, tenant, accountId, confirmationId);
+  if (claimed !== "claimed") return claimRefused(env, tenant, claimed);
   return wiped(env, record);
+}
+
+/// The operator's unlink of an owner whose own deletion claimed the shop (shops.ts; people-store.ts, `unlink-owner`):
+/// withdraws the confirmation the claim names, through approval-core in AuthObject. `withdrawn` when nobody can approve it
+/// from now on, so the claim may go with the unlink; `approved` when the owner already said yes, and the deletion is under
+/// way; null when AuthObject could not answer, and then nothing may be unlinked.
+export async function withdrawClaimedDeletion(env: Pick<PilotEnv, "AUTH">, tenant: string, confirmationId: string):
+  Promise<WithdrawnConfirmation["outcome"] | null> {
+  const response = await authCall(env, "/pilot-deletions/withdraw", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-admin": "1" },
+    body: JSON.stringify({ tenant, id: confirmationId }),
+  }).catch(() => null);
+  if (!response?.ok) {
+    await response?.body?.cancel();
+    return null;
+  }
+  const body = (await response.json().catch(() => null)) as Partial<WithdrawnConfirmation> | null;
+  return body?.outcome === "approved" || body?.outcome === "withdrawn" ? body.outcome : null;
+}
+
+/// The account linked as the shop's owner, from its people record (people-store.ts): null when none is linked, and
+/// undefined when the record cannot be read, so no deletion takes an unreadable record for a shop with no owner. The same
+/// read as people.ts's `readPeople`, which this file does not import: people.ts imports this one, and the two would then
+/// import each other.
+async function linkedOwnerOf(env: PilotEnv, tenant: string): Promise<OwnerAccount | null | undefined> {
+  const response = await tenantCall(env, tenant, `/people?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
+  if (!response?.ok) {
+    await response?.body?.cancel();
+    return undefined;
+  }
+  const people = (await response.json().catch(() => null)) as Pick<PeopleView, "ownerAccount"> | null;
+  return people ? people.ownerAccount ?? null : undefined;
+}
+
+/// A shop the person began to make themselves (shops-store.ts, `personMakes`), deleted with their account, `subject`. Its
+/// make linked them as its owner in the write that made it, so while that is still so it is their shop like any other and
+/// goes through their own deletion of a shop (`ownerDeletesShop`): decided in their name by approval-core, under their
+/// claim, listed by now or not. One whose people record links anyone else, or nobody, is not theirs now (item 169: the
+/// account's record keeps the makes it covered, and a make can be finished, listed and passed on by the operator after
+/// its deletion stopped), so it is answered `not_owner_now` and left whole. One whose object holds no shop is finished as
+/// any shop gone: taking its make off the journal is AuthObject's (account-store.ts).
+export async function deleteUnfinishedMake(env: PilotEnv, tenant: string, subject: string): Promise<OwnerShopDeletion> {
+  const shop = await shopRecord(env, tenant).catch(() => undefined);
+  if (shop === undefined) return { ok: false, error: "shop_unavailable" };
+  if (!shop) {
+    const stored = await readDeletionState(env, tenant);
+    if (!stored) return { ok: false, error: "audit_unavailable" };
+    return finishGoneShop(env, tenant, stored);
+  }
+  const owner = await linkedOwnerOf(env, tenant);
+  if (owner === undefined) return { ok: false, error: "people_unavailable" };
+  if (owner?.subject !== subject) return { ok: false, error: "not_owner_now" };
+  return ownerDeletesShop(env, tenant, owner.id);
 }
 
 /// A pilot shop is a tenant of its own (`pilot:<uuid>`), so every existing
@@ -1231,6 +1358,8 @@ async function listShops(env: PilotEnv): Promise<Response> {
         consent,
         ...(deletion ? { deletion } : {}),
         ...(started ? { deleting: { shopRecord: true } } : {}),
+        // Whether the owner is linked on LINE (owner-line.ts), never who they are there.
+        ...(shop.ownerLinkedAt ? { ownerLinkedAt: shop.ownerLinkedAt } : {}),
       };
     }),
   ).catch(() => null);
@@ -1290,15 +1419,34 @@ async function listFrom(env: PilotEnv, tenant: string, path: string, field: stri
 /// connection and revokes it, wiping its sealed secrets, so a rotated token
 /// leaves nothing usable behind; a reply still waiting on the old connection
 /// then fails at dispatch rather than sending through it.
+///
+/// The bot's user id may be left out (1 Dec 2026). LINE's Developers Console
+/// shows a channel's id, secret and token, but not the bot's user id, so the
+/// owner hands over those three and the id is asked of LINE with the token
+/// (`GET /v2/bot/info`) before anything is stored. That also catches a token
+/// LINE refuses (400 `line_token_rejected`) at the console, instead of at the
+/// first approved reply; a LINE that cannot be asked answers 503
+/// `line_unavailable`. Either way nothing is stored, and the operator tries
+/// again. An id the operator does give is used as given, as before.
 async function connectLine(env: PilotEnv, shop: PilotShopRecord, body: Record<string, unknown>,
   actor: AuditActor): Promise<Response> {
-  const { channelId, botUserId, channelSecret, channelAccessToken } = body;
-  if (!bounded(channelId, 64) || typeof botUserId !== "string" || !LINE_USER_ID.test(botUserId) ||
+  const { channelId, channelSecret, channelAccessToken } = body;
+  const named = body.botUserId;
+  if (!bounded(channelId, 64) || (named !== undefined && (typeof named !== "string" || !LINE_USER_ID.test(named))) ||
       !bounded(channelSecret, 256) || !bounded(channelAccessToken, 4096)) {
     return json({ error: "invalid_request" }, 400);
   }
   const publicOrigin = originOf(env.PUBLIC_API_ORIGIN);
   if (!publicOrigin) return json({ error: "not_configured", setting: "PUBLIC_API_ORIGIN" }, 503);
+  let botUserId: string;
+  if (typeof named === "string") {
+    botUserId = named;
+  } else {
+    const found = await fetchLineBotUserId(fetch, channelAccessToken);
+    if (found.outcome === "rejected") return json({ error: "line_token_rejected" }, 400);
+    if (found.outcome !== "found") return json({ error: "line_unavailable" }, 503);
+    botUserId = found.botUserId;
+  }
   const tenant = shop.tenant;
   const vault = credStub(env, tenant);
   const stored = await vault.fetch(
@@ -1478,9 +1626,21 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
 /// with its link re-minted at the same expiry (minting is deterministic, so
 /// re-reading never extends a link).
 async function listActions(env: PilotEnv, tenant: string): Promise<Response> {
-  const response = await tenantCall(env, tenant, `/pilot/replies?tenant=${encodeURIComponent(tenant)}`);
+  const [response, shop] = await Promise.all([
+    tenantCall(env, tenant, `/pilot/replies?tenant=${encodeURIComponent(tenant)}`),
+    shopRecord(env, tenant).catch(() => undefined),
+  ]);
   if (!response.ok) return json({ error: "actions_unavailable" }, 503);
   const { replies } = (await response.json()) as { replies: PilotReplyRecord[] };
+  // A card is shown only when it was for the owner linked now (owner-line-store.ts): one sent before an unlink or to the
+  // owner before is no card for this one, so the console offers to send it instead. When the shop cannot be read, no card
+  // is shown, and sending one answers it as it stands.
+  const generation = shop ? shop.ownerLineGeneration ?? 0 : undefined;
+  const cardOf = (card: PilotReplyRecord["ownerCard"]) => {
+    if (!card || generation === undefined || (card.generation ?? 0) !== generation) return undefined;
+    const { generation: _link, ...shown } = card;
+    return shown;
+  };
   const webOrigin = originOf(env.WEB_ORIGIN);
   const nowMs = Date.now();
   // A proposal that cannot be read fails the whole list rather than
@@ -1506,6 +1666,8 @@ async function listActions(env: PilotEnv, tenant: string): Promise<Response> {
         ...(decidedAt ? { decidedAt } : {}),
         ...(action.dispatch?.at ? { dispatchedAt: action.dispatch.at } : {}),
         approvalUrl: webOrigin && token ? `${webOrigin}/approve/${token}` : "",
+        // The owner's card about this reply on LINE, once one was tried for the owner linked now (owner-line.ts).
+        ...(cardOf(reply.ownerCard) ? { ownerCard: cardOf(reply.ownerCard) } : {}),
       };
     }),
   ).catch(() => null);
@@ -1587,20 +1749,52 @@ async function setCohort(env: PilotEnv, shop: PilotShopRecord, body: Record<stri
 }
 
 /// `GET /v1/admin/pilot/gate`: every pilot shop's trial, payment and activity,
-/// and the cohort's two shares against the gate's lines. A shop whose records
-/// cannot be read fails the whole answer rather than leaving the cohort: a
-/// shop missing from it would move both percentages without anyone seeing why.
+/// the shops left out, and the cohort's two shares against the gate's lines.
+/// A shop whose owner said yes to deleting it is left out from that yes and
+/// named (pilot-gate.ts). Any other shop whose records cannot be read fails
+/// the whole answer rather than leaving the cohort, and so do the deletion
+/// records: a shop missing from the cohort, or still in it after its owner's
+/// yes, would move both percentages without anyone seeing why.
+///
+/// An owner can say yes while the gate reads its shops. So the deletions are
+/// read after every shop, and that list decides: a yes is stored before
+/// anything is wiped, so a shop read whole just before its yes, or found with
+/// its records gone, is on it, and is left out and named rather than counted
+/// or lost from both lists. A shop on it needs none of its records, so a read
+/// of them that failed, as a wipe that stopped part way can leave them, does
+/// not fail the gate.
 async function readGate(env: PilotEnv): Promise<Response> {
   const registry = await authCall(env, "/pilot-shops");
-  if (!registry.ok) return json({ error: "gate_unavailable" }, 503);
+  if (!registry.ok) {
+    await registry.body?.cancel();
+    return json({ error: "gate_unavailable" }, 503);
+  }
   const { tenants } = (await registry.json()) as { tenants: string[] };
-  const inputs = await Promise.all(tenants.map((tenant) => gateInput(env, tenant))).catch(() => null);
-  if (!inputs) return json({ error: "gate_unavailable" }, 503);
-  return json(pilotGate(inputs.filter((input) => input !== null), Date.now()));
+  const reads = await Promise.all(tenants.map((tenant) =>
+    gateInput(env, tenant).then((input) => ({ tenant, ok: true as const, input }), () => ({ tenant, ok: false as const }))));
+  const confirmed = await readConfirmedDeletions(env);
+  if (!confirmed) return json({ error: "gate_unavailable" }, 503);
+  const leaving = new Set(confirmed.map((deletion) => deletion.tenant));
+  if (reads.some((read) => !read.ok && !leaving.has(read.tenant))) return json({ error: "gate_unavailable" }, 503);
+  const inputs = reads.flatMap((read) => (read.ok && read.input ? [read.input] : []));
+  return json(pilotGate(inputs, Date.now(), confirmed));
 }
 
-/// One shop's records for the gate, or null for a registry row whose shop was
-/// deleted between the two reads.
+/// Every deletion an owner said yes to, finished or not, from the records of them that outlive the shops; null when
+/// they cannot be read.
+async function readConfirmedDeletions(env: PilotEnv): Promise<ConfirmedDeletion[] | null> {
+  const response = await authCall(env, "/pilot-deletions/confirmed");
+  if (!response.ok) {
+    await response.body?.cancel();
+    return null;
+  }
+  return ((await response.json()) as { confirmed: ConfirmedDeletion[] }).confirmed;
+}
+
+/// One shop's records for the gate, or null for a registry row whose shop
+/// record is gone: an owner's deletion, which the gate names from the record of
+/// it, or an operator's deletion of a shop that never went live that stopped
+/// part way (such a shop had no trial, so it never counted).
 async function gateInput(env: PilotEnv, tenant: string): Promise<GateShopInput | null> {
   const response = await tenantCall(env, tenant, `/pilot/gate?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) throw new Error(`gate_read_${response.status}`);

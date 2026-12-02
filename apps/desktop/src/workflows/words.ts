@@ -7,7 +7,8 @@ import { nextLine } from "../pages/routines";
 import type { Standing } from "./allow";
 import type { Workflow, WorkflowWhy } from "./file";
 import type { RunRec } from "./history";
-import type { RunRefusal } from "./runner";
+import type { HookRefusal, RunRefusal } from "./runner";
+import { hookKind, type HookEvent } from "./hooks";
 import { nextAt, zoneOf } from "./schedule";
 
 /** A weekday's name in the page's language, 0 being Sunday. 4 January 1970 was a Sunday. */
@@ -46,19 +47,49 @@ export const standingWords = (s: Exclude<Standing, "allowed">): string => t(`wf.
 /** Why a run did not start: Run now's own reasons, else the reason its skipped run keeps. */
 export const refusedWords = (r: RunRefusal): string => (r === "off" || r === "running" || r === "unreadable" ? t(`wf.refused.${r}` as Key) : t(`wf.why.${r}` as Key));
 
+/** What starts a workflow by webhook (item 109): "Starts when a pull request opens on GitHub." */
+export const hookStartsWords = (event: HookEvent): string => t(`wf.hook.starts.${hookKind(event)}` as Key);
+
+/** Why the card could not make or change a webhook address (item 109), in words. */
+export function hookRefusalWords(why: HookRefusal): string {
+  switch (why) {
+    case "hooks_off":
+      return t("wf.hook.serverOff");
+    case "not_allowed":
+      return t("wf.hook.allowFirst");
+    case "bad_secret":
+      return t("wf.hook.stripe.bad");
+    case "binding_save_failed":
+      return t("wf.hook.err.save");
+    case "down":
+    case "timeout":
+    case "hook_limit":
+      return t(`wf.hook.err.${why}`);
+    case "hook_taken":
+    case "hook_failed":
+      return t("wf.hook.err.failed");
+    default:
+      // no_webhook, exists, gone: the file is not what the card drew
+      return t("wf.hook.err.gone");
+  }
+}
+
 /** "Done", "Failed", "Skipped", ... */
-export const stateWords = (r: Pick<RunRec, "state">): string => t(`wf.state.${r.state}` as Key);
+const stateWords = (r: Pick<RunRec, "state">): string => t(`wf.state.${r.state}` as Key);
 
 /** Why a run ended as it did, or was skipped; empty for one that is done or still going. */
-export const whyWords = (r: Pick<RunRec, "why">): string => (r.why ? t(`wf.why.${r.why}` as Key) : "");
+const whyWords = (r: Pick<RunRec, "why">): string => (r.why ? t(`wf.why.${r.why}` as Key) : "");
 
 /** When a run started, or was due: the date and the 24-hour time, on this computer's clock. */
-export const atWords = (ms: number): string =>
+const atWords = (ms: number): string =>
   new Intl.DateTimeFormat(lang() === "en" ? "en-GB" : locale(), { timeZone: computerZone() ?? undefined, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
 
 /** One run of the history: "25 Nov, 02:00 · Done · step 3 of 3", "... · Skipped · The app was not open." */
 export function runLine(r: RunRec): string {
-  const parts = [atWords(r.at), stateWords(r)];
+  const parts = [atWords(r.at)];
+  // item 109: a run a webhook's delivery started, or that was kept as skipped, says which event it was
+  if (r.by === "webhook" && r.event) parts.push(t(`wf.hook.by.${hookKind(r.event)}` as Key));
+  parts.push(stateWords(r));
   if (r.state !== "skipped") parts.push(t("wf.reached", { step: r.reached, steps: r.steps }));
   const why = whyWords(r);
   if (why) parts.push(why);

@@ -80,7 +80,7 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
   const dir = `${LANES}/add-promptpay-qr-checkout`;
   await expect(page.getByTestId("session-branch")).toContainText("kit/add-promptpay-qr-checkout");
   await expect(page.getByTestId("lane-pane")).toBeVisible();
-  await expect(page.getByRole("group", { name: "What to look at" }).getByRole("button")).toHaveText(["Diff", "Preview", "Tests"]);
+  await expect(page.getByRole("group", { name: "What to look at" }).getByRole("button")).toHaveText(["Diff", "Preview", "Tests", "Files"]);
   expect((await calls(page)).filter((c) => c.op === "chat.start").map((c) => c.cwd)).toEqual([dir]);
   // no terminal was started for it
   expect((await calls(page)).some((c) => c.op === "start")).toBe(false);
@@ -157,7 +157,9 @@ test("is Checked only after a run whose output says its tests passed, with their
   await send(page, id, "/kit pass");
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked");
   await expect(lane(page, id).getByTestId("lane-state")).toHaveClass(/\bok\b/);
-  await expect(lane(page, id).getByTestId("lane-line")).toHaveText("14 tests passed.");
+  // the turn ends while the person is on the Code page, so the lane is not looked at (item 167b) and its line says when it finished first;
+  // a turn that ended before the page changed was looked at, which e2e/lane-mark.spec.ts holds, so the words are optional here
+  await expect(lane(page, id).getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?14 tests passed\.$/);
 });
 
 test("is Tests failed after a run that failed, with how many, and which test", async ({ page }) => {
@@ -167,7 +169,7 @@ test("is Tests failed after a run that failed, with how many, and which test", a
   const row = lane(page, id);
   await expect(row.getByTestId("lane-state")).toHaveText("Tests failed");
   await expect(row.getByTestId("lane-state")).toHaveClass(/\berr\b/);
-  await expect(row.getByTestId("lane-line")).toHaveText("1 of 14 tests failed. Nothing is live.");
+  await expect(row.getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?1 of 14 tests failed\. Nothing is live\.$/);
   await expect(row.getByTestId("lane-failed")).toHaveText("promptpay > locks the amount into the QR");
 });
 
@@ -176,7 +178,7 @@ test("never says Checked for a run it could not read", async ({ page }) => {
   await send(page, id, "/kit unread");
   await openCode(page);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Not confirmed");
-  await expect(lane(page, id).getByTestId("lane-line")).toHaveText("Kit ran the tests, but the result could not be read. Nothing is marked as passed.");
+  await expect(lane(page, id).getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?Kit ran the tests, but the result could not be read\. Nothing is marked as passed\.$/);
   await expect(page.getByTestId("lanes")).not.toContainText("Checked");
 });
 
@@ -268,7 +270,7 @@ test("the lane's states are in the owner's language", async ({ page }) => {
   });
   await openCode(page);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("测试未通过");
-  await expect(lane(page, id).getByTestId("lane-line")).toHaveText("14 个测试中有 1 个未通过。没有任何内容上线。");
+  await expect(lane(page, id).getByTestId("lane-line")).toHaveText(/^(完成于 \d\d:\d\d。 )?14 个测试中有 1 个未通过。没有任何内容上线。$/);
 });
 
 test("closing a lane lets its folder go when nothing in it would be lost, and its branch stays", async ({ page }) => {

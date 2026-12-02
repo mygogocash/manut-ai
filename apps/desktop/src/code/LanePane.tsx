@@ -1,36 +1,52 @@
-// The pane beside a lane (the design canvas's Code board, "What to look at"): three chips, Diff, Preview and Tests, and what the one
+// The pane beside a lane (the design canvas's Code board, "What to look at"): four chips, Diff, Preview, Tests and Files, and what the one
 // picked shows for the coding session whose chat is beside it. Diff lists each file the session changed, the newest change to each,
-// drawn as the timeline draws a file edit's change (chat/activity/Work.tsx) with the same masker. Preview is the lane's project run
+// drawn as the timeline draws a file edit's change (chat/activity/Work.tsx) with the same masker; it is also a review (item 146,
+// PaneDiff.tsx): unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections.
+// Preview is the lane's project run
 // with its own dev server in the lane's own folder (LanePreview.tsx, previewStore.ts): the command first, then Start, its address
 // with Open in browser and Stop, its page in a frame that fills the view while it runs, and how it ended; under it the Sample
 // rows of the secrets Kit's changed code reads (PreviewSample.tsx).
 // Tests shows what the lane keeps of its tests (lane.ts): the last run that finished, as testRun.ts read it, with when it finished
 // and the command that ran it, whether a file changed since, and any run still in progress. The lane keeps none of a test's output
 // (it can print anything), so the board's sample output is not drawn: what is shown is the result that was read.
+// Put up for review and Merge are not here since item 167e: the lane's top bar holds its one button (LaneStep.tsx), as the canvas's Code
+// board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
+import { useLanePorts } from "../running/ports";
 import "./lanepane.css";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { LaneFiles } from "./LaneFiles";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { keyedProps, keyShown, useKeys } from "../app/keyHints";
+import { currentKeys, isMacHere, type Keys } from "../app/keys";
+import { paneView, setPaneView, usePane, type PaneView } from "./paneState";
 import { hhmm } from "../app/time";
-import { DiffView } from "../chat/activity/Work";
 import { t, type Key } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
 import type { Chat } from "../state/store";
 import { diffsOf, newestFirst, sameDiffs } from "./changes";
+import { DIFF_DEFAULTS, setDiffPrefs, setDiffViewed, useDiffPrefs, useViewedDiffs, type DiffPrefs } from "./diffPrefs";
 import { changeMark, filesShown } from "./laneFolder";
-import { useLaneFolder } from "./useLaneFolder";
+import { PaneDiffView, type PaneDiffProps, type PaneScopes } from "./PaneDiff";
+import { OPEN_FILES, type DiffFolds } from "./viewedDiff";
+import type { Current, Scope } from "./paneReview";
+import { useLaneFolderRead, useLaneReview } from "./useLaneFolder";
 import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleView } from "./PreviewSample";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
-import { frameHere } from "./previewFrame";
+import { frameHere, framePlan } from "./previewFrame";
+import { useDesignPreview } from "./useDesignPreview";
 import { isLive, previewSecrets } from "./previewRun";
-import { openPreview, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
+import { openPreview, previewDisplayRun, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
 
-export type PaneView = "diff" | "preview" | "tests";
-const VIEWS: readonly PaneView[] = ["diff", "preview", "tests"];
+
+const VIEWS: readonly PaneView[] = ["diff", "preview", "tests", "files"];
 
 export interface LanePaneProps {
+  width?: number | null;
+  filePane?: ReactNode;
+  keys?: Keys;
   /** The chip that is pressed: Diff until the person picks another. */
   view: PaneView;
   onView: (view: PaneView) => void;
@@ -49,34 +65,19 @@ export interface LanePaneProps {
   tests: LaneTests;
   /** How a time (ms) is written; the time of day by default. */
   time?: (ms: number) => string;
-  /** Put up for review and its ask (Review.tsx), over the chips, for a lane with a folder and a branch of its own. */
-  review?: ReactNode;
-}
-
-// Memoised on its files, which stay the same array while no step's change moved: a long diff is not drawn again for each word of
-// an answer that streams in beside it.
-const ChangedFiles = memo(function ChangedFiles({ files }: { files: DiffFile[] }) {
-  return <DiffView files={files} scroll={false} testId="lane-diff" />;
-});
-
-function DiffPane({ files, moreFiles = 0 }: { files: DiffFile[]; moreFiles?: number }) {
-  if (files.length === 0) {
-    return (
-      <p className="mut lp-none" data-testid="lane-diff-none">
-        {t("lane.pane.diff.none")}
-      </p>
-    );
-  }
-  return (
-    <>
-      <ChangedFiles files={files} />
-      {moreFiles > 0 && (
-        <p className="mut lp-none" data-testid="lane-diff-more-files">
-          {t("lane.pane.diff.moreFiles", { n: moreFiles })}
-        </p>
-      )}
-    </>
-  );
+  /** The Diff's scopes (All changes, Not committed, Commits) and the review that fills the last two (item 146): none where only the
+   *  chat's events say what changed, which is the whole list alone. */
+  scopes?: PaneScopes | null;
+  /** The Diff's layout and whether it shows one file at a time, kept on this computer (diffPrefs.ts), and which file that is. */
+  prefs?: DiffPrefs;
+  onPrefs?: (patch: Partial<DiffPrefs>) => void;
+  current?: Current;
+  onCurrent?: (current: Current) => void;
+  viewed?: PaneDiffProps["viewed"];
+  onViewed?: PaneDiffProps["onViewed"];
+  folds?: DiffFolds;
+  onFolds?: (folds: DiffFolds) => void;
+  read?: PaneDiffProps["read"];
 }
 
 function PreviewPane({ needs, asked, onAdd, preview }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview">) {
@@ -145,21 +146,25 @@ function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => st
   );
 }
 
-export function LanePaneView({ view, onView, files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), review }: LanePaneProps) {
+const NONE: Current = { key: null, was: 0 };
+const nothing = () => undefined;
+
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane }: LanePaneProps) {
   return (
-    // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx)
-    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source>
-      {review}
+    // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
+    // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
+    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...(view === "diff" && prefs.layout === "split" ? { "data-wide": "" } : {})}>
       <div className="fgroup" role="group" aria-label={t("lane.pane.title")}>
         {VIEWS.map((v) => (
-          <button key={v} type="button" className="fchip" aria-pressed={view === v} onClick={() => onView(v)} data-testid={`lane-chip-${v}`}>
+          <button key={v} type="button" className="fchip" aria-pressed={view === v} {...keyedProps(t(`lane.pane.${v}`), v === "files" ? null : keyShown(keys, `pane-${v}`, isMacHere()))} onClick={() => onView(v)} data-testid={`lane-chip-${v}`}>
             {t(`lane.pane.${v}` satisfies Key)}
           </button>
         ))}
       </div>
       <div className="lp-view" data-testid={`lane-view-${view}`}>
-        {view === "diff" && <DiffPane files={files} moreFiles={moreFiles} />}
+        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
+        {view === "files" && filePane}
         {view === "tests" && <TestsPane tests={tests} time={time} />}
       </div>
     </aside>
@@ -179,20 +184,50 @@ function useChangedFiles(chat: Chat | undefined): DiffFile[] {
 
 /** The pane of the lane whose chat has key `chatKey`, which holds `chat`. `laneDir` is the lane's own folder, or null when the
  *  session works in the developer's own folder, where no preview is started. */
-export function LanePane({ chatKey, chat, laneDir = null, review }: { chatKey: string; chat: Chat | undefined; laneDir?: string | null; review?: ReactNode }) {
+export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chatKey: string; chat: Chat | undefined; laneDir?: string | null; width?: number | null }) {
   // the lane and what Kit's changes read move with the session's events
   useLanesVersion();
   usePreviewVersion();
-  const [view, setView] = useState<PaneView>("diff");
+  usePane();
+  const view = paneView(chatKey);
+  const keys = useKeys();
   const [asked, setAsked] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   // Where the page runs does not change while it is open.
   const here = useMemo(frameHere, []);
   const fromEvents = useChangedFiles(chat);
   // The folder is the truth where the shell can read it; the chat's events are the hint to read again, and the files shown where it cannot.
-  const folder = useLaneFolder(laneDir, changeMark(chat));
+  const mark = changeMark(chat);
+  const folderRead = useLaneFolderRead(laneDir, mark);
+  const folder = folderRead.got;
   const files = filesShown(folder, fromEvents);
+  // The review (item 146): the Diff's scopes exist where the shell can read the folder, and the review itself is read only while the
+  // Diff shows a scope that needs it.
+  const [scope, setScope] = useState<Scope>("all");
+  const [current, setCurrent] = useState<Current>(NONE);
+  const prefs = useDiffPrefs();
+  const viewed = useViewedDiffs(chatKey);
+  const [folds, setFolds] = useState<DiffFolds>(OPEN_FILES);
+  const read = useLaneReview(laneDir, mark, view === "diff" && scope !== "all" && folder !== null);
+  const scopes: PaneScopes | null = folder
+    ? {
+        scope,
+        onScope: (to) => {
+          setScope(to);
+          setCurrent(NONE);
+        },
+        review: read.got,
+        failed: read.failed,
+        busy: read.busy,
+        retry: read.retry,
+      }
+    : null;
+  // An open lane is visible even with the side menu folded; it shares the same on-demand feed.
+  useLanePorts(true);
   const record = usePreviewRecord(chatKey);
+  const displayed = previewDisplayRun(record);
+  const framed = laneDir && view === "preview" && displayed.phase === "running" && displayed.url ? framePlan(displayed.url, here) : null;
+  const design = useDesignPreview(chatKey, framed && "src" in framed ? framed.src : null, here, `${reloads}:${record.run.since}`);
   const live = isLive(record.run);
   // The folder is read each time its Preview is looked at, so the command named is chosen from what the folder holds now.
   useEffect(() => {
@@ -212,6 +247,32 @@ export function LanePane({ chatKey, chat, laneDir = null, review }: { chatKey: s
     here,
     reloads,
     onReload: () => setReloads((n) => n + 1),
+    design,
   };
-  return <LanePaneView view={view} onView={setView} files={files} moreFiles={folder?.moreFiles ?? 0} needs={onSample(all)} asked={asked} onAdd={setAsked} preview={preview} tests={laneTests(laneOf(chatKey))} review={review} />;
+  return (
+    <LanePaneView
+      view={view}
+      onView={(v) => setPaneView(chatKey, v)}
+      filePane={view === "files" ? <LaneFiles key={laneDir} dir={laneDir} mark={mark} running={Boolean(chat?.turn)} /> : null}
+      width={width}
+      keys={keys}
+      files={files}
+      moreFiles={folder?.moreFiles ?? 0}
+      needs={onSample(all)}
+      asked={asked}
+      onAdd={setAsked}
+      preview={preview}
+      tests={laneTests(laneOf(chatKey))}
+      scopes={scopes}
+      prefs={prefs}
+      onPrefs={setDiffPrefs}
+      current={current}
+      onCurrent={setCurrent}
+      viewed={viewed}
+      onViewed={(file, value) => setDiffViewed(chatKey, file, value)}
+      folds={folds}
+      onFolds={setFolds}
+      read={folderRead}
+    />
+  );
 }

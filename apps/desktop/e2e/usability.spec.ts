@@ -2,7 +2,7 @@
 // approval card, and the sidebar's Automations and Plugins rows opening their pages.
 import { expect, test, type Page } from "@playwright/test";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, openChat, startDone } from "./start";
+import { chatOpen, openChat, shortcutsPage, startDone } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 
@@ -134,10 +134,12 @@ test("shortcuts: Mod+2 opens the second bot, Mod+K opens the palette, Mod+. togg
 
   await page.keyboard.press(`${key}+,`);
   await expect(page.getByTestId("settings-view")).toBeVisible();
-  await expect(page.getByTestId("shortcuts")).toContainText(mac ? "⌘K" : "Ctrl+K");
-  await expect(page.getByTestId("shortcuts")).toContainText(mac ? "⌘N · ⌘T" : "Ctrl+N");
+  // the keys are on Settings' Shortcuts page (item 99), each of New chat's two keys its own
+  await shortcutsPage(page);
+  await expect(page.getByTestId("shortcuts-page")).toContainText(mac ? "⌘K" : "Ctrl+K");
+  await expect(page.getByTestId("keys-new-session").getByTestId("keys-now")).toHaveText(mac ? ["⌘N", "⌘T"] : ["Ctrl+N"]);
   // no Ctrl+T new-tab key off macOS (Ctrl+Tab, the pane step, is another key)
-  if (!mac) await expect(page.getByTestId("shortcuts")).not.toContainText(/Ctrl\+T(?![a-z])/);
+  if (!mac) await expect(page.getByTestId("shortcuts-page")).not.toContainText(/Ctrl\+T(?![a-z])/);
   await page.keyboard.press(`${key}+,`);
   await expect(page.getByTestId("settings-view")).toHaveCount(0);
 });

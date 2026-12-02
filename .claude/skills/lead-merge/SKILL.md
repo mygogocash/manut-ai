@@ -8,7 +8,9 @@ description: The lead's routine for one plan item in Manut AI - start a helper's
 One item is one branch in one worktree, built by a helper, merged by the lead. `docs/handoff.md` says what runs now and
 `docs/plan.md` has the items. The owner merges to `main`; the lead never does.
 
-Scripts are in `scripts/` beside this file. Section 4 says when the lead need not review an item at all. Run them from anywhere; they know the paths on the owner's Mac.
+Scripts are in `scripts/` beside this file. Section 4 says when the lead need not review an item at all. Run them from anywhere; they know the paths on the owner's Mac but one: the lead's own worktree, which the merging scripts take in `LEAD_WORKTREE` (since 27 Nov 2026 each lead session works in a worktree of its own, a Paradev workspace for one, rather than T3 Code's one fixed folder).
+
+**One lead at a time.** On 27 Nov two lead sessions were started in the same Paradev worktree and merged the same pull request seconds apart, one switching the worktree's branch under the other. Before leading, look for another session there (`ListAgents`, and `lsof -d cwd | grep <worktree>`), agree by message who leads, and let the other step back before either merges or pushes.
 
 ## 1. Start an item
 
@@ -24,6 +26,13 @@ model by the work, as the owner asked on 25 Nov 2026: think with the strongest m
 | Design that is not settled, a safety rule, native code, anything that can lose work or act for the person | Opus |
 | A clear plan to carry out, a page, wiring what exists, tests, docs | Sonnet |
 | Mechanical edits with no judgement (a rename, marking docs, moving text) | Haiku, or a script |
+
+Where a helper runs: a Claude helper with `scripts/claude-run.sh <worktree> <brief> <name> <claude config dir> [model]`,
+one signed-in Claude account a run, so helpers never spend the lead's own five-hour limit (since 30 Nov 2026, when one
+account's limit stopped three helpers at once). On the Paradev Mac those are `sub2`, `sub3` and `info`, never Fronk's
+account (the owner, 1 Dec 2026). The owner retired Codex on 1 Dec 2026 ("ok so dont need to use codex anymore"):
+`scripts/codex-run.sh` stays in the repository, unused. The lead's own Agent tool runs helpers on the lead's account: keep
+that for short work, or an item that blocks every merge.
 
 When an item is large, the lead settles the design first and hands a lighter model the plan, rather than a strong model
 the whole thing. The Mac was the limit while every item's gate ran on it, one at a time; since item 126 CI checks each
@@ -44,8 +53,8 @@ Read its report for what it did NOT do or could not check, then:
 1. Read the risky part of the diff yourself: anything that removes, sends, pays, runs a command, starts a program, or
    keeps a secret. Check a flag it used against the tool's own `--help`.
 2. Make sure the item's branch holds the lead's newest commit. The helper merged it in before pushing; if the lead's
-   branch has moved since, merge it again in the item's worktree (`git merge --no-edit feat/continue-pilot-week-1`) and
-   push. Conflicts are nearly always two items adding at one place:
+   branch has moved since, merge it again in the item's worktree (`git fetch origin && git merge --no-edit
+   origin/pilot/week-1`, since the lead pushes each merge there) and push. Conflicts are nearly always two items adding at one place:
    ```bash
    .claude/skills/lead-merge/scripts/keep-both.py $(git diff --name-only --diff-filter=U -- apps/desktop/src/i18n)
    ```
@@ -80,9 +89,19 @@ Read its report for what it did NOT do or could not check, then:
    shows as flaky, not red. A test that fails only under load is in `docs/handoff.md`, "Known flaky tests".
 4. Several items ready together need not wait for each other: each was checked on its own push. Merge them one after
    another; each merge moves the lead's branch, so the next item merges it in, pushes and waits once more. A full run
-   took about 12 minutes on 26 Nov when runners were free (its longest shard is `panel-max.spec.ts` alone, about 8
-   minutes), and a docs-only push a few. When the organisation's 20 job places are taken (a burst of Dependabot pull
-   requests, each a full run, held one run queued for 30 minutes that day), a run waits for places.
+   takes about 10 minutes when runners are free (1 Dec, item 180: eight Playwright shards of 4.5 to 7.5 minutes, with
+   `panel-max` split in four; the macOS Rust tests in two halves, 4.5 minutes on an M2 Pro runner and 9 on an M1, now the
+   long pole), and a docs-only push a few. A full run is 18 jobs, so when the organisation's 20 job places are taken (a
+   burst of helpers' pushes, or of Dependabot pull requests, which held one run queued for 30 minutes on 26 Nov), a run
+   waits for places.
+
+   Or send them as a **merge train** (first done 29 Nov 2026 with items 174, 167g, 171, 167f and 167k): make a worktree
+   with `start-item.sh train<N> merge-train chore/merge-train-<N>`, merge each item's checked head into it with
+   `git merge --no-ff <head> -F <its message file>`, resolve where they meet and run the type check and the touched
+   folders' unit tests, push it and wait for its one CI run, then `finish-item.sh --ci` the train's worktree with a
+   message listing the items. Remove each item's worktree and branch as finish-item does, only after checking its head is
+   in the merge. One full run then checks the lot, where merging one at a time costs one more run per item; a red train
+   is fixed on its branch, or built again without the item that broke it. An item a helper still works on stays out.
 
 **When CI is down** (GitHub's status page, or runs that never start), gate on this Mac instead:
 `.claude/skills/lead-merge/scripts/gate.sh <item worktree>` installs, runs every package's tests, type checks and the
@@ -95,16 +114,25 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
 1. Write the merge message to a file (what it does for a person, the safety rule if it has one, what the lead checked,
    what is not verified, the CI run it merged on; `Co-Authored-By` for the helper's model and for the lead).
    `git commit -F -` cannot read stdin in this shell, so always a file.
-2. `.claude/skills/lead-merge/scripts/finish-item.sh --ci <item worktree> <message file>`: requires the item's head to be
+2. `LEAD_WORKTREE=<the lead's worktree> .claude/skills/lead-merge/scripts/finish-item.sh --ci <item worktree> <message file>`:
+   refuses unless the item is a helper's worktree `start-item.sh` made (`~/.t3/worktrees/manut-ai/cc-item…`), never the
+   lead's own or a session's shared one, since it removes the item's worktree at the end; requires the item's head to be
    the branch's head on GitHub, waits for CI's run of exactly that commit and refuses unless it is green, merges that
    commit `--no-ff`, checks the merged tree is the checked one, and removes the worktree and the branch. A push while it
-   waits, or a lead's branch that moved, refuses the merge. Without `--ci` (when CI is down) it trusts the gate and
-   pushes the branch itself.
+   waits, or a lead's branch that moved, refuses the merge. The lead's worktree must be on its own branch, never `main` or
+   a detached head, and is checked again right before the merge: still on that branch and clean (item 173). Without `--ci`
+   (when CI is down) it trusts the gate and pushes the branch itself.
 3. Mark `docs/plan.md` (the row to `done`, with one line on what merged and what is still open) and `docs/handoff.md`
-   (the running list, the Merged list, anything the owner must do). Commit, then push:
+   (the running list, the Merged list, anything the owner must do), then refresh the backlog:
+   `python3 .claude/skills/lead-merge/scripts/backlog.py` writes `docs/backlog.md` from the plan (`--check` exits 1 when it is
+   stale; never edit it by hand), and bring the GitHub issues in step: `python3
+   .claude/skills/lead-merge/scripts/github-backlog.py --project 20` (one issue per item, `[id]` in its title, labelled by
+   what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure). Commit, then push:
    `git push origin HEAD:pilot/week-1` from the lead's worktree. A run on `pilot/week-1` is never cancelled by the next
    push: one runs, the newest waits, and a run already waiting is replaced by a newer one, so quick merges are all
-   covered by the runs that finish (each measures from the last green commit).
+   covered by the runs that finish (each measures from the last green commit). Since 30 Nov 2026 a push to the pilot
+   branch is measured from the merged item's green head when that leaves fewer files (`.github/scripts/changed-areas.mjs`),
+   so a merge and its marked plan run only the docs' two short jobs instead of checking the item again.
 4. Start the next item.
 
 ## 4. Low-risk work merges itself (item 130)
@@ -132,8 +160,8 @@ Which to use:
 
 | When | Run |
 | --- | --- |
-| A helper reports a docs item, or a refactor the lead has read and means to merge on CI alone (write `Risk: refactor` as the last paragraph of the merge message) | `auto-merge.sh [--dry-run] [--no-push] <item worktree> <message file>` instead of `finish-item.sh --ci` |
-| Dependabot's pull requests into `pilot/week-1` are waiting | `auto-merge-dependabot.sh` (a dry run: lists what it would merge and what is left for the lead), then `auto-merge-dependabot.sh --yes` |
+| A helper reports a docs item, or a refactor the lead has read and means to merge on CI alone (write `Risk: refactor` as the last paragraph of the merge message) | `LEAD_WORKTREE=<the lead's worktree> auto-merge.sh [--dry-run] [--no-push] <item worktree> <message file>` instead of `finish-item.sh --ci` |
+| Dependabot's pull requests into `pilot/week-1` are waiting | `LEAD_WORKTREE=<the lead's worktree> auto-merge-dependabot.sh` (a dry run: lists what it would merge and what is left for the lead), then the same with `--yes` |
 | A feature, anything that touches security, a Settings page, words, a permission, CI or these rules | `finish-item.sh --ci` after the lead's own review, as in section 3 |
 
 `auto-merge.sh` refuses, and prints why, unless both worktrees are clean, the lead's branch is in the item's, the message

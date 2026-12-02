@@ -36,6 +36,7 @@ export const ss = {
   "ss.needsYou": "Needs you",
   "ss.working": "Working",
   "ss.ready": "Ready",
+  "ss.done": "Done",
   "ss.backToChat": "Back to the chat",
   "ss.openTerminal": "Open in Terminal",
   "ss.open.label": "Open as",
@@ -140,4 +141,10 @@ export const ss = {
   // Grok as a chat (item 101b): its own settings that skip asks, and its command that turns them off
   "ss.noAsksGrok": "{agent} did not start because its own settings let it run commands and change files without asking first. Set permission_mode to ask in the [ui] section of {agent}'s config.toml, check that no Claude settings file sets a defaultMode other than default or plan, then start the chat again.",
   "ss.noAsksCommand": "{agent}'s /{cmd} turns off its asks, so Manut AI does not send it. Write your message without it.",
+  "ss.noAskPath": "{agent} does not ask before it runs a command or changes a file, so Manut AI does not start it.",
+  "ss.noAsksOmp": "{agent} did not start because its own settings let it run commands and change files without asking first. In {agent}'s own settings and this project's, set tools.approvalMode to always-ask and remove any tools.approval entry that says allow (omp config list --scope=global and --scope=project show them), then start the chat again.",
+  "ss.noAsksCheck": "{agent} did not start because Manut AI could not check that its own settings make it ask first. Check that omp config list --json works in a terminal in this folder and that PI_CONFIG_FILES is not set, then start the chat again.",
+  // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
+  "ss.ompProjectCode": "{agent} did not start because this folder holds its own code or variables for it ({what}), which would run or apply as soon as it starts, before anything asks you. To use them, open this folder in a terminal session of {agent}; otherwise remove {what} (for .env, only its lines that start with PI_ or OMP_), then start the chat again.",
+  "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
 };

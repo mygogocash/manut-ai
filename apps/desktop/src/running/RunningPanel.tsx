@@ -15,6 +15,8 @@ import { pickTitle } from "../sessions/titles";
 import { getStore } from "../state/store";
 import { POLL_MS, getRunningFeed, type RunningFeed, type RunningState } from "./feed";
 import { commandLabel, inProject, listed, portsText, ranFor, rowKey, runFor, type RunningRow } from "./model";
+import { getResourceFeed, usageText, type ResourceSnapshot, type ResourceRow } from "./resources";
+import { KeptTerminals } from "./KeptTerminals";
 
 /** One row, with its words made: what the view draws. */
 export interface RunningItem {
@@ -83,12 +85,35 @@ export function othersOf(s: Pick<RunningState, "rows" | "seen">, c: Pick<ItemCon
   return listed(s.rows, c.now, seen).length - listed(inProject(s.rows, c.project, c.projectOf), c.now, seen).length;
 }
 
-export function RunningPanelView({ items, onStop, others = 0 }: { items: RunningItem[]; onStop: (row: RunningRow) => void; others?: number }) {
+export interface ResourceItem { key: string; label: string; row: ResourceRow; open: (() => void) | null }
+
+export function resourceItems(snapshot: ResourceSnapshot | null, c: Pick<ItemContext, "project"> & { lane: (r: ResourceRow) => { name: string; open: () => void } | null; projectOf: (r: ResourceRow) => string }): ResourceItem[] {
+  return (snapshot?.sessions ?? []).filter((r) => c.project === undefined || pathKey(c.projectOf(r)) === pathKey(c.project)).map((row) => {
+    const lane = c.lane(row);
+    return { key: rowKey(row), label: lane?.name ?? folderName(row.folder), row, open: lane?.open ?? null };
+  });
+}
+
+export function RunningPanelView({ items, onStop, others = 0, resources = null, resourceRows = [] }: { items: RunningItem[]; onStop: (row: RunningRow) => void; others?: number; resources?: ResourceSnapshot | null; resourceRows?: ResourceItem[] }) {
   return (
     <section className="runp" aria-labelledby="run-title" data-testid="running-panel">
       <div className="band">
         <span id="run-title">{t("run.title")}</span>
       </div>
+      <ul className="rows run-resources" aria-label={t("run.resources")} data-testid="running-resources">
+        <li className="rowl" data-testid="running-app-resources">
+          <span className="grow"><span className="l1">{t("run.app")}</span><span className="l2">{usageText(resources?.app ?? null)}</span></span>
+        </li>
+        {resourceRows.map((it) => (
+          <li key={it.key} className="rowl" data-testid="running-session-resources">
+            <span className="tag">{t(it.row.kind === "pty" ? "run.terminal" : it.row.kind === "chat" ? "run.lane" : "run.tag.preview")}</span>
+            <span className="grow">
+              {it.open ? <button type="button" className="lk" onClick={it.open}>{it.label}</button> : <span className="l1">{it.label}</span>}
+              <span className="l2">{usageText(it.row.usage)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
       {items.length === 0 ? (
         <p className="mut" data-testid="running-none">
           {t("run.none")}
@@ -118,6 +143,9 @@ export function RunningPanelView({ items, onStop, others = 0 }: { items: Running
                       </>
                     )}
                     {it.project && ` · ${it.project}`}
+                  </span>
+                  <span className="l2" data-testid="running-command-resources">
+                    {usageText(resources?.commands.find((r) => rowKey(r) === it.key)?.usage ?? null)}
                   </span>
                   {it.failed && (
                     <span className="l2 err" role="status" data-testid="running-failed">
@@ -160,7 +188,7 @@ function useFeed(feed: RunningFeed): RunningState {
 
 /** The session the shell's id names (a terminal's pty, or a chat's), when the page has one (none: a shell of the bottom panel). A
  *  preview's is the lane whose preview it is (previewStore.ts). */
-function sessionOf(ss: SessionsState, r: RunningRow): SessionRec | undefined {
+function sessionOf(ss: SessionsState, r: Pick<RunningRow, "kind" | "session">): SessionRec | undefined {
   const sessions = getSessions();
   if (r.kind === "preview") {
     const key = chatOfPreview(r.session);
@@ -171,7 +199,7 @@ function sessionOf(ss: SessionsState, r: RunningRow): SessionRec | undefined {
 
 /** The session the shell's id names, as the page names it, with what opens it: a terminal as its row is named, a chat or a
  *  preview, which are a lane's, as its lane is. None when the page has no session for it (a shell of the bottom panel). */
-function laneOf(ss: SessionsState, r: RunningRow): { name: string; open: () => void } | null {
+function laneOf(ss: SessionsState, r: Pick<RunningRow, "kind" | "session">): { name: string; open: () => void } | null {
   const rec = sessionOf(ss, r);
   if (!rec) return null;
   const name = pickTitle(rec, r.kind === "pty" ? termFallbackName(rec, ss.agents) : folderName(rec.cwd)).title;
@@ -184,6 +212,9 @@ function laneOf(ss: SessionsState, r: RunningRow): { name: string; open: () => v
 export function RunningPanel({ project }: { project?: string }) {
   const feed = getRunningFeed();
   const s = useFeed(feed);
+  const resourceFeed = getResourceFeed();
+  useEffect(() => resourceFeed.start(), [resourceFeed]);
+  const resources = useSyncExternalStore(resourceFeed.subscribe, resourceFeed.getState, resourceFeed.getState);
   const ss = useSessions();
   // a preview's row names its lane once the lane's run knows the shell's id for it
   usePreviewsVersion();
@@ -191,7 +222,14 @@ export function RunningPanel({ project }: { project?: string }) {
   const now = useNow(true, POLL_MS);
   if (!s.supported || !s.loaded) return null;
   // a command is its session's project's, wherever it runs: a lane's run in the lane's own folder
-  const projectOf = (r: RunningRow) => sessionOf(ss, r)?.cwd || r.folder;
+  const projectOf = (r: Pick<RunningRow, "kind" | "session" | "folder">) => sessionOf(ss, r)?.cwd || r.folder;
   const items = runningItems(s, { now, project, lane: (r) => laneOf(ss, r), projectOf });
-  return <RunningPanelView items={items} others={othersOf(s, { now, project, projectOf })} onStop={(r) => void feed.stop(r)} />;
+  return (
+    <>
+      <RunningPanelView items={items} others={othersOf(s, { now, project, projectOf })} resources={resources}
+        resourceRows={resourceItems(resources, { project, projectOf, lane: (r) => laneOf(ss, r) })} onStop={(r) => void feed.stop(r)} />
+      {/* programs the terminal helper still runs that the page has no row for, with Open and Stop (item 153f); nothing where it keeps none */}
+      <KeptTerminals project={project} />
+    </>
+  );
 }

@@ -1,7 +1,8 @@
+import { tenantDelete } from "../src/tenant-data";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { sessionIndexKey, sessionIndexPrefix, SWEEP_BATCH, SWEEP_EVERY_SECONDS } from "../src/session-index";
-import { SCAN_PAGE } from "../src/shops-store";
+import { SCAN_PAGE, wipeShopsTenant } from "../src/shops-store";
 import { appleIdentity, asSession, bindings, signIn, type SignedIn } from "./people-fixtures";
 import { sourceWorker } from "./source-worker";
 
@@ -197,7 +198,7 @@ describe("a tenant's wipe", () => {
     expect(await present(after, [...older.keys, sessionIndexKey("apple:old", older.refreshHash)])).toEqual([]);
   });
 
-  it("ends every session of a person who deletes their data, through the Worker, and no one else's", async () => {
+  it("ends every session through the trusted wipe primitive, and no one else's", async () => {
     const sub = `wipe-${crypto.randomUUID()}`;
     const first = await signInAs(sub);
     const second = await signInAs(sub);
@@ -212,9 +213,9 @@ describe("a tenant's wipe", () => {
       (await state.storage.list({ prefix: sessionIndexPrefix(first.tenant) })).size);
     expect(await rows()).toBe(2);
 
-    const wiped = await asSession<{ sessionsWiped?: number }>(first.headers, "DELETE", "/v1/tenant/data");
+    const wiped = await tenantDelete(bindings, first.tenant);
     expect(wiped.status).toBe(200);
-    expect(wiped.body.sessionsWiped).toBe(2);
+    expect((await wiped.json() as { sessionsWiped: number }).sessionsWiped).toBe(2);
     expect(await rows()).toBe(0);
     expect((await asSession({ authorization: `Bearer ${moved.accessToken}` }, "GET", "/v1/shops")).status).toBe(401);
     expect((await asSession(other.headers, "GET", "/v1/shops")).status).toBe(200);
@@ -248,15 +249,25 @@ describe("the shop indexes", () => {
     }
   });
 
-  it("are not read at all for a person's own deletion", async () => {
+  // Each index is planted with a value nobody can read as a list of rows, so a deletion that read it fails on it, as a
+  // session wipe does on `sat:unreadable` above. A person's tenant names no shop, so their deletion must read neither.
+  it.each(["identity-shops:", "shops-made:"])("are not read at all for a person's own deletion (%s)", async (prefix) => {
     const stub = freshAuth();
-    // Not a list of rows: reading it fails.
-    await putAll(stub, { [`identity-shops:${enc("apple:someone")}`]: 5 });
+    await putAll(stub, { [`${prefix}${enc("apple:someone")}`]: 5 });
     expect((await wipe(stub, `apple:${crypto.randomUUID()}`)).status).toBe(200);
     expect((await wipe(stub, `email:${hex()}${hex()}`)).status).toBe(200);
-    // The control: a shop's deletion does read the rows, and fails on the same one.
-    const control = await wipe(stub, `pilot:${crypto.randomUUID()}`).then((response) => response.status, () => "threw");
-    expect(control).not.toBe(200);
+    // The control: a shop's deletion does read both indexes, so it fails on the plant, which shows the plant is armed. It
+    // runs inside the object and the test catches its failure there. Through the route the failure would leave the object
+    // and the runtime would log it as an uncaught exception on every run of the suite, though the test passes.
+    const control = await runInDurableObject(stub, (_instance, state) => {
+      try {
+        wipeShopsTenant(state.storage, `pilot:${crypto.randomUUID()}`);
+        return "wiped";
+      } catch (error) {
+        return error instanceof TypeError ? "failed on the plant" : String(error);
+      }
+    });
+    expect(control).toBe("failed on the plant");
   });
 
   it("find a make on the journal past its first page", async () => {

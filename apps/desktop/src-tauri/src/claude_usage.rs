@@ -10,7 +10,8 @@
 //!   whose `statusLine` runs this binary as a relay
 //!   (`manut --statusline-relay <account>`, [`relay_main`]): it records the `rate_limits` part, then runs the person's
 //!   own `statusLine` command (resolved as Claude Code resolves it) with the same stdin and prints its output
-//!   unchanged. Without a status line of their own, on Windows and inside an AppImage, no `--settings` is added.
+//!   unchanged. Item 152 also passes silent lifecycle hooks in that session override. Without a personal status line,
+//!   only the hooks are added; Windows and AppImage sessions still get no relay.
 //!
 //! The record is `~/.manut/usage/claude/<account id or "default">.json`, replaced whole through a temporary file:
 //! `{at, windows: {<window>: {used_percent, resets_at}}, status, source: "chat" | "terminal"}`, merged window by
@@ -289,6 +290,26 @@ fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
+/// Lifecycle hooks are session overrides, merged by Claude Code with the person's own hooks.
+/// Their command has only fixed app arguments; neither a prompt nor a tool input becomes shell text.
+pub fn terminal_session_settings(exe: &Path, account: &str, user: Option<&Map<String, Value>>, key: &str) -> Option<String> {
+    if !crate::terminal_status::valid_key(key) || !valid_account(account) { return None; }
+    // An absent personal status line must not make Claude Code reserve an empty row.
+    let mut settings: Value = match user {
+        Some(_) => serde_json::from_str(&terminal_settings(exe, account, user)?).ok()?,
+        None => json!({}),
+    };
+    let command = |state: &str| json!({"type": "command", "command": format!("{} {} {key} {state}", sh_quote(&exe.to_string_lossy()), crate::terminal_status::FLAG), "timeout": 2});
+    settings["hooks"] = json!({
+        "UserPromptSubmit": [{"hooks": [command("working")]}],
+        "PreToolUse": [{"hooks": [command("working")]}],
+        "PermissionRequest": [{"hooks": [command("needs_you")]}],
+        "Notification": [{"matcher": "permission_prompt|idle_prompt", "hooks": [command("needs_you")]}],
+        "Stop": [{"hooks": [command("done")]}],
+    });
+    Some(settings.to_string())
+}
+
 /// The `--settings` JSON a TERMINALS Claude Code starts with: a `statusLine` that runs the relay at `exe` for
 /// `account`, with the person's own padding (a non-negative integer), refresh interval (a number of at least 1) and
 /// vim-indicator choice (a boolean) from `user`, so the line looks the same; any other value is dropped. `None` for an
@@ -358,9 +379,9 @@ fn config_dir(home: &Path, account_env: &[(String, String)], inherited: Option<&
 
 /// The arguments a TERMINALS session of `agent_id` in `cwd` with `account_env` gets for the relay: `--settings <json>`
 /// (the flag, then the JSON as one argument) only for Claude Code, on a system where the relay runs, when the person
-/// already has a status line of their own, resolved as the relay resolves it ([`user_status_line`]). Without one
-/// nothing is added, so nothing on screen changes (Claude Code keeps a row for any configured status line, even an
-/// empty one), and that session's usage is recorded from chats only.
+/// has a run key for its lifecycle hooks or a status line of their own ([`user_status_line`]). Without a personal
+/// status line only hooks are passed, so Claude Code reserves no empty status row. The run key comes from the
+/// spawner, never from the page or a hook payload.
 pub fn terminal_args(agent_id: &str, cwd: &Path, account_env: &[(String, String)], host: &RelayHost) -> Vec<OsString> {
     if agent_id != "claude" || !host.enabled() {
         return Vec::new();
@@ -368,10 +389,12 @@ pub fn terminal_args(agent_id: &str, cwd: &Path, account_env: &[(String, String)
     let (Some(home), Some(exe), Some(account)) = (host.home.as_deref(), host.exe.as_deref(), account_of(account_env)) else {
         return Vec::new();
     };
-    let Some(user) = user_status_line(Some(cwd), &config_dir(home, account_env, host.claude_config.as_deref())) else {
-        return Vec::new();
+    let user = user_status_line(Some(cwd), &config_dir(home, account_env, host.claude_config.as_deref()));
+    let settings = match account_env.iter().find(|(k, _)| k == crate::terminal_status::ENV) {
+        Some((_, key)) => terminal_session_settings(exe, &account, user.as_ref(), key),
+        None => user.as_ref().and_then(|u| terminal_settings(exe, &account, Some(u))),
     };
-    match terminal_settings(exe, &account, Some(&user)) {
+    match settings {
         Some(json) => vec!["--settings".into(), json.into()],
         None => Vec::new(),
     }
@@ -629,6 +652,41 @@ mod tests {
         assert_eq!(user_status_line(None, &user).unwrap()["command"], json!("user-line"));
         set(user.join("settings.json"), json!({"statusLine": {"type": "command", "command": "'/x/manut' --statusline-relay default"}}));
         assert_eq!(user_status_line(None, &user), None);
+    }
+
+    #[test]
+    fn session_hooks_are_fixed_and_leave_personal_files_untouched() {
+        let root = tmp("session-hooks");
+        let home = root.join("home");
+        let project = root.join("project");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        let personal = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo personal"}]}]},"permissions":{"defaultMode":"default"}}"#;
+        let local = r#"{"env":{"STAND_IN":"kept"}}"#;
+        let file = home.join(".claude/settings.json");
+        let local_file = project.join(".claude/settings.local.json");
+        std::fs::write(&file, personal).unwrap();
+        std::fs::write(&local_file, local).unwrap();
+        let env = [(crate::terminal_status::ENV.into(), "152-1".into())];
+        let args = terminal_args("claude", &project, &env, &host(&home, false, false));
+        assert_eq!(args[0], "--settings");
+        let settings: Value = serde_json::from_str(args[1].to_str().unwrap()).unwrap();
+        assert!(settings.get("statusLine").is_none(), "no extra screen row without a personal status line");
+        assert_eq!(settings.as_object().unwrap().len(), 1, "only hooks override anything");
+        for (event, state) in [("UserPromptSubmit", "working"), ("PreToolUse", "working"), ("PermissionRequest", "needs_you"), ("Notification", "needs_you"), ("Stop", "done")] {
+            let hook = &settings["hooks"][event][0]["hooks"][0];
+            assert_eq!(hook["type"], "command");
+            assert_eq!(hook["timeout"], 2);
+            assert_eq!(hook["command"], format!("/Applications/manut.app/Contents/MacOS/manut --terminal-status-relay 152-1 {state}"));
+        }
+        assert_eq!(settings["hooks"]["Notification"][0]["matcher"], "permission_prompt|idle_prompt");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), personal);
+        assert_eq!(std::fs::read_to_string(local_file).unwrap(), local);
+        let user = serde_json::from_value(json!({"type":"command","command":"mine","padding":3})).unwrap();
+        let combined: Value = serde_json::from_str(&terminal_session_settings(Path::new("/it's here/manut"), "default", Some(&user), "152-2").unwrap()).unwrap();
+        assert_eq!(combined["statusLine"]["padding"], 3);
+        assert!(combined["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().starts_with("'/it'\"'\"'s here/manut' "));
+        assert!(terminal_session_settings(Path::new("/x"), "default", None, "../escape").is_none());
     }
 
     #[test]

@@ -18,7 +18,7 @@ export const KINDS: readonly TaskKind[] = ["issues", "prs"];
 /** Rows a page shows (tasks.rs PAGE). */
 export const PAGE = 25;
 
-export interface TaskLabel {
+interface TaskLabel {
   name: string;
   /** `rrggbb`, or "" */
   color: string;
@@ -51,13 +51,13 @@ export interface TaskItem {
   from?: string;
 }
 
-export interface TaskComment {
+interface TaskComment {
   author: string;
   body: string;
   created: number;
 }
 
-export interface TaskCheck {
+interface TaskCheck {
   name: string;
   state: "passed" | "failed" | "pending" | "skipped";
   url: string;
@@ -112,7 +112,7 @@ export interface PullBoard {
   at: number;
 }
 
-export interface FileCount {
+interface FileCount {
   path: string;
   additions: number;
   deletions: number;

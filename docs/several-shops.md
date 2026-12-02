@@ -129,7 +129,9 @@ owner's word.
 
 A shop has one linked owner account at a time. Linking a second answers 409 `already_linked` until the operator
 unlinks the first (`POST /v1/admin/shops/owner/unlink`), which ends that account's owner sessions at once and writes
-`owner.unlinked`. Linking the same account again changes nothing and writes its index row again, which mends a row a
+`owner.unlinked`. While that account is deleting the shop itself, the unlink first withdraws the confirmation its deletion
+is deciding, and is refused 409 `shop_deleting` once the owner said yes (item 169; `docs/pilot-api.md`, "Unlinking an
+owner who is deleting the shop"). Linking the same account again changes nothing and writes its index row again, which mends a row a
 failed write left out. The operator sees the link on the shop's People answer (`owner.account`), and the console's People
 page does everything with it: the owner's row says whether an account is linked and on how many devices; with none, a box
 takes the code the owner reads out, with the line "Take the code only from the owner, on a call or in the shop's own

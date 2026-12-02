@@ -130,13 +130,129 @@ case of `workplaceRules`, `howToWork` and `howToReport` (`GoGoCode/Models/Buddy.
 `BuddyBudget.pacingNote`, `wrapUpNote` and `finalNote` (its final note without "your tools are gone", since a helper lane keeps
 its tools for its report), written through the four dictionaries.
 
+GoSpark again (at `a7537c80`, the same checkout, 27 Nov 2026) for the relay's Web Push (item 78d,
+`apps/api/src/web-push.ts`): the ES256 token signed with WebCrypto, whose raw `r || s` signature is used as the JWS
+signature as it comes (`fakeTokenOnce` in `docs/plans/worker-apns-spike-probe.ts`), here as RFC 8292's VAPID token for
+Web Push instead of an APNs provider token; and its threat model's push rows (RT-11, RT-12), followed with Web Push in
+place of APNs.
+
 The Agent Client Protocol's agent registry (Apache-2.0, `agentclientprotocol/registry`, release `v2026.11.26-3667256` at
 commit `36672565f76e7fb9796eb15182e0e14fb9e77c33`) for Settings › Providers › From the ACP registry (item 101c): its
 published `registry.json` is pinned byte for byte in `apps/desktop/src-tauri/acp-registry/` with its `quarantine.json`
 read into `pin.json`, and its `FORMAT.md` read for the fields and platform targets; its licence is in
 `apps/desktop/THIRD_PARTY_NOTICES.md`. Each agent it lists keeps its own licence. T3 Code again (MIT, at `ae945dd`) for the
 registry's search: `searchRank` in `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts`, lifted as `searchRank`
-in `apps/desktop/src/settings/agents/acpRegistry.ts`; its live fetch, downloads and `npx` runs were read and left out.
+in `apps/desktop/src/settings/agents/acpRegistry.ts`; its live fetch, downloads and `npx` runs were read and left out. T3 Code again
+(MIT, `pingdotgg/t3code` at `6baa47d7d49ca200134c38bb16a9fa3de83f8e92`) for Settings › Shortcuts (item 99): the shape of its
+Settings › Keybindings page (`apps/web/src/components/settings/KeybindingsSettings.tsx` and `KeybindingsSettings.logic.ts`), which
+lists every command by group with its binding, records a pressed key, and offers Unassign, Reset to default and a warning that
+names the command that already has the key. It was read and written again over this app's own keys in
+`apps/desktop/src/settings/ShortcutsPage.tsx` and `src/app/keys.ts`; its `when` conditions, its key file and its code were not used.
+
+Paradev (MIT, Copyright (c) 2025-2026 Superset Inc., `paradevai/paradev` at `2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20`)
+for item 138's study of the code mode (`docs/paradev-parity.md`), and for the code item 148 lifted from it, each file with its tests
+ported from bun:test to vitest and its Paradev notice kept in its header: `packages/shared/src/leaked-input-mode-reclaim.ts`
+(`apps/desktop/src/sessions/term/leaked-input-modes.ts`, which decides what a killed agent left on: the Kitty keyboard protocol,
+mouse and focus reporting) with the cases of `apps/desktop/src/renderer/lib/terminal/terminalInputModeReclaimer.ts`'s test;
+`apps/desktop/src/renderer/lib/terminal/terminal-copy.ts` with `terminal-copy.test.ts` and `terminal-copy.ghostty.test.ts`
+(`engine-copy.ts`: copying by Ghostty's whitespace rules, whose own `selectionString` tests at Ghostty `e88c6c099` are among
+the cases); `packages/shared/src/terminal-link-parsing/link-parsing.ts` and `fallback-matchers.ts` with their tests
+(`link-parsing.ts` and `link-fallbacks.ts`), `apps/desktop/src/renderer/lib/fileLocation/fileLocation.ts`
+(`file-location.ts`) and `apps/desktop/src/renderer/lib/terminal/links/buffer-helpers.ts` (`link-buffer.ts`). Paradev's
+`local-link-detector.ts`, `link-resolver.ts` and `link-detector-adapter.ts` were read and written again as
+`engine-paths.ts`, around the shell's own check of the files; its `bareWebUrl` (which needs the `tldts` package), `pathText`,
+word and styled-text links were left out. Its link parser is VS Code's (`terminalLinkParsing.ts`, `terminalLinkHelpers.ts`,
+MIT, Copyright (c) 2015 - present Microsoft Corporation, which stays in those files' headers); the licences are in
+`apps/desktop/THIRD_PARTY_NOTICES.md`. Later items name what they lift here too; the study lists the candidates, among them
+VS Code's fuzzy scorer as Paradev ported it, which keeps Microsoft's MIT notice beside Paradev's.
+Item 149 lifts `packages/workspace-fs/src/fuzzy-scorer.ts` whole from Paradev at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` as `apps/desktop/src/code/fuzzy-scorer.ts`, with both notices at its top.
+MIT, Copyright (c) 2025-2026 Superset Inc.; the scorer is MIT, Copyright (c) Microsoft Corporation.
+Its fuzzy and non-fuzzy scoring cases are ported from VS Code's `src/vs/base/test/common/fuzzyScorer.test.ts` to vitest;
+additional tests cover query normalization, file ranking and recent opens. Both full MIT notices are reproduced in
+`apps/desktop/THIRD_PARTY_NOTICES.md`. Paradev has no separate `fuzzy-scorer.test.ts` at that commit.
+
+Item 146 (review in the pane beside a lane) took one more thing from it, a form: its line that names where a comment on selected
+lines is, `<path>:L<start>-L<end>` with a few words for deleted lines and for a range across deletions and additions
+(`formatAgentPromptWithFileContext`, `apps/desktop/src/renderer/hooks/host-service/useSendToTerminalAgent/useSendToTerminalAgent.ts`),
+written here as `atText` in `apps/desktop/src/chat/box/carry.ts`, the first line of a note's quote, with its words changed to say
+which file's numbers the lines are; and it read, to write anew, its Changes pane's scope control (all changes, uncommitted, one
+commit; `DiffPaneScope`, `ChangesScopeControl`). Its diff library `@pierre/diffs` is not used.
+Item 167h (Viewed and folding in the review) read Paradev at `12e398f2420356d71da97b6e9fa0b59c41c26a9e`:
+`apps/desktop/src/renderer/routes/_authenticated/_dashboard/workspace/$workspaceId/hooks/useViewedFiles/useViewedFiles.ts`
+and that folder's `usePaneRegistry/components/DiffPane/` (`DiffPane.tsx`, `DiffPaneFileList` and `DiffPaneHeaderActions`).
+Its per-workspace Viewed marks and bulk collapse controls informed this app's own implementation in `code/PaneDiff.tsx`,
+`viewedDiff.ts` and `diffPrefs.ts`; no module was copied. Manut AI uses path plus diff hash, with marks in memory per lane,
+instead of Paradev's stored paths, and keeps its existing bounded, masked reader for Try again. The requested short hook path
+has moved to the workspace route above. The MIT credit and licence for Paradev remain as above and in the third-party notices.
+Item 167a (lanes in the side menu) took, at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`, its previous and next workspace keys and
+their rule (`PREV_WORKSPACE` and `NEXT_WORKSPACE` in `apps/desktop/src/renderer/hotkeys/registry.ts`: ⌘⌥↑ and ⌘⌥↓ on macOS,
+Ctrl+Shift+Alt with the arrow elsewhere, through the sidebar's order and wrapping at its ends, as
+`useDashboardSidebarShortcuts.ts` steps), as the `lane-prev` and `lane-next` actions of `apps/desktop/src/app/keys.ts`; and it read
+its workspaces sidebar's rows (one line, a status glyph before the name, actions on hover) for the menu's lane rows, drawn in Manut
+AI's look (`apps/desktop/src/sidebar/MenuLanes.tsx`).
+
+Item 167c lifts `apps/desktop/src/renderer/commandPalette/core/rankCommands.ts` whole at
+[`b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`](https://github.com/paradevai/paradev/blob/b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5/apps/desktop/src/renderer/commandPalette/core/rankCommands.ts),
+under Paradev's MIT licence, Copyright (c) 2025-2026 Superset Inc., into `apps/desktop/src/palette/rankCommands.ts`.
+Its titles are already translated here, so the i18n call and app-specific types are adapted; every scoring and ranking
+rule is retained. All 13 tests are ported from `bun:test` to Vitest in `rankCommands.test.ts`. The same commit's
+`bucketWorkspaces.ts` and `useSwitcherCycle.ts` were read and written anew over `laneStatus` and this app's held chords
+in `code/switcherCycle.ts` and `code/switcherState.ts`. The full MIT notice is in the desktop's `THIRD_PARTY_NOTICES.md`.
+
+Item 167d (keys where the actions are) read, to write anew in this app's own registry and look, Paradev's `hotkeys/display.ts` (a
+chord as a cap for each key), `CommandPaletteFooter`, `WorkspaceEmptyState`, `HotkeyTooltip` and `HotkeyLabel`, and the keys settings
+page's groups and search, all at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`; no file of Paradev's was lifted for it.
+
+Item 167g (the empty Code page's next step) read, to write anew in this app's own chat box and look, Paradev's new workspace screen
+(`apps/desktop/src/renderer/routes/_authenticated/components/DashboardNewWorkspaceModal/components/NewWorkspaceScreen/`: "What
+should we build next?", its sample prompts under the composer, which fill it and go once it holds words, and the agent and mode
+pickers in the composer with the project and branch under it) and its `WorkspaceEmptyState` (what opens, each with its key), at
+`b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`. Three of its first-run sample prompts are adapted in this app's words
+(`apps/desktop/src/code/NextStep.tsx`); no file of Paradev's was lifted.
+
+Item 167i (search in Settings) read, to write anew over this app's own pages (`apps/desktop/src/settings/search/`), Paradev's
+`settings-search.ts` (an entry for each setting with its page, title, note and keywords; every word typed must be in them; a count for
+each page; a leaf that asks whether it is shown), `SettingsSidebar` (the field at the head of the list), `SearchResultsBanner` (how many
+results for what, with a way to clear) and `HighlightText` (the longest word first, so a word that begins another leaves no end
+unmarked), all at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`; no file of Paradev's was lifted for it.
+
+Item 154 (machine resources in What keeps running) ports
+[`packages/macos-process-metrics/src/addon.cc`](https://github.com/paradevai/paradev/blob/e21ae8734c81033fd9bba2458f4d50fe6d60bc13/packages/macos-process-metrics/src/addon.cc)
+at `e21ae8734c81033fd9bba2458f4d50fe6d60bc13` into `apps/desktop/src-tauri/src/running.rs`:
+`proc_pid_rusage(RUSAGE_INFO_V4)` and `ri_phys_footprint`, the memory Activity Monitor shows. MIT, Copyright (c) 2025-2026
+Superset Inc.; the full MIT notice is in `apps/desktop/THIRD_PARTY_NOTICES.md`. Its
+`apps/desktop/src/main/lib/resource-metrics/` was read for grouping a session's process tree, then written anew over Manut AI's
+existing owned-session walk, with start-time checks and two-read CPU. The temporary upstream clone was inspected only;
+no upstream addon, package or script was installed or run.
+
+Item 155 (lane ports) lifts Paradev's `packages/port-scanner/src/static-ports.ts` into
+`apps/desktop/src/running/staticPorts.ts`, and the hint patterns and focused #3372 test cases from
+`packages/port-scanner/src/port-manager.ts` and `port-manager.test.ts` into `portHints.ts` and `portHints.test.ts`, all at
+[`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c/packages/port-scanner/src).
+MIT, Copyright (c) 2025-2026 Superset Inc.; the notice below covers these files too. The parser keeps Paradev's
+`{ "ports": [{ "port": 3000, "label": "Web" }] }` form and adds bounds, masking and validation tests. No dedicated parser
+test file was present upstream. GitHub's read-only contents API supplied the source; no upstream script was run or dependency added.
+
+Item 153's design (`docs/terminal-daemon.md`) read Paradev's `packages/pty-daemon` (the socket protocol, the handover of
+terminals to a successor daemon, the replay buffer, `TerminalModes` and its `ControlSequenceScanner`, `trustd-probe.ts`),
+with `packages/host-service/src/daemon/DaemonSupervisor.ts` and `packages/host-service/src/terminal/terminal.ts` for how it is
+started, adopted and replayed, at
+[`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c/packages/pty-daemon),
+through GitHub's read-only contents API. MIT, Copyright (c) 2025-2026 Superset Inc. Nothing was cloned, built or run, and no
+file of Paradev's was lifted for the design.
+
+Item 153c ports `packages/pty-daemon/src/TerminalModes/TerminalModes.ts`, `types.ts` and
+`utils/ControlSequenceScanner/ControlSequenceScanner.ts` from that same commit into
+`apps/desktop/src-tauri/src/term_daemon/modes.rs` and `scanner.rs`. All seven cases of `TerminalModes.test.ts` are ported
+under their original names (in Rust snake_case) in `modes/tests.rs`. Its xterm comparison uses a shared fixture checked
+against this app's pinned, unopened xterm in `sessions/term/daemon-attach.test.ts`; the supplied upstream folder has no
+separate scanner test file. The supplied files in `/tmp/lead-cc/paradev-3b7eb11e/` were read only, never installed, built or
+run. MIT, Copyright (c) 2025-2026 Superset Inc. The full notice from its `LICENSE.md` is reproduced in
+`apps/desktop/THIRD_PARTY_NOTICES.md`, under "Paradev (paradevai/paradev)", and the ports retain that copyright in their
+headers. The reclaimer is ported against item 148's existing `leaked-input-modes.ts`; the line-aware ring and page attach
+are this app's own. Manut AI adds bounded snapshot validation, alternate-screen entry and cursor-shape replay, without
+adding a dependency or a terminal emulator to the daemon.
 
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from
@@ -146,3 +262,53 @@ reach the Mac's own speech recognition and the microphone for voice in the chat 
 `docs/voice.md`); and `tauri-plugin-global-shortcut` 2.4.1 with `global-hotkey` 0.8.0 (Tauri's own, Apache-2.0 OR MIT),
 on the Mac only, which registers the snapshot key a person turns on in Settings › Computer
 (`apps/desktop/src-tauri/src/computer/snap.rs`, `docs/computer-use.md`, item 104).
+
+Item 156 (Design in the preview) adapts Paradev's `apps/desktop/src/main/lib/browser/design-mode-script.ts`,
+`design-mode-payload.ts` and `apps/desktop/src/shared/browser-design-mode.ts` at
+[`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c)
+into `apps/desktop/src/code/designModeScript.js`, `designMode.ts` and `designModePolicy.json`. The shadow-root
+picker, hit test, bounded text traversal, safe attributes, chosen styles, React-name traversal and payload limits
+are lifted and narrowed. Manut AI adds credential-free all-frame injection, both exact-origin message guards,
+masking and existing unsent note chips. No Electron execution, screenshot, HTML or React props are carried.
+MIT, Copyright (c) 2025-2026 Superset Inc.; the full notice is in `apps/desktop/THIRD_PARTY_NOTICES.md`.
+
+Item 151 adapts Paradev's `buildPullRequestRepairPrompts.ts` and its tests at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, read through `gh api`, from
+`apps/desktop/src/renderer/routes/_authenticated/_dashboard/pull-requests/utils/buildPullRequestRepairPrompts/`.
+`apps/desktop/src/tasks/pullReview.ts` keeps the numbered, quoted repair findings, the untrusted-data warning, the 12-finding
+cap and 800-character field cap; `pullReview.test.ts` ports the applicable repair assertions to Vitest and adds masking and
+unsent-draft checks. `ReviewTabContent.tsx` and `CommentsSection.tsx` at that revision were read for open/resolved review
+behaviour, implemented anew in `PullReviewPane.tsx`. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev licence notice
+in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this adaptation too.
+
+Item 165 uses [CodeMirror 6](https://codemirror.net/) (MIT, Copyright (C) 2018-2021 by Marijn Haverbeke and others)
+for the lane's built-in editor. Versions read individually with `npm view <name> version` and pinned exactly:
+`@codemirror/state` 6.7.6, `@codemirror/view` 6.44.2, `@codemirror/commands` 6.11.2,
+`@codemirror/language` 6.13.1, `@codemirror/lang-javascript` 6.2.5, `@codemirror/lang-json` 6.0.2,
+`@codemirror/lang-html` 6.4.12, `@codemirror/lang-css` 6.3.1, `@codemirror/lang-markdown` 6.5.3,
+`@codemirror/lang-python` 6.2.1 and `@codemirror/lang-rust` 6.0.2. State, commands, view, highlighting and the named
+language parsers are imported separately; no all-in-one editor, worker or theme package is added. The editor adapter
+reuses item 149's Files modules. No upstream application editor file was copied.
+
+The whole-bundle macOS 11 compatibility test also found lookbehind in the existing
+[`mdast-util-gfm-autolink-literal`](https://github.com/syntax-tree/mdast-util-gfm-autolink-literal) 2.1.2 (MIT,
+Copyright (c) Titus Wormer). `patches/mdast-util-gfm-autolink-literal@2.1.2.patch` keeps its preceding-text rules in
+callbacks rather than lookbehind expressions. The full notices for these libraries are in the desktop's
+`THIRD_PARTY_NOTICES.md`.
+
+Item 159 (stacked pull requests) lifts Paradev's `packages/shared/src/pull-request-stack/pull-request-stack.ts` and
+`pull-request-stack.test.ts` at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, read through `gh api`, whole into
+`apps/desktop/src/tasks/stack/pull-request-stack.ts` and `pull-request-stack.test.ts`. The implementation is Paradev's byte for
+byte after a three-line notice; the test changes only its import, from `bun:test` to vitest. `apps/desktop/src/tasks/pullStack.ts`
+uses its chain walk and layer mapping over a snapshot the shell reads; its GitHub-native stack reader, merged-layer walk,
+`stackMergeTargets` and stack maker are carried unchanged and unused. The verdict, Restack, the Merge stack ask and its
+shell ledger (`src-tauri/src/pull_stacks.rs`) are this app's own. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev
+licence notice in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this lift too.
+
+Item 110 (phone simulators, `docs/phone-simulators.md`) ports two small pieces of T3 Code (MIT, Copyright (c) 2026 T3 Tools
+Inc., `pingdotgg/t3code` at `1194aa4d915fa82b5354bf49f43124deecd89187`, read through `gh api`) to Rust in
+`apps/desktop/src-tauri/src/simulators.rs`: `extractPng` (`packages/shared/src/png.ts`) as `first_png`, the first whole PNG
+in a program's output, since `screencap` can print a warning around its picture; and `androidShellWord`
+(`apps/server/src/device/DeviceActions.ts`) as `shell_word`, which quotes a word for the device's shell that `adb shell`
+hands it unquoted. Nothing else of T3 Code's device code was taken; its iPhone input helper (`serve-sim`) was read and left
+out. The T3 Code notice in `apps/desktop/THIRD_PARTY_NOTICES.md` names both.

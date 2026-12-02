@@ -31,8 +31,8 @@ import { forgetPersonShops, personMakes } from "./shops-store";
 /// item, or with no authorization code), so it could not be revoked by us; or given up after the last try.
 export type AppleRevokeState = "revoked" | "retrying" | "no_token" | "gave_up";
 
-export type OwnedShop = { shop: string; name: string; account: string };
-export type HelpedShop = { shop: string; name: string; helper: string };
+type OwnedShop = { shop: string; name: string; account: string };
+type HelpedShop = { shop: string; name: string; helper: string };
 
 export type AccountDeletionRecord = {
   account: string;
@@ -52,9 +52,9 @@ type PendingRevoke = { account: string; sealed: SealedSecret; tries: number; nex
   lastStatus?: number };
 
 /// How long one request holds the deletion. A shop's wipe is a few object calls each; this leaves room for many shops.
-export const LEASE_MS = 5 * 60 * 1000;
+const LEASE_MS = 5 * 60 * 1000;
 /// The waits after each failed try to revoke, in order: about three days in all.
-export const RETRY_AFTER_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3600_000, 6 * 3600_000, 12 * 3600_000, 24 * 3600_000,
+const RETRY_AFTER_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3600_000, 6 * 3600_000, 12 * 3600_000, 24 * 3600_000,
   24 * 3600_000];
 /// The first try, then one after each wait.
 export const MAX_TRIES = RETRY_AFTER_MS.length + 1;
@@ -130,7 +130,7 @@ export async function keepAppleGrant(storage: DurableObjectStorage, config: Appl
 /// One try at revoking the pending token of `hash`, and its outcome written: gone and `revoked` on Apple's 200; otherwise
 /// another try after the next wait, or forgotten and `gave_up` after the last. A token whose seal cannot be opened (the
 /// vault's key changed twice since) can never be revoked, so it is given up at once. `none` when nothing is pending.
-export async function tryRevoke(storage: DurableObjectStorage, env: AppleRestEnv, hash: string, nowMs = Date.now()):
+async function tryRevoke(storage: DurableObjectStorage, env: AppleRestEnv, hash: string, nowMs = Date.now()):
   Promise<AppleRevokeState | "none"> {
   const pending = await storage.get<PendingRevoke>(`${REVOKE}${hash}`);
   if (!pending) return "none";
@@ -201,11 +201,15 @@ type Ops = {
 /// - `POST /begin` `{ subject, owned, helping }`: writes the record and takes the lease, or answers 409 `deletion_running`
 ///   while another request holds it. A record that has not finished is the same deletion: what it covers is kept and the new
 ///   request's shops are added. The answer is the record, with `makes`, the person's unfinished makes, filled in.
-/// - `POST /release` `{ subject }`: gives the lease back, after a stop.
+/// - `POST /release` `{ subject, notOwned? }`: gives the lease back, after a stop. `notOwned` names a shop the record covers
+///   that the account does not own now (item 140, account-deletion.ts), which the record stops covering in the same write:
+///   `begin` keeps what an unfinished record covers, so without this every later request would be refused for it again.
 /// - `POST /forget` `{ subject }`: in one transaction, every row of the person's index of shops (shops-store.ts), and their
 ///   Apple token moved from kept to pending revoke, with the alarm brought forward to try it.
 /// - `POST /revoke` `{ subject }`: one try at the pending revoke now, and what it came to.
-/// - `POST /finish` `{ subject }`: the deletion finished; the lease goes.
+/// - `POST /finish` `{ subject, notMade? }`: the deletion finished; the lease goes. `notMade` names makes the record covers
+///   that were not the person's when their turn came (item 169, account-deletion.ts), which the deletion left whole and
+///   the record stops covering in the same write, so it says what was taken.
 export async function accountDeletionRoute(storage: DurableObjectStorage, request: Request, url: URL, ops: Ops):
   Promise<Response> {
   if (request.method === "GET" && url.pathname === "/account-deletion") {
@@ -245,11 +249,14 @@ export async function accountDeletionRoute(storage: DurableObjectStorage, reques
       return answer ? json({ record: answer }) : json({ error: "deletion_running" }, 409);
     }
     case "/account-deletion/release": {
+      const notOwned = body.notOwned;
+      if (notOwned !== undefined && !isValidTenant(notOwned)) return json({ error: "invalid_request" }, 400);
       storage.transactionSync(() => {
         const kept = storage.kv.get<AccountDeletionRecord>(key);
         if (kept?.runningUntil !== undefined) {
           const { runningUntil: _released, ...rest } = kept;
-          storage.kv.put(key, rest);
+          storage.kv.put(key, notOwned === undefined ? rest
+            : { ...rest, owned: rest.owned.filter((one) => one.shop !== notOwned) });
         }
       });
       return json({ released: true });
@@ -284,11 +291,14 @@ export async function accountDeletionRoute(storage: DurableObjectStorage, reques
     case "/account-deletion/revoke":
       return json({ apple: await tryRevoke(storage, ops.env, hash) });
     case "/account-deletion/finish": {
+      // It can only take makes off this record's own list, so anything that is not one of them changes nothing.
+      const notMade: unknown[] = Array.isArray(body.notMade) ? body.notMade : [];
       const record = storage.transactionSync(() => {
         const kept = storage.kv.get<AccountDeletionRecord>(key);
         if (!kept) return null;
         const { runningUntil: _done, ...rest } = kept;
-        const finished: AccountDeletionRecord = { ...rest, finishedAt: kept.finishedAt ?? new Date().toISOString() };
+        const finished: AccountDeletionRecord = { ...rest, makes: rest.makes.filter((one) => !notMade.includes(one)),
+          finishedAt: kept.finishedAt ?? new Date().toISOString() };
         storage.kv.put(key, finished);
         return finished;
       });

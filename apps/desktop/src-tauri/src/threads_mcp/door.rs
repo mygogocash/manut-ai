@@ -10,7 +10,7 @@
 //!   another program meanwhile, is refused.
 //! - **M5**: a relay whose parents reach this app's own process: a chat, lane, terminal or Buddy's chat the app started would
 //!   get this server through the person's user-wide MCP settings (item 72), and 102k's Kit may reach is the road between the
-//!   app's own chats.
+//!   app's own chats. A chain ending at launchd without a known app, or one that cannot be followed, is refused too.
 //! - **M6**: a program the person said No to, for the rest of its run, and every call of a program whose let-in card waits.
 //! - **M10**: a second call while one of the same program waits, and more than [`PER_MINUTE`] calls a minute.
 //!
@@ -19,6 +19,10 @@
 //!
 //! **M11**: a call waits at most [`WAIT`] for the person; a call whose relay closed its connection first (the program gave up)
 //! is closed at once. Either way the page hears `gone` and the card closes, and a late reply finds nothing to answer.
+//!
+//! **After main's page starts again** (item 163n): a call whose card was on the page that went is answered at once, and never handed
+//! again. Its program is told that whether it was carried out is not known ([`UNKNOWN_IF_DONE`]), since the old page may have acted
+//! before its answer could come back; a let-in card lost so leaves the program's own call never handed, which is [`NO_WINDOW`].
 //!
 //! **M13**: no refusal holds anything of the call, and nothing here logs a call.
 
@@ -60,10 +64,16 @@ const CALLS_ITSELF_CHARS: usize = 80;
 pub const OFF: &str = "Turned off in Manut AI, in Settings, MCP and Skills, Other programs. Nothing was done.";
 pub const NOT_OURS: &str = "Manut AI answers only its own relay, started as manut --threads-mcp. Nothing was done.";
 pub const INSIDE: &str = "Chats in Manut AI reach other chats through Kit may reach, not through this server. Nothing was done.";
+pub const OUTSIDE_ANY_APP: &str = "A program started outside any app cannot reach chats through this server. Nothing was done.";
 pub const REFUSED_RUN: &str = "The person did not let this program reach their chats while it runs. Nothing was done.";
 pub const ONE_AT_A_TIME: &str = "One ask at a time: the person has not answered the last one. Nothing was done.";
 pub const TOO_MANY: &str = "Too many calls in the last minute. Nothing was done; wait a minute.";
 pub const NO_WINDOW: &str = "Manut AI's window is not ready to show the person a card. Nothing was done.";
+/// A call whose card was on a page of main that started again (a reload, or a crash WebKit loaded again) before its answer came back
+/// (item 163n, the lead's review): the old page may have carried it out, a message the person pressed Send on included, so saying
+/// nothing was done would have a program that tries again send it twice.
+pub const UNKNOWN_IF_DONE: &str =
+    "Manut AI's window started again before the person's answer came back, so it is not known whether this was done. Check, for example with read_chat, before you try it again.";
 pub const GONE: &str = "The call was given up before the person answered. Nothing was done.";
 pub const TIMED_OUT: &str = "The person did not answer within ten minutes, so the card was closed. Nothing was done.";
 pub const UNREADABLE: &str = "That call could not be read. Nothing was done.";
@@ -101,8 +111,9 @@ pub struct Reply {
 
 /// What the door asks of the page, behind one interface so the tests use a stand-in.
 pub trait Page: Send + Sync {
-    /// Hands `call` to the page, which shows its card; false when no page listens (the window is not ready).
-    fn call(&self, call: &Call) -> bool;
+    /// Hands `call` to the page, which shows its card: the number of the page's channel it went on (the page counts the channels it is
+    /// given, item 163n), or None when no page listens (the window is not ready).
+    fn call(&self, call: &Call) -> Option<u64>;
     /// The call `id` is gone: its program gave up, or the person did not answer in time. Its card closes.
     fn gone(&self, id: &str);
 }
@@ -128,6 +139,24 @@ struct Run {
 enum Asked {
     Answered(Reply),
     Closed(&'static str),
+    /// The page that was handed the call is gone, and its answer never came (item 163n, `page_left`): whether that page acted on it is
+    /// not known. What the program is told depends on the call: see [`Door::answer`].
+    Left,
+}
+
+/// A call handed to the page that waits for its answer: where the answer goes, and the page's channel it went on, once the page has
+/// said which (item 163n).
+struct Waiting {
+    tx: mpsc::Sender<Asked>,
+    on: Option<u64>,
+}
+
+/// The calls that wait on the page, and the newest of the page's channels known to be gone (item 163n): a call that went on it, or on
+/// an older one, was shown by a page that is no more, and its answer cannot come.
+#[derive(Default)]
+struct Pending {
+    waiting: HashMap<String, Waiting>,
+    gone_through: Option<u64>,
 }
 
 pub struct Door {
@@ -137,7 +166,7 @@ pub struct Door {
     own_pid: i32,
     wait: Duration,
     runs: Mutex<Vec<Run>>,
-    pending: Mutex<HashMap<String, mpsc::Sender<Reply>>>,
+    pending: Mutex<Pending>,
     next: AtomicU64,
     socket: PathBuf,
 }
@@ -199,7 +228,7 @@ impl Door {
             own_pid,
             wait,
             runs: Mutex::new(Vec::new()),
-            pending: Mutex::new(HashMap::new()),
+            pending: Mutex::new(Pending::default()),
             next: AtomicU64::new(1),
             socket: super::socket_in(dir),
         })
@@ -251,17 +280,25 @@ impl Door {
         self.peers.program(caller).is_some_and(|p| p == own)
     }
 
-    /// Whether the parents of process `pid` reach this app's own process within `CHAIN` steps.
-    fn inside(&self, pid: i32) -> bool {
+    /// A detached relay cannot prove it came from outside this app. Require an app ancestor and keep walking for M5.
+    fn ancestry(&self, pid: i32) -> Result<(), &'static str> {
         let mut at = pid;
+        let mut app = false;
+        let mut seen = Vec::new();
         for _ in 0..CHAIN {
             match self.peers.parent(at) {
-                Some(up) if up == self.own_pid => return true,
-                Some(up) if up > 1 && up != at => at = up,
-                _ => return false,
+                Some(up) if up == self.own_pid => return Err(INSIDE),
+                Some(1) => return if app { Ok(()) } else { Err(OUTSIDE_ANY_APP) },
+                Some(up) if up > 1 && up != at && !seen.contains(&up) => {
+                    let Some(path) = self.peers.pid_program(up) else { return Err(OUTSIDE_ANY_APP) };
+                    app |= path.components().any(|c| c.as_os_str().to_str().is_some_and(|s| s.ends_with(".app") && s.len() > 4));
+                    seen.push(at);
+                    at = up;
+                }
+                _ => return Err(OUTSIDE_ANY_APP),
             }
         }
-        false
+        Err(OUTSIDE_ANY_APP)
     }
 
     /// The program that started `caller`'s relay, and what it called itself (`client`, from the relay).
@@ -328,23 +365,36 @@ impl Door {
     /// passes; then the page hears the call is gone.
     fn ask(&self, call: &Call, alive: &dyn Fn() -> bool) -> Asked {
         let (tx, rx) = mpsc::channel();
-        self.pending.lock().unwrap().insert(call.id.clone(), tx);
-        if !self.page.call(call) {
-            self.pending.lock().unwrap().remove(&call.id);
+        self.pending.lock().unwrap().waiting.insert(call.id.clone(), Waiting { tx, on: None });
+        let Some(on) = self.page.call(call) else {
+            self.pending.lock().unwrap().waiting.remove(&call.id);
             return Asked::Closed(NO_WINDOW);
+        };
+        {
+            let mut pending = self.pending.lock().unwrap();
+            // The channel it went on was let go while it was on its way (item 163n, `page_left`): the page that showed its card is gone.
+            if pending.gone_through.is_some_and(|gone| on <= gone) {
+                pending.waiting.remove(&call.id);
+                drop(pending);
+                // an answer that came before the channel went is the answer; without one, the page may have acted all the same
+                return rx.try_recv().unwrap_or(Asked::Left);
+            }
+            if let Some(w) = pending.waiting.get_mut(&call.id) {
+                w.on = Some(on);
+            }
         }
         let start = Instant::now();
         loop {
             match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(r) => return Asked::Answered(r),
+                Ok(a) => return a,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Asked::Closed(GONE),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let gone = !alive();
                     if gone || start.elapsed() >= self.wait {
-                        self.pending.lock().unwrap().remove(&call.id);
+                        self.pending.lock().unwrap().waiting.remove(&call.id);
                         // a reply that came in just before the entry was taken out is the answer
-                        if let Ok(r) = rx.try_recv() {
-                            return Asked::Answered(r);
+                        if let Ok(a) = rx.try_recv() {
+                            return a;
                         }
                         self.page.gone(&call.id);
                         return Asked::Closed(if gone { GONE } else { TIMED_OUT });
@@ -367,8 +417,8 @@ impl Door {
         if !self.ours(caller) {
             return no(NOT_OURS);
         }
-        if self.inside(caller.pid) {
-            return no(INSIDE);
+        if let Err(reason) = self.ancestry(caller.pid) {
+            return no(reason);
         }
         let program = self.program(caller, call.get("client"));
         // read again after the walks: a caller that ran another program or ended meanwhile is refused
@@ -392,11 +442,16 @@ impl Door {
                     self.set(caller, State::Out);
                     return no(REFUSED_RUN);
                 }
+                // The let-in card's page went before the person answered: the program's own call was never handed to any page, so
+                // nothing was done, and its run is still new (its next call asks again).
+                Asked::Left => return no(NO_WINDOW),
                 Asked::Closed(t) => return no(t),
             }
         }
         match self.ask(&Call { id: self.new_id(), tool: tool.into(), args, program }, alive) {
             Asked::Answered(r) => json!({"text": r.text, "error": r.error}).to_string(),
+            // The call's own card was on a page that went before its answer came back (item 163n): it may have been carried out.
+            Asked::Left => no(UNKNOWN_IF_DONE),
             Asked::Closed(t) => no(t),
         }
     }
@@ -404,8 +459,32 @@ impl Door {
     /// The page answers call `id`. False when no call of that id waits (it was answered already, or it is gone), so a
     /// card is settled once and a press on a closed card reaches nothing.
     pub fn reply(&self, id: &str, r: Reply) -> bool {
-        let Some(tx) = self.pending.lock().unwrap().remove(id) else { return false };
-        tx.send(r).is_ok()
+        let Some(w) = self.pending.lock().unwrap().waiting.remove(id) else { return false };
+        w.tx.send(Asked::Answered(r)).is_ok()
+    }
+
+    /// The page's channel `through`, and every older one, is gone (item 163n): main's page started again, or gave a new channel. A
+    /// channel still sends into whatever page its window holds, so the new page would never show a call handed on the old one, and the
+    /// call would wait out the program's ten minutes for an answer that cannot come. Each is answered at once, and never handed again:
+    /// the old page may have acted on it before it went (the person pressed Send, and the reload came before the answer), so a call is
+    /// never run twice by the door, and its program is told it is not known whether the call was done, to check before it tries again
+    /// (`answer`). A call still on its way to the page is judged when its channel is known (`ask`). How many were answered.
+    pub fn page_left(&self, through: u64) -> usize {
+        let unheard: Vec<Waiting> = {
+            let mut pending = self.pending.lock().unwrap();
+            pending.gone_through = Some(pending.gone_through.map_or(through, |gone| gone.max(through)));
+            let ids: Vec<String> = pending
+                .waiting
+                .iter()
+                .filter(|(_, w)| w.on.is_some_and(|on| on <= through))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| pending.waiting.remove(id)).collect()
+        };
+        for w in &unheard {
+            let _ = w.tx.send(Asked::Left);
+        }
+        unheard.len()
     }
 
     #[cfg(test)]
@@ -514,7 +593,8 @@ mod tests {
         }
     }
 
-    /// A stand-in page: what it was handed and told was gone; whether it listens; and an answer it gives at once, if any.
+    /// A stand-in page: what it was handed and told was gone; whether it listens; an answer it gives at once, if any; the number of the
+    /// channel it listens on (item 163n); and whether that channel goes the moment a call is handed on it.
     #[derive(Default)]
     struct Shown {
         calls: Mutex<Vec<Call>>,
@@ -522,19 +602,29 @@ mod tests {
         deaf: bool,
         answer: Mutex<Option<Box<dyn Fn(&Call) -> Option<Reply> + Send>>>,
         door: OnceLock<Weak<Door>>,
+        channel: AtomicU64,
+        leaves_as_it_shows: std::sync::atomic::AtomicBool,
     }
 
     impl Page for Shown {
-        fn call(&self, c: &Call) -> bool {
+        fn call(&self, c: &Call) -> Option<u64> {
             if self.deaf {
-                return false;
+                return None;
             }
             self.calls.lock().unwrap().push(c.clone());
             let r = self.answer.lock().unwrap().as_ref().and_then(|f| f(c));
-            if let (Some(r), Some(d)) = (r, self.door.get().and_then(Weak::upgrade)) {
+            let door = self.door.get().and_then(Weak::upgrade);
+            if let (Some(r), Some(d)) = (r, door.as_ref()) {
                 d.reply(&c.id, r);
             }
-            true
+            let on = self.channel.load(Ordering::SeqCst);
+            // the page goes after the call left on its channel and before the door has noted which channel that was
+            if self.leaves_as_it_shows.load(Ordering::SeqCst) {
+                if let Some(d) = door {
+                    d.page_left(on);
+                }
+            }
+            Some(on)
         }
         fn gone(&self, id: &str) {
             self.gone.lock().unwrap().push(id.to_string());
@@ -628,10 +718,58 @@ mod tests {
         assert_eq!(first, Program { name: "Cursor".into(), path: CURSOR_HELPER.into(), calls_itself: Some("Manut AI 9".into()) });
         ask(&door, &family, 601, LIST, json!({}));
         assert_eq!(page.calls.lock().unwrap().last().unwrap().program.name, "Claude");
-        ask(&door, &family, 902, LIST, json!({}));
-        let unknown = page.calls.lock().unwrap().last().unwrap().program.clone();
-        assert_eq!((unknown.name.as_str(), unknown.path.as_str()), (UNKNOWN_PROGRAM, ""));
         assert_eq!(named(Path::new("/usr/local/bin/node")), "node");
+    }
+
+    #[test]
+    fn a_relay_reparented_to_launchd_is_refused_before_any_card() {
+        let family = Arc::new(Family::new());
+        let page = agreeable("listed");
+        let door = door_with("orphan", family.clone(), page.clone(), true, WAIT);
+        for pid in [902, 903, 905] {
+            if pid == 903 {
+                family.spawn(pid, APP, 1);
+            } else if pid == 905 {
+                family.spawn(904, "/usr/local/bin/node", 1);
+                family.spawn(pid, APP, 904);
+            }
+            let r = ask(&door, &family, pid, LIST, json!({}));
+            assert_eq!(r["error"], true, "pid {pid} must be refused");
+            assert!(r["text"].as_str().unwrap().contains("started outside any app"));
+        }
+        assert!(page.tools().is_empty());
+        assert!(door.runs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_command_line_program_under_a_known_app_still_reaches_its_cards() {
+        let family = Arc::new(Family::new());
+        family.spawn(710, "/usr/local/bin/node", 701);
+        family.spawn(711, APP, 710);
+        let page = agreeable("listed");
+        let door = door_with("cli-app", family.clone(), page.clone(), true, WAIT);
+        assert_eq!(ask(&door, &family, 711, LIST, json!({}))["error"], false);
+        assert_eq!(page.tools(), [LET_IN, LIST]);
+        assert_eq!(page.calls.lock().unwrap()[0].program.name, "node");
+    }
+
+    #[test]
+    fn an_unreadable_cyclic_or_overlong_parent_chain_is_refused() {
+        let family = Arc::new(Family::new());
+        family.spawn(910, APP, 911);
+        family.spawn(911, CURSOR_HELPER, 910);
+        family.spawn(920, APP, 921);
+        family.spawn(921, CURSOR_HELPER, 9999);
+        for pid in 1000..1020 {
+            family.spawn(pid, APP, pid + 1);
+        }
+        family.spawn(1020, CURSOR_HELPER, 1);
+        let page = agreeable("listed");
+        let door = door_with("bad-chain", family.clone(), page.clone(), true, WAIT);
+        for pid in [910, 920, 1000] {
+            assert_eq!(ask(&door, &family, pid, LIST, json!({}))["text"], OUTSIDE_ANY_APP);
+        }
+        assert!(page.tools().is_empty());
     }
 
     #[test]
@@ -738,6 +876,182 @@ mod tests {
         assert_eq!(ask(&door, &family, 601, LIST, json!({}))["text"], NO_WINDOW);
     }
 
+    /// Item 163n: the page that showed a let-in card is gone (main's page started again, or gave a new channel). The program's own call
+    /// was never handed, so it is answered at once that nothing was done (`NO_WINDOW`), the card is never handed again, and the program
+    /// is not taken to have said No (its run is still new); a call handed on the page's new channel waits for its own answer; and a card
+    /// whose channel went while it was on its way is answered the same way when the door notes it. None waits out the program's wait.
+    #[test]
+    fn a_call_whose_page_is_gone_is_answered_at_once_as_not_shown_and_never_handed_again() {
+        let family = Arc::new(Family::new());
+        let page = Arc::new(Shown::default());
+        // long enough that a call left waiting fails by its answer and its time, and short enough not to hang the suite
+        let door = door_with("left", family.clone(), page.clone(), true, Duration::from_secs(20));
+        let card = |n: usize| {
+            for _ in 0..400 {
+                if page.calls.lock().unwrap().len() >= n {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("no card {n}");
+        };
+        // the let-in card is shown on the page's channel 0, and that page goes
+        let (d, f) = (door.clone(), family.clone());
+        let first = std::thread::spawn(move || ask(&d, &f, 601, LIST, json!({})));
+        card(1);
+        let since = Instant::now();
+        assert_eq!(door.page_left(0), 1);
+        let r = first.join().unwrap();
+        assert_eq!((r["text"].as_str(), r["error"].as_bool()), (Some(NO_WINDOW), Some(true)));
+        assert!(since.elapsed() < Duration::from_secs(2));
+        // handed once, and no page is told it is gone: the old page is gone, and the new one never had it
+        assert!(page.gone.lock().unwrap().is_empty());
+        let id = page.calls.lock().unwrap()[0].id.clone();
+        assert!(!door.reply(&id, yes("")), "a late answer reaches nothing");
+        // no refusal: the run is still new, so its next call asks to be let in again, on the page's new channel (1)
+        page.channel.store(1, Ordering::SeqCst);
+        let (d, f) = (door.clone(), family.clone());
+        let second = std::thread::spawn(move || ask(&d, &f, 601, LIST, json!({})));
+        card(2);
+        assert_eq!(page.tools(), [LET_IN, LET_IN]);
+        // the old channel going again answers nothing handed on the new one
+        assert_eq!(door.page_left(0), 0);
+        let id = page.calls.lock().unwrap()[1].id.clone();
+        assert!(door.reply(&id, yes("")));
+        card(3);
+        let id = page.calls.lock().unwrap()[2].id.clone();
+        assert!(door.reply(&id, yes("listed")));
+        assert_eq!(second.join().unwrap()["text"], "listed");
+        // a channel that goes while its call is on its way: answered as not shown once the door notes which channel it went on
+        page.leaves_as_it_shows.store(true, Ordering::SeqCst);
+        page.channel.store(2, Ordering::SeqCst);
+        let since = Instant::now();
+        assert_eq!(ask(&door, &family, 702, LIST, json!({}))["text"], NO_WINDOW);
+        assert!(since.elapsed() < Duration::from_secs(2));
+        assert_eq!(page.tools(), [LET_IN, LET_IN, LIST, LET_IN]);
+    }
+
+    /// Item 163n, the lead's review: a program's own call, its card shown, and main's page starts again before the answer comes back.
+    /// The old page may have carried it out (the person pressed Send, and the reload came before the answer), so the program is told at
+    /// once that it is not known whether it was done, never that nothing was, and the call is never handed again; the person's let-in
+    /// still holds for the rest of the run; and a call whose channel went while it was on its way is answered so too.
+    #[test]
+    fn a_call_shown_on_a_page_that_started_again_is_answered_that_it_is_not_known_whether_it_was_done() {
+        let family = Arc::new(Family::new());
+        let page = Arc::new(Shown::default());
+        // the person lets the program in and reads are answered at once; a send's card waits, as one does while the person looks at it
+        *page.answer.lock().unwrap() = Some(Box::new(|c: &Call| match c.tool.as_str() {
+            LET_IN => Some(yes("")),
+            READ => Some(yes("1. Fix the login")),
+            _ => None,
+        }));
+        let door = door_with("unknown", family.clone(), page.clone(), true, Duration::from_secs(20));
+        let card = |n: usize| {
+            for _ in 0..400 {
+                if page.calls.lock().unwrap().len() >= n {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("no card {n}");
+        };
+        let (d, f) = (door.clone(), family.clone());
+        let send = std::thread::spawn(move || ask(&d, &f, 601, SEND, json!({"chat": 1, "message": "hi"})));
+        card(2);
+        assert_eq!(page.tools(), [LET_IN, SEND]);
+        let since = Instant::now();
+        assert_eq!(door.page_left(0), 1);
+        let r = send.join().unwrap();
+        assert_eq!((r["text"].as_str(), r["error"].as_bool()), (Some(UNKNOWN_IF_DONE), Some(true)));
+        assert!(!UNKNOWN_IF_DONE.contains("Nothing was done"));
+        assert!(since.elapsed() < Duration::from_secs(2));
+        // the old page's answer, landing late, reaches nothing, and no page is told the call is gone
+        let id = page.calls.lock().unwrap()[1].id.clone();
+        assert!(!door.reply(&id, yes("Sent")));
+        assert!(page.gone.lock().unwrap().is_empty());
+        // the run is still let in: its next call, on the new page's channel, goes straight to its card
+        page.channel.store(1, Ordering::SeqCst);
+        assert_eq!(ask(&door, &family, 601, READ, json!({"chat": 1}))["text"], "1. Fix the login");
+        assert_eq!(page.tools(), [LET_IN, SEND, READ]);
+        // a send whose channel goes while it is on its way: the same answer, once the door notes which channel it went on
+        page.leaves_as_it_shows.store(true, Ordering::SeqCst);
+        page.channel.store(2, Ordering::SeqCst);
+        let since = Instant::now();
+        assert_eq!(ask(&door, &family, 601, SEND, json!({"chat": 1, "message": "hi"}))["text"], UNKNOWN_IF_DONE);
+        assert!(since.elapsed() < Duration::from_secs(2));
+        assert_eq!(page.tools(), [LET_IN, SEND, READ, SEND]);
+    }
+
+    /// The same with the page's own side (`TauriPage`) and its real channels, as main's page reloads (the lead's review of 163p): a
+    /// let-in card handed on the channel of the page before is answered as not shown as soon as the new page listens, and is not handed
+    /// to the new page; one handed on the new page's channel is answered so when that page starts again; with no channel, until the next
+    /// page listens, a call is answered as not ready at once; and a program's own call shown on a page that starts again is answered that
+    /// it is not known whether it was done (the lead's review of 163n).
+    #[test]
+    fn a_reloaded_page_leaves_no_call_waiting_on_the_channel_it_gave() {
+        use super::super::{let_go, listen_on, Started, TauriPage};
+        use tauri::ipc::{Channel, InvokeResponseBody};
+        let heard_on = || {
+            let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+            let sink = heard.clone();
+            let channel = Channel::new(move |body| {
+                let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+                sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+                Ok(())
+            });
+            (channel, heard)
+        };
+        let waits_for = |heard: &Arc<Mutex<Vec<Value>>>, n: usize| {
+            for _ in 0..400 {
+                if heard.lock().unwrap().len() >= n {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("the page was handed fewer than {n}");
+        };
+        let family = Arc::new(Family::new());
+        let page = Arc::new(TauriPage::default());
+        let door = Arc::new(Door::new(&dir("reload"), family.clone(), page.clone(), Box::new(|| true), 500, Duration::from_secs(20)).unwrap());
+        let started = Started { door: door.clone(), page };
+        let (first, first_heard) = heard_on();
+        assert!(listen_on(Some(&started), first));
+        let (d, f) = (door.clone(), family.clone());
+        let call = std::thread::spawn(move || ask(&d, &f, 601, LIST, json!({})));
+        waits_for(&first_heard, 1);
+        // main's page loads again, and the new page gives its own channel
+        let (second, second_heard) = heard_on();
+        let since = Instant::now();
+        assert!(listen_on(Some(&started), second));
+        assert_eq!(call.join().unwrap()["text"], NO_WINDOW);
+        assert!(since.elapsed() < Duration::from_secs(2));
+        assert!(second_heard.lock().unwrap().is_empty(), "never handed again");
+        // a call on the new page's channel, and that page starts again in its turn
+        let (d, f) = (door.clone(), family.clone());
+        let call = std::thread::spawn(move || ask(&d, &f, 601, LIST, json!({})));
+        waits_for(&second_heard, 1);
+        let_go(&started);
+        assert_eq!(call.join().unwrap()["text"], NO_WINDOW);
+        // until the next page listens: not ready, at once, and handed to no page
+        assert_eq!(ask(&door, &family, 601, LIST, json!({}))["text"], NO_WINDOW);
+        assert_eq!((first_heard.lock().unwrap().len(), second_heard.lock().unwrap().len()), (1, 1));
+        // the next page lets the program in and shows its send, and starts again before the answer comes back: the old page may have
+        // sent it, so the program is told that is not known, and the call is not handed to the page after
+        let (third, third_heard) = heard_on();
+        assert!(listen_on(Some(&started), third));
+        let (d, f) = (door.clone(), family.clone());
+        let call = std::thread::spawn(move || ask(&d, &f, 601, SEND, json!({"chat": 1, "message": "hi"})));
+        waits_for(&third_heard, 1);
+        let let_in = third_heard.lock().unwrap()[0]["data"]["id"].as_str().unwrap().to_string();
+        assert!(door.reply(&let_in, yes("")));
+        waits_for(&third_heard, 2);
+        assert_eq!(third_heard.lock().unwrap()[1]["data"]["tool"], SEND);
+        let (fourth, fourth_heard) = heard_on();
+        assert!(listen_on(Some(&started), fourth));
+        assert_eq!(call.join().unwrap()["text"], UNKNOWN_IF_DONE);
+        assert!(fourth_heard.lock().unwrap().is_empty(), "never handed again");
+    }
+
     #[test]
     fn a_call_that_is_not_one_of_the_four_is_unreadable() {
         let family = Arc::new(Family::new());
@@ -762,6 +1076,7 @@ mod tests {
             (door_with("m13c", family.clone(), agreeable("x"), true, WAIT), 511),
             (door_with("m13d", family.clone(), Arc::new(Shown { deaf: true, ..Default::default() }), true, WAIT), 601),
             (door_with("m13e", family.clone(), Arc::new(Shown::default()), true, Duration::from_millis(60)), 702),
+            (door_with("m13f", family.clone(), agreeable("x"), true, WAIT), 902),
         ];
         for (door, pid) in refusals {
             let r = door.answer(&line(SEND, args.clone()), Some(&family.caller(pid)), &|| true);
@@ -799,10 +1114,20 @@ mod tests {
             }
         }
         let w: Arc<Mutex<dyn Write + Send>> = Arc::new(Mutex::new(W(out.clone())));
-        super::super::relay::serve(std::io::Cursor::new(input), w, door.socket().to_path_buf());
+        // the program keeps its end open until its answer has come: closing it earlier would close the call
+        let answer = out.clone();
+        super::super::relay::serve(super::super::relay::WaitsForAnswers::new(&input, move || answer.lock().unwrap().contains(&b'\n')), w, door.socket().to_path_buf());
         let got: Value = serde_json::from_str(String::from_utf8(out.lock().unwrap().clone()).unwrap().trim()).unwrap();
-        assert_eq!(got["result"]["content"][0]["text"], "1. Fix the login (Claude Code, idle)", "{got}");
-        assert_eq!(page.tools(), [LET_IN, LIST]);
+        // The relay runs in this test's own process, so whether it may in depends on what started the test (item 142): under
+        // an app (a terminal app, an editor) it is served; on a CI runner, whose chain passes no app, it is refused before any
+        // card. Either way the answer comes back through the real socket.
+        if door.ancestry(std::process::id() as i32).is_ok() {
+            assert_eq!(got["result"]["content"][0]["text"], "1. Fix the login (Claude Code, idle)", "{got}");
+            assert_eq!(page.tools(), [LET_IN, LIST]);
+        } else {
+            assert_eq!(got["result"]["content"][0]["text"], OUTSIDE_ANY_APP, "{got}");
+            assert!(page.tools().is_empty(), "{:?}", page.tools());
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 }

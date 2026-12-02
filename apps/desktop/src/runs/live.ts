@@ -11,7 +11,7 @@ import { changes } from "../lib/changes";
 /** How often the runs re-read while one is live (ms). */
 export const LIVE_POLL_MS = 3000;
 /** The window width from which a turn's first `delegate_task` opens the panel on Plans by itself. */
-export const AUTO_OPEN_MIN_WIDTH = 1100;
+const AUTO_OPEN_MIN_WIDTH = 1100;
 
 export interface BotRuns {
   runs: AgentRunSummary[] | null;

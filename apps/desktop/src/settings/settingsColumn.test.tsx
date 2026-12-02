@@ -25,11 +25,12 @@ const noop = () => {};
 
 describe("Settings' pages", () => {
   it("lists the everyday pages first and the developer pages under the hood, every id kept", () => {
-    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote"]);
-    expect(HOOD_PAGES.map((p) => p.id)).toEqual(["terminal", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
-    // the palette's order and every page's id are what they were
-    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote", "terminal", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "shortcuts", "voice", "remote", "machines"]);
+    expect(HOOD_PAGES.map((p) => p.id)).toEqual(["terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    // Code joins the developer pages without changing the other pages' order or ids.
+    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "shortcuts", "voice", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     expect(inHood("terminal")).toBe(true);
+    expect(inHood("code")).toBe(true);
     expect(inHood("general")).toBe(false);
     expect(inHood("bot:kami")).toBe(false);
   });
@@ -68,7 +69,7 @@ describe("Settings' list", () => {
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-voice", "settings-nav-remote", "settings-nav-bots", "settings-nav-people", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-remote", "settings-nav-machines", "settings-nav-bots", "settings-nav-people", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);
@@ -77,7 +78,7 @@ describe("Settings' list", () => {
 
   it("opens the hood by itself when a link names one of its pages, with that page chosen", () => {
     vi.stubGlobal("localStorage", fakeStorage());
-    for (const id of ["terminal", "workflows", "developer", "report"]) {
+    for (const id of ["terminal", "code", "workflows", "developer", "report"]) {
       const html = renderToString(<Settings page={id} onClose={noop} />);
       expect(nav(html), id).toMatch(/aria-expanded="true"[^>]*data-testid="settings-hood"/);
       expect(nav(html), id).toMatch(new RegExp(`class="on" aria-current="page" data-testid="settings-nav-${id}"`));
@@ -114,12 +115,12 @@ describe("the one segmented switch", () => {
     expect(html).toContain('role="radio" aria-checked="true" class="ui-mode">Dark<');
   });
 
-  it("is the only one Settings and Home use: no page of Settings imports the old one, and Home draws the same classes", () => {
+  it("is the only one Settings uses: no page of Settings imports the old one; Home's mode is the top-left picker now", () => {
     for (const f of ["settings/Settings.slot.tsx", "settings/Appearance.tsx", "settings/VoicePage.tsx", "settings/DeveloperPage.tsx", "settings/terminal/TerminalPage.tsx"]) {
       expect(read(f), f).not.toMatch(/chat\/model\/Seg|<Seg\b/);
     }
-    expect(read("pages/HomePage.tsx")).toContain('className="ui-modes"');
-    expect(read("pages/HomePage.tsx")).toContain('className="ui-mode"');
+    // Home's mode moved to the top left, as ChatGPT names its model there (ModePicker.tsx, the owner's ask of 27 Nov 2026)
+    expect(read("pages/HomePage.tsx")).toContain("<ModePicker");
     expect(read("pages/home.css")).not.toMatch(/\.mode\b|\.modes\b/);
     const ui = parseCss(read("ui/ui.css")).rules;
     const decl = (sel: string, prop: string) => ui.find((r) => r.selector === sel)?.decls.find((d) => d.prop === prop)?.value;
@@ -163,7 +164,8 @@ describe("Settings' stylesheets", () => {
   it("keeps the rhythm: rows 44, buttons 34, fields 40, text 696 at most, body 14, 24 between groups", () => {
     expect(decl(".st-row", "min-height")).toBe("44px");
     expect(decl(".st-btn", "min-height")).toBe("34px");
-    for (const field of [".dev-in", ".bots-q", ".vc-select", ".be-name-edit input"]) expect(decl(field, "min-height"), field).toBe("40px");
+    // the search field at the list's head (item 167i) is a field like the others
+    for (const field of [".dev-in", ".bots-q", ".vc-select", ".be-name-edit input", ".st-find"]) expect(decl(field, "min-height"), field).toBe("40px");
     expect(decl(".st-page", "max-width")).toBe("696px");
     expect(decl(".st-page.st-wide", "max-width")).toBe("696px");
     expect(decl(".st", "font-size")).toBe("14px");

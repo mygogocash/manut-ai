@@ -3,7 +3,7 @@
 // They stand where the desktop shell's `api_request`, `api_session_*` and `shop_cache_*` commands stand in the app
 // (shell.ts), so the tests run without a shell or a network.
 import { createCipheriv, createDecipheriv, webcrypto } from "node:crypto";
-import { decodeDecision, decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
+import { openTransition, decideTransition, type ApprovalRecord, decodeDecision, decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type ActionKind, type Trigger } from "@manut/routine-rules";
 import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, propose, remember as rememberFact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
 import { vi } from "vitest";
@@ -654,6 +654,26 @@ export interface ServedShops {
   /** what each shop's team knows, by shop id, in `@manut/shop-memory`'s own state: the owner's own routes read and change it, as
    *  apps/api's do (`/v1/memory`); a shop with none listed here knows nothing yet. Seed it with `learned`. */
   memory: Record<string, MemoryState>;
+  /** each shop's conversations with Buddy, by shop id, oldest made first, as apps/api's chat keeps them (`/v1/chat/*`) */
+  chat: Record<string, FakeChatThread[]>;
+  /** what every message is answered with instead of Buddy's answer, keeping nothing, as apps/api refuses one; null to answer */
+  chatRefusal: FakeAnswer | null;
+  /** what every removal of a conversation is answered with instead of deleting it (item 102l-6), as apps/api refuses one; null to delete */
+  chatRemoval: FakeAnswer | null;
+  /** Puts a conversation the API already held into `shop`, as if earlier messages had made it: it is read like any other. */
+  seedChat(shop: string, thread: FakeChatThread): void;
+  /** Buddy's answer to a message, as the stand-in provider gives it: the owner's words, and what else came with them (`note`: Manut AI's
+   *  note to Buddy, which the API gives the model and does not keep; `sentOnFrom`: the title the API gives the model as the mark) */
+  chatAnswer: (text: string, sent: { note?: string; sentOnFrom?: string }) => { text: string; stopReason?: string };
+}
+
+/** One conversation as apps/api's chat keeps it (chat-store.ts), its times as the API answers them. */
+export interface FakeChatThread {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true }[];
 }
 
 /** What a shop's team has learned: each text with where it came from, in the order given, as the package's `propose` keeps them
@@ -755,6 +775,11 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     opened: {},
     work: Object.fromEntries(list.filter((s) => s.role === "owner").map((s) => [s.id, { ...emptyWork(), ...work[s.id] }])),
     memory: {},
+    chat: {},
+    chatRefusal: null,
+    chatRemoval: null,
+    seedChat: () => undefined,
+    chatAnswer: (text) => ({ text: `Buddy's answer to: ${text}`, stopReason: "end_turn" }),
   };
   /** The shop a shop-session request is for, or the 401 to answer; null when the bearer is not a shop session. */
   const shopOf = (req: Recorded): { shop: string; role: "owner" | "helper" } | FakeAnswer | null => {
@@ -828,6 +853,7 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
   }
   ownerMemoryRoutes(api, served, owned, now);
   ownerRoutineRoutes(api, owned, now);
+  ownerChatRoutes(api, served, owned, now);
   return served;
 }
 
@@ -863,10 +889,196 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
   change("/v1/memory/remember", ["text"], (state, body) => fact(rememberFact(state, body.text as string, now())));
   change("/v1/memory/confirm", ["id"], (state, body) => fact(confirmFact(state, body.id as string, now())));
   change("/v1/memory/correct", ["id", "text"], (state, body) => fact(correctFact(state, body.id as string, body.text as string, now())));
-  change("/v1/memory/forget", ["id"], (state, body) => {
-    const gone = forgetFact(state, body.id as string);
-    return gone.ok ? { ok: true, state: gone.state, reply: { id: body.id } } : { ok: false, reason: gone.reason };
-  });
+  const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();
+  let seq = 0;
+  api.on("POST", "/v1/memory/removal", req => owned(req, shop => {
+    if (!exact(req.body, ["id", "text"])) return { status: 400, json: { error: "invalid_request" } };
+    const body = req.body as { id: string; text: string };
+    const fact = stateOf(shop).facts.find(f => f.id === body.id);
+    if (!fact) return { status: 404, json: { error: "not_found" } };
+    if (fact.text !== body.text) return { status: 409, json: { error: "fact_changed" } };
+    const id = `memory-removal-${++seq}`;
+    const opened = openTransition(undefined, { id, kind: "command", expiresAt: now() + 600_000,
+      detail: { action: "memory.forget", tenant: shop, shopName: shop, factId: fact.id, text: fact.text },
+      options: [{ id: "remove", label: "Forget", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+    }, now());
+    if (!opened.result.ok || !opened.next) throw new Error("not_opened");
+    removals.set(id, { shop, record: opened.next, consumed: false });
+    return { status: 200, json: { request: opened.result.request } };
+  }));
+  api.on("POST", "/v1/memory/removal/decision", req => owned(req, shop => {
+    if (!exact(req.body, ["approval", "seenRevision", "approve"])) return { status: 400, json: { error: "invalid_request" } };
+    const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+    const held = removals.get(body.approval);
+    if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+    const decided = decideTransition(held.record, { requestId: body.approval, seenRevision: body.seenRevision,
+      optionId: body.approve ? "remove" : "keep", decidedBy: "test-owner", role: "owner" }, { now: now(), running: {} });
+    if (!decided.result.ok) return { status: decided.result.refused === "expired" ? 410 : 409,
+      json: { error: decided.result.refused === "expired" ? "approval_expired" : decided.result.refused } };
+    if (decided.next) held.record = decided.next;
+    return { status: 200, json: { decision: decided.result.decision } };
+  }));
+  api.on("POST", "/v1/memory/forget", req => owned(req, shop => {
+    if (!exact(req.body, ["id", "approval"])) return { status: 400, json: { error: "invalid_request" } };
+    const body = req.body as { id: string; approval: string };
+    const held = removals.get(body.approval);
+    if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+    const detail = held.record.request.detail as { factId: string; text: string };
+    if (detail.factId !== body.id) return { status: 409, json: { error: "approval_mismatch" } };
+    if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
+    if (held.record.request.expiresAt! <= now()) return { status: 410, json: { error: "approval_expired" } };
+    if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
+    const current = stateOf(shop).facts.find(f => f.id === body.id);
+    if (current && current.text !== detail.text) return { status: 409, json: { error: "fact_changed" } };
+    const gone = forgetFact(stateOf(shop), body.id);
+    if (!gone.ok) return { status: STATUS[gone.reason] ?? 400, json: { error: gone.reason } };
+    held.consumed = true;
+    for (const value of removals.values()) {
+      const detail = value.record.request.detail as { factId: string; text?: string };
+      if (value.shop === shop && detail.factId === body.id) {
+        const { text: _text, ...rest } = detail;
+        value.record = { ...value.record, request: { ...value.record.request, detail: rest } };
+      }
+    }
+    served.memory[shop] = gone.state;
+    return { status: 200, json: { id: body.id } };
+  }));
+}
+
+/** A conversation's id as apps/api makes them (`cht-…`, chat-store.ts `THREAD_ID`), numbered so a test can tell one from the next. */
+export const chatId = (n: number) => `cht-${String(n).padStart(9, "0")}-abc-${n.toString(16).padStart(8, "0")}`;
+
+/** What apps/api's chat answers an owner session (docs/pilot-api.md, "Chat"): a message (`POST /v1/chat/messages`: `{ text }` or
+ *  `{ thread, text }`, each with `note` and `sentOnFrom` if it has them and no other key, a note only as a whole note and a title only as the API
+ *  keeps one, item 102l-5) makes a conversation titled by its first words when it names none, and is kept with Buddy's answer: the words alone as
+ *  its text, with `sentOnFrom` and `noted: true` beside them, and nothing of the note; or, with `served.chatRefusal`, is answered that instead
+ *  and nothing is kept. The shop's conversations (`GET /v1/chat/threads`, newest written
+ *  first) and one conversation (`GET /v1/chat/threads/{id}`, a page of its messages oldest first: the newest 50, or with `?before=` a message
+ *  id and `?limit=` the page before that message, and `next`, the id of the oldest message in the page when there are older ones, else null,
+ *  as chat-store.ts `readThread` answers). Removal opens and settles an approval before `{ id, approval }` consumes it, deleting it and
+ *  every message in it, or with `served.chatRemoval` is answered that instead and keeps it. A conversation of another shop is
+ *  404 `thread_not_found`; a helper's session is 403 `owner_only`. */
+function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: () => number): void {
+  let made = 0;
+  // The API's own checks of the two fields (apps/api chat.ts `isWholeNote` and `sentOnFromOf`), written out again here so a desktop that posts
+  // what the API would refuse fails against this stand-in as it would against the API.
+  const wholeNote = (v: unknown): v is string => {
+    if (typeof v !== "string" || [...v].length > 2_000) return false;
+    const lines = v.split(/[\n\r\v\f\u0085\u2028\u2029]/);
+    const end = "[End of the Manut AI note]";
+    return lines[0].startsWith("[Manut AI: a note to Buddy]") && lines[lines.length - 1] === end &&
+      lines.slice(1, -1).every((l) => !l.trimStart().startsWith("[Manut AI:") && l.trim() !== end);
+  };
+  const keptTitle = (v: unknown): v is string => {
+    if (typeof v !== "string") return false;
+    const title = v.trim();
+    const n = [...title].length;
+    return n >= 1 && n <= 120 && !/[\p{Cc}\p{Zl}\p{Zp}"]/u.test(title);
+  };
+  const view = (c: FakeChatThread) => ({ id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, messageCount: c.messages.length });
+  // The API's paging (chat-store.ts `readThread`): a query of `before` (a message id) and `limit` (1 to 200, 50 by default) and nothing
+  // else, each once; the newest `limit` messages, or the `limit` before the message `before` names, oldest first; `next` is the id of the
+  // oldest message in the page when older ones remain, else null.
+  const pageOf = (c: FakeChatThread, url: string) => {
+    const query = new URL(url).searchParams;
+    const names = [...query.keys()];
+    const before = query.get("before");
+    const limitText = query.get("limit");
+    const limit = limitText === null ? 50 : /^\d{1,3}$/.test(limitText) ? Number(limitText) : 0;
+    if (names.some((k) => k !== "before" && k !== "limit") || new Set(names).size !== names.length || limit < 1 || limit > 200 || (before !== null && !/^m[1-9][0-9]*$/.test(before))) return null;
+    const earlier = c.messages.filter((m) => before === null || Number(m.id.slice(1)) < Number(before.slice(1)));
+    const shown = earlier.slice(-limit);
+    return { messages: shown, next: earlier.length > limit ? shown[0].id : null };
+  };
+  const threadRoute = (id: string) =>
+    api.on("GET", `/v1/chat/threads/${id}`, (req) =>
+      owned(req, (shop) => {
+        const c = (served.chat[shop] ?? []).find((x) => x.id === id);
+        const page = c && pageOf(c, req.url);
+        if (c && !page) return { status: 400, json: { error: "invalid_request" } };
+        if (!c || !page) return { status: 404, json: { error: "thread_not_found" } };
+        return { status: 200, json: { thread: view(c), ...page } };
+      }),
+    );
+  served.seedChat = (shop, c) => {
+    (served.chat[shop] ??= []).push(c);
+    threadRoute(c.id);
+  };
+  api.on("POST", "/v1/chat/messages", (req) =>
+    owned(req, (shop) => {
+      const KEYS = ["thread", "text", "note", "sentOnFrom"];
+      if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) || !("text" in req.body) || !Object.keys(req.body).every((k) => KEYS.includes(k))) {
+        return { status: 400, json: { error: "invalid_request" } };
+      }
+      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown };
+      if (body.note !== undefined && !wholeNote(body.note)) return { status: 400, json: { error: "invalid_request" } };
+      if (body.sentOnFrom !== undefined && !keptTitle(body.sentOnFrom)) return { status: 400, json: { error: "invalid_request" } };
+      if (typeof body.text !== "string" || !body.text.trim()) return { status: 400, json: { error: "invalid_text" } };
+      if ([...body.text.trim()].length > 8_000) return { status: 400, json: { error: "text_too_long", maxChars: 8_000 } };
+      if (served.chatRefusal) return served.chatRefusal;
+      const threads = (served.chat[shop] ??= []);
+      const at = iso(now());
+      let c = body.thread === undefined || body.thread === null ? undefined : threads.find((x) => x.id === body.thread);
+      if (body.thread !== undefined && body.thread !== null && !c) return { status: 404, json: { error: "thread_not_found" } };
+      const text = body.text.trim();
+      if (!c) {
+        made += 1;
+        c = { id: chatId(made), title: text.split(/\s+/).join(" ").slice(0, 60), createdAt: at, updatedAt: at, messages: [] };
+        threads.push(c);
+        threadRoute(c.id);
+      }
+      // what is kept is the words, with the title (trimmed) and that a note went with them; the note itself is given to the answer and kept nowhere
+      const sent = { ...(body.note !== undefined ? { note: body.note } : {}), ...(body.sentOnFrom !== undefined ? { sentOnFrom: body.sentOnFrom.trim() } : {}) };
+      const answered = served.chatAnswer(text, sent);
+      const message = { id: `m${c.messages.length + 1}`, from: "owner" as const, text, at, ...(sent.sentOnFrom !== undefined ? { sentOnFrom: sent.sentOnFrom } : {}), ...(sent.note !== undefined ? { noted: true as const } : {}) };
+      const answer = { id: `m${c.messages.length + 2}`, from: "buddy" as const, text: answered.text, at, ...(answered.stopReason ? { stopReason: answered.stopReason } : {}) };
+      c.messages.push(message, answer);
+      c.updatedAt = at;
+      return { status: 200, json: { thread: view(c), message, answer, costSatang: 3 } };
+    }),
+  );
+  api.on("GET", "/v1/chat/threads", (req) =>
+    owned(req, (shop) => ({ status: 200, json: { threads: [...(served.chat[shop] ?? [])].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).map(view) } })),
+  );
+  const approvals = new Map<string, { shop: string; thread: string; record: ApprovalRecord; consumed?: boolean }>();
+  api.on("POST", "/v1/chat/threads/removal", req => owned(req, shop => {
+    const body = req.body as { id: string; title: string };
+    if (!body || Object.keys(body).sort().join() !== "id,title") return { status: 400, json: { error: "invalid_request" } };
+    const c = served.chat[shop]?.find(c => c.id === body.id);
+    if (!c) return { status: 404, json: { error: "thread_not_found" } };
+    if (body.title !== c.title) return { status: 409, json: { error: "thread_changed" } };
+    const id = `removal-${approvals.size + 1}`;
+    const opened = openTransition(undefined, { id, kind: "command", detail: { action: "chat.thread.remove", tenant: shop, threadId: c.id, title: c.title },
+      options: [{ id: "remove", label: "Remove conversation", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }], expiresAt: now() + 600_000 }, now());
+    if (!opened.next || !opened.result.ok) throw new Error("fixture_removal_not_opened");
+    approvals.set(id, { shop, thread: c.id, record: opened.next });
+    return { status: 200, json: { request: opened.result.request } };
+  }));
+  api.on("POST", "/v1/chat/threads/removal/decision", req => owned(req, shop => {
+    const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+    const stored = approvals.get(body?.approval);
+    if (!stored || stored.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+    const decided = decideTransition(stored.record, { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "remove" : "keep", role: "owner", decidedBy: "fixture-owner" }, { running: {}, now: now() });
+    if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+    if (decided.next) stored.record = decided.next;
+    return { status: 200, json: { decision: decided.result.decision } };
+  }));
+  api.on("POST", "/v1/chat/threads/remove", req => owned(req, shop => {
+    const body = req.body as { id: string; approval: string };
+    if (!body || Object.keys(body).sort().join() !== "approval,id") return { status: 400, json: { error: "invalid_request" } };
+    if (served.chatRemoval) return served.chatRemoval;
+    const stored = approvals.get(body.approval);
+    if (!stored || stored.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+    if (stored.thread !== body.id) return { status: 409, json: { error: "approval_mismatch" } };
+    if (stored.consumed) return { status: 409, json: { error: "approval_consumed" } };
+    if (stored.record.status !== "decided" || stored.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
+    const threads = served.chat[shop] ?? [];
+    const at = threads.findIndex(c => c.id === body.id);
+    if (at < 0) return { status: 404, json: { error: "thread_not_found" } };
+    stored.consumed = true;
+    threads.splice(at, 1);
+    return { status: 200, json: { id: body.id } };
+  }));
 }
 
 const WORK: Record<string, readonly ActionKind[]> = { nam: ["reply"], pim: ["draft", "send"], ton: ["brief", "draft", "send", "pay", "delete"] };

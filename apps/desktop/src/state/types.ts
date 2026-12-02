@@ -5,6 +5,7 @@ import type { BridgeStatus } from "../lib/bridge";
 import type { Lang } from "../i18n";
 import type { FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
+import type { ThemeId } from "../theme/themes";
 import type {
   Away,
   ApprovalChoice,
@@ -30,7 +31,7 @@ import type {
 } from "../lib/protocol";
 import type { ThreadRow } from "../threads/types";
 import type { HelpersAsk } from "../jobs/helperAsks";
-import type { ReachAsk } from "../jobs/reachAsks";
+import type { BuddyAsk, ReachAsk } from "../jobs/reachAsks";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs";
 
@@ -306,14 +307,17 @@ export type HelpersAskItem = {
 /** A reach card (item 102k, src/jobs/ReachCards.tsx): a coding chat's agent asks to read a chat on its "Kit may reach" list, to
  *  send one a message, or to open a new lane. One approval of the asking chat, settled once through approval-core
  *  (src/jobs/reachAsks.ts). `done`: what became of it here (`yes` pressed, `no` pressed, `gone` taken back); `lane`: the lane Start
- *  lane opened; `error`: what went wrong after a yes. Never saved: after a restart the card is gone and nothing of it happens. */
+ *  lane opened; `error`: what went wrong after a yes. Never saved: after a restart the card is gone and nothing of it happens.
+ *  On the Connected runtime Buddy's chats carry the same cards (item 102l-3, `BuddyAsk`, src/jobs/buddyReach.ts); `thread` is the
+ *  conversation its Start conversation made. */
 export type ReachAskItem = {
   kind: "reachAsk";
   id: string;
   ts: number;
-  ask: ReachAsk;
+  ask: ReachAsk | BuddyAsk;
   done?: "yes" | "no" | "gone";
   lane?: string;
+  thread?: string;
   error?: string;
 };
 /** A lead lane's helper rounds put back after a restart (item 102j-2, src/jobs/HelpersRestartCard.tsx): Land what they did and
@@ -350,6 +354,10 @@ export interface Chat {
   loaded: boolean;
   sessionId: string | null;
   turnSeq: number;
+  /** A conversation whose runtime pages its messages (the connected runtime, item 102l-6) says here that it has older ones than
+   *  `items` holds: the cursor `thread.older` reads the page before the oldest message shown with. Absent once the first message is
+   *  shown, and in every chat that is given whole; Show older is drawn only while it is set. */
+  older?: string;
   /** Set when chat.open failed (bot offline, gateway refused); the timeline shows it instead of loading forever. */
   openError?: string | null;
   /** A status that came while no turn ran (Hermes says "Resuming interrupted turn…" just before the turn starts):
@@ -388,19 +396,26 @@ export interface Peek {
 }
 
 export type Theme = "system" | "dark" | "light";
-/** The colour set: the brand's, for everyone (item 85i: "no accent for the person to pick"). A look saved with one of the
- *  five sets the app once offered (graphite, ocean, forest, sunset, rose) is read, found not to be one, and read as this. */
-export type Palette = "manut";
+/** The look's colours: the brand's ("manut", the default) or one of the person's own themes, by its id (item 99b: the owner
+ *  chose full themes on 27 Nov 2026, lifting item 85i's "no accent for the person to pick"; src/theme/themes.ts). A look
+ *  saved with one of the five sets the app once offered (graphite, ocean, forest, sunset, rose) is read, found not to be
+ *  either, and read as the brand's. */
+export type Palette = "manut" | ThemeId;
 /** soft = both sides in tinted bubbles; solid = your bubble in the accent colour; open = the bot writes on the page
  *  and only your messages are bubbles (the default since item 85f: the Chat board's look). */
 export type BubbleStyle = "soft" | "solid" | "open";
 export const BUBBLE_STYLES: BubbleStyle[] = ["soft", "solid", "open"];
 export type TextSize = "small" | "medium" | "large";
+/** How wide the conversation's column runs (item 99b): medium is the Chat board's 696px, the default. */
+export type ChatWidth = "narrow" | "medium" | "wide";
+export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];
 export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;
   text: TextSize;
+  width: ChatWidth;
 }
+/** The looks the app itself has: the brand's. The person's own themes are kept beside it on this Mac (src/theme/library.ts). */
 export const PALETTES: Palette[] = ["manut"];
 
 /** The pages of the side menu (src/sidebar/menu.ts) that fill the main column, in the menu's order: Home, which the New

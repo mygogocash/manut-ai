@@ -86,15 +86,15 @@ pub fn own_home_env(home: &Path, cli: &str) -> Vec<(String, String)> {
     vec![(var.to_string(), h)]
 }
 
-/// The Accounts CLI a SESSIONS agent signs in as: claude, codex, grok and pi map 1:1 (grok and pi since item 101d). omh has
-/// no login of its own, and oh-my-pi keeps its sign-in in a database a stat cannot tell, so those start with the CLI's own
-/// home.
+/// The Accounts CLI a SESSIONS agent signs in as: claude, codex and grok map 1:1 (grok since item 101d). omh has no login of
+/// its own, and oh-my-pi keeps its sign-in in a database a stat cannot tell, so those start with the CLI's own home. pi took
+/// an account from item 101d until item 170, when the app stopped starting pi anywhere (`sessions::NO_ASKS`): an account
+/// only says which home a session the app starts runs in, and there is none.
 pub fn session_cli(agent: &str) -> Option<&'static str> {
     match agent {
         "claude" => Some("claude"),
         "codex" => Some("codex"),
         "grok" => Some("grok"),
-        "pi" => Some("pi"),
         _ => None,
     }
 }
@@ -745,7 +745,7 @@ fn run_cmd(mut cmd: Command, program: &Path) -> Result<(Option<i32>, String, Str
 }
 
 /// The login status of `cli` account `id` (`default` = the CLI's own home), or `None` for CLIs without a
-/// status command (pi, oh-my-pi, Grok, Gemini: the bridge's file check stands).
+/// status command (oh-my-pi, Gemini, and pi since item 170).
 pub fn status(home: &Path, cli: &str, id: &str) -> Result<Option<LoginStatus>, String> {
     match cli {
         "claude" => {
@@ -765,8 +765,8 @@ pub fn status(home: &Path, cli: &str, id: &str) -> Result<Option<LoginStatus>, S
                 Ok(Some(codex_status_from_file(&codex_home.join("auth.json"))))
             }
         }
-        // Grok and pi have no status command the app can run per folder: the account's own `auth.json`, a stat only
-        "grok" | "pi" => {
+        // Grok has no status command the app can run per folder: the account's own `auth.json`, a stat only
+        "grok" => {
             let own = own_home_env(home, cli);
             let dir = if id == "default" { crate::past_chats::cli_home(home, cli, &own, &host_env).ok_or("no home")? } else { account_dir(home, cli, id)? };
             let (signed, _) = signed_in_here(cli, &dir, &dir.join(".claude.json"));
@@ -788,8 +788,10 @@ pub fn status(home: &Path, cli: &str, id: &str) -> Result<Option<LoginStatus>, S
 // `null` from the shell.
 
 /// The CLIs the shell lists accounts for: the ones whose own sign-in it runs ([`fixed_args`] `Login`) and whose status it
-/// reads.
-pub const LISTED_CLIS: [&str; 4] = ["claude", "codex", "pi", "grok"];
+/// reads. pi was listed from item 101d until item 170: its accounts said which home a pi session the app started ran in,
+/// and its sign-in was a pi terminal the app opened, and the app starts pi nowhere now (`sessions::NO_ASKS`). Its account
+/// folders are left where they are, unlisted.
+pub const LISTED_CLIS: [&str; 3] = ["claude", "codex", "grok"];
 
 /// One account row, in the bridge's shape (`Account` in src/lib/protocol.ts). Never a token: an email at most.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -825,9 +827,9 @@ fn is_real_dir(p: &Path) -> bool {
 /// macOS Claude Code keeps the key itself in the keychain, so this is the account's own identity file, not the key.
 pub fn signed_in_here(cli: &str, cli_home: &Path, claude_json: &Path) -> (bool, String) {
     match cli {
-        // Grok's `grok login` writes `auth.json` in `$GROK_HOME`, and pi's `/login` in `PI_CODING_AGENT_DIR`: each folder is
-        // asked about its own file, so one account's sign-in is never read as another's (item 101d)
-        "codex" | "grok" | "pi" => (std::fs::symlink_metadata(cli_home.join("auth.json")).map(|m| m.is_file()).unwrap_or(false), String::new()),
+        // Grok's `grok login` writes `auth.json` in `$GROK_HOME`: each folder is asked about its own file, so one account's
+        // sign-in is never read as another's (item 101d)
+        "codex" | "grok" => (std::fs::symlink_metadata(cli_home.join("auth.json")).map(|m| m.is_file()).unwrap_or(false), String::new()),
         "claude" => {
             let v = std::fs::symlink_metadata(claude_json)
                 .ok()
@@ -1258,13 +1260,11 @@ mod tests {
         let home = session_home("sess", r#"{"claude":"work","codex":"default","grok":"gone","pi":"p"}"#, &[("claude", "work"), ("pi", "p")]);
         let work = home.join(".manut").join("accounts").join("claude").join("work").to_string_lossy().into_owned();
         assert_eq!(session_env(&home, "claude"), vec![("CLAUDE_CONFIG_DIR".to_string(), work)]);
-        // "This computer", a folder that is gone, an agent without accounts (oh-my-pi, omh)
-        for agent in ["codex", "grok", "omp", "omh", "bash"] {
+        // "This computer", a folder that is gone, an agent without accounts (oh-my-pi, omh, and pi since item 170, whose
+        // account chosen before then is left where it is)
+        for agent in ["codex", "grok", "omp", "omh", "bash", "pi"] {
             assert_eq!(session_env(&home, agent), vec![], "{agent}");
         }
-        // pi takes an account since item 101d
-        let p = home.join(".manut").join("accounts").join("pi").join("p").to_string_lossy().into_owned();
-        assert_eq!(session_env(&home, "pi"), vec![("PI_CODING_AGENT_DIR".to_string(), p)]);
         // nothing chosen, or an active.json that is not ours to trust
         for active in ["", "{}", "[]", r#"{"claude":"../../x"}"#, r#"{"claude":{"id":"work"}}"#, r#"{"claude":"Work"}"#] {
             let h = session_home("sess-bad", active, &[("claude", "work")]);
@@ -1771,7 +1771,7 @@ trust_level = "trusted"
         std::fs::write(home.join(".codex").join("auth.json"), format!(r#"{{"tokens":{{"access_token":"{SECRET}"}}}}"#)).unwrap();
         std::fs::write(home.join(".claude.json"), format!(r#"{{"oauthAccount":{{"emailAddress":"me@example.com","accessToken":"{SECRET}"}}}}"#)).unwrap();
         let g = list(&home, &|_| true, &none);
-        assert_eq!(g.iter().map(|g| g.cli).collect::<Vec<_>>(), ["claude", "codex", "pi", "grok"]);
+        assert_eq!(g.iter().map(|g| g.cli).collect::<Vec<_>>(), ["claude", "codex", "grok"]);
         assert_eq!((g[0].accounts[0].state, g[0].accounts[0].email.as_str()), ("ready", "me@example.com"));
         assert_eq!(g[1].accounts[0].state, "ready");
         assert!(!serde_json::to_string(&g).unwrap().contains(SECRET));
@@ -1867,25 +1867,30 @@ trust_level = "trusted"
         std::fs::remove_dir_all(&home).unwrap();
     }
 
-    // ---- Grok and pi accounts (item 101d) -------------------------------------------------------------------------
+    // ---- Grok accounts (item 101d), and pi's until item 170 ----------------------------------------------------------
 
-    /// Grok and pi are listed, added, named, picked and removed by the shell as Claude Code and Codex are, each account is
-    /// read as signed in from its own folder's `auth.json` (a stat: the file is never opened), and a token in one account's
-    /// folder is never read, nor shown, for another.
+    /// Grok is listed, added, named, picked and removed by the shell as Claude Code and Codex are, each account is read as
+    /// signed in from its own folder's `auth.json` (a stat: the file is never opened), and a token in one account's folder is
+    /// never read, nor shown, for another. pi is not listed since item 170 (the app starts pi nowhere), even with an account
+    /// folder made before then, which is left as it is.
     #[test]
-    fn grok_and_pi_accounts_are_kept_like_the_others_and_never_read_across_folders() {
+    fn grok_accounts_are_kept_like_the_others_and_never_read_across_folders() {
         let home = list_home("grok-pi");
         let none = |_: &str| None;
         std::fs::create_dir_all(home.join(".grok")).unwrap();
         std::fs::write(home.join(".grok").join("auth.json"), format!(r#"{{"access_token":"{SECRET}"}}"#)).unwrap();
+        let old_pi = home.join(".manut").join("accounts").join("pi").join("play");
+        std::fs::create_dir_all(&old_pi).unwrap();
         let g = list(&home, &|_| true, &none);
-        assert_eq!(g.iter().map(|g| g.cli).collect::<Vec<_>>(), ["claude", "codex", "pi", "grok"]);
+        assert_eq!(g.iter().map(|g| g.cli).collect::<Vec<_>>(), ["claude", "codex", "grok"]);
         let grok = g.iter().find(|g| g.cli == "grok").unwrap();
-        let pi = g.iter().find(|g| g.cli == "pi").unwrap();
         assert_eq!((grok.accounts[0].id.as_str(), grok.accounts[0].state), ("default", "ready"), "the person's own ~/.grok");
-        assert_eq!((pi.accounts[0].id.as_str(), pi.accounts[0].state), ("default", "login"));
+        for refused in [add(&home, "pi", "Work").map(|_| ()), set_active(&home, "pi", "play"), set_label(&home, "pi", "play", "x"), discard(&home, "pi", "play"), remove(&home, "pi", "play")] {
+            assert_eq!(refused.unwrap_err(), "unknown cli");
+        }
+        assert!(old_pi.is_dir(), "an account folder made before item 170 is not touched");
 
-        for cli in ["grok", "pi"] {
+        for cli in ["grok"] {
             let (work, work_dir) = add(&home, cli, "Work").unwrap();
             let (play, _) = add(&home, cli, "Play").unwrap();
             assert_eq!((work.as_str(), play.as_str()), ("work", "play"));
@@ -1917,21 +1922,20 @@ trust_level = "trusted"
         let _ = std::fs::remove_dir_all(home);
     }
 
-    /// A new or restarted session of Grok or pi runs as the account it was given (`session_cli`), and a pi terminal opened to
-    /// sign an account in gets that account's folder in `PI_CODING_AGENT_DIR` and nothing of the person's own home.
+    /// A new or restarted session of Grok runs as the account it was given (`session_cli`). pi takes none since item 170: the
+    /// app starts no session of pi's, so an account chosen for it before then names no home for anything.
     #[test]
-    fn grok_and_pi_sessions_take_an_account_and_keep_it_after_a_restart() {
+    fn grok_sessions_take_an_account_and_keep_it_after_a_restart() {
         let home = session_home("gp", r#"{"grok":"work","pi":"work"}"#, &[("grok", "work"), ("grok", "old"), ("pi", "work")]);
         let dir = |cli: &str, id: &str| home.join(".manut").join("accounts").join(cli).join(id).to_string_lossy().into_owned();
         assert_eq!(session_cli("grok"), Some("grok"));
-        assert_eq!(session_cli("pi"), Some("pi"));
+        assert_eq!(session_cli("pi"), None);
         assert_eq!(session_cli("omp"), None);
         assert_eq!(session_env(&home, "grok"), vec![("GROK_HOME".to_string(), dir("grok", "work"))]);
-        assert_eq!(session_env(&home, "pi"), vec![("PI_CODING_AGENT_DIR".to_string(), dir("pi", "work"))]);
+        assert_eq!(session_env(&home, "pi"), vec![]);
         // restarted: the account it ran with, while its folder exists, else the one picked now; "This computer" stays so
         assert_eq!(session_env_for(&home, "grok", Some("old")), vec![("GROK_HOME".to_string(), dir("grok", "old"))]);
-        assert_eq!(session_env_for(&home, "pi", Some("gone")), vec![("PI_CODING_AGENT_DIR".to_string(), dir("pi", "work"))]);
-        assert_eq!(session_env_for(&home, "pi", Some("default")), vec![]);
+        assert_eq!(session_env_for(&home, "pi", Some("work")), vec![]);
         assert_eq!(session_env_for(&home, "grok", Some("../work")), vec![("GROK_HOME".to_string(), dir("grok", "work"))]);
         let _ = std::fs::remove_dir_all(home);
     }
@@ -1955,7 +1959,7 @@ trust_level = "trusted"
     }
 
     /// An added Grok account gets the person's global rules, skills, commands and personas as links, and never `config.toml`
-    /// (its permission mode), `auth.json` or `mcp_credentials.json`; pi's account gets nothing.
+    /// (its permission mode), `auth.json` or `mcp_credentials.json`; a pi account folder made before item 170 gets nothing.
     #[cfg(unix)]
     #[test]
     fn an_added_grok_account_shares_configuration_and_never_the_sign_in_or_the_permission_mode() {
@@ -1973,7 +1977,8 @@ trust_level = "trusted"
         put(".grok/mcp_credentials.json", &format!(r#"{{"x":"{SECRET}"}}"#));
         put(".pi/agent/skills/x/SKILL.md", "x");
         let (_, gdir) = add(&home, "grok", "work").unwrap();
-        let (_, pdir) = add(&home, "pi", "work").unwrap();
+        let pdir = home.join(".manut/accounts/pi/work");
+        std::fs::create_dir_all(&pdir).unwrap();
         let own = home.join(".grok").canonicalize().unwrap();
         let s = share(&home, "grok", "work", &own).unwrap();
         assert_eq!(s.linked, ["AGENTS.md", "skills", "commands"]);
@@ -1982,8 +1987,8 @@ trust_level = "trusted"
         }
         assert_eq!(std::fs::read_link(gdir.join("skills")).unwrap(), own.join("skills"));
         let own_pi = home.join(".pi/agent").canonicalize().unwrap();
-        assert!(share(&home, "pi", "work", &own_pi).unwrap().linked.is_empty());
-        assert!(std::fs::read_dir(&pdir).unwrap().all(|e| e.unwrap().file_name() == "account.json"));
+        assert!(share(&home, "pi", "work", &own_pi).map(|s| s.linked.is_empty()).unwrap_or(true));
+        assert_eq!(std::fs::read_dir(&pdir).unwrap().count(), 0);
         // prepare finds the person's own Grok home the same way a session would
         let env = session_env_for(&home, "grok", Some("work"));
         prepare(&home, "grok", &env);

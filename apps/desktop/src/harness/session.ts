@@ -4,7 +4,7 @@
 // reaches here (the bridge never reads it).
 import type { Step, SubagentRow } from "../state/store";
 
-export type SessionItem =
+type SessionItem =
   | { type: "user"; text: string; ts?: number | null }
   | { type: "assistant"; text: string; ts?: number | null }
   | { type: "step"; tool: string; input: string; result: string; ok: boolean; ts?: number | null }

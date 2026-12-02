@@ -30,9 +30,11 @@ agent in a mode that skips its asks, never force a removal or a push.
 - While you work, run only the files you touch:
   `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run <file>`.
 - Rust: RUN the tests, a check is not enough.
-  `CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" cargo test --locked` in
-  `apps/desktop/src-tauri`. Write `$HOME`, never `~`. One cargo at a time: `pgrep cargo` first, and wait. Never a
-  release build, never `tauri dev`, never open the app's window.
+  `CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target-<item>" cargo test --locked -- --skip keychain`
+  in `apps/desktop/src-tauri`, with your item in the folder's name (or the folder your brief names), so your builds never
+  wait on another helper's. Write `$HOME`, never `~`. Leave the keychain tests to CI: run beside another cargo, they put
+  a keychain password dialog on the owner's screen on 1 Dec 2026. Never a release build, never `tauri dev`, never open
+  the app's window.
 - Playwright: update and run only the specs you change. If you change a menu, a Settings page, the chat box or a
   lane's life, find the specs that assert it (`grep -rl` in `apps/desktop/e2e`) and run those.
 - Before you push, unless your brief asks for the whole gate: every test file you touched, the type check
@@ -82,8 +84,8 @@ list names only.
   `mktemp -d` and use `git commit -F <file>`.
 - End each message with `Co-Authored-By:` and the model you are, for example
   `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
-- When those checks are green, merge the lead's branch in (`git merge --no-edit feat/continue-pilot-week-1`, unless
-  your brief names another), so CI checks the very commit the lead will merge, and run your tests again if the merge
+- When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/pilot/week-1`,
+  since the lead pushes each merge there, unless your brief names another), so CI checks the very commit the lead will merge, and run your tests again if the merge
   brought anything in. Then push your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`,
   `fix/`, `refactor/`, `test/`, `docs/`, `ci/` or `chore/` branch, measured from the newest green `pilot/week-1` commit
   your branch holds.

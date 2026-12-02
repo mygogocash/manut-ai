@@ -11,6 +11,7 @@ import { createStore } from "../state/store";
 import { HistoryView, historyArchive, historyDays, historyLanes, type HistoryDayView, type HistoryRowView } from "./HistoryPage";
 import { threadRowKey, type RowMarks } from "../sidebar/rows";
 import type { PastChat } from "../sessions/host";
+import { rankCommands } from "../palette/rankCommands";
 
 const words = (html: string) =>
   html
@@ -151,6 +152,52 @@ describe("the days built from the store", () => {
     expect(find("kit", "team")).toEqual([]);
     expect(find("refund")).toEqual([]);
   });
+
+  it("passes unfiltered titles and previews to the palette's shared scorer", async () => {
+    const store = await withThreads();
+    const rows = historyDays(store.getSnapshot(), "", Date.now()).flatMap((d) => d.rows);
+    expect(rows.find((r) => r.title === "Discount for a bulk order")?.preview).toContain("twenty candles");
+    const candidates = rows.map((r) => ({ ...r, keywords: [r.who, r.preview ?? ""] }));
+    expect(rankCommands(candidates, "twenty candles").map((r) => r.title)).toEqual(["Discount for a bulk order"]);
+    expect(rankCommands(candidates, "thai-date").map((r) => r.title)).toEqual(["Thai date format"]);
+  });
+});
+
+describe("Remove on History's rows (item 102l-6)", () => {
+  const at = Date.now() / 1000;
+  const thread = (id: string, title: string, kind?: "chat" | "task") => ({ thread: id, title, cwd: "", started_at: at, running: false, needs: false, message_count: 2, ...(kind ? { kind } : {}) });
+  async function withKinds() {
+    const store = await demoStore();
+    store.dispatch({ type: "threads", bot: "buddy", threads: [thread("cht-1", "Which prices changed?", "chat"), thread("task-1", "Reply to Khun Mali", "task"), thread("plain-1", "A thread of Practice")] });
+    return store;
+  }
+
+  it("is carried by a conversation's row only: not the team's work, and not a thread of a runtime that marks none", async () => {
+    const store = await withKinds();
+    const rows = historyDays(store.getSnapshot(), "", Date.now()).flatMap((d) => d.rows);
+    expect(Object.fromEntries(rows.map((r) => [r.title, r.remove]))).toEqual({
+      "Which prices changed?": { bot: "buddy", thread: "cht-1", title: "Which prices changed?" },
+      "Reply to Khun Mali": undefined,
+      "A thread of Practice": undefined,
+    });
+  });
+
+  it("is carried by a conversation in History's Archive too, which brings it back by its menu and can remove it", async () => {
+    const store = await withKinds();
+    const marks: RowMarks = { [threadRowKey("buddy", "cht-1")]: { archived: 5 }, [threadRowKey("buddy", "task-1")]: { archived: 5 } };
+    const archived = historyArchive(store.getSnapshot(), marks);
+    expect(Object.fromEntries(archived.map((r) => [r.title, r.remove]))).toEqual({
+      "Which prices changed?": { bot: "buddy", thread: "cht-1", title: "Which prices changed?" },
+      "Reply to Khun Mali": undefined,
+    });
+  });
+
+  it("names a conversation no message has named yet as a new thread is named", async () => {
+    const store = await demoStore();
+    store.dispatch({ type: "threads", bot: "buddy", threads: [thread("chat-new-1", "", "chat")] });
+    const rows = historyDays(store.getSnapshot(), "", Date.now()).flatMap((d) => d.rows);
+    expect(rows[0].remove).toEqual({ bot: "buddy", thread: "chat-new-1", title: "New thread" });
+  });
 });
 
 describe("the Archive (item 76)", () => {
@@ -172,10 +219,10 @@ describe("the Archive (item 76)", () => {
     const { store, key } = await withThreads();
     const marks: RowMarks = { [key("Weekend sale post")]: { archived: 5 } };
     expect(titles(historyDays(store.getSnapshot(), "", Date.now(), [], "all", marks))).toEqual(["Discount for a bulk order"]);
-    expect(historyArchive(store.getSnapshot(), marks, Date.now()).map((r) => r.title)).toEqual(["Weekend sale post"]);
+    expect(historyArchive(store.getSnapshot(), marks).map((r) => r.title)).toEqual(["Weekend sale post"]);
     // with no marks (a list saved before them) everything is listed and the Archive is empty
     expect(titles(historyDays(store.getSnapshot(), "", Date.now()))).toEqual(["Discount for a bulk order", "Weekend sale post"]);
-    expect(historyArchive(store.getSnapshot(), {}, Date.now())).toEqual([]);
+    expect(historyArchive(store.getSnapshot(), {})).toEqual([]);
   });
 
   it("keeps a snoozed, settled or pinned chat in History, tagged, so it can always be found", async () => {
@@ -188,7 +235,7 @@ describe("the Archive (item 76)", () => {
   it("draws the Archive under the days with its count, and no Archive when nothing is archived", async () => {
     const { store, key } = await withThreads();
     const marks: RowMarks = { [key("Weekend sale post")]: { archived: 5 } };
-    const archive = historyArchive(store.getSnapshot(), marks, Date.now());
+    const archive = historyArchive(store.getSnapshot(), marks);
     const withIt = renderToString(<HistoryView days={historyDays(store.getSnapshot(), "", Date.now(), [], "all", marks)} archive={archive} query="" hasThreads onQuery={noop} />);
     expect(withIt).toContain('data-testid="history-archive"');
     expect(words(withIt)).toContain("Archive (1)");

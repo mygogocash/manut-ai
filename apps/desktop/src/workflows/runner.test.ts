@@ -13,6 +13,7 @@ import { resetLanes } from "../code/laneStore";
 import { createWorkflows } from "./runner";
 import type { ShellFile, WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
+import { forgetTakenForTests, type HookAnswer, type HookRoad } from "./hooks";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const DEV = "/w/shop-site";
@@ -47,11 +48,13 @@ const text = (over: Record<string, unknown> = {}) => JSON.stringify({ ...nightly
 type Projects = Record<string, { real: string } | { why: string } | "throws">;
 
 async function setup(
-  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string } = {},
+  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string; onProject?: () => void; onBranch?: () => void; onLane?: () => void } = {},
 ) {
   /** What each lane's start asked of the shell (`lane_worktree`'s `start`). */
   const starts: unknown[] = [];
   const storage = memory();
+  // a setup is a fresh run of the app: no delivery was taken in it yet (item 109)
+  forgetTakenForTests();
   if (o.on !== false) storage.set("manut.workflows", JSON.stringify({ on: true, skippedKept: 50 }));
   const sinks = new Map<string, (e: ChatEvent) => void>();
   const sent: string[] = [];
@@ -64,7 +67,11 @@ async function setup(
     agents: async () => (o.agents ?? [{ id: "claude", path: "/bin/claude" }]).map((a) => ({ label: a.id, mode: "chat", ...a })),
     home: async () => "/w",
     pickFolder: async () => null,
-    branch: async (cwd: string) => (cwd === LANE ? "kit/nightly-tests" : "main"),
+    branch: async (cwd: string) => {
+      // item 109: what happens while the project's branch is read, as a lane's start reads it
+      if (cwd === DEV) o.onBranch?.();
+      return cwd === LANE ? "kit/nightly-tests" : "main";
+    },
     chatStart: async (_a: string, cwd: string, on: (e: ChatEvent) => void, _r?: string, _acc?: string, session?: string, _s?: boolean, mode?: string) => {
       started.push(cwd);
       modes.push(mode);
@@ -82,6 +89,8 @@ async function setup(
       : {
           laneWorktree: async (_cwd: string, names: string[], start?: { unattended?: boolean }) => {
             starts.push(start);
+            // item 109: what happens while the lane's folder is made
+            o.onLane?.();
             if (o.lanes === "throws") throw new Error("no_commit");
             // as lane.rs answers a lane made with nobody there in a repository whose own config names a program
             if (o.risky && start?.unattended) throw new Error(`config:${o.risky}`);
@@ -95,12 +104,18 @@ async function setup(
   const files = o.files ?? [{ name: "nightly.json", text: JSON.stringify(nightly) }];
   const projects: Projects = o.projects ?? { [DEV]: { real: DEV } };
   const checked: string[] = [];
+  /** item 109: the folder cannot be read while this is set */
+  let readFails = false;
   const folder: WorkflowsHost = {
     kind: "mock",
-    read: async () => ({ path: "/w/.manut/workflows", state: "ok", files, more: 0 }),
+    read: async () => {
+      if (readFails) throw new Error("the folder could not be read");
+      return { path: "/w/.manut/workflows", state: "ok", files, more: 0 };
+    },
     folder: async () => "/w/.manut/workflows",
     project: async (p: string) => {
       checked.push(p);
+      o.onProject?.();
       const a = projects[p] ?? { why: "not_repo" };
       if (a === "throws") throw new Error("an older shell");
       return a as never;
@@ -130,13 +145,14 @@ async function setup(
     await emit(sid, { event: "turn.start" });
     await emit(sid, { event: "turn.end", outcome, ...(error ? { error } : {}) });
   };
-  return { ss, store, wf, sent, inputs, started, modes, live, runs, emit, turn, settle, storage, files, allow, projects, checked, starts, at: (t: number) => (clock = t) };
+  return { ss, store, wf, sent, inputs, started, modes, live, runs, emit, turn, settle, storage, files, allow, projects, checked, starts, at: (t: number) => (clock = t), failRead: (v: boolean) => (readFails = v) };
 }
 
 beforeEach(() => {
   resetKitProjects();
   resetKitAsks();
   resetLanes();
+  forgetTakenForTests();
 });
 afterEach(() => {
   resetKitProjects();
@@ -611,5 +627,279 @@ describe("Kit's dial in a workflow's lane", () => {
     await t.emit(id, { event: "turn.start" });
     await t.emit(id, ask("p1", "pnpm add qrcode"));
     expect(answered()).toEqual(["w2", "p1"]);
+  });
+});
+
+describe("a run a webhook's delivery starts (item 109)", () => {
+  const ID = "A".repeat(42) + "w";
+  const PR = "github.pull_request.opened" as const;
+  const delivery = (id = "72d3162e-cc78-11e3-81ab-4c9367dc0958") => ({ hook: ID, id, event: PR, at: 1_800_000_000 });
+  const hooked = () => [{ name: "nightly.json", text: text({ webhook: PR }) }];
+  /** Binds the address to `file`, as the card leaves it once the relay keeps it. */
+  const bind = (t: Awaited<ReturnType<typeof setup>>, over: Record<string, unknown> = {}) =>
+    t.storage.set("manut.workflows.hooks", JSON.stringify({ [ID]: { file: "nightly.json", event: PR, at: 1, kept: true, ...over } }));
+
+  it("starts exactly the allowed steps, as nobody's press: its lane is made as the app's own doing, careful, in its Ask mode", async () => {
+    const t = await setup({ files: hooked() });
+    bind(t);
+    await t.wf.hookDesk.deliver(delivery());
+    await t.settle();
+    const sid = t.live()!.session!;
+    expect(t.ss.getState().list.find((r) => r.id === sid)).toMatchObject({ workflow: "Nightly tests", mode: "default", cwd: DEV });
+    expect(t.starts).toEqual([expect.objectContaining({ unattended: true })]);
+    expect(t.modes).toEqual(["default"]);
+    // nothing of the delivery reached the agent: its first message is step 1, word for word
+    expect(t.sent).toEqual(["Run the tests."]);
+    expect(t.runs()[0]).toMatchObject({ by: "webhook", event: PR, state: "running", reached: 1, steps: 3 });
+    await t.turn(sid);
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+  });
+
+  it("waits at an ask like every run, answering none: a push, a send or a payment asks the person through the one ask path", async () => {
+    const t = await setup({ files: hooked() });
+    bind(t);
+    await t.wf.hookDesk.deliver(delivery());
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.emit(sid, { event: "turn.start" });
+    await t.emit(sid, { event: "approval.request", request_id: "push", title: "Run this command?", command: "git push origin HEAD", cwd: LANE, choices: ["deny", "once", "session"] });
+    const key = t.ss.chatKey(sid)!;
+    const card = t.store.getState().chats[key]!.items.find((i) => i.kind === "approval") as ApprovalItem;
+    expect(card.resolved).toBeUndefined();
+    expect(selectAsks(t.store.getState()).some((a) => a.bot === key)).toBe(true);
+    expect(t.inputs.some((i) => i.kind === "approve")).toBe(false);
+    expect(t.sent).toEqual(["Run the tests."]);
+  });
+
+  it("is taken once: the same delivery again, as the relay sends it when its taken was lost, starts nothing and keeps nothing", async () => {
+    const t = await setup({ files: hooked() });
+    bind(t);
+    await t.wf.hookDesk.deliver(delivery());
+    await t.settle();
+    await t.wf.hookDesk.deliver(delivery());
+    await t.settle();
+    expect(t.runs()).toHaveLength(1);
+    expect(t.started).toHaveLength(1);
+  });
+
+  it("keeps a delivery that comes while the workflow runs as skipped, so the deliveries held while the Mac was away start one run", async () => {
+    const t = await setup({ files: hooked() });
+    bind(t);
+    await t.wf.hookDesk.deliver(delivery("d-1"));
+    await t.wf.hookDesk.deliver(delivery("d-2"));
+    await t.settle();
+    expect(t.started).toHaveLength(1);
+    expect(t.runs().map((r) => [r.state, r.why ?? null, r.event])).toEqual([["skipped", "busy", PR], ["running", null, PR]]);
+  });
+
+  it("starts nothing for a file changed since it was allowed, one that names another event, or one that is gone, and says why", async () => {
+    const changed = await setup({ files: hooked() });
+    bind(changed);
+    changed.files[0] = { name: "nightly.json", text: text({ webhook: PR, steps: ["Push to main."] }) };
+    await changed.wf.hookDesk.deliver(delivery());
+    expect(changed.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "changed", event: PR });
+    expect(changed.started).toEqual([]);
+
+    const other = await setup({ files: [{ name: "nightly.json", text: text({ webhook: "stripe.payment_intent.succeeded" }) }] });
+    bind(other);
+    await other.wf.hookDesk.deliver(delivery());
+    expect(other.runs()[0]).toMatchObject({ state: "skipped", why: "event" });
+    const none = await setup();
+    bind(none);
+    await none.wf.hookDesk.deliver(delivery());
+    expect(none.runs()[0]).toMatchObject({ state: "skipped", why: "event" });
+    expect([...other.started, ...none.started]).toEqual([]);
+
+    const gone = await setup({ files: hooked() });
+    bind(gone, { file: "gone.json" });
+    await gone.wf.hookDesk.deliver(delivery());
+    expect(gone.wf.getState().runs[0]).toMatchObject({ file: "gone.json", by: "webhook", state: "skipped", why: "unreadable" });
+    expect(gone.started).toEqual([]);
+  });
+
+  it("starts nothing while Workflows is off, or for an address this Mac does not keep", async () => {
+    const off = await setup({ files: hooked(), on: false, allowed: false });
+    bind(off);
+    await off.wf.hookDesk.deliver(delivery());
+    expect(off.runs()[0]).toMatchObject({ state: "skipped", why: "off" });
+    const stray = await setup({ files: hooked() });
+    await stray.wf.hookDesk.deliver(delivery());
+    expect(stray.runs()).toEqual([]);
+    expect([...off.started, ...stray.started]).toEqual([]);
+  });
+
+  it("starts nothing from the last read's files when the folder cannot be read now", async () => {
+    const t = await setup({ files: hooked() });
+    bind(t);
+    t.failRead(true);
+    await t.wf.hookDesk.deliver(delivery());
+    expect(t.wf.getState().runs[0]).toMatchObject({ by: "webhook", state: "skipped", why: "unreadable" });
+    expect(t.started).toEqual([]);
+  });
+
+  it("starts nothing once the person stopped the address while its delivery waited, at the folder's read or the project's check", async () => {
+    const atRead = await setup({ files: hooked() });
+    bind(atRead);
+    const pending = atRead.wf.hookDesk.deliver(delivery());
+    // Stop this address, pressed while the folder is read
+    atRead.storage.set("manut.workflows.hooks", "{}");
+    await pending;
+    expect(atRead.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
+    expect(atRead.started).toEqual([]);
+
+    let check: (() => void) | null = null;
+    const atProject = await setup({ files: hooked(), onProject: () => check?.() });
+    bind(atProject);
+    check = () => atProject.storage.set("manut.workflows.hooks", "{}");
+    await atProject.wf.hookDesk.deliver(delivery());
+    await atProject.settle();
+    expect(atProject.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
+    expect([...atProject.started, ...atProject.starts]).toEqual([]);
+  });
+
+  it("starts no lane folder or agent once the address is stopped inside the lane's own start: at the branch's read, or while its folder is made", async () => {
+    let stop: (() => void) | null = null;
+    const atBranch = await setup({ files: hooked(), onBranch: () => stop?.() });
+    bind(atBranch);
+    stop = () => atBranch.storage.set("manut.workflows.hooks", "{}");
+    await atBranch.wf.hookDesk.deliver(delivery());
+    await atBranch.settle();
+    expect(atBranch.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
+    // no folder was asked for, no agent started, and the lane's session is gone
+    expect(atBranch.starts).toEqual([]);
+    expect(atBranch.started).toEqual([]);
+    expect(atBranch.ss.getState().list.filter((r) => r.workflow)).toEqual([]);
+
+    let late: (() => void) | null = null;
+    const atLane = await setup({ files: hooked(), onLane: () => late?.() });
+    bind(atLane);
+    late = () => atLane.storage.set("manut.workflows.hooks", "{}");
+    await atLane.wf.hookDesk.deliver(delivery());
+    await atLane.settle();
+    expect(atLane.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
+    // the folder was being made when the address was stopped: no agent starts in it, and the session goes with it
+    expect(atLane.starts).toHaveLength(1);
+    expect(atLane.started).toEqual([]);
+    expect(atLane.ss.getState().list.filter((r) => r.workflow)).toEqual([]);
+    expect(atLane.live()).toBeUndefined();
+  });
+
+  it("leaves a run whose agent has started alone when the address is stopped after that", async () => {
+    const t = await setup({ files: hooked() });
+    bind(t);
+    await t.wf.hookDesk.deliver(delivery());
+    await t.settle();
+    t.storage.set("manut.workflows.hooks", "{}");
+    await t.turn(t.live()!.session!);
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+    expect(t.runs()[0]).toMatchObject({ by: "webhook", state: "running", reached: 2 });
+  });
+
+  it("a run by a webhook in a project whose own git config names a program is skipped with the setting, as the clock's is", async () => {
+    const t = await setup({ files: hooked(), risky: "core.fsmonitor" });
+    bind(t);
+    await t.wf.hookDesk.deliver(delivery());
+    await t.settle();
+    expect(t.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "config", detail: "core.fsmonitor" });
+    expect(t.started).toEqual([]);
+  });
+});
+
+describe("a workflow's webhook address (item 109)", () => {
+  const PR = "github.pull_request.opened" as const;
+  const PAY = "stripe.payment_intent.succeeded" as const;
+  function road(answer: HookAnswer = "kept") {
+    const kept: [string, string, string][] = [];
+    const dropped: string[] = [];
+    const r: HookRoad = {
+      keep: async (id, kind, secret) => {
+        kept.push([id, kind, secret]);
+        return answer;
+      },
+      drop: (id) => void dropped.push(id),
+    };
+    return { kept, dropped, road: r };
+  }
+
+  it("is made only for an allowed workflow that names a webhook, kept by the relay with a secret shown once and stored nowhere", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const r = road();
+    const made = await t.wf.makeHook("nightly.json", r.road);
+    if (!made.ok || !made.secret) throw new Error("not made");
+    expect(made.id).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(made.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(r.kept).toEqual([[made.id, "github", made.secret]]);
+    expect(t.wf.getState().hooks).toEqual({ [made.id]: { file: "nightly.json", event: PR, at: expect.any(Number), kept: true } });
+    for (const value of t.storage.values()) expect(value).not.toContain(made.secret);
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "exists" });
+    expect(r.kept).toHaveLength(1);
+  });
+
+  it("is not made when this Mac's storage does not keep it: no secret is shown and the relay is not asked", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const store = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void };
+    const write = store.setItem;
+    store.setItem = (k, v) => {
+      if (k === "manut.workflows.hooks") throw new Error("QuotaExceededError");
+      write(k, v);
+    };
+    const r = road();
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "binding_save_failed" });
+    expect(r.kept).toEqual([]);
+    store.setItem = write;
+  });
+
+  it("is refused for a workflow not allowed or with no webhook, and forgotten when the relay does not keep it", async () => {
+    const unallowed = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }], allowed: false });
+    expect(await unallowed.wf.makeHook("nightly.json", road().road)).toEqual({ ok: false, why: "not_allowed" });
+    const plain = await setup();
+    expect(await plain.wf.makeHook("nightly.json", road().road)).toEqual({ ok: false, why: "no_webhook" });
+    for (const answer of ["hooks_off", "hook_limit", "hook_taken", "hook_failed", "down", "timeout"] as const) {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+      expect(await t.wf.makeHook("nightly.json", road(answer).road)).toEqual({ ok: false, why: answer });
+      expect(t.wf.getState().hooks).toEqual({});
+    }
+  });
+
+  it("for Stripe waits for the signing secret Stripe makes, sends it to the relay, and stores it nowhere", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PAY }) }] });
+    const r = road();
+    const made = await t.wf.makeHook("nightly.json", r.road);
+    if (!made.ok) throw new Error("not made");
+    expect(made.secret).toBeNull();
+    expect(r.kept).toEqual([]);
+    expect(t.wf.getState().hooks[made.id]).toMatchObject({ event: PAY, kept: false });
+    expect(await t.wf.keepStripeSecret("nightly.json", "sk_live_not_a_signing_secret", r.road)).toBe("bad_secret");
+    const secret = "whsec_testOnlySigningSecret0123456789";
+    expect(await t.wf.keepStripeSecret("nightly.json", secret, r.road)).toBeNull();
+    expect(r.kept).toEqual([[made.id, "stripe", secret]]);
+    expect(t.wf.getState().hooks[made.id]).toMatchObject({ kept: true });
+    for (const value of t.storage.values()) expect(value).not.toContain(secret);
+  });
+
+  it("takes a new GitHub secret at the relay, and Stop forgets the address here and lets it go at the relay", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const r = road();
+    const made = await t.wf.makeHook("nightly.json", r.road);
+    if (!made.ok) throw new Error("not made");
+    const renewed = await t.wf.newHookSecret("nightly.json", r.road);
+    if (!renewed.ok || !renewed.secret) throw new Error("not renewed");
+    expect(renewed.secret).not.toBe(made.secret);
+    expect(r.kept.at(-1)).toEqual([made.id, "github", renewed.secret]);
+    t.wf.stopHook(made.id, r.road);
+    expect(r.dropped).toEqual([made.id]);
+    expect(t.wf.getState().hooks).toEqual({});
+    expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
+  });
+
+  it("is marked kept when the relay lists it at a ready, and the relay hears which addresses this Mac keeps", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PAY }) }] });
+    const made = await t.wf.makeHook("nightly.json", road().road);
+    if (!made.ok) throw new Error("not made");
+    expect(t.wf.hookDesk.wanted()).toEqual(new Set([made.id]));
+    t.wf.hookDesk.listed(null);
+    expect(t.wf.getState().hooks[made.id]).toMatchObject({ kept: false });
+    t.wf.hookDesk.listed([made.id]);
+    expect(t.wf.getState().hooks[made.id]).toMatchObject({ kept: true });
   });
 });

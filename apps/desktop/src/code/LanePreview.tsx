@@ -9,9 +9,11 @@
 // otherwise the view says why and keeps Open in browser. `LanePreviewView` takes everything it shows as props and uses no hooks,
 // so a test can draw it; LanePane.tsx reads the store (previewStore.ts) and hands it over.
 import { listText, t, type Key } from "../i18n";
-import type { PreviewRecord } from "./previewStore";
-import { FRAME_SANDBOX, framePlan, type FrameHere, type NoFrame } from "./previewFrame";
+import { previewDisplayRun, type PreviewRecord } from "./previewStore";
+import { framePlan, type FrameHere, type NoFrame } from "./previewFrame";
 import { isLive, lastLines, NONE_WORDS, whyWords } from "./previewRun";
+import { maskSecrets, revealHidden } from "../lib/secrets";
+import { PageFrame, type DesignPanel } from "./designFrame";
 
 export interface LanePreviewProps {
   /** The lane's own folder, or null when the session works in the developer's own folder (no Start there). */
@@ -27,7 +29,11 @@ export interface LanePreviewProps {
   /** How many times Reload was pressed: the frame is made again at the preview's address each time. */
   reloads: number;
   onReload: () => void;
+  design?: DesignPanel;
 }
+
+// the frame and the Design panel are one component for both windows (designFrame.tsx); it is still read from here as it was
+export { PageFrame };
 
 /** Why the page is not drawn, in words. */
 const NO_FRAME_WORDS: Readonly<Record<NoFrame, Key>> = {
@@ -37,34 +43,11 @@ const NO_FRAME_WORDS: Readonly<Record<NoFrame, Key>> = {
   own: "lane.preview.noFrame.own",
 };
 
-/** The page at the preview's own address, in a frame that fills the view, sandboxed (previewFrame.ts says what each token is for).
- *  Made again at that address on each Reload; it cannot be told to reload itself from here, since it is another origin's page. */
-function PageFrame({ src, reloads }: { src: string; reloads: number }) {
-  return (
-    <>
-      <div className="box lp-page" data-testid="lane-preview-page">
-        <iframe
-          key={`${src}#${reloads}`}
-          className="lp-frame"
-          src={src}
-          sandbox={FRAME_SANDBOX}
-          referrerPolicy="no-referrer"
-          title={t("lane.preview.frame", { url: src })}
-          data-testid="lane-preview-frame"
-        />
-      </div>
-      <p className="mut lp-frame-note" data-testid="lane-preview-frame-note">
-        {t("lane.preview.frameNote")}
-      </p>
-    </>
-  );
-}
-
 /** The command in a code line, as the board writes a command, and what its script runs: the name alone says nothing of it. */
 const Command = ({ label, script }: { label: string; script?: { name: string; text: string } }) => (
   <>
     <div className="mut mono lp-cmd" data-testid="lane-preview-command">
-      $ {label}
+      $ {revealHidden(maskSecrets(label))}
     </div>
     {script && (
       <p className="mut" data-testid="lane-preview-script">
@@ -101,7 +84,7 @@ function StopButton({ busy, onStop }: { busy: boolean; onStop: () => void }) {
   );
 }
 
-export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen, here, reloads, onReload }: LanePreviewProps) {
+export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen, here, reloads, onReload, design }: LanePreviewProps) {
   if (!dir) {
     return (
       <div className="box lp-box" data-testid="lane-preview" data-phase="only">
@@ -111,7 +94,8 @@ export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen,
       </div>
     );
   }
-  const { run, plan, readWhy } = record;
+  const { plan, readWhy } = record;
+  const run = previewDisplayRun(record);
   const live = isLive(run);
   const ready = plan && !("none" in plan) ? plan : null;
   // Under way or just over, the run is what is said; Start (again) is offered only with a command chosen from what the folder holds now.
@@ -239,7 +223,7 @@ export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen,
           </>
         )}
       </div>
-      {frame && "src" in frame && <PageFrame src={frame.src} reloads={reloads} />}
+      {frame && "src" in frame && <PageFrame src={frame.src} reloads={reloads} here={here} design={design} />}
       {samples.length > 0 && (live || ready) && (
         <p className="mut lp-samples" data-testid="lane-preview-samples">
           {t("lane.preview.samples", { names: listText(samples) })}

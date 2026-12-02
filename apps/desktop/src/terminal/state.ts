@@ -8,6 +8,7 @@
 // The tabs (each one's folder) are kept on this computer (`manut.termpanel.tabs`) and come back after manut restarts,
 // hidden: the next time the panel shows, each starts a fresh login shell in its folder, with what it showed before
 // written back first (term/history.ts, key `panel-<n>`).
+import type { ScriptLaunch, ScriptMode } from "./scriptTypes";
 import { useSyncExternalStore } from "react";
 import { windowWatched } from "../lib/notify";
 import { MAX_PANES, equalize, neighbor, panesOf, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout } from "./layout";
@@ -29,6 +30,12 @@ export interface TermPane {
   /** runs gh's own sign-in (`gh auth login`, `--hostname <host>` when set) instead of a shell: Settings › Accounts ›
    *  GitHub. Never kept across a restart. */
   gh?: { host: string | null };
+  /** One-shot launch, never persisted or replayed on shell retry. */
+  script?: ScriptLaunch;
+  /** Shown in the second window (item 163k): the pane's slot stays where it was in its tab's layout and draws a placeholder, while its
+   *  shell keeps running here and its terminal is kept for the page's life. Set and cleared by `setPaneAway` and never kept across a
+   *  restart, since no second window is restored. */
+  away?: boolean;
 }
 
 export interface TermTab {
@@ -143,7 +150,7 @@ export const savedPanelKeys = (): string[] => state.tabs.flatMap((t) => t.panes.
 
 export const getTermPanel = (): TermPanelState => state;
 
-export function subscribeTermPanel(fn: () => void): () => void {
+function subscribeTermPanel(fn: () => void): () => void {
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
@@ -170,6 +177,87 @@ function mirror(tab: TermTab): TermTab {
 
 const tabOfPane = (pane: number) => state.tabs.find((t) => t.panes.some((p) => p.id === pane));
 
+/** Where a pane is, as the second window's target names it: the tab's key and the pane's id. */
+export interface PaneAddress {
+  tabId: number;
+  paneId: number;
+}
+
+/** The pane `paneId` of tab `tabId`, or null unless that very tab holds it. A tab's key and a pane's id are counted apart (`nextKey`,
+ *  `nextPane`) and overlap as numbers: a restored tab's one pane has the tab's key, and a split adds a pane that no tab shares the number
+ *  of, so tab 3 and pane 3 can be two different things, and a number is only ever read together with the other (item 163k). */
+export function paneIn(tabId: number, paneId: number): TermPane | null {
+  return state.tabs.find((t) => t.key === tabId)?.panes.find((p) => p.id === paneId) ?? null;
+}
+
+/** True while the placeholder's button is being handled (`returnPane`): a pane that comes back during it was asked for by the person. */
+let pressing = false;
+
+/** Whether the keyboard is where a pane that has come back may take it from: on the page body (nothing has it, as when the pane's own
+ *  terminal left the page with it) or in a panel terminal's own textarea, which is xterm's (`xterm-helper-textarea`). Anywhere else the person
+ *  is typing in something, and a pane that came back by itself must not take it from them (item 163p): the chat box, a field, and also the
+ *  panel's own fields, its find bar and a script's fields, which are inside the panel but are not a terminal (item 163n, the lead's review of
+ *  163p: a search being typed there would have lost its keys to the shell). A page with no document has no one to take it from. */
+function keyboardIsFree(): boolean {
+  if (typeof document === "undefined") return true;
+  const active = document.activeElement;
+  if (!active || active === document.body) return true;
+  return !!active.matches?.("textarea.xterm-helper-textarea") && !!active.closest?.('[data-testid="termpanel"]');
+}
+
+/** The one pane shown in the second window, or none (item 163k). Its slot stays in its tab's layout, so it is the same place it comes back to
+ *  and what is split, closed or moved around it moves the placeholder with it; `PaneBody` draws the placeholder in the slot and the
+ *  pane's terminal and shell are left as they were. There is one second window, so naming a pane puts any other back. A pane that the
+ *  tab named does not hold is no change. True when something changed.
+ *
+ *  A pane that comes back takes the keyboard only when the person asked for it (they pressed the placeholder's button) or when nothing else
+ *  has it (`keyboardIsFree`), and it takes it the way a pick does, by moving the panel's `focus` counter, which `PaneBody` hands to the
+ *  focused pane. A return nobody asked for (the program printed an inline picture, or the window stopped answering) moves nothing: the person
+ *  may be typing in the chat box, and the rest of their words, Enter included, would run in the shell. Naming another pane is not a return:
+ *  the window about to open takes the keyboard. */
+export function setPaneAway(at: PaneAddress | null): boolean {
+  if (at && !paneIn(at.tabId, at.paneId)) return false;
+  let changed = false;
+  const tabs = state.tabs.map((tab) => {
+    let touched = false;
+    const panes = tab.panes.map((pane) => {
+      const away = !!at && tab.key === at.tabId && pane.id === at.paneId;
+      if (!!pane.away === away) return pane;
+      touched = true;
+      if (away) return { ...pane, away: true };
+      const { away: _gone, ...rest } = pane;
+      return rest;
+    });
+    if (!touched) return tab;
+    changed = true;
+    return { ...tab, panes };
+  });
+  if (!changed) return false;
+  set({ tabs, ...(!at && (pressing || keyboardIsFree()) ? { focus: state.focus + 1 } : {}) });
+  return true;
+}
+
+let bringBack: (() => void) | null = null;
+/** Who brings the pane in the second window back (windows/owner.ts installs it with the mover). The placeholder's button asks through
+ *  `returnPane`, so the panel imports nothing of the windows. Returns what takes the handler away again. */
+export function onPaneReturn(handler: () => void): () => void {
+  bringBack = handler;
+  return () => {
+    if (bringBack === handler) bringBack = null;
+  };
+}
+/** The person pressed the placeholder's button. The mover answers by putting the pane back before `bringBack` returns (`goBack` moves to
+ *  `returning` before its first await, and the placement follows it at once), so the press only has to be known to `setPaneAway` while the
+ *  handler runs, and a press that brings nothing back leaves nothing behind for the next return to read. */
+export function returnPane(): void {
+  pressing = true;
+  try {
+    bringBack?.();
+  } finally {
+    pressing = false;
+  }
+}
+
 function putTab(tab: TermTab, patch: Partial<TermPanelState> = {}): void {
   set({ tabs: state.tabs.map((t) => (t.key === tab.key ? mirror(tab) : t)), ...patch });
 }
@@ -180,6 +268,19 @@ export function addTerminalTab(): void {
   const tab: TermTab = { key: ++nextKey, want: state.cwd, cwd: null, layout: { pane: pane.id }, panes: [pane], focus: pane.id };
   set({ tabs: [...state.tabs, tab], active: tab.key, open: true, mounted: true, focus: state.focus + 1 });
 }
+
+/** Create the whole script layout at once, without briefly mounting an ordinary shell in any pane. */
+export function addScriptTab(folder: string, commands: string[], mode: ScriptMode): void {
+  const panes: TermPane[] = Array.from({ length: mode === "split" ? commands.length : 1 }, (_, index) => ({ id: ++nextPane, want: folder, cwd: null, script: { commands: [...commands], mode, index } }));
+  let layout: Layout = { pane: panes[0].id };
+  for (let i = 1; i < panes.length; i++) layout = splitLayout(layout, panes[i - 1].id, "row", panes[i].id)!;
+  layout = equalize(layout);
+  const tab: TermTab = { key: ++nextKey, want: folder, cwd: null, layout, panes, focus: panes[0].id };
+  set({ tabs: [...state.tabs, tab], active: tab.key, open: true, mounted: true, focus: state.focus + 1 });
+}
+
+/** Reveal an error or a script action without creating an unrelated shell. */
+export function showTerminal(): void { set({ open: true, mounted: true }); }
 
 /** A new tab running gh's own sign-in for one more GitHub account (`gh auth login`, or `--hostname <host>`), in
  *  front. The desktop shell builds that argv itself; nothing is typed into it. */
