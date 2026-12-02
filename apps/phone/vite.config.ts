@@ -33,5 +33,9 @@ export default defineConfig({
     setupFiles: ["../web/test/setup.ts"],
     include: ["test/**/*.test.{ts,tsx}"],
     restoreMocks: true,
+    // Vitest leaves every stylesheet empty in tests unless told otherwise, `?raw` text included. A test reads the app's
+    // own stylesheet and the web app's as text (test/PhoneApp.test.tsx, the iPad's column), so those reads keep their
+    // text; stylesheets imported for the page stay empty, as before.
+    css: { include: [/\.css\?raw$/] },
   },
 });
