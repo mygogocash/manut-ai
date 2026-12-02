@@ -12,16 +12,20 @@ in the backend and off until the owner turns them on (below); nothing is bought.
 | | Sign in with Apple | A code sent by email | LINE Login |
 | --- | --- | --- | --- |
 | Who it suits | Owners and helpers with an Apple ID | Everyone with an email address | Everyone with LINE, most of Thailand |
-| What it needs | The Apple Developer Program, as an organization; the app signed by that team; `APPLE_CLIENT_ID` on the Worker | Sending email from the Worker: Cloudflare Email Service, in public beta since 16 April 2026, on the Workers Paid plan | A LINE Login channel on the owner's LINE account |
-| What it costs | $99 a year [A1] (one report of ฿3,590 in Thailand [A2]) | About 3,000 emails a month with the plan, then $0.35 a thousand [C1, C2]; a code per sign-in, so a pilot's use is free | Free |
+| What it needs | The Apple Developer Program, as an organization; the app signed by that team; `APPLE_CLIENT_ID` on the Worker | Sending email from the Worker: Resend, over its HTTP API, since the owner chose it on 2 Dec 2026 (Cloudflare Email Service, a beta on the Workers Paid plan, was the plan before) | A LINE Login channel on the owner's LINE account |
+| What it costs | $99 a year [A1] (one report of ฿3,590 in Thailand [A2]) | Resend's free plan: 3,000 emails a month, at most 100 a day; Pro: $20 a month for 50,000, with no daily limit [R1, R2]; a code per sign-in, so a pilot's use is free | Free |
 | Built today | Yes, with a test key | Built, off until the owner turns it on: the route for a code, its check and its limits, the desktop's screen for it, and the web's join page (24 Nov 2026) | No |
 | What it unblocks | The Mac app signed in; helpers whose Apple ID verifies the invited email | Every person on every device, the phone included, and email invites as the canvas draws them | Invites to a LINE account, as the canvas draws them ("sign in with their own LINE or email") |
-| What holds it back | A helper who hides their email from Apple cannot accept an email invite | Emails may land in spam until the sending domain is set up; Email Service is a beta | The owner parked LINE work |
+| What holds it back | A helper who hides their email from Apple cannot accept an email invite | Emails may land in spam until the sending domain is set up (Resend's DNS records); the free plan stops at 100 a day | The owner parked LINE work |
 
 ## Recommendation
 
 **Decided (1 Dec 2026): the owner chose codes by email as the pilot's sign-in** (`docs/decisions/2026-12-01-pilot-turn-on.md`).
 The steps to turn them on in dev, and how to check, are in `docs/turning-on.md`, "Turning on for Cohort A".
+
+**Decided (2 Dec 2026): the codes go out through Resend, not Cloudflare Email Service** (`docs/decisions/2026-12-02-resend-email.md`).
+Email no longer needs the Workers Paid plan, and Resend is one more company that handles each address and code it sends.
+The paragraphs below are the recommendation as it was made on 24 Nov 2026.
 
 Codes by email first, Apple second. Codes by email reach owners and helpers on every device at almost no cost, on
 the platform the backend already runs on, and match the canvas's "their own LINE or email". Apple stays for the signed
@@ -40,11 +44,12 @@ day in all (24 Nov 2026): `POST /v1/auth/email/code`, and `POST /v1/auth/exchang
 "Signing in by email"). Both answer `email_not_configured` in every environment today. Turning it on needs:
 
 - the owner's yes;
-- the Workers Paid plan, if the account is not on it;
-- a sending domain the owner controls, onboarded to Cloudflare Email Service, and the sender's address on it and name,
-  which owners see.
+- a Resend account, and which plan: the free one sends at most 100 emails a day, fewer than the three hundred codes a day
+  the API allows;
+- a domain the owner controls, verified in Resend, and the sender's address on it and name, which owners see.
 
-Then the environment gets the Email Service binding and `EMAIL_SIGN_IN: "on"`. The desktop's screen for it is built (the
+Then the environment gets the secret `RESEND_API_KEY`, a key with sending access only, the sender's address and name, and
+`EMAIL_SIGN_IN: "on"` (`docs/turning-on.md`). The desktop's screen for it is built (the
 next section), and so is the web's join page (`docs/people.md`, "Invites"); the email is in English until the owner's
 writer does the Thai.
 
@@ -86,13 +91,16 @@ it says "not on yet" wherever the API has the sign-in off, which is every enviro
 - For Apple: the owner has an Apple Developer account (said on 25 Nov 2026); what is left is adding the app's identifier
   and a Services ID for Sign in with Apple there. The account is the business's, an organization (the owner, 25 Nov 2026),
   which is what Sign in with Apple needs.
-- For codes by email, which are built and off: the owner's yes to turn them on, the Workers Paid plan, if the account
-  is not on it, and a domain to send from (the sender's name and address are what owners see).
+- For codes by email, which are built and off: the owner's yes to turn them on, a Resend account and its plan, and a
+  domain to send from, verified in Resend (the sender's name and address are what owners see).
 - For LINE Login: resuming LINE work, and a LINE Login channel.
 
 ## Sources
 
 - A1 https://studio.adalo.com/blog/apple-developer-program-guide (a guide; Apple's own membership page is the authority)
 - A2 https://developer.apple.com/forums/thread/816012 (one developer's charge, February 2026)
-- C1 https://developers.cloudflare.com/email-service/platform/pricing/
+- C1 https://developers.cloudflare.com/email-service/platform/pricing/ (Cloudflare Email Service, the plan before 2 Dec 2026)
 - C2 https://www.cloudflare.com/en-ca/rates/ and https://developers.cloudflare.com/changelog/product/email-service/index.md
+- R1 https://resend.com/docs/knowledge-base/what-is-resend-pricing (read 2 Dec 2026)
+- R2 https://resend.com/docs/knowledge-base/account-quotas-and-limits (read 2 Dec 2026): the free plan's 100 a day is a UTC
+  day, and paid plans have no daily quota
