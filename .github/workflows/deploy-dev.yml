@@ -1,6 +1,6 @@
 # Deploys alpha, the early-access branch, to Cloudflare's dev environment, and nothing else. It is started by hand
 # (Actions, Deploy dev, Run workflow) on alpha (item 195; a pilot/* branch before 2 Dec 2026): the dev Environment
-# allows alpha, and pilot/* until pilot is locked, refuses every other branch, and holds the only Cloudflare
+# allows alpha alone, refuses every other branch, and holds the only Cloudflare
 # credentials this repository has. The environment is written into each command and never taken as an input, so
 # this workflow cannot reach staging or production; those deploys need the owner.
 name: Deploy dev

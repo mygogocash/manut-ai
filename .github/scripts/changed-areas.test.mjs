@@ -318,6 +318,11 @@ describe("ci.yml and this script agree", () => {
     assert.match(ci, /\n {10}save-if: \$\{\{ github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/alpha' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\) \}\}\n/);
   });
 
+  it("saves the Playwright browser packages from pushes to main, alpha and the pilot branches only, as the Rust cache", () => {
+    const action = readFileSync(join(root, ".github/actions/playwright-browser/action.yml"), "utf8");
+    assert.match(action, /\n {6}if: >-\n {8}steps\.restore\.outputs\.cache-hit != 'true' && github\.event_name == 'push' &&\n {8}\(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/alpha' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\)\n/);
+  });
+
   it("never cancels a run on main, alpha or a pilot branch, and cancels a superseded one anywhere else", () => {
     assert.match(ci, /\nconcurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' && github\.ref != 'refs\/heads\/alpha' && !startsWith\(github\.ref, 'refs\/heads\/pilot\/'\) \}\}\n/);
     assert.doesNotMatch(ci, /\n {2}queue: max/);
