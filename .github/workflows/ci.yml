@@ -75,6 +75,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             .github/workflows
+            .github/actions/playwright-browser
             apps/desktop/e2e
       # The other script whose mistake nobody would see: the one that splits the desktop's spec files across the
       # shards, where a file left out of every shard would never run.
