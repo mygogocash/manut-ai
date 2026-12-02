@@ -2,7 +2,7 @@
 // presses can become keys, which keys are refused and why, how they are kept on this Mac and read back, and that the app's
 // shortcuts follow them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { actionKeysText, addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordString, chordText, currentKeys, defaultKeys, familyChord, familyDigit, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, MAX_KEYS, parseChord, parseKeys, removeKey, reservedFor, resetKeys, setKeys, takeKey, takenBy, terminalScriptIndex, type Chord } from "./keys";
+import { actionKeysText, addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordString, chordText, currentKeys, defaultKeys, familyChord, familyDigit, forgetKeys, isBareEsc, KEY_ACTIONS, keysText, KEYS_KEY, matches, MAX_KEYS, parseChord, parseKeys, removeKey, reservedFor, resetKeys, setKeys, takeKey, takenBy, terminalScriptIndex, type Chord } from "./keys";
 import { shortcutFor } from "./shortcuts";
 
 const storage = new Map<string, string>();
@@ -256,15 +256,23 @@ describe("the team's nine and the scripts' nine are families the person sets (it
   });
 
   it("follow the modifiers the person chose, whichever digit they pressed, and leave the old ones", () => {
-    expect(setKeys("member", [c("Digit5", { alt: true })], true)).toEqual({ ok: true });
-    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ member: ["Alt+Digit1"] });
-    expect(shortcutFor(press("3", "Digit3", { altKey: true }), true)).toEqual({ kind: "bot", index: 2 });
-    expect(shortcutFor(press("9", "Digit9", { altKey: true }), true)).toEqual({ kind: "bot", index: 8 });
+    // ⌘⌥ on a Mac: ⌥ alone would type a character there (below)
+    expect(setKeys("member", [c("Digit5", { meta: true, alt: true })], true)).toEqual({ ok: true });
+    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ member: ["Meta+Alt+Digit1"] });
+    expect(shortcutFor(press("3", "Digit3", { metaKey: true, altKey: true }), true)).toEqual({ kind: "bot", index: 2 });
+    expect(shortcutFor(press("9", "Digit9", { metaKey: true, altKey: true }), true)).toEqual({ kind: "bot", index: 8 });
     expect(shortcutFor(press("3", "Digit3", { metaKey: true }), true)).toBeNull();
     forgetKeys();
-    expect(actionKeysText("member", currentKeys(true).member, true)).toBe("⌥1 … ⌥9");
+    expect(actionKeysText("member", currentKeys(true).member, true)).toBe("⌥⌘1 … ⌥⌘9");
     resetKeys("member");
     expect(shortcutFor(press("3", "Digit3", { metaKey: true }), true)).toEqual({ kind: "bot", index: 2 });
+  });
+
+  it("follow Alt alone off a Mac, where it types nothing a digit would", () => {
+    expect(setKeys("member", [c("Digit5", { alt: true })], false)).toEqual({ ok: true });
+    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ member: ["Alt+Digit1"] });
+    expect(shortcutFor(press("3", "Digit3", { altKey: true }), false)).toEqual({ kind: "bot", index: 2 });
+    expect(setKeys("script", [c("Digit2", { alt: true })], false)).toEqual({ ok: true });
   });
 
   it("run the saved script whose number is pressed, with the modifiers the person chose", () => {
@@ -282,8 +290,8 @@ describe("the team's nine and the scripts' nine are families the person sets (it
     // ⌘3 is the team's: every digit with ⌘ is, so another action cannot have one
     for (let i = 1; i <= 9; i++) expect(setKeys("search", [c(`Digit${i}`, { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "member" });
     // and a family cannot take a chord another action has, by any one of its nine
-    expect(setKeys("search", [c("Digit4", { alt: true })], true)).toEqual({ ok: true });
-    expect(setKeys("member", [c("Digit1", { alt: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
+    expect(setKeys("search", [c("Digit4", { meta: true, alt: true })], true)).toEqual({ ok: true });
+    expect(setKeys("member", [c("Digit1", { meta: true, alt: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
     // once the team gives its keys up, the digits are free for another action
     resetKeys();
     expect(setKeys("member", [], true)).toEqual({ ok: true });
@@ -298,7 +306,7 @@ describe("the team's nine and the scripts' nine are families the person sets (it
   });
 
   it("are read back as the one chord they keep, and an action that cannot be read keeps its default", () => {
-    expect(parseKeys(JSON.stringify({ member: ["Alt+Digit5"], script: ["Ctrl+Alt+Digit1"] }), true)).toEqual({ member: [c("Digit1", { alt: true })], script: [c("Digit1", { ctrl: true, alt: true })] });
+    expect(parseKeys(JSON.stringify({ member: ["Meta+Alt+Digit5"], script: ["Ctrl+Alt+Digit1"] }), true)).toEqual({ member: [c("Digit1", { meta: true, alt: true })], script: [c("Digit1", { ctrl: true, alt: true })] });
     expect(parseKeys(JSON.stringify({ member: ["Meta+KeyK"] }), true)).toEqual({});
     expect(parseKeys(JSON.stringify({ member: [] }), true)).toEqual({ member: [] });
   });
@@ -320,16 +328,53 @@ describe("Stop is a key the person can set, and Esc is its first (item 99)", () 
     expect(shortcutFor(press("\\", "Backslash", { metaKey: true }), true)).toEqual({ kind: "stop" });
     expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
     removeKey("stop", c("Escape"), true);
-    expect(shortcutFor(press("Escape", "Escape"), true)).toBeNull();
+    // Esc that Stop has let go of no longer stops, but it is still the key that takes a maximised panel back (99c)
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "restore" });
     expect(shortcutFor(press("\\", "Backslash", { metaKey: true }), true)).toEqual({ kind: "stop" });
     forgetKeys();
-    expect(shortcutFor(press("Escape", "Escape"), true)).toBeNull();
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "restore" });
     resetKeys("stop");
     expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
   });
 
   it("never takes a key another action has: Esc stays last in the order a press is read", () => {
     expect(setKeys("stop", [c("KeyK", { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
+  });
+});
+
+describe("a bare Esc takes a maximised panel back whatever key Stop has (the lead's review of item 99, 99c)", () => {
+  const modified: Partial<P>[] = [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }, { metaKey: true, altKey: true }];
+  const onBackslash = { ...defaultKeys(true), stop: [c("Backslash", { meta: true })] };
+
+  it("is a press of Esc with no modifier held, by where the key stands or the character it types, and no other press", () => {
+    expect(isBareEsc(press("Escape", "Escape"))).toBe(true);
+    expect(isBareEsc(press("Escape", undefined))).toBe(true);
+    for (const m of modified) expect(isBareEsc(press("Escape", "Escape", m)), JSON.stringify(m)).toBe(false);
+    expect(isBareEsc(press("Enter", "Enter"))).toBe(false);
+    expect(isBareEsc(press("\\", "Backslash", { metaKey: true }))).toBe(false);
+  });
+
+  it("is a restore when Stop is on another key or has none, and still Stop's when Stop has it, alone or beside another key", () => {
+    expect(shortcutFor(press("Escape", "Escape"), true, onBackslash)).toEqual({ kind: "restore" });
+    expect(shortcutFor(press("Escape", "Escape"), true, { ...defaultKeys(true), stop: [] })).toEqual({ kind: "restore" });
+    expect(shortcutFor(press("Escape", "Escape"), true, defaultKeys(true))).toEqual({ kind: "stop" });
+    expect(shortcutFor(press("Escape", "Escape"), true, { ...defaultKeys(true), stop: [c("Escape"), c("Backslash", { meta: true })] })).toEqual({ kind: "stop" });
+    // the key Stop moved to is Stop's, and only stops
+    expect(shortcutFor(press("\\", "Backslash", { metaKey: true }), true, onBackslash)).toEqual({ kind: "stop" });
+  });
+
+  it("is on every system, and is nothing with a modifier held or while an input method composes (Esc cancels its word)", () => {
+    for (const mac of [true, false]) {
+      expect(shortcutFor(press("Escape", "Escape"), mac, { ...defaultKeys(mac), stop: [] }), `mac=${mac}`).toEqual({ kind: "restore" });
+      for (const m of modified) expect(shortcutFor(press("Escape", "Escape", m), mac, { ...defaultKeys(mac), stop: [] }), `${JSON.stringify(m)} mac=${mac}`).toBeNull();
+    }
+    expect(shortcutFor({ ...press("Escape", "Escape"), isComposing: true }, true, onBackslash)).toBeNull();
+  });
+
+  it("never takes a key another action has: it is read after every action", () => {
+    // a bare Esc cannot be given to another action (a bare key is refused), but the order still holds for a key that could be
+    const keys = { ...defaultKeys(true), stop: [], details: [c("Escape")] };
+    expect(shortcutFor(press("Escape", "Escape"), true, keys)).toEqual({ kind: "details" });
   });
 });
 
@@ -479,6 +524,83 @@ describe("a split key is never a fixed pane key (item 99, CodeRabbit's finding o
   });
 });
 
+describe("an action whose kept keys are left out never gets back a key another action has now (the reviews of 99c, CodeRabbit's finding on PR 151)", () => {
+  const kept = (raw: unknown) => JSON.stringify(raw);
+  /** The keys as the app reads them from storage on a Mac (the machine the test runs on decides nothing). */
+  const readOnMac = (raw: unknown) => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    storage.set(KEYS_KEY, kept(raw));
+    forgetKeys();
+    return currentKeys(true);
+  };
+
+  it("leaves the team no key when it was on ⌥ and Maximise has ⌘3, so ⌘3 stays Maximise's and does not open member 3", () => {
+    // #129's page told the person to hold ⌥ for the team; with ⌘1 to ⌘9 free they gave Maximise ⌘3. ⌥ is refused now, and the team's
+    // default is ⌘1 to ⌘9, which Maximise has one of
+    const raw = { member: ["Alt+Digit1"], graph: ["Meta+Digit3"] };
+    expect(parseKeys(kept(raw), true)).toEqual({ graph: [c("Digit3", { meta: true })], member: [] });
+    const keys = readOnMac(raw);
+    expect(keys.member).toEqual([]);
+    expect(shortcutFor(press("3", "Digit3", { metaKey: true }), true)).toEqual({ kind: "graph" });
+    expect(shortcutFor(press("2", "Digit2", { metaKey: true }), true)).toBeNull();
+    // the row shows the team as changed and with no key, and Reset names the action that has the key, as for any key
+    expect(changedKeys(keys, defaultKeys(true))).toContain("member");
+    expect(resetKeys("member", true)).toEqual({ ok: false, why: "taken", by: "graph", chord: c("Digit1", { meta: true }) });
+    // once Maximise gives ⌘3 up, Reset gives the team its nine back
+    removeKey("graph", c("Digit3", { meta: true }), true);
+    expect(resetKeys("member", true)).toEqual({ ok: true });
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+  });
+
+  it("leaves the scripts no key when they were on ⌥ and Search has ⌃3, so ⌃3 is Search's and runs no saved script", () => {
+    const raw = { script: ["Alt+Digit1"], search: ["Ctrl+Digit3"] };
+    expect(parseKeys(kept(raw), true)).toEqual({ search: [c("Digit3", { ctrl: true })], script: [] });
+    const keys = readOnMac(raw);
+    expect(keys.script).toEqual([]);
+    expect(terminalScriptIndex(press("3", "Digit3", { ctrlKey: true }))).toBeNull();
+    expect(shortcutFor(press("3", "Digit3", { ctrlKey: true }), true)).toEqual({ kind: "search" });
+  });
+
+  it("looks at all nine of a family's digits, and not only the one it keeps", () => {
+    for (let d = 1; d <= 9; d++) {
+      expect(parseKeys(kept({ member: ["Alt+Digit1"], graph: [`Meta+Digit${d}`] }), true), `⌘${d}`).toEqual({ graph: [c(`Digit${d}`, { meta: true })], member: [] });
+      expect(parseKeys(kept({ script: ["Alt+Digit1"], search: [`Ctrl+Digit${d}`] }), true), `⌃${d}`).toEqual({ search: [c(`Digit${d}`, { ctrl: true })], script: [] });
+    }
+  });
+
+  it("does so whatever the reason the kept keys were left out", () => {
+    // Search's default is ⌘K, which Details has now; Search's own kept keys were left out for one reason or another
+    const reasons: [string, unknown][] = [
+      ["a key macOS keeps", ["Meta+KeyQ"]],
+      ["a key text editing keeps", ["Meta+KeyC"]],
+      ["a key that is none", ["Hyper+KeyK"]],
+      ["a bare key", ["KeyK"]],
+      ["more keys than an action may have", ["Meta+KeyU", "Meta+KeyI", "Meta+KeyO", "Meta+KeyY", "Meta+KeyB"]],
+      ["a value that is no list", "Meta+KeyU"],
+      ["a null", null],
+    ];
+    for (const [why, search] of reasons) expect(parseKeys(kept({ search, details: ["Meta+KeyK"] }), true), why).toEqual({ details: [c("KeyK", { meta: true })], search: [] });
+    // a split's key that is a fixed pane key, as before; the lane switcher on ⌘5, whose Shift variant is the screenshot's
+    expect(parseKeys(kept({ "terminal-split-right": ["Meta+Shift+Enter"], details: ["Meta+KeyD"] }), true)).toEqual({ details: [c("KeyD", { meta: true })], "terminal-split-right": [] });
+    expect(parseKeys(kept({ "lane-switcher": ["Meta+Digit5"], search: ["Meta+Alt+KeyL"] }), true)).toEqual({ search: [c("KeyL", { meta: true, alt: true })], "lane-switcher": [] });
+  });
+
+  it("gives the default back when no other action has it, and an action with nothing kept stays on its default", () => {
+    expect(parseKeys(kept({ member: ["Alt+Digit1"], graph: ["Meta+KeyU"] }), true)).toEqual({ graph: [c("KeyU", { meta: true })] });
+    // another action on a digit with other modifiers is in nobody's way
+    expect(parseKeys(kept({ member: ["Alt+Digit1"], graph: ["Ctrl+Digit3"] }), true)).toEqual({ graph: [c("Digit3", { ctrl: true })] });
+    // the team and the scripts may share their keys, so a team on ⌃ is not in the scripts' way
+    expect(parseKeys(kept({ script: ["Alt+Digit1"], member: ["Ctrl+Digit1"] }), true)).toEqual({ member: [c("Digit1", { ctrl: true })] });
+    // an action nothing was kept for is not read as one that was given up: it has its default whoever has the key too
+    expect(parseKeys(kept({ graph: ["Meta+Digit3"] }), true)).toEqual({ graph: [c("Digit3", { meta: true })] });
+  });
+
+  it("keeps the default nobody has when an action has two (New chat: ⌘N and ⌘T), and not neither", () => {
+    expect(parseKeys(kept({ "new-session": ["Meta+KeyQ"], details: ["Meta+KeyT"] }), true)).toEqual({ details: [c("KeyT", { meta: true })], "new-session": [c("KeyN", { meta: true })] });
+    expect(parseKeys(kept({ "new-session": ["Meta+KeyQ"], details: ["Meta+KeyU"] }), true)).toEqual({ details: [c("KeyU", { meta: true })] });
+  });
+});
+
 describe("AltGr is never a Ctrl+Alt shortcut (item 99, CodeRabbit's finding on PR 129)", () => {
   const withAltGr = (e: P): P => ({ ...e, getModifierState: (k: string) => k === "AltGraph" });
 
@@ -561,11 +683,11 @@ describe("Reset on one action does not give back a key another action has (item 
     expect(setKeys("details", [c("KeyT", { meta: true })], true)).toEqual({ ok: true });
     expect(resetKeys("new-session", true)).toMatchObject({ ok: false, why: "taken", by: "details" });
     resetKeys();
-    // the scripts' ⌃1 to ⌃9 are free once the scripts move to ⌥, and Search may take ⌃3; Reset on the scripts is then refused
-    expect(setKeys("script", [c("Digit1", { alt: true })], true)).toEqual({ ok: true });
+    // the scripts' ⌃1 to ⌃9 are free once the scripts move to ⌘⌥, and Search may take ⌃3; Reset on the scripts is then refused
+    expect(setKeys("script", [c("Digit1", { meta: true, alt: true })], true)).toEqual({ ok: true });
     expect(setKeys("search", [c("Digit3", { ctrl: true })], true)).toEqual({ ok: true });
     expect(resetKeys("script", true)).toEqual({ ok: false, why: "taken", by: "search", chord: c("Digit1", { ctrl: true }) });
-    expect(currentKeys(true).script).toEqual([c("Digit1", { alt: true })]);
+    expect(currentKeys(true).script).toEqual([c("Digit1", { meta: true, alt: true })]);
   });
 
   it("goes through when nothing else has the defaults, and for every action at once", () => {
@@ -653,5 +775,185 @@ describe("a key with no ⌘, Ctrl or ⌥ is never one, however it comes (the lea
       expect(setKeys("stop", [c("Escape")], mac)).toEqual({ ok: true });
       expect(parseKeys(JSON.stringify({ search: ["F7"], stop: ["Escape"] }), mac)).toEqual({ search: [c("F7")], stop: [c("Escape")] });
     }
+  });
+});
+
+describe("on macOS a family is refused ⌥ with no ⌘ or ⌃, which types a character (the lead's review of item 99, 99c)", () => {
+  const modsOfAlt = [{ alt: true }, { alt: true, shift: true }];
+
+  it("is refused for the team's nine and the scripts' nine by every setter, and nothing is kept", () => {
+    for (const m of modsOfAlt) {
+      for (const a of ["member", "script"] as const) {
+        // ⌥3 is £ (or # on a British Mac): a member or a script would be opened by typing it
+        expect(setKeys(a, [c("Digit3", m)], true), `${a} ${JSON.stringify(m)}`).toEqual({ ok: false, why: "types" });
+        expect(addKey(a, c("Digit3", m), true)).toEqual({ ok: false, why: "types" });
+      }
+    }
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+    expect(currentKeys(true).script).toEqual(defaultKeys(true).script);
+    // ⌥ pressed on any of the nine is the same refusal, as the chord a family keeps has the digit 1
+    for (let i = 1; i <= 9; i++) expect(setKeys("member", [c(`Digit${i}`, { alt: true })], true)).toEqual({ ok: false, why: "types" });
+  });
+
+  it("is refused by Use it here instead, which makes the same checks", () => {
+    // ⌥4 is another action's own key, which a family cannot take; and a family taking would be refused on ⌥ in any case
+    expect(setKeys("search", [c("Digit4", { alt: true })], true)).toEqual({ ok: true });
+    expect(canTakeKey("member", c("Digit4", { alt: true }), true)).toBe(false);
+    expect(takeKey("member", c("Digit4", { alt: true }), true)).toMatchObject({ ok: false });
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+  });
+
+  it("is allowed with ⌘ or ⌃ beside it, which types nothing, and for any other action", () => {
+    expect(setKeys("member", [c("Digit3", { meta: true, alt: true })], true)).toEqual({ ok: true });
+    expect(setKeys("script", [c("Digit3", { ctrl: true, alt: true })], true)).toEqual({ ok: true });
+    expect(setKeys("member", [c("Digit3", { meta: true, alt: true, shift: true })], true)).toEqual({ ok: true });
+    // an action that is no family acts on the one key the person chose
+    expect(setKeys("details", [c("KeyD", { alt: true })], true)).toEqual({ ok: true });
+  });
+
+  it("is left out of the keys read back, so the family's default stays, and is read as before off a Mac", () => {
+    const raw = JSON.stringify({ member: ["Alt+Digit5"], script: ["Alt+Shift+Digit2"], details: ["Alt+KeyD"] });
+    // a key kept by an earlier build or by hand, on a Mac: the families go back to their defaults, the other action keeps its key
+    expect(parseKeys(raw, true)).toEqual({ details: [c("KeyD", { alt: true })] });
+    // and as the app reads them from storage on a Mac (the machine the test runs on decides nothing)
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    storage.set(KEYS_KEY, raw);
+    forgetKeys();
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+    expect(shortcutFor(press("3", "Digit3", { altKey: true }), true)).toBeNull();
+    expect(shortcutFor(press("3", "Digit3", { metaKey: true }), true)).toEqual({ kind: "bot", index: 2 });
+    expect(terminalScriptIndex(press("2", "Digit2", { altKey: true, shiftKey: true }))).toBeNull();
+    // the same value is a key off a Mac, where Alt and a digit types nothing
+    expect(parseKeys(raw, false)).toEqual({ member: [c("Digit1", { alt: true })], script: [c("Digit1", { alt: true, shift: true })], details: [c("KeyD", { alt: true })] });
+  });
+});
+
+describe("Esc with a modifier is never a key, and Stop's bare Esc is (the lead's review of item 99, 99c)", () => {
+  // ⌘⌥Esc is Force Quit on a Mac, Ctrl+Esc opens Windows' Start menu and Alt+Esc steps through its windows
+  const held: Partial<Omit<Chord, "code">>[] = [{ meta: true }, { ctrl: true }, { alt: true }, { shift: true }, { meta: true, alt: true }, { ctrl: true, shift: true }];
+
+  it("is refused by every setter, for Stop and for any other action, on either system", () => {
+    for (const mac of [true, false]) {
+      for (const m of held) {
+        const chord = c("Escape", m);
+        expect(reservedFor(chord, mac), JSON.stringify(m)).toBe("system");
+        for (const a of ["stop", "details"] as const) {
+          // Shift alone is refused for every action but Stop first, as any key with no ⌘, Ctrl or ⌥ is (it would type); Stop's Esc is not
+          // bare once Shift is held, so it is this rule that refuses it
+          const why = a !== "stop" && !m.meta && !m.ctrl && !m.alt ? "editing" : "system";
+          expect(setKeys(a, [chord], mac), `${a} ${JSON.stringify(m)} mac=${mac}`).toEqual({ ok: false, why });
+          expect(addKey(a, chord, mac), `${a} ${JSON.stringify(m)} mac=${mac}`).toEqual({ ok: false, why });
+        }
+      }
+    }
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    expect(currentKeys(true).stop).toEqual(defaultKeys(true).stop);
+  });
+
+  it("is left out of the keys read back, so Stop keeps its Esc, while a bare Esc is read as before", () => {
+    for (const mac of [true, false]) {
+      for (const m of held) {
+        const raw = JSON.stringify({ stop: [chordString(c("Escape", m))] });
+        expect(parseKeys(raw, mac), `${raw} mac=${mac}`).toEqual({});
+      }
+      // one of the keys beside it is enough to drop the action's keys, as for any other key that is refused
+      expect(parseKeys(JSON.stringify({ stop: ["Escape", "Meta+Escape"] }), mac)).toEqual({});
+      expect(parseKeys(JSON.stringify({ stop: ["Escape"] }), mac)).toEqual({ stop: [c("Escape")] });
+      expect(reservedFor(c("Escape"), mac)).toBeNull();
+    }
+  });
+
+  it("does not move Stop: the bare Esc still stops, and a key beside it still works", () => {
+    expect(setKeys("stop", [c("Escape")], true)).toEqual({ ok: true });
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
+    expect(addKey("stop", c("Backslash", { meta: true }), true)).toEqual({ ok: true });
+    // a press of Esc with a modifier is still nothing, as before
+    expect(shortcutFor(press("Escape", "Escape", { metaKey: true }), true)).toBeNull();
+  });
+});
+
+describe("⇧⌘3, ⇧⌘4 and ⇧⌘5 are macOS's screenshots, and ⌃⇧⌘3 and ⌃⇧⌘4 copy them to the clipboard, so no action can have them (the reviews of item 99, 99c)", () => {
+  const shot = (d: number, m: Partial<Omit<Chord, "code">> = {}) => c(`Digit${d}`, { meta: true, shift: true, ...m });
+
+  it("are kept on a Mac for those digits with ⇧⌘, and ⌃⇧⌘ for 3 and 4 only, and by no other system", () => {
+    for (const d of [3, 4, 5]) {
+      expect(reservedFor(shot(d), true), `⇧⌘${d}`).toBe("system");
+      expect(reservedFor(shot(d), false), `⇧⌘${d} off a Mac`).toBeNull();
+    }
+    for (const d of [1, 2, 6, 7, 8, 9]) expect(reservedFor(shot(d), true), `⇧⌘${d}`).toBeNull();
+    // with Control too, the two that copy the picture to the clipboard (these were accepted until the review of 99c); ⌃⇧⌘5 is none
+    for (const d of [3, 4]) {
+      expect(reservedFor(shot(d, { ctrl: true }), true), `⌃⇧⌘${d}`).toBe("system");
+      expect(reservedFor(shot(d, { ctrl: true }), false), `⌃⇧⌘${d} off a Mac`).toBeNull();
+    }
+    expect(reservedFor(shot(5, { ctrl: true }), true)).toBeNull();
+    for (const d of [1, 2, 6, 7, 8, 9]) expect(reservedFor(shot(d, { ctrl: true }), true), `⌃⇧⌘${d}`).toBeNull();
+    // with ⌥ beside them, or without Shift or ⌘, they are other keys
+    for (const ctrl of [false, true]) {
+      expect(reservedFor(shot(4, { alt: true, ctrl }), true)).toBeNull();
+      expect(reservedFor(c("Digit4", { meta: true, ctrl }), true)).toBeNull();
+      expect(reservedFor(c("Digit4", { shift: true, ctrl }), true)).toBeNull();
+    }
+  });
+
+  it("are refused for an action on that key, saying so, and nothing is kept", () => {
+    for (const d of [3, 4, 5]) {
+      expect(setKeys("details", [shot(d)], true), `⇧⌘${d}`).toEqual({ ok: false, why: "system" });
+      expect(addKey("search", shot(d), true)).toEqual({ ok: false, why: "system" });
+    }
+    expect(setKeys("details", [shot(6)], true)).toEqual({ ok: true });
+    expect(setKeys("search", [shot(3)], false)).toEqual({ ok: true });
+    // with Control, the clipboard's: Details on ⌃⇧⌘3 and Search on ⌃⇧⌘4 were accepted before, though only from a kept value
+    for (const d of [3, 4]) {
+      expect(setKeys("details", [shot(d, { ctrl: true })], true), `⌃⇧⌘${d}`).toEqual({ ok: false, why: "system" });
+      expect(addKey("search", shot(d, { ctrl: true }), true), `⌃⇧⌘${d}`).toEqual({ ok: false, why: "system" });
+    }
+    expect(setKeys("details", [shot(5, { ctrl: true })], true)).toEqual({ ok: true });
+    expect(setKeys("search", [shot(3, { ctrl: true })], false)).toEqual({ ok: true });
+  });
+
+  it("are refused for a family on ⇧⌘, whichever digit was pressed, naming the screenshot key that its nine reach", () => {
+    // ⇧⌘ and the digit 7: the team's 3, 4 and 5 would never be opened, so the family is refused and the first kept key is named
+    for (const a of ["member", "script"] as const) {
+      for (const d of [1, 3, 7, 9]) expect(setKeys(a, [shot(d)], true), `${a} ⇧⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(3) });
+      expect(addKey(a, shot(7), true)).toEqual({ ok: false, why: "system", chord: shot(3) });
+    }
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    // ⌃⇧⌘ is refused the same way, as its nine reach ⌃⇧⌘3 and ⌃⇧⌘4 (the first of them is named)
+    for (const a of ["member", "script"] as const) {
+      for (const d of [1, 3, 7, 9]) expect(setKeys(a, [shot(d, { ctrl: true })], true), `${a} ⌃⇧⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(3, { ctrl: true }) });
+      expect(addKey(a, shot(7, { ctrl: true }), true)).toEqual({ ok: false, why: "system", chord: shot(3, { ctrl: true }) });
+    }
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    // ⇧ with ⌥ beside ⌘ or ⌃⌘, and ⇧⌃, are not the screenshots; off a Mac nothing is
+    expect(setKeys("member", [shot(1, { alt: true })], true)).toEqual({ ok: true });
+    expect(setKeys("member", [shot(1, { alt: true, ctrl: true })], true)).toEqual({ ok: true });
+    expect(setKeys("member", [c("Digit1", { ctrl: true, shift: true })], true)).toEqual({ ok: true });
+    expect(setKeys("script", [shot(1)], false)).toEqual({ ok: true });
+    expect(setKeys("script", [shot(1, { ctrl: true })], false)).toEqual({ ok: true });
+  });
+
+  it("are refused for the lane switcher on ⌘3 to ⌘5 and on ⌃⌘3 and ⌃⌘4, whose chord with Shift added they are", () => {
+    for (const d of [3, 4, 5]) expect(setKeys("lane-switcher", [c(`Digit${d}`, { meta: true })], true), `⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(d) });
+    for (const d of [3, 4]) expect(setKeys("lane-switcher", [c(`Digit${d}`, { meta: true, ctrl: true })], true), `⌃⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(d, { ctrl: true }) });
+    // ⌃⇧⌘5 is none, so ⌃⌘5 is a key for it
+    expect(setKeys("lane-switcher", [c("Digit5", { meta: true, ctrl: true })], true)).toEqual({ ok: true });
+  });
+
+  it("are left out of the keys read back, for a family whose nine reach them and for any other action", () => {
+    const raw = JSON.stringify({ member: ["Meta+Shift+Digit1"], script: ["Meta+Shift+Digit1"], details: ["Meta+Shift+Digit4"], search: ["Meta+Shift+Digit7"], "lane-switcher": ["Meta+Digit5"] });
+    expect(parseKeys(raw, true)).toEqual({ search: [shot(7)] });
+    // off a Mac they are keys like any other
+    expect(parseKeys(raw, false)).toEqual({ member: [shot(1)], script: [shot(1)], details: [shot(4)], search: [shot(7)], "lane-switcher": [c("Digit5", { meta: true })] });
+  });
+
+  it("are left out of the keys read back with Control too, as ⌃⇧⌘3 and ⌃⇧⌘4 (kept as keys before the review of 99c), and ⌃⇧⌘5 is read", () => {
+    const raw = JSON.stringify({ member: ["Ctrl+Meta+Shift+Digit1"], script: ["Ctrl+Meta+Shift+Digit1"], details: ["Ctrl+Meta+Shift+Digit3"], graph: ["Ctrl+Meta+Shift+Digit4"], search: ["Ctrl+Meta+Shift+Digit5"], "lane-switcher": ["Ctrl+Meta+Digit4"] });
+    expect(parseKeys(raw, true)).toEqual({ search: [shot(5, { ctrl: true })] });
+    expect(parseKeys(raw, false)).toEqual({ member: [shot(1, { ctrl: true })], script: [shot(1, { ctrl: true })], details: [shot(3, { ctrl: true })], graph: [shot(4, { ctrl: true })], search: [shot(5, { ctrl: true })], "lane-switcher": [c("Digit4", { meta: true, ctrl: true })] });
+    // and a team kept on ⌃⇧⌘ goes back to its default, unless another action has a key in its nine, which then keeps it (point 1 of the review)
+    expect(parseKeys(JSON.stringify({ member: ["Ctrl+Meta+Shift+Digit1"], graph: ["Meta+Digit6"] }), true)).toEqual({ graph: [c("Digit6", { meta: true })], member: [] });
+    expect(parseKeys(JSON.stringify({ member: ["Ctrl+Meta+Shift+Digit1"], graph: ["Meta+KeyU"] }), true)).toEqual({ graph: [c("KeyU", { meta: true })] });
   });
 });

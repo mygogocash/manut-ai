@@ -4,8 +4,8 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { setLang } from "../i18n";
-import { currentKeys, defaultKeys, forgetKeys, KEYS_KEY, setKeys, type Chord, type KeyAction } from "../app/keys";
+import { setLang, t } from "../i18n";
+import { currentKeys, defaultKeys, forgetKeys, KEYS_KEY, resetKeys, setKeys, type Chord, type KeyAction } from "../app/keys";
 import { fixedKeys, listedKeyActions, sheetGroups } from "../app/keyList";
 import { EVERYDAY_PAGES } from "./pages";
 import { leavesToButton, recordPress, refusalWords, ShortcutsView, type Note, type Recording, type ShortcutsViewProps } from "./ShortcutsPage";
@@ -65,7 +65,11 @@ describe("the page", () => {
     const member = rowOf(html, "member");
     expect(text(member)).toContain("Open bot 1 to 9");
     expect(text(member)).toContain("⌘1 … ⌘9");
-    expect(text(member)).toContain("Choose what to hold; the numbers 1 to 9 stay as they are.");
+    // on a Mac the note says ⌥ alone will not do, as it types a character there (99c); elsewhere it is as it was
+    expect(text(member)).toContain("Choose what to hold. It needs ⌘ or ⌃, since ⌥ alone types a character on a Mac. The numbers 1 to 9 stay as they are.");
+    expect(text(rowOf(draw({ mac: false }), "member"))).toContain("Choose what to hold; the numbers 1 to 9 stay as they are.");
+    expect(text(rowOf(draw({ mac: false }), "script"))).not.toContain("⌥ alone");
+    expect(rowOf(html, "script")).toContain("Choose what to hold. It needs ⌘ or ⌃");
     expect(member).not.toContain('data-testid="keys-add"');
     expect(rowOf(html, "script")).toContain("⌃1 … ⌃9");
     const stop = rowOf(html, "stop");
@@ -181,9 +185,17 @@ describe("a key pressed while a row waits", () => {
     expect(recordPress(change("details"), press("Escape", "Escape"), true)).toEqual({ to: "cancel" });
     expect(recordPress(change("details"), press("Meta", "MetaLeft", { metaKey: true }), true)).toEqual({ to: "keep" });
     expect(recordPress(change("details"), press("Shift", "ShiftLeft", { shiftKey: true }), true)).toEqual({ to: "keep" });
-    // Esc with a modifier is a key to set, not a cancel
-    expect(recordPress(change("stop"), press("Escape", "Escape", { metaKey: true }), true)).toEqual({ to: "done" });
-    expect(currentKeys(true).stop).toEqual([c("Escape", { meta: true })]);
+    // Esc with a modifier is not a cancel, and not a key either: the system's, so it is refused with why (99c)
+    expect(recordPress(change("stop"), press("Escape", "Escape", { metaKey: true }), true)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "⌘Esc belongs to macOS or the window." } });
+    expect(recordPress(change("stop"), press("Escape", "Escape", { metaKey: true, altKey: true }), true)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "⌥⌘Esc belongs to macOS or the window." } });
+    expect(recordPress(change("stop"), press("Escape", "Escape", { ctrlKey: true }), false)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "Ctrl+Esc belongs to macOS or the window." } });
+    expect(recordPress(change("stop"), press("Escape", "Escape", { altKey: true }), false)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "Alt+Esc belongs to macOS or the window." } });
+    // and for another action, with nothing to take
+    expect(recordPress(change("details"), press("Escape", "Escape", { ctrlKey: true }), true)).toMatchObject({ to: "refused", note: { action: "details", text: "⌃Esc belongs to macOS or the window." } });
+    expect(currentKeys(true).stop).toEqual(defaultKeys(true).stop);
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    // while a bare Esc is still the cancel, whatever the row
+    for (const a of ["stop", "member", "script"] as const) expect(recordPress(change(a), press("Escape", "Escape"), true), a).toEqual({ to: "cancel" });
   });
 
   it("sets the key, replacing the ones the action has, or adds it beside them", () => {
@@ -219,11 +231,78 @@ describe("a key pressed while a row waits", () => {
     expect(member).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌘3 is already used for Open bot 1 to 9." } });
     // a family asking for a key another action has
     const family = recordPress(change("member"), press("k", "KeyK", { altKey: true, metaKey: true }), true);
-    expect(family).toMatchObject({ to: "refused", note: { text: "Hold ⌘, ⌃ or ⌥ and press a number from 1 to 9." } });
-    expect(recordPress(change("member"), press("4", "Digit4", { altKey: true }), true)).toEqual({ to: "done" });
-    expect(currentKeys(true).member).toEqual([c("Digit1", { alt: true })]);
-    // and Alt+4 is the family's now: a plain action cannot have it, nor offer to take it
-    expect(recordPress(change("details"), press("4", "Digit4", { altKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌥4 is already used for Open bot 1 to 9." } });
+    expect(family).toMatchObject({ to: "refused", note: { text: "Hold ⌘ or ⌃ and press a number from 1 to 9." } });
+    // ⌘⌥ and a number: ⌥ alone would type a character on a Mac (below)
+    expect(recordPress(change("member"), press("4", "Digit4", { altKey: true, metaKey: true }), true)).toEqual({ to: "done" });
+    expect(currentKeys(true).member).toEqual([c("Digit1", { meta: true, alt: true })]);
+    // and ⌥⌘4 is the family's now: a plain action cannot have it, nor offer to take it
+    expect(recordPress(change("details"), press("4", "Digit4", { altKey: true, metaKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌥⌘4 is already used for Open bot 1 to 9." } });
+  });
+
+  it("refuses ⌥ with no ⌘ or ⌃ for the team's nine and the scripts' nine on a Mac, saying why, and keeps what they had (99c)", () => {
+    const text = "⌥4 types a character on a Mac. Hold ⌘ or ⌃ as well.";
+    expect(recordPress(change("member"), press("4", "Digit4", { altKey: true }), true)).toEqual({ to: "refused", note: { action: "member", kind: "refused", text } });
+    expect(recordPress(change("script"), press("4", "Digit4", { altKey: true }), true)).toEqual({ to: "refused", note: { action: "script", kind: "refused", text } });
+    expect(recordPress(change("member"), press("£", "Digit3", { altKey: true, shiftKey: true }), true)).toEqual({ to: "refused", note: { action: "member", kind: "refused", text: "⌥⇧3 types a character on a Mac. Hold ⌘ or ⌃ as well." } });
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+    // it is a Mac's rule: off a Mac Alt and a number is a key, and another action's ⌥ key is still its own to set
+    expect(recordPress(change("member"), press("4", "Digit4", { altKey: true }), false)).toEqual({ to: "done" });
+    expect(recordPress(change("details"), press("d", "KeyD", { altKey: true }), true)).toEqual({ to: "done" });
+  });
+
+  it("refuses ⇧⌘ for the team's nine and the scripts' nine on a Mac, naming the screenshot key that is one of them, and for another action just the key (99c)", () => {
+    const shared = "⇧⌘3 belongs to macOS or the window, and this action uses it too.";
+    for (const a of ["member", "script"] as const) {
+      // another digit than the screenshot's: the one of the nine that is kept is named, which the person did not press
+      for (const d of ["1", "7", "9"]) expect(recordPress(change(a), press(d, `Digit${d}`, { metaKey: true, shiftKey: true }), true), `${a} ${d}`).toEqual({ to: "refused", note: { action: a, kind: "refused", text: shared } });
+      // the screenshot's own digit is the key that was pressed, so it is told as any key the system keeps
+      expect(recordPress(change(a), press("3", "Digit3", { metaKey: true, shiftKey: true }), true), a).toEqual({ to: "refused", note: { action: a, kind: "refused", text: "⇧⌘3 belongs to macOS or the window." } });
+    }
+    expect(recordPress(change("details"), press("4", "Digit4", { metaKey: true, shiftKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⇧⌘4 belongs to macOS or the window." } });
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+    // ⇧⌘7 is no screenshot: another action may have it on a Mac, and off a Mac nothing keeps ⇧⌘3 to ⇧⌘5
+    expect(recordPress(change("details"), press("7", "Digit7", { metaKey: true, shiftKey: true }), true)).toEqual({ to: "done" });
+    resetKeys();
+    expect(recordPress(change("member"), press("7", "Digit7", { metaKey: true, shiftKey: true }), false)).toEqual({ to: "done" });
+    // a key kept, and not the one pressed, is worded with the key that is kept, and in every language
+    expect(refusalWords({ ok: false, why: "system", chord: c("Digit3", { meta: true, shift: true }) }, c("Digit1", { meta: true, shift: true }), true)).toBe(shared);
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const words = refusalWords({ ok: false, why: "system", chord: c("Digit3", { meta: true, shift: true }) }, c("Digit1", { meta: true, shift: true }), true);
+      expect(words, lang).toContain("⇧⌘3");
+      expect(words, lang).not.toBe(shared);
+    }
+  });
+
+  it("refuses ⌃⇧⌘ the same way, which copies a screenshot to the clipboard: the family names ⌃⇧⌘3, another action ⌃⇧⌘3 or ⌃⇧⌘4 and not ⌃⇧⌘5 (99c)", () => {
+    const held = { ctrlKey: true, metaKey: true, shiftKey: true };
+    for (const a of ["member", "script"] as const) {
+      for (const d of ["1", "7", "9"]) expect(recordPress(change(a), press(d, `Digit${d}`, held), true), `${a} ${d}`).toEqual({ to: "refused", note: { action: a, kind: "refused", text: "⌃⇧⌘3 belongs to macOS or the window, and this action uses it too." } });
+    }
+    for (const d of ["3", "4"]) expect(recordPress(change("details"), press(d, `Digit${d}`, held), true), d).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: `⌃⇧⌘${d} belongs to macOS or the window.` } });
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+    // ⌃⇧⌘5 is none of macOS's, and off a Mac nothing is
+    expect(recordPress(change("details"), press("5", "Digit5", held), true)).toEqual({ to: "done" });
+    expect(recordPress(change("search"), press("3", "Digit3", held), false)).toEqual({ to: "done" });
+  });
+
+  it("asks a family on a Mac for ⌘ or ⌃ when no modifier was held, and any other action for ⌘, ⌃ or ⌥ (99c)", () => {
+    expect(recordPress(change("member"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘ or ⌃ with a key." } });
+    expect(recordPress(change("script"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘ or ⌃ with a key." } });
+    expect(recordPress(change("details"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘, ⌃ or ⌥ with a key." } });
+    expect(recordPress(change("member"), press("4", "Digit4"), false)).toMatchObject({ note: { text: "Hold Ctrl or Alt with a key." } });
+  });
+
+  it("says in Japanese that one of the keys named is held, with いずれか, which reads right with two keys as with three (the review of 99c)", () => {
+    setLang("ja");
+    expect(recordPress(change("member"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "⌘、⌃ のいずれかを押しながらキーを押してください。" } });
+    expect(recordPress(change("details"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "⌘、⌃、⌥ のいずれかを押しながらキーを押してください。" } });
+    expect(recordPress(change("details"), press("4", "Digit4"), false)).toMatchObject({ note: { text: "Ctrl、Alt のいずれかを押しながらキーを押してください。" } });
+    // the line for a family's digit, which the page shows when the key pressed was not a digit
+    expect(t("key.needsDigit", { mods: "⌘、⌃" })).toBe("⌘、⌃ のいずれかを押しながら 1〜9 の数字キーを押してください。");
+    // the sentence that asks for one of the keys to be given up first is another, and keeps どれか
+    expect(t("key.limit", { n: 4 })).toContain("どれか");
   });
 
   it("says the most keys an action can have, when one more is added", () => {
@@ -238,6 +317,26 @@ describe("a key pressed while a row waits", () => {
     expect(refusalWords({ ok: false, why: "taken", by: "search" }, c("KeyK", { ctrl: true }), false)).toBe("Ctrl+K is already used for Command palette: go anywhere, do anything.");
     expect(refusalWords({ ok: false, why: "count" }, c("KeyK"), true)).toBe("An action can have 4 keys at most. Remove one first.");
     expect(refusalWords({ ok: false, why: "digit" }, c("KeyK"), false)).toBe("Hold Ctrl or Alt and press a number from 1 to 9.");
+    expect(refusalWords({ ok: false, why: "digit" }, c("KeyK"), true)).toBe("Hold ⌘ or ⌃ and press a number from 1 to 9.");
+    expect(refusalWords({ ok: false, why: "types" }, c("Digit3", { alt: true }), true)).toBe("⌥3 types a character on a Mac. Hold ⌘ or ⌃ as well.");
+  });
+
+  it("words the modifiers a refusal names, and the ⌥ refusal, in every language, with no English \"or\" left in a Japanese, Korean or Chinese sentence (99c)", () => {
+    const types = () => refusalWords({ ok: false, why: "types" }, c("Digit3", { alt: true }), true);
+    const said = (o: ReturnType<typeof recordPress>) => (o.to === "refused" ? o.note.text : "");
+    const english = types();
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      for (const mac of [true, false]) {
+        const words = [refusalWords({ ok: false, why: "digit" }, c("KeyK"), mac), said(recordPress({ action: "details", add: false }, press("b", "KeyB"), mac)), said(recordPress({ action: "member", add: false }, press("b", "KeyB"), mac))];
+        for (const w of words) {
+          expect(w, `${lang} mac=${mac}`).not.toBe("");
+          expect(w, `${lang} mac=${mac}`).not.toMatch(/\bor\b/);
+        }
+      }
+      expect(types(), lang).toContain("⌥3");
+      expect(types(), lang).not.toBe(english);
+    }
   });
 });
 
