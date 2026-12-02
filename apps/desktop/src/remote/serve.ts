@@ -179,23 +179,26 @@ function bytes(value: unknown): Uint8Array | null {
 
 /** Where a request is answered (item 110a; the host's `#read`). The host answers a session's requests one after another, so
  *  a slow one held the phone's `status` and `list` behind it past their 20-second deadline, which ends the whole session.
- *  - `tools`: beside the line, in one of the session's places for a phone simulator's tools (host.ts `BESIDE_AT_ONCE`).
- *    Listing runs `simctl list`, `adb devices` and a console look of up to 3 seconds for each of 16 emulators; a simulator's
- *    view lists first; a cold iPhone boot takes minutes and a shut down may wait a minute for adb. A listing changes nothing,
- *    and a session's listings share the one on its way (`#simList`, item 110b), so a session runs one at a time as it did in
- *    the line; the phone sends Start, Shut down and a simulator's opening one at a time; their order against the session's
- *    other requests does not matter, since the shell takes one press at a time for each device and the view's rules hold
- *    whatever comes between.
- *  - `look`: a view's picture, beside the line with no place, so it never waits for one. It only looks, and a simulator's
- *    may wait 16 seconds on adb. It needs no place: `MachineViews` reads at most one picture of a view at a time and one a
- *    second, and a picture's later parts from memory, and a session has one view of each preview and each simulator. In a
- *    place, a preview's picture, which runs no simulator tool, waited behind four slow simulator requests while its own 20
- *    seconds ran (CodeRabbit on #154).
+ *  - `tools`: beside the line, in one of the session's places for a phone simulator's tools (host.ts `BESIDE_AT_ONCE`): a
+ *    Start, a Shut down and a simulator's opening. A simulator's view lists first, which runs `simctl list`, `adb devices`
+ *    and a console look of up to 3 seconds for each of 16 emulators; a cold iPhone boot takes minutes and a shut down may
+ *    wait a minute for adb. The phone sends them one at a time; their order against the session's other requests does not
+ *    matter, since the shell takes one press at a time for each device and the view's rules hold whatever comes between.
+ *  - `look`: a view's picture and the simulators' listing, beside the line with no place, so neither ever waits for one.
+ *    Each only looks, and may be slow: a simulator's picture may wait 16 seconds on adb, and a listing tens of seconds on
+ *    slow consoles. Neither needs a place, since each is held to one at a time elsewhere: `MachineViews` reads at most one
+ *    picture of a view at a time and one a second, and a picture's later parts from memory, and a session has one view of
+ *    each preview and each simulator; a session's listings share the one on its way (`#simList`, item 110b), so it runs one
+ *    listing at a time, as it did in the line. In a place, a preview's picture, which runs no simulator tool, waited behind
+ *    four slow simulator requests while its own 20 seconds ran (CodeRabbit on #154), and a listing waited behind four acts,
+ *    or, asked while the places held listings sharing one, began a second once that one was done, outlasting its own 90
+ *    seconds (CodeRabbit on #183).
  *  - `line`: everything else, a preview's opening, Take control, a click, typing, a terminal's input and every move step
  *    among them, which keeps its place in the line. */
 export type Lane = "line" | "tools" | "look";
 export function laneOf(request: Message): Lane {
-  if (request.t === "sim_list" || request.t === "sim_power") return "tools";
+  if (request.t === "sim_list") return "look";
+  if (request.t === "sim_power") return "tools";
   if (request.t === "view_open") return request.simulator !== undefined ? "tools" : "line";
   if (request.t !== "view_input") return "line";
   const action = request.action;
@@ -663,7 +666,7 @@ export class Server {
    *  its four places (host.ts `BESIDE_AT_ONCE`) against one before, so a listing asked while one is on its way is given that
    *  one's answer. It never waits for the next: one takes up to about 78 seconds, and two in a row would outlast the
    *  phone's 90 (`SIM_LIST_MS`), which ends the whole session. Nor for a Start or a Shut down, which can take minutes
-   *  (item 110a). What the shared listing cannot say is a device a Start or a Shut down of this session ended on while it
+   *  (item 110a), nor for a place: a listing takes none (`laneOf`), since this holds it to one at a time. What the shared listing cannot say is a device a Start or a Shut down of this session ended on while it
    *  looked, since it may have looked before the act: such a device is said busy, a state that offers nothing (the web card
    *  shows it so until its next read, five seconds on), so a read asked after an act's answer is never shown the device as
    *  it was before the act. A simulator's opening and each act read the devices again for themselves (viewsShell.ts,

@@ -135,7 +135,7 @@ interface Stream {
   /** Messages are sent one at a time, in order. */
   sending: Promise<void>;
   /** How many of this session's requests for a simulator's tools are being answered beside its line now (`BESIDE_AT_ONCE`).
-   *  Its pictures are not counted (serve.ts `laneOf`). */
+   *  Its pictures and listings are not counted (serve.ts `laneOf`). */
   beside: number;
   /** Requests for a simulator's tools that came while all the session's places were taken, in the order they came. Each is
    *  begun when a place is given back, and none once the session has ended. */
@@ -143,14 +143,12 @@ interface Stream {
 }
 
 /** How many of one session's requests for a phone simulator's tools may be answered beside its line at once (item 110a,
- *  serve.ts `laneOf`). The phone's card has at most two such on their way: a Start, Shut down or simulator opening (one
- *  operation at a time) and the simulators' listing, which it shares between everything that asks for one while one is on
- *  its way (machine-client `listSimulators`); or, after its own Start or Shut down, two listings, since the one it asks
- *  then does not share one asked before the act. The Mac runs one listing for both (serve.ts `#simList`, item 110b), so
- *  both are answered together, and the card offers no act until the second is. Its pictures take no place. One more that
- *  would be beside the line waits for a place, beside the line still, and is begun only when one of these has been
- *  answered (`#besideLine`): a session never has more of them running than this, however many it sends, and its line,
- *  which answers its `status` and `list`, never waits for them. */
+ *  serve.ts `laneOf`): a Start, a Shut down and a simulator's opening, of which the phone's card sends one at a time (one
+ *  operation at a time). Its listings and pictures take no place (item 110b): the Mac runs one listing at a time for a
+ *  session, which every listing the session asks meanwhile shares (serve.ts `#simList`), and reads a view's pictures one
+ *  at a time. One more that would be beside the line waits for a place, beside the line still, and is begun only when one
+ *  of these has been answered (`#besideLine`): a session never has more of them running than this, however many it sends,
+ *  and its line, which answers its `status` and `list`, never waits for them. */
 export const BESIDE_AT_ONCE = 4;
 
 const systemTimers: Timers = {
@@ -851,7 +849,7 @@ export class RemoteMac {
         // answer to its request by id.
         if (lane === "tools") return this.#besideLine(stream, s, answer);
         if (lane === "look") {
-          // A picture takes no place and waits for none: it is begun at once (`laneOf`).
+          // A picture or a listing takes no place and waits for none: it is begun at once (`laneOf`).
           void answer().catch(() => this.#endStream(stream));
           return;
         }

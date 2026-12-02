@@ -133,10 +133,11 @@ it("a slow Shut down that carried the passkey leaves the same phone's Allow answ
   s.h.remote.turnOff();
 });
 
-it("answers beside the line what waits on a simulator's tools, in a place, and a picture, with none; everything that acts in order keeps its place", () => {
-  for (const tools of [{ t: "sim_list" }, { t: "sim_power", simulator: PIXEL, action: "boot" }, { t: "view_open", simulator: IPHONE }])
+it("answers beside the line what acts with a simulator's tools, in a place, and a picture or a listing, with none; everything that acts in order keeps its place", () => {
+  for (const tools of [{ t: "sim_power", simulator: PIXEL, action: "boot" }, { t: "view_open", simulator: IPHONE }])
     expect(laneOf(tools), JSON.stringify(tools)).toBe("tools");
-  for (const look of [picture("v"), { t: "view_input", view: "v", action: { kind: "picture", frame: "f", offset: 32_768 } }])
+  // A listing only looks, and a session's listings share the one on its way, so it needs no place (item 110b).
+  for (const look of [picture("v"), { t: "view_input", view: "v", action: { kind: "picture", frame: "f", offset: 32_768 } }, { t: "sim_list" }])
     expect(laneOf(look), JSON.stringify(look)).toBe("look");
   for (const inLine of [
     { t: "status" }, { t: "list" }, { t: "allow", chat: "buddy", ask: "req-1", revision: 1 }, { t: "view_open", port: 3000 },
@@ -281,6 +282,31 @@ it("says a failed listing as not taken to every read that shared it, and the nex
   // A failed listing is shared no more: the next read lists again.
   expect(await s.session.request({ t: "sim_list" }, 1_000)).toMatchObject({ t: "simulators", simulators: LISTING });
   expect(s.sims.list).toHaveBeenCalledTimes(2);
+  s.h.remote.turnOff();
+});
+
+it("begins every listing at once, though acts take every place, and answers all those on their way with one (CodeRabbit on #183)", async () => {
+  const s = await setup();
+  await graced(s);
+  // Four slow acts take every place beside the line.
+  s.held.power = true;
+  for (let i = 0; i < BESIDE_AT_ONCE; i++) await slowAct(s.session, i, 1600 + i);
+  await waitFor(() => actsBegun(s) === BESIDE_AT_ONCE);
+  // Five listings meanwhile, one more than there are places. In a place, each waited for an act that can take minutes, and
+  // one waiting while the others shared a listing began a second once that one was done, outlasting its own 90 seconds.
+  // The line reads in order, so the status asked after them is answered once all five are read and begun.
+  s.held.list = true;
+  for (let id = 1611; id <= 1615; id++) await s.session.sendRaw({ t: "sim_list", id });
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  expect(s.sims.list).toHaveBeenCalledTimes(1);
+  // The one listing answers all five, while every act still runs.
+  s.finishes.pop()!();
+  const listed = await answers(s.session, 5);
+  expect([...listed.keys()].sort()).toEqual([1611, 1612, 1613, 1614, 1615]);
+  for (const m of listed.values()) expect(m).toMatchObject({ t: "simulators", simulators: LISTING });
+  expect(s.sims.list).toHaveBeenCalledTimes(1);
+  s.finishAll();
+  expect([...(await answers(s.session, BESIDE_AT_ONCE)).values()].every((m) => m.t === "done")).toBe(true);
   s.h.remote.turnOff();
 });
 

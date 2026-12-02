@@ -167,15 +167,17 @@ cold boot may take three), both legs of each (within Work's session grace the fi
 answers a session's requests one after another, and the phone asks for `status` and `list` every five seconds with 20 to
 answer each, so a slow one would hold those polls past their deadline and end the session all the same. So `sim_list`,
 `sim_power`, a simulator's `view_open` and a view's picture are answered beside the session's line (`laneOf` in
-`serve.ts`, item 110a): the ones after each do not wait for it. At most four of those that run a simulator's tools are
+`serve.ts`, item 110a): the ones after each do not wait for it. At most four Starts, Shut downs and simulator openings are
 answered beside one session's line at once (`BESIDE_AT_ONCE` in `host.ts`); one more waits for a place without being
 begun, beside the line still, and is begun when one is given back, first come first, so the line never waits for one and
 a session never runs more than four. A session that ends begins none still waiting, nor a request the Mac opened in the
 turn it ended, which would find its Work session gone and make one anew, so an act carrying its own passkey would act for
-a phone that had gone (`#read` in `host.ts`, item 110b). A picture takes no place and waits for none: a preview's runs no
-simulator tool, and `MachineViews` reads at most one picture of a view at a time. A session runs one listing at a time,
-as it did in the line: a listing it asks while one is on its way is given that one's answer (`#simList` in `serve.ts`,
-item 110b). It never waits for the next, since two in a row could outlast its 90 seconds, nor for a Start or a Shut down.
+a phone that had gone (`#read` in `host.ts`, item 110b). A picture or a listing takes no place and waits for none: a
+preview's picture runs no simulator tool, `MachineViews` reads at most one picture of a view at a time, and a session runs
+one listing at a time, as it did in the line: a listing it asks while one is on its way is given that one's answer
+(`#simList` in `serve.ts`, item 110b). It never waits for the next, since two in a row could outlast its 90 seconds, nor
+for a Start or a Shut down, nor for a place, where it would wait behind four acts or, left out while the places held
+listings sharing one, begin a second once that one was done (CodeRabbit on #183).
 A device that a Start or a Shut down of the session ended on while the shared listing looked is listed as busy, since the
 listing may have looked before the act, so a read asked after an act's answer never shows the device as it was before.
 The card offers nothing for a busy device, and its next read, five seconds on, looks again. A simulator's opening and each
@@ -281,7 +283,8 @@ screens against the web demo's pretend Mac. The dial's new names run through `re
 A session outliving a slow act runs through the real `RemoteMac`, `Server` and test phone, with a Start and a listing that
 end only when the test lets them (`remote/simulatorsHost.test.ts`, item 110a), and so do the four places beside the line
 and the requests that wait for one, and (item 110b) a session's one listing at a time with a Start that ends while it
-looks, a listing that fails, and an act the Mac opens as its session ends. An opening refused by the one preview window
+looks, a listing that fails, five listings begun at once while four acts take every place, and an act the Mac opens as
+its session ends. An opening refused by the one preview window
 runs through `MachineViews` with a host that refuses it as the shell does (`remote/views.test.ts`), and the phone's words
 for it and for a screen open already through `noteFor` and the client's own openings (machine-client's
 `test/macRemote.test.ts` and `test/simulators.test.ts`). The phone's one listing at a time runs through the real
