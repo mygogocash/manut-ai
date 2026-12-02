@@ -498,10 +498,7 @@ jobs:
     # push run, so neither may stand for main's full run. GitHub starts no run when a pull request's base changes, so a
     # pull request moved to main has no "CI result" until a push, or closing and reopening it, runs it into main: it
     # waits, and never passes on an older check (CodeRabbit's second review of #145).
-    # A run started by hand (workflow_dispatch) is named "CI result" too: it runs every job and every Rust leg
-    # (changed-areas.mjs), and it is how Promote alpha starts the full check of a release pull request its token opened,
-    # which gets no run of its own (item 200).
-    name: ${{ ((github.event_name == 'pull_request' && github.base_ref == 'main') || github.event_name == 'workflow_dispatch') && 'CI result' || 'CI result (not main)' }}
+    name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'CI result' || 'CI result (not main)' }}
     needs: [changes, typecheck, api, web, web-phones, desktop, packages, rust, e2e, e2e-summary]
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -513,7 +510,7 @@ jobs:
           # Into main every job runs (changed-areas.mjs), so there a skipped job fails it too: a cancel arriving after
           # the shards passed skips the Playwright summary, whose report check must not be lost (CodeRabbit's third
           # review of #145). The same condition as the job's name: this is the run named "CI result".
-          EVERY_JOB: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') || github.event_name == 'workflow_dispatch' }}
+          EVERY_JOB: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
         run: |
           node -e '
             const jobs = Object.entries(JSON.parse(process.env.RESULTS));

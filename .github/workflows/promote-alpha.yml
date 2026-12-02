@@ -1,18 +1,26 @@
 # Promotes alpha, the early-access branch, into main, production, whenever CI passes on alpha (item 200; the owner, 2 Dec
 # 2026: "Every green alpha"). It opens the release pull request from alpha into main, or finds the open one, and turns on
-# GitHub's auto-merge with a merge commit, never a squash. main keeps alpha's history, so the two never diverge again.
+# GitHub's auto-merge with a merge commit, never a squash, so main keeps alpha's history.
 #
-# The gate is main's ruleset, which requires "CI result". Only a full run gives that check: a pull request's run into
-# main, or a run started by hand (ci.yml's `result` job). So auto-merge merges once every job has passed, and never
-# before. A pull request this workflow's token opens starts no run of its own (GitHub's rule for its token), so the
-# workflow starts CI by hand on alpha, which runs every job and every Rust leg. Auto-merge waits only for checks a ruleset
-# requires, so without that rule it would merge at once: the workflow refuses instead.
+# The gate is main's ruleset, which requires "CI result". Only a pull request's own run into main gives that check: it
+# tests the merge itself and runs every job, every Rust leg included (ci.yml's `result` job). Auto-merge waits for it and
+# merges once it passes, never before. Auto-merge waits only for checks a ruleset requires, so the workflow refuses
+# without that rule. It also refuses if the rule wants the branch up to date with main: alpha never takes main's merge
+# commits, so every later release would wait for ever.
+#
+# The pull request is opened, and its auto-merge turned on, with PROMOTE_TOKEN: the owner's fine-grained token, or an
+# app's, kept in the `promote` environment, which only main may use. Its rights: this repository only; Contents, Pull
+# requests and Workflows, read and write. A release often changes .github/workflows, and GitHub refuses that merge to a
+# token without Workflows. Actions' own token cannot do it. A pull request it
+# opens starts no run at all, and a check from a run started by hand does not count for a ruleset (GitHub's
+# "Troubleshooting required status checks": "they do not satisfy a required status check in a branch ruleset"). That was
+# CodeRabbit's finding on #194.
 #
 # It runs from main: GitHub runs a workflow_run workflow from the default branch, so it acts only once a release has
-# carried it there. Opening the pull request needs "Allow GitHub Actions to create and approve pull requests" on, for the
-# organization and then the repository. Nothing deploys from main today: CI and CodeQL run there, desktop releases come
-# from desktop-v* tags, and the dev deploy is started by hand. So a promotion ships no build; a workflow that deploys
-# from main would make every green alpha ship. A merge made with this token starts no run on main.
+# carried it there. Nothing deploys from main today. CI and CodeQL run there, desktop releases come from desktop-v* tags,
+# and the dev deploy is started by hand, so a promotion ships no build. A workflow that deployed from main would make
+# every green alpha ship. Disabling this workflow stops new promotions, but an auto-merge already turned on stays on its
+# pull request: turn it off there, or close the pull request, to stop one in flight.
 name: Promote alpha
 
 on:
@@ -36,18 +44,20 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write # auto-merge merges into main for this token
-      pull-requests: write # open the release pull request and turn on its auto-merge
-      actions: write # start CI by hand on alpha, for a pull request this token opened
+    # PROMOTE_TOKEN lives here, and this environment admits main alone, so no other branch's workflow can read it.
+    environment: promote
     steps:
       - name: Open the release pull request and let it merge itself once CI passes
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
           REPO: ${{ github.repository }}
           GREEN: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::PROMOTE_TOKEN is not set in the promote environment, so nothing was promoted. Make a fine-grained token for this repository only, with Contents, Pull requests and Workflows read and write (docs/owner-setup.md)."
+            exit 1
+          fi
           # The green run must be of alpha as it is now. An older commit's run promotes nothing; the newer commit's run will.
           now=$(gh api "repos/$REPO/git/ref/heads/alpha" --jq .object.sha)
           if [ "$now" != "$GREEN" ]; then
@@ -58,21 +68,21 @@ jobs:
             echo "main already holds alpha at $GREEN."
             exit 0
           fi
-          # Auto-merge waits only for checks a ruleset requires: without "CI result" required on main it would merge at
-          # once, untested, so nothing is promoted instead.
-          required=$(gh api "repos/$REPO/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | index("CI result") != null')
-          if [ "$required" != "true" ]; then
+          rule=$(gh api "repos/$REPO/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks") | .parameters | select(any(.required_status_checks[]; .context == "CI result"))] | first // empty')
+          if [ -z "$rule" ]; then
             echo "::error::main's ruleset does not require \"CI result\", so auto-merge would not wait for CI. Nothing was promoted."
+            exit 1
+          fi
+          if [ "$(jq -r '.strict_required_status_checks_policy // false' <<<"$rule")" = "true" ]; then
+            echo "::error::main's \"CI result\" rule wants the branch up to date with main, which alpha never is after a release. Nothing was promoted."
             exit 1
           fi
           pr=$(gh api "repos/$REPO/pulls?state=open&base=main&head=${REPO%%/*}:alpha" --jq '.[0].number // empty')
           if [ -z "$pr" ]; then
             pr=$(gh api -X POST "repos/$REPO/pulls" -f title="Release: alpha into main" -f head=alpha -f base=main \
-              -f body="Opened by Promote alpha (item 200) after CI passed on alpha at $GREEN. It merges by itself, as a merge commit, once its full CI run passes: main requires \"CI result\"." \
+              -f body="Opened by Promote alpha (item 200) after CI passed on alpha at $GREEN. It merges by itself, as a merge commit, once its own CI run passes: main requires \"CI result\"." \
               --jq .number)
-            # This token's pull request starts no run of its own, so CI's full run of alpha is started by hand.
-            gh workflow run ci.yml --repo "$REPO" --ref alpha
-            echo "Opened #$pr and started CI on alpha."
+            echo "Opened #$pr; its own run checks it."
           fi
           gh pr merge "$pr" --repo "$REPO" --auto --merge
           echo "Auto-merge is on for #$pr: a merge commit, once CI result passes."

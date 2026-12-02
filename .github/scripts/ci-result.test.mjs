@@ -60,8 +60,7 @@ describe("ci.yml's result job, the check main requires (item 194)", () => {
   it("is named CI result only on a pull request into main, runs always, comes last and waits for every other job", () => {
     const job = resultJob();
     // "CI result", the check main requires, only on a pull request's run into main; any other run's is another name
-    // and on a run started by hand, which runs every job and every Rust leg (item 200's way to check a release it opened)
-    assert.match(job, /^ {4}name: \$\{\{ \(\(github\.event_name == 'pull_request' && github\.base_ref == 'main'\) \|\| github\.event_name == 'workflow_dispatch'\) && 'CI result' \|\| 'CI result \(not main\)' \}\}$/m);
+    assert.match(job, /^ {4}name: \$\{\{ github\.event_name == 'pull_request' && github\.base_ref == 'main' && 'CI result' \|\| 'CI result \(not main\)' \}\}$/m);
     // always(), not !cancelled(): a cancelled run must fail this check, since a ruleset reads a skipped check as passed
     assert.match(job, /^ {4}if: \$\{\{ always\(\) \}\}$/m);
     const needs = job.match(/^ {4}needs: \[(.*)\]$/m);
@@ -90,7 +89,7 @@ describe("ci.yml's result job, the check main requires (item 194)", () => {
 
   it("into main, where every job runs, fails on a skipped job too, as on a cancel that skipped the Playwright summary", () => {
     // the run named "CI result" (a pull request into main) is the run that sets EVERY_JOB
-    assert.match(resultJob(), /^ {10}EVERY_JOB: \$\{\{ \(github\.event_name == 'pull_request' && github\.base_ref == 'main'\) \|\| github\.event_name == 'workflow_dispatch' \}\}$/m);
+    assert.match(resultJob(), /^ {10}EVERY_JOB: \$\{\{ github\.event_name == 'pull_request' && github\.base_ref == 'main' \}\}$/m);
     assert.equal(run(each("success"), true).status, 0);
     const skipped = run({ ...each("success"), "e2e-summary": { result: "skipped", outputs: {} } }, true);
     assert.equal(skipped.status, 1);
