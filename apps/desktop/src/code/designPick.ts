@@ -28,7 +28,7 @@ export function designFrameName(src: string, parentOrigin: string): string {
 
 /** Redact before shortening, including the part after the visible cap. This mirrors the guest's conservative policy. */
 function designText(value: string, max: number): string {
-  if (value.length > policy.scanMax || policy.secretPatterns.some((s) => value.toLowerCase().includes(s)) || /data:|\bbearer\s+\S+|[A-Za-z0-9_+\/-]{24,}/i.test(value)) return "[redacted]";
+  if (value.length > policy.scanMax || policy.secretPatterns.some((s) => value.toLowerCase().includes(s)) || /data:|\bbearer\s+\S+|[A-Za-z0-9_+/-]{24,}/i.test(value)) return "[redacted]";
   const masked = maskSecrets(value);
   if (masked !== value) return "[redacted]";
   return value.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, " ").slice(0, max);

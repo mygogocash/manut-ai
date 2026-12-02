@@ -33,7 +33,6 @@ import {
 } from "./testkit";
 
 const NOW = T0 + 600_000;
-const SIGNED_IN = "apple:owner-1";
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 /** Google's consent address as the API makes it: a one-use state and a PKCE challenge in it. Made up for this file. */
 const CONSENT = "https://accounts.google.test/o/oauth2/v2/auth?client_id=c&state=mgs1.SECRET-STATE-7f3a&code_challenge=SECRET-CHALLENGE-91c2";

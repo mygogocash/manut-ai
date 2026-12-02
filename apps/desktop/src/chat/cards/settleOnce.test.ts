@@ -314,7 +314,9 @@ describe("no second way round", () => {
     readdirSync(dir).flatMap((name) => {
       const path = dir + name;
       if (statSync(path).isDirectory()) return name === "node_modules" || name === "__fixtures__" ? [] : sources(path + "/");
-      return /\.(ts|tsx)$/.test(name) && !/\.test\.|testkit|\.d\.ts$/.test(name) ? [path] : [];
+      // a test, a test kit or a type declaration is not one of the app's sources
+      const notSource = name.includes(".test.") || name.includes("testkit") || name.endsWith(".d.ts");
+      return /\.(ts|tsx)$/.test(name) && !notSource ? [path] : [];
     });
   const files = sources(root);
   const holding = (needle: RegExp) => files.filter((f) => needle.test(readFileSync(f, "utf8"))).map((f) => f.slice(root.length));

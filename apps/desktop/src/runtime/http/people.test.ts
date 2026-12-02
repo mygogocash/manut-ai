@@ -36,7 +36,6 @@ import {
 const NOW = T0 + 600_000;
 /** A second shop the person owns, so a change can be shown to go to the shop it was read for and not the one shown after. */
 const SHOP_C: ShopJson = { id: "pilot:shop-c", name: "Suan Dok Mai", ownerName: "Fon", role: "owner" };
-const SIGNED_IN = "apple:owner-1";
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 const OWNER_C = shopToken(SHOP_C.id, "owner");
 const LINK = `${ORIGIN}/join/signed-token-1`;

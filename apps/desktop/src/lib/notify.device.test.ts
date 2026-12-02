@@ -172,7 +172,7 @@ describe("a helper's new device, outside the app", () => {
     await poll();
     await settled();
     expect(h.sent).toEqual([]);
-    expect(api.calls.some((c) => c.path === "/v1/people/devices" && /^mhs1\./.test(c.bearer ?? ""))).toBe(false);
+    expect(api.calls.some((c) => c.path === "/v1/people/devices" && (c.bearer ?? "").startsWith("mhs1."))).toBe(false);
   });
 
   it("offers Look first and Later only, and never Approve", async () => {

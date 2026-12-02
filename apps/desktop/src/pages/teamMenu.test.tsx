@@ -139,19 +139,19 @@ describe("the rows built from the store", () => {
     const rows = teamRows(store.getSnapshot(), { canRestart: true, restart });
     const nam = rows.find((r) => r.name === "nam")!;
     expect(nam.menu?.map((a) => a.action)).toEqual(["new", "pin", "restart"]);
-    nam.menu!.find((a) => a.action === "restart")!.run();
+    void nam.menu!.find((a) => a.action === "restart")!.run();
     expect(restart).toHaveBeenCalledWith("nam");
   });
 
   it("pin a member to the top, where the list then puts them, and Unpin puts them back", async () => {
     const store = await demoStore();
     const nam = () => teamRows(store.getSnapshot(), { canRestart: false }).find((r) => r.name === "nam")!;
-    nam().menu!.find((a) => a.action === "pin")!.run();
+    void nam().menu!.find((a) => a.action === "pin")!.run();
     const pinned = teamRows(store.getSnapshot(), { canRestart: false });
     expect(pinned.map((r) => r.name)).toEqual(["nam", "buddy", "pim", "ton", "kit"]);
     expect(pinned[0]).toMatchObject({ name: "nam", pinned: true });
     expect(pinned[0].menu?.map((a) => a.action)).toEqual(["new", "unpin"]);
-    pinned[0].menu!.find((a) => a.action === "unpin")!.run();
+    void pinned[0].menu!.find((a) => a.action === "unpin")!.run();
     const back = teamRows(store.getSnapshot(), { canRestart: false });
     expect(back.map((r) => r.name)).toEqual(["buddy", "nam", "pim", "ton", "kit"]);
     expect(back.find((r) => r.name === "nam")?.pinned).toBeFalsy();
@@ -178,7 +178,7 @@ describe("an action that only the store's error reports", () => {
   it("answers null when it went through, and the runtime's own words when it did not", async () => {
     expect(await tryAction(store(null), async () => undefined)).toBeNull();
     const refused = store(null);
-    expect(await tryAction(refused, async () => void refused.dispatch({ type: "error", message: "Not yet: the connected runtime does not start threads." }))).toBe("Not yet: the connected runtime does not start threads.");
+    expect(await tryAction(refused, async () => refused.dispatch({ type: "error", message: "Not yet: the connected runtime does not start threads." }))).toBe("Not yet: the connected runtime does not start threads.");
   });
 
   it("ignores an error left over from something earlier", async () => {

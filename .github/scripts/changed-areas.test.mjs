@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AREAS, MOST_FILES, MOST_TRIES, areasOf, decide, integrates, pushRuns } from "./changed-areas.mjs";
+import { spawnSync } from "node:child_process";
+import { AREAS, MOST_FILES, MOST_TRIES, RUST_LEGS, areasOf, decide, integrates, pushRuns, rustLegs } from "./changed-areas.mjs";
 
 const on = (areas) => AREAS.filter((area) => areas[area]).sort();
 const every = [...AREAS].sort();
@@ -120,13 +121,13 @@ describe("a push", () => {
     assert.deepEqual(on((await decide(push, {}, api)).areas), ["api", "desktop", "rust"]);
   });
 
-  it("runs everything when CI has never passed on the branch, nor lately on main or a pilot branch", async () => {
+  it("runs everything when CI has never passed on the branch, nor lately on main, alpha or a pilot branch", async () => {
     const { api, asked } = github({ green: null, elsewhere: [["feat/other", "c".repeat(40)], ["cloud/format", "d".repeat(40)]] });
     const { areas, why } = await decide(push, {}, api);
     assert.deepEqual(on(areas), every);
     assert.equal(asked.length, 2);
     assert.match(asked[1], /\/actions\/workflows\/ci\.yml\/runs\?event=push&status=success&per_page=100$/);
-    assert.match(why, /^Every job runs: CI has not passed on pilot\/week-1 yet, nor on main or a pilot branch lately/);
+    assert.match(why, /^Every job runs: CI has not passed on pilot\/week-1 yet, nor on main, alpha or a pilot branch lately/);
   });
 
   it("runs everything when history was rewritten or the list may be cut short or is empty", async () => {
@@ -167,6 +168,20 @@ describe("a push to main or a pilot branch after the lead merged an item", () =>
       `/repos/${REPO}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=100`,
       `/repos/${REPO}/compare/${ITEM}...${HEAD}`,
     ]);
+  });
+
+  // An item branch's run checks Rust on Linux alone (item 201), so a Rust change it carried is new to the macOS halves on
+  // the branch it went into, measured from that branch's own last green commit (CodeRabbit's finding on #191).
+  it("still runs Rust when Rust changed since its own last green commit, though the nearer item's run checked it", async () => {
+    const { api } = github({
+      // fewer files since the item than since its own, so the item is the nearer starting point
+      changed: files("apps/desktop/src-tauri/src/lane.rs", "docs/plan.md", "docs/handoff.md"),
+      changedBy: { [ITEM]: files("docs/plan.md") },
+      elsewhere: [["pilot/week-1", BASE], ["feat/lane", ITEM]],
+    });
+    const { areas, why } = await decide(push, {}, api);
+    assert.ok(areas.rust, why);
+    assert.match(why, /nearer than its own last green one\. Rust runs too: Rust changed since aaaaaaa, its own last green commit, whose run checked every leg/);
   });
 
   it("keeps its own last green commit when no other green commit it holds has fewer files since it", async () => {
@@ -240,7 +255,7 @@ describe("a helper's branch that CI has not passed on yet", () => {
     const { areas, why } = await decide(helper, {}, api);
     assert.deepEqual(on(areas), every);
     assert.equal(asked.filter((path) => path.includes("/compare/")).length, MOST_TRIES);
-    assert.match(why, new RegExp(`none of the last ${MOST_TRIES} commits CI passed on main or a pilot branch is in its history`));
+    assert.match(why, new RegExp(`none of the last ${MOST_TRIES} commits CI passed on main, alpha or a pilot branch is in its history`));
   });
 
   it("runs everything when its head is the very commit CI passed on a pilot branch, or the list cannot be read", async () => {
@@ -326,22 +341,29 @@ describe("ci.yml and this script agree", () => {
 
   it("names the branches a push runs on as pushRuns does", () => {
     const branches = /\n {2}push:\n {4}branches: \[([^\]\n]+)\]\n/.exec(ci)?.[1].split(", ").map((name) => name.replace(/"/g, ""));
-    assert.deepEqual(branches, ["main", "pilot/**", "cloud/**", "feat/**", "fix/**", "refactor/**", "test/**", "docs/**", "ci/**", "chore/**"]);
+    assert.deepEqual(branches, ["main", "alpha", "pilot/**", "cloud/**", "feat/**", "fix/**", "refactor/**", "test/**", "docs/**", "ci/**", "chore/**"]);
     for (const pattern of branches) {
       const example = pattern.replace("**", "some/branch");
       assert.equal(pushRuns(example), true, example);
     }
-    assert.deepEqual(["main", "pilot/week-1", "feat/x", "ci/many-agents", "mainline", "spike/x", "feature/x", "docs"].map(pushRuns),
-      [true, true, true, true, false, false, false, false]);
-    assert.deepEqual(["main", "pilot/week-1", "cloud/format", "feat/x", "mainline"].map(integrates), [true, true, false, false, false]);
+    assert.deepEqual(["main", "alpha", "pilot/week-1", "feat/x", "ci/many-agents", "mainline", "alphabet", "alpha/x", "spike/x", "feature/x", "docs"].map(pushRuns),
+      [true, true, true, true, true, false, false, false, false, false, false]);
+    // items go into alpha since 2 Dec 2026 (item 195); the frozen pilot branches stay, as alpha holds their green commits
+    assert.deepEqual(["main", "alpha", "pilot/week-1", "cloud/format", "feat/x", "mainline", "alphabet", "alpha/x"].map(integrates),
+      [true, true, true, false, false, false, false, false]);
   });
 
-  it("saves the Rust cache from pushes to main and the pilot branches only, which every helper branch cannot fill", () => {
-    assert.match(ci, /\n {10}save-if: \$\{\{ github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/main' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\) \}\}\n/);
+  it("saves the Rust cache from pushes to main, alpha and the pilot branches only, which every helper branch cannot fill", () => {
+    assert.match(ci, /\n {10}save-if: \$\{\{ github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/alpha' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\) \}\}\n/);
   });
 
-  it("never cancels a run on main or a pilot branch, and cancels a superseded one anywhere else", () => {
-    assert.match(ci, /\nconcurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' && !startsWith\(github\.ref, 'refs\/heads\/pilot\/'\) \}\}\n/);
+  it("saves the Playwright browser packages from pushes to main, alpha and the pilot branches only, as the Rust cache", () => {
+    const action = readFileSync(join(root, ".github/actions/playwright-browser/action.yml"), "utf8");
+    assert.match(action, /\n {6}if: >-\n {8}steps\.restore\.outputs\.cache-hit != 'true' && github\.event_name == 'push' &&\n {8}\(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/alpha' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\)\n/);
+  });
+
+  it("never cancels a run on main, alpha or a pilot branch, and cancels a superseded one anywhere else", () => {
+    assert.match(ci, /\nconcurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' && github\.ref != 'refs\/heads\/alpha' && !startsWith\(github\.ref, 'refs\/heads\/pilot\/'\) \}\}\n/);
     assert.doesNotMatch(ci, /\n {2}queue: max/);
   });
 
@@ -359,5 +381,37 @@ describe("ci.yml and this script agree", () => {
     }
     assert.deepEqual([...used].sort(), every);
     for (const area of AREAS) assert.match(jobs[0].text, new RegExp(`\\n {6}${area}: \\$\\{\\{ steps\\.areas\\.outputs\\.${area} \\}\\}\\n`), area);
+  });
+});
+
+describe("the Rust legs a run checks (item 201)", () => {
+  const legs = (run, payload = {}) => rustLegs({ repository: "o/r", sha: "c".repeat(40), ...run }, payload).map((leg) => leg.label);
+  const every = RUST_LEGS.map((leg) => leg.label);
+  const linux = ["ubuntu-latest"];
+  const into = (ref) => ({ pull_request: { base: { ref } } });
+
+  it("are every leg on a push to main, alpha or a pilot branch, on a pull request into main and on a run started by hand", () => {
+    for (const branch of ["main", "alpha", "pilot/week-1"]) assert.deepEqual(legs({ event: "push", branch }), every, branch);
+    assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, into("main")), every);
+    assert.deepEqual(legs({ event: "workflow_dispatch", branch: "feat/x" }), every);
+  });
+
+  it("are Linux alone on an item branch's push and on a pull request into anything but main", () => {
+    for (const branch of ["feat/lane-diff", "fix/x", "ci/alpha", "chore/deps", "cloud/format", "alphabet"]) {
+      assert.deepEqual(legs({ event: "push", branch }), linux, branch);
+    }
+    assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, into("alpha")), linux);
+    assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, {}), linux);
+  });
+
+  it("reach $GITHUB_OUTPUT as one line of JSON, beside the areas", () => {
+    const script = join(dirname(fileURLToPath(import.meta.url)), "changed-areas.mjs");
+    const env = { ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF_NAME: "feat/x", GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c".repeat(40) };
+    delete env.GITHUB_EVENT_PATH;
+    const out = spawnSync(process.execPath, [script], { env, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    const line = out.stdout.split("\n").find((l) => l.startsWith("rust_matrix="));
+    assert.ok(line, out.stdout);
+    assert.deepEqual(JSON.parse(line.slice("rust_matrix=".length)), RUST_LEGS);
   });
 });

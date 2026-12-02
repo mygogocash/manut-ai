@@ -172,7 +172,7 @@ describe("a New session chat", () => {
     expect(calls().find((c) => c.op === "chat.start")).toMatchObject({ agent: "dsh", cwd: "/w/bot" });
     expect(store.getState().chats[`agent:${id}`].messages.map((m) => m.text)).toEqual(["Remember PLUM-42.", "(mock DSH) You said: Remember PLUM-42."]);
     // another DSH session starts a harness session of its own (no id carried over)
-    await ss.close(id);
+    ss.close(id);
     const again = ss.draft("dsh");
     ss.setDraft(again, { cwd: "/w/bot" });
     await ss.start(again);

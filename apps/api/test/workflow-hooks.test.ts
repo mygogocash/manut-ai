@@ -17,7 +17,10 @@ import { sourceWorker } from "./source-worker";
 const bindings = env as unknown as Env;
 const encoder = new TextEncoder();
 const SECRET = "test-only-hook-secret-0123456789abcdef";
-const STRIPE_SECRET = "whsec_testOnlyStripeSecret0123456789";
+/// Made here, not written out, so no scanner reads this file as holding a live Stripe signing secret (item 203); the second is
+/// a secret that is not the endpoint's, for a signature made with the wrong one.
+const STRIPE_SECRET = `whsec_${"aB3".repeat(10)}`;
+const WRONG_STRIPE_SECRET = `whsec_${"xY9".repeat(8)}`;
 /// The test configuration's vault key (wrangler.test.json), and one made here for a rotation.
 const VAULT_KEY = "48b0c940489d799edf8202d721c46affd57351019df8ccc01579fbb82d2b2569";
 const NEW_KEY = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -363,7 +366,7 @@ describe("a delivery is signed with its address's secret", () => {
     const t = Math.floor(Date.now() / 1000);
     const good = await hmacHex(STRIPE_SECRET, `${t}.${body}`);
     for (const header of [
-      "", `t=${t}`, `v1=${good}`, `t=${t},v0=${good}`, `t=${t},v1=${await hmacHex("whsec_another_secret_entirely", `${t}.${body}`)}`,
+      "", `t=${t}`, `v1=${good}`, `t=${t},v0=${good}`, `t=${t},v1=${await hmacHex(WRONG_STRIPE_SECRET, `${t}.${body}`)}`,
       `t=${t + 1},v1=${good}`, `t=${t},v1=${await hmacHex(STRIPE_SECRET, `${t}${body}`)}`,
       // two times leave it unclear which one was signed (the pilot's reading, connectors/stripe.ts, item 109a)
       `t=${t},t=${t},v1=${good}`,
