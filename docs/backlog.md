@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 2, waiting on another item 2, waiting on the owner 15, later 4, parked 4.
+In flight 8, ready to build 5, waiting on another item 3, waiting on the owner 16, later 5, parked 4.
 
 ## In flight (8)
 
@@ -23,7 +23,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 203 | `fix/scanning-in-tests` | GitHub's secret and code scanning alerts in tests (the owner, 2 Dec): the four secret scanning alerts, Stripe webhook signing secrets that are test fixtures (synthetic ... | Sonnet |
 | 204 | `fix/dependabot-alerts` | GitHub's Dependabot alerts (the owner, 2 Dec): `ws` below 8.23.0 in `pnpm-lock.yaml` (high, #9: memory exhaustion through unbounded automatic pong replies) raised to a ... | Sonnet |
 
-## Ready to build (2)
+## Ready to build (5)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -31,15 +31,19 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- |
 | 110b | What 110a's reviews left (#154, `docs/decisions/110a-sims-review.md`): the Mac's one preview window answering a second port's opening as `busy`, which reaches the phone ... | Opus |
 | 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
+| 205 | Secret masking in the desktop's Rust core (the owner, 2 Dec: "ok", to the lead's advice on moving parts to Rust): `packages/mask-secrets` (404 lines) ported to Rust and ... | Opus |
+| 207 | A design study for the session core in Rust (the owner, 2 Dec): what moving `sessions.ts`, `runtime/http/host.ts` and the store's session ownership into the core would ... | Opus |
+| 209 | Bun where it is faster and safe (the owner, 2 Dec): Bun installed on the Mac, then measured against pnpm and Node on this repository (a cold and a warm install, the test ... | Sonnet |
 
-## Waiting on another item (2)
+## Waiting on another item (3)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 200 | Promote alpha automatically (the owner, 2 Dec: "incase I'm the person who do anything please make it auto merge and promote"; asked when alpha should reach `main` ... | 195 | Opus |
 | 201 | macOS Rust only where it gates (the owner, 2 Dec: "ok let's do that", to the lead's recommendation after GitHub's macOS runners failed to start all day, each time a ... | 195 | Opus |
+| 208 | oxlint as a gate (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"): `pnpm lint` (oxlint, type-aware, `.oxlintrc.json`) passing everywhere (it ... | 195, 201 | Sonnet |
 
-## Waiting on the owner (15)
+## Waiting on the owner (16)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -58,8 +62,9 @@ Everything each depends on is done, and nothing waits on the owner.
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
 | 198 | The desktop updater's signing key out of the repository's secrets (the lead's review of 194 and 195, 2 Dec): `TAURI_SIGNING_PRIVATE_KEY` and its password are repository ... | the owner |
 | 199 | A person's review of every change to `.github/` before it reaches `main` (CodeRabbit's last point on #145, 2 Dec): a pull request that edits CI can shape the very check ... | the owner |
+| 210 | OrbStack (the owner, 2 Dec): it is free for personal use only, so a business needs a paid licence; the owner chooses whether to buy one and replace Docker Desktop. Its ... | the owner |
 
-## Later (4)
+## Later (5)
 
 | Item | What |
 | --- | --- |
@@ -67,6 +72,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 79 | Not planned from that list: a pool of device simulators (another company's alpha service), and Jujutsu (not shipped in T3 Code either) |
 | 153k | A daemon key outside the keychain, so an update between unsigned builds keeps terminals: a 0600 file, and only with a defense for threat 2 (a program a lane runs must ... |
 | 190 | The keychain's part on Windows and Linux, for the session and the sealed cache; CI has no Windows runner, so it would be built untested there (the first release is Mac ... |
+| 206 | The phone session host in the desktop's Rust core (the owner, 2 Dec): `remote/serve.ts` and `remote/host.ts` (about 1,900 lines in the page) beside `remote_door.rs`, so ... |
 
 ## Parked by the owner (4)
 
