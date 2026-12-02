@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 7, ready to build 0, waiting on another item 0, waiting on the owner 13, later 4, parked 4.
+In flight 7, ready to build 0, waiting on another item 1, waiting on the owner 14, later 4, parked 4.
 
 ## In flight (7)
 
@@ -29,12 +29,13 @@ Everything each depends on is done, and nothing waits on the owner.
 | Item | What | Model |
 | --- | --- | --- |
 
-## Waiting on another item (0)
+## Waiting on another item (1)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
+| 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | 194 | Sonnet |
 
-## Waiting on the owner (13)
+## Waiting on the owner (14)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -51,6 +52,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
 | 192 | Turn on threads started by a webhook (item 109), once 109a is merged: `HOOKS_ENABLED` with the relay on, in dev first (`docs/remote-access.md`, "Threads started by a ... | the owner |
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
+| 198 | The desktop updater's signing key out of the repository's secrets (the lead's review of 194 and 195, 2 Dec): `TAURI_SIGNING_PRIVATE_KEY` and its password are repository ... | the owner |
 
 ## Later (4)
 

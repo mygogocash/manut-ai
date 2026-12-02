@@ -44,10 +44,12 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
 - Merged into alpha: #143 (2 Dec), the backlog sync editing only the board items that differ, since a sync ran out the
   owner's hourly GraphQL limit, which every session shares (checked on the real board: a run with nothing to do makes 0
   board changes).
-- Next: everything else waits on the owner (`docs/backlog.md`, "Waiting on the owner"): 191 (turn on the
-  second window after its checks), 192 (turn on threads started by a webhook), 193 (phone simulators checked on a real
-  Mac), 181 (release signing, which frees 141b and 153j), and the rest; and the
-  owner's call on CI's macOS runners (helper branches without macOS Rust, trains and pilot keeping it).
+- Next: 197 (`CI result` failing when an area is true but its job was skipped), after 194. Everything else waits on the
+  owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
+  secret any pushed branch's workflow can read; it belongs in a `release` environment limited to `main`), then 191 (turn
+  on the second window after its checks), 192 (turn on threads started by a webhook), 193 (phone simulators checked on
+  a real Mac), 181 (release signing, which frees 141b and 153j), and the rest; and the owner's call on CI's macOS
+  runners (helper branches without macOS Rust, alpha keeping it).
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
   helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).
   The `~/.claude-info` folder is signed in as `sub3`, so `info` and `sub3` share one five-hour limit, and since the evening
