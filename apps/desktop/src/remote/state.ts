@@ -17,7 +17,8 @@ import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import type { DoorEvent, DoorShell } from "./door";
 import { MachineViews } from "./views";
-import { previewViewHost } from "./viewsShell";
+import { previewViewHost, simulatorViewHost, viewHosts } from "./viewsShell";
+import { machineSimulators } from "./simulators";
 import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
@@ -229,7 +230,10 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       connect: pageSocket,
       probe: origin ? healthProbe(origin) : async () => "unknown",
       terminals,
-      ...(inTauri() ? { views: new MachineViews(previewViewHost(), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
+      // A preview's window (108g) and a phone simulator's screen (item 110) are both views; the simulators' own list and
+      // power are served beside them while the shell has the tools' commands.
+      ...(inTauri() ? { views: new MachineViews(viewHosts(previewViewHost(), simulatorViewHost()), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
+      ...(inTauri() ? { simulators: machineSimulators() } : {}),
       ...(localMoves() ? { moves: localMoves()! } : {}),
       chats: fromStore(store),
       actions: storeActions(store),

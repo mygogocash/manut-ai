@@ -79,7 +79,7 @@ keeps them:
 | Open in VS Code, remote too | no | 107 (local), 108 (remote) |
 | A remote browser in the app | no (outposts drive a browser for the shop's team, not shown in the app) | 108 |
 | Pictures and video over a remote link | no | 108 |
-| Phone simulators in the app | no (item 79 said not planned) | 110 |
+| Phone simulators in the app | has, never run against a real simulator (item 110, `docs/phone-simulators.md`): Code, Phone simulators lists this Mac's iPhone simulators and Android virtual devices when Xcode's or Android's tools are here (a plain line when neither is), starts one with no window, shows its screen, takes taps and typing on an Android device, shuts it down and erases it while off; a paired phone with Work lists, starts and shuts them down and sees a screen over 108g's pictures, and erasing stays on the Mac. An iPhone simulator is pictures only: `simctl` has no tap | 110 |
 
 ## The sidebar as an inbox
 

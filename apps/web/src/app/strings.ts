@@ -211,8 +211,36 @@ export const previewWords = {
   "close": "Close preview"
 };
 
+/// A machine's phone simulators (item 110, docs/phone-simulators.md): listed, started and shut down with Work, and shown
+/// on 108g's picture screen. Erasing one stays on the machine.
+export const simWords = {
+  "title": "Phone simulators",
+  "help": "The iPhone simulators and Android virtual devices on this machine. Starting one and seeing its screen need your passkey; erasing one is done on the machine itself.",
+  "open": "Show phone simulators",
+  "close": "Hide phone simulators",
+  "loading": "Asking the machine for its simulators...",
+  "failed": "The machine did not list its simulators. Try again.",
+  "none": "This machine has no phone simulators. It needs Xcode or Android Studio.",
+  "iosFailed": "Xcode is on the machine but did not list its simulators.",
+  "androidFailed": "Android Studio is on the machine but did not list its virtual devices.",
+  "empty": "The machine has no simulators yet.",
+  "off": "Off",
+  "starting": "Starting",
+  "on": "On",
+  "stopping": "Stopping",
+  "busy": "Busy",
+  "start": "Start",
+  "stop": "Shut down",
+  "show": "Show screen",
+  "closeScreen": "Close screen",
+  "screenOnly": "An iPhone simulator shows its screen only. Taps and typing work on an Android device.",
+  "ascii": "Only English letters, digits and punctuation can be typed into an Android device from here.",
+  "openFailed": "The simulator's screen could not open. Check that it is on, then try again."
+};
+
 export type MacStrings = {
   preview: typeof previewWords;
+  sims: typeof simWords;
   terminalTitle: (machine: string) => string;
   terminalHelp: (machine: string) => string;
   terminalOpen: string;
@@ -383,7 +411,8 @@ export type MacStrings = {
     | "passkey_refused"
     | "forgotten"
     | "level"
-    | "no_answer",
+    | "no_answer"
+    | "uncertain",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -584,6 +613,7 @@ export const en: AppStrings = {
 
   mac: {
     preview: previewWords,
+    sims: simWords,
     terminalTitle: (machine) => `Terminal on ${machine}`,
     terminalHelp: (machine) => `What you type here runs on ${machine}, as if you sat at it. It closes after 15 minutes without typing, and when the connection drops.`,
     terminalOpen: "Open a terminal",
@@ -761,6 +791,7 @@ export const en: AppStrings = {
       busy: "Your Mac has too many answers waiting. Try again in a moment.",
       late: "That took too long. Try again.",
       not_taken: "Your Mac could not do it. Look on your Mac.",
+      uncertain: "It may have typed part of that. Look at the picture before sending it again.",
       no_turn: "Nothing is running in this chat now.",
       passkey_refused: "Your Mac did not accept this phone's passkey. Answer it on your Mac instead.",
       forgotten: "Your Mac doesn't know this phone any more.",

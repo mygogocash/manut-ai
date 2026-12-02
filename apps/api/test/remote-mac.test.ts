@@ -8,6 +8,7 @@ import { FakeChats, PLAIN } from "../../desktop/src/remote/testkit/chats";
 import { type PhoneSocket, TestPhone } from "../../desktop/src/remote/testkit/phone";
 import { MachineTerminals } from "../../desktop/src/remote/terminals";
 import { MachineViews } from "../../desktop/src/remote/views";
+import type { MachineSimulators } from "../../desktop/src/remote/simulators";
 
 /// The Mac's side of reaching it from a phone (item 78b, apps/desktop/src/remote/), run against the REAL relay object in
 /// workerd: the Mac is the desktop's own RemoteMac, with a keyring in memory and chats a test controls, and the phone is
@@ -90,7 +91,7 @@ const toB64Url = (bytes: Uint8Array) => {
 };
 
 /// A Mac on the real relay, switched on and through its hello.
-async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews) {
+async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators) {
   const keyring = memoryKeyring();
   const chats = new FakeChats();
   const remote = new RemoteMac({
@@ -102,6 +103,7 @@ async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals,
     actions: chats.actions,
     ...(terminals ? { terminals } : {}),
     ...(views ? { views } : {}),
+    ...(simulators ? { simulators } : {}),
     now: () => Date.now(),
   });
   await remote.turnOn();
@@ -254,7 +256,7 @@ describe("the Mac and a phone through the real relay", () => {
     // A raster by its signature, with words in it that no frame may carry readable: its bytes are the screen the person sees.
     const picture = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, ...new TextEncoder().encode("private-picture-marker"));
     const host = {
-      open: vi.fn(async (_port: number) => ({ view: "native-view" })),
+      open: vi.fn(async (_target: unknown) => ({ view: "native-view" })),
       picture: vi.fn(async (_view: string) => ({ mime: "image/png", data: toB64Url(picture), width: 8, height: 8 })),
       control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}),
     };
@@ -282,7 +284,7 @@ describe("the Mac and a phone through the real relay", () => {
       authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } });
     expect(opened.t).toBe("done");
     const view = String(opened.view);
-    expect(host.open).toHaveBeenCalledWith(5173);
+    expect(host.open).toHaveBeenCalledWith({ port: 5173 });
     // The viewer's own name is not the shell's (the shell's never leaves the machine).
     expect(view).not.toBe("native-view");
 
@@ -313,6 +315,65 @@ describe("the Mac and a phone through the real relay", () => {
         const raw = new TextEncoder().encode(marker);
         for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
       }
+    }
+  });
+
+  it("a phone simulator's list and screen cross only sealed, and erasing one stays on the Mac (item 110)", async () => {
+    const carried: Carried[] = [];
+    const picture = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, ...new TextEncoder().encode("private-simulator-screen"));
+    const SIM = "android:Private_Sim_Marker";
+    const host = {
+      open: vi.fn(async (_target: unknown) => ({ view: `${SIM}#1` })),
+      picture: vi.fn(async (_view: string) => ({ mime: "image/png", data: toB64Url(picture), width: 8, height: 8 })),
+      control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}),
+    };
+    const simulators: MachineSimulators = {
+      list: async () => ({ ios: "missing", android: "ready", devices: [{ id: SIM, name: "Private_Sim_Marker", platform: "android", system: "Android", state: "on" }] }),
+      power: vi.fn(async () => null),
+    };
+    const views = new MachineViews(host, { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) });
+    const { remote } = await macOnRelay(carried, undefined, views, simulators);
+    const phone = new TestPhone({ name: "Somchai's iPhone", connect: (hostId) => socketTo(`/relay/v1/hosts/${hostId}/phone`, "phone", carried) });
+    expect(await remote.startPairing()).toBe(true);
+    const code = remote.snapshot().pairing;
+    if (code.phase !== "showing") throw new Error("no code");
+    expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
+    const id = phone.deviceId!;
+    const session = await phone.connect();
+    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+
+    // At Answer the simulators are refused whole; at Work they are listed, readable only inside the channel.
+    expect(await session.request({ t: "sim_list" })).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setLevel(id, "work");
+    expect(await session.request({ t: "sim_list" })).toMatchObject({ t: "simulators", simulators: { devices: [{ id: SIM, state: "on" }] } });
+    expect(await session.request({ t: "sim_erase", simulator: SIM })).toMatchObject({ t: "refused", reason: "stays_on_mac" });
+
+    // A simulator's screen opens after a passkey for exactly that simulator, and its picture is the machine's.
+    const open = { t: "view_open", simulator: SIM };
+    const challenge = await session.request(open);
+    expect(challenge.t).toBe("challenge");
+    const bytes = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: id, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
+    const proof = await phone.authenticator.get(RP, bytes);
+    const opened = await session.request({ ...open, passkey: { challengeId: challenge.nonce, credentialId: toB64Url(proof.credentialId), clientDataJSON: toB64Url(proof.clientDataJSON),
+      authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } });
+    expect(opened.t).toBe("done");
+    expect(host.open).toHaveBeenCalledWith({ simulator: SIM });
+    const shown = await session.request({ t: "view_input", view: String(opened.view), action: { kind: "picture", frame: null, offset: 0 } });
+    expect(new TextDecoder().decode(fromBase64Url(String((shown.picture as { data: string }).data)))).toContain("private-simulator-screen");
+    session.close();
+    await vi.waitFor(() => expect(host.close).toHaveBeenCalled(), { timeout: 5_000 });
+    remote.turnOff();
+
+    // Neither the simulator's name nor its screen crossed the relay readable, as sent or as base64url or hex of it.
+    expect(carried.length).toBeGreaterThan(10);
+    for (const { data } of carried) {
+      const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const marker of ["Private_Sim_Marker", "private-simulator-screen"]) {
+        const raw = new TextEncoder().encode(marker);
+        for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
+      }
+      // and not the picture whole as the machine encoded it, whose marker sits after the PNG's signature
+      expect(contains(frame, new TextEncoder().encode(toB64Url(picture))), "the encoded picture").toBe(false);
     }
   });
 

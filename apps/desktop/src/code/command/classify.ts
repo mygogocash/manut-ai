@@ -15,6 +15,7 @@ import { changeFolder } from "./cd";
 import { guardedPath } from "./protected";
 import { lang, pip, python } from "./languages";
 import { deployer, docker, web } from "./deploy";
+import { phoneTool } from "./phone";
 
 /** pnpm, npm, yarn and bun. */
 function packageManager(words: string[], where: Where): Verdict {
@@ -361,6 +362,9 @@ export function classify(words: string[], where: Where): Verdict {
     if (sub === "deploy") return live();
     return (v("change", say("kit.say.run"), sub ? 2 : 1));
   }
+  // installing an app on a real phone or sending one to a store goes live (item 110); the rest of those tools asks below
+  const phone = phoneTool(name, words);
+  if (phone) return phone;
   const d = deployer(name, words);
   if (d) return (d);
   if (["docker", "podman"].includes(name)) return (docker(words));

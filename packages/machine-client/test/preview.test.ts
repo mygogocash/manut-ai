@@ -59,6 +59,18 @@ it("input the machine refuses means no hold stands there, so it is not delivered
     expect(sent).toEqual(["control", send]);
   }
 });
+it("typing a phone simulator may have taken in part keeps the hold, which the machine kept too (item 110)", async () => {
+  let first = true;
+  const p = new MachinePreview(ID, async (_, f) => {
+    const kind = (f.action as Message).kind as string;
+    if (kind === "text" && first) { first = false; return { t: "refused", reason: "uncertain" }; }
+    return { t: "done" };
+  });
+  await p.control(true);
+  expect(await p.text("hello")).toBe(false);
+  expect(p.held).toBe(true);
+  expect(await p.text("again")).toBe(true);
+});
 it("input the machine refuses only because the page is loading keeps the hold, which stands on the machine too, and the next input goes", async () => {
   for (const send of ["click", "text"] as const) {
     const sent: string[] = []; let loading = true;

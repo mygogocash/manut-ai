@@ -43,6 +43,10 @@ else in a real environment. Practice mode shows everything else.
     Mac mini", or the machine the person picked. The chip is never a silent pick: Start sends only to the machine the chip
     named, and if the pick changed meanwhile it says so and sends nothing. A coding chat has a box to message it, and a
     chat's pictures show when the person asks for each, from memory.
+  - **Phone simulators** (item 110, `docs/phone-simulators.md`), with Work on a machine that serves them: a card that lists
+    the machine's iPhone simulators and Android virtual devices once the person opens it, with Start and Shut down (the
+    session's passkey, as New thread) and Show screen on the preview's picture screen. An Android device's screen has Take
+    control and typing; an iPhone simulator's is pictures only. Erasing one is done on the machine.
   - **Each action only at the level its connection holds** (`docs/multi-machine.md`, part 11): the page reads the same table
     the machine does (`@manut/remote-channel`) and the machine's own `status` answer, which says this connection's level, and
     shows no button the machine would refuse. Watch has No and Stop and pictures, Answer adds Allow once and answers, Work

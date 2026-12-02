@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { DecisionChallenges, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration, type Grant } from "@manut/remote-channel";
-import { MachineViews, VIEW_LEASE_MS, viewQuiet } from "./views";
+import { MachineViews, VIEW_LEASE_MS, viewQuiet, type ViewTarget } from "./views";
 import { Server } from "./serve";
 import { FakeChats } from "./testkit/chats";
 import { ManualClock } from "./testkit/clock";
@@ -17,7 +17,7 @@ async function setup() {
   if (!key.ok) throw new Error(key.refused);
   let raw = { mime: "image/png", data: toBase64Url(PNG), width: 100, height: 80 };
   const native = crypto.randomUUID();
-  const host = { open: vi.fn(async (_port: number): Promise<{view:string}> => ({ view: native })),
+  const host = { open: vi.fn(async (_target: ViewTarget): Promise<{view:string}> => ({ view: native })),
     picture: vi.fn(async (_view: string) => raw), control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}) };
   const views = new MachineViews(host, clock, () => clock.now);
   const grants = new Map<string, Grant>([A,B].map((id) => [id, { level: "work", terminal: false, manage: false }]));
@@ -84,7 +84,7 @@ it("a port the shell says none of this machine's previews listen on is refused, 
   // Which ports its own previews listen on is the shell's to say (preview_view.rs), and it answers a stranger's with a word.
   s.host.open.mockRejectedValueOnce("no_preview");
   expect(await s.act({ t: "view_open", port: 22 })).toMatchObject({ t: "refused", reason: "not_taken" });
-  expect(s.host.open).toHaveBeenCalledWith(22);
+  expect(s.host.open).toHaveBeenCalledWith({ port: 22 });
   expect(s.host.close).not.toHaveBeenCalled();
   // No view exists, so there is nothing to take control of or to look at, under any name. Taking control asks first and is then
   // told there is nothing; a picture asks nothing, and this session has not acted yet, so it is refused for want of that.
@@ -179,8 +179,8 @@ it("spaces pictures from a slow capture and never overlaps snapshot calls", asyn
   const s=await setup(),view=await s.opened();
   let finish!:(p:{mime:string;data:string;width:number;height:number})=>void;
   s.host.picture.mockImplementationOnce(()=>new Promise((r)=>{finish=r;}));
-  // Only a click or typing can meet a loading page: a picture's answer is never that word.
-  const read=async()=>{const answer=await s.views.action(A,"one",view,{kind:"picture",frame:null,offset:0});if(answer==="loading")throw new Error("a picture was refused as loading");return answer;};
+  // Only a click or typing can meet a loading page, or type in part: a picture's answer is never either word.
+  const read=async()=>{const answer=await s.views.action(A,"one",view,{kind:"picture",frame:null,offset:0});if(answer==="loading"||answer==="uncertain")throw new Error(`a picture was refused as ${answer}`);return answer;};
   const first=read();
   await vi.waitFor(()=>expect(s.host.picture).toHaveBeenCalled());
   s.clock.advance(2000);
@@ -246,6 +246,19 @@ it("a click or typing that meets a loading page is refused as loading, and the h
       expect(s.host.input).toHaveBeenCalledTimes(2);
       expect(s.host.control).toHaveBeenCalledTimes(1);
     }
+  }
+});
+it("typing into a phone simulator that did not finish is refused as uncertain, and the view and its hold stand (item 110)", async () => {
+  for (const uncertain of ["uncertain", new Error("uncertain")]) {
+    const s = await setup(), view = await s.opened();
+    expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+    s.host.input.mockRejectedValueOnce(uncertain);
+    // Its own word, so the viewer can say some of it may have arrived; not `not_taken`, which would say no hold stands.
+    expect(await s.input(view, { kind: "text", text: "hello" })).toMatchObject({ t: "refused", reason: "uncertain" });
+    expect(s.host.close).not.toHaveBeenCalled();
+    // The same hold takes the next one, and nobody pressed Take control again.
+    expect(await s.input(view, { kind: "text", text: "again" })).toMatchObject({ t: "done" });
+    expect(s.host.control).toHaveBeenCalledTimes(1);
   }
 });
 it("an input refused because the page is loading is no act: it renews Work's 15 minutes no more than any other refusal", async () => {

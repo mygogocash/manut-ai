@@ -133,6 +133,7 @@ import { setfind } from "./zh/setfind";
 import { several } from "./zh/several";
 import { shops } from "./zh/shops";
 import { side } from "./zh/side";
+import { sims } from "./zh/sims";
 import { skills } from "./zh/skills";
 import { skl } from "./zh/skl";
 import { snap } from "./zh/snap";
@@ -309,6 +310,7 @@ export const zh: Record<Key, string> = {
   ...several,
   ...shops,
   ...side,
+  ...sims,
   ...skills,
   ...skl,
   ...snap,

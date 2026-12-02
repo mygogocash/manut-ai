@@ -66,7 +66,8 @@ export class MachinePreview {
     const turn = this.#controlTurn;
     const reply = await this.send("view_input", { action });
     if (reply?.t === "done") return true;
-    if (reply?.t === "refused" && reply.reason !== "loading" && !this.#closed && turn === this.#controlTurn && this.#held) { this.#held = false; this.#changed(); }
+    // `uncertain` (item 110: typing into a phone simulator that did not finish) leaves the hold too: the machine kept it.
+    if (reply?.t === "refused" && reply.reason !== "loading" && reply.reason !== "uncertain" && !this.#closed && turn === this.#controlTurn && this.#held) { this.#held = false; this.#changed(); }
     return false;
   }
   async close(): Promise<void> {
