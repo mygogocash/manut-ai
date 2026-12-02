@@ -10,9 +10,8 @@ one file per item beside `archive.md`, which holds every decision made before; i
 frozen at 2e330d38 (alpha started there). Each ticket's pull request merges into alpha on green CI, one pull request per
 ticket and no trains; alpha goes to main through a release pull request when the owner decides. Push the lead's marks
 with `git push origin HEAD:alpha` (the "Protect alpha" ruleset refuses deletion and non-fast-forward pushes, nothing
-else). Until 196 lands, the lead's scripts and skills still say pilot where they mean the working branch: read them as
-alpha, and push no item's branch deletion before alpha holds its merge (`finish-item.sh` deleted #143's branch first,
-which closed the pull request unmerged; it was restored and reopened by hand).
+else). Since 196 (#150) the lead's scripts and skills say alpha, every item needs its own pull request, and `finish-item.sh`
+leaves the remote branch for GitHub to delete after the merge (it once deleted #143's first, which closed it unmerged).
 
 The owner moved to a Mac with 18 cores and 64 GB (an M5 Max) and asked to use all of it and every AI account to go as fast
 as possible, to be asked whenever something is a bottleneck, and (later that night) to run every command without asking.
@@ -34,21 +33,20 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   points; 108n, 108m's probe tests isolated; gated on this Mac for macOS Rust when CI's macOS runners never started)), and 163n (the second window's final pass: its
   opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191), the owner's #134 to #136 on GitHub (sign-in codes through Resend, Stripe's payment links, off), and train 22 (pull requests #129 to #131 and Dependabot's #71 and #72: 99's Shortcuts page and source control for one project, 109's threads started by a webhook, off, and 110's phone simulators; the webhook limiter moved off the namespace ids Stripe's had taken, to 2026112365 to 68; 163n's window spec reads Settings › Shortcuts; macOS Rust gated on this Mac while CI's macOS runners waited), and pilot into `main` again (182, pull request #142, at the owner's word,
   after main's #69 and #132 were merged into pilot; `docs/decisions/2026-12-02-owner-answers.md`).
-- In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). The lead's: 196
-  (`chore/one-pr-per-ticket`, Opus on sub4, #150), the lead's routine under the owner's two rules of 2 Dec (one pull
-  request per ticket; alpha as the working branch); 99d (`fix/keys-review-2`, Sonnet) and 109b (`fix/hooks-review-2`,
-  Opus), what the reviews of 99c and 109a left, on sub2, whose five-hour window resets at 15:00 UTC (their sessions are
-  resumed then); their helpers open their own pull requests into alpha. Each merges alone on green CI with no blocker
-  in its review (the owner, 2 Dec: "ok if ci pass merge it"); nothing of Claude's merges into `main` (row 200 promotes
-  alpha, or the owner clicks). Built by the other lead session: 195 (`ci/alpha`, #148), CI, the nightly build, the dev
-  deploy and Dependabot moved to alpha (until it lands a push to alpha runs no CI; pull requests into alpha do), and
-  200, alpha promoted to `main` automatically on every green run (the owner's choice of 2 Dec).
+- In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). The lead's helpers, nine at once (the owner,
+  2 Dec: "please do parallel work as much as possible"): on sub2 205 (secret masking in the Rust core), 207 (the session
+  core design study), 209 (Bun measured) and the reviewer of 109b (#161); on sub4 202, 203 and 204 (every open GitHub
+  security alert), 110b and 211 (oxlint clean). Each opens its own pull request into alpha and merges alone on green CI
+  with no blocker in its review (the owner: "ok if ci pass merge it"); nothing of Claude's merges into `main` (row 200
+  promotes alpha, or the owner clicks). Built by the other lead session: 195 (`ci/alpha`, #148), then 201 and 200.
 - Merged into alpha (2 Dec): #143, the backlog sync editing only the board items that differ, since a sync ran out the
   owner's hourly GraphQL limit, which every session shares (checked on the real board: a run with nothing to do makes 0
   board changes); #145, item 194, the one `CI result` check `main`'s ruleset can require (on once a run into `main` has
   shown it); #151, item 99c, the Shortcuts page's review points (99d holds what its reviews left); #149, item 109a,
   what had to be fixed before webhooks are turned on (109b holds what its three reviews left, also before 192); #154, item 110a, phone
-  simulators' sessions, views and refusals and the ETXTBSY test flake (110b holds what its reviews left).
+  simulators' sessions, views and refusals and the ETXTBSY test flake (110b holds what its reviews left); #150, item 196, the
+  lead's routine for one pull request per ticket with alpha as the working branch (its scripts now say alpha); #160, item 99d, what
+  99c's reviews left.
 - Next: 197 (`CI result` failing when an area is true but its job was skipped), after 195; 110b. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
   secret any pushed branch's workflow can read; it belongs in a `release` environment limited to `main`) and 199 (a

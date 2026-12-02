@@ -130,7 +130,10 @@ DESIGN = {
     "181": [("docs/releasing.md", "## The two environments and the nightly key (item 141)")],
     "187": [("docs/browser-control.md", "## Next slices")],
 }
-BLOB = f"https://github.com/{REPO}/blob/pilot/week-1"
+# The working branch, which the issues link the docs on and tell a builder to merge: alpha since the owner's word of
+# 2 Dec 2026 (main is production; pilot/week-1 before it is frozen). The lead's shell scripts name it in item-pr.sh.
+WORKING = "alpha"
+BLOB = f"https://github.com/{REPO}/blob/{WORKING}"
 MAX_BODY = 60000  # GitHub refuses an issue body over 65,536 characters
 GROUP_WORDS = {"started": "In flight", "ready": "Ready to build", "waiting": "Blocked", "owner": "Needs the owner",
                "later": "Later", "parked": "Parked by the owner"}
@@ -174,10 +177,18 @@ def commits_on(branch: str):
     """The branch's own commits, newest first, as they are on GitHub."""
     if branch not in _commits:
         subprocess.run(["git", "-C", str(backlog.ROOT), "fetch", "-q", "origin", branch], capture_output=True)
-        out = subprocess.run(["git", "-C", str(backlog.ROOT), "log", "--format=%h %s", f"origin/pilot/week-1..origin/{branch}"],
+        out = subprocess.run(["git", "-C", str(backlog.ROOT), "log", "--format=%h %s", f"origin/{WORKING}..origin/{branch}"],
                              capture_output=True, text=True)
         _commits[branch] = out.stdout.strip().split("\n") if out.returncode == 0 and out.stdout.strip() else []
     return _commits[branch]
+
+
+def open_pr(branch) -> str:
+    """The step that opens the item's one pull request, which finish-item.sh requires before it merges (one per ticket,
+    the owner, 2 Dec 2026). CodeRabbit reviews a pull request once, when asked, so a later push asks it again."""
+    return (f"Open the item's pull request once, from its worktree: `.claude/skills/lead-merge/scripts/open-pr.sh {branch} "
+            f"<this issue's number> \"<this issue's title>\" <body file>` (a draft into `{WORKING}`, and it asks CodeRabbit "
+            "to review it). After each later push of fixes, ask CodeRabbit again with a comment on it, `@coderabbitai review`.")
 
 
 def how_to(r, group, why_words) -> str:
@@ -185,16 +196,18 @@ def how_to(r, group, why_words) -> str:
     steps = {
         "started": [
             f"Check out `{branch}` in a worktree of your own (`git fetch origin && git worktree add ../manut-ai-{item} {branch}`)"
-            " and merge `origin/pilot/week-1` into it.",
-            "Read the notes and the lead's brief below, then finish what is left: the build, its tests and mutants, the words, "
-            "the docs and decision rows.",
+            f" and merge `origin/{WORKING}` into it.",
+            "Read `.claude/skills/helper/SKILL.md`, the notes and the lead's brief below, then finish what is left: the build, "
+            "its tests and mutants, the words, the docs and decision rows.",
             "Run the tests and the type check, push, and let CI check the branch's head.",
+            open_pr(branch),
         ],
         "ready": [
-            f"From the newest `pilot/week-1`: `.claude/skills/lead-merge/scripts/start-item.sh {item} <short-name> <branch>`.",
+            f"From the newest `{WORKING}`: `.claude/skills/lead-merge/scripts/start-item.sh {item} <short-name> <branch>`.",
             "Whoever builds reads `.claude/skills/helper/SKILL.md` and `CLAUDE.md` first, then builds to the spec below; the "
             "lead writes a brief for any call the design leaves open.",
-            "Run the tests and the type check, merge `origin/pilot/week-1`, push, and let CI check the branch's head.",
+            f"Run the tests and the type check, merge `origin/{WORKING}`, push, and let CI check the branch's head.",
+            open_pr("<branch>"),
         ],
         "waiting": [f"It starts once {why_words} merges; then it is built as any ready item."],
         "owner": ["The owner does or decides what the notes say, and says so here in a comment or to the lead.",

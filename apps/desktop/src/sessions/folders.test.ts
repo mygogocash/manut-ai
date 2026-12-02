@@ -2,7 +2,7 @@
 // "New folder…" are parsed defensively, listed once, put at the top of the saved order, and removed without
 // touching the rest.
 import { describe, expect, it } from "vitest";
-import { addFolder, addedFolders, allCollapsed, goneFolders, isFolderGone, ranElsewhere, setFolderGone, collapseOthers, folderGroups, pathKey, isCollapsed, moveFolder, orderFolders, parseFolderPrefs, removeFolder, setAllFolders, toggleFolder, withAdded, type FolderPrefs } from "./folders";
+import { addFolder, addedFolders, allCollapsed, goneFolders, isFolderGone, isFolderStuck, ranElsewhere, setFolderGone, setFolderStuck, stuckFolders, collapseOthers, folderGroups, pathKey, isCollapsed, moveFolder, orderFolders, parseFolderPrefs, removeFolder, setAllFolders, toggleFolder, withAdded, type FolderPrefs } from "./folders";
 
 const NONE: FolderPrefs = { collapsed: [], order: [] };
 const shown = (p: FolderPrefs, sessions: string[]) => orderFolders(withAdded(sessions.map((cwd) => ({ cwd, rows: [cwd] })), addedFolders(p)), p.order).map((g) => g.cwd);
@@ -253,5 +253,26 @@ describe("a folder found gone", () => {
     expect(goneFolders()).toEqual([]);
     setFolderGone("", true);
     expect(goneFolders()).toEqual([]);
+  });
+});
+
+describe("folders whose removal could not be put right (item 99d)", () => {
+  it("is remembered by its one spelling until the choices are back or the folder is off the list, and is never saved", () => {
+    expect(stuckFolders()).toEqual([]);
+    setFolderStuck("/home/you/shop/", true);
+    setFolderStuck("/home/you/shop", true);
+    expect(stuckFolders()).toEqual(["/home/you/shop"]);
+    expect(isFolderStuck("/home/you/shop//")).toBe(true);
+    expect(isFolderStuck("/home/you")).toBe(false);
+    // not the same as a folder found gone: the two lines are told apart
+    expect(isFolderGone("/home/you/shop")).toBe(false);
+    const same = stuckFolders();
+    setFolderStuck("/home/you/shop", true);
+    // nothing changed: the same list, so nothing re-renders
+    expect(stuckFolders()).toBe(same);
+    setFolderStuck("/home/you/shop/", false);
+    expect(stuckFolders()).toEqual([]);
+    setFolderStuck("", true);
+    expect(stuckFolders()).toEqual([]);
   });
 });

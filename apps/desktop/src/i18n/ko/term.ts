@@ -109,4 +109,5 @@ export const term: Record<keyof typeof en, string> = {
   "term.folderEmpty": "터미널이 없어요 · 우클릭해서 열어요",
   "term.folderGone": "이 폴더가 더 이상 없어요",
   "term.folderGoneRan": "{folder} 폴더가 더 이상 없어서 {at}에서 열었어요",
+  "term.folderStuck": "이 폴더를 목록에서 빼지 못했고, 프로젝트별 설정도 처음 상태로 돌아갔어요. 우클릭해서 '목록에서 빼기'를 눌러 다시 해 보세요.",
 };

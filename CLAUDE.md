@@ -29,8 +29,9 @@ skill of anything repetitive). Read the one that fits before doing the work by h
 
 - `helper`: the standing rules for building one plan item in a worktree. A helper reads it first, so a brief only
   says what to build.
-- `lead-merge`: the lead's routine for an item (start a worktree, wait for CI on the helper's push, merge on green,
-  mark, clean up), with `ci-wait.sh`, `finish-item.sh --ci`, `gate.sh` (for when CI is down), `keep-both.py`,
+- `lead-merge`: the lead's routine for an item (start a worktree, wait for CI on the helper's push, merge on green
+  through the item's own pull request, mark, clean up), with `ci-wait.sh`, `open-pr.sh` (one pull request per ticket,
+  the owner, 2 Dec 2026), `finish-item.sh --ci`, `delete-merged.sh`, `gate.sh` (for when CI is down), `keep-both.py`,
   `place-keys.py` (dictionary lines into their area files) and `start-item.sh`.
 - `release-desktop`: cutting a desktop release and checking its files and signatures (`verify-release.mjs`).
 - `ci-read`: reading the newest CI run, failed browser specs included (`ci-failures.sh`).
@@ -62,7 +63,9 @@ Always ask the owner first:
 
 ## Working without the owner
 
-Work in small commits on a branch per week or per feature (`pilot/week-1`), push after each green test run, and
-keep one draft pull request per branch whose description lists what is done, what is left and what needs the
-owner. When something needs the owner, write it under "Needs the owner" in the pull request and carry on with
+Work in small commits on a branch per item, made from `alpha`, the one working branch (the owner, 2 Dec 2026: `main` is
+production, and alpha goes to it through a release pull request when the owner decides; `pilot/week-1`, the working
+branch before it, is frozen). Push after each green test run, and keep one draft pull request per branch, into `alpha`
+and linked to its ticket, whose description lists what is done, what is left and what needs the owner. When something
+needs the owner, write it under "Needs the owner" in the pull request and carry on with
 everything that does not depend on the answer.

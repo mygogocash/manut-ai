@@ -155,6 +155,32 @@ export function setSourceSettings(patch: Partial<SourceSettings>): void {
   listeners.emit();
 }
 
+/** The fields a person set, or reset to every project's choice, for a project since its choices were forgotten, by the folder's path.
+ *  A reset leaves nothing in what is stored (the key is gone, as it is when never set), so a putting back (`Forgot.undo`) cannot tell a
+ *  choice that was reset from one that was only forgotten, and would bring back the very choice the person had just reset (CodeRabbit's
+ *  finding on PR 160). Held in memory, as what a refused putting back holds is (sessions/removeFromList.ts): a list begins when
+ *  something is forgotten and ends when it is put back. One for each record of project choices. */
+export interface Touched {
+  /** Begins an empty list for `key`: from now on what is set or reset for it is noted. */
+  begin: (key: string) => void;
+  /** Notes that `field` of `key` was set or reset, when a list was begun for it. */
+  note: (key: string, field: string) => void;
+  /** Whether `field` of `key` was set or reset since the list began. */
+  has: (key: string, field: string) => boolean;
+  /** Ends the list for `key`: what was forgotten is back, or no longer matters. */
+  end: (key: string) => void;
+}
+export function touchedFields(): Touched {
+  const seen = new Map<string, Set<string>>();
+  return {
+    begin: (key) => void seen.set(key, new Set()),
+    note: (key, field) => void seen.get(key)?.add(field),
+    has: (key, field) => seen.get(key)?.has(field) ?? false,
+    end: (key) => void seen.delete(key),
+  };
+}
+const touched = touchedFields();
+
 /** Sets project `project`'s own choices: a value sets it, `null` puts it back to every project's choice. True when the project has the
  *  choices afterwards; false when this Mac did not keep them (more than `MAX_PROJECTS` projects with choices of their own, or storage
  *  that is full or blocked), so the page can say so and not show a switch that springs back without a word. */
@@ -171,15 +197,24 @@ export function setProjectSource(project: string, patch: { [K in keyof ProjectSo
   write(PROJECTS_KEY, JSON.stringify(parseProjectSource(JSON.stringify(all))));
   listeners.emit();
   const kept = projectSource(project) as Record<string, unknown>;
-  return Object.entries(patch).every(([k, v]) => (v === null || v === undefined ? kept[k] === undefined : kept[k] === v));
+  const took = Object.entries(patch).filter(([k, v]) => (v === null || v === undefined ? kept[k] === undefined : kept[k] === v));
+  // what took is noted for a putting back of what was forgotten, which leaves alone what the person set or reset since; a choice that
+  // storage refused did not change, so the putting back may still give the old one back
+  for (const [k] of took) touched.note(key, k);
+  return took.length === Object.keys(patch).length;
 }
 
 /** What forgetting a project's choices did: whether any changed, and how to put them back as they were. */
 export interface Forgot {
   changed: boolean;
-  undo: () => void;
+  /** Puts back what was forgotten, and says whether this Mac kept it: storage can refuse a write (full or blocked) without a word, so
+   *  the choices are read back, and a false means they are still forgotten, which whoever holds this must not lose track of (the
+   *  person's choices are in it, CodeRabbit's finding on PR 151). It puts back only what the forgetting removed, and of that only what
+   *  the person has neither set nor reset since, so a later try never overwrites a choice made in between, nor brings back one that was
+   *  reset, nor one that stayed and was cleared (CodeRabbit's findings on PR 160). */
+  undo: () => boolean;
 }
-const NOTHING_FORGOTTEN: Forgot = { changed: false, undo: () => {} };
+export const NOTHING_FORGOTTEN: Forgot = { changed: false, undo: () => true };
 
 /** Forgets project `project`'s own choices, as when its folder is removed from the list (sessions/removeFromList.ts): they are kept by
  *  the folder's path, so ones left behind would be inherited by whatever is checked out at that path next (item 99c). An own
@@ -196,7 +231,9 @@ export function forgetProjectSource(project: string): Forgot | null {
   const keep: ProjectSource | undefined = own.autoPull === false ? { autoPull: false } : undefined;
   // an own "off" and nothing else is already what is kept
   if (keep && Object.keys(own).length === 1) return NOTHING_FORGOTTEN;
-  const was = read(PROJECTS_KEY);
+  // what this takes away, and so all that a putting back has to give: what stays was not taken, and the person may clear it meanwhile
+  const gone: Record<string, unknown> = { ...own };
+  if (keep) delete gone.autoPull;
   if (keep) all[key] = keep;
   else delete all[key];
   const text = JSON.stringify(all);
@@ -205,12 +242,29 @@ export function forgetProjectSource(project: string): Forgot | null {
   if (read(PROJECTS_KEY) !== text) return null;
   merged.delete(key);
   listeners.emit();
+  touched.begin(key);
   return {
     changed: true,
+    // What was taken goes back, under whatever the project has now, and not the whole record as it was: a try later in the run
+    // (sessions/removeFromList.ts) must not undo what the person changed for another project meanwhile, nor for this one, nor bring back
+    // a choice of this one that the person reset or cleared (`touched`).
     undo: () => {
-      write(PROJECTS_KEY, was ?? "{}");
+      const now = { ...allProjectSource() };
+      const back = Object.fromEntries(Object.entries(gone).filter(([k]) => !touched.has(key, k)));
+      if (!Object.keys(back).length) {
+        touched.end(key);
+        return true;
+      }
+      const want = { ...back, ...now[key] } as ProjectSource;
+      // written as every setter writes it (checked, each entry in its own order), so a putting back of all of it is the text it was
+      write(PROJECTS_KEY, JSON.stringify(parseProjectSource(JSON.stringify({ ...now, [key]: want }))));
       merged.delete(key);
       listeners.emit();
+      // read back through the parser, which is what every reader does, so an entry it would drop (too many projects) is not told as kept
+      const kept = projectSource(project) as Record<string, unknown>;
+      const done = Object.entries(want).every(([k, v]) => kept[k] === v);
+      if (done) touched.end(key);
+      return done;
     },
   };
 }

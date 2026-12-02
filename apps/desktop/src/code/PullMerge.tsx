@@ -28,8 +28,9 @@ export function firstMethod(want: MergeMethod, allowed: readonly MergeMethod[]):
 
 /** The project folders whose choices `row`'s request follows: every checkout of its repository the person has (two clones are two
  *  projects, each with choices of its own, which a Tasks row, being the repository's, cannot tell apart), or the one folder it was made
- *  for. Item 99c. */
-const choosing = (row: Pick<BoardRow, "folder" | "folders">): readonly string[] => (row.folders?.length ? row.folders : [row.folder]);
+ *  for when the row names no list at all. An empty list is none: no project has the repository now, so only every project's choices
+ *  apply, and not those kept for the folder the row was listed for, which has left the map. Items 99c and 99d. */
+const choosing = (row: Pick<BoardRow, "folder" | "folders">): readonly string[] => row.folders ?? [row.folder];
 
 /** The folders whose choices a request's merge follows: for a lane's request (`worktree`) the project the lane belongs to (`root`) alone,
  *  as the lane's own Merge does (Review.tsx), for any other every checkout of its repository (`choosing`). */
