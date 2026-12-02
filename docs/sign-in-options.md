@@ -25,6 +25,8 @@ The steps to turn them on in dev, and how to check, are in `docs/turning-on.md`,
 
 **Decided (2 Dec 2026): the codes go out through Resend, not Cloudflare Email Service** (`docs/decisions/2026-12-02-resend-email.md`).
 Email no longer needs the Workers Paid plan, and Resend is one more company that handles each address and code it sends.
+The owner also chose Resend's free plan for the pilot, not Pro, so the API's cap on codes was lowered to fit it, from 300
+a day to 50 (`docs/turning-on.md`, "Email sign-in (E1)").
 The paragraphs below are the recommendation as it was made on 24 Nov 2026.
 
 Codes by email first, Apple second. Codes by email reach owners and helpers on every device at almost no cost, on
@@ -39,13 +41,13 @@ verified email becomes the person's identity, as Apple's verified email is match
 
 **Built, off until the owner turns it on (24 Nov 2026).** The backend has it as that paragraph says, with the code kept
 as an HMAC rather than a plain hash (six digits have only a million values), at most ten codes an address in any 24
-hours asked from one network and thirty from all of them, and at most twenty a day from one network and three hundred a
-day in all (24 Nov 2026): `POST /v1/auth/email/code`, and `POST /v1/auth/exchange` with `provider: "email"` (`docs/pilot-api.md`,
+hours asked from one network and thirty from all of them, and at most twenty a day from one network and fifty a day in
+all (three hundred as built on 24 Nov 2026, lowered on 2 Dec 2026): `POST /v1/auth/email/code`, and `POST /v1/auth/exchange` with `provider: "email"` (`docs/pilot-api.md`,
 "Signing in by email"). Both answer `email_not_configured` in every environment today. Turning it on needs:
 
 - the owner's yes;
-- a Resend account, and which plan: the free one sends at most 100 emails a day, fewer than the three hundred codes a day
-  the API allows;
+- a Resend account, on the free plan the owner chose on 2 Dec 2026: at most 100 emails a UTC day and 3,000 a month, which
+  the API's fifty codes a day fits (Pro, if it is wanted later, needs the cap raised first);
 - a domain the owner controls, verified in Resend, and the sender's address on it and name, which owners see.
 
 Then the environment gets the secret `RESEND_API_KEY`, a key with sending access only, the sender's address and name, and
