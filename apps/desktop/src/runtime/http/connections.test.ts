@@ -82,7 +82,7 @@ function serveVault(api: FakeApi, served: ServedShops | null) {
     [SHOP_A.id]: { signIns: [signInJson({ id: "signin-a" })], outposts: [outpostJson({ id: "outpost-a" }), outpostJson({ id: "cloud-a", name: "Cloud outpost", kind: "cloud", status: "asleep", lastHeartbeatAt: null })] },
     [SHOP_B.id]: { signIns: [signInJson({ id: "signin-b" })], outposts: [] },
   };
-  const tenantOf = (req: Recorded): string | FakeAnswer => {
+  const tenantOf = (req: Recorded): string | Exclude<FakeAnswer, string> => {
     if (req.bearer?.startsWith("access-")) return SIGNED_IN;
     const held = req.bearer ? served?.tokens.get(req.bearer) : undefined;
     if (!held || served?.refused.has(req.bearer!)) return { status: 401, json: { error: "unauthorized" } };

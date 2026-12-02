@@ -77,7 +77,7 @@ describe("masking properties from the security reads", () => {
 
   it("keeps ordinary references and prose readable for arbitrary names", () => {
     fc.assert(fc.property(fc.array(fc.constantFrom(...Array.from("abcdefghijklmnopqrstuvwxyz")), { minLength: 1, maxLength: 30 }).map((s) => s.join("")), (name) => {
-      const text = `the token is in the vault\npassword: see ${name}\nTOKEN=${"${"}${name.toUpperCase()}_TOKEN}\nsk-css-${name}-styles`;
+      const text = `the token is in the vault\npassword: see ${name}\nTOKEN=\${${name.toUpperCase()}_TOKEN}\nsk-css-${name}-styles`;
       expect(maskSecrets(text)).toBe(text);
     }), propertyOptions);
   });

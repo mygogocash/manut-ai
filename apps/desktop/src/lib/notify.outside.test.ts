@@ -118,7 +118,7 @@ describe("what goes to the system", () => {
     const { showNote } = await load();
     let n = 0;
     for (const kind of ["money", "public_post", "payment_confirmation", "command", "wire_transfer", ""]) await showNote(ask(kind, {}, `r-${(n += 1)}@1`));
-    expect(h.sent.map((s) => s.actionTypeId)).toEqual(new Array(6).fill("manut:look_first+later"));
+    expect(h.sent.map((s) => s.actionTypeId)).toEqual(Array.from({ length: 6 }, () => "manut:look_first+later"));
     expect(h.types.every((t) => t.id === "manut:look_first+later" && t.actions.every((a) => a.id !== "approve"))).toBe(true);
   });
 

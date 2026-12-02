@@ -194,7 +194,7 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
   const [asked, setAsked] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   // Where the page runs does not change while it is open.
-  const here = useMemo(frameHere, []);
+  const here = useMemo(() => frameHere(), []);
   const fromEvents = useChangedFiles(chat);
   // The folder is the truth where the shell can read it; the chat's events are the hint to read again, and the files shown where it cannot.
   const mark = changeMark(chat);

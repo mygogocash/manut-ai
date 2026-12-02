@@ -163,6 +163,20 @@ describe("a push to main or a pilot branch after the lead merged an item", () =>
     ]);
   });
 
+  // An item branch's run checks Rust on Linux alone (item 201), so a Rust change it carried is new to the macOS halves on
+  // the branch it went into, measured from that branch's own last green commit (CodeRabbit's finding on #191).
+  it("still runs Rust when Rust changed since its own last green commit, though the nearer item's run checked it", async () => {
+    const { api } = github({
+      // fewer files since the item than since its own, so the item is the nearer starting point
+      changed: files("apps/desktop/src-tauri/src/lane.rs", "docs/plan.md", "docs/handoff.md"),
+      changedBy: { [ITEM]: files("docs/plan.md") },
+      elsewhere: [["pilot/week-1", BASE], ["feat/lane", ITEM]],
+    });
+    const { areas, why } = await decide(push, {}, api);
+    assert.ok(areas.rust, why);
+    assert.match(why, /nearer than its own last green one\. Rust runs too: Rust changed since aaaaaaa, its own last green commit, whose run checked every leg/);
+  });
+
   it("keeps its own last green commit when no other green commit it holds has fewer files since it", async () => {
     const C = "c".repeat(40);
     const D = "d".repeat(40);

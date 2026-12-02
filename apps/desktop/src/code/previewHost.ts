@@ -59,7 +59,7 @@ export class TauriPreviewHost implements PreviewHost {
       raw = await invoke<unknown>("preview_read", { cwd: dir });
     } catch (e) {
       // a shell older than the preview has no such command: it cannot run one
-      throw new Error(/not found/i.test(word(e)) ? "unsupported" : word(e));
+      throw new Error(/not found/i.test(word(e)) ? "unsupported" : word(e), { cause: e });
     }
     const p = readProject(raw);
     if (!p) throw new Error("unsupported");
@@ -76,7 +76,7 @@ export class TauriPreviewHost implements PreviewHost {
     try {
       return await invoke<number>("preview_start", { cwd: dir, argv, package: packageJson, env, onEvent: ch });
     } catch (e) {
-      throw new Error(word(e));
+      throw new Error(word(e), { cause: e });
     }
   }
   async stop(id: number) {

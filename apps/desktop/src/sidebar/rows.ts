@@ -264,8 +264,10 @@ export function sweep(marks: RowMarks, now: number, alive: (key: string) => bool
   for (const [k, m] of Object.entries(marks)) {
     if (!alive(k)) changed = true;
     // a snooze that ran out: the row is back, from the time it was due
-    else if (m.snoozed !== undefined && m.snoozed <= now) (changed = true), kept.push([k, { back: m.snoozed }]);
-    else kept.push([k, m]);
+    else if (m.snoozed !== undefined && m.snoozed <= now) {
+      changed = true;
+      kept.push([k, { back: m.snoozed }]);
+    } else kept.push([k, m]);
   }
   return changed ? Object.fromEntries(kept) : marks;
 }
