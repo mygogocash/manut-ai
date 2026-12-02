@@ -195,9 +195,8 @@ export class BoardWatch {
         ...repos.map(async (r) => {
           try {
             const b = await board(r.source, r.repo);
-            // the row is the repository's, which every clone of it holds: each keeps its own source-control choices (code/PullMerge.tsx)
-            const clones = foldersOfRepo(this.state.folders, r.source, r.repo);
-            for (const pull of b.items) rows.push({ ...r, ...(clones.length ? { folders: clones } : {}), pull });
+            // the clones of the repository are named when the rows publish (below), not now
+            for (const pull of b.items) rows.push({ ...r, pull });
             notePulls(r.source, r.repo, b.items, at, !b.more);
           } catch (e) {
             errors.push({ source: r.source, repo: r.repo, error: e instanceof Error ? e.message : String(e) });
@@ -213,7 +212,16 @@ export class BoardWatch {
           }
         }),
       ]);
-      this.set({ rows: sortRows(rows), others: sortRows(others), errors, loading: false, at });
+      // A row is the repository's, which every clone of it holds: each keeps its own source-control choices (code/PullMerge.tsx). The
+      // clones are those the folder map names when the rows publish, and not when the repository answered: `setProjects` stores a new
+      // map and then joins the read that is running, so a clone added meanwhile (CodeRabbit's finding on PR 151) would otherwise be left
+      // out of rows that stand until the next read, and its choices not applied to them.
+      const folders = this.state.folders;
+      const rowsWithClones = rows.map((r) => {
+        const clones = foldersOfRepo(folders, r.source, r.repo);
+        return clones.length ? { ...r, folders: clones } : r;
+      });
+      this.set({ rows: sortRows(rowsWithClones), others: sortRows(others), errors, loading: false, at });
     })().finally(() => {
       this.reading = null;
     });
