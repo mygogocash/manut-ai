@@ -839,11 +839,103 @@ describe("the relay lists an address before it claims it (item 109a)", () => {
       return answer;
     });
     mac.send({ t: "hook", v: 1, id, kind: "stripe", secret: STRIPE_SECRET });
-    expect(await mac.next()).toEqual({ t: "delivery", v: 1, hook: id, id: event, event: "stripe.payment_intent.succeeded", at: expect.any(Number) });
+    // held until the claim answered, then sent after its `hook`
     expect(await mac.next()).toEqual({ t: "hook", v: 1, id });
+    expect(await mac.next()).toEqual({ t: "delivery", v: 1, hook: id, id: event, event: "stripe.payment_intent.succeeded", at: expect.any(Number) });
     expect(gap).toBe(200);
     expect((await claimOf(id)).id).toBe(id);
     expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe" } });
+  });
+
+  it("sends the Mac nothing held for a new address whose claim's answer is lost, and drops it with the address", async () => {
+    const host = await freshHost();
+    const { mac } = await connectMac(host);
+    const id = newAddress();
+    const { body } = payment();
+    let gap = 0;
+    let first = true;
+    await standIn(host, async (request, real) => {
+      const answer = await real.fetch(request);
+      if (request.method !== "PUT" || !first) return answer;
+      first = false;
+      // Stripe's retry lands once the claim is stored there, and then the claim's answer never reaches the relay
+      gap = (await deliverStripe(id, body)).status;
+      throw new Error("lost");
+    });
+    mac.send({ t: "hook", v: 1, id, kind: "stripe", secret: STRIPE_SECRET });
+    expect(await mac.next()).toEqual({ t: "error", v: 1, code: "hook_failed", id });
+    expect(gap).toBe(200);
+    const stored = await storedIn(relayStub(host.hostID));
+    expect(stored.hooks).toEqual({});
+    expect(Object.keys(stored).filter((key) => key.startsWith("held:"))).toEqual([]);
+    await vi.waitFor(async () => expect(await storedIn(hookStub(id))).toEqual({}));
+    await bare(await deliverStripe(id, body), 401);
+    // nothing for it came after the error either: the next thing the Mac hears answers its next address
+    const other = newAddress();
+    expect(await keepHook(mac, other)).toEqual({ t: "hook", v: 1, id: other });
+  });
+
+  it("leaves an address out of a ready while its first claim is out, and tells the Mac's socket as it is then how the claim ended", async () => {
+    for (const ends of [503, 200]) {
+      const host = await freshHost();
+      const first = await connectMac(host);
+      const id = newAddress();
+      let asked!: () => void;
+      const out = new Promise<void>((resolve) => (asked = resolve));
+      let answer!: (status: number) => void;
+      const answered = new Promise<number>((resolve) => (answer = resolve));
+      await standIn(host, async (request, real) => {
+        if (request.method !== "PUT") return real.fetch(request);
+        asked();
+        return (await answered) === 200 ? real.fetch(request) : new Response(null, { status: 503 });
+      });
+      first.mac.send({ t: "hook", v: 1, id, kind: "stripe", secret: STRIPE_SECRET });
+      await out;
+      // the Mac's socket is replaced while the claim is out, as after a network change
+      const second = await connectMac(host);
+      expect(second.ready.hooks).toEqual([]);
+      answer(ends);
+      if (ends === 200) {
+        expect(await second.mac.next()).toEqual({ t: "hook", v: 1, id });
+        expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe" } });
+      } else {
+        expect(await second.mac.next()).toEqual({ t: "error", v: 1, code: "hook_failed", id });
+        expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({});
+      }
+    }
+  });
+
+  it("lets go at its next alarm an address whose claim's answer never came, with what was held for it", async () => {
+    const { host, id } = await macWithHook("stripe");
+    // As if the instance that asked went (a deploy) after the claim was stored there and before its answer came.
+    await runInDurableObject(relayStub(host.hostID), (_instance, state) => state.storage.put("hooks", { [id]: { kind: "stripe", claiming: true } }));
+    const { body } = payment();
+    await bare(await deliverStripe(id, body), 200);
+    const back = await connectMac(host);
+    expect(back.ready.hooks).toEqual([]);
+    expect(Object.keys(await storedIn(relayStub(host.hostID))).filter((key) => key.startsWith("held:"))).toHaveLength(1);
+    expect(await runDurableObjectAlarm(relayStub(host.hostID))).toBe(true);
+    const stored = await storedIn(relayStub(host.hostID));
+    expect(stored.hooks).toEqual({});
+    expect(Object.keys(stored).filter((key) => key.startsWith("held:"))).toEqual([]);
+    expect(await storedIn(hookStub(id))).toEqual({});
+    await bare(await deliverStripe(id, body), 401);
+    // nothing held for it was sent, before the alarm or after: the next thing the Mac hears answers its next address
+    const other = newAddress();
+    expect(await keepHook(back.mac, other)).toEqual({ t: "hook", v: 1, id: other });
+  });
+
+  it("takes the Mac's hook again for an address whose earlier claim never answered as a new one, which the alarm then keeps", async () => {
+    const { host, mac, id } = await macWithHook("stripe");
+    await runInDurableObject(relayStub(host.hostID), (_instance, state) => state.storage.put("hooks", { [id]: { kind: "stripe", claiming: true } }));
+    expect(await keepHook(mac, id, "stripe")).toEqual({ t: "hook", v: 1, id });
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe" } });
+    expect(await runDurableObjectAlarm(relayStub(host.hostID))).toBe(true);
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe" } });
+    expect((await claimOf(id)).id).toBe(id);
+    const paid = payment();
+    await bare(await deliverStripe(id, paid.body), 200);
+    expect(((await mac.next()) as Message).id).toBe(paid.event);
   });
 
   it("handles the Mac's hook and unhook one at a time, in the order they came", async () => {
