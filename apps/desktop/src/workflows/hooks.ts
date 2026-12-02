@@ -30,8 +30,11 @@ export const HOOK_ID = /^[A-Za-z0-9_-]{43}$/;
 export const DELIVERY_ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** At most this many addresses: the relay keeps no more for one Mac. */
 export const HOOKS_MAX = 20;
-/** How long a delivery's id is remembered here: as long as the API remembers it, which is longer than it holds one. */
-export const SEEN_MS = 3 * 86_400_000;
+/**
+ * How long a delivery's id is remembered here: as long as the API remembers it (four days, past Stripe's three days of
+ * retries, item 109a), which is longer than it holds one.
+ */
+export const SEEN_MS = 4 * 86_400_000;
 /** At most this many ids remembered; the oldest go first. */
 const SEEN_MAX = 500;
 
@@ -196,7 +199,8 @@ export interface HookRoad {
 }
 
 /** What the Mac's relay link asks of the workflows (remote/host.ts): which addresses it keeps, a delivery to start, and the
- *  relay's list at each `ready` (null: the relay takes no addresses now, webhooks being off at the server). */
+ *  relay's list at each `ready` and again whenever it keeps one more (null: the relay takes no addresses now, webhooks being
+ *  off at the server). */
 export interface HookDesk {
   wanted(): ReadonlySet<string>;
   deliver(d: HookDelivery): Promise<void>;
