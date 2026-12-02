@@ -894,16 +894,19 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
   });
 
-  it("confirms a new secret once the relay kept it, and only then, so the server stops taking the one before it (item 109b)", async () => {
+  it("leaves the confirm of a new secret to the page that shows it, and confirms Stripe's once the relay kept it (item 109b)", async () => {
     const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
     const r = road();
     const made = await t.wf.makeHook("nightly.json", r.road);
     if (!made.ok) throw new Error("not made");
     // a new address has no secret before it to stop
     expect(r.confirmed).toEqual([]);
-    expect((await t.wf.newHookSecret("nightly.json", r.road)).ok).toBe(true);
-    expect(r.confirmed).toEqual([made.id]);
-    // an answer that did not come, or a refusal, confirms nothing: the server keeps taking the secret GitHub has
+    // Only the Workflows page holds a new secret, so only it knows the person saw it (WorkflowsPage.tsx `askNewSecret`).
+    // Confirmed here, a person who opened another page while the answer was slow never saw the secret, the server dropped
+    // the one GitHub signs with, and every delivery got 401 while the card said Ready.
+    expect(await t.wf.newHookSecret("nightly.json", r.road)).toMatchObject({ ok: true, id: made.id });
+    expect(r.confirmed).toEqual([]);
+    // an answer that did not come, or a refusal, has no secret to show either
     for (const answer of ["timeout", "down", "hook_failed"] as const) {
       const quiet = road(answer);
       expect(await t.wf.newHookSecret("nightly.json", quiet.road)).toEqual({ ok: false, why: answer });

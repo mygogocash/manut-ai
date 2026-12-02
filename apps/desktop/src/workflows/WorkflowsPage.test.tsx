@@ -6,9 +6,11 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { keptOf, WorkflowsView, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
+import type { HookRoad } from "./hooks";
+import type { HookMade } from "./runner";
 
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
@@ -388,6 +390,57 @@ describe("Settings › Workflows", () => {
         expect(words(unreadable)).not.toMatch(/wf\.hook\./);
         expect(words(unreadable)).toContain(t("wf.hook.unreadable.stripe"));
       }
+    });
+  });
+
+  describe("a new GitHub secret, confirmed only once this page has shown it (item 109b)", () => {
+    const ID = "A".repeat(42) + "w";
+    const SECRET = "test-only-shown-secret-0123456789";
+    /** The page's side of New secret, with the server's answer held until `answer`, and the page closed by `close`. */
+    function press() {
+      const notes: [string, HookNote | null][] = [];
+      const confirmed: string[] = [];
+      const road: HookRoad = { keep: async () => "kept", drop: noop, confirm: (id) => void confirmed.push(id) };
+      let isOpen = true;
+      let answer: (made: HookMade) => void = noop;
+      const asked = askNewSecret("pr.json", {
+        newHookSecret: () => new Promise<HookMade>((resolve) => (answer = resolve)),
+        road,
+        open: () => isOpen,
+        note: (file, next) => void notes.push([file, next]),
+      });
+      return { notes, confirmed, asked, answer: (made: HookMade) => answer(made), close: () => (isOpen = false) };
+    }
+
+    it("tells the server the person holds the new secret once the page shows it", async () => {
+      const p = press();
+      expect(p.notes).toEqual([["pr.json", { busy: true }]]);
+      p.answer({ ok: true, id: ID, secret: SECRET });
+      await p.asked;
+      expect(p.notes.at(-1)).toEqual(["pr.json", { secret: SECRET }]);
+      expect(p.confirmed).toEqual([ID]);
+    });
+
+    it("confirms nothing when the person left the page before the answer came, so the secret GitHub has keeps working", async () => {
+      const p = press();
+      p.close();
+      p.answer({ ok: true, id: ID, secret: SECRET });
+      await p.asked;
+      expect(p.notes).toEqual([["pr.json", { busy: true }]]);
+      expect(p.confirmed).toEqual([]);
+    });
+
+    it("confirms nothing for a refusal, or for an answer with no secret to show", async () => {
+      const refused = press();
+      refused.answer({ ok: false, why: "timeout" });
+      await refused.asked;
+      expect(refused.notes.at(-1)).toEqual(["pr.json", { why: "timeout" }]);
+      expect(refused.confirmed).toEqual([]);
+      const empty = press();
+      empty.answer({ ok: true, id: ID, secret: null });
+      await empty.asked;
+      expect(empty.notes.at(-1)).toEqual(["pr.json", { why: "hook_failed" }]);
+      expect(empty.confirmed).toEqual([]);
     });
   });
 });

@@ -547,20 +547,21 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (after[id]) saveHooks({ ...after, [id]: { ...after[id], kept: true } });
       return { ok: true, id, secret };
     },
-    /** A GitHub address's new secret, made here and shown once. The old one stops working at the server once this Mac confirms
-     *  it holds the new one, which it does as the relay's answer comes (item 109b): an answer lost on the way leaves the
-     *  address taking the secret GitHub has, and a later new secret is again checked beside that one. */
+    /** A GitHub address's new secret, made here and shown once. It is not confirmed here (item 109b): the old one stops working
+     *  at the server only once the page that shows the new one has shown it (WorkflowsPage.tsx `askNewSecret`), since the
+     *  page holds the secret, and a page that closed meanwhile shows nobody anything. An answer lost on the way, or one no
+     *  page showed, leaves the address taking the secret GitHub has, and a later new secret is again checked beside it. */
     async newHookSecret(file: string, road: HookRoad): Promise<HookMade> {
       const hit = bindingOf(readHookBindings(), file);
       if (!hit || hookKind(hit.binding.event) !== "github") return { ok: false, why: "gone" };
       const secret = newGitHubSecret();
       const answer = await road.keep(hit.id, "github", secret);
       if (answer !== "kept") return { ok: false, why: answer };
-      road.confirm(hit.id);
       return { ok: true, id: hit.id, secret };
     },
-    /** The signing secret the person pasted from Stripe, for the Stripe address bound to `file`. Confirmed once kept, as a
-     *  GitHub one is: the person has Stripe's new secret in hand, so the one before it stops working at the server. */
+    /** The signing secret the person pasted from Stripe, for the Stripe address bound to `file`. Confirmed once kept in time,
+     *  with no page to wait for: the person typed Stripe's new secret, so they hold it, and the one before it stops working
+     *  at the server (item 109b). */
     async keepStripeSecret(file: string, secret: string, road: HookRoad): Promise<HookRefusal | null> {
       const hit = bindingOf(readHookBindings(), file);
       if (!hit || hookKind(hit.binding.event) !== "stripe") return "gone";

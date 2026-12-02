@@ -72,7 +72,8 @@ async function setup(probe: "on" | "off" | "unknown" = "on") {
       onPushGone: (device) => events.push(`gone ${device}`),
       onHooks: (ids) => events.push(`hooks ${ids === null ? "none" : ids.join(",")}`),
       onDelivery: (d) => events.push(`delivery ${d.hook} ${d.id} ${d.event} ${d.at}`),
-      onHookAnswer: (id, answer) => events.push(`answer ${id} ${answer}`),
+      onHookAnswer: (id, answer, ask) => events.push(`answer ${id} ${answer}${ask === null ? "" : ` ${ask}`}`),
+      onConfirmed: (id, ask) => events.push(`confirmed ${id} ${ask}`),
       onUnreadable: (ids) => events.push(`unreadable ${ids.join(",")}`),
     },
   });
@@ -266,24 +267,28 @@ describe("the relay link", () => {
 
   it("carries webhook addresses (item 109): the relay's list at ready, a hook's answer, deliveries, and what the Mac says back", async () => {
     const ID = "A".repeat(42) + "w";
+    const ASK = "Q".repeat(21) + "w";
     const t = await setup();
     // a hook asked for before the socket is up is not sent, and not kept to send later: the secret goes once or not at all
-    expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789")).toBe(false);
+    expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789", ASK)).toBe(false);
     t.link.start();
     await t.handshake([], [ID, "not-an-address"]);
     expect(t.events).toContain(`hooks ${ID}`);
     // the list comes after the link is up, so an address the Mac no longer keeps can be let go at once
     expect(t.events.indexOf(`hooks ${ID}`)).toBeGreaterThan(t.events.indexOf("ready"));
-    expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789")).toBe(true);
-    expect(t.link.keepHook("short", "github", "test-only-secret-0123456789")).toBe(false);
+    expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789", ASK)).toBe(true);
+    expect(t.link.keepHook("short", "github", "test-only-secret-0123456789", ASK)).toBe(false);
+    expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789", "not a version")).toBe(false);
     t.link.dropHook(ID);
     t.link.taken(ID, "evt_1");
     expect(t.last().texts().slice(-3)).toEqual([
-      { t: "hook", v: 1, id: ID, kind: "github", secret: "test-only-secret-0123456789" },
+      { t: "hook", v: 1, id: ID, kind: "github", secret: "test-only-secret-0123456789", ask: ASK },
       { t: "unhook", v: 1, id: ID },
       { t: "taken", v: 1, hook: ID, id: "evt_1" },
     ]);
-    t.last().receive({ t: "hook", v: 1, id: ID });
+    // item 109b: an answer names the ask it answers; one that names none it could have made is heard with none
+    t.last().receive({ t: "hook", v: 1, id: ID, ask: ASK });
+    t.last().receive({ t: "hook", v: 1, id: ID, ask: "not a version" });
     t.last().receive({ t: "error", v: 1, code: "hook_limit", id: ID });
     // an error that names no address, or one this link does not know, is not a hook's answer
     t.last().receive({ t: "error", v: 1, code: "device_limit" });
@@ -293,6 +298,7 @@ describe("the relay link", () => {
     t.last().receive({ t: "delivery", v: 1, hook: ID, id: "evt 2", event: "stripe.payment_intent.succeeded", at: 1 });
     t.last().receive({ t: "delivery", v: 1, hook: ID, id: "evt_3", event: "github.push", at: 1 });
     expect(t.events.filter((e) => e.startsWith("answer") || e.startsWith("delivery"))).toEqual([
+      `answer ${ID} kept ${ASK}`,
       `answer ${ID} kept`,
       `answer ${ID} hook_limit`,
       `delivery ${ID} evt_1 stripe.payment_intent.succeeded 1800000000`,
@@ -308,16 +314,17 @@ describe("the relay link", () => {
     const before = t.last().sent.length;
     t.link.dropHook("A".repeat(42) + "w");
     t.link.taken("A".repeat(42) + "w", "evt_1");
-    t.link.confirmHook("A".repeat(42) + "w");
+    expect(t.link.confirmHook("A".repeat(42) + "w", "Q".repeat(21) + "w")).toBe(false);
     expect(t.last().sent.length).toBe(before);
   });
 
   it("hears which addresses' secrets the server cannot open, at ready and whenever that changes, and confirms a new secret (item 109b)", async () => {
     const ID = "A".repeat(42) + "w";
     const OTHER_ID = "B".repeat(42) + "g";
+    const ASK = "Q".repeat(21) + "w";
     const t = await setup();
-    // not up: a confirm is not kept to send later (the server then drops the old secret at the new one's first use)
-    t.link.confirmHook(ID);
+    // not up: the link keeps no confirm to send later; the host does, until the relay says it was settled (host.ts)
+    expect(t.link.confirmHook(ID, ASK)).toBe(false);
     t.link.start();
     await t.handshake([], [ID, OTHER_ID], { unreadable: [ID, "not-an-address"] });
     const said = () => t.events.filter((e) => e.startsWith("unreadable"));
@@ -329,9 +336,17 @@ describe("the relay link", () => {
     t.last().receive({ t: "unreadable", v: 1, ids: [] });
     t.last().receive({ t: "unreadable", v: 1 });
     expect(said()).toEqual([`unreadable ${ID}`, `unreadable ${OTHER_ID}`, "unreadable "]);
-    t.link.confirmHook(ID);
-    t.link.confirmHook("short");
-    expect(t.last().texts().filter((m) => m.t === "confirm")).toEqual([{ t: "confirm", v: 1, id: ID }]);
+    expect(t.link.confirmHook(ID, ASK)).toBe(true);
+    expect(t.link.confirmHook("short", ASK)).toBe(false);
+    expect(t.link.confirmHook(ID, "not a version")).toBe(false);
+    expect(t.last().texts().filter((m) => m.t === "confirm")).toEqual([{ t: "confirm", v: 1, id: ID, ask: ASK }]);
+    // item 109b: the relay's word that the address's object settled a confirm names the version it settled, and only a
+    // word naming an address and a version the Mac could have made is heard
+    t.last().receive({ t: "confirmed", v: 1, id: ID, ask: ASK });
+    t.last().receive({ t: "confirmed", v: 1, id: ID, ask: "not a version" });
+    t.last().receive({ t: "confirmed", v: 1, id: "short", ask: ASK });
+    t.last().receive({ t: "confirmed", v: 1, id: ID });
+    expect(t.events.filter((e) => e.startsWith("confirmed"))).toEqual([`confirmed ${ID} ${ASK}`]);
     // every ready says it again, none when it names none, and a relay that takes no addresses names none it cannot open
     t.last().drop(1006);
     t.clock.advance(1_000);

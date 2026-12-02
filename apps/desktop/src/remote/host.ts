@@ -57,7 +57,7 @@ import type { MachineMoves } from "./moves";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
 import { machineText } from "./manage";
-import type { HookAnswer, HookDelivery, HookDesk, HookKind, HookRoad } from "../workflows/hooks";
+import { type HookAnswer, type HookDelivery, type HookDesk, type HookKind, type HookRoad, newHookAsk } from "../workflows/hooks";
 
 /** How long the card waits for the relay to answer a `hook` before saying no answer came. */
 export const HOOK_ANSWER_MS = 15_000;
@@ -203,8 +203,15 @@ export class RemoteMac {
   #hooks: readonly string[] | null | undefined = undefined;
   /** Item 109b: the relay's last word on which addresses' secrets the server cannot open, while its link is up. */
   #unreadable: readonly string[] = [];
-  /** The card's `hook` waiting for the relay's answer, by address. */
-  readonly #hookWaits = new Map<string, (answer: HookAnswer) => void>();
+  /** The card's `hook` waiting for the relay's answer, by address, with the version it named (item 109b): only the answer
+   *  that names it ends the wait. */
+  readonly #hookWaits = new Map<string, { ask: string; finish: (answer: HookAnswer) => void }>();
+  /** Item 109b: by address, the version of the last `hook` the relay kept while its card still waited, which `confirm`
+   *  names. */
+  readonly #keptAsks = new Map<string, string>();
+  /** Item 109b: by address, the confirms the relay has not yet said `confirmed` to. Each is sent again at every `ready`,
+   *  and before that address's next `hook`, until it does; for this app's life. */
+  readonly #confirms = new Map<string, string>();
   /** Deliveries are handed to the workflows one at a time. */
   #deliveries: Promise<void> = Promise.resolve();
 
@@ -256,30 +263,47 @@ export class RemoteMac {
     const relay = this.#relay;
     if (!relay?.isReady || this.#hooks === undefined) return Promise.resolve("down");
     if (this.#hooks === null) return Promise.resolve("hooks_off");
+    // item 109b: this ask's own version, which the relay's answer names
+    const ask = newHookAsk();
     return new Promise((resolve) => {
       // a second ask for the same address ends the first's wait
-      this.#hookWaits.get(id)?.("timeout");
+      this.#hookWaits.get(id)?.finish("timeout");
+      this.#keptAsks.delete(id);
       let timer: unknown = null;
       const finish = (answer: HookAnswer) => {
-        if (this.#hookWaits.get(id) !== finish) return;
+        if (this.#hookWaits.get(id)?.finish !== finish) return;
         this.#hookWaits.delete(id);
         if (timer !== null) this.#timers.clear(timer);
+        if (answer === "kept") this.#keptAsks.set(id, ask);
         resolve(answer);
       };
-      this.#hookWaits.set(id, finish);
+      this.#hookWaits.set(id, { ask, finish });
       timer = this.#timers.set(() => finish("timeout"), HOOK_ANSWER_MS);
-      if (!relay.keepHook(id, kind, secret)) finish("down");
+      // A confirm the relay has not taken yet goes first, so the secret it names is settled before this one replaces it;
+      // the relay handles the two in the order they came.
+      const confirming = this.#confirms.get(id);
+      if (confirming !== undefined) relay.confirmHook(id, confirming);
+      if (!relay.keepHook(id, kind, secret, ask)) finish("down");
     });
   }
 
   /** Item 109: lets webhook address `id` go at the relay now while its link is up; otherwise its next `ready` does. */
   dropHook(id: string): void {
+    this.#keptAsks.delete(id);
+    this.#confirms.delete(id);
     this.#relay?.dropHook(id);
   }
 
-  /** Item 109b: this Mac holds the new secret the relay kept for address `id`; see HookRoad `confirm`. */
+  /** Item 109b: the person was shown the new secret the relay kept for address `id`; see HookRoad `confirm`. It names the
+   *  version of the `hook` that was kept in time, and is kept until the relay says `confirmed`: a confirm lost on the way
+   *  (the socket dropped, or the address's object did not answer) would leave the server taking the secret before for as
+   *  long as the new one is not used, so it is sent again at each `ready` until then. */
   confirmHook(id: string): void {
-    this.#relay?.confirmHook(id);
+    const ask = this.#keptAsks.get(id);
+    if (ask === undefined) return;
+    this.#keptAsks.delete(id);
+    this.#confirms.set(id, ask);
+    this.#relay?.confirmHook(id, ask);
   }
 
   /** The road the Workflows card asks the relay through (item 109). */
@@ -294,28 +318,33 @@ export class RemoteMac {
   /** The relay's answer to a `hook`. A `kept` one adds its address to the relay's list as this page holds it (item 109a):
    *  the list otherwise changes only at a `ready`, so a card whose address was made, or given Stripe's secret, a moment ago
    *  read as lost at the server, and one who followed its advice stopped a working address. The workflows hear the list
-   *  again, so a binding whose answer came after its card stopped waiting is marked kept too. Its seal is new, so it is no
-   *  longer one the server cannot open (the relay clears its own mark then, item 109b).
+   *  again, so a binding whose answer came after its card stopped waiting is marked kept too.
    *
    *  A `kept` that comes for an address the workflows no longer keep is let go at once (item 109b): a new address whose
    *  answer came after the card stopped waiting was forgotten here, and nobody holds the secret it was kept with. Left, it
-   *  would stay at the server until the next `ready`. */
-  #onHookAnswer(id: string, answer: HookAnswer): void {
+   *  would stay at the server until the next `ready`.
+   *
+   *  Only the answer that names the waiting ask's version ends that wait (item 109b): one that came late for an earlier
+   *  ask is not taken as this one's, or the card would show a secret the server may not keep. And a `kept` does not take
+   *  the address off the list of those whose card asks for a secret: the relay does, once the Mac confirms the person was
+   *  shown the new one, since a late one showed nobody anything. */
+  #onHookAnswer(id: string, answer: HookAnswer, ask: string | null): void {
     const listed = this.#hooks;
     const desk = this.#deps.hooks;
     if (answer === "kept" && desk && !desk.wanted().has(id)) {
       this.#relay?.dropHook(id);
-    } else if (answer === "kept") {
-      const added = !!listed && !listed.includes(id);
-      const opened = this.#unreadable.includes(id);
-      if (added) {
-        this.#hooks = [...listed, id];
-        desk?.listed(this.#hooks);
-      }
-      if (opened) this.#unreadable = this.#unreadable.filter((u) => u !== id);
-      if (added || opened) this.#changed();
+    } else if (answer === "kept" && !!listed && !listed.includes(id)) {
+      this.#hooks = [...listed, id];
+      desk?.listed(this.#hooks);
+      this.#changed();
     }
-    this.#hookWaits.get(id)?.(answer);
+    const wait = this.#hookWaits.get(id);
+    if (wait !== undefined && ask !== null && wait.ask === ask) wait.finish(answer);
+  }
+
+  /** Item 109b: the relay has done what it can with a confirm, which is sent no more. */
+  #onConfirmed(id: string, ask: string): void {
+    if (this.#confirms.get(id) === ask) this.#confirms.delete(id);
   }
 
   /** Item 109b: the relay's whole list of addresses whose secret the server cannot open, at a `ready` and when it changes. */
@@ -324,13 +353,21 @@ export class RemoteMac {
     this.#changed();
   }
 
-  /** The relay's list at a `ready`: an address the workflows no longer keep is let go there, then the workflows hear the list. */
+  /** The relay's list at a `ready`: an address the workflows no longer keep is let go there, then the workflows hear the list.
+   *  Each confirm the relay has not said `confirmed` to is sent again (item 109b); one for an address it no longer lists
+   *  has nothing left to settle. */
   #onHooks(ids: readonly string[] | null): void {
     this.#hooks = ids;
     const desk = this.#deps.hooks;
     if (ids && desk) {
       const wanted = desk.wanted();
       for (const id of ids) if (!wanted.has(id)) this.#relay?.dropHook(id);
+    }
+    if (ids) {
+      for (const [id, ask] of [...this.#confirms]) {
+        if (ids.includes(id)) this.#relay?.confirmHook(id, ask);
+        else this.#confirms.delete(id);
+      }
     }
     desk?.listed(ids);
     this.#changed();
@@ -352,7 +389,7 @@ export class RemoteMac {
   }
 
   #endHookWaits(): void {
-    for (const finish of [...this.#hookWaits.values()]) finish("down");
+    for (const { finish } of [...this.#hookWaits.values()]) finish("down");
   }
 
   subscribe(listener: (snapshot: RemoteSnapshot) => void): () => void {
@@ -433,7 +470,8 @@ export class RemoteMac {
         onPushGone: (device) => this.#pushGone(device),
         onHooks: (ids) => this.#onHooks(ids),
         onDelivery: (delivery) => this.#onDelivery(relay, delivery),
-        onHookAnswer: (id, answer) => this.#onHookAnswer(id, answer),
+        onHookAnswer: (id, answer, ask) => this.#onHookAnswer(id, answer, ask),
+        onConfirmed: (id, ask) => this.#onConfirmed(id, ask),
         onUnreadable: (ids) => this.#onUnreadable(ids),
       },
     });

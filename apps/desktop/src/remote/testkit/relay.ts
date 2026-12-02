@@ -120,9 +120,11 @@ export class FakeRelay {
   hooks: string[] | null = null;
   /** Item 109: whether a `hook` is answered at all, for the card's wait running out. */
   answerHooks = true;
-  /** Item 109b: those of `hooks` whose secret the server cannot open, said at `ready` when there is one; a `hook` kept
-   *  takes its address off, as the real relay's mark is cleared by a claim that holds. */
+  /** Item 109b: those of `hooks` whose card should ask for a secret, said at `ready` when there is one; a `confirm` takes its
+   *  address off, as the real relay's mark goes once the address's object settled the secret the Mac confirmed. */
   unreadable: string[] = [];
+  /** Item 109b: whether a `confirm` is answered `confirmed`, for one lost on the way. */
+  answerConfirms = true;
   #mac: MacEnd | null = null;
   #phones = new Set<PhoneEnd>();
   #nextStream = 7;
@@ -217,10 +219,16 @@ export class FakeRelay {
       } else if (message.t === "close" && typeof message.stream === "number") {
         for (const phone of this.#phones) if (phone.stream === message.stream) phone.shut(1000, "closed");
       } else if (message.t === "hook" && typeof message.id === "string" && this.answerHooks) {
-        if (this.hooks === null) return socket.deliver(JSON.stringify({ t: "error", v: 1, code: "hooks_off", id: message.id }));
+        const ask = typeof message.ask === "string" ? { ask: message.ask } : {};
+        if (this.hooks === null) return socket.deliver(JSON.stringify({ t: "error", v: 1, code: "hooks_off", id: message.id, ...ask }));
         if (!this.hooks.includes(message.id)) this.hooks.push(message.id);
-        this.unreadable = this.unreadable.filter((id) => id !== message.id);
-        socket.deliver(JSON.stringify({ t: "hook", v: 1, id: message.id }));
+        socket.deliver(JSON.stringify({ t: "hook", v: 1, id: message.id, ...ask }));
+      } else if (message.t === "confirm" && typeof message.id === "string" && typeof message.ask === "string" && this.answerConfirms) {
+        if (this.unreadable.includes(message.id)) {
+          this.unreadable = this.unreadable.filter((id) => id !== message.id);
+          socket.deliver(JSON.stringify({ t: "unreadable", v: 1, ids: [...this.unreadable] }));
+        }
+        socket.deliver(JSON.stringify({ t: "confirmed", v: 1, id: message.id, ask: message.ask }));
       } else if (message.t === "unhook" && typeof message.id === "string" && this.hooks) {
         this.hooks = this.hooks.filter((id) => id !== message.id);
       }
