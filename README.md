@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mygogocash/manut-ai/actions/workflows/ci.yml?query=branch%3Apilot%2Fweek-1"><img src="https://github.com/mygogocash/manut-ai/actions/workflows/ci.yml/badge.svg?branch=pilot/week-1" alt="CI"></a>
+  <a href="https://github.com/mygogocash/manut-ai/actions/workflows/ci.yml?query=branch%3Aalpha"><img src="https://github.com/mygogocash/manut-ai/actions/workflows/ci.yml/badge.svg?branch=alpha" alt="CI"></a>
   <a href="https://github.com/mygogocash/manut-ai/releases"><img src="https://img.shields.io/github/v/release/mygogocash/manut-ai?include_prereleases&label=download&color=111111" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-Apple_silicon_%2B_Intel-111111" alt="macOS, Apple silicon and Intel">
   <img src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" alt="Tauri 2">
