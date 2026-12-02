@@ -4,7 +4,7 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
 import { currentKeys, defaultKeys, forgetKeys, KEYS_KEY, resetKeys, setKeys, type Chord, type KeyAction } from "../app/keys";
 import { fixedKeys, listedKeyActions, sheetGroups } from "../app/keyList";
 import { EVERYDAY_PAGES } from "./pages";
@@ -292,6 +292,17 @@ describe("a key pressed while a row waits", () => {
     expect(recordPress(change("script"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘ or ⌃ with a key." } });
     expect(recordPress(change("details"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘, ⌃ or ⌥ with a key." } });
     expect(recordPress(change("member"), press("4", "Digit4"), false)).toMatchObject({ note: { text: "Hold Ctrl or Alt with a key." } });
+  });
+
+  it("says in Japanese that one of the keys named is held, with いずれか, which reads right with two keys as with three (the review of 99c)", () => {
+    setLang("ja");
+    expect(recordPress(change("member"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "⌘、⌃ のいずれかを押しながらキーを押してください。" } });
+    expect(recordPress(change("details"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "⌘、⌃、⌥ のいずれかを押しながらキーを押してください。" } });
+    expect(recordPress(change("details"), press("4", "Digit4"), false)).toMatchObject({ note: { text: "Ctrl、Alt のいずれかを押しながらキーを押してください。" } });
+    // the line for a family's digit, which the page shows when the key pressed was not a digit
+    expect(t("key.needsDigit", { mods: "⌘、⌃" })).toBe("⌘、⌃ のいずれかを押しながら 1〜9 の数字キーを押してください。");
+    // the sentence that asks for one of the keys to be given up first is another, and keeps どれか
+    expect(t("key.limit", { n: 4 })).toContain("どれか");
   });
 
   it("says the most keys an action can have, when one more is added", () => {

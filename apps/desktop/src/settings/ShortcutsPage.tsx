@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
 import { isMac } from "../app/shortcuts";
 import { addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, sameChord, sameKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
-import { ACTION_WORDS, FIXED_WHY, sheetGroups, type SheetGroup, type SheetRow } from "../app/keyList";
+import { ACTION_WORDS, actionHint, FIXED_WHY, sheetGroups, type SheetGroup, type SheetRow } from "../app/keyList";
 import { useKeys } from "../app/keyHints";
 import { openKeySheet } from "../keysheet/state";
 import { CloseIcon } from "../ui";
@@ -55,10 +55,6 @@ export interface ShortcutsViewProps {
   onSheet: () => void;
 }
 
-/** The note under a row that says what a family's or Stop's keys are (their rows say it themselves, since a key is not enough). A
- *  family's says on macOS that ⌥ alone does not do, as it types a character there (app/keys.ts `typesCharacter`). */
-const hintOf = (a: KeyAction, mac: boolean): Key | undefined => (isFamily(a) ? (mac ? "key.familyHintMac" : "key.familyHint") : a === "stop" ? "key.stopHint" : undefined);
-
 /** What a key needs held, in words, for the refusals that say it: ⌘, ⌃ or ⌥ on macOS, Ctrl or Alt elsewhere. A family's on macOS is ⌘ or
  *  ⌃ only, since ⌥ alone is refused there. */
 const modsWords = (mac: boolean, family: boolean): string => t(mac ? (family ? "key.mods.macFamily" : "key.mods.mac") : "key.mods.other");
@@ -69,7 +65,7 @@ function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
   const waiting = p.recording?.action === a;
   const changed = !sameKeys(chords, p.defaults[a]);
   const note = p.note?.action === a ? p.note : null;
-  const hint = hintOf(a, p.mac);
+  const hint = actionHint(a, p.mac);
   return (
     <Row title={t(ACTION_WORDS[a])} hint={hint ? t(hint) : undefined}>
       <span className="keys-cell">
