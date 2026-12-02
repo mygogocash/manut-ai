@@ -38,15 +38,18 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   99c (`fix/keys-review`, Sonnet on sub2), 109a (`fix/hooks-review`, Opus on sub2) and 110a (`fix/sims-review`, Opus on
   sub4), the points the lead's reviews of train 22 left (none a blocker; 109a comes before webhooks are turned on; 110a
   also takes the ETXTBSY test flake below); and 196 (`chore/one-pr-per-ticket`, Opus on sub4), the lead's routine under
-  the owner's two rules of 2 Dec (one pull request per ticket; alpha as the working branch). Built by the other lead
-  session: 194 (`ci/ci-result`, #145), one `CI result` job that `main`'s ruleset can require, so auto-merge waits for CI
-  (the owner's yes, 2 Dec); and 195 (`ci/alpha`), CI, the nightly build, the dev deploy and Dependabot moved to alpha.
-- Merged into alpha: #143 (2 Dec), the backlog sync editing only the board items that differ, since a sync ran out the
+  the owner's two rules of 2 Dec (one pull request per ticket; alpha as the working branch). Their pull requests: 99c
+  #151, 109a #149, 110a #154, 196 #150, each reviewed by a fresh reviewer and CodeRabbit before it merges alone. Built
+  by the other lead session: 195 (`ci/alpha`, #148), CI, the nightly build, the dev deploy and Dependabot moved to
+  alpha; until it lands a push to alpha runs no CI (pull requests into alpha do).
+- Merged into alpha (2 Dec): #143, the backlog sync editing only the board items that differ, since a sync ran out the
   owner's hourly GraphQL limit, which every session shares (checked on the real board: a run with nothing to do makes 0
-  board changes).
-- Next: 197 (`CI result` failing when an area is true but its job was skipped), after 194. Everything else waits on the
+  board changes); #145, item 194, the one `CI result` check `main`'s ruleset can require (on once a run into `main` has
+  shown it).
+- Next: 197 (`CI result` failing when an area is true but its job was skipped). Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
-  secret any pushed branch's workflow can read; it belongs in a `release` environment limited to `main`), then 191 (turn
+  secret any pushed branch's workflow can read; it belongs in a `release` environment limited to `main`) and 199 (a
+  person's review of `.github/` changes before they reach `main`), then 191 (turn
   on the second window after its checks), 192 (turn on threads started by a webhook), 193 (phone simulators checked on
   a real Mac), 181 (release signing, which frees 141b and 153j), and the rest; and the owner's call on CI's macOS
   runners (helper branches without macOS Rust, alpha keeping it).

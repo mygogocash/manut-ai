@@ -23,8 +23,9 @@
 //
 // One run per commit: a branch that CI runs on its pushes (main, pilot/*, cloud/*, and the helpers' feat/*, fix/*,
 // refactor/*, test/*, docs/*, ci/* and chore/*) is checked by that run, so the pull request's run of the same commit
-// skips every job instead of doing the work twice. A pull request from any other branch, or from a fork, has no push run
-// and is checked by its own.
+// skips every job instead of doing the work twice. A pull request from any other branch, or from a fork, has no push
+// run and is checked by its own. A pull request into main runs every job, whatever its branch: main's ruleset requires
+// that run's CI result (item 194).
 
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -122,6 +123,12 @@ export async function decide(run, payload, api) {
     if (run.event === "pull_request") {
       const pr = payload?.pull_request;
       if (!pr?.head?.sha || !pr?.base?.sha) return all("the pull request's commits could not be read");
+      // A pull request into main runs every job. main's ruleset requires this run's CI result (item 194), so the run
+      // must stand on its own. It can't be left to the push run of its branch: GitHub reads the checks of a pull
+      // request's test merge commit before its head's, so a run that skipped every job here would pass the rule
+      // whether or not the push run did (CodeRabbit's finding on #145). Nor can it be measured from main's commit: an
+      // area already failing on main would then count as passed (the lead's review, 2 Dec 2026, when main's tip was red).
+      if (pr.base.ref === "main") return all("a pull request into main runs every job, since main's ruleset requires its CI result");
       if (pr.head.repo?.full_name === run.repository && pushRuns(pr.head.ref ?? "")) {
         return { areas: flags(false), why: `No job runs here: the push to ${pr.head.ref} runs CI for this commit, and this run would repeat it.` };
       }
