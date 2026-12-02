@@ -1,10 +1,13 @@
 import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
 import { SIGNATURE_TOLERANCE_SECONDS } from "../src/connectors/stripe";
 import { keyTag, openSecret, type SealedSecret } from "../src/cred-crypto";
+import { HOOK_INDEX_NAME, HookIndexObject } from "../src/hook-index";
 import { AHEAD_MS, CLAIM_CHECK_MS, GITHUB_FRESH_MS, HookObject, SEEN_MS, STRIPE_FRESH_MS } from "../src/hook-object";
+import { hooksResealRoute } from "../src/hooks-reseal";
 import { RelayObject } from "../src/relay-object";
+import { adminFetch } from "./authenticated-fixtures";
 import { sourceWorker } from "./source-worker";
 
 /// Webhook addresses (item 109, docs/remote-access.md "Threads started by a webhook"), through the real Worker, the real
@@ -995,5 +998,124 @@ describe("a Stripe event is fresh by its own signed time (item 109a)", () => {
     await bare(await deliverStripe(id, fresh.body), 200);
     // nothing reached the Mac before this one
     expect(((await mac.next()) as Message).id).toBe(fresh.event);
+  });
+});
+
+describe("the operator seals every address's secret again after a rotation (item 109a)", () => {
+  const OPERATOR = { authorization: "Bearer test-key", "content-type": "application/json" };
+
+  function reseal(body: unknown = {}, headers: Record<string, string> = OPERATOR): Promise<Response> {
+    return adminFetch("https://api.manut.test/v1/admin/hooks/reseal", { method: "POST", headers, body: JSON.stringify(body) });
+  }
+
+  function indexStub(): DurableObjectStub {
+    return bindings.HOOK_INDEX.get(bindings.HOOK_INDEX.idFromName(HOOK_INDEX_NAME));
+  }
+
+  /// The ids in the index of addresses, in its order.
+  async function indexed(): Promise<string[]> {
+    return Object.keys(await storedIn(indexStub())).map((key) => key.slice("addr:".length));
+  }
+
+  /// Every page of the walk, from the first to the one whose `next` is null.
+  async function walk(): Promise<Record<string, unknown>[]> {
+    const pages: Record<string, unknown>[] = [];
+    let after: string | null = null;
+    do {
+      const response = await reseal(after === null ? {} : { after });
+      expect(response.status).toBe(200);
+      const page = (await response.json()) as Record<string, unknown>;
+      pages.push(page);
+      after = page.next as string | null;
+    } while (after !== null);
+    return pages;
+  }
+
+  function total(pages: Record<string, unknown>[], field: string): number {
+    return pages.reduce((sum, page) => sum + (page[field] as number), 0);
+  }
+
+  // The tests above leave their addresses in the one index, since storage here is kept from test to test, so each walk
+  // starts from an empty index and sees only its own.
+  beforeEach(() => runInDurableObject(indexStub(), (_instance, state) => state.storage.deleteAll()));
+
+  it("walks the index a page at a time, has each address seal its secret under the new key, and says when none needs the previous one", async () => {
+    const original = HookIndexObject.pageSize;
+    HookIndexObject.pageSize = 2;
+    try {
+      const ids = [(await macWithHook()).id, (await macWithHook("stripe")).id, (await macWithHook()).id];
+      expect(await indexed()).toEqual([...ids].sort());
+      // the operator's rotation
+      for (const id of ids) await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
+      const pages = await walk();
+      expect(pages).toHaveLength(2);
+      expect(total(pages, "addresses")).toBe(3);
+      expect(total(pages, "resealed")).toBe(3);
+      expect(total(pages, "remaining")).toBe(0);
+      for (const id of ids) {
+        const sealed = (await claimOf(id)).sealed;
+        expect(sealed.keyTag).toBe(await keyTag(NEW_KEY));
+        expect(JSON.stringify(sealed)).not.toContain(SECRET);
+      }
+      // every answer is counts and ids of the index only: no secret, no host id
+      expect(JSON.stringify(pages)).not.toMatch(/whsec_|test-only-hook-secret/);
+      const again = await walk();
+      expect(total(again, "current")).toBe(3);
+      expect(total(again, "resealed")).toBe(0);
+    } finally {
+      HookIndexObject.pageSize = original;
+    }
+  });
+
+  it("never reads as done while an address did not answer, and counts one no key opens apart, as needing no key that is set", async () => {
+    const silent = (await macWithHook()).id;
+    const lost = (await macWithHook()).id;
+    // its own setting is not a key, so it cannot seal and says so
+    await setSwitches(hookStub(silent), { CRED_KEY: "not-a-key", CRED_KEY_PREVIOUS: VAULT_KEY });
+    // sealed under a key neither setting holds
+    await setSwitches(hookStub(lost), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: undefined });
+    const [page] = await walk();
+    expect(page).toMatchObject({ addresses: 2, resealed: 0, current: 0, unreadable: 1, remaining: 1, next: null });
+    await setSwitches(hookStub(silent), { CRED_KEY: NEW_KEY });
+    const [after] = await walk();
+    expect(after).toMatchObject({ addresses: 2, resealed: 1, unreadable: 1, remaining: 0 });
+  });
+
+  it("is left by an address its Mac stops, and drops an id whose address holds no claim", async () => {
+    const { mac, id } = await macWithHook();
+    const kept = (await macWithHook()).id;
+    expect(await indexed()).toEqual([id, kept].sort());
+    mac.send({ t: "unhook", v: 1, id });
+    await vi.waitFor(async () => expect(await indexed()).toEqual([kept]));
+    // an id left in after a removal that failed
+    const stale = newAddress();
+    await runInDurableObject(indexStub(), (_instance, state) => state.storage.put(`addr:${stale}`, 1));
+    const [page] = await walk();
+    expect(page).toMatchObject({ addresses: 1, current: 1, remaining: 0, next: null });
+    expect(await indexed()).toEqual([kept]);
+    expect(await storedIn(hookStub(stale))).toEqual({});
+  });
+
+  it("is where an address is written before its claim: one the index cannot take is not kept, and the Mac hears hook_failed", async () => {
+    const host = await freshHost();
+    const { mac } = await connectMac(host);
+    const id = newAddress();
+    await setSwitches(hookStub(id), { HOOK_INDEX: undefined });
+    expect(await keepHook(mac, id)).toEqual({ t: "error", v: 1, code: "hook_failed", id });
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({});
+    await vi.waitFor(async () => expect(await storedIn(hookStub(id))).toEqual({}));
+    expect(await indexed()).toEqual([]);
+  });
+
+  it("is the operator's alone, takes only an id to go on after, and answers 503 while the vault has no usable key", async () => {
+    expect((await reseal({}, { "content-type": "application/json" })).status).toBe(403);
+    for (const body of [{ after: "short" }, { after: 1 }, { other: 1 }, [], "x"]) expect((await reseal(body)).status).toBe(400);
+    for (const key of [undefined, "not-a-key"]) {
+      const answer = await hooksResealRoute(new Request("https://api.test/v1/admin/hooks/reseal", { method: "POST", body: "{}" }),
+        new URL("https://api.test/v1/admin/hooks/reseal"),
+        { HOOK: bindings.HOOK, HOOK_INDEX: bindings.HOOK_INDEX, ...(key === undefined ? {} : { CRED_KEY: key }) });
+      expect(answer?.status).toBe(503);
+      expect(await answer?.json()).toEqual({ error: "vault_not_configured" });
+    }
   });
 });
