@@ -72,7 +72,7 @@ import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } f
 import type { MachineManagement, ManageDevices } from "./manage";
 import { MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
 import { MachineViews, VIEW_REQUESTS, viewAction, viewQuiet, type ViewTarget } from "./views";
-import { SIM_ACTIONS, SIM_ID, type SimAction } from "@manut/machine-client";
+import { SIM_ACTIONS, SIM_ID, type SimAction, type SimDevice, type SimListing } from "@manut/machine-client";
 import { SIM_REQUESTS, type MachineSimulators } from "./simulators";
 import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
@@ -182,9 +182,10 @@ function bytes(value: unknown): Uint8Array | null {
  *  - `tools`: beside the line, in one of the session's places for a phone simulator's tools (host.ts `BESIDE_AT_ONCE`).
  *    Listing runs `simctl list`, `adb devices` and a console look of up to 3 seconds for each of 16 emulators; a simulator's
  *    view lists first; a cold iPhone boot takes minutes and a shut down may wait a minute for adb. A listing changes nothing,
- *    and the phone sends Start, Shut down and a simulator's opening one at a time; their order against the session's other
- *    requests does not matter, since the shell takes one press at a time for each device and the view's rules hold whatever
- *    comes between.
+ *    and a session's listings share the one on its way (`#simList`, item 110b), so a session runs one at a time as it did in
+ *    the line; the phone sends Start, Shut down and a simulator's opening one at a time; their order against the session's
+ *    other requests does not matter, since the shell takes one press at a time for each device and the view's rules hold
+ *    whatever comes between.
  *  - `look`: a view's picture, beside the line with no place, so it never waits for one. It only looks, and a simulator's
  *    may wait 16 seconds on adb. It needs no place: `MachineViews` reads at most one picture of a view at a time and one a
  *    second, and a picture's later parts from memory, and a session has one view of each preview and each simulator. In a
@@ -207,6 +208,15 @@ function cursorOf(value: unknown): Cursor | null {
   return typeof journal === "string" && journal.length <= 64 && typeof seq === "number" && Number.isSafeInteger(seq) ? { journal, seq } : null;
 }
 
+/** One channel's Work session: whose it is, when it last acted (Work's grace), and its simulators' listing on its way, which
+ *  the session's other listings share (`#simList`), with the devices a Start or a Shut down of this session has ended on
+ *  while that listing looked. */
+interface WorkSession {
+  device: string;
+  last: number | null;
+  listing: { acted: Set<string>; answer: Promise<SimListing> } | null;
+}
+
 export class Server {
   readonly #deps: ServeDeps;
   readonly #projector: Projector;
@@ -216,7 +226,7 @@ export class Server {
   /** One device's passkey answers (Allow and answers to questions) are checked one at a time, so its passkey counters
    *  are stored in the order checked. */
   readonly #decisionChains = new Map<string, Promise<unknown>>();
-  readonly #workSessions = new Map<string, { device: string; last: number | null }>();
+  readonly #workSessions = new Map<string, WorkSession>();
   readonly #statusWatches = new Map<string, { device: string; session: string; last: number; value: string; newest: string | null; timer: unknown; reading: boolean }>();
   /** Set when the switch goes off: nothing that was awaiting acts after it. */
   #closed = false;
@@ -383,7 +393,7 @@ export class Server {
     const expectedVersion = name === "update" ? this.#statusWatches.get(sessionKey)?.newest : null;
     if (name === "update" && !expectedVersion) return refuse("changed");
     let session = this.#workSessions.get(sessionKey);
-    if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
+    if (!session) { session = { device, last: null, listing: null }; this.#workSessions.set(sessionKey, session); }
     const current = session;
     const may = () => {
       const denied = this.#workSessions.get(sessionKey) === current ? this.#mayAct(device, rule) : "unknown_device";
@@ -438,12 +448,19 @@ export class Server {
         const sims = this.#deps.simulators;
         if (!sims) return refuse("not_offered");
         if (name === "sim_list") {
-          const simulators = await sims.list();
+          const simulators = await this.#simList(current, sims);
           const after = may();
           return after ? refuse(after) : [{ t: "simulators", id, simulators }];
         }
         const p = payload as { simulator: string; action: SimAction };
-        const why = await sims.power(p.simulator, p.action, may);
+        let why: string | null;
+        try {
+          why = await sims.power(p.simulator, p.action, may);
+        } finally {
+          // Whatever its answer, a listing that was looking while this act ended may have seen the device before it: that
+          // listing says it busy (`#simList`).
+          current.listing?.acted.add(p.simulator);
+        }
         if (why) return refuse(why);
         current.last = this.#deps.now();
         return [{ t: "done", id }];
@@ -567,7 +584,7 @@ export class Server {
     const part = request.part as MovePart;
     const sessionKey = JSON.stringify([device, sessionId]);
     let session = this.#workSessions.get(sessionKey);
-    if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
+    if (!session) { session = { device, last: null, listing: null }; this.#workSessions.set(sessionKey, session); }
     const current = session;
     // Asked again after every wait: the person can narrow this connection, or the channel can end, at any of them.
     const may = () => (this.#workSessions.get(sessionKey) === current ? this.#mayAct(device, rule) : "unknown_device");
@@ -639,6 +656,35 @@ export class Server {
     const watch = this.#statusWatches.get(key);
     if (watch?.timer !== null && watch?.timer !== undefined) this.#deps.timers?.clear(watch.timer);
     this.#statusWatches.delete(key);
+  }
+
+  /** The simulators as a session's listing finds them, one listing at a time for each device and session (item 110b).
+   *  Listings are answered beside the line (item 110a), where a session could run one `simctl` and `adb` listing in each of
+   *  its four places (host.ts `BESIDE_AT_ONCE`) against one before, so a listing asked while one is on its way is given that
+   *  one's answer. It never waits for the next: one takes up to about 78 seconds, and two in a row would outlast the
+   *  phone's 90 (`SIM_LIST_MS`), which ends the whole session. Nor for a Start or a Shut down, which can take minutes
+   *  (item 110a). What the shared listing cannot say is a device a Start or a Shut down of this session ended on while it
+   *  looked, since it may have looked before the act: such a device is said busy, a state that offers nothing (the web card
+   *  shows it so until its next read, five seconds on), so a read asked after an act's answer is never shown the device as
+   *  it was before the act. A simulator's opening and each act read the devices again for themselves (viewsShell.ts,
+   *  simulators.rs `listed`), as they must right before they act. */
+  #simList(session: WorkSession, sims: MachineSimulators): Promise<SimListing> {
+    if (session.listing) return session.listing.answer;
+    const looking = sims.list();
+    const acted = new Set<string>();
+    const done = () => { if (session.listing === mine) session.listing = null; };
+    const mine: NonNullable<WorkSession["listing"]> = {
+      acted,
+      answer: looking.then(
+        (listing) => {
+          done();
+          return acted.size === 0 ? listing : { ...listing, devices: listing.devices.map((d): SimDevice => (acted.has(d.id) ? { ...d, state: "busy" } : d)) };
+        },
+        (error: unknown) => { done(); throw error; },
+      ),
+    };
+    session.listing = mine;
+    return mine.answer;
   }
 
   #statusFor(device: string, status: unknown): unknown {
