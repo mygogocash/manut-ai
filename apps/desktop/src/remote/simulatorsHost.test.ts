@@ -1,9 +1,10 @@
 // Item 110a: a phone's session survives a slow simulator act, through the real RemoteMac (host.ts), the real Server and the
 // test phone. A phone ends its whole session when a request is not answered within 20 seconds (machine-client
 // `REQUEST_MS`), and it polls `status` and `list` every 5, so a cold boot of minutes, or a shut down that waits a minute for
-// adb, must hold neither those nor the device's other acts behind it. The simulators and the view host are stand-ins that
-// finish when the test lets them: nothing real is started (docs/phone-simulators.md, "Tested how").
-import { decisionChallenge, fromBase64Url, toBase64Url } from "@manut/remote-channel";
+// adb, must hold neither those nor the device's other acts behind it. Item 110b: beside the line a session still runs one
+// listing at a time, as it did in it. The simulators and the view host are stand-ins that finish when the test lets them:
+// nothing real is started (docs/phone-simulators.md, "Tested how").
+import { type Channel, decisionChallenge, fromBase64Url, toBase64Url } from "@manut/remote-channel";
 import type { SimListing } from "@manut/machine-client";
 import { expect, it, vi } from "vitest";
 import { BESIDE_AT_ONCE } from "./host";
@@ -78,6 +79,14 @@ async function graced(s: Awaited<ReturnType<typeof setup>>) {
 
 const picture = (view: unknown) => ({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } });
 
+/** Devices for slow acts that fill a session's places: one each, since the shell takes one press at a time for a device.
+ *  Listings no longer fill them, since a session's listings share the one on its way (item 110b). */
+const PLACED = Array.from({ length: 6 }, (_, i) => `android:Pixel_Place_${i + 1}`);
+/** A slow Start of `PLACED[i]`, sent as request `id`. */
+const slowAct = (session: PhoneSession, i: number, id: number) => session.sendRaw({ t: "sim_power", simulator: PLACED[i], action: "boot", id });
+/** How many acts the shell was asked to do after `graced`'s Shut down. */
+const actsBegun = (s: Awaited<ReturnType<typeof setup>>) => vi.mocked(s.sims.power).mock.calls.length - 1;
+
 it("a slow Start leaves the session answering its status, its list and its other acts, and answers the Start when it ends", async () => {
   const s = await setup();
   // The first act asks for the passkey, which opens Work's grace on this session: the next acts ask for none.
@@ -124,10 +133,11 @@ it("a slow Shut down that carried the passkey leaves the same phone's Allow answ
   s.h.remote.turnOff();
 });
 
-it("answers beside the line what waits on a simulator's tools, in a place, and a picture, with none; everything that acts in order keeps its place", () => {
-  for (const tools of [{ t: "sim_list" }, { t: "sim_power", simulator: PIXEL, action: "boot" }, { t: "view_open", simulator: IPHONE }])
+it("answers beside the line what acts with a simulator's tools, in a place, and a picture or a listing, with none; everything that acts in order keeps its place", () => {
+  for (const tools of [{ t: "sim_power", simulator: PIXEL, action: "boot" }, { t: "view_open", simulator: IPHONE }])
     expect(laneOf(tools), JSON.stringify(tools)).toBe("tools");
-  for (const look of [picture("v"), { t: "view_input", view: "v", action: { kind: "picture", frame: "f", offset: 32_768 } }])
+  // A listing only looks, and a session's listings share the one on its way, so it needs no place (item 110b).
+  for (const look of [picture("v"), { t: "view_input", view: "v", action: { kind: "picture", frame: "f", offset: 32_768 } }, { t: "sim_list" }])
     expect(laneOf(look), JSON.stringify(look)).toBe("look");
   for (const inLine of [
     { t: "status" }, { t: "list" }, { t: "allow", chat: "buddy", ask: "req-1", revision: 1 }, { t: "view_open", port: 3000 },
@@ -149,10 +159,10 @@ it("answers a preview's picture and a simulator's while slow simulator work take
   await s.session.sendRaw({ ...picture(screen.view), id: 1300 });
   await waitFor(() => s.host.picture.mock.calls.length === 1);
   expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
-  // Nor a place: four slow listings after it are all begun at once.
-  s.held.list = true;
-  for (let id = 1301; id <= 1300 + BESIDE_AT_ONCE; id++) await s.session.sendRaw({ t: "sim_list", id });
-  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE);
+  // Nor a place: four slow acts after it are all begun at once.
+  s.held.power = true;
+  for (let i = 0; i < BESIDE_AT_ONCE; i++) await slowAct(s.session, i, 1301 + i);
+  await waitFor(() => actsBegun(s) === BESIDE_AT_ONCE);
   // With every place taken by them, a preview's picture, which runs no simulator tool, is answered at once all the same
   // (CodeRabbit on #154: it waited for a place, while its own 20 seconds ran).
   expect(await s.session.request(picture(preview.view), 1_000)).toMatchObject({ t: "done", picture: null });
@@ -169,34 +179,35 @@ it("answers a preview's picture and a simulator's while slow simulator work take
 
 it(`answers at most ${BESIDE_AT_ONCE} of a session's slow requests beside its line; the next waits for a place, unbegun, and the line goes on`, async () => {
   const s = await setup();
-  s.held.list = true;
-  // Six listings at once, which the phone's own card never sends (it shares the one on its way): four are begun beside the
-  // line, and the other two wait for a place without being begun, so one session never has more than four listings of
-  // `simctl` and `adb` running (CodeRabbit on #154: the fifth was begun at once and then awaited in the line).
-  for (let id = 1001; id <= 1006; id++) await s.session.sendRaw({ t: "sim_list", id });
-  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE);
+  await graced(s);
+  s.held.power = true;
+  // Six slow acts at once, which the phone never sends (it sends one at a time): four are begun beside the line, and the
+  // other two wait for a place without being begun, so one session never has more than four of the simulators' tools
+  // running (CodeRabbit on #154: the fifth was begun at once and then awaited in the line).
+  for (let i = 0; i < 6; i++) await slowAct(s.session, i, 1001 + i);
+  await waitFor(() => actsBegun(s) === BESIDE_AT_ONCE);
   await settle(40);
-  expect(s.sims.list).toHaveBeenCalledTimes(BESIDE_AT_ONCE);
+  expect(actsBegun(s)).toBe(BESIDE_AT_ONCE);
   // The line waits for none of them: the phone's status is answered while all six wait, as it must be within 20 seconds.
   expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
   // One answered gives its place to the first that waits, which is begun only then: finished at once, it answers 1005.
   s.finishes.shift()!();
-  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE + 1);
+  await waitFor(() => actsBegun(s) === BESIDE_AT_ONCE + 1);
   await settle(40);
-  expect(s.sims.list).toHaveBeenCalledTimes(BESIDE_AT_ONCE + 1);
+  expect(actsBegun(s)).toBe(BESIDE_AT_ONCE + 1);
   s.finishes.pop()!();
   const first = await answers(s.session, 2);
   expect([...first.keys()].sort()).toEqual([1001, 1005]);
   s.finishAll();
-  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === 6);
+  await waitFor(() => actsBegun(s) === 6);
   s.finishAll();
   const rest = await answers(s.session, 4);
   expect([...rest.keys()].sort()).toEqual([1002, 1003, 1004, 1006]);
-  expect([...first.values(), ...rest.values()].every((m) => m.t === "simulators")).toBe(true);
-  // Each place is given back once its answer is sent: as many slow listings again all run beside the line, which still
+  expect([...first.values(), ...rest.values()].every((m) => m.t === "done")).toBe(true);
+  // Each place is given back once its answer is sent: as many slow acts again all run beside the line, which still
   // answers the phone's status meanwhile.
-  for (let id = 1007; id < 1007 + BESIDE_AT_ONCE; id++) await s.session.sendRaw({ t: "sim_list", id });
-  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === 6 + BESIDE_AT_ONCE);
+  for (let i = 0; i < BESIDE_AT_ONCE; i++) await slowAct(s.session, i, 1007 + i);
+  await waitFor(() => actsBegun(s) === 6 + BESIDE_AT_ONCE);
   expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
   s.finishAll();
   expect((await answers(s.session, BESIDE_AT_ONCE)).size).toBe(BESIDE_AT_ONCE);
@@ -205,17 +216,126 @@ it(`answers at most ${BESIDE_AT_ONCE} of a session's slow requests beside its li
 
 it("begins none of the requests still waiting for a place once their session has ended", async () => {
   const s = await setup();
-  s.held.list = true;
-  for (let id = 1101; id <= 1106; id++) await s.session.sendRaw({ t: "sim_list", id });
-  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE);
+  await graced(s);
+  s.held.power = true;
+  for (let i = 0; i < 6; i++) await slowAct(s.session, i, 1101 + i);
+  await waitFor(() => actsBegun(s) === BESIDE_AT_ONCE);
   // The line reads in order, so the status sent after them is answered only once the six have been read.
   expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
-  // The phone goes, with four listings running and two waiting.
+  // The phone goes, with four acts running and two waiting.
   s.session.close();
   await waitFor(() => s.h.remote.snapshot().phones[0]?.connected === false);
   // The four end and give their places back: nothing would carry the other two's answers, so neither is begun.
   s.finishAll();
   await settle(40);
-  expect(s.sims.list).toHaveBeenCalledTimes(BESIDE_AT_ONCE);
+  expect(actsBegun(s)).toBe(BESIDE_AT_ONCE);
+  s.h.remote.turnOff();
+});
+
+it("runs one listing at a time for a session, which its other listings share, and says busy a device a Start ended on while it looked (item 110b)", async () => {
+  const s = await setup();
+  await graced(s);
+  // A Start the shell takes a while over, begun before any listing.
+  s.held.power = true;
+  await s.session.sendRaw({ t: "sim_power", simulator: PIXEL, action: "boot", id: 1400 });
+  await waitFor(() => actsBegun(s) === 1);
+  // A listing that slow Android consoles hold, and two more asked meanwhile, as a card closed and opened again asks them:
+  // the one on its way answers all three, where each ran its own beside the line, four at once (item 110a's review). The
+  // line goes on meanwhile, and reads in order, so the status asked after them is answered once all three are begun.
+  s.held.list = true;
+  for (let id = 1401; id <= 1403; id++) await s.session.sendRaw({ t: "sim_list", id });
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  expect(s.sims.list).toHaveBeenCalledTimes(1);
+  // The Start ends while the listing looks: neither waited for the other (item 110a).
+  s.finishes.shift()!();
+  expect((await answers(s.session, 1)).get(1400)).toMatchObject({ t: "done", id: 1400 });
+  // The read the card asks after the Start's answer shares that listing too, rather than run a second beside it.
+  await s.session.sendRaw({ t: "sim_list", id: 1404 });
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  expect(s.sims.list).toHaveBeenCalledTimes(1);
+  s.finishAll();
+  const got = await answers(s.session, 4);
+  expect([...got.keys()].sort()).toEqual([1401, 1402, 1403, 1404]);
+  // It may have looked at the Pixel before its Start, so it says the Pixel busy, which offers nothing, never off with Start
+  // live; the iPhone, which no act of this session ended on while it looked, is said as it was found.
+  for (const m of got.values()) expect(m).toMatchObject({ t: "simulators", simulators: { devices: [{ id: IPHONE, state: "on" }, { id: PIXEL, state: "busy" }] } });
+  // Once it is answered, the next listing looks again, and says each device as found.
+  s.held.list = false;
+  expect(await s.session.request({ t: "sim_list" }, 1_000)).toMatchObject({ t: "simulators", simulators: LISTING });
+  expect(s.sims.list).toHaveBeenCalledTimes(2);
+  s.h.remote.turnOff();
+});
+
+it("says a failed listing as not taken to every read that shared it, and the next read lists again (item 110b)", async () => {
+  const s = await setup();
+  let fail!: (error: Error) => void;
+  vi.mocked(s.sims.list).mockImplementationOnce(() => new Promise<SimListing>((_resolve, reject) => { fail = reject; }));
+  for (let id = 1501; id <= 1502; id++) await s.session.sendRaw({ t: "sim_list", id });
+  // Both are read and begun before the status asked after them is answered, since the line reads in order.
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  expect(s.sims.list).toHaveBeenCalledTimes(1);
+  // The tool's own words may hold a path, so none of them crosses.
+  fail(new Error("simctl failed in /Users/someone/Library"));
+  const got = await answers(s.session, 2);
+  expect([...got.values()].map((m) => [m.t, m.reason])).toEqual([["refused", "not_taken"], ["refused", "not_taken"]]);
+  expect(JSON.stringify([...got.values()])).not.toContain("someone");
+  // A failed listing is shared no more: the next read lists again.
+  expect(await s.session.request({ t: "sim_list" }, 1_000)).toMatchObject({ t: "simulators", simulators: LISTING });
+  expect(s.sims.list).toHaveBeenCalledTimes(2);
+  s.h.remote.turnOff();
+});
+
+it("begins every listing at once, though acts take every place, and answers all those on their way with one (CodeRabbit on #183)", async () => {
+  const s = await setup();
+  await graced(s);
+  // Four slow acts take every place beside the line.
+  s.held.power = true;
+  for (let i = 0; i < BESIDE_AT_ONCE; i++) await slowAct(s.session, i, 1600 + i);
+  await waitFor(() => actsBegun(s) === BESIDE_AT_ONCE);
+  // Five listings meanwhile, one more than there are places. In a place, each waited for an act that can take minutes, and
+  // one waiting while the others shared a listing began a second once that one was done, outlasting its own 90 seconds.
+  // The line reads in order, so the status asked after them is answered once all five are read and begun.
+  s.held.list = true;
+  for (let id = 1611; id <= 1615; id++) await s.session.sendRaw({ t: "sim_list", id });
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  expect(s.sims.list).toHaveBeenCalledTimes(1);
+  // The one listing answers all five, while every act still runs.
+  s.finishes.pop()!();
+  const listed = await answers(s.session, 5);
+  expect([...listed.keys()].sort()).toEqual([1611, 1612, 1613, 1614, 1615]);
+  for (const m of listed.values()) expect(m).toMatchObject({ t: "simulators", simulators: LISTING });
+  expect(s.sims.list).toHaveBeenCalledTimes(1);
+  s.finishAll();
+  expect([...(await answers(s.session, BESIDE_AT_ONCE)).values()].every((m) => m.t === "done")).toBe(true);
+  s.h.remote.turnOff();
+});
+
+it("begins nothing a phone sent as its session ended, though it carried its own passkey (item 110b)", async () => {
+  const s = await setup();
+  const boot = { t: "sim_power", simulator: PIXEL, action: "boot" };
+  const challenge = await s.session.request(boot);
+  expect(challenge).toMatchObject({ t: "challenge" });
+  const passkey = await proof(s.phone, challenge);
+  // The Mac's channel opens the Start, and the phone's session ends before the Mac reads it: its socket closed in that
+  // same turn. The challenge is still the device's to answer, so the passkey would verify for a Work session made anew.
+  const proto = Object.getPrototypeOf(s.session.channel) as Channel;
+  const open = proto.open;
+  const opened = vi.spyOn(proto, "open").mockImplementation(async function (this: Channel, frame: Uint8Array) {
+    const message = await open.call(this, frame);
+    if (this.role === "mac" && message !== null && (JSON.parse(new TextDecoder().decode(message)) as { t?: unknown }).t === "sim_power") {
+      s.session.close();
+      await waitFor(() => s.h.remote.snapshot().phones[0]?.connected === false);
+    }
+    return message;
+  });
+  try {
+    await s.session.sendRaw({ ...boot, passkey, id: 950 });
+    await waitFor(() => s.h.remote.snapshot().phones[0]?.connected === false);
+    await settle(100);
+  } finally {
+    opened.mockRestore();
+  }
+  // Nothing would carry its answer, and the person who sent it has gone: it is not begun.
+  expect(s.sims.power).not.toHaveBeenCalled();
   s.h.remote.turnOff();
 });

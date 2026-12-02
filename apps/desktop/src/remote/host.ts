@@ -135,7 +135,7 @@ interface Stream {
   /** Messages are sent one at a time, in order. */
   sending: Promise<void>;
   /** How many of this session's requests for a simulator's tools are being answered beside its line now (`BESIDE_AT_ONCE`).
-   *  Its pictures are not counted (serve.ts `laneOf`). */
+   *  Its pictures and listings are not counted (serve.ts `laneOf`). */
   beside: number;
   /** Requests for a simulator's tools that came while all the session's places were taken, in the order they came. Each is
    *  begun when a place is given back, and none once the session has ended. */
@@ -143,13 +143,12 @@ interface Stream {
 }
 
 /** How many of one session's requests for a phone simulator's tools may be answered beside its line at once (item 110a,
- *  serve.ts `laneOf`). The phone's card has at most two such on their way: a Start, Shut down or simulator opening (one
- *  operation at a time) and the simulators' listing, which it shares between everything that asks for one while one is on
- *  its way (machine-client `listSimulators`); for a moment after its own Start or Shut down, two listings, since the one it
- *  asks then does not share one asked before the act. Its pictures take no place. One more that would be beside the line
- *  waits for a place, beside the line still, and is begun only when one of these has been answered (`#besideLine`): a
- *  session never has more of them running than this, however many it sends, and its line, which answers its `status` and
- *  `list`, never waits for them. */
+ *  serve.ts `laneOf`): a Start, a Shut down and a simulator's opening, of which the phone's card sends one at a time (one
+ *  operation at a time). Its listings and pictures take no place (item 110b): the Mac runs one listing at a time for a
+ *  session, which every listing the session asks meanwhile shares (serve.ts `#simList`), and reads a view's pictures one
+ *  at a time. One more that would be beside the line waits for a place, beside the line still, and is begun only when one
+ *  of these has been answered (`#besideLine`): a session never has more of them running than this, however many it sends,
+ *  and its line, which answers its `status` and `list`, never waits for them. */
 export const BESIDE_AT_ONCE = 4;
 
 const systemTimers: Timers = {
@@ -835,6 +834,11 @@ export class RemoteMac {
         // Opened in order, as the channel's records must be.
         const message = await state.channel.open(payload);
         if (message === null) return;
+        // Ended while it was being opened (its phone's socket closed in that turn, say): the channel checks that it is open
+        // when it has decrypted a frame, but the session can end before this reads what it handed over. Begun anyway, it would
+        // find its Work session gone with the stream (`#forget`) and make one anew, and an act carrying its own passkey would
+        // act for a phone that has gone, with nothing to carry its answer (item 110b).
+        if (this.#streams.get(stream) !== s) return;
         const server = this.#server;
         if (!server) throw new Error("off");
         const { lane, begin } = server.receive(state.deviceId, message, String(stream));
@@ -845,7 +849,7 @@ export class RemoteMac {
         // answer to its request by id.
         if (lane === "tools") return this.#besideLine(stream, s, answer);
         if (lane === "look") {
-          // A picture takes no place and waits for none: it is begun at once (`laneOf`).
+          // A picture or a listing takes no place and waits for none: it is begun at once (`laneOf`).
           void answer().catch(() => this.#endStream(stream));
           return;
         }

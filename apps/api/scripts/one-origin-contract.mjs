@@ -19,7 +19,9 @@ import { SAMPLES, turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
 //      used twice in any of them (item 143);
 //   5. turning on (docs/turning-on.md, "Turning on for Cohort A"): the committed dev block keeps email sign-in off, and the
 //      dev lines that page gives, added with nothing else, give a Worker that sends a sign-in code through Resend;
-//   6. no environment sets HOOKS_ENABLED, so webhook addresses stay switched off until the owner turns them on (item 109).
+//   6. no environment sets HOOKS_ENABLED, so webhook addresses stay switched off until the owner turns them on (item 109);
+//   7. real answers (item 102l-4): dev alone turns Buddy's chat on and caps each shop's month at the owner's $100, staging and
+//      production set neither, and no environment holds the model key or the stand-in provider as a var.
 // Nothing leaves this machine: Worker fetches to the internet are refused, but for part 5's one email, which this
 // script answers as Resend's API would; Miniflare's cf.json download is off, the only env file but part 5's made-up
 // secrets is an empty one, and no Cloudflare or Resend account is used. It is not evidence of a deployed Worker.
@@ -77,6 +79,33 @@ for (const env of [undefined, "dev", "staging", "prod"]) {
 for (const env of [undefined, "dev", "staging", "prod"]) {
   const api = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true });
   assert.equal(api.vars?.HOOKS_ENABLED, undefined, `${env ?? "top level"}: HOOKS_ENABLED stays unset until the owner turns webhooks on`);
+  checked++;
+}
+
+// 7. Real answers (item 102l-4; src/chat.ts, src/model-gateway.ts), the owner's decision of 3 Dec 2026, in dev only. Dev's block
+// turns Buddy's chat on with BUDDY_CHAT exactly "1", the one value the API reads as on (featureFlags in src/index.ts: "on", as
+// EMAIL_SIGN_IN is written, would leave the chat off without a word), and caps each shop's month at 350000 satang, the owner's
+// $100 at the default rate of 3500 satang a dollar. The rate stays unset, since the cap is $100 only at that rate (test/model-
+// price.test.ts pins the default). Staging and production set none of the three: there the chat stays off and the gateway keeps
+// its defaults until the owner says, which is then a change to this check too. The key is a Wrangler secret and never a var, in
+// any environment, and MODEL_PROVIDER is set in none, so no deployed Worker answers from the stand-in, which is for local runs.
+const OWNERS_CAP_SATANG = 100 * 3500;
+for (const env of [undefined, "dev", "staging", "prod"]) {
+  const where = env ?? "top level";
+  const vars = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true }).vars ?? {};
+  if (env === "dev") {
+    assert.equal(vars.BUDDY_CHAT, "1", `${where}: Buddy's chat is on in dev, and only "1" turns it on`);
+    // As the gateway reads it, a whole number of satang written in quotes or bare, so compare the digits, not the type.
+    assert.equal(String(vars.MODEL_DEFAULT_CAP_SATANG), String(OWNERS_CAP_SATANG), `${where}: each shop's monthly cap is $100 at 3500 satang a dollar`);
+    assert.equal(vars.MODEL_SATANG_PER_USD, undefined, `${where}: the rate stays unset, so the cap is $100 at the default 3500 satang a dollar`);
+  } else {
+    for (const name of ["BUDDY_CHAT", "MODEL_DEFAULT_CAP_SATANG", "MODEL_SATANG_PER_USD"]) {
+      assert.equal(vars[name], undefined, `${where}: ${name} stays unset until the owner turns real answers on here`);
+    }
+  }
+  for (const name of ["ANTHROPIC_API_KEY", "MODEL_PROVIDER"]) {
+    assert.equal(vars[name], undefined, `${where}: ${name} is never a var (the key is a Wrangler secret, the stand-in is for local runs)`);
+  }
   checked++;
 }
 
@@ -291,6 +320,13 @@ try {
   }
   const blocks = turnOnBlocks(fileURLToPath(new URL("../../../docs/turning-on.md", import.meta.url)));
   assert.deepEqual(blocks.map((block) => block.what), ["email sign-in", "models"], "docs/turning-on.md names its dev lines");
+  // The page's "models" lines are what dev already holds (part 7), so a line the page gives must be the one the config sets: a page
+  // that named one cap while the config set another would tell the owner a wrong figure. An input still left to the owner is an
+  // angle-bracketed placeholder on the page, and has nothing committed to compare with.
+  for (const [name, value] of Object.entries(blocks.find((block) => block.what === "models").lines.vars ?? {})) {
+    if (typeof value === "string" && /^<.+>$/.test(value)) continue;
+    assert.equal(String(dev.vars?.[name]), String(value), `docs/turning-on.md's models line ${name} is what dev's block sets`);
+  }
   const raw = experimental_readRawConfig({ config: "wrangler.jsonc" }).rawConfig;
   const turnedOn = join(REGISTRY, "wrangler.turned-on.json");
   writeFileSync(turnedOn, JSON.stringify(withTurnOn({ ...raw, main: fileURLToPath(new URL("../src/index.ts", import.meta.url)) },

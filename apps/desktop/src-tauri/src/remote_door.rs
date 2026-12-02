@@ -691,10 +691,19 @@ fn new_stream(phones: &HashMap<u32, Phone>) -> u32 {
     }
 }
 
-/// Fills `b` from the system's random source.
+/// Fills `b` from the system's random source: ring's `SystemRandom`, which asks the operating system's own generator
+/// through the `getrandom` crate on every platform the app is built for. It read `/dev/urandom` until item 202, a file
+/// Windows does not have, so there every fill failed: no local hello could be made, and `new_stream` would have spun.
 pub(crate) fn getrandom_fill(b: &mut [u8]) -> bool {
-    use std::io::Read;
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(b)).is_ok()
+    use ring::rand::SecureRandom;
+    ring::rand::SystemRandom::new().fill(b).is_ok()
+}
+
+/// 32 bytes from that same source, for a nonce, or None when it cannot give them. ring makes the array and fills it in one
+/// call, so no array of ours exists before its bytes are random, and no later edit can hand one on unfilled (item 202:
+/// CodeQL took the zeroed array that `getrandom_fill` then filled for a nonce written into the code).
+pub(crate) fn random32() -> Option<[u8; 32]> {
+    ring::rand::generate(&ring::rand::SystemRandom::new()).ok().map(ring::rand::Random::expose)
 }
 
 /// One connection, from the upgrade to its close.
@@ -1206,9 +1215,7 @@ mod tests {
     }
 
     fn nonce() -> [u8; 32] {
-        let mut n = [0u8; 32];
-        assert!(getrandom_fill(&mut n));
-        n
+        random32().expect("the system's random source")
     }
 
     /// A local hello as the desktop's shell says it, for `device` with the key of `token(n)`, to this door, at `ts`, with a
@@ -1829,6 +1836,17 @@ mod tests {
     }
 
     // ---- the local road's hello (item 108j, the fix for the token sent in the clear) -----------------------------------
+
+    /// The random source fills every byte it is given and draws afresh each time, on whatever system the tests run on: it
+    /// read `/dev/urandom` until item 202, a file Windows does not have, and a nonce is only as good as this.
+    #[test]
+    fn the_random_source_fills_every_byte_and_draws_afresh() {
+        assert_ne!(random32().unwrap(), random32().unwrap(), "two nonces alike");
+        let mut long = [0u8; 64];
+        assert!(getrandom_fill(&mut long));
+        // all 32 bytes of either half left zero by a working source: one chance in 2^256
+        assert!(long[..32].iter().any(|&x| x != 0) && long[32..].iter().any(|&x| x != 0), "a fill left a half untouched");
+    }
 
     /// The proof's bytes, pinned by a vector computed apart from this code (Python's `hmac`, `hashlib` and `struct`), which
     /// the desktop's TypeScript stand-in checks too (`remote/testkit/localHello.test.ts`), and every field in it.
