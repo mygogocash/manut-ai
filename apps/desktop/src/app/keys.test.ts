@@ -873,20 +873,28 @@ describe("Esc with a modifier is never a key, and Stop's bare Esc is (the lead's
   });
 });
 
-describe("⇧⌘3, ⇧⌘4 and ⇧⌘5 are macOS's screenshots, so no action can have them (the lead's review of item 99, 99c)", () => {
+describe("⇧⌘3, ⇧⌘4 and ⇧⌘5 are macOS's screenshots, and ⌃⇧⌘3 and ⌃⇧⌘4 copy them to the clipboard, so no action can have them (the reviews of item 99, 99c)", () => {
   const shot = (d: number, m: Partial<Omit<Chord, "code">> = {}) => c(`Digit${d}`, { meta: true, shift: true, ...m });
 
-  it("are kept on a Mac for those three digits with exactly ⇧⌘, and by no other system", () => {
+  it("are kept on a Mac for those digits with ⇧⌘, and ⌃⇧⌘ for 3 and 4 only, and by no other system", () => {
     for (const d of [3, 4, 5]) {
       expect(reservedFor(shot(d), true), `⇧⌘${d}`).toBe("system");
       expect(reservedFor(shot(d), false), `⇧⌘${d} off a Mac`).toBeNull();
     }
     for (const d of [1, 2, 6, 7, 8, 9]) expect(reservedFor(shot(d), true), `⇧⌘${d}`).toBeNull();
-    // with another modifier beside them, or without Shift, they are other keys
-    expect(reservedFor(c("Digit4", { meta: true }), true)).toBeNull();
-    expect(reservedFor(shot(4, { ctrl: true }), true)).toBeNull();
-    expect(reservedFor(shot(4, { alt: true }), true)).toBeNull();
-    expect(reservedFor(c("Digit4", { shift: true }), true)).toBeNull();
+    // with Control too, the two that copy the picture to the clipboard (these were accepted until the review of 99c); ⌃⇧⌘5 is none
+    for (const d of [3, 4]) {
+      expect(reservedFor(shot(d, { ctrl: true }), true), `⌃⇧⌘${d}`).toBe("system");
+      expect(reservedFor(shot(d, { ctrl: true }), false), `⌃⇧⌘${d} off a Mac`).toBeNull();
+    }
+    expect(reservedFor(shot(5, { ctrl: true }), true)).toBeNull();
+    for (const d of [1, 2, 6, 7, 8, 9]) expect(reservedFor(shot(d, { ctrl: true }), true), `⌃⇧⌘${d}`).toBeNull();
+    // with ⌥ beside them, or without Shift or ⌘, they are other keys
+    for (const ctrl of [false, true]) {
+      expect(reservedFor(shot(4, { alt: true, ctrl }), true)).toBeNull();
+      expect(reservedFor(c("Digit4", { meta: true, ctrl }), true)).toBeNull();
+      expect(reservedFor(c("Digit4", { shift: true, ctrl }), true)).toBeNull();
+    }
   });
 
   it("are refused for an action on that key, saying so, and nothing is kept", () => {
@@ -896,6 +904,13 @@ describe("⇧⌘3, ⇧⌘4 and ⇧⌘5 are macOS's screenshots, so no action can
     }
     expect(setKeys("details", [shot(6)], true)).toEqual({ ok: true });
     expect(setKeys("search", [shot(3)], false)).toEqual({ ok: true });
+    // with Control, the clipboard's: Details on ⌃⇧⌘3 and Search on ⌃⇧⌘4 were accepted before, though only from a kept value
+    for (const d of [3, 4]) {
+      expect(setKeys("details", [shot(d, { ctrl: true })], true), `⌃⇧⌘${d}`).toEqual({ ok: false, why: "system" });
+      expect(addKey("search", shot(d, { ctrl: true }), true), `⌃⇧⌘${d}`).toEqual({ ok: false, why: "system" });
+    }
+    expect(setKeys("details", [shot(5, { ctrl: true })], true)).toEqual({ ok: true });
+    expect(setKeys("search", [shot(3, { ctrl: true })], false)).toEqual({ ok: true });
   });
 
   it("are refused for a family on ⇧⌘, whichever digit was pressed, naming the screenshot key that its nine reach", () => {
@@ -905,14 +920,25 @@ describe("⇧⌘3, ⇧⌘4 and ⇧⌘5 are macOS's screenshots, so no action can
       expect(addKey(a, shot(7), true)).toEqual({ ok: false, why: "system", chord: shot(3) });
     }
     expect(storage.has(KEYS_KEY)).toBe(false);
-    // ⇧ with ⌃ or ⌥ beside ⌘, and ⇧⌃, are not the screenshots; off a Mac nothing is
+    // ⌃⇧⌘ is refused the same way, as its nine reach ⌃⇧⌘3 and ⌃⇧⌘4 (the first of them is named)
+    for (const a of ["member", "script"] as const) {
+      for (const d of [1, 3, 7, 9]) expect(setKeys(a, [shot(d, { ctrl: true })], true), `${a} ⌃⇧⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(3, { ctrl: true }) });
+      expect(addKey(a, shot(7, { ctrl: true }), true)).toEqual({ ok: false, why: "system", chord: shot(3, { ctrl: true }) });
+    }
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    // ⇧ with ⌥ beside ⌘ or ⌃⌘, and ⇧⌃, are not the screenshots; off a Mac nothing is
     expect(setKeys("member", [shot(1, { alt: true })], true)).toEqual({ ok: true });
+    expect(setKeys("member", [shot(1, { alt: true, ctrl: true })], true)).toEqual({ ok: true });
     expect(setKeys("member", [c("Digit1", { ctrl: true, shift: true })], true)).toEqual({ ok: true });
     expect(setKeys("script", [shot(1)], false)).toEqual({ ok: true });
+    expect(setKeys("script", [shot(1, { ctrl: true })], false)).toEqual({ ok: true });
   });
 
-  it("are refused for the lane switcher on ⌘3 to ⌘5, whose chord with Shift added they are", () => {
+  it("are refused for the lane switcher on ⌘3 to ⌘5 and on ⌃⌘3 and ⌃⌘4, whose chord with Shift added they are", () => {
     for (const d of [3, 4, 5]) expect(setKeys("lane-switcher", [c(`Digit${d}`, { meta: true })], true), `⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(d) });
+    for (const d of [3, 4]) expect(setKeys("lane-switcher", [c(`Digit${d}`, { meta: true, ctrl: true })], true), `⌃⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(d, { ctrl: true }) });
+    // ⌃⇧⌘5 is none, so ⌃⌘5 is a key for it
+    expect(setKeys("lane-switcher", [c("Digit5", { meta: true, ctrl: true })], true)).toEqual({ ok: true });
   });
 
   it("are left out of the keys read back, for a family whose nine reach them and for any other action", () => {
@@ -920,5 +946,14 @@ describe("⇧⌘3, ⇧⌘4 and ⇧⌘5 are macOS's screenshots, so no action can
     expect(parseKeys(raw, true)).toEqual({ search: [shot(7)] });
     // off a Mac they are keys like any other
     expect(parseKeys(raw, false)).toEqual({ member: [shot(1)], script: [shot(1)], details: [shot(4)], search: [shot(7)], "lane-switcher": [c("Digit5", { meta: true })] });
+  });
+
+  it("are left out of the keys read back with Control too, as ⌃⇧⌘3 and ⌃⇧⌘4 (kept as keys before the review of 99c), and ⌃⇧⌘5 is read", () => {
+    const raw = JSON.stringify({ member: ["Ctrl+Meta+Shift+Digit1"], script: ["Ctrl+Meta+Shift+Digit1"], details: ["Ctrl+Meta+Shift+Digit3"], graph: ["Ctrl+Meta+Shift+Digit4"], search: ["Ctrl+Meta+Shift+Digit5"], "lane-switcher": ["Ctrl+Meta+Digit4"] });
+    expect(parseKeys(raw, true)).toEqual({ search: [shot(5, { ctrl: true })] });
+    expect(parseKeys(raw, false)).toEqual({ member: [shot(1, { ctrl: true })], script: [shot(1, { ctrl: true })], details: [shot(3, { ctrl: true })], graph: [shot(4, { ctrl: true })], search: [shot(5, { ctrl: true })], "lane-switcher": [c("Digit4", { meta: true, ctrl: true })] });
+    // and a team kept on ⌃⇧⌘ goes back to its default, unless another action has a key in its nine, which then keeps it (point 1 of the review)
+    expect(parseKeys(JSON.stringify({ member: ["Ctrl+Meta+Shift+Digit1"], graph: ["Meta+Digit6"] }), true)).toEqual({ graph: [c("Digit6", { meta: true })], member: [] });
+    expect(parseKeys(JSON.stringify({ member: ["Ctrl+Meta+Shift+Digit1"], graph: ["Meta+KeyU"] }), true)).toEqual({ graph: [c("KeyU", { meta: true })] });
   });
 });

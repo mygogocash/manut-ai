@@ -202,9 +202,10 @@ export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | null
   // Esc with a modifier held is the system's (⌘⌥Esc is Force Quit on a Mac, Ctrl+Esc opens Windows' Start menu, Alt+Esc steps through its
   // windows), and the one Esc a key may be is Stop's bare Esc, which `chordFromEvent` never makes (the lead's review of item 99, 99c)
   if (c.code === "Escape" && (c.meta || c.ctrl || c.alt || c.shift)) return "system";
-  // macOS's screenshots, taken before the app sees the press: ⇧⌘3 (the screen), ⇧⌘4 (a part of it) and ⇧⌘5 (its toolbar). The team's nine on
-  // ⇧⌘ never reached members 3 to 5 (the lead's review of item 99, 99c)
-  if (mac && c.meta && c.shift && !c.ctrl && !c.alt && ["Digit3", "Digit4", "Digit5"].includes(c.code)) return "system";
+  // macOS's screenshots, taken before the app sees the press: ⇧⌘3 (the screen), ⇧⌘4 (a part of it) and ⇧⌘5 (its toolbar), and the first two
+  // with ⌃ held too, which copy the picture to the clipboard and not to a file (⌃⇧⌘5 is none). The team's nine on ⇧⌘, or on ⌃⇧⌘, never
+  // reached members 3 to 5 (the lead's review of item 99, 99c)
+  if (mac && c.meta && c.shift && !c.alt && (c.code === "Digit3" || c.code === "Digit4" || (c.code === "Digit5" && !c.ctrl))) return "system";
   const mod = mac ? c.meta && !c.ctrl : c.ctrl && !c.meta;
   const only = mod && !c.alt;
   if (mac && only && !c.shift && ["KeyQ", "KeyW", "KeyH", "KeyM"].includes(c.code)) return "system";

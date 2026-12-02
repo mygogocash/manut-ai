@@ -275,6 +275,18 @@ describe("a key pressed while a row waits", () => {
     }
   });
 
+  it("refuses ⌃⇧⌘ the same way, which copies a screenshot to the clipboard: the family names ⌃⇧⌘3, another action ⌃⇧⌘3 or ⌃⇧⌘4 and not ⌃⇧⌘5 (99c)", () => {
+    const held = { ctrlKey: true, metaKey: true, shiftKey: true };
+    for (const a of ["member", "script"] as const) {
+      for (const d of ["1", "7", "9"]) expect(recordPress(change(a), press(d, `Digit${d}`, held), true), `${a} ${d}`).toEqual({ to: "refused", note: { action: a, kind: "refused", text: "⌃⇧⌘3 belongs to macOS or the window, and this action uses it too." } });
+    }
+    for (const d of ["3", "4"]) expect(recordPress(change("details"), press(d, `Digit${d}`, held), true), d).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: `⌃⇧⌘${d} belongs to macOS or the window.` } });
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+    // ⌃⇧⌘5 is none of macOS's, and off a Mac nothing is
+    expect(recordPress(change("details"), press("5", "Digit5", held), true)).toEqual({ to: "done" });
+    expect(recordPress(change("search"), press("3", "Digit3", held), false)).toEqual({ to: "done" });
+  });
+
   it("asks a family on a Mac for ⌘ or ⌃ when no modifier was held, and any other action for ⌘, ⌃ or ⌥ (99c)", () => {
     expect(recordPress(change("member"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘ or ⌃ with a key." } });
     expect(recordPress(change("script"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘ or ⌃ with a key." } });
