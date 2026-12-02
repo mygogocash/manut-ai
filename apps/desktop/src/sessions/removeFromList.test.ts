@@ -361,7 +361,7 @@ describe("a removal that stops after any write leaves no folder off the list wit
     }
   });
 
-  it("finds, after each stop, one of three states: nothing changed, the choices forgotten with the folder still listed, or all of it done", () => {
+  it("finds, after each stop, one of four states: nothing changed; the source-control choices forgotten and the worktree ones not yet; both forgotten with the folder still listed; or all of it done", () => {
     const states: string[] = [];
     for (let stopAfter = 0; stopAfter <= 3; stopAfter++) {
       store.clear();
@@ -372,23 +372,30 @@ describe("a removal that stops after any write leaves no folder off the list wit
       removeFromList("/w/shop");
       const f = found();
       budget = null;
-      const kept = f.source.mergeMethod === "squash" || f.lanes.remote === true;
-      states.push(f.listed ? (kept ? "listed with its choices" : "listed without them") : kept ? "off the list with its choices left" : "off the list, forgotten");
+      const source = f.source.mergeMethod === "squash";
+      const lanes = f.lanes.remote === true;
+      const left = source && lanes ? "all its choices" : source ? "its source-control choices" : lanes ? "its worktree choices" : "none that does more";
+      states.push(`${f.listed ? "listed" : "off the list"} with ${left}`);
     }
-    expect(states).toEqual(["listed with its choices", "listed with its choices", "listed without them", "off the list, forgotten"]);
+    // never "off the list" with a choice left: the one state the order of the writes rules out
+    expect(states).toEqual(["listed with all its choices", "listed with its worktree choices", "listed with none that does more", "off the list with none that does more"]);
   });
 
-  it("finds the folder listed and its choices forgotten after a stop in between, which a later removal finishes, since nothing is left to forget", () => {
-    setup();
-    budget = 2;
-    removeFromList("/w/shop");
-    budget = null;
-    expect(found()).toMatchObject({ listed: true, more: false });
-    // a later session: the list is read from storage, the choices show as they are (none of its own that does more), and Remove from list goes through
-    dropStranded();
-    setFolderPrefs(parseFolderPrefs(store.get(FOLDERS) ?? null));
-    expect(removeFromList("/w/shop")).toBe(true);
-    expect(found()).toMatchObject({ listed: false, more: false });
-    expect(sourceSettings("/w/shop").mergeMethod).toBe(sourceSettings().mergeMethod);
+  it("finishes the removal in a later session from any of those states, since what it forgets is only what is left", () => {
+    for (let stopAfter = 0; stopAfter <= 3; stopAfter++) {
+      store.clear();
+      dropStranded();
+      setFolderPrefs({ collapsed: [], order: [] });
+      setup();
+      budget = stopAfter;
+      removeFromList("/w/shop");
+      budget = null;
+      // a later session: the list is read from storage, the choices show as they are, and Remove from list goes through
+      dropStranded();
+      setFolderPrefs(parseFolderPrefs(store.get(FOLDERS) ?? null));
+      expect(removeFromList("/w/shop"), `after ${stopAfter} writes`).toBe(true);
+      expect(found(), `after ${stopAfter} writes`).toMatchObject({ listed: false, more: false });
+      expect(sourceSettings("/w/shop").mergeMethod).toBe(sourceSettings().mergeMethod);
+    }
   });
 });

@@ -19,11 +19,13 @@
 // - The app stops between the writes (killed, or the power lost), which a later session cannot put right. The only record of the choices
 //   would be one written before the first write, to the same storage, and read when the app starts: a second thing to keep whole, and to
 //   keep from overwriting what the person set since, for a stop that cuts one short call in two and costs a few choices the person can set
-//   again. What is on disk after any stop is one of three states, because the choices go first and the list second: nothing changed, the
-//   choices forgotten with the folder still listed, or all of it done. Never the folder off the list with its choices left, which would
-//   hand them to another repository. In the second the person sees the folder still listed, and the two pages list no choices of its own
-//   for it, which is what is in force: every project's. Nothing is hidden, and every merge still shows its method and its credits in the
-//   ask before anything is sent. Removing the folder again goes through, since there is nothing to forget.
+//   again. What is on disk after any stop is one of four states, because the choices go first and the list last: nothing changed; the
+//   source-control choices forgotten and the worktree ones not yet; both forgotten with the folder still listed; or all of it done. Never
+//   the folder off the list with a choice that does more left, which would hand it to another repository. In the second the person sees
+//   the folder still listed, with its worktree choices still on the Worktrees page; in the third, still listed with none of its own that
+//   does more (an own pull off and the branch prefix stay, as in any removal), so every project's choices are what is in force. Nothing
+//   is hidden, and every merge still shows its method and its credits in the ask before anything is sent. Removing the folder again goes
+//   through from any of the four and finishes what was left.
 import { forgetProjectSource, type Forgot } from "../lib/sourceControl";
 import { forgetProjectWorktrees } from "../lib/worktrees";
 import { folderPrefsKept, getFolderPrefs, pathKey, removeFolder, setFolderGone, setFolderPrefs, setFolderStuck } from "./folders";
