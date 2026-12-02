@@ -10,6 +10,7 @@ mod accounts {
 }
 #[path="../src/git_branch.rs"] mod git_branch;
 mod appimage { pub fn host_env(_: &mut std::process::Command) {} }
+#[path="../src/mask.rs"] mod mask;
 #[path="../src/tasks.rs"] mod tasks;
 // The stand-in `gh` is written as the lib's tests write every program they start, so Linux never finds it busy (item 110a).
 #[path="../src/test_programs.rs"] mod test_programs;
