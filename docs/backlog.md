@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 5, ready to build 0, waiting on another item 0, waiting on the owner 13, later 4, parked 4.
+In flight 7, ready to build 0, waiting on another item 1, waiting on the owner 14, later 4, parked 4.
 
-## In flight (5)
+## In flight (7)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -19,6 +19,8 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 110a | `fix/sims-review` | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 | 194 | `ci/ci-result` | One check that stands for CI's whole result, so `main`'s ruleset can require it and auto-merge waits for CI (the owner's yes, 2 Dec): a `CI result` job in `ci.yml` that ... | Opus |
+| 195 | `ci/alpha` | Alpha: CI, the nightly build, the dev deploy and Dependabot move from pilot to alpha (the owner's decision of 2 Dec: `main` is production, `alpha` replaces ... | Opus |
+| 196 | `chore/one-pr-per-ticket` | The lead's routine under the owner's two rules of 2 Dec, one pull request per ticket (no trains: each item merges alone through its own pull request into the working ... | Opus |
 
 ## Ready to build (0)
 
@@ -27,12 +29,13 @@ Everything each depends on is done, and nothing waits on the owner.
 | Item | What | Model |
 | --- | --- | --- |
 
-## Waiting on another item (0)
+## Waiting on another item (1)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
+| 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | 194 | Sonnet |
 
-## Waiting on the owner (13)
+## Waiting on the owner (14)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -49,6 +52,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
 | 192 | Turn on threads started by a webhook (item 109), once 109a is merged: `HOOKS_ENABLED` with the relay on, in dev first (`docs/remote-access.md`, "Threads started by a ... | the owner |
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
+| 198 | The desktop updater's signing key out of the repository's secrets (the lead's review of 194 and 195, 2 Dec): `TAURI_SIGNING_PRIVATE_KEY` and its password are repository ... | the owner |
 
 ## Later (4)
 
