@@ -5,8 +5,8 @@ written again on each run, so notes go in comments.
 
     python3 .claude/skills/lead-merge/scripts/github-backlog.py --dry-run        # print what it would do
     python3 .claude/skills/lead-merge/scripts/github-backlog.py                  # create, update and close issues
-    python3 .claude/skills/lead-merge/scripts/github-backlog.py --project 3      # and set each one's Backlog column
-                                                                                  # on the organization's project 3
+    python3 .claude/skills/lead-merge/scripts/github-backlog.py --project 20     # and set each one's Backlog column
+                                                                                  # on the organization's project 20
 
 An issue is found by the `[id]` that starts its title, so a run never makes a second one. It runs `gh` as the signed-in
 account (KunanonJ for this repository) and changes only the labels it owns (`backlog: ...` and `area: ...`).
@@ -429,8 +429,17 @@ def board_now():
         url = (it.get("content") or {}).get("url")
         if url:
             keys = {k.lower(): v for k, v in it.items()}
-            now[url] = (keys.get("backlog"), keys.get("status"))
+            now[issue_key(url)] = (keys.get("backlog"), keys.get("status"))
     return now
+
+
+def issue_key(url):
+    """One key for an issue or pull request however its URL is written (the web's or the API's, a trailing slash, any
+    case), `owner/repo#N`: the board's listing and the issue listing give URLs from different places, and keys that
+    differed only in form would make every item look missing and bring back the cost board_changes exists to save. A URL
+    of no known form keys as itself."""
+    m = re.search(r"github\.com/(?:repos/)?([^/]+/[^/]+)/(?:issues|pulls?)/(\d+)/?(?:[?#].*)?$", url or "", re.I)
+    return f"{m.group(1).lower()}#{m.group(2)}" if m else url
 
 
 def board_changes(now, items, status):
@@ -441,7 +450,7 @@ def board_changes(now, items, status):
     calls = []
     for url, option in items:
         want = (option, status.get(option, "Todo"))
-        have = now.get(url)
+        have = now.get(issue_key(url))
         if have is None:
             calls.append(("item-add", url, None, None))
         if have is None or have[0] != want[0]:

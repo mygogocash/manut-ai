@@ -13,28 +13,49 @@ _spec.loader.exec_module(gb)
 
 A, B, C = (f"https://github.com/mygogocash/manut-ai/issues/{n}" for n in (1, 2, 3))
 IN_FLIGHT, READY, DONE = gb.GROUPS["started"][2], gb.GROUPS["ready"][2], gb.DONE_OPTION
+K = gb.issue_key  # a board as board_now keys it
 
 
 class BoardChanges(unittest.TestCase):
     def test_an_item_already_right_costs_no_call(self):
-        self.assertEqual(gb.board_changes({A: (READY, "Todo"), B: (DONE, "Done")}, [(A, READY), (B, DONE)], gb.STATUS), [])
+        self.assertEqual(gb.board_changes({K(A): (READY, "Todo"), K(B): (DONE, "Done")}, [(A, READY), (B, DONE)], gb.STATUS), [])
 
     def test_an_item_not_on_the_board_is_added_and_both_fields_set(self):
         self.assertEqual(gb.board_changes({}, [(A, IN_FLIGHT)], gb.STATUS), [
             ("item-add", A, None, None), ("item-edit", A, "Backlog", IN_FLIGHT), ("item-edit", A, "Status", "In Progress")])
 
     def test_only_the_fields_that_differ_are_set(self):
-        self.assertEqual(gb.board_changes({A: (READY, "Todo")}, [(A, DONE)], gb.STATUS),
+        self.assertEqual(gb.board_changes({K(A): (READY, "Todo")}, [(A, DONE)], gb.STATUS),
                          [("item-edit", A, "Backlog", DONE), ("item-edit", A, "Status", "Done")])
-        self.assertEqual(gb.board_changes({B: (IN_FLIGHT, "Todo")}, [(B, IN_FLIGHT)], gb.STATUS),
+        self.assertEqual(gb.board_changes({K(B): (IN_FLIGHT, "Todo")}, [(B, IN_FLIGHT)], gb.STATUS),
                          [("item-edit", B, "Status", "In Progress")])
 
     def test_an_item_on_the_board_with_no_values_yet_gets_both(self):
-        self.assertEqual(gb.board_changes({A: (None, None)}, [(A, READY)], gb.STATUS),
+        self.assertEqual(gb.board_changes({K(A): (None, None)}, [(A, READY)], gb.STATUS),
                          [("item-edit", A, "Backlog", READY), ("item-edit", A, "Status", "Todo")])
 
     def test_items_the_plan_does_not_name_are_left_alone(self):
-        self.assertEqual(gb.board_changes({C: (READY, "Todo")}, [], gb.STATUS), [])
+        self.assertEqual(gb.board_changes({K(C): (READY, "Todo")}, [], gb.STATUS), [])
+
+    def test_an_item_listed_in_another_url_form_is_the_same_item(self):
+        board = {gb.issue_key("https://api.github.com/repos/mygogocash/manut-ai/issues/1"): (READY, "Todo"),
+                 gb.issue_key("https://github.com/MyGoGoCash/manut-ai/issues/2/"): (DONE, "Done")}
+        self.assertEqual(gb.board_changes(board, [(A, READY), (B, DONE)], gb.STATUS), [])
+
+
+class IssueKey(unittest.TestCase):
+    def test_the_web_and_api_forms_of_one_issue_or_pull_request_share_a_key(self):
+        for url in (A, A + "/", A.upper().replace("HTTPS://GITHUB.COM", "https://github.com"),
+                    "https://api.github.com/repos/mygogocash/manut-ai/issues/1", A + "#issuecomment-5"):
+            self.assertEqual(gb.issue_key(url), "mygogocash/manut-ai#1", url)
+        self.assertEqual(gb.issue_key("https://github.com/mygogocash/manut-ai/pull/7"),
+                         gb.issue_key("https://api.github.com/repos/mygogocash/manut-ai/pulls/7"))
+
+    def test_the_same_number_in_another_repository_is_another_item(self):
+        self.assertNotEqual(gb.issue_key(A), gb.issue_key("https://github.com/mygogocash/other/issues/1"))
+
+    def test_a_url_of_no_known_form_keys_as_itself(self):
+        self.assertEqual(gb.issue_key("https://example.com/x"), "https://example.com/x")
 
 
 class BoardNow(unittest.TestCase):
@@ -49,7 +70,7 @@ class BoardNow(unittest.TestCase):
             {"content": {"type": "Issue", "url": C}},
         ])
         with mock.patch.object(gb, "gh", return_value=board) as gh:
-            self.assertEqual(gb.board_now(), {A: (READY, "Todo"), B: (DONE, "Done"), C: (None, None)})
+            self.assertEqual(gb.board_now(), {K(A): (READY, "Todo"), K(B): (DONE, "Done"), K(C): (None, None)})
         self.assertIn("item-list", gh.call_args.args)
 
     def test_a_listing_cut_short_stops_the_sync(self):
@@ -65,7 +86,7 @@ class BoardNow(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     gb.board_now()
             with mock.patch.object(gb, "gh", return_value={"items": [item]}):
-                self.assertEqual(gb.board_now(), {A: (READY, "Todo")})
+                self.assertEqual(gb.board_now(), {K(A): (READY, "Todo")})
 
 
 if __name__ == "__main__":
