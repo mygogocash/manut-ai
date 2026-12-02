@@ -1705,20 +1705,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_real_runner_passes_a_pngs_bytes_through_and_leaves_a_started_program_running() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::test_programs::write_program;
         let dir = std::env::temp_dir().join(format!("manut-sims-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let picture = dir.join("picture.png");
         std::fs::write(&picture, png()).unwrap();
         let tool = dir.join("tool");
-        std::fs::write(&tool, format!("#!/bin/sh\n[ \"$DEVELOPER_DIR\" = /X ] || exit 3\ncat '{}'\n", picture.display())).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written so no other test's program can hold it busy as it starts (test_programs.rs, item 110a).
+        write_program(&tool, format!("#!/bin/sh\n[ \"$DEVELOPER_DIR\" = /X ] || exit 3\ncat '{}'\n", picture.display()), 0o755);
         let out = Processes.run(&tool, &[], &[("DEVELOPER_DIR", "/X")], Duration::from_secs(10), SHOT_CAP).unwrap();
         assert_eq!((out.code, out.out), (Some(0), png()));
         let marker = dir.join("started");
         let starter = dir.join("starter");
-        std::fs::write(&starter, format!("#!/bin/sh\nsleep 0.2\necho \"$ANDROID_SDK_ROOT\" > '{}'\n", marker.display())).unwrap();
-        std::fs::set_permissions(&starter, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&starter, format!("#!/bin/sh\nsleep 0.2\necho \"$ANDROID_SDK_ROOT\" > '{}'\n", marker.display()), 0o755);
         let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let e = ended.clone();
         Processes.spawn(&starter, &[], &[("ANDROID_SDK_ROOT", "/S")], Box::new(move || e.store(true, std::sync::atomic::Ordering::SeqCst))).unwrap();

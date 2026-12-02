@@ -197,14 +197,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_version_is_read_from_the_programs_own_answer_and_a_failed_one_reads_as_none() {
-        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("manut-source-tools-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let write = |name: &str, body: &str| {
             let p = d.join(name);
-            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_programs::write_program(&p, format!("#!/bin/sh\n{body}\n"), 0o755);
             p
         };
         assert_eq!(version_at(&write("glab", "echo 'glab 1.52.0 (2026-10-01)'")), "1.52.0");

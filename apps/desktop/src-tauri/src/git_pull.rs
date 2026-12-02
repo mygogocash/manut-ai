@@ -216,13 +216,11 @@ mod tests {
     fn brings_a_clean_default_branch_up_to_date_by_a_fast_forward_and_nothing_else() {
         let Some((home, d, _, theirs)) = behind("pull-ok") else { return };
         let mine = sh(&d, &["rev-parse", "HEAD"]);
-        // a hook the repository names never runs
-        fs::write(d.join(".git/hooks/post-merge"), "#!/bin/sh\ntouch hooked\n").unwrap();
+        // a hook the repository names never runs, written so that, were it run, it would start (test_programs.rs)
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(d.join(".git/hooks/post-merge"), fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_programs::write_program(d.join(".git/hooks/post-merge"), "#!/bin/sh\ntouch hooked\n", 0o755);
+        #[cfg(not(unix))]
+        fs::write(d.join(".git/hooks/post-merge"), "#!/bin/sh\ntouch hooked\n").unwrap();
         let got = pull(&home, &d);
         assert_eq!(got, Pulled { done: true, why: "pulled".into(), branch: "main".into(), remote: "origin".into(), from: mine[..7].into(), to: theirs[..7].into(), count: 2, ..Pulled::default() });
         assert_eq!(sh(&d, &["rev-parse", "HEAD"]), theirs);

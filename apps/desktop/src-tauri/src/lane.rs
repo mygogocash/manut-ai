@@ -1751,15 +1751,13 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn sparse_git_refusal_restores_a_whole_checkout_and_masks_the_message() {
-        use std::os::unix::fs::PermissionsExt;
         let (home, d) = repo("sparse-refused").expect("git is installed");
         let wt = home.join("new-lane");
         sh(&d, &["worktree", "add", "--no-checkout", "-b", "kit/refused", wt.to_str().unwrap()]);
         let exe = home.join("stand-in-git");
         let real_git = tasks::find("git").unwrap();
         // The stand-in enables sparse mode before refusing, as a partially failed set could. Only made-up text is emitted.
-        fs::write(&exe, format!("#!/bin/sh\ncase \" $* \" in\n*' sparse-checkout set '*)\n  '{}' \"$@\" || exit $?\n  echo 'refused credential=made-up-value' >&2\n  exit 1;;\nesac\nexec '{}' \"$@\"\n", real_git.display(), real_git.display())).unwrap();
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_programs::write_program(&exe, format!("#!/bin/sh\ncase \" $* \" in\n*' sparse-checkout set '*)\n  '{}' \"$@\" || exit $?\n  echo 'refused credential=made-up-value' >&2\n  exit 1;;\nesac\nexec '{}' \"$@\"\n", real_git.display(), real_git.display()), 0o700);
         let git = Git { exe, ..Git::new(&home).unwrap() };
         // Selecting a missing folder leaves apps/web out, so restoring it proves the partial sparse state was undone.
         let error = check_out_lane(&git, &wt, &Start { sparse: names(&["missing"]), ..Start::default() }).unwrap();
@@ -1790,15 +1788,13 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn sparse_command_uses_the_git_runner_with_exact_arguments_and_cleared_redirects() {
-        use std::os::unix::fs::PermissionsExt;
         let home = tmp("sparse-argv");
         let args = home.join("argv");
         let env = home.join("env");
         let script = home.join("git");
         let values = std::iter::once("GIT_TERMINAL_PROMPT").chain(REDIRECTS).chain(["GIT_OPTIONAL_LOCKS", "GIT_LFS_SKIP_SMUDGE", "LC_ALL"])
             .map(|key| format!("\"${{{key}-unset}}\"")).collect::<Vec<_>>().join(" ");
-        fs::write(&script, format!("#!/bin/sh\nprintf '%s\\0' \"$@\" >> '{}'\nprintf '%s\\n' {} > '{}'\n", args.display(), values, env.display())).unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_programs::write_program(&script, format!("#!/bin/sh\nprintf '%s\\0' \"$@\" >> '{}'\nprintf '%s\\n' {} > '{}'\n", args.display(), values, env.display()), 0o700);
         let mut child = Command::new(std::env::current_exe().unwrap());
         child.args(["--exact", "lane::tests::sparse_runner_child", "--nocapture"]).env("MANUT_SPARSE_RUNNER_CHILD", &home);
         for key in REDIRECTS { child.env(key, "made-up-redirect"); }
@@ -2239,12 +2235,12 @@ pub(crate) mod tests {
     pub(crate) fn spy(home: &Path, name: &str, fail: bool) -> (String, PathBuf) {
         let marker = home.join("ran");
         let script = home.join(format!("{name}.sh"));
-        fs::write(&script, format!("#!/bin/sh\necho {name} >> '{}'\n{}\n", marker.display(), if fail { "exit 1" } else { "cat" })).unwrap();
+        let body = format!("#!/bin/sh\necho {name} >> '{}'\n{}\n", marker.display(), if fail { "exit 1" } else { "cat" });
+        // Written so Linux never finds it busy as git starts it (test_programs.rs, item 110a).
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_programs::write_program(&script, body, 0o755);
+        #[cfg(not(unix))]
+        fs::write(&script, body).unwrap();
         (script.to_string_lossy().into_owned(), marker)
     }
 

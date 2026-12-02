@@ -926,12 +926,10 @@ mod tests {
     /// words `run <script>`.
     #[cfg(unix)]
     fn manager(home: &Path, script: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let bin = home.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let p = bin.join("pnpm");
-        fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&p, format!("#!/bin/sh\n{script}\n"), 0o755);
         p
     }
 

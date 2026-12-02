@@ -81,6 +81,9 @@ mod skill_links;
 mod tailscale;
 mod tailscale_serve;
 mod tasks;
+// Programs the tests write and then run, written so Linux never finds one busy (item 110a).
+#[cfg(all(test, unix))]
+mod test_programs;
 mod title_run;
 mod term_history;
 pub mod term_daemon;
