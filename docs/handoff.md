@@ -6,6 +6,14 @@ one file per item beside `archive.md`, which holds every decision made before; i
 
 ## Now (2 Dec 2026, morning): train 22 merged (99, 109, 110 and two Dependabot bumps); its reviews' points are 99c, 109a and 110a
 
+**`alpha` is the working branch since 2 Dec (the owner).** `main` is production; `alpha` replaces `pilot/week-1`, which is
+frozen at 2e330d38 (alpha started there). Each ticket's pull request merges into alpha on green CI, one pull request per
+ticket and no trains; alpha goes to main through a release pull request when the owner decides. Push the lead's marks
+with `git push origin HEAD:alpha` (the "Protect alpha" ruleset refuses deletion and non-fast-forward pushes, nothing
+else). Until 196 lands, the lead's scripts and skills still say pilot where they mean the working branch: read them as
+alpha, and push no item's branch deletion before alpha holds its merge (`finish-item.sh` deleted #143's branch first,
+which closed the pull request unmerged; it was restored and reopened by hand).
+
 The owner moved to a Mac with 18 cores and 64 GB (an M5 Max) and asked to use all of it and every AI account to go as fast
 as possible, to be asked whenever something is a bottleneck, and (later that night) to run every command without asking.
 Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each item in flight is on its own branch, and
@@ -29,10 +37,13 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
 - In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). The lead's, since 09:55 UTC on 2 Dec:
   99c (`fix/keys-review`, Sonnet on sub2), 109a (`fix/hooks-review`, Opus on sub2) and 110a (`fix/sims-review`, Opus on
   sub4), the points the lead's reviews of train 22 left (none a blocker; 109a comes before webhooks are turned on; 110a
-  also takes the ETXTBSY test flake below); and `chore/one-pr-per-ticket` (Opus on sub4), the lead's routine under the
-  owner's rule of 2 Dec, one pull request per ticket: each item merges alone through its own pull request, no trains.
-  The board sync's fix (`chore/board-sync-diff`, #143) edits only the project items that differ, since one sync ran out
-  the owner's hourly GraphQL limit, which every session shares.
+  also takes the ETXTBSY test flake below); and 196 (`chore/one-pr-per-ticket`, Opus on sub4), the lead's routine under
+  the owner's two rules of 2 Dec (one pull request per ticket; alpha as the working branch). Built by the other lead
+  session: 194 (`ci/ci-result`, #145), one `CI result` job that `main`'s ruleset can require, so auto-merge waits for CI
+  (the owner's yes, 2 Dec); and 195 (`ci/alpha`), CI, the nightly build, the dev deploy and Dependabot moved to alpha.
+- Merged into alpha: #143 (2 Dec), the backlog sync editing only the board items that differ, since a sync ran out the
+  owner's hourly GraphQL limit, which every session shares (checked on the real board: a run with nothing to do makes 0
+  board changes).
 - Next: everything else waits on the owner (`docs/backlog.md`, "Waiting on the owner"): 191 (turn on the
   second window after its checks), 192 (turn on threads started by a webhook), 193 (phone simulators checked on a real
   Mac), 181 (release signing, which frees 141b and 153j), and the rest; and the

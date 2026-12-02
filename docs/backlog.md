@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 0, waiting on another item 0, waiting on the owner 13, later 4, parked 4.
+In flight 7, ready to build 0, waiting on another item 0, waiting on the owner 13, later 4, parked 4.
 
-## In flight (4)
+## In flight (7)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -18,6 +18,9 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 109a | `fix/hooks-review` | Before threads started by a webhook are turned on (192), the points of the lead's review of item 109 (#130, `docs/backlog-notes.md`): each address's signing secret ... | Opus |
 | 110a | `fix/sims-review` | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
+| 194 | `ci/ci-result` | One check that stands for CI's whole result, so `main`'s ruleset can require it and auto-merge waits for CI (the owner's yes, 2 Dec): a `CI result` job in `ci.yml` that ... | Opus |
+| 195 | `ci/alpha` | Alpha: CI, the nightly build, the dev deploy and Dependabot move from pilot to alpha (the owner's decision of 2 Dec: `main` is production, `alpha` replaces ... | Opus |
+| 196 | `chore/one-pr-per-ticket` | The lead's routine under the owner's two rules of 2 Dec, one pull request per ticket (no trains: each item merges alone through its own pull request into the working ... | Opus |
 
 ## Ready to build (0)
 
