@@ -40,10 +40,27 @@ In the demo runtime, type anything for a sample answer, or `/approve`, `/clarify
 Feature groups a runtime lacks are declared in its `RuntimeCapabilities` (`elsewhere`, `automations`, `plugins`,
 `restart`, `accounts`, `models`); the app hides those screens instead of showing ones that cannot work. The in-process
 runtime has only `models`; Connected has `automations` (an owner pauses and resumes a routine there, and the rest of
-that page only reads). A quiet line above the account row says which runtime the app runs on. **A release build runs on
-the demo runtime by default**, so a fresh install reaches no network. An owner turns Connected on in Settings ›
-Developer: they choose it, give it the API's origin and sign in with an emailed code, once the API has email sign-in on
-(`docs/turning-on.md`, "Email sign-in"). The first run has no sign-in step.
+that page only reads). A quiet line above the account row says which runtime the app runs on.
+
+**What a build is ready for (item 231).** A release build runs on Practice by default, a sample shop that reaches no
+network and no customer, and no API address is built in. An owner signs in by a code sent to their email from the first
+run's Welcome or from Settings › General, with the one `EmailSignIn` that Settings › Developer also keeps
+(`src/settings/SignInPanel.tsx`; Developer is where the pretend code for trying the screens lives, too). That sign-in is
+real only once the app runs Connected, and two things stand between a fresh install and that:
+
+- the API's address is still typed in Settings › Developer, which an owner does not open (it is under "Under the hood"), so
+  until a build carries one, or the owner's helper sets it, Welcome and General say that signing in is not set up yet
+  and Practice is the way in;
+- the API has the email sign-in off until it is turned on there, with Resend as the sender (`docs/turning-on.md`, "Email
+  sign-in (E1)").
+
+Signing in is not yet reaching the shop. A signed-in identity is a tenant of its own and starts empty, and no session can
+carry a pilot shop's tenant, so a person who signs in sees no shop until the API links their account to it: the owner asks
+for a one-use link code (`POST /v1/shops/owner-code`; the app's screen for it is plan item 230, in Settings › People),
+sends it to the operator, and the operator enters it (`docs/several-shops.md`, "What links an owner's account to a pilot
+shop"; `docs/runtime-adapter.md`, "The smallest honest path, and what it cannot do yet").
+
+So a build is fit to give to an owner for Practice today, and for a real shop once all three are done for that owner.
 
 ## What was removed from omher, and why
 
