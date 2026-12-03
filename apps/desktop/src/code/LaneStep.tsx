@@ -232,12 +232,15 @@ export interface LaneHeadTagsProps {
   /** The chat's running turn, if one runs, and whether an ask of it waits. */
   turn: { status: string; startedAt: number } | null;
   needs: boolean;
+  /** Whether the branch's tag is drawn. The branch is the code's, so the owner's view leaves it out and keeps the state tag, which is
+   *  Kit's (item 251b); the developer's view, and every caller before it, draws both. */
+  showBranch?: boolean;
 }
 
 /** The branch and the state of the lane open in the session view, read as its row in the Lanes band reads them (`laneRowOf`). */
-export function LaneHeadTags({ rec, agent, chatKey, live, turn, needs }: LaneHeadTagsProps) {
+export function LaneHeadTags({ rec, agent, chatKey, live, turn, needs, showBranch = true }: LaneHeadTagsProps) {
   // the lane's record moves with the session's events (its tests, a rewind)
   useLanesVersion();
   const row = laneRowOf({ rec, agent, ...(live ? { live } : {}), lane: laneOf(chatKey), turn, asks: needs ? [""] : [] });
-  return <LaneHeadTagsView branch={row.branch} status={row.status} line={row.line} />;
+  return <LaneHeadTagsView branch={showBranch ? row.branch : null} status={row.status} line={row.line} />;
 }

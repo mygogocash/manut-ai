@@ -268,4 +268,7 @@ export const lane = {
   "lane.show.diff": "Show the Diff",
   "lane.show.preview": "Show the Preview",
   "lane.show.tests": "Show the Tests",
+  // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
+  "lane.pane.viewHint": "An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.",
+  "lane.pane.viewLink": "Change what you see in Settings",
 };

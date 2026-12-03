@@ -53,6 +53,11 @@ export default defineConfig({
           localStorage: [
             { name: "manut.onboarded", value: "1" },
             { name: "manut.code.visit", value: "done" },
+            // The developer's view of a lane (item 251b): its header with the folder, the agent and the branch, and the pane beside the
+            // chat. Every spec before the owner's view was written for that lane, so it is the view they start with, as a person who
+            // used Code before is given it (item 251a). e2e/lane-owner.spec.ts and e2e/code-first-visit.spec.ts set the view they
+            // mean to see themselves.
+            { name: "manut.code.view", value: "developer" },
             // quiet hours (22:00 to 08:00 Bangkok by default) would hold notifications back by the hour the suite runs at
             { name: "manut.notify.quiet", value: "00:00-00:00" },
             { name: "manut.roster", value: JSON.stringify(["kami", "friren", "default", "omh-tui"]) },

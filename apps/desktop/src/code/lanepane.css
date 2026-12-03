@@ -89,6 +89,15 @@
   margin: 0;
   color: var(--aui-muted);
 }
+/* The desktop's own (item 251b): the line under the chips that says the pane is the developer's view and links to the setting. It is a
+   size smaller than the pane's text and its link takes that size, so the two read as one quiet sentence. */
+.lpane .lp-hint {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.lpane .lp-hint .lk {
+  font-size: inherit;
+}
 .lpane .mono {
   font-family: var(--aui-font-mono);
   font-size: 12.5px;

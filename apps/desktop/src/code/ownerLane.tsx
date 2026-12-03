@@ -1,0 +1,46 @@
+// A lane in the owner's view (item 251b; `docs/code-editor.md`, "The owner's view of Kit's work"). The view is a choice of what is drawn
+// and nothing else (`codeView.ts`): the owner's lane is the conversation, Kit's state and the one button, and the developer's is that
+// with the code beside it. This file holds the two parts of it that are functions of their props, so that a test can draw each view:
+// which header is the owner's, and the lane's body (`LaneSplitView`), which `SessionView.tsx`'s `LaneSplit` fills with the live parts.
+import type { ReactNode } from "react";
+import { showsCode, type CodeView } from "./viewChoice";
+
+/** Whether a header is the owner's lane header. Only a lane has one, and only in the owner's view: every other session, and a lane in
+ *  the developer's view, is drawn as it always was. The owner's header keeps the title, Kit's state and the one button, and drops the
+ *  folder, the agent, the request's link, the branch tag, Fork, Open in a window and the pane and terminal toggles. */
+export const ownerLane = (view: CodeView, lane: boolean): boolean => lane && !showsCode(view);
+
+export interface LaneSplitViewProps {
+  view: CodeView;
+  /** The pane is not wanted beside the chat: its toggle or its key folded it away, or the lane is in its own window, which holds the
+   *  lane's pane then. It is true in either view, and only the developer's has a pane to hide. */
+  paneOff: boolean;
+  /** The lane's next step (`LaneTop`): its button goes to the header and its panel is drawn here. It stands in the same place in both
+   *  views, so a switch of view finds the same element there and keeps the step's flow, and with it an ask that waits. */
+  top: ReactNode;
+  chat: ReactNode;
+  /** The handle that sizes the pane, and the pane: drawn together, and only in the developer's view. */
+  edge: ReactNode;
+  pane: ReactNode;
+}
+
+/** A lane's body: the next step's panel over the conversation, and beside it, in the developer's view, the pane that says what to look
+ *  at. The owner's view draws the conversation alone, with no pane and no handle for one. The step and the chat are children at the
+ *  same positions in both views (React keeps a part by its position, its type and its key), which is what lets a switch change what
+ *  is drawn and nothing about what is asked. */
+export function LaneSplitView({ view, paneOff, top, chat, edge, pane }: LaneSplitViewProps) {
+  return (
+    <div className="ss-lane" data-testid="session-lane" data-code-view={view}>
+      {top}
+      <div className="ss-lane-body">
+        {chat}
+        {showsCode(view) && !paneOff && (
+          <>
+            {edge}
+            {pane}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

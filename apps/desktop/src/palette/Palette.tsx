@@ -37,6 +37,7 @@ import { isMacHere } from "../app/keys";
 import { toggleSide } from "../sidebar/sideState";
 import { openKeySheet } from "../keysheet/state";
 import { laneRowsFrom, openLane, openLaneView, paneInMain, useLaneStores } from "../code/Lanes";
+import { useCodeView } from "../code/codeView";
 import { openLaneSwitcher } from "../code/switcherState";
 import { currentRow } from "../sidebar/menu";
 import { returnLaneToMain } from "../windows/display";
@@ -187,6 +188,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const display = useDisplayState();
   const away = display.away;
   const windowOn = useSecondWindowOn();
+  const codeView = useCodeView();
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
   const editor = useEditorChoice(getHost());
   const { jobs } = useJobList();
@@ -221,7 +223,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       editor,
       lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: inView, rows: laneRows, open: openLane },
       // the lane in view, its pane on Diff, Preview or Tests: the chip's press, while the pane is beside its chat in this window (item 249)
-      lanePane: inView && laneRows.some((r) => r.id === inView) && paneInMain(laneStores.ss.list.find((r) => r.id === inView), away && display.laneId === inView) ? { show: (view) => openLaneView(inView, view) } : null,
+      // and the view is the developer's, since the owner's view draws no pane (item 251b)
+      lanePane: inView && laneRows.some((r) => r.id === inView) && paneInMain(laneStores.ss.list.find((r) => r.id === inView), away && display.laneId === inView, codeView) ? { show: (view) => openLaneView(inView, view) } : null,
       // the lane that is open in its own window, while there is one: the same Return as its More menu's (item 163g)
       laneAway: away ? { back: () => void returnLaneToMain() } : null,
       // the lane in view, opened in its own window, only while the switch is on and no lane is away (item 163n)
@@ -255,7 +258,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       : [];
     return buildGroups(ctx, query, chats);
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn]);
+  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn, codeView]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 

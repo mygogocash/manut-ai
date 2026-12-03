@@ -1,0 +1,466 @@
+// A lane in the owner's view (item 251b; docs/code-editor.md, "The owner's view of Kit's work"), walked in a browser. The choice of view
+// is the person's, kept on this Mac (item 251a), and it changes what a lane draws and nothing else: the owner's lane is the conversation
+// and its box with a header that keeps the title, the lane's state and the one button; the developer's lane has the header's folder, agent,
+// branch, Fork, Open in a window, pane and terminal toggles, and the pane beside the chat with the board's last line under its chips. A
+// switch with a step open and its ask waiting leaves that ask waiting in approval-core. The lane's own window follows the same choice.
+// The other specs start as developers (playwright.config.ts seeds the view), so they see the lane they were written for.
+// MANUT_SHOTS=<dir> also keeps pictures of both views, dark and light (the last tests; skipped without it).
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { openCode, openSettings } from "./start";
+
+const ROOT = "/home/you/code/baanmali-preorder";
+const REPO = "you/baanmali-preorder";
+const SHOTS = process.env.MANUT_SHOTS || "";
+const PORT = Number(process.env.MANUT_PORT || 5307);
+type View = "owner" | "developer";
+
+/** The app as a person with the choice `view` starts it: the choice is written and the page read again, so that main decides nothing
+ *  else. The second window's switch is on, so the header's Open in a window button exists to be dropped. */
+async function setup(page: Page, view: View) {
+  await page.addInitScript(
+    ([root, repo]) => {
+      localStorage.removeItem("manut.kit.projects");
+      localStorage.setItem("manut.secondWindow", "on");
+      const w = window as any;
+      w.__manutBranches = { [root]: "main" };
+      w.__manutMockTaken = [];
+      w.__manutTasks = { remotes: { [root]: { source: "github", repo } }, boards: { [`github:${repo}`]: [] } };
+    },
+    [ROOT, REPO] as const,
+  );
+  await page.goto("/");
+  await page.evaluate((v) => localStorage.setItem("manut.code.view", v), view);
+  await page.reload();
+}
+
+/** A Claude Code session in the project, running as a chat, started with `first`. */
+const startIn = (page: Page, first: string) =>
+  page.evaluate(
+    async ([root, text]) => {
+      const s = (window as any).__manutSessions;
+      await s.loadAgents();
+      const id = s.draft("claude");
+      s.setDraft(id, { cwd: root });
+      await s.start(id, text);
+      return id as string;
+    },
+    [ROOT, first],
+  );
+const openSession = (page: Page, id: string) =>
+  page.evaluate(async (i) => {
+    const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: { openSession(id: string): void } } };
+    store.getStore().actions.openSession(i);
+  }, id);
+/** The choice made while the lane stays open, which no screen of the app does: the same call the Settings row makes. */
+const switchTo = (page: Page, view: View) =>
+  page.evaluate(async (v) => {
+    const m = (await import(/* @vite-ignore */ "/src/code/codeView.ts" as string)) as { setCodeView(view: string): void };
+    m.setCodeView(v);
+  }, view);
+const send = (page: Page, id: string, text: string) => page.evaluate(([i, t]) => (window as any).__manutSessions.send(i, t), [id, text]);
+type Call = { op: string };
+const count = async (page: Page, op: string) => page.evaluate((o) => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []).filter((c) => c.op === o).length, op);
+
+const head = (page: Page) => page.getByTestId("header");
+const button = (page: Page) => head(page).getByTestId("lane-step-button");
+const panel = (page: Page) => page.getByTestId("lane-step-panel");
+const lane = (page: Page) => page.getByTestId("session-lane");
+
+async function laneOpen(page: Page, first = "Add a PromptPay QR to the checkout.") {
+  const id = await startIn(page, first);
+  await openSession(page, id);
+  await expect(lane(page)).toBeVisible();
+  await expect(page.getByTestId("session-status")).toHaveText("Ready");
+  return id;
+}
+
+/** The header's pieces that are the code's, by test id, which the owner's header leaves out. The request's link (`session-pull`) is the
+ *  third piece of the line that holds the folder and the agent, and is drawn only for a request the agent opened itself, which this
+ *  spec's stand-in agent does not: it is dropped with that line, and read as absent in the owner's view below. */
+const CODES = ["session-cwd", "session-agent", "lane-head-branch", "session-fork", "session-open-window", "lane-pane-toggle", "session-terminal-toggle"] as const;
+/** What the pane draws beside the chat, in the developer's view only. */
+const PANE = ["lane-pane", "lane-pane-resizer", "lane-pane-hint"] as const;
+
+/** Whether the lane on screen is drawn as the owner's or as the developer's, and nothing of the other is there. */
+async function seesOnly(page: Page, view: View) {
+  await expect(lane(page)).toHaveAttribute("data-code-view", view);
+  await expect(head(page)).toHaveAttribute("data-code-view", view);
+  const shown = view === "developer";
+  for (const id of PANE) await expect(page.getByTestId(id), id).toHaveCount(shown ? 1 : 0);
+  for (const id of CODES) await expect(head(page).getByTestId(id), id).toHaveCount(shown ? 1 : 0);
+  if (!shown) await expect(head(page).getByTestId("session-pull")).toHaveCount(0);
+  await expect(head(page).locator(".ss-head-mark")).toHaveCount(shown ? 1 : 0);
+  // what both views keep: the title, Kit's state, the one button, the conversation and its box
+  await expect(head(page).getByTestId("session-title")).toBeVisible();
+  await expect(head(page).getByTestId("session-status")).toBeVisible();
+  await expect(button(page)).toHaveText("Put up for review");
+  await expect(lane(page).locator(".ss-chat")).toBeVisible();
+}
+
+test.describe("the main window's lane", () => {
+  test("is the conversation alone in the owner's view, with a header that keeps the title, the state and the one button", async ({ page }) => {
+    await setup(page, "owner");
+    await laneOpen(page);
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await seesOnly(page, "owner");
+      // the one button is in the header, to the right of the title, and a press opens the same step under it as before
+      const b = (await button(page).boundingBox())!;
+      const h = (await head(page).boundingBox())!;
+      expect(b.y, scheme).toBeGreaterThanOrEqual(h.y);
+      expect(b.y + b.height, scheme).toBeLessThanOrEqual(h.y + h.height);
+      expect(b.x, scheme).toBeGreaterThan(h.x + h.width / 2);
+      // the chat takes the lane's whole width, since nothing stands beside it
+      const chat = (await lane(page).locator(".ss-chat").boundingBox())!;
+      const column = (await lane(page).boundingBox())!;
+      expect(chat.width, scheme).toBeGreaterThan(column.width - 2);
+    }
+    await button(page).click();
+    await expect(panel(page).getByTestId("review-draft")).toBeVisible();
+    expect(await count(page, "review.ask")).toBe(0);
+  });
+
+  test("is as it was in the developer's view: the folder, agent and branch, the toggles, the pane and the board's last line with its link", async ({ page }) => {
+    await setup(page, "developer");
+    await laneOpen(page);
+    await expect(page.getByTestId("lane-pane-hint")).toContainText("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
+    await expect(page.getByTestId("lane-pane-hint-link")).toHaveText("Change what you see in Settings");
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await seesOnly(page, "developer");
+      // the chips come first, then the line, then what the chip shows
+      const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+      expect((await box("lane-chip-files")).y, scheme).toBeLessThan((await box("lane-pane-hint")).y);
+      expect((await box("lane-pane-hint")).y, scheme).toBeLessThan((await box("lane-view-diff")).y);
+      // the line is quiet in both schemes: it is not drawn in the colour of the lane's title, which is the page's own ink
+      const tone = (id: string) => page.getByTestId(id).evaluate((el) => getComputedStyle(el).color);
+      expect(await tone("lane-pane-hint"), scheme).not.toBe(await tone("session-title"));
+    }
+  });
+
+  test("keeps the lane's state tag and drops only the branch beside it, once a turn has shown something", async ({ page }) => {
+    await setup(page, "owner");
+    const id = await laneOpen(page);
+    await send(page, id, "/kit pass");
+    await expect(head(page).getByTestId("lane-head-state")).toHaveText("Checked", { timeout: 20_000 });
+    await expect(head(page).getByTestId("lane-head-branch")).toHaveCount(0);
+    await switchTo(page, "developer");
+    await expect(head(page).getByTestId("lane-head-state")).toHaveText("Checked");
+    await expect(head(page).getByTestId("lane-head-branch")).toHaveCount(1);
+  });
+
+  test("the pane's line links to Settings › Code, whose switch changes the lane when the person comes back to it", async ({ page }) => {
+    await setup(page, "developer");
+    const id = await laneOpen(page);
+    await page.getByTestId("lane-pane-hint-link").click();
+    await expect(page.getByTestId("settings-page-code")).toBeVisible();
+    await expect(page.getByTestId("code-view-toggle")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("code-view-toggle").click();
+    await expect(page.getByTestId("code-view-toggle")).toHaveAttribute("aria-checked", "false");
+    await openSession(page, id);
+    await seesOnly(page, "owner");
+    // and back: Show the code is the one place that brings the pane back
+    await openSettings(page, "code");
+    await page.getByTestId("code-view-toggle").click();
+    await expect(page.getByTestId("code-view-toggle")).toHaveAttribute("aria-checked", "true");
+    await openSession(page, id);
+    await seesOnly(page, "developer");
+  });
+
+  test("a switch with the step open and its ask waiting changes what is drawn and nothing about the ask", async ({ page }) => {
+    await setup(page, "owner");
+    await laneOpen(page);
+    await button(page).click();
+    await panel(page).getByTestId("review-ask-button").click();
+    const ask = panel(page).getByTestId("review-ask");
+    await expect(ask).toHaveAttribute("data-kind", "open");
+    expect(await count(page, "review.ask")).toBe(1);
+    /** Where the ask stands in approval-core and in the stand-in shell, read from the page's own modules. */
+    const standing = () =>
+      page.evaluate(async () => {
+        const host = ((await import(/* @vite-ignore */ "/src/sessions/host.ts" as string)) as { getHost(): { asks: Map<string, { state: string }> } }).getHost();
+        const [id] = [...host.asks.keys()];
+        const record = await ((await import(/* @vite-ignore */ "/src/code/reviewAsk.ts" as string)) as { reviewAskRecord(id: string): Promise<{ status: string } | undefined> }).reviewAskRecord(id);
+        return { approval: record?.status ?? null, shell: host.asks.get(id)?.state ?? null };
+      });
+    expect(await standing()).toEqual({ approval: "pending", shell: "waiting" });
+
+    for (const view of ["developer", "owner", "developer", "owner"] as const) {
+      await switchTo(page, view);
+      await expect(lane(page)).toHaveAttribute("data-code-view", view);
+      // the same card, in the same place, still asking, and nothing asked of the shell again or taken back
+      await expect(ask).toBeVisible();
+      await expect(ask.getByTestId("review-yes")).toBeEnabled();
+      expect(await standing(), view).toEqual({ approval: "pending", shell: "waiting" });
+      expect(await count(page, "review.ask"), view).toBe(1);
+      expect(await count(page, "review.settle"), view).toBe(0);
+    }
+    // still answerable, once, from either view
+    await ask.getByTestId("review-yes").click();
+    await expect(panel(page).getByTestId("review-done")).toHaveAttribute("data-outcome", "opened");
+    expect(await count(page, "review.settle")).toBe(1);
+    expect((await standing()).approval).toBe("decided");
+    // the request it opened is the lane's: the button names the next step in the owner's view as it does in the developer's
+    await expect(button(page)).toHaveText("Merge");
+    await expect(head(page).getByTestId("lane-step-pull")).toHaveText(/^#\d+$/);
+  });
+
+  test("leaving the lane takes a waiting ask back in either view, as it did before there were two", async ({ page }) => {
+    for (const view of ["owner", "developer"] as const) {
+      await setup(page, view);
+      await laneOpen(page);
+      await button(page).click();
+      await panel(page).getByTestId("review-ask-button").click();
+      await expect(panel(page).getByTestId("review-ask")).toBeVisible();
+      await page.getByTestId("nav-settings").click();
+      await expect(page.getByTestId("settings-view")).toBeVisible();
+      await expect.poll(async () => page.evaluate(async () => {
+        const host = ((await import(/* @vite-ignore */ "/src/sessions/host.ts" as string)) as { getHost(): { asks: Map<string, { state: string }> } }).getHost();
+        return [...host.asks.values()].map((e) => e.state).pop();
+      }), view).toBe("withdrawn");
+      expect(await count(page, "review.settle"), view).toBe(0);
+    }
+  });
+
+  test("offers no way into a pane that is not drawn, in the palette, Quick open, the pane's keys or the row's menu, and every one of them in the developer's view", async ({ page }) => {
+    for (const view of ["owner", "developer"] as const) {
+      await setup(page, view);
+      const id = await laneOpen(page);
+      const shown = view === "developer";
+      const mod = await page.evaluate(() => (/Mac/.test(navigator.platform) ? "Meta" : "Control"));
+      const kept = () => page.evaluate(() => localStorage.getItem("manut.lane.pane"));
+
+      // the command palette: the lane's Diff, Preview and Tests rows
+      await page.keyboard.press(`${mod}+KeyK`);
+      await expect(page.getByTestId("palette"), view).toBeVisible();
+      await page.getByTestId("palette-input").fill("Show the");
+      await expect(page.getByTestId("palette-row").filter({ hasText: /^Show the (Diff|Preview|Tests)/ }), view).toHaveCount(shown ? 3 : 0);
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("palette"), view).toHaveCount(0);
+
+      // Quick open: its key opens the palette on the lane's files, and there are no files to find where no pane would show them
+      await page.keyboard.press(`${mod}+KeyP`);
+      await expect(page.getByTestId("palette"), view).toHaveCount(shown ? 1 : 0);
+      if (shown) {
+        await expect(page.getByTestId("palette-input")).toHaveAttribute("aria-label", "Quick open");
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("palette")).toHaveCount(0);
+      }
+
+      // the pane's own keys, with the keyboard off the box: with no pane drawn they set nothing, so that the developer's view is as it was
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.keyboard.press(`${mod}+KeyL`);
+      await page.keyboard.press(`${mod}+Alt+KeyT`);
+      if (shown) {
+        // the same two keys hide the pane and bring it back on the Tests chip
+        await expect(page.getByTestId("lane-pane")).toHaveAttribute("data-view", "tests");
+      } else {
+        expect(await kept(), view).toBeNull();
+        await switchTo(page, "developer");
+        await expect(page.getByTestId("lane-pane")).toBeVisible();
+        await expect(page.getByTestId("lane-pane")).toHaveAttribute("data-view", "diff");
+        await switchTo(page, "owner");
+        await expect(lane(page)).toHaveAttribute("data-code-view", "owner");
+      }
+
+      // the lane's row on the Code page: Show the Diff, Preview and Tests, among the menu's other entries
+      await openCode(page);
+      await page.getByTestId(`lane-${id}`).click({ button: "right" });
+      await expect(page.getByTestId("row-menu"), view).toBeVisible();
+      for (const look of ["diff", "preview", "tests"]) await expect(page.getByTestId(`lane-show-${look}`), `${view} ${look}`).toHaveCount(shown ? 1 : 0);
+      await page.keyboard.press("Escape");
+    }
+  });
+});
+
+// ---- the lane's own window ------------------------------------------------------------------------------------------------------------
+
+/** The desktop shell stood in the page as a secondary window sees it, as lane-pane-window.spec.ts stands it in: a window named secondary,
+ *  holding the lane view that `__shellPublish` hands it. Nothing here answers a request, for none is made. */
+async function shell(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, any>;
+    w.__MANUT_IN_PROCESS__ = true;
+    let n = 0;
+    const secondary = { label: "secondary", role: "secondary", target: { kind: "lane", laneId: "lane-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
+    const state = { sequence: 0, snapshot: null as unknown, handlers: [] as number[] };
+    const identity = (sequence: number) => ({ version: 1, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2, target: secondary.target, sequence });
+    w.__shellPublish = (view: unknown) => {
+      state.sequence += 1;
+      state.snapshot = { kind: "snapshot", identity: identity(state.sequence), view };
+      state.handlers.forEach((h) => w[`_${h}`]?.({ event: "windows-changed", id: 0, payload: null }));
+    };
+    w.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "secondary" }, currentWebview: { label: "secondary", windowLabel: "secondary" } },
+      transformCallback: (callback: unknown) => {
+        const id = ++n;
+        w[`_${id}`] = callback;
+        return id;
+      },
+      invoke: async (cmd: string, args: any) => {
+        switch (cmd) {
+          case "windows_bootstrap":
+            return secondary;
+          case "windows_snapshot":
+            if (!state.snapshot) throw "snapshot_required";
+            return state.snapshot;
+          case "plugin:event|listen":
+            state.handlers.push(args.handler);
+            return args.handler;
+          default:
+            return null;
+        }
+      },
+    };
+  });
+}
+const WINDOW_LANE = {
+  kind: "lane",
+  title: "Fix the cart",
+  draft: "",
+  offset: 0,
+  hasMore: false,
+  items: [
+    { kind: "text", itemId: "a1", text: "Kit is working on the cart" },
+    { kind: "ask", askKind: "approval", itemId: "approval-r1", requestId: "r1", renderReceipt: "receipt-1", presentationVersion: 1, title: "Run the tests", exactAction: "pnpm test", options: [{ id: "deny", label: "Deny" }, { id: "once", label: "Allow once" }], state: "open" },
+  ],
+  side: { kind: "pane", pane: "diff", resourceId: "diff:aaaa0001", offset: 0, hasMore: false, text: "src/a.ts (+1 -1)\n@@ -1 +1 @@\n-old\n+new", frame: null, entries: [] },
+};
+
+test.describe("the lane's own window", () => {
+  test.use({
+    storageState: {
+      cookies: [],
+      origins: [{ origin: `http://127.0.0.1:${PORT}`, localStorage: [{ name: "manut.onboarded", value: "1" }, { name: "manut.lang", value: "en" }, { name: "manut.notify.quiet", value: "00:00-00:00" }, { name: "manut.code.view", value: "developer" }] }],
+    },
+  });
+
+  async function open(page: Page) {
+    await shell(page);
+    await page.goto("/");
+    await expect(page.getByTestId("second-window")).toHaveAttribute("data-screen", "loading");
+    await page.evaluate((v) => (window as any).__shellPublish(v), WINDOW_LANE);
+    await expect(page.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+  }
+  const conversation = async (page: Page) => {
+    await expect(page.getByTestId("second-transcript")).toContainText("Kit is working on the cart");
+    await expect(page.getByTestId("second-ask")).toBeVisible();
+    await expect(page.getByTestId("second-ask-once")).toBeEnabled();
+    await expect(page.getByTestId("second-box")).toBeVisible();
+  };
+
+  test("follows the choice main keeps: the pane and its line in the developer's view, the conversation alone in the owner's, the same ask in both", async ({ page }) => {
+    await open(page);
+    await expect(page.getByTestId("second-pane")).toBeVisible();
+    await expect(page.getByTestId("second-pane-hint")).toContainText("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
+    await expect(page.locator(".lane-body")).toHaveAttribute("data-code-view", "developer");
+    // the line is in this window as text; the main window holds the setting, so the window offers no link to it
+    await expect(page.getByTestId("second-pane-hint").getByRole("button")).toHaveCount(0);
+    await conversation(page);
+
+    // another window of the app (main) writes the choice: the storage event reaches this one
+    const main = await page.context().newPage();
+    await main.goto("/");
+    await main.evaluate(() => localStorage.setItem("manut.code.view", "owner"));
+    await expect(page.locator(".lane-body")).toHaveAttribute("data-code-view", "owner");
+    await expect(page.getByTestId("second-pane")).toHaveCount(0);
+    await expect(page.getByTestId("second-pane-hint")).toHaveCount(0);
+    await expect(page.locator(".lane-body")).not.toHaveClass(/with-pane/);
+    await conversation(page);
+    // the window kept what main published, so the developer's view is back at once, from the same page
+    await main.evaluate(() => localStorage.setItem("manut.code.view", "developer"));
+    await expect(page.getByTestId("second-pane")).toBeVisible();
+    await expect(page.getByTestId("second-view-diff")).toContainText("src/a.ts (+1 -1)");
+    await conversation(page);
+    await main.close();
+  });
+
+  test("reads the choice again when it comes back to the front, in case no storage event reached it, and draws no code for a choice it cannot read", async ({ page }) => {
+    await open(page);
+    await expect(page.getByTestId("second-pane")).toBeVisible();
+    await page.evaluate(() => {
+      localStorage.setItem("manut.code.view", "owner");
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(page.getByTestId("second-pane")).toHaveCount(0);
+    await page.evaluate(() => {
+      localStorage.setItem("manut.code.view", "developer");
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(page.getByTestId("second-pane")).toBeVisible();
+    // a value that is neither view is no choice, and the window draws the view that draws less
+    await page.evaluate(() => {
+      localStorage.setItem("manut.code.view", "everything");
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(page.getByTestId("second-pane")).toHaveCount(0);
+    await conversation(page);
+  });
+});
+
+// ---- pictures -------------------------------------------------------------------------------------------------------------------------
+
+test.describe("pictures", () => {
+  test.skip(!SHOTS, "MANUT_SHOTS=<dir> keeps the pictures");
+
+  test("the main window's lane in both views, dark and light, with the step's ask open in the owner's", async ({ page }) => {
+    mkdirSync(SHOTS, { recursive: true });
+    await setup(page, "developer");
+    await laneOpen(page);
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const shot = (name: string) => page.screenshot({ path: join(SHOTS, `owner-${name}-${scheme}.png`), animations: "disabled" });
+      for (const view of ["developer", "owner"] as const) {
+        await switchTo(page, view);
+        await seesOnly(page, view);
+        await page.waitForTimeout(250);
+        await shot(`lane-${view}`);
+      }
+      await button(page).click();
+      await panel(page).getByTestId("review-ask-button").click();
+      await expect(panel(page).getByTestId("review-ask")).toBeVisible();
+      await page.waitForTimeout(250);
+      await shot("lane-owner-ask");
+      await switchTo(page, "developer");
+      await page.waitForTimeout(250);
+      await shot("lane-developer-ask");
+      await panel(page).getByTestId("review-no").click();
+      await expect(panel(page)).toHaveCount(0);
+      // a narrow window, where the pane goes under the chat in the developer's view and the header gives way
+      await page.setViewportSize({ width: 760, height: 820 });
+      await page.waitForTimeout(250);
+      await shot("lane-developer-narrow");
+      await switchTo(page, "owner");
+      await page.waitForTimeout(250);
+      await shot("lane-owner-narrow");
+      await page.setViewportSize({ width: 1280, height: 820 });
+    }
+  });
+
+  test("the lane's own window in both views, dark and light", async ({ page }) => {
+    mkdirSync(SHOTS, { recursive: true });
+    await shell(page);
+    for (const scheme of ["dark", "light"] as const) {
+      // the window reads the theme the person chose in the main window once, as it starts (windows/secondaryPage.tsx), so each scheme is
+      // a start of its own: emulating the system's scheme after the start would draw the same picture twice
+      await page.goto("/");
+      await page.evaluate((s) => localStorage.setItem("manut.theme", s), scheme);
+      await page.reload();
+      await expect(page.getByTestId("second-window")).toHaveAttribute("data-screen", "loading");
+      await page.evaluate((v) => (window as any).__shellPublish(v), WINDOW_LANE);
+      await expect(page.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
+      for (const view of ["developer", "owner"] as const) {
+        await page.evaluate((v) => {
+          localStorage.setItem("manut.code.view", v);
+          window.dispatchEvent(new Event("focus"));
+        }, view);
+        await expect(page.locator(".lane-body")).toHaveAttribute("data-code-view", view);
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: join(SHOTS, `owner-window-${view}-${scheme}.png`), animations: "disabled" });
+      }
+    }
+  });
+});
