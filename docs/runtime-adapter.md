@@ -1030,7 +1030,9 @@ a page of Settings, under Shop after People (`src/pages/ConsentPane.tsx`, `src/p
   them nothing of it, not even the entry. A person in no shop has none to give (`no_shop`).
 - **What a change sends.** Exactly `{ enabled }`, to the one path the shell lets a PUT through to (How requests reach the API,
   below). An answer this build cannot read, or one that is not what was asked, is `unavailable`, never done; a change with no
-  answer reads the consent again, and is done only if the consent now is what was asked.
+  answer reads the consent again, and is done only if the consent now is what was asked. If that read fails too, the page shows
+  no switch and says the consent may have changed, with Try again. An answer that arrives after a newer read or change began is
+  left out (`ConsentOrder` in `src/pages/consent.ts`).
 - **What the page says.** The approval link's words (`apps/web/src/approve/strings.ts`), with one switch. On gives the consent
   at once, with no approval card, since giving it sends, posts, pays and deletes nothing; off asks first, in the page's one
   sentence of its own, which says what stops and what still arrives. The API keeps who answered and when, in the same write as

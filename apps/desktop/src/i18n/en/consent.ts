@@ -10,6 +10,7 @@ export const consent = {
   "consent.err.ownerOnly": "Only the shop's owner sees or changes this permission.",
   "consent.err.noShop": "You are not in a shop yet, so there is no permission to give.",
   "consent.err.unavailable": "The permission could not be read. Try again in a moment.",
+  "consent.err.unknown": "No reply from the API, and the permission could not be read again, so it may have changed. Try again in a moment.",
   "consent.err.unreadable": "The answer was not one this version of the app can read, so the permission is not shown.",
   // The approval link's own words (apps/web/src/approve/strings.ts), as the owner decided on 3 Dec 2026. The link has them in
   // English only, so every language has them in English until the owner has them translated.

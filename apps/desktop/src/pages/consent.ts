@@ -100,22 +100,25 @@ export interface ConsentCalls {
   set(shop: string, cloudWork: boolean): Promise<CloudConsent>;
 }
 
-/** What the consent is now and how the page moves on. */
-export interface ConsentStep {
-  data: CloudConsent;
-  action: ConsentAction;
-}
+/** What the consent is now and how the page moves on; or, when a change had no answer and the consent could not be read again,
+ *  no consent (`data: null`), since the page cannot say what it is, and the words that say so. */
+export type ConsentStep = { data: CloudConsent; action: ConsentAction } | { data: null; action: ConsentAction; message: string };
 
-/** The consent read again after a change that failed, or the one the page already had when it cannot be read, or when the read is
- *  of another shop because the switcher moved meanwhile. */
-async function fresh(calls: ConsentCalls, data: CloudConsent): Promise<CloudConsent> {
+/** The consent read again after a change that failed, or null when it cannot be read, or when the read is of another shop because
+ *  the switcher moved meanwhile. */
+async function fresh(calls: ConsentCalls, data: CloudConsent): Promise<CloudConsent | null> {
   try {
     const next = await calls.read();
-    return next.shop === data.shop ? next : data;
+    return next.shop === data.shop ? next : null;
   } catch {
-    return data;
+    return null;
   }
 }
+
+/** The runtime's codes for a change that may have reached the API with nothing back: no answer or one this build cannot read
+ *  (`unavailable`), or a connection that failed, which can be after the request went (curl's timeout and a dropped connection
+ *  are `offline` too: `offline_exit` in src-tauri/src/api_link.rs). Any other code is the API's own refusal, so nothing changed. */
+const NO_ANSWER = new Set(["unavailable", "offline"]);
 
 /** Gives (`cloudWork: true`) or takes back (`false`) the consent of the shop it was read for, and says how it went. A change that
  *  failed reads the consent again, as the runtime's words say ("Checking whether it changed"): an answer can be lost on its way
@@ -128,7 +131,42 @@ export async function consentSet(calls: ConsentCalls, data: CloudConsent, cloudW
     const message = why.kind === "unavailable" ? refusalText(why.code, why.message) : t("consent.err.unavailable");
     const now = await fresh(calls, data);
     // The API made the change and only its answer was lost: it is done, and the question has nothing left to ask.
-    if (now !== data && now.cloudWork === cloudWork) return { data: now, action: { type: "done" } };
-    return { data: now, action: { type: "failed", message } };
+    if (now && now.cloudWork === cloudWork) return { data: now, action: { type: "done" } };
+    // Nothing came back and the consent could not be read again either, so the change may have been made. The page shows no
+    // switch rather than the one from before, which the owner could take for what the API keeps, and offers Try again to read it.
+    if (!now && why.kind === "unavailable" && NO_ANSWER.has(why.code)) return { data: null, action: { type: "reset" }, message: t("consent.err.unknown") };
+    return { data: now ?? data, action: { type: "failed", message } };
+  }
+}
+
+// ---- answers that arrive late ---------------------------------------------------------------------------------------------
+
+/** The order the page's reads and changes began in, so an answer that arrives late is never put over a newer one. The page begins
+ *  each read (the first for the shop shown, Try again, or the quiet one when the window comes back to the front) and each change
+ *  through it, and gets its answer back, or null when the answer may no longer be put on the page:
+ *
+ *  - a read's, once a newer read or any change began. Two quiet reads can be on their way at once and the older can answer last,
+ *    and the answer of a change that began after a read is newer than the read's.
+ *  - a change's, once a read began. The quiet read waits while a change is on its way, so a read begins then only when the owner
+ *    switched shops and the page read the shop afresh, even if back to the shop the change was for: that read, and the question
+ *    the page reset with it, came after the change.
+ *
+ *  It begins the read or change itself, so its place in the order is taken as the request goes, never after. */
+export class ConsentOrder {
+  private reads = 0;
+  private changes = 0;
+
+  async read<T>(ask: () => Promise<T>): Promise<T | null> {
+    const mine = ++this.reads;
+    const made = this.changes;
+    const answer = await ask();
+    return this.reads === mine && this.changes === made ? answer : null;
+  }
+
+  async change<T>(ask: () => Promise<T>): Promise<T | null> {
+    this.changes += 1;
+    const read = this.reads;
+    const answer = await ask();
+    return this.reads === read ? answer : null;
   }
 }

@@ -14,7 +14,7 @@ import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { CloudConsent } from "../runtime/consent";
 import { Row } from "../settings/DevRow";
 import { useStore, viewedShopName } from "../state/store";
-import { CONSENT_START, consentReduce, consentSet, REPLY_WRITER, refusalText, settled, stateLine, switched, type ConsentAction, type ConsentCalls, type ConsentUi } from "./consent";
+import { CONSENT_START, ConsentOrder, consentReduce, consentSet, REPLY_WRITER, refusalText, settled, stateLine, switched, type ConsentAction, type ConsentCalls, type ConsentUi } from "./consent";
 import { formKeys } from "./formKeys";
 import { Toggle } from "./kit";
 import { Loading } from "./Loading";
@@ -127,8 +127,8 @@ function useConsent(shop: string | null, row: ShopRow | null, shopName: string):
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);
   viewing.current = shop;
-  /** Counts the changes made, so a read that was on its way when one began is not put over what the change left. */
-  const changes = useRef(0);
+  /** The order the page's reads and changes began in, so an answer that arrives late is never put over a newer one (consent.ts). */
+  const [order] = useState(() => new ConsentOrder());
   const again = useRef<() => void>(() => undefined);
   const [state, setState] = useState<Load<CloudConsent>>(LOADING);
   const [ui, dispatch] = useReducer(consentReduce, CONSENT_START);
@@ -151,7 +151,8 @@ function useConsent(shop: string | null, row: ShopRow | null, shopName: string):
   };
 
   // The consent is read again when the window comes back to the front: the owner may have allowed it on a reply link on their phone
-  // meanwhile, and the page must not go on saying it is not allowed. It is read quietly, never over a change that began meanwhile.
+  // meanwhile, and the page must not go on saying it is not allowed. It is read quietly, and its answer is put on the page only if no
+  // newer read and no change began meanwhile (`ConsentOrder`).
   useEffect(() => {
     if (!offered) return;
     const onFocus = () => again.current();
@@ -164,11 +165,12 @@ function useConsent(shop: string | null, row: ShopRow | null, shopName: string):
     setState(LOADING);
     dispatch({ type: "reset" });
     let live = true;
-    void load(() => ask("consent.read", {})).then((r) => live && setState(r));
+    void order.read(() => load(() => ask("consent.read", {}))).then((r) => live && r && setState(r));
     return () => {
       live = false;
     };
-    // `ask` reads the client from its ref, so it is the same whenever it is called.
+    // `ask` reads the client from its ref, so it is the same whenever it is called, and `order` is the page's one for as long as the
+    // page is.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offered, shop]);
 
@@ -182,23 +184,23 @@ function useConsent(shop: string | null, row: ShopRow | null, shopName: string):
   again.current = () => {
     if (state.kind !== "ready" || ui.busy || ui.asking) return;
     const was = viewing.current;
-    const made = changes.current;
-    void load(calls.read).then((r) => {
-      // not after the owner switched shops, and not if a change began while this was on its way: its answer is newer
-      if (r.kind === "ready" && r.value.shop === was && viewing.current === was && changes.current === made) setState(r);
+    void order.read(() => load(calls.read)).then((r) => {
+      // not after the owner switched shops, and not once a newer read or a change began meanwhile: their answers are newer
+      if (r?.kind === "ready" && r.value.shop === was && viewing.current === was) setState(r);
     });
   };
 
   const run = async (cloudWork: boolean) => {
     if (state.kind !== "ready" || ui.busy) return;
     const data = state.value;
-    changes.current += 1;
     dispatch({ type: "begin", giving: cloudWork });
-    const step = await consentSet(calls, data, cloudWork);
-    // The owner switched shops while the change was on its way: what it did belongs to the shop it was sent for, not the one shown
-    // now (the change itself went with that shop's session), so it is not put on this page.
-    if (viewing.current !== data.shop) return;
-    setState({ kind: "ready", value: step.data });
+    const step = await order.change(() => consentSet(calls, data, cloudWork));
+    // The owner switched shops while the change was on its way, even if back to this one since: the page read the shop afresh and
+    // reset its question after the change began, so nothing of the change's answer is put on it. The change itself went with the
+    // session of the shop it was sent for.
+    if (!step || viewing.current !== data.shop) return;
+    // A change with no answer, whose consent could not be read again either, leaves the page unable to say what it is: no switch.
+    setState(step.data ? { kind: "ready", value: step.data } : { kind: "unavailable", code: "unavailable", message: step.message });
     dispatch(step.action);
   };
 
@@ -221,7 +223,7 @@ function useConsent(shop: string | null, row: ShopRow | null, shopName: string):
     },
     onRetry: () => {
       setState(LOADING);
-      void load(calls.read).then((r) => viewing.current === shop && setState(r));
+      void order.read(() => load(calls.read)).then((r) => r && viewing.current === shop && setState(r));
     },
   };
 }

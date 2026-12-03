@@ -14,7 +14,7 @@ import { HttpHost } from "../runtime/http/host";
 import { HttpRuntime } from "../runtime/http/index";
 import { ApiSession } from "../runtime/http/session";
 import { fakeApi, iso, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto, type FakeAnswer } from "../runtime/http/testkit";
-import { CONSENT_START, consentReduce, consentSet, REPLY_WRITER, refusalText, settled, stateLine, switched, type ConsentAction, type ConsentCalls, type ConsentUi } from "./consent";
+import { CONSENT_START, ConsentOrder, consentReduce, consentSet, REPLY_WRITER, refusalText, settled, stateLine, switched, type ConsentAction, type ConsentCalls, type ConsentUi } from "./consent";
 import { ConsentView, consentOffered, type ConsentProps } from "./ConsentPane";
 import { LOADING } from "./load";
 
@@ -194,6 +194,13 @@ describe("the page, drawn", () => {
     expect(byTestId(helper, "consent-switch")).toEqual([]);
   });
 
+  it("shows no switch when a change may have been made but could not be checked, says so, and offers Try again", () => {
+    const unknown = props({ state: { kind: "unavailable", code: "unavailable", message: t("consent.err.unknown") } });
+    expect(words(view(unknown))).toContain(t("consent.err.unknown"));
+    expect(byTestId(unknown, "consent-retry")).toHaveLength(1);
+    expect(byTestId(unknown, "consent-switch")).toEqual([]);
+  });
+
   it("draws every state in every language with no key missing and no slot left open", () => {
     const states = [props(), props({ ui: ui({ type: "ask" }) }), props({ state: LOADING }), props({ state: { kind: "ready", value: never }, ui: ui({ type: "begin", giving: true }) })];
     for (const l of LANGS) {
@@ -218,20 +225,73 @@ describe("who is offered the page", () => {
   });
 });
 
+describe("answers that arrive late", () => {
+  /** An answer on its way, which the test lets arrive when it chooses. */
+  function onItsWay<T>() {
+    let arrive: (value: T) => void = () => {};
+    const promise = new Promise<T>((resolve) => (arrive = resolve));
+    return { promise, arrive: (value: T) => arrive(value) };
+  }
+
+  it("leaves out the older of two quiet reads when it answers last, so the newer one stays", async () => {
+    const order = new ConsentOrder();
+    const older = onItsWay<CloudConsent>();
+    const newer = onItsWay<CloudConsent>();
+    const first = order.read(() => older.promise);
+    const second = order.read(() => newer.promise);
+    newer.arrive(takenBack);
+    older.arrive(given);
+    expect(await second).toEqual(takenBack);
+    expect(await first).toBeNull();
+  });
+
+  it("leaves out a read that began before a change and answers after it, and keeps the change's answer", async () => {
+    const order = new ConsentOrder();
+    const reading = onItsWay<CloudConsent>();
+    const changing = onItsWay<CloudConsent>();
+    const read = order.read(() => reading.promise);
+    const change = order.change(() => changing.promise);
+    changing.arrive(given);
+    reading.arrive(never);
+    expect(await change).toEqual(given);
+    expect(await read).toBeNull();
+  });
+
+  it("leaves out a change's answer once the page read the shop afresh, as when the owner switched shops and back meanwhile", async () => {
+    const order = new ConsentOrder();
+    const changing = onItsWay<CloudConsent>();
+    const reading = onItsWay<CloudConsent>();
+    const change = order.change(() => changing.promise);
+    const afresh = order.read(() => reading.promise);
+    reading.arrive(given);
+    changing.arrive(takenBack);
+    expect(await afresh).toEqual(given);
+    expect(await change).toBeNull();
+  });
+
+  it("keeps every answer that nothing began after", async () => {
+    const order = new ConsentOrder();
+    expect(await order.read(async () => given)).toEqual(given);
+    expect(await order.change(async () => takenBack)).toEqual(takenBack);
+    expect(await order.read(async () => never)).toEqual(never);
+  });
+});
+
 describe("a change, over the connected runtime and its stand-in for the API", () => {
   const OWNER_A = shopToken(SHOP_A.id, "owner");
   const SERVER_NOW = T0 + 600_000;
 
   /** The connected runtime as the app runs it, for a person who owns shop A and helps at shop B, with the API's consent route.
    *  `put` stands in for the route's answer to a change when it should not answer as it does, and says whether the change was
-   *  written before that answer: an answer lost on its way back follows a write, and a refusal does not. */
-  async function connected(first: { cloudWork: boolean; updatedAt?: string }, put?: () => { answer: FakeAnswer; wrote: boolean } | null) {
+   *  written before that answer: an answer lost on its way back follows a write, and a refusal does not. `get` stands in for the
+   *  route's answer to a read in the same way. */
+  async function connected(first: { cloudWork: boolean; updatedAt?: string }, put?: () => { answer: FakeAnswer; wrote: boolean } | null, get?: () => FakeAnswer | null) {
     const api = fakeApi();
     const served = serveShops(api, [SHOP_A, SHOP_B]);
     let kept: Record<string, unknown> = { ...first };
     const owner = (bearer: string | null | undefined) => (bearer ? served.tokens.get(bearer)?.role === "owner" : false);
     api
-      .on("GET", CONSENT_PATH, (req) => (owner(req.bearer) ? { status: 200, json: kept } : { status: 403, json: { error: "owner_only" } }))
+      .on("GET", CONSENT_PATH, (req) => get?.() ?? (owner(req.bearer) ? { status: 200, json: kept } : { status: 403, json: { error: "owner_only" } }))
       .on("PUT", CONSENT_PATH, (req) => {
         if (!owner(req.bearer)) return { status: 403, json: { error: "owner_only" } };
         const { enabled } = req.body as { enabled: boolean };
@@ -260,9 +320,9 @@ describe("a change, over the connected runtime and its stand-in for the API", ()
     const { api, calls } = await connected({ cloudWork: false });
     const read = await calls.read();
     expect(read).toEqual({ shop: SHOP_A.id, cloudWork: false, at: null });
-    const on = await consentSet(calls, read, true);
-    expect(on).toEqual({ data: { shop: SHOP_A.id, cloudWork: true, at: SERVER_NOW / 1000 }, action: { type: "done" } });
-    const off = await consentSet(calls, on.data, false);
+    const allowed = { shop: SHOP_A.id, cloudWork: true, at: SERVER_NOW / 1000 };
+    expect(await consentSet(calls, read, true)).toEqual({ data: allowed, action: { type: "done" } });
+    const off = await consentSet(calls, allowed, false);
     expect(off).toEqual({ data: { shop: SHOP_A.id, cloudWork: false, at: SERVER_NOW / 1000 }, action: { type: "done" } });
     expect(api.to("PUT", CONSENT_PATH).map((c) => [c.bearer, c.body])).toEqual([
       [OWNER_A, { enabled: true }],
@@ -284,6 +344,23 @@ describe("a change, over the connected runtime and its stand-in for the API", ()
     instead = { answer: { status: 400, json: { error: "invalid_request" } }, wrote: false };
     const refused = await consentSet(calls, { ...read, cloudWork: false }, true);
     expect(refused).toEqual({ data: { shop: SHOP_A.id, cloudWork: false, at: SERVER_NOW / 1000 }, action: { type: "failed", message: t("rt.change.refused") } });
+  });
+
+  it("shows no switch when a change had no answer and the consent could not be read again, since it may have been made", async () => {
+    let put: { answer: FakeAnswer; wrote: boolean } = { answer: { status: 400, json: { error: "invalid_request" } }, wrote: false };
+    let get: FakeAnswer | null = null;
+    const { calls } = await connected({ cloudWork: true, updatedAt: iso(T0) }, () => put, () => get);
+    const read = await calls.read();
+    get = { status: 502, text: "bad gateway" };
+    // a refusal is the API's own answer, so nothing changed: the switch stays as it was read, and the refusal is said
+    expect(await consentSet(calls, read, false)).toEqual({ data: read, action: { type: "failed", message: t("rt.change.refused") } });
+    // the answer was lost on its way back, and the check could not read the consent: the page cannot say what it is
+    put = { answer: { status: 502, text: "bad gateway" }, wrote: true };
+    const unknown = { data: null, action: { type: "reset" }, message: t("consent.err.unknown") };
+    expect(await consentSet(calls, read, false)).toEqual(unknown);
+    // and so when the connection failed, which can be after the change went
+    put = { answer: "offline", wrote: true };
+    expect(await consentSet(calls, read, false)).toEqual(unknown);
   });
 
   it("sends nothing for a shop the person only helps at, and says so", async () => {

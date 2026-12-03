@@ -12,6 +12,7 @@ export const consent: Record<keyof typeof en, string> = {
   "consent.err.ownerOnly": "この許可を確認・変更できるのはお店のオーナーだけです。",
   "consent.err.noShop": "まだどのお店にも入っていないため、与える許可はありません。",
   "consent.err.unavailable": "許可を読み取れませんでした。少し待ってからもう一度試してください。",
+  "consent.err.unknown": "API から返事がなく、許可をもう一度読み取ることもできなかったため、変わっている可能性があります。少し待ってからもう一度試してください。",
   "consent.err.unreadable": "このバージョンのアプリでは読めない応答だったため、許可は表示していません。",
   // The approval link's own words (apps/web/src/approve/strings.ts), as the owner decided on 3 Dec 2026. The link has them in
   // English only, so every language has them in English until the owner has them translated.
