@@ -389,6 +389,49 @@ it sends nothing until the owner puts in an APNs key and turns `APNS_ENABLED` on
   alone, while Cloudflare's edge speaks HTTP/2 to Apple (GoSpark's spike B0, in the decisions file). The first real
   alert needs the owner's key, `APNS_ENABLED` in dev, the deployed dev Worker and item 240's app on an iPhone.
 
+**The Live Activity** (what building 242 added, 3 Dec 2026, on the owner's decision of that day: kept live by push,
+status words and counts only, iPhone first; every call is in `docs/decisions/242-live-activity.md`). It sends nothing
+until the same switch as 241's, `APNS_ENABLED`, is on.
+
+- **What it shows.** On the Lock Screen and in the Dynamic Island: "Needs you" while any chat waits on the person,
+  else "Buddy working", else "Done", with how many chats need the person and how many work, in the app's four
+  languages. Compact: the status's symbol and one count; minimal: the symbol; expanded: the word, the count and both
+  counts. Nothing else exists to show: the activity's attributes are empty, its content is a status and two whole counts
+  from 0 to 999, and its alert names no count. Fifteen minutes after the Mac last told the relay its counts, iOS marks
+  it out of date, and it keeps its word, drops the counts and says "Not up to date".
+- **The tokens' road.** The app's push plugin (`apps/phone/src-tauri/push`) registers with Apple from the switch's tap
+  and follows ActivityKit's push-to-start token (iOS 17.2 and later) and the running activity's update token; the page
+  (`src/nativePush.ts`) hands all three to the Mac inside the encrypted channel, in `notify`'s `apns` beside the device
+  token, and again whenever one changes while a session is open; the Mac hands them to the relay with `pushToken`
+  (`start`, `activity`), where they are kept beside the device. None ever reaches the API in the clear from the phone.
+  Turning the switch off unregisters and ends the activity at once.
+- **What the Mac tells the relay** (`apps/desktop/src/remote/live.ts`). Two counts, from the states the phone's list
+  shows, as `activity`, only while a phone it paired gave it activity tokens: within 15 seconds of a change, every 10
+  minutes while work goes on, once when it is done, and at once when a phone hands it a new activity token. The relay
+  takes 240 an hour (`activity_limit` past them) and keeps no count.
+- **When the relay starts, updates and ends it** (`apps/api/src/live-activity.ts`, one `liveactivity` push to
+  `<bundle id>.push-type.liveactivity` per device per count). Work beginning sends one `start` to the push-to-start
+  token, with the alert Apple requires ("Buddy needs you" or "Buddy is working", looked up in the app's strings) and
+  `input-push-token`; until that activity's own token comes back through the Mac, no second start goes. Each later
+  count is an `update`, its stale date 15 minutes on; work ending is an `end`, leaving "Done" on the Lock Screen for 20
+  minutes. Every date stays inside Apple's eight hours, after which the relay is done with the token. Unpairing the
+  phone ends it at once. A token ended, past eight hours or refused by APNs as gone is never used again, even when the
+  Mac hands it back at its next `ready`. On iOS 17.0 and 17.1, where no push can start one, the app starts its own while
+  it is open with the switch on, and the relay keeps it from then on.
+- **Known limit.** An activity the relay started gives its own token to the app in the background, and the app can pass
+  it on only when it is next opened and unlocks its paired Macs with Face ID. Until then the relay cannot update that
+  activity, and it goes out of date after 15 minutes.
+- **Tested.** In workerd (`apps/api/test/relay-apns.test.ts`): the request's headers, topic, priority and expiry, every
+  push body held to an allow-list of keys and words, the start, the updates, the end with its dismissal date, the
+  eight-hour stale date and expiry, one start at a time, spent tokens refused, unpairing, 410, the hourly limit; through
+  the real relay (`remote-phone.test.ts`) the tokens' road from a stand-in Swift side to the stand-in Apple. The Mac's
+  `live.test.ts`, `push.test.ts`, `link.test.ts`, `serve.test.ts`; the client's `macNotify.test.ts`; the app's
+  `nativePush.test.ts` and `liveWords.test.ts`; PushCore's `swift test`. Mutation checks on the relay: 12, each caught.
+  On the iPhone 18 Pro Simulator the app and its extension build and launch, and the tour shows the activity compact
+  and expanded in the Dynamic Island.
+- **Only a real iPhone shows** the registration, the tokens, any push reaching the activity, the Lock Screen, and an
+  activity started by push; a Simulator can receive no ActivityKit push.
+
 **What only a real phone shows, and what the owner should try** (with the dev relay on, which is the owner's call):
 
 1. On the iPhone, open `https://dev.manut.xyz/app/` in Safari, Share, Add to Home Screen, and open Manut AI from the Home
