@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  AIMED_MS,
+  aimedPair,
   escUntil,
   expectMaxed,
   freeRowPoint,
@@ -215,7 +215,7 @@ test("restore-slide double-click whose second press lands on bare header backgro
     }
     // the first press may already find the row gone, the second the row still there: never a control
     expect(hits.map((h) => h.control), `round ${i}: ${JSON.stringify(hits)}`).toEqual([false, false]);
-    if (!hits[0].sliding || hits[0].aim === null || hits[0].aim > AIMED_MS) continue;
+    if (!aimedPair(hits)) continue;
     expect(await isMaxed(page), `round ${i}: double-click during the slide maximised ${JSON.stringify(hits)}`).toBe(true);
     maxed++;
   }
@@ -274,7 +274,7 @@ test("a person's double-click on the tab row during the restore slide still maxi
       expect(await isMaxed(page), `round ${i}: a press on a control ${JSON.stringify(hits)} is the control's`).toBe(false);
       continue;
     }
-    if (!hits[0]?.sliding || hits[0].aim === null || hits[0].aim > AIMED_MS) continue;
+    if (!aimedPair(hits)) continue;
     expect(await isMaxed(page), `round ${i}: double-click during the slide maximised ${JSON.stringify(hits)}`).toBe(true);
     maxed++;
   }

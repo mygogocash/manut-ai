@@ -152,6 +152,8 @@ export const recordPresses = (page: Page) =>
           sliding: document.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "grid-template-columns"),
           // how long before this press the watched spot last showed the tab row's free space (freeRowPoint's watch)
           aim: w.__spot ? e.timeStamp - w.__spot.free : null,
+          // the press's own time, the clock the app's pairing reads (a busy page runs its handler later than that)
+          ts: e.timeStamp,
           at: performance.now(),
         });
       },
@@ -167,10 +169,20 @@ export const recordPresses = (page: Page) =>
     );
   });
 export type Spot = { model: boolean; places: boolean; button: boolean };
-export type Press = Spot & { id: string | null; row: boolean; control: boolean; sliding: boolean; aim: number | null; at: number; up?: Spot };
+export type Press = Spot & { id: string | null; row: boolean; control: boolean; sliding: boolean; aim: number | null; ts: number; at: number; up?: Spot };
 export const presses = (page: Page) => page.evaluate(() => (window as unknown as { __presses: Press[] }).__presses.splice(0));
 /** Within the row's 200ms aim window, less a margin for frame timing. */
 export const AIMED_MS = 150;
+/** Within the 500ms in which the app reads two presses as one double click (PanelTabs.tsx PAIR_MS, on the presses' own
+ *  time stamps), less a margin. A stalled runner can deliver the two presses of one dblclick seconds apart (8s, twice in
+ *  90 runs on a heavily loaded Mac): two single presses, which the app rightly does not toggle on, and not the double
+ *  click these cases are about. */
+export const PAIRED_MS = 400;
+/** A round the app must have toggled on: two presses, the first during the slide and within the row's aim window of the
+ *  spot last showing the row, the second within the pair window of the first. Any other round is a press the app rightly
+ *  leaves alone, and the case samples it again. */
+export const aimedPair = (hits: Press[]) =>
+  hits.length === 2 && hits[0].sliding && hits[0].aim !== null && hits[0].aim <= AIMED_MS && hits[1].ts - hits[0].ts <= PAIRED_MS;
 /** After Esc: the restore slide has started moving the tab row (a loaded runner starts it late, never before the
  *  first frame after the class flips), so a press sent now is a press during the slide. */
 export const slideStarted = (page: Page) =>
