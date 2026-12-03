@@ -325,7 +325,10 @@ The rules:
   the relay answers `push_token` and keeps nothing; a value that is neither a string nor `null`
   closes the socket with 4400). They are kept beside the device token, belong to its environment
   and go with it. An `activity` token the relay already ended, or that Apple said is gone, is not
-  taken again: the Mac hands back what it last knew at every `ready`.
+  taken again: the Mac hands back what it last knew at every `ready`. An `activity` of `null` where
+  the relay held a token, while a `start` token is given, holds the next start back as a start sent
+  when that activity began would: the app hands none while a newer activity's token is still to
+  come, and a second start then would show two.
 - `activity` (item 242) gives the relay two counts: how many chats need the person and how many
   are working, each a whole number from 0 to 999 (anything else closes the socket with 4400). The
   relay never stores them. While APNs is on, each device with a Live Activity token gets one push,
