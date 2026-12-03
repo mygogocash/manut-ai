@@ -269,6 +269,41 @@ test("a person's double-click on the tab row during the restore slide still maxi
   expect(maxed).toBe(10);
 });
 
+// The panel's left edge is its drag handle, and it rides the sliding column while the panel restores, so a press can land
+// on it mid-slide (item 245: on a loaded runner the first double-click case above aimed where the handle comes to rest).
+// The slide is made 100 s long and held half way (the progress 100ms of its 200 has, the handle 26px short of its place),
+// so the press needs no luck with timing. Letting go without a move used to save the width the slide had reached (586px
+// for Plans' 560) and keep it for good; it keeps nothing now, and the slide finishes at the panel's own width.
+test("a press on the panel's edge during the restore slide, let go without a move, saves no width: the panel ends at its own", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openPanel(page, "runs");
+  const own = await panelW(page);
+  await maxForRound(page);
+  await recordPresses(page);
+  await page.evaluate(() => document.documentElement.style.setProperty("--move-press", "100s"));
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "grid-template-columns"), undefined, {
+    polling: "raf",
+  });
+  const held = await page.evaluate(() => {
+    const slide = document.getAnimations().find((a) => a instanceof CSSTransition && a.transitionProperty === "grid-template-columns")!;
+    slide.pause();
+    slide.currentTime = 50_000;
+    // the slide keeps the time it began with; what the release starts afterwards runs at the usual speed
+    document.documentElement.style.removeProperty("--move-press");
+    const r = document.querySelector('[data-testid="panel-resizer"]')!.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + 300, panel: Math.round(document.querySelector('[data-testid="details"]')!.getBoundingClientRect().width) };
+  });
+  expect(held.panel, "held mid-slide, wider than the panel's own").toBeGreaterThan(own + 20);
+  await page.mouse.move(held.x, held.y);
+  await page.mouse.down();
+  const [hit] = await presses(page);
+  expect(hit, "the press landed on the handle while the slide ran").toMatchObject({ id: "panel-resizer", sliding: true });
+  await page.mouse.up();
+  await expect.poll(() => panelW(page)).toBe(own);
+  expect(await page.evaluate(() => localStorage.getItem("manut.panelWidth")), "no width saved").toBeNull();
+});
+
 test("tab row: a settled double-click toggles once; one click, or two clicks 800ms apart, never toggles", async ({ page }) => {
   await openPanel(page, "runs");
   const p = await freeRowPoint(page);

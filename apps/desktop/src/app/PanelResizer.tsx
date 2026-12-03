@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { clampPanel, panelKind, readPanelWidths, savePanelWidth, shownPanelWidth, type PanelKind } from "./panelWidth";
+import { clampPanel, panelKind, readPanelWidths, savePanelWidth, shownPanelWidth, widthToKeep, type PanelKind } from "./panelWidth";
 import { t } from "../i18n";
 
 const STEP = 16;
@@ -57,7 +57,10 @@ export function PanelResizer({ open, tab, max = false }: { open: boolean; tab: s
   const end = () => {
     const s = start.current;
     start.current = null;
-    if (s && drag !== null) set(s.kind, drag);
+    // only a drag that changed the width keeps it (widthToKeep): a press that lands on the handle while the panel
+    // slides starts at the width the slide had reached, and letting go without a move must not save that
+    const keep = s ? widthToKeep(s.w, drag) : null;
+    if (s && keep !== null) set(s.kind, keep);
     setDrag(null);
   };
 

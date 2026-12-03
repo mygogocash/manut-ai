@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CHAT_MIN, PANEL_MIN, clampPanel, maxedPanel, panelKind, panelMax, readPanelWidths, savePanelWidth, shownPanelWidth } from "./panelWidth";
+import { CHAT_MIN, PANEL_MIN, clampPanel, maxedPanel, panelKind, panelMax, readPanelWidths, savePanelWidth, shownPanelWidth, widthToKeep } from "./panelWidth";
 
 describe("panel width", () => {
   const disk = new Map<string, string>();
@@ -46,6 +46,19 @@ describe("panel width", () => {
     expect(maxedPanel(400, 300)).toBe(PANEL_MIN);
     expect(shownPanelWidth(true, 500, 1440, 196)).toBe(1244);
     expect(shownPanelWidth(true, undefined, 1440, 196)).toBe(1244);
+  });
+
+  it("keeps a dragged width only when the drag changed it: a press on the sliding handle, let go without a move, keeps nothing", () => {
+    // restore slide, 100ms in: Plans (560px) is still 586.4px wide when the press lands on its handle, and the drag starts
+    // at that width rounded. Letting go where it started must not save 586 for good (item 245)
+    expect(widthToKeep(586.4, 586)).toBeNull();
+    expect(widthToKeep(1000, 1000)).toBeNull(); // earlier in the slide: wider than the panel may ever be saved
+    expect(widthToKeep(560, 560)).toBeNull();
+    expect(widthToKeep(300, null)).toBeNull(); // no drag at all
+    // moved: the width the drag ended on, a single pixel included
+    expect(widthToKeep(586.4, 420)).toBe(420);
+    expect(widthToKeep(560, 561)).toBe(561);
+    expect(widthToKeep(300, PANEL_MIN)).toBe(PANEL_MIN);
   });
 
   it("restores the exact width each tab had before, and saves nothing while maximised", () => {

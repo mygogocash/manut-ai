@@ -40,6 +40,17 @@ export function shownPanelWidth(max: boolean, saved: number | undefined, windowW
   return saved === undefined ? null : clampPanel(saved, windowW, sideW);
 }
 
+/** What letting go of the drag handle keeps. A press on the handle starts a drag at whatever width the panel is drawn at
+ *  that moment, and while the panel slides (maximise, restore) that is only where the slide had got to: the handle rides
+ *  the sliding edge, so a press can land on it. A release that left the width where the press found it keeps nothing, or
+ *  a click on the moving handle would save a width nobody chose and keep it for good (item 245: 586px for Plans' 560).
+ *  A drag that ended on another width keeps that one. `pressed` is the width at the press, `dragged` the drag's last
+ *  width (null: no drag). */
+export function widthToKeep(pressed: number, dragged: number | null): number | null {
+  if (dragged === null || Math.round(dragged) === Math.round(pressed)) return null;
+  return dragged;
+}
+
 export function readPanelWidths(): Partial<Record<PanelKind, number>> {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;
