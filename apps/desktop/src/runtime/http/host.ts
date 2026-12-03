@@ -26,9 +26,11 @@
 // with the same session and rules (memory.ts). None of them sends, posts or pays, the only deletions are the owner's own (a
 // routine, a fact), which the page asks about once more first, and a request still settles only through the decide route. Buddy's
 // chat (chat.ts, item 102l-2) is a message to Buddy with the owner session of the shop the chat is of, and the shop's conversations
-// beside its tasks; it starts, sends, posts, pays and deletes nothing. Every other write answers
-// `not_yet`. While only a kept read is shown every write answers `offline` instead (an ask from it: "Connect to answer this"), and
-// none is queued.
+// beside its tasks; it starts, sends, posts, pays and deletes nothing. Buddy's first-week questions (questions.ts, item 238a) are
+// question cards in that chat, one for each question that a shop the person owns has not had answered, and the owner's answer
+// (`clarify.respond`, `answerQuestion`) goes with the owner session of the question's own shop; it is the owner's own fact, asks for no
+// approval, and settles once. Every other write answers `not_yet`. While only a kept read is shown every write answers `offline`
+// instead (an ask, or a question, from it: "Connect to answer this"), and none is queued.
 //
 // An ask that leaves the shop's open approvals with no answer from here closes in how its request was settled. A shop session reads
 // no tasks, so the two reads alone cannot tell a decision from a withdrawal; the host reads the shop's recent requests, once for each
@@ -64,6 +66,8 @@ import type { ApprovalChoice, BridgeEvent, OpMap, PassedOnNote, ShopLeft, ShopRo
 import { leftWords, onlyOwnerWords } from "../../lib/shops";
 import type { NodeSessionResult } from "../../harness/session";
 import type { ThreadEvent, ThreadOps } from "../../threads/types";
+import { isObj } from "../../lib/guards";
+import { factTextRefusal } from "../memory";
 import { OpError } from "../mock/host";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
@@ -78,6 +82,7 @@ import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type 
 import { memoryHandlers } from "./memory";
 import { addPage, askOlder, dropOlder, forgetAsk, keepOlder, nextCursor, olderOf, type TaskList } from "./older";
 import { peopleHandlers } from "./people";
+import { parseQuestionRef, pendingQuestions, QUESTION_ANSWER_PATH, questionsLeft, questionWords } from "./questions";
 import { artifactHandlers } from "./artifacts";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
@@ -347,7 +352,8 @@ export class HttpHost {
     const handler = this.ops[op as keyof AllOps] as (p: unknown) => unknown;
     // Only a kept read answers while the API cannot be reached, so a write has nothing live to act on. It is refused, not
     // held to be sent later: an ask from the kept read needs the live record, and everything else the person says again.
-    const asks = op === "approval.respond" || op === "approval.pass_on";
+    // An answer to one of Buddy's questions is an ask's answer here: it needs the live shop to settle once, so it says "Connect to answer this".
+    const asks = op === "approval.respond" || op === "approval.pass_on" || op === "clarify.respond";
     const writes = handler === notYet || asks || TEAM_CHANGES.has(op) || CHAT_WRITES.has(op);
     if (writes && this.cache.kind === "showing") throw new OpError("offline", t(asks ? "rt.connectToAnswer" : "rt.offline"));
     return handler(params);
@@ -741,6 +747,14 @@ export class HttpHost {
       else this.emitClosing(id, gone.closing);
     }
     if (unsettled.length) void this.closeFromRecent(unsettled, was).catch(() => undefined);
+    // A question has no request to look up: when the shop stops listing it, it was answered somewhere (this app's own card is marked
+    // answered by the store, which the event leaves as it is), or the person's place in the shop ended, which its card says in the
+    // same words an ask's does.
+    for (const { id, reason } of questionsLeft(was, now)) {
+      const ref = reason === "cancelled" ? parseQuestionRef(id) : null;
+      const words = ref ? this.departedWords(ref.shop) : null;
+      this.emitClosing(id, words ? { reason, note: words } : { reason });
+    }
   }
 
   /** The event that closes an ask's card. */
@@ -981,6 +995,9 @@ export class HttpHost {
       const sig = before.get(ask.request_id);
       if (sig === undefined || (ask.shop && sig !== askSig(ask))) this.emit(ask);
     }
+    // Buddy's questions: a new one is asked once (the store keeps the card it already holds), and one that went is closed below.
+    const asked = new Set(pendingQuestions(was).map((q) => q.request_id));
+    for (const question of pendingQuestions(now)) if (!asked.has(question.request_id)) this.emit(question);
     this.emitLeft(was, now);
     if (shopsSig(was) !== shopsSig(now)) this.emit({ event: "shops.update", bot: TEAM });
     const had = new Set(was.tasks.map((task) => task.id));
@@ -1006,10 +1023,13 @@ export class HttpHost {
     return r.snapshot;
   }
 
-  /** The asks still waiting, sent again after `chat.open` answered, as a runtime replays them (store.ts dedupes). */
+  /** The asks still waiting, and Buddy's questions not yet answered, sent again after `chat.open` answered, as a runtime replays them
+   *  (store.ts dedupes). */
   private replayAsks(snapshot: ShopSnapshot): void {
     setTimeout(() => {
-      if (this.running) for (const ask of pendingAsks(snapshot)) this.emit(ask);
+      if (!this.running) return;
+      for (const ask of pendingAsks(snapshot)) this.emit(ask);
+      for (const question of pendingQuestions(snapshot)) this.emit(question);
     }, 0);
   }
 
@@ -1234,6 +1254,61 @@ export class HttpHost {
     if (scheduleSig(was) !== scheduleSig(this.snapshot)) this.emit({ event: "routines.update", bot: TEAM });
   }
 
+  // ---- Buddy's first-week questions -------------------------------------------------------------------------------
+
+  /** The owner's answer to one of Buddy's first-week questions (`clarify.respond`; item 238a, docs/connected-writes.md, 1):
+   *  `POST /v1/questions/answer` with exactly `{ questionId, text }`, sent with the owner session of the shop the card's id names, never
+   *  the shop viewed by then, and never a shop, a tenant or a role, which the API takes from the session. The words go trimmed, as the
+   *  team's memory keeps them. No approval is asked: the answer is the owner's own fact, as what the Memory page remembers is, and it
+   *  sends, posts, pays and deletes nothing.
+   *
+   *  Refused here, with nothing sent, for a card whose id names no shop of the person's or no question (`not_found`), a shop they only
+   *  help at (`owner_only`), a question the shop's latest read no longer lists (answered elsewhere: said so, and its card closes), and
+   *  words the API would refuse, by the rule said once beside the protocol (src/runtime/memory.ts). The API's own refusals are said in
+   *  words (`questionWords`): its card closes when there is nothing left to answer (`already_answered`, or a question it no longer
+   *  has) and stays open when a refusal leaves the question to answer (`already_known`, `full`, `invalid_text`). An answer that does not
+   *  name the question is never taken as done. A change that got no answer is never sent again from here: the API may have it, and the
+   *  read that follows, which `change` waits for before it says so, shows whether it did. */
+  private async answerQuestion(p: OpMap["clarify.respond"]["params"]): Promise<Record<string, never>> {
+    const ref = parseQuestionRef(p.request_id);
+    const part = ref ? partOf(this.snapshot, ref.shop) : undefined;
+    if (!ref || !part) throw notFound();
+    if (part.shop.role !== "owner" || !part.work) throw ownerOnly(part.shop);
+    // A shop's questions are made with it and never added to, so one its latest read does not list has been answered.
+    if (!part.work.questions.some((q) => q.id === ref.question)) {
+      this.emitClosing(p.request_id, { reason: "resolved" });
+      throw new OpError("already_answered", questionWords("already_answered") ?? t("rt.change.refused"));
+    }
+    const text = typeof p.answer === "string" ? p.answer.trim() : "";
+    const refused = factTextRefusal(text);
+    if (refused) throw new OpError(refused, questionWords(refused) ?? t("rt.change.refused"));
+    let json: unknown;
+    try {
+      json = await this.change(part.shop, QUESTION_ANSWER_PATH, { questionId: ref.question, text }, questionWords);
+    } catch (e) {
+      if (e instanceof OpError && (e.code === "already_answered" || e.code === "not_found")) {
+        // Dropped before the card closes, so the read that follows `change` finds nothing more to close and says it once.
+        this.dropQuestion(part.shop.id, ref.question);
+        this.emitClosing(p.request_id, { reason: e.code === "not_found" ? "cancelled" : "resolved" });
+      } else if (e instanceof OpError && e.code === "unavailable") {
+        throw new OpError("unavailable", t("rt.ask.noReply"));
+      }
+      throw e;
+    }
+    if (!isObj(json) || !isObj(json.question) || json.question.id !== ref.question) throw new OpError("unavailable", t("rt.change.unreadable"));
+    this.dropQuestion(part.shop.id, ref.question);
+    return {};
+  }
+
+  /** Takes a question the API just said was answered out of what the screens are answered from, until the read that follows replaces
+   *  it, so the chat opening in between does not ask it again. */
+  private dropQuestion(shop: string, question: string): void {
+    const was = this.snapshot;
+    if (!was?.shops) return;
+    const shops = was.shops.map((p) => (p.shop.id === shop && p.work ? { ...p, work: { ...p.work, questions: p.work.questions.filter((q) => q.id !== question) } } : p));
+    this.snapshot = { ...was, shops };
+  }
+
   // ---- Customize › Connections ----------------------------------------------------------------------------------
 
   /** What the Connections ops need of this host (connections.ts): the shop the switcher shows, the person's role at each
@@ -1416,7 +1491,8 @@ export class HttpHost {
       },
       "chat.steer": notYet,
       "chat.interrupt": notYet,
-      "clarify.respond": notYet,
+      // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
+      "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
       "chat.set_model": notYet,
       "chat.attach": notYet,
       "folder.open": notYet,
