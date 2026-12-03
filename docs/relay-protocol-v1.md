@@ -331,7 +331,8 @@ The rules:
   from then, since the app hands none while a newer activity's token is still to come, and a second
   start then would show two. The same token handed again is that activity again, a new one is
   counted from when it comes and not from the old one's start, and the work's end still ends the
-  held one.
+  held one. Without a `start` token the relay lets the running token go, but a hold already made
+  stays until a token comes or its eight hours end.
 - `activity` (item 242) gives the relay two counts: how many chats need the person and how many
   are working, each a whole number from 0 to 999 (anything else closes the socket with 4400). The
   relay never stores them. While APNs is on, each device with a Live Activity token gets one push,
@@ -344,20 +345,22 @@ The rules:
   or while someone is needed and 5 otherwise, and a body whose `aps` holds `timestamp` (the
   relay's clock), `event`, `content-state` (`status`: `needs_you`, `working` or `done`, then
   `needsYou` and `working`) and `stale-date` (15 minutes on, never past the activity's eight
-  hours); an end adds `dismissal-date` (20 minutes on), and a start adds `attributes-type`
-  (`ManutActivityAttributes`), empty `attributes`, `input-push-token: 1` and an alert whose title
-  is the fixed key `Buddy needs you` or `Buddy is working`. Nothing else is ever in it. Past the
-  hour's allowance (section 9) the relay answers `error` with the code `activity_limit` and sends
-  nothing. A 410 has that token forgotten, and the relay is done with it. Any answer but 200 or 410,
-  or no provider token to send with, takes back what the push settled: a start no longer holds the
-  next one back, and an end gives its token back unless another activity token came meanwhile or the
-  device was registered anew. The relay then answers `error` with the code `activity_failed`, and
-  the Mac sends its counts again later (five minutes on, holding them back until then, as it does
-  after `activity_limit`). A start or an update decided for a device the Mac unpairs, switches off
-  or registers anew before it goes (the relay waits for its provider token), or an update to an
-  activity token the Mac took away meanwhile, is not sent, and the Mac is not told; an end goes all
-  the same. `revoke` ends a running activity at once (its `dismissal-date` in the past) after the
-  device is forgotten, and so does an end decided just before it, whose token `revoke` found spent;
+  hours, an end's too); an end adds `dismissal-date` (20 minutes on, which may fall past the eight
+  hours), and a start adds `attributes-type` (`ManutActivityAttributes`), empty `attributes`,
+  `input-push-token: 1` and an alert whose title is the fixed key `Buddy needs you` or `Buddy is
+  working`. Nothing else is ever in it. Past the hour's allowance (section 9) the relay answers
+  `error` with the code `activity_limit` and sends nothing. A 410 has that token forgotten, and the
+  relay is done with it. Any answer but 200 or 410, or no provider token to send with, takes back
+  what the push settled: a start no longer holds the next one back, and an end gives its token back
+  unless another activity token came meanwhile (even one ended since) or the device was registered
+  anew. The relay then answers `error` with the code `activity_failed`, and the Mac sends its counts
+  again later (five minutes on, holding them back until then, as it does after `activity_limit`). A
+  start or an update decided for a device the Mac unpairs, switches off or registers anew before it
+  goes (the relay waits for its provider token), an update to an activity token the Mac took away
+  meanwhile, or a start once an activity token came meanwhile (an earlier start whose answer was
+  lost went after all), is not sent, and the Mac is not told; an end goes all the same. `revoke`
+  ends a running activity at once (its `dismissal-date` in the past) after the device is
+  forgotten, and so does an end decided just before it, whose token `revoke` found spent;
   an activity whose token the relay never had, or whose end does not go then, is not ended by it.
 - `hook` (item 109) keeps a webhook address for this Mac: the relay keeps the id and kind under `hooks`, then hands the
   id, kind and secret to the address's own object (`hook:<id>`), which takes them only for this host id and keeps the
