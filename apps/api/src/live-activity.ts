@@ -32,7 +32,8 @@ import { ACTIVITY_DISMISS_SECONDS, ACTIVITY_STALE_SECONDS, type ActivityContent,
 ///   eight hours, and one the person dismissed does not come back. The same token handed again is that activity again,
 ///   counted from its own start; a new one is counted from when it comes, not from the old one's start; and the work's
 ///   end still ends the old one. The hold is apart from a start's own (`livePushed`), so settling a start never
-///   ends it. Without a push-to-start token nothing could start a second one, and the token goes.
+///   ends it. Without a push-to-start token nothing could start a second one, and the token goes, though a hold already
+///   made stays until a token comes or its eight hours are over.
 ///
 /// A token the relay is done with, ended or refused by APNs as gone, is remembered (`liveSpent`, the last few), since the
 /// Mac hands its last known tokens back at every `ready` and would otherwise bring an ended activity back to life.
@@ -117,8 +118,10 @@ export function liveArrive(fields: LiveFields, start: string | null, activity: s
   const base = { ...(startToken !== undefined ? { liveStart: startToken } : {}), ...(spent.length > 0 ? { liveSpent: spent } : {}) };
   if (token === undefined) {
     const pushed = fields.livePushed !== undefined ? { livePushed: fields.livePushed } : {};
-    if (startToken === undefined) return { ...base, ...pushed };
-    if (fields.liveToken === undefined) return { ...base, ...pushed, ...(fields.liveHeld !== undefined ? { liveHeld: fields.liveHeld } : {}) };
+    // Without a push-to-start token the running token goes, since nothing could start a second activity; a hold already
+    // made stays all the same, for when the push-to-start token is handed again while a newer activity's is to come.
+    const held = fields.liveHeld !== undefined ? { liveHeld: fields.liveHeld } : {};
+    if (startToken === undefined || fields.liveToken === undefined) return { ...base, ...pushed, ...held };
     return { ...base, ...pushed, liveToken: fields.liveToken, ...(fields.liveSince !== undefined ? { liveSince: fields.liveSince } : {}),
       liveHeld: fields.liveHeld ?? now };
   }
@@ -147,6 +150,11 @@ export function liveExpire(fields: LiveFields, now: number): LiveFields {
   return out;
 }
 
+/// A push's stale date: 15 minutes on, never past the eight hours of its activity, which ends at `ends`.
+function staleBy(now: number, ends: number): number {
+  return Math.min(now + ACTIVITY_STALE_SECONDS, ends);
+}
+
 /// The push one count asks for, if any, and the fields after it (see the rules above).
 export function liveStep(fields: LiveFields, content: ActivityContent, now: number): { fields: LiveFields; push: LivePush | null } {
   const current = liveExpire(fields, now);
@@ -157,14 +165,18 @@ export function liveStep(fields: LiveFields, content: ActivityContent, now: numb
     const { liveToken: _token, liveSince: _since, ...rest } = current;
     return {
       fields: { ...rest, liveSpent: spend(rest.liveSpent, token) },
-      // An end is worth delivering for as long as the activity could still be showing "working".
-      push: { token, event: "end", times: { dismissAt: now + ACTIVITY_DISMISS_SECONDS, expireAt: Math.max(ends, now + ACTIVITY_STALE_SECONDS) }, since },
+      // An end is worth delivering for as long as the activity could still be showing "working"; its stale date stays
+      // inside the eight hours like any other, while its 20 minutes on the Lock Screen may run past them.
+      push: {
+        token, event: "end", since,
+        times: { staleAt: staleBy(now, ends), dismissAt: now + ACTIVITY_DISMISS_SECONDS, expireAt: Math.max(ends, now + ACTIVITY_STALE_SECONDS) },
+      },
     };
   }
   // A token taken away: nothing more to its activity, and no other one started, while the hold lasts.
   if (current.liveHeld !== undefined) return { fields: current, push: null };
   if (token !== undefined) {
-    return { fields: current, push: { token, event: "update", times: { staleAt: Math.min(now + ACTIVITY_STALE_SECONDS, ends) } } };
+    return { fields: current, push: { token, event: "update", times: { staleAt: staleBy(now, ends) } } };
   }
   if (current.liveStart !== undefined && current.livePushed === undefined) {
     return { fields: { ...current, livePushed: now }, push: { token: current.liveStart, event: "start", times: {} } };
@@ -177,27 +189,34 @@ export function liveStep(fields: LiveFields, content: ActivityContent, now: numb
 export function liveEndNow(fields: LiveFields, now: number): LivePush | null {
   const current = liveExpire(fields, now);
   if (current.liveToken === undefined) return null;
-  return { token: current.liveToken, event: "end", times: { dismissAt: now - AT_ONCE_SECONDS } };
+  const ends = (current.liveSince ?? now) + LIVE_LIMIT_SECONDS;
+  return { token: current.liveToken, event: "end", times: { staleAt: staleBy(now, ends), dismissAt: now - AT_ONCE_SECONDS } };
 }
 
 /// What the relay keeps for one device that the rules below read: its Live Activity fields and its APNs device token.
 export type LiveDevice = LiveFields & { readonly pushToken?: string };
 
-/// The push that goes, if any, once its provider token is in hand (relay-object.ts `sendLive`), for `push` decided for
-/// the device token `owner` (null for `revoke`'s own end) and `device` as the relay keeps it then (undefined once
-/// unpaired). The Mac may have unpaired the phone, turned its switch off, registered it anew or handed other activity
-/// tokens while the provider token came:
+/// The push that goes, if any, once its provider token is in hand (relay-object.ts `sendLive`), for `push` decided at
+/// `now` for the device token `owner` (null for `revoke`'s own end) and `device` as the relay keeps it then (undefined
+/// once unpaired). The Mac may have unpaired the phone, turned its switch off, registered it anew or handed other
+/// activity tokens while the provider token came:
 ///
 /// - An end always goes, since ending is what each of those wants of an activity. An end decided just before an unpair
 ///   has already spent its token, so `revoke` found none to end itself: it goes off the Lock Screen at once, as
 ///   `revoke`'s own end does.
 /// - A start goes only while the device still has the device token it was decided for, so an unpaired phone, or one
-///   whose switch went off, is shown nothing more.
-/// - An update goes only then, and while the device still has that activity token, not taken away (`liveHeld`): one the
-///   app took away belongs to an activity it is ending.
+///   whose switch went off, is shown nothing more; and only while the device still waits on that very start, its own
+///   hold (`livePushed`) still the one set when it was decided. An activity token that came meanwhile, even one taken
+///   away since, means an activity is there already (an earlier start whose answer was lost went after all), and a
+///   second start would show two.
+/// - An update goes only while the device has that device token too, and that activity token, not taken away
+///   (`liveHeld`): one the app took away belongs to an activity it is ending.
 export function liveDispatch<P extends LivePush>(push: P, owner: string | null, device: LiveDevice | undefined, now: number): P | null {
-  if (push.event === "end") return owner !== null && device === undefined ? { ...push, times: { dismissAt: now - AT_ONCE_SECONDS } } : push;
+  if (push.event === "end") {
+    return owner !== null && device === undefined ? { ...push, times: { ...push.times, dismissAt: now - AT_ONCE_SECONDS } } : push;
+  }
   if (owner !== null && device?.pushToken !== owner) return null;
+  if (push.event === "start" && device?.livePushed !== now) return null;
   if (push.event === "update" && (device?.liveToken !== push.token || device.liveHeld !== undefined)) return null;
   return push;
 }
@@ -210,8 +229,9 @@ export const DONE: ActivityContent = { status: "done", needsYou: 0, working: 0 }
 /// - `gone`, APNs's 410: its token is spent, and forgotten as the start token or the activity's.
 /// - `failed`, any other answer or no provider token to send it with: what the push settled is taken back, so the Mac's
 ///   counts, which it sends again on hearing `activity_failed`, try once more. An end gives its token back, with when its
-///   activity began, unless another activity token came meanwhile or the relay no longer counts it as ended; an update
-///   needs nothing, as the next count updates.
+///   activity began, only while no other activity token is the device's and its own is still the last one the relay was
+///   done with: another that came meanwhile, running or ended since, replaced that activity, and one no longer counted
+///   as ended was taken away. An update needs nothing, as the next count updates.
 /// - `unsent`, not sent because the device's registration changed while it waited: nothing is given back to a
 ///   registration that did not decide it.
 /// - In all three, a start that did not go no longer holds the next one back, if the hold is still this start's own.
@@ -229,7 +249,7 @@ export function liveMissed(fields: LiveFields, push: LivePush, outcome: "gone" |
     return out;
   }
   if (outcome === "failed" && push.event === "end" && push.since !== undefined && out.liveToken === undefined &&
-      (out.liveSpent ?? []).includes(push.token)) {
+      (out.liveSpent ?? []).at(-1) === push.token) {
     out.liveToken = push.token;
     out.liveSince = push.since;
     const spent = (out.liveSpent ?? []).filter((t) => t !== push.token);

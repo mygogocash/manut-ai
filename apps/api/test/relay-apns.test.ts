@@ -7,7 +7,8 @@ import {
   apnsConfig, apnsDeviceToken, liveActivityRequest, reuseToken,
 } from "../src/apns";
 import {
-  LIVE_LIMIT_SECONDS, type LiveFields, MAX_SPENT_TOKENS, activityContent, liveArrive, liveDispatch, liveExpire, liveMissed, liveStep,
+  LIVE_LIMIT_SECONDS, type LiveFields, MAX_SPENT_TOKENS, activityContent, liveArrive, liveDispatch, liveEndNow, liveExpire, liveMissed,
+  liveStep,
 } from "../src/live-activity";
 import { RelayObject } from "../src/relay-object";
 import worker, { type Env } from "../src/index";
@@ -542,7 +543,7 @@ const LIVE_WORDS: ReadonlySet<string> = new Set(["start", "update", "end", "need
 
 /// What is wrong with a Live Activity push's body by the allow-list: only `aps`, only its event's keys, each value of its
 /// own shape, and no string anywhere in it but one of `LIVE_WORDS`. An empty list is a body that carries nothing a chat
-/// says.
+/// says. A word must be a string itself: one inside an array would pass a check that read it with `String`.
 function liveBodyProblems(text: string): string[] {
   const problems: string[] = [];
   const keys = (value: unknown): string[] | null =>
@@ -552,8 +553,8 @@ function liveBodyProblems(text: string): string[] {
   const body = JSON.parse(text) as Record<string, unknown>;
   if (!same(keys(body), ["aps"])) problems.push(`top: ${JSON.stringify(keys(body))}`);
   const aps = (body.aps ?? {}) as Record<string, unknown>;
-  const wanted = LIVE_APS_KEYS[String(aps.event)];
-  if (wanted === undefined) problems.push(`event: ${String(aps.event)}`);
+  const wanted = typeof aps.event === "string" && Object.hasOwn(LIVE_APS_KEYS, aps.event) ? LIVE_APS_KEYS[aps.event] : undefined;
+  if (wanted === undefined) problems.push(`event: ${JSON.stringify(aps.event)}`);
   else if (!same(keys(aps), wanted)) problems.push(`aps: ${JSON.stringify(keys(aps))}`);
   for (const time of ["timestamp", "stale-date", "dismissal-date"]) {
     if (time in aps && !Number.isSafeInteger(aps[time])) problems.push(`${time}: ${String(aps[time])}`);
@@ -561,7 +562,8 @@ function liveBodyProblems(text: string): string[] {
   const state = aps["content-state"] as Record<string, unknown> | undefined;
   if (!same(keys(state), ["needsYou", "status", "working"])) problems.push(`content-state: ${JSON.stringify(keys(state))}`);
   else {
-    if (!["needs_you", "working", "done"].includes(String(state!.status))) problems.push(`status: ${String(state!.status)}`);
+    const status = state!.status;
+    if (typeof status !== "string" || !["needs_you", "working", "done"].includes(status)) problems.push(`status: ${JSON.stringify(status)}`);
     for (const n of [state!.needsYou, state!.working]) {
       if (!(typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 999)) problems.push(`count: ${String(n)}`);
     }
@@ -572,8 +574,9 @@ function liveBodyProblems(text: string): string[] {
     if (aps["input-push-token"] !== 1) problems.push(`input-push-token: ${String(aps["input-push-token"])}`);
     const alert = aps.alert as Record<string, unknown> | undefined;
     const title = alert?.title as Record<string, unknown> | undefined;
-    if (!same(keys(alert), ["title"]) || !same(keys(title), ["loc-key"]) ||
-        !Object.values(LIVE_ALERT_KEYS).includes(String(title!["loc-key"]))) {
+    const locKey = title?.["loc-key"];
+    if (!same(keys(alert), ["title"]) || !same(keys(title), ["loc-key"]) || typeof locKey !== "string" ||
+        !Object.values(LIVE_ALERT_KEYS).includes(locKey)) {
       problems.push(`alert: ${JSON.stringify(alert)}`);
     }
   }
@@ -703,6 +706,9 @@ describe("the Live Activity request", () => {
       ["attributes", (b) => { b.aps.attributes!.chat = "Refund"; }],
       ["data beside aps", (b) => { b.data = {}; }],
       ["a time that is no number", (b) => { b.aps["stale-date"] = "soon" as never; }],
+      ["an event inside an array", (b) => { b.aps.event = ["start"] as never; }],
+      ["a status inside an array", (b) => { b.aps["content-state"]!.status = ["working"]; }],
+      ["an alert key inside an array", (b) => { (b.aps.alert!.title as Record<string, unknown>)["loc-key"] = ["Buddy needs you"]; }],
     ];
     for (const [name, change] of changes) {
       const body = structuredClone(good);
@@ -750,7 +756,9 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
   it("ends the running activity when the work ends, and is then done with its token", () => {
     const running: LiveFields = { liveStart: S, liveToken: T, liveSince: now };
     const end = liveStep(running, done, now + 100);
-    expect(end.push).toEqual({ token: T, event: "end", times: { dismissAt: now + 100 + 1_200, expireAt: now + LIVE_LIMIT_SECONDS }, since: now });
+    expect(end.push).toEqual({
+      token: T, event: "end", times: { staleAt: now + 100 + 900, dismissAt: now + 100 + 1_200, expireAt: now + LIVE_LIMIT_SECONDS }, since: now,
+    });
     expect(end.fields).toEqual({ liveStart: S, liveSpent: [T] });
     // Done again: nothing. The Mac handing the old token back does not bring it back.
     expect(liveStep(end.fields, done, now + 200).push).toBeNull();
@@ -766,6 +774,13 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     const since = now - LIVE_LIMIT_SECONDS + 300;
     const running: LiveFields = { liveStart: S, liveToken: T, liveSince: since };
     expect(liveStep(running, working, now).push).toEqual({ token: T, event: "update", times: { staleAt: since + LIVE_LIMIT_SECONDS } });
+    // An end a minute before their end too, and unpairing's: the stale date is their end, while the 20 minutes on the
+    // Lock Screen, and the time APNs keeps trying, run past them.
+    const ending = since + LIVE_LIMIT_SECONDS - 60;
+    expect(liveStep(running, done, ending).push).toEqual({
+      token: T, event: "end", since, times: { staleAt: since + LIVE_LIMIT_SECONDS, dismissAt: ending + 1_200, expireAt: ending + 900 },
+    });
+    expect(liveEndNow(running, ending)).toEqual({ token: T, event: "end", times: { staleAt: since + LIVE_LIMIT_SECONDS, dismissAt: ending - 60 } });
     // At eight hours the token is spent and a new activity starts.
     const over = liveStep(running, working, since + LIVE_LIMIT_SECONDS);
     expect(over.push).toEqual({ token: S, event: "start", times: {} });
@@ -805,6 +820,12 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     // activity's token keeps its own hold.
     expect(liveArrive({ liveToken: T, liveSince: now - 50 }, null, null, now)).toEqual({});
     expect(liveArrive({ liveStart: S, livePushed: now - 50 }, null, null, now)).toEqual({ livePushed: now - 50 });
+    // A hold already made stays too, so the push-to-start token handed again starts nothing while it lasts.
+    const unstarted = liveArrive(taken, null, null, now + 50);
+    expect(unstarted).toEqual({ liveHeld: now });
+    const restarted = liveArrive(unstarted, S, null, now + 60);
+    expect(restarted).toEqual({ liveStart: S, liveHeld: now });
+    expect(liveStep(restarted, working, now + 70).push).toBeNull();
     // A spent start token is not taken again either, and the list of spent tokens stays short.
     expect(liveArrive({ liveSpent: [S] }, S, null, now)).toEqual({ liveSpent: [S] });
     let fields: LiveFields = {};
@@ -867,6 +888,11 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     // device's tokens away); and an update that failed changes nothing.
     const replaced: LiveFields = { ...end.fields, liveToken: U, liveSince: now + 150 };
     expect(liveMissed(replaced, end.push!, "failed", now + 100)).toEqual(replaced);
+    // Nor once another came and was ended in turn: that activity replaced this one, so nothing is the device's to
+    // update, and the old token stays spent.
+    const replacedAndEnded = liveStep(replaced, done, now + 200);
+    expect(replacedAndEnded.fields).toEqual({ liveStart: S, liveSpent: [T, U] });
+    expect(liveMissed(replacedAndEnded.fields, end.push!, "failed", now + 100)).toEqual(replacedAndEnded.fields);
     expect(liveMissed({ liveStart: S }, end.push!, "failed", now + 100)).toEqual({ liveStart: S });
     expect(liveMissed(running, { token: T, event: "update", times: { staleAt: now + 900 } }, "failed", now)).toEqual(running);
     // One not sent because the device's registration changed gives nothing back, but a start's own hold still goes.
@@ -878,26 +904,42 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     const D = "3d".repeat(32);
     const start = { token: S, event: "start", times: {} } as const;
     const update = { token: T, event: "update", times: { staleAt: now + 900 } } as const;
-    const end = { token: T, event: "end", times: { dismissAt: now + 1_200, expireAt: now + 3_600 }, since: now - 50 } as const;
+    const end = { token: T, event: "end", times: { staleAt: now + 900, dismissAt: now + 1_200, expireAt: now + 3_600 }, since: now - 50 } as const;
     const device = { pushToken: D, liveStart: S, liveToken: T, liveSince: now - 50 };
+    // The device as a start decided at `now` left it: waiting on that start.
+    const waiting = { pushToken: D, liveStart: S, livePushed: now };
     // The registration as it was decided for: each goes as decided.
-    for (const push of [start, update, end]) expect(liveDispatch(push, D, device, now)).toBe(push);
+    expect(liveDispatch(start, D, waiting, now)).toBe(start);
+    for (const push of [update, end]) expect(liveDispatch(push, D, device, now)).toBe(push);
     // Registered anew, or the switch turned off: no start or update, but the end still goes.
-    for (const changed of [{ ...device, pushToken: "4e".repeat(32) }, {}]) {
-      expect(liveDispatch(start, D, changed, now)).toBeNull();
+    const other = "4e".repeat(32);
+    for (const changed of [{ ...waiting, pushToken: other }, {}]) expect(liveDispatch(start, D, changed, now)).toBeNull();
+    for (const changed of [{ ...device, pushToken: other }, {}]) {
       expect(liveDispatch(update, D, changed, now)).toBeNull();
       expect(liveDispatch(end, D, changed, now)).toBe(end);
     }
-    // The activity token taken away or replaced: no update to it, while a start for the same registration still goes.
+    // The activity token taken away or replaced: no update to it.
     for (const taken of [{ pushToken: D, liveStart: S, livePushed: now - 50 }, { ...device, liveToken: U }, { ...device, liveHeld: now - 5 }]) {
       expect(liveDispatch(update, D, taken, now)).toBeNull();
-      expect(liveDispatch(start, D, taken, now)).toBe(start);
     }
+    // A start the device no longer waits on: an activity token came meanwhile, even one taken away since, or the hold
+    // is another start's.
+    for (const moved of [{ pushToken: D, liveStart: S, liveToken: T, liveSince: now }, { pushToken: D, liveStart: S, liveToken: T, liveSince: now, liveHeld: now },
+      { ...waiting, livePushed: now - 300 }]) {
+      expect(liveDispatch(start, D, moved, now)).toBeNull();
+    }
+    // The whole race: a start's answer is lost, so it is taken back and tried again; while the second waits for the
+    // provider token, the first one's activity token comes and is taken away. The second does not go.
+    const first = liveStep({ liveStart: S }, working, now);
+    const retried = liveStep(liveMissed(first.fields, first.push!, "failed", now), working, now + 300);
+    expect(liveDispatch(retried.push!, D, { ...retried.fields, pushToken: D }, now + 300)).toBe(retried.push);
+    const meanwhile = liveArrive(liveArrive(retried.fields, S, T, now + 301), S, null, now + 302);
+    expect(liveDispatch(retried.push!, D, { ...meanwhile, pushToken: D }, now + 300)).toBeNull();
     // Unpaired: nothing but the end, which had spent the token `revoke` would have ended, so it goes off the Lock
-    // Screen at once, as `revoke`'s own does; `revoke`'s own end has no owner and goes as it is.
+    // Screen at once, as `revoke`'s own does, its other times kept; `revoke`'s own end has no owner and goes as it is.
     expect(liveDispatch(start, D, undefined, now)).toBeNull();
     expect(liveDispatch(update, D, undefined, now)).toBeNull();
-    expect(liveDispatch(end, D, undefined, now)).toEqual({ ...end, times: { dismissAt: now - 60 } });
+    expect(liveDispatch(end, D, undefined, now)).toEqual({ ...end, times: { ...end.times, dismissAt: now - 60 } });
     const revoked = { token: T, event: "end", times: { dismissAt: now - 60 } } as const;
     expect(liveDispatch(revoked, null, undefined, now)).toBe(revoked);
   });
@@ -1270,7 +1312,7 @@ describe("the Live Activity through the relay", () => {
     }
   });
 
-  it("sends on at most activitiesPerHour counts in a clock hour", async () => {
+  it("sends on at most activitiesPerHour counts in a clock hour, and again in the next", async () => {
     const key = await apnsKey("LIVE242006");
     const phone = await newDevice(157);
     const { host, mac } = await macWith([phone]);
@@ -1278,7 +1320,13 @@ describe("the Live Activity through the relay", () => {
     await giveLive(mac, phone.device, deviceToken(), { activity: deviceToken() });
     const sent = apnsStandIn();
     const allowance = RelayObject.activitiesPerHour;
+    const clock = RelayObject.hourClock;
+    // The relay's clock held in the middle of one hour, so the three counts fall in it even when a real hour ends
+    // between two of them.
+    const HOUR = 3_600_000;
+    const hour = 500_000;
     RelayObject.activitiesPerHour = 2;
+    RelayObject.hourClock = () => hour * HOUR + HOUR / 2;
     try {
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 2 });
@@ -1286,9 +1334,15 @@ describe("the Live Activity through the relay", () => {
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 3 });
       expect(await mac.next()).toEqual({ t: "error", v: 1, code: "activity_limit" });
       expect(sent).toHaveLength(2);
-      expect((await stored(host.hostID)).activities?.count).toBe(2);
+      expect((await stored(host.hostID)).activities).toEqual({ hour, count: 2 });
+      // The next hour has its own allowance.
+      RelayObject.hourClock = () => (hour + 1) * HOUR + HOUR / 2;
+      mac.send({ t: "activity", v: 1, needsYou: 0, working: 4 });
+      await vi.waitFor(() => expect(sent).toHaveLength(3));
+      expect((await stored(host.hostID)).activities).toEqual({ hour: hour + 1, count: 1 });
     } finally {
       RelayObject.activitiesPerHour = allowance;
+      RelayObject.hourClock = clock;
     }
   });
 });

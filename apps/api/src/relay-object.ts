@@ -227,6 +227,9 @@ export class RelayObject extends DurableObject {
   /// change, at most every 15 seconds, and again every ten minutes while work goes on (apps/desktop/src/remote/live.ts),
   /// so an honest Mac stays under 240; past it the Mac hears `activity_limit` and nothing is sent until the next hour.
   static activitiesPerHour = 240;
+  /// The clock those allowances count clock hours by (`spendInHour`), so a test can keep its messages inside one hour,
+  /// or move on to the next, instead of failing when a real hour ends between two of them.
+  static hourClock: () => number = () => Date.now();
   /// How long the relay waits for an address's object to answer one call, a claim, a release or a confirmation (item
   /// 109a): twice the Mac's own wait for an answer (HOOK_ANSWER_MS, 15 seconds, apps/desktop/src/remote/host.ts), so the
   /// relay never gives up on a claim the Mac still waits for. An object that never answers holds the Mac's turn, and the
@@ -735,8 +738,9 @@ export class RelayObject extends DurableObject {
   /// The devices are read again once the provider token is in hand, since the Mac may have unpaired a device, or taken
   /// its tokens away or replaced them, while it came; live-activity.ts `liveDispatch` says what still goes: every end
   /// (at once off the Lock Screen when its device was unpaired, since that end had spent the token `revoke` would have
-  /// ended), a start only while the device still has the device token it was decided for (`owner`), and an update only
-  /// while it also still has that activity token. `revoke`'s own end has no owner, being for a device already forgotten.
+  /// ended), a start only while the device still has the device token it was decided for (`owner`) and still waits on
+  /// that start, and an update only while it also still has that activity token. `revoke`'s own end has no owner, being
+  /// for a device already forgotten.
   ///
   /// A push that did not go is settled by live-activity.ts `liveMissed` if the device is still there: a token APNs says is
   /// gone (410) is spent and forgotten, and a start or an end that failed is taken back for the registration that decided
@@ -846,7 +850,7 @@ export class RelayObject extends DurableObject {
   /// Counts one message against this clock hour's allowance under `key` (`pushes`, `hookAsks` since item 109a, or
   /// `activities` since item 242), and says whether it was within it. One past the allowance is not counted.
   private async spendInHour(key: "pushes" | "hookAsks" | "activities", allowance: number): Promise<boolean> {
-    const hour = Math.floor(Date.now() / HOUR_MS);
+    const hour = Math.floor(RelayObject.hourClock() / HOUR_MS);
     const kept = await this.ctx.storage.get<HourCount>(key);
     const count = kept?.hour === hour ? kept.count : 0;
     if (count >= allowance) return false;
