@@ -2373,6 +2373,16 @@ refused helper cannot justify starting duplicate work), so the place stays held 
 with its line saying the helper could not be reached when that was the case. Closing the row gives the place back, and a
 Resume asks the helper again. A kept lane whose first turn had already ended holds none, as before the restart.
 
+A Resume that fails partway (item 259b) keeps the place too. Resume clears the pause before it asks the helper, so a helper
+that fails partway leaves the row failed, not paused, and still with its flag: the agent may still be working. The snapshot
+keeps `placeHeld` for such a row (`parseSession` in `app/resume.ts` reads it on a row that ran or one that is `failed` with
+the flag), and the next restart holds its place again, so no waiting lane starts beside it, however many restarts come
+between. That row is not taken up at boot, since a failed row never starts by itself; its place goes back on the same
+proofs as any held place: the person closes it, or presses Restart and the helper then hands the lane back (idle, a
+finished turn replayed, or its turn ending later). A Restart that finds the helper keeps no lane of it starts the
+conversation again with no first turn to end, so that gives the place back as well (`handleAgentEvent`: the agent's first
+event is not the helper's `session.kept`, the same word as an adoption's `KEPT_GONE`).
+
 **Written ahead of the delay.** The snapshot is written a short moment after anything changes. It is also written at once
 (`flushResume` in `app/resume.ts`) when a queued lane's turn comes, before its agent exists and with that lane no longer
 called waiting, and when a waiting lane is closed, so a crash in that moment neither starts a lane a second time nor brings
