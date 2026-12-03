@@ -966,13 +966,13 @@ export class RemoteMac {
   }
 
   /** Ends everything of a device on the Mac's side: every stream it has open or under way, its challenges, what it
-   *  watched. */
+   *  watched. Its chats close at once (`unpaired`), where a stream that only dropped holds them (`left`, item 278a). */
   #dropDevice(id: string): void {
     for (const [stream, s] of this.#streams) {
       if ((s.state.kind === "open" && s.state.deviceId === id) || s.claimed === id) this.#endStream(stream);
     }
     this.#challenges.revoke(id);
-    this.#server?.left(id);
+    this.#server?.unpaired(id);
     this.#projector.forgetDevice(id);
     // Its push address goes too; the relay's `revoke`, sent by whoever forgot it, deletes it there.
     this.#forgetPush(id);
@@ -1238,6 +1238,8 @@ export class RemoteMac {
     if (state.kind === "open") {
       this.#server?.endSession(state.deviceId, String(stream));
       state.channel.close();
+      // Its last stream closed: the server holds its chats a while for a redial (item 278a). Unpair and the switch reach
+      // here too, and close them at once after (`#dropDevice`, `turnOff`).
       const still = [...this.#streams.values()].some((o) => o.state.kind === "open" && o.state.deviceId === state.deviceId);
       if (!still) this.#server?.left(state.deviceId);
       this.#changed();

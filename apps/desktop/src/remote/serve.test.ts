@@ -2,12 +2,14 @@
 // right store action and nothing else, everything else is refused by name, and an Allow reaches the store only through a
 // one-use challenge the phone's passkey answered for that device, that ask, the revision it saw and Allow once.
 import { DECISION_DEVICE_LIMIT, DECISION_LIMIT, DecisionChallenges, type StoredPasskey, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration } from "@manut/remote-channel";
+import { CLEAR_MS, applyChanges, readChanges, readView } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
 import { MAX_PHONES } from "./keys";
 import { DEFAULT_GRANT, type Grant, REQUEST_TABLE, STAYS_ON_MACHINE } from "./levels";
-import type { SourceApproval } from "./project";
-import { type NotifyTarget, REQUESTS, type ServeDeps, Server } from "./serve";
-import { FakeChats } from "./testkit/chats";
+import type { ChatSource, SourceApproval } from "./project";
+import { DEVICE_CHATS, HOLD_MS, type NotifyTarget, REQUESTS, type ServeDeps, Server } from "./serve";
+import { FakeChats, sampleChats } from "./testkit/chats";
+import { ManualClock } from "./testkit/clock";
 import { RP } from "./testkit/harness";
 import { TestAuthenticator } from "./testkit/phone";
 
@@ -44,9 +46,10 @@ const secondApproval: SourceApproval = {
 
 /** A Mac's server over chats a test controls, with two paired phones at Answer, as every phone paired before item 108b
  *  is. Both have opened "buddy" (so they were shown its asks at revision 1), unless `open` is false. `levels` holds what
- *  each phone's record says it may do; a phone missing from it has a record this Mac cannot read. */
-async function setup(options: { open?: boolean; notify?: ServeDeps["notify"] } = {}) {
-  const chats = new FakeChats();
+ *  each phone's record says it may do; a phone missing from it has a record this Mac cannot read. Its clock runs the
+ *  server's timers as it moves, unless `timers` is false. */
+async function setup(options: { open?: boolean; notify?: ServeDeps["notify"]; chats?: FakeChats; timers?: boolean } = {}) {
+  const chats = options.chats ?? new FakeChats();
   chats.update("buddy", (items) => [...items, secondApproval]);
   const authenticators = new Map([
     [PHONE, new TestAuthenticator(0xa1)],
@@ -60,7 +63,7 @@ async function setup(options: { open?: boolean; notify?: ServeDeps["notify"] } =
     [OTHER, DEFAULT_GRANT],
   ]);
   const pushed: { device: string; message: Record<string, unknown> }[] = [];
-  let now = 1_800_000_000_000;
+  const clock = new ManualClock(1_800_000_000_000);
   let onSeen: (() => void) | null = null;
   const challenges = new DecisionChallenges();
   /** A new server over the same chats and phones, as after the app started again. */
@@ -80,9 +83,10 @@ async function setup(options: { open?: boolean; notify?: ServeDeps["notify"] } =
         },
       },
       rp: RP,
-      now: () => now,
+      now: () => clock.now,
       push: (device, message) => pushed.push({ device, message }),
       ...(options.notify ? { notify: options.notify } : {}),
+      ...(options.timers === false ? {} : { timers: clock }),
     });
   let server = start();
   if (options.open !== false) {
@@ -165,7 +169,8 @@ async function setup(options: { open?: boolean; notify?: ServeDeps["notify"] } =
     allow,
     answer,
     authenticators,
-    advance: (ms: number) => (now += ms),
+    clock,
+    advance: (ms: number) => clock.advance(ms),
     whenSeen: (run: () => void) => (onSeen = run),
   };
 }
@@ -643,11 +648,253 @@ describe("watching a chat", () => {
     expect((partial.events as unknown[]).length).toBe(1);
     // A cursor from a journal this Mac no longer has is answered with the whole chat.
     expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: { journal: "gone", seq: 1 } })).toMatchObject({ t: "chat" });
-    // When the last phone stops watching, the journal closes, and an old cursor gets the whole chat again.
+    // When the last phone's channel drops, the journal is held (item 278a); once the hold runs out it closes, and an old
+    // cursor gets the whole chat again.
     s.server.left(PHONE);
     s.server.left(OTHER);
+    expect(s.server.journal.isOpen("buddy")).toBe(true);
+    s.advance(HOLD_MS);
     expect(s.server.journal.isOpen("buddy")).toBe(false);
     expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: events[1]!.cursor })).toMatchObject({ t: "chat" });
+  });
+});
+
+/** "buddy" and "kit", and `count` more chats `c1` to `c<count>` of one message each, for a device to watch many. */
+function manyChats(count: number): FakeChats {
+  const more: ChatSource[] = Array.from({ length: count }, (_, i) => ({
+    key: `c${i + 1}`,
+    title: `Chat ${i + 1}`,
+    working: false,
+    step: null,
+    updatedAt: 1_700_000_000 + i,
+    items: [{ kind: "message", id: `c${i + 1}-m1`, role: "assistant", text: `Hello ${i + 1}`, ts: 1_700_000_000 + i }],
+  }));
+  return new FakeChats([...sampleChats(), ...more]);
+}
+
+const say = (id: string, text: string) => ({ kind: "message" as const, id, role: "assistant" as const, text, ts: 1_800_000_400 });
+
+describe("a dropped device's chats, held (item 278a)", () => {
+  it("keeps the client's 15 minutes, and eight chats a device", () => {
+    expect(HOLD_MS).toBe(15 * 60_000);
+    expect(HOLD_MS).toBe(CLEAR_MS);
+    expect(DEVICE_CHATS).toBe(8);
+  });
+
+  it("numbers a held chat and sends it nothing, so a redial within 15 minutes gets a replay and one after them the whole chat", async () => {
+    const s = await setup();
+    const opened = await s.send(PHONE, { t: "open", chat: "buddy" });
+    s.server.left(PHONE);
+    s.server.left(OTHER);
+    expect([s.server.holding(PHONE), s.server.holding(OTHER)]).toEqual([true, true]);
+    expect(s.clock.pending()).toEqual([HOLD_MS, HOLD_MS]);
+    s.chats.update("buddy", (items) => [...items, say("m3", "Sent")], { working: false, step: null });
+    s.server.publish();
+    // Numbered in the journal, sent to neither held phone.
+    expect(s.pushed).toEqual([]);
+    expect(s.server.journal.cursor("buddy")?.seq).toBe(2);
+    s.advance(HOLD_MS - 1);
+    const caught = await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: opened.cursor });
+    expect(caught).toMatchObject({ t: "events", events: [{ event: { k: "state" }, cursor: { seq: 1 } }, { event: { k: "message", message: { id: "m3" } }, cursor: { seq: 2 } }] });
+    // Its request ended its hold; the other phone's runs out a moment later, and the chat stays open for the one back.
+    expect(s.server.holding(PHONE)).toBe(false);
+    s.advance(1);
+    expect([s.server.watching(OTHER), s.server.watching(PHONE)]).toEqual([[], ["buddy"]]);
+    expect(s.server.journal.isOpen("buddy")).toBe(true);
+    // Back, it is sent each event again.
+    s.chats.update("buddy", (items) => [...items, say("m4", "And the receipt")]);
+    s.server.publish();
+    expect(s.pushed.map((p) => p.device)).toEqual([PHONE]);
+    // A second drop is held a fresh 15 minutes; a redial after them takes the chat whole, from a new journal.
+    s.server.left(PHONE);
+    s.advance(HOLD_MS - 1);
+    expect(s.server.journal.isOpen("buddy")).toBe(true);
+    s.advance(1);
+    expect(s.server.journal.isOpen("buddy")).toBe(false);
+    expect(s.clock.pending()).toEqual([]);
+    const again = await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: s.pushed.at(-1)!.message.cursor });
+    expect(again).toMatchObject({ t: "chat", cursor: { seq: 0 } });
+    expect((again.cursor as { journal: string }).journal).not.toBe((opened.cursor as { journal: string }).journal);
+  });
+
+  it.each([false, true])("sends the whole chat after a hold expires while another device keeps its journal (compact: %s)", async (compact) => {
+    const s = await setup();
+    const opened = await s.send(PHONE, { t: "open", chat: "buddy" });
+    s.server.left(PHONE);
+    s.chats.update("buddy", (items) => [...items, say("m3", "Sent")]);
+    s.server.publish();
+
+    const request = { t: "catchup", chat: "buddy", cursor: opened.cursor, compact };
+    expect(await s.send(OTHER, request)).toMatchObject({ t: compact ? "changes" : "events", cursor: { seq: 1 } });
+    s.advance(HOLD_MS);
+    expect(s.server.watching(PHONE)).toEqual([]);
+    expect(await s.send(PHONE, request)).toMatchObject({
+      t: "chat",
+      view: { messages: expect.arrayContaining([expect.objectContaining({ id: "m3" })]) },
+      cursor: { journal: (opened.cursor as { journal: string }).journal, seq: 1 },
+    });
+  });
+
+  it("records nothing as shown to a held device: an ask changed meanwhile is answered only once a catch-up carried it", async () => {
+    const s = await setup();
+    const opened = await s.send(PHONE, { t: "open", chat: "buddy" });
+    s.server.left(PHONE);
+    s.chats.update("buddy", (items) => items.map((i) => (i.kind === "approval" && i.id === "req-1" ? { ...i, command: "line broadcast --to everyone" } : i)));
+    s.server.publish();
+    // The phone still connected is sent revision 2; the held one nothing.
+    expect(s.pushed.map((p) => [p.device, (p.message.event as { ask?: { revision: number } }).ask?.revision])).toEqual([[OTHER, 2]]);
+    expect(await s.send(PHONE, { t: "allow", chat: "buddy", ask: "req-1", revision: 2 })).toMatchObject({ t: "refused", reason: "changed" });
+    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: opened.cursor })).toMatchObject({ t: "events", events: [{ event: { k: "ask", ask: { id: "req-1", revision: 2 } } }] });
+    expect(await s.allow(PHONE, { chat: "buddy", ask: "req-1", revision: 2 })).toMatchObject({ t: "done" });
+    expect(s.chats.done).toEqual([{ action: "allowOnce", chat: "buddy", ask: "req-1", by: PHONE }]);
+  });
+
+  it("closes at once on Unpair and Revoke, for a device no longer paired, and with the switch", async () => {
+    const s = await setup();
+    s.server.left(PHONE);
+    s.server.left(OTHER);
+    s.server.unpaired(PHONE);
+    // The other phone still holds the chat.
+    expect([s.server.watching(PHONE), s.server.journal.isOpen("buddy"), s.clock.pending()]).toEqual([[], true, [HOLD_MS]]);
+    s.server.unpaired(OTHER);
+    expect([s.server.watching(OTHER), s.server.journal.isOpen("buddy"), s.clock.pending()]).toEqual([[], false, []]);
+    // Unpaired while still connected: nothing to hold either.
+    const t = await setup();
+    t.server.unpaired(PHONE);
+    expect(t.server.watching(PHONE)).toEqual([]);
+    // A drop reported after the vault forgot the device holds nothing.
+    t.paired.delete(OTHER);
+    t.server.left(OTHER);
+    expect([t.server.holding(OTHER), t.server.journal.isOpen("buddy"), t.clock.pending()]).toEqual([false, false, []]);
+    // The switch: held chats close with everything else, and their timers go.
+    const u = await setup();
+    u.server.left(PHONE);
+    u.server.clear();
+    expect([u.server.journal.isOpen("buddy"), u.clock.pending()]).toEqual([false, []]);
+  });
+
+  it("keeps the first drop's 15 minutes through a channel that came and went without a word", async () => {
+    const s = await setup();
+    s.server.left(OTHER);
+    s.server.left(PHONE);
+    s.advance(10 * 60_000);
+    s.server.left(PHONE);
+    expect(s.clock.pending()).toEqual([5 * 60_000, 5 * 60_000]);
+    s.advance(5 * 60_000);
+    expect([s.server.holding(PHONE), s.server.journal.isOpen("buddy")]).toEqual([false, false]);
+  });
+
+  it("lets go of a hold that ran out with no timer to wake the server, before the redial is answered", async () => {
+    const s = await setup({ timers: false });
+    const opened = await s.send(PHONE, { t: "open", chat: "buddy" });
+    s.server.left(PHONE);
+    s.server.left(OTHER);
+    s.advance(HOLD_MS);
+    expect(s.server.journal.isOpen("buddy")).toBe(true);
+    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: opened.cursor })).toMatchObject({ t: "chat", cursor: { seq: 0 } });
+    expect(s.server.watching(OTHER)).toEqual([]);
+  });
+});
+
+describe("eight chats a device (item 278a)", () => {
+  it("lets go of the oldest when a ninth is opened, and of the one longest out of front after that", async () => {
+    const s = await setup({ chats: manyChats(10), open: false });
+    for (let i = 1; i <= 8; i++) await s.send(PHONE, { t: "open", chat: `c${i}` });
+    expect(s.server.watching(PHONE)).toHaveLength(8);
+    await s.send(PHONE, { t: "open", chat: "c9" });
+    expect(s.server.watching(PHONE).sort()).toEqual(["c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"]);
+    expect(s.server.journal.isOpen("c1")).toBe(false);
+    // Nothing more of c1 reaches it.
+    s.chats.update("c1", (items) => [...items, say("c1-m2", "Later")]);
+    s.server.publish();
+    expect(s.pushed).toEqual([]);
+    // Back to c2, then a tenth: c3 has been out of front longest now, not c2.
+    const two = await s.send(PHONE, { t: "catchup", chat: "c2", cursor: null });
+    expect(two.t).toBe("chat");
+    await s.send(PHONE, { t: "open", chat: "c10" });
+    expect(s.server.watching(PHONE)).not.toContain("c3");
+    expect(s.server.watching(PHONE)).toContain("c2");
+    expect(s.server.journal.isOpen("c3")).toBe(false);
+  });
+
+  it("never lets go of a chat in front on another channel of the device, and closes a journal only when no device watches it", async () => {
+    const s = await setup({ chats: manyChats(9), open: false });
+    const handle = (session: string, chat: string) => s.server.handle(PHONE, new TextEncoder().encode(JSON.stringify({ t: "open", id: 1, chat })), session);
+    await handle("a", "c1");
+    await s.send(OTHER, { t: "open", chat: "c2" });
+    for (let i = 2; i <= 9; i++) await handle("b", `c${i}`);
+    // c1 is in front on channel a, so c2 goes, the longest out of front; the other phone still watches it.
+    expect(s.server.watching(PHONE)).toContain("c1");
+    expect(s.server.watching(PHONE)).not.toContain("c2");
+    expect(s.server.journal.isOpen("c2")).toBe(true);
+    // Channel a ends: c1 goes out of front then, after c3 to c8, so a tenth chat lets go of c3.
+    s.server.endSession(PHONE, "a");
+    await handle("b", "kit");
+    expect(s.server.watching(PHONE)).not.toContain("c3");
+    expect(s.server.watching(PHONE)).toContain("c1");
+  });
+
+  it("counts held chats too: a device back from a drop opens a ninth and lets go of one it held", async () => {
+    const s = await setup({ chats: manyChats(9), open: false });
+    for (let i = 1; i <= 8; i++) await s.send(PHONE, { t: "open", chat: `c${i}` });
+    s.server.left(PHONE);
+    expect(s.server.watching(PHONE)).toHaveLength(8);
+    await s.send(PHONE, { t: "open", chat: "c9" });
+    expect(s.server.watching(PHONE)).toHaveLength(8);
+    expect(s.server.journal.isOpen("c1")).toBe(false);
+  });
+});
+
+describe("the smaller catch-up (item 278a)", () => {
+  /** "buddy"'s newest answer rewritten `times` times, longer each time, as an answer being written is published. */
+  const rewrite = (s: Awaited<ReturnType<typeof setup>>, times: number) => {
+    for (let i = 1; i <= times; i++) {
+      s.chats.update("buddy", (items) => [...items.filter((m) => m.kind !== "message" || m.id !== "m3"), say("m3", "word ".repeat(100 * i))]);
+      s.server.publish();
+    }
+  };
+
+  it("answers with the whole chat when that is smaller than the replay, and the replay when it is not", async () => {
+    const s = await setup();
+    const opened = await s.send(PHONE, { t: "open", chat: "buddy" });
+    rewrite(s, 20);
+    const whole = await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: opened.cursor });
+    expect(whole).toMatchObject({ t: "chat", cursor: { seq: 20 } });
+    // The view's own words, once: m3 as it is now.
+    expect((whole.view as { messages: { id: string; text: string }[] }).messages.at(-1)?.text).toBe("word ".repeat(2000));
+    const last = s.pushed.filter((p) => p.device === PHONE).at(-2)!.message;
+    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: last.cursor })).toMatchObject({ t: "events", events: [{ cursor: { seq: 20 } }] });
+  });
+
+  it("answers `compact: true` with the chat's changes, which build the Mac's own view from the copy kept", async () => {
+    const s = await setup();
+    const opened = await s.send(PHONE, { t: "open", chat: "buddy" });
+    s.chats.update("buddy", (items) => [...items.map((i) => (i.kind === "message" && i.id === "m1" ? { ...i, text: "The new price list" } : i)), say("m3", "Sent")], { working: false, step: null });
+    s.server.publish();
+    const answer = await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: opened.cursor, compact: true });
+    expect(answer).toMatchObject({
+      t: "changes",
+      chat: "buddy",
+      cursor: { seq: 3 },
+      changes: { chat: "buddy", state: "needs_you", step: null, order: { messages: ["m1", "m2", "m3"], asks: ["req-1", "q-1", "req-2"] }, asks: [] },
+    });
+    const changes = answer.changes as { messages: { id: string }[] };
+    expect(changes.messages.map((m) => m.id)).toEqual(["m1", "m3"]);
+    const now = await s.send(OTHER, { t: "open", chat: "buddy" });
+    expect(applyChanges(readView(opened.view)!, readChanges(answer.changes)!)).toEqual(readView(now.view));
+    // Nothing since: no messages or asks, the order alone.
+    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: answer.cursor, compact: true })).toMatchObject({ t: "changes", changes: { messages: [], asks: [] } });
+    // Only `true` asks for it.
+    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: opened.cursor, compact: "yes" })).toMatchObject({ t: "events" });
+  });
+
+  it("answers `compact: true` with the whole chat when every part of it changed, and from a cursor the journal no longer has", async () => {
+    const s = await setup();
+    const opened = await s.send(PHONE, { t: "open", chat: "kit" });
+    s.chats.update("kit", (items) => items.map((i) => (i.kind === "message" ? { ...i, text: "Done, and the receipt is sent" } : i)));
+    s.server.publish();
+    expect(await s.send(PHONE, { t: "catchup", chat: "kit", cursor: opened.cursor, compact: true })).toMatchObject({ t: "chat" });
+    expect(await s.send(PHONE, { t: "catchup", chat: "kit", cursor: { journal: "gone", seq: 0 }, compact: true })).toMatchObject({ t: "chat" });
   });
 });
 
