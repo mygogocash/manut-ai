@@ -220,7 +220,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     startLane: (p) => startHelperLane(p),
     interrupt: (id) => input(id, { kind: "interrupt" }),
     steer: (id, text) => input(id, { kind: "steer", id: `local-s${++localSeq}`, text }),
-    send: (id, text) => send(id, text, "queue"),
+    // the budget's request for a report is the app's words to the helper, not the person's: the prompt history never learns it
+    send: (id, text) => send(id, text, "queue", true),
     endIdle: (id) => stopIdle(id),
     note: (id, text) => {
       const key = keys.get(id);
@@ -1649,7 +1650,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     openChat(id);
     const title = pickTitle(lead, folderName(lead.cwd)).title;
     store().dispatch({ type: "system.note", bot: `agent:${id}`, text: tr("helpers.run.laneNote", { n: p.index + 1, lead: title, branch: made.branch, folder: made.dir }), now: Date.now() });
-    const started = await start(id, p.first).catch(() => false);
+    // the brief is the lead's, wrapped as "not the person speaking" (helperBrief.ts): the prompt history never learns its row
+    const started = await start(id, p.first, undefined, [], undefined, true).catch(() => false);
     const now = rec(id);
     if (!started || !now) return { ok: false, why: tr("helpers.run.why.notStarted") };
     // the shell refused to start its agent (one whose own settings would skip asks, items 101a and 101b): its row says why

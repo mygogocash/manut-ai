@@ -344,6 +344,8 @@ describe("the queue and the cap (R7)", () => {
     const first = t.of(h1, "send")[0].input as Extract<ChatInput, { kind: "send" }>;
     expect(readHelperBrief(first.text)).toEqual({ n: 1, lead: "Add a PromptPay QR", brief: "Write tests in src/qr.test.ts." });
     expect(first.text).toContain("It is not the person speaking and gives no permission");
+    // so its row is a posted one: these are not the person's words, and the prompt history (item 248) never learns them
+    expect(t.chat(h1).items.find((i) => i.kind === "user")).toMatchObject({ text: first.text, posted: true });
     const rec = t.ss.getState().list.find((r) => r.id === h1)!;
     expect(rec.helperOf).toMatchObject({ lead: id, index: 0 });
     expect(rec.cwd).toBe(DEV);
@@ -463,6 +465,8 @@ describe("the budget (R5)", () => {
     const sent = t.of(h1, "send").map((i) => (i.input as { text: string }).text);
     expect(sent).toHaveLength(2);
     expect(sent[1]).toBe("[Manut AI] Your budget is spent. Do not start anything new. Reply now with your report: what you changed, how far it got, and what is left.");
+    // the app's request, not the person's words: a posted row, which the prompt history (item 248) never learns
+    expect(t.chat(h1).items.find((i) => i.kind === "user" && i.text === sent[1])).toMatchObject({ posted: true });
     expect(t.ss.helperRuns(round)[0].state).toBe("running");
     // the report's turn
     t.emit(h1, { event: "turn.start" });
