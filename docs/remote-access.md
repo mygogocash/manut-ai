@@ -422,8 +422,10 @@ until the same switch as 241's, `APNS_ENABLED`, is on.
   phone ends it at once. A token ended, past eight hours or refused by APNs as gone is never used again, even when the
   Mac hands it back at its next `ready`. A start or an end APNs did not take, or that had no provider token, is taken
   back: the start no longer holds the next one back (nor does a start whose token was gone), and the end gives its
-  token back for the Mac's next counts, to the same registration only. A push decided for a phone unpaired, switched off
-  or registered anew while the relay waited for its provider token is not sent. An activity token the app takes away
+  token back for the Mac's next counts, to the same registration only. A start or an update decided for a phone
+  unpaired, switched off or registered anew while the relay waited for its provider token is not sent, nor an update
+  to an activity the app has since replaced; an end always goes, at once off the Lock Screen when the phone was
+  unpaired meanwhile. An activity token the app takes away
   (it follows a newer activity whose token is still to come, or its activity ended or was dismissed) holds the next
   start back until a token comes or eight hours from when that activity began, so no second activity starts beside a
   newer one and a dismissed one does not come back at the next count. On iOS 17.0 and 17.1, where no push can
@@ -438,12 +440,12 @@ until the same switch as 241's, `APNS_ENABLED`, is on.
   push body held to an allow-list of keys and words, the start, the updates, the end with its dismissal date, the
   eight-hour stale date and expiry, one start at a time, spent tokens refused, unpairing, 410, the hourly limit, a start
   or an end that did not go taken back and the Mac told, given back to the same registration only, and nothing sent
-  for a phone unpaired or registered anew while the provider token came, and no second start while a newer
-  activity's token is still to come; through
+  for a phone unpaired or registered anew while the provider token came but every end, and no second start while a
+  newer activity's token is still to come; through
   the real relay (`remote-phone.test.ts`) the tokens' road from a stand-in Swift side to the stand-in Apple. The Mac's
   `live.test.ts`, `push.test.ts`, `link.test.ts`, `serve.test.ts`; the client's `macNotify.test.ts`; the app's
   `nativePush.test.ts` and `liveWords.test.ts`; PushCore's `swift test`, which also holds which tokens the app hands on.
-  Mutation checks: 28, each caught (22 on the relay, 3 on the Mac, 2 on the client, 1 on the app's token rules).
+  Mutation checks: 31, each caught (25 on the relay, 3 on the Mac, 2 on the client, 1 on the app's token rules).
   On the iPhone 18 Pro Simulator the app and its extension build and launch, and the tour shows the activity compact
   and expanded in the Dynamic Island.
 - **Only a real iPhone shows** the registration, the tokens, any push reaching the activity, the Lock Screen, and an

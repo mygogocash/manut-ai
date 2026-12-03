@@ -348,12 +348,14 @@ The rules:
   nothing. A 410 has that token forgotten, and the relay is done with it. Any other answer, or no
   provider token to send with, takes back what the push settled: a start no longer holds the next
   one back, and an end gives its token back unless another activity token came meanwhile or the
-  device was registered anew. A push decided for a device the Mac unpairs, switches off or
-  registers anew before it goes (the relay waits for its provider token) is not sent. The relay
-  then answers `error` with the code `activity_failed`, and the Mac sends its counts again later
-  (five minutes on, holding them back until then, as it does after `activity_limit`). `revoke` ends
-  a running activity at once (its `dismissal-date` in the past) after the device is forgotten; an
-  activity whose token the relay never had, or whose end does not go then, is not ended by it.
+  device was registered anew. The relay then answers `error` with the code `activity_failed`, and
+  the Mac sends its counts again later (five minutes on, holding them back until then, as it does
+  after `activity_limit`). A start or an update decided for a device the Mac unpairs, switches off
+  or registers anew before it goes (the relay waits for its provider token), or an update to an
+  activity token the Mac took away meanwhile, is not sent, and the Mac is not told; an end goes all
+  the same. `revoke` ends a running activity at once (its `dismissal-date` in the past) after the
+  device is forgotten, and so does an end decided just before it, whose token `revoke` found spent;
+  an activity whose token the relay never had, or whose end does not go then, is not ended by it.
 - `hook` (item 109) keeps a webhook address for this Mac: the relay keeps the id and kind under `hooks`, then hands the
   id, kind and secret to the address's own object (`hook:<id>`), which takes them only for this host id and keeps the
   secret only sealed (item 109a); it answers `hook` with the id. When the object does not keep it, the relay undoes what
