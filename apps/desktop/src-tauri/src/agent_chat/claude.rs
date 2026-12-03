@@ -1981,6 +1981,29 @@ mod tests {
         assert_eq!(output_tail(""), "");
     }
 
+    /// A private key is lines of base64 that only the `BEGIN` line above them shows to be a key, so a cut that falls inside one
+    /// leaves lines that no masker can tell from any other text. The end of a long output is therefore cut after the whole of it
+    /// has been masked, and the page never receives the body of a key that the cut split.
+    #[test]
+    fn a_key_that_the_cut_would_split_is_hidden_before_the_output_is_cut() {
+        // made up: the base64 of a repeated "ABC", which is all that the lines of a key are to the masker
+        let body = ["QUJD".repeat(16), "REVG".repeat(16), "R0hJ".repeat(16)];
+        let key = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----", body.join("\n"));
+        // the lines after the key leave 150 bytes of the tail for the key's last lines: the cut falls inside its body
+        let after = "ok\n".repeat((OUTPUT_TAIL - 150) / 3);
+        let long = format!("{}{key}\n{after}", "ok\n".repeat(OUTPUT_TAIL / 3));
+        let cut = output_tail(&long);
+        assert!(cut.contains(body[2].as_str()) && !cut.contains("BEGIN PRIVATE KEY"), "the cut must fall inside the key's body");
+        let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!(long), false));
+        let out = s(&of(&st.events, "tool.end")[0], "output");
+        for line in &body {
+            assert!(!out.contains(line.as_str()), "{line}");
+        }
+        assert!(out.contains("••••") && !out.contains("PRIVATE KEY"), "{}", out.chars().take(200).collect::<String>());
+        // what the command printed last is still there
+        assert!(out.ends_with(&after));
+    }
+
     /// A mocha run prints its counts before its failures, so the end of a long one is not where its counts are. This one is
     /// a real run (mocha 12.0.3, forty tests failing: its counts are 12.6 KB from the end of 13.9 KB), the file
     /// `src/code/testRun.test.ts` reads the counts from. All of it goes with the step, so the page can read `40 failing`.

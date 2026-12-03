@@ -2,7 +2,7 @@
 // shown, the state the owner reads from that at a glance, and the line under the lane's row.
 //
 // Four things are kept per lane and nothing else: the test runs in flight, the last run that ended with what its output
-// said (testRun.ts), the end of that output and the command that ran it, whether a file changed after it, and when the last
+// said (testRun.ts), the end of that output and the command that ran it, whether a file changed after it (or began to while it ran), and when the last
 // turn ended (item 167b, for the line of a lane the person has not looked at). The rest of a state is what the app already
 // knows, and the functions here take it as facts, as thread/status.ts does for a thread: a turn running, the asks that wait,
 // how the session ended. A test's output can hold anything a test prints, so when its step ends it is masked as a whole first
@@ -25,6 +25,9 @@ export interface LaneRecord {
   run?: { read: TestRead; at: number; command: string; output?: string };
   /** A file changed after that run, so what it said is of older code. */
   changed: boolean;
+  /** The test runs in flight (ids of `steps`) that a file began to change after, when there are any. What such a run says is of code
+   *  that was already changing, so its end does not make the lane current: it ends as a run that a file changed after. */
+  edited?: string[];
   /** The person took a turn back at this time (ms), and none has started since. */
   revertedAt?: number;
   /** That rewind put the files back too. Rewind to before a turn (sessions/rewind.ts) puts the folder's files back before it
@@ -44,7 +47,22 @@ export const emptyLane = (): LaneRecord => ({ steps: {}, changed: false });
 type LaneEvent = { event: string; [k: string]: unknown };
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
-const changed = (lane: LaneRecord): LaneRecord => (lane.changed ? lane : { ...lane, changed: true });
+
+/** `lane` after a file began to change: what the last run said is of older code, and so is what each run still in flight will say,
+ *  since it began before the change and its output does not tell whether it saw it. The same object when this changes nothing. */
+function changed(lane: LaneRecord): LaneRecord {
+  const open = Object.keys(lane.steps).filter((id) => !lane.edited?.includes(id));
+  if (lane.changed && open.length === 0) return lane;
+  return { ...lane, changed: true, ...(open.length > 0 ? { edited: [...(lane.edited ?? []), ...open] } : {}) };
+}
+
+/** `lane` with test run `id` no longer in flight. */
+function without(lane: LaneRecord, id: string): LaneRecord {
+  const { [id]: _done, ...steps } = lane.steps;
+  const { edited, ...rest } = lane;
+  const left = edited?.filter((k) => k !== id) ?? [];
+  return { ...rest, steps, ...(left.length > 0 ? { edited: left } : {}) };
+}
 
 /** A step's output as the lane takes everything from it: without its colours and carriage returns, and with any key in it hidden by
  *  the app's one masker. It is masked as a whole, before anything is read or cut, because a key is not always inside one line: a
@@ -121,16 +139,19 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       const began = lane.steps[id];
       const command = text(ev.command) || began;
       if (command === undefined || !runsTests(command)) return lane;
-      const { [id]: _done, ...steps } = lane.steps;
+      const rest = without(lane, id);
       // the whole command, read at the end, ran its tests in another folder: no run of the lane's
-      if (!ownRun(command, where)) return began === undefined ? lane : { ...lane, steps };
+      if (!ownRun(command, where)) return began === undefined ? lane : rest;
       // the person said no, so the command never ran: it is no test run, and an earlier result stands
-      if (ev.declined === true) return { ...lane, steps };
+      if (ev.declined === true) return rest;
       // masked once, as a whole, and read and kept from that (`masked`): the reading's names and wrong lines hold no key either
       const output = typeof ev.output === "string" ? masked(ev.output) : undefined;
       const read = readTestOutput(output, { ok: typeof ev.ok === "boolean" ? ev.ok : undefined, runner: runnerOf(command) });
       const shown = output ? endOf(output) : "";
-      return { ...lane, steps, run: { read, at: now, command: keptCommand(command), ...(shown ? { output: shown } : {}) }, changed: false };
+      // the run saw the code as it was when it began: a file that began to change after that is not what it ran, and the lane is
+      // as stale as it would be for a change after the run's end
+      const overtaken = lane.edited?.includes(id) === true;
+      return { ...rest, run: { read, at: now, command: keptCommand(command), ...(shown ? { output: shown } : {}) }, changed: overtaken };
     }
     case "turn.start":
       return lane.revertedAt === undefined && lane.backAt === undefined ? lane : { ...lane, revertedAt: undefined, revertedFiles: undefined, backAt: undefined };
@@ -141,7 +162,9 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       return lane.revertedAt === undefined ? lane : { ...lane, revertedAt: undefined, revertedFiles: undefined, backAt: now };
     case "turn.end":
       // a run still in flight when its turn ended (Stop) has no end that counts
-      return { ...lane, steps: Object.keys(lane.steps).length > 0 ? {} : lane.steps, endedAt: now };
+      if (Object.keys(lane.steps).length === 0) return { ...lane, endedAt: now };
+      const { edited: _edited, ...rest } = lane;
+      return { ...rest, steps: {}, endedAt: now };
     case "rewound":
       // the work the turn did is taken back, so what its tests said is of nothing that is there now
       return text(ev.id) ? { steps: {}, changed: false, revertedAt: now, revertedFiles: true } : { steps: {}, changed: false, revertedAt: now };

@@ -177,6 +177,48 @@ describe("what a lane learns from its events", () => {
     expect(testState(feed([start("e1", "a.ts +1", "patch")]))).toBe("none");
   });
 
+  it("makes a run's result old when a file began to change while it was running", () => {
+    // the run began before the change, and its output does not say whether it saw the change: it is not of the code as it is
+    const change = [start("e1", "src/a.ts +3 -1", "patch"), { event: "tool.diff", tool_id: "e1", files: [] }, { event: "subagent", id: "s1", state: "running", diff: [{ path: "a.ts" }] }];
+    for (const c of change) {
+      const lane = feed([start("t1", "pnpm test"), c, end("t1", true, out("vitest-pass"))]);
+      expect(testState(lane), JSON.stringify(c)).toBe("stale");
+      expect(laneStatus(laneFactsOf({ status: "running" }, lane, false, 0)), JSON.stringify(c)).not.toBe("checked");
+      expect(laneTests(lane).stale, JSON.stringify(c)).toBe(true);
+      // the result is kept as it is for a change after the run, and no mark of the run is left behind
+      expect(lane.run?.read).toEqual({ kind: "passed", passed: 2 });
+      expect(lane.edited).toBeUndefined();
+    }
+    // a failed run is old as well
+    expect(testState(feed([start("t1", "pnpm test"), change[0], end("t1", false, out("vitest-fail"))]))).toBe("stale");
+    // a change that finished before the run began is no reason: the run saw it
+    expect(testState(feed([...change.slice(0, 2), start("t1", "pnpm test"), end("t1", true, out("vitest-pass"))]))).toBe("passed");
+    // and a run that has the change while it runs is old whether or not an earlier result was already old
+    const earlier = feed([...ran("pnpm test", true, out("vitest-pass")), change[0]]);
+    expect(testState(earlier)).toBe("stale");
+    expect(testState(feed([start("t2", "pnpm test"), end("t2", true, out("vitest-pass"))], earlier))).toBe("passed");
+    expect(testState(feed([start("t2", "pnpm test"), change[1], end("t2", true, out("vitest-pass"))], earlier))).toBe("stale");
+  });
+
+  it("marks only the runs that were in flight when the file began to change, each once, and leaves none behind", () => {
+    // run 1 began before the change and run 2 after it
+    const both = feed([start("t1", "pnpm test"), start("e1", "a.ts +1", "patch"), start("e2", "b.ts +1", "patch"), start("t2", "pnpm test")]);
+    expect(both.edited).toEqual(["t1"]);
+    // the one that began after the change is of the code as it is, whatever the other says, and the other's mark stays while it runs
+    expect(feed([end("t2", true, out("vitest-pass"))], both)).toMatchObject({ changed: false, edited: ["t1"], run: { read: { kind: "passed" } } });
+    // a later change marks the run that was still in flight and not the one marked already
+    expect(feed([{ event: "tool.diff", tool_id: "e1", files: [] }], both).edited).toEqual(["t1", "t2"]);
+    // a change of a lane that has no run in flight and is already old is no news, so the record is the same object
+    const old = feed([...ran("pnpm test", true, out("vitest-pass")), start("e1", "a.ts +1", "patch")]);
+    expect(noteLane(old, start("e2", "b.ts +1", "patch"), 9_999)).toBe(old);
+    // a run that is refused, stopped with its turn or taken back leaves no mark either
+    const refused = feed([start("t1", "pnpm test"), start("e1", "a.ts +1", "patch"), { event: "tool.end", tool_id: "t1", name: "", ok: false, ms: 0, declined: true }]);
+    expect(refused.edited).toBeUndefined();
+    expect(refused.steps).toEqual({});
+    expect(feed([{ event: "turn.end", outcome: "interrupted" }], feed([start("t1", "pnpm test"), start("e1", "a.ts +1", "patch")])).edited).toBeUndefined();
+    expect(feed([{ event: "rewound" }], feed([start("t1", "pnpm test"), start("e1", "a.ts +1", "patch")])).edited).toBeUndefined();
+  });
+
   it("takes a rewound turn's results away, and says it was reverted until the next turn starts", () => {
     const rewound = feed([...ran("pnpm test", true, out("vitest-pass")), { event: "rewound" }]);
     expect(testState(rewound)).toBe("none");

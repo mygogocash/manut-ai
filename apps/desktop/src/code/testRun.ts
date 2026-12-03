@@ -527,33 +527,44 @@ const PW_COUNT = /^ {2}(\d+) (failed|interrupted|flaky|skipped|did not run)$/;
 const PW_PASSED = new RegExp(`^ {2}(\\d+) passed \\((?:-|${TIME})\\)$`);
 const PW_ERRORS = /^ {2}\d+ errors? (?:was|were) not a part of any test, see above for details$/;
 
-/** A test's name from the line that gives its place, or null when the line is none. */
-function pwName(raw: string): string | null {
+/** A test as the line that gives its place names it, or null when the line is none: its `name` (the title as the report gives it,
+ *  without the project and the file) and its `place`, the whole line without the rule that ends it (`[chromium] › tests/a.spec.ts:4:3
+ *  › suite › test`). The place is what tells two tests of one title apart: the same title in two files, in two projects, or in a
+ *  flaky test and a failing one. */
+function pwPlace(raw: string): { name: string; place: string } | null {
   const line = unprefixed(raw);
   // four spaces exactly: a line indented less is another part of the output, and one indented more is a code frame
   if (!line.startsWith("    ")) return null;
-  let rest = line.slice(4);
-  const project = /^\[[^\]]*\] › /.exec(rest);
-  if (project) rest = rest.slice(project[0].length);
-  const place = /^\S+:\d+:\d+ › /.exec(rest);
-  if (!place) return null;
+  const rest = line.slice(4);
+  const project = /^\[[^\]]*\] › /.exec(rest)?.[0] ?? "";
+  const location = /^(\S+:\d+:\d+) › /.exec(rest.slice(project.length));
+  if (!location) return null;
+  const from = project.length + location[0].length;
   // the rule of `─` that fills the line out is no part of the name
   let end = rest.length;
-  while (end > place[0].length && (rest[end - 1] === "─" || rest[end - 1] === " ")) end--;
-  return nameOf(rest.slice(place[0].length, end));
+  while (end > from && (rest[end - 1] === "─" || rest[end - 1] === " ")) end--;
+  const name = nameOf(rest.slice(from, end));
+  return { name, place: `${project}${location[1]} › ${name}` };
 }
+
+/** A test's name from the line that gives its place, or null when the line is none. */
+const pwName = (raw: string): string | null => pwPlace(raw)?.name ?? null;
 
 function playwright(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
   const wrong = new Map<string, string[]>();
-  // each failure is told in full above the summary, under a heading `  1) [chromium] › tests/a.spec.ts:4:3 › suite › test ────`
+  // each failure is told in full above the summary, under a heading `  1) [chromium] › tests/a.spec.ts:4:3 › suite › test ────`, and
+  // a row of the summary finds its own by the whole place: a title is not the test's alone (a flaky test of the same title in another
+  // file has a heading too, and may come first)
   const headings = new Map<string, number>();
   for (let i = 0; i < lines.length; i++) {
     const heading = /^ {2}\d+\) (\S.*)$/.exec(unprefixed(lines[i]));
-    const name = heading ? pwName(`    ${heading[1]}`) : null;
-    if (name !== null && !headings.has(name)) headings.set(name, i);
+    const at = heading ? pwPlace(`    ${heading[1]}`) : null;
+    if (at !== null && !headings.has(at.place)) headings.set(at.place, i);
   }
+  // the places of the failing tests of each name: what the runner said is kept by name, so a name of two tests has none
+  const places = new Map<string, Set<string>>();
   let block: Partial<Record<(typeof PW_KINDS)[number], number>> | null = null;
   let last = -1;
   let errors = false;
@@ -594,15 +605,19 @@ function playwright(lines: string[]): Found {
     if (rank <= 2 || kind === "passed") anchored = true;
     if (kind === "failed") {
       for (let j = i + 1; j <= i + n && j < lines.length; j++) {
-        const name = pwName(lines[j]);
-        if (name === null) break;
-        names.push(name);
-        const at = headings.get(name);
-        if (at !== undefined) keep(wrong, name, messageFrom(lines, at + 1, /^ {2}\d+\) /));
+        const row = pwPlace(lines[j]);
+        if (row === null) break;
+        names.push(row.name);
+        places.set(row.name, (places.get(row.name) ?? new Set<string>()).add(row.place));
+        const at = headings.get(row.place);
+        if (at !== undefined) keep(wrong, row.name, messageFrom(lines, at + 1, /^ {2}\d+\) /));
       }
     }
   }
   close();
+  // two failing tests that share a name (in two files, or two projects) cannot both have the lines kept under it: neither is given
+  // what only one of them said
+  for (const [name, at] of places) if (at.size > 1) wrong.delete(name);
   return found(parts, names, wrong);
 }
 
@@ -669,10 +684,14 @@ function unittest(lines: string[]): Found {
 
 // `cypress run` ends with a table of its spec files and a last row for all of them: `✔  All specs passed!   00:02   2   2   -   -   -`,
 // or `✖  1 of 2 failed (50%)   00:02   14   13   1   -   -`, under the heads Tests, Passing, Failing, Pending and Skipped, with a dash
-// for none. A run that was stopped says `The run was canceled` and is read as nothing. Each spec's own epilogue is mocha's, so the
-// failing tests are named as mocha's are. Read from Cypress's source (packages/server/lib/util/print-run.ts), not from a run of it.
+// for none. A run that was stopped says `The run was canceled` under a dash in place of the mark, with the counts of the specs that
+// ran: it is a run that did not finish, so it is a failure when a test in it failed and is never a pass, and the specs it printed
+// are no run of mocha's. Each spec's own epilogue is mocha's, so the failing tests are named as mocha's are. Read from Cypress's source
+// (packages/server/lib/util/print-run.ts), not from a run of it.
 const CY_TIME = "\\d+ms|(?:\\d+:)?\\d{2}:\\d{2}";
-const CY_FOOTER = new RegExp(`^\\s*[✔√✖×]\\s+(All specs passed!|\\d+ of \\d+ failed \\(\\d+%\\))\\s+(?:${CY_TIME})\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s*$`);
+const CY_COUNTS = `\\s+(?:${CY_TIME})\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s*$`;
+const CY_FOOTER = new RegExp(`^\\s*[✔√✖×]\\s+(All specs passed!|\\d+ of \\d+ failed \\(\\d+%\\))${CY_COUNTS}`);
+const CY_CANCELED = new RegExp(`^\\s*-\\s+(The run was canceled)${CY_COUNTS}`);
 // the banner that begins a run, under a rule of `=` (print-run.ts prints it with `terminal.header`, as `  (Run Starting)`)
 const CY_STARTING = /^\s*\(Run Starting\)\s*$/;
 
@@ -687,12 +706,19 @@ function cypress(lines: string[]): Found {
       from = i;
       continue;
     }
-    const m = CY_FOOTER.exec(line);
+    const m = CY_FOOTER.exec(line) ?? CY_CANCELED.exec(line);
     if (!m) continue;
     const [tests, passed, failed] = [n(m[2]), n(m[3]), n(m[4])];
-    const specsFailed = !m[1].startsWith("All");
-    // a spec that could not run is a failed spec with no test of its own to count
-    parts.push(part({ ran: passed + failed > 0 || specsFailed, passed, failed: failed > 0 || !specsFailed ? failed : null, total: tests > 0 ? tests : null, broke: specsFailed || failed > 0, at: i, from }));
+    const canceled = m[1] === "The run was canceled";
+    const specsFailed = !canceled && !m[1].startsWith("All");
+    if (canceled) {
+      // the run stopped before it was done: what passed is no pass of the whole, as for a nextest run that was interrupted; it failed
+      // only if a test in it did
+      parts.push(part({ ran: passed + failed > 0, passed, failed, total: tests > 0 ? tests : null, broke: failed > 0, fault: failed === 0, at: i, from }));
+    } else {
+      // a spec that could not run is a failed spec with no test of its own to count
+      parts.push(part({ ran: passed + failed > 0 || specsFailed, passed, failed: failed > 0 || !specsFailed ? failed : null, total: tests > 0 ? tests : null, broke: specsFailed || failed > 0, at: i, from }));
+    }
     from = i + 1;
   }
   if (!parts.length) return nothing;
@@ -751,8 +777,14 @@ function ava(lines: string[]): Found {
     } else if (line.trim() !== "") close();
   }
   close();
-  // the title in the account is the test's title; the name on the `✘` line may be followed by the error's message
-  for (const name of names) for (const [title, message] of told) if (name === title || name.startsWith(`${title} `)) keep(wrong, name, message);
+  // the title in the account is the test's title; the name on the `✘` line may be followed by the error's message. A title that is the
+  // name comes first, and one that only begins it counts when it alone does: a test titled `checkout` and one titled `checkout rejects
+  // empty carts` each have an account whose title begins the other's name
+  for (const name of names) {
+    const begins = [...told].filter(([title]) => name.startsWith(`${title} `));
+    const message = told.get(name) ?? (begins.length === 1 ? begins[0][1] : undefined);
+    if (message) keep(wrong, name, message);
+  }
   return found(parts, names, wrong);
 }
 
@@ -956,6 +988,9 @@ const SCRIPT_IS_TEST = /^(?:t|tst|tests?)(?:[:._-].*)?$|[:._-]tests?$/;
 const PM_VALUE_OPTIONS = new Set(["--filter", "-F", "--filter-prod", "--prefix", "-C", "--dir", "--cwd", "--workspace"]);
 /** The same for `npx` and its kind: the next word is a package, not the program. */
 const RUNNER_VALUE_OPTIONS = new Set(["-p", "--package"]);
+/** The options `cargo nextest` takes before its subcommand that have a value of their own (`cargo nextest --help`, 0.9.152), so the
+ *  word after one is that value and not the subcommand (`--profile ci run`). The others, and any written `--profile=ci`, are one word. */
+const NEXTEST_VALUE_OPTIONS = new Set(["--color", "--manifest-path", "--config-file", "--user-config-file", "--tool-config-file", "-P", "--profile"]);
 
 /** The words after the options `valued` takes a value for. */
 function positionals(words: string[], valued: ReadonlySet<string>): { at: number; word: string }[] {
@@ -1002,11 +1037,16 @@ function hitOf(words: string[]): Hit | null {
   }
   if (program === "go") return rest.find((w) => !w.startsWith("-")) === "test" ? { runner: "go" } : null;
   if (program === "cargo") {
-    const words = rest.filter((w) => !w.startsWith("-") && !w.startsWith("+"));
-    // `cargo nextest run` (or `r`) runs tests; `list`, `archive` and `show-config` do not. A global option's value (`--profile ci run`)
-    // may stand before the word, so the next two are looked at.
-    if (words[0] === "nextest") return words.slice(1, 3).some((w) => w === "run" || w === "r") ? { runner: "nextest" } : null;
-    return words[0] === "test" ? { runner: "cargo" } : null;
+    const at = rest.findIndex((w) => !w.startsWith("-") && !w.startsWith("+"));
+    const sub = at >= 0 ? rest[at] : undefined;
+    // `cargo nextest run` (or `r`) runs tests; `list`, `archive` and `show-config` do not, even with a word after them that reads `run`
+    // (`cargo nextest list run` lists the tests whose name has it). The subcommand is the first word that is no option and no option's
+    // value, so `--profile ci run` is a run and `list run` is not.
+    if (sub === "nextest") {
+      const next = positionals(rest.slice(at + 1), NEXTEST_VALUE_OPTIONS)[0]?.word;
+      return next === "run" || next === "r" ? { runner: "nextest" } : null;
+    }
+    return sub === "test" ? { runner: "cargo" } : null;
   }
   if (program === "npx" || program === "bunx" || program === "pnpx") {
     const p = positionals(rest, RUNNER_VALUE_OPTIONS)[0];

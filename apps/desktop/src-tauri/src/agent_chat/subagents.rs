@@ -5,6 +5,7 @@
 //! change to that wording is made once.
 
 use super::*;
+use crate::tasks::mask_secrets;
 
 // ---------------------------------------------------------------------------------------------
 // Subagents: one agent-neutral event for every agent
@@ -603,10 +604,10 @@ pub(super) fn never_ran(text: &str) -> bool {
     t == DENIED || t.starts_with("The user doesn't want to proceed with this tool use")
 }
 
-/// How much of the end of a command's output goes with its step's `tool.end` (`output`). The page reads a test run's
-/// result from it (`src/code/testRun.ts`) and keeps the end of a test run's output for its Tests view, once it has hidden
-/// any key in it and cut it shorter still (`src/code/lane.ts`, `keptOutput`). A test run's summary is printed last, so
-/// the end is what is kept, and a long output loses only its head.
+/// How much of the end of a command's output goes with its step's `tool.end` (`output`), after any key in it has been
+/// hidden ([`printed_tail`]). The page reads a test run's result from it (`src/code/testRun.ts`) and keeps the end of a test
+/// run's output for its Tests view, once it has hidden any key in it again and cut it shorter still (`src/code/lane.ts`,
+/// `keptOutput`). A test run's summary is printed last, so the end is what is kept, and a long output loses only its head.
 ///
 /// It is 64 KiB because a mocha run prints its counts first and its failures after them (`0 passing`, `40 failing`, then
 /// each failure with its stack): a real run of forty short failures printed 13.9 KB with its counts 12.6 KB from the end,
@@ -625,6 +626,14 @@ pub(crate) fn output_tail(text: &str) -> &str {
     &text[at..]
 }
 
+/// What a command printed, as far as its step's end may carry it: the whole text with every key in it hidden, then the cut.
+/// In that order, because the masker knows the body of a private key only by the `BEGIN` line above it: a cut that falls
+/// inside a key's body leaves lines that no masker can tell from any other base64, so the text is masked while all of it is
+/// still there. The page masks what it keeps once more, which changes nothing in text that is already masked.
+pub(crate) fn printed_tail(text: &str) -> String {
+    output_tail(&mask_secrets(text)).to_string()
+}
+
 /// A tool result's text: its `content` when that is a string, else the text of each of its blocks, one to a line.
 pub(super) fn result_text(block: &Value) -> String {
     match block.get("content") {
@@ -639,7 +648,8 @@ pub(super) const COMMAND_MAX: usize = 4 * 1024;
 
 /// The `tool.end` of a step that ran a command. `command` is its whole line (the step's start cut it to one short line),
 /// for the page to tell a test run by; `output` is what it printed, when there was something and it is not the shell's own
-/// refusal; `declined`: the person said no, so the command never ran.
+/// refusal, with any key in it hidden before the end of it is cut ([`printed_tail`]); `declined`: the person said no, so the
+/// command never ran.
 pub(crate) fn command_end(tool_id: &str, ok: bool, ms: u64, command: &str, output: &str, declined: bool) -> Value {
     let mut end = json!({"tool_id": tool_id, "name": "", "ok": ok, "ms": ms});
     if !command.trim().is_empty() {
@@ -648,7 +658,7 @@ pub(crate) fn command_end(tool_id: &str, ok: bool, ms: u64, command: &str, outpu
     if declined {
         end["declined"] = json!(true);
     } else if !output.trim().is_empty() {
-        end["output"] = json!(output_tail(output));
+        end["output"] = json!(printed_tail(output));
     }
     end
 }

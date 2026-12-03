@@ -768,6 +768,22 @@ describe("a test run's output", () => {
       expect(readTestOutput(prefixed)).toEqual(read("ava-fail"));
     });
 
+    it("gives a test the account whose title is its own, though the title of another test's account begins its name", () => {
+      // a test titled `checkout` that threw (ava adds the message to the name on the `✘` line), and one titled `checkout rejects empty carts`
+      const account = (title: string, place: string, code: string, said: string[]) => ["  ─", "", `  ${title}`, "", `  ${place}`, "", `    ${code}`, "", ...said, "", `  › file://${place}:5`, ""];
+      const threw = account("checkout", "tests/cart.js:3", '3: test("checkout", async () => { throw new Error("Boom"); });', ["  Error: Boom"]);
+      const differs = account("checkout rejects empty carts", "tests/cart.js:7", '7: test("checkout rejects empty carts", (t) => { t.is(1, 2); });', ["  Difference (- actual, + expected):", "", "  - 1", "  + 2"]);
+      const out = (...marks: string[]) => text("", ...marks.map((m) => `  ✘ [fail]: ${m}`), ...threw, ...differs, "  2 tests failed", "");
+      const read = readTestOutput(out("checkout Boom", "checkout rejects empty carts"));
+      expect(read).toMatchObject({ kind: "failed", names: ["checkout Boom", "checkout rejects empty carts"] });
+      expect(read.kind === "failed" ? read.wrong : null).toEqual([
+        { name: "checkout Boom", lines: ["Error: Boom"] },
+        { name: "checkout rejects empty carts", lines: ["Difference (- actual, + expected):", "- 1", "+ 2"] },
+      ]);
+      // a name that two titles begin, and no title is, belongs to neither
+      expect(readTestOutput(out("checkout rejects empty carts Boom"))).not.toHaveProperty("wrong");
+    });
+
     it("reads a run of skipped tests alone as no test run, a failed lifecycle function as a failure, and a pass with an uncaught exception as no pass", () => {
       expect(readTestOutput("\n  1 test skipped\n", { runner: "ava" })).toEqual({ kind: "unknown", why: "no_tests" });
       expect(readTestOutput("\n  1 lifecycle function failed\n  3 tests skipped\n", { runner: "ava" })).toMatchObject({ kind: "failed", failed: 1, total: null });
@@ -905,6 +921,8 @@ describe("a test run's output", () => {
     const cyRun = (epilogue: string, table: string): string => `${CY_BANNER}${epilogue}${table}`;
     const cyEpilogue = (n: number): string => text("  promptpay", ...Array.from({ length: n }, (_, i) => `    ✓ test ${i + 1} (1ms)`), "", "", `  ${n} passing (3s)`, "");
     const cyPassed = (n: number): string => cyTable(`    ✔  All specs passed!                        00:02        ${n}        ${n}        -        -        -  `);
+    /** The last row of a run that was canceled (print-run.ts: a dash for the mark, and the counts of the specs that ran). */
+    const cyCanceled = (counts: string): string => cyTable(`    -  The run was canceled                     00:02        ${counts}  `);
 
     it("counts a run once when it is whole, banner and all", () => {
       expect(readTestOutput(cyRun(cyEpilogue(2), cyPassed(2)))).toEqual({ kind: "passed", passed: 2 });
@@ -935,9 +953,33 @@ describe("a test run's output", () => {
       expect(readTestOutput(`${MOCHA_PASS}${cyRun(CY_EPILOGUE_FAIL, CY_TABLE_FAIL)}`)).toMatchObject({ kind: "failed", failed: 1, total: 7, names: [name] });
     });
 
-    it("reads a spec that could not run as a failed run with no count, and a canceled run as nothing", () => {
+    it("reads a spec that could not run as a failed run with no count, and a canceled run that counted no test as no test run", () => {
       expect(readTestOutput(cyTable("    ✖  1 of 1 failed (100%)                     00:01        -        -        -        -        -  "), { runner: "cypress" })).toEqual({ kind: "failed", failed: null, total: null, names: [] });
-      expect(readTestOutput(cyTable("    -  The run was canceled                     00:01        -        -        -        -        -  "), { runner: "cypress" })).toEqual({ kind: "unknown", why: "no_summary" });
+      expect(readTestOutput(cyTable("    -  The run was canceled                     00:01        -        -        -        -        -  "), { runner: "cypress" })).toEqual({ kind: "unknown", why: "no_tests" });
+    });
+
+    it("never reads a canceled run as a pass, whatever its specs printed, and as a failure only when a test in it failed", () => {
+      // a spec that passed and then the run was canceled: the spec's `2 passing` is no pass of the run, with the runner named or not
+      const canceled = cyRun(cyEpilogue(2), cyCanceled("2        2        -        -        -"));
+      for (const runner of [undefined, "cypress"] as const) {
+        expect(readTestOutput(canceled, { runner }), String(runner)).toEqual({ kind: "unknown", why: "errors" });
+      }
+      // and not when the command's own status said it went well
+      expect(readTestOutput(canceled, { ok: true })).toEqual({ kind: "unknown", why: "errors" });
+      // a test that failed before the cancel is a failure of the run, which the spec's epilogue names
+      const name = "promptpay > locks the amount into the QR";
+      const failed = readTestOutput(cyRun(CY_EPILOGUE_FAIL, cyCanceled("2        1        1        -        -")));
+      expect(failed).toMatchObject({ kind: "failed", failed: 1, total: 2, names: [name] });
+    });
+
+    it("keeps a mocha run beside a canceled Cypress run as a run of its own, and reads the whole as no pass", () => {
+      const canceled = cyRun(cyEpilogue(2), cyCanceled("2        2        -        -        -"));
+      // a mocha run that passed does not make the canceled run one
+      expect(readTestOutput(`${MOCHA_PASS}${canceled}`)).toEqual({ kind: "unknown", why: "errors" });
+      expect(readTestOutput(`${canceled}${MOCHA_PASS}`)).toEqual({ kind: "unknown", why: "errors" });
+      // one that failed fails the output, before the canceled run or after it, and the canceled run's own spec is not counted twice
+      expect(readTestOutput(`${MOCHA_FAIL}${canceled}`)).toMatchObject({ kind: "failed", failed: 2, total: 6 });
+      expect(readTestOutput(`${canceled}${MOCHA_FAIL}`)).toMatchObject({ kind: "failed", failed: 2, total: 6 });
     });
 
     it("reads a table whose tests were all pending as no test run, and a row of a spec in its box as no total", () => {
@@ -1025,6 +1067,26 @@ describe("a test run's output", () => {
         "",
       );
       expect(first(readTestOutput(out))).toEqual(["Error: expect(received).toBe(expected) // Object.is equality", 'Expected: "590.00"', 'Received: "59.00"']);
+    });
+
+    it("takes a Playwright failure's lines by the whole place of its test, so a title that two tests share is never given the other's", () => {
+      const heading = (n: number, place: string) => `  ${n}) ${place} ─────────────────────────`;
+      const said = (got: string) => ["", "    Error: expect(received).toBe(expected) // Object.is equality", "", '    Expected: "590.00"', `    Received: "${got}"`, "", "        at /w/tests/x.spec.ts:5:21", ""];
+      const flaky = "[chromium] › tests/cart.spec.ts:4:3 › checkout › pays";
+      const failing = "[chromium] › tests/pay.spec.ts:9:3 › checkout › pays";
+      // a flaky test of the same title, in another file, has its heading first: the failing test is given the lines of its own
+      const out = text("", heading(1, flaky), ...said("0.00"), heading(2, failing), ...said("59.00"), "  1 failed", `    ${failing} ────`, "  1 flaky", `    ${flaky} ────`, "  3 passed (1s)", "");
+      expect(first(readTestOutput(out))).toEqual(["Error: expect(received).toBe(expected) // Object.is equality", 'Expected: "590.00"', 'Received: "59.00"']);
+      // the project is part of the place: the same file and title in two projects are two tests
+      const firefox = "[firefox] › tests/pay.spec.ts:9:3 › checkout › pays";
+      const projects = text("", heading(1, firefox), ...said("0.00"), heading(2, failing), ...said("59.00"), "  1 failed", `    ${failing} ────`, "  1 flaky", `    ${firefox} ────`, "  3 passed (1s)", "");
+      expect(first(readTestOutput(projects))).toContain('Received: "59.00"');
+      // two failing tests of one title cannot each have lines under the name they share: neither is given what only one of them said
+      const both = text("", heading(1, failing), ...said("59.00"), heading(2, firefox), ...said("0.00"), "  2 failed", `    ${failing} ────`, `    ${firefox} ────`, "  3 passed (1s)", "");
+      const read = readTestOutput(both);
+      expect(read).toMatchObject({ kind: "failed", failed: 2 });
+      expect(read.kind === "failed" ? read.names : []).toEqual(["checkout › pays"]);
+      expect(read).not.toHaveProperty("wrong");
     });
 
     it("keeps no more than a few short lines of a long message, and none where the runner said none", () => {
@@ -1251,6 +1313,7 @@ describe("whether a command runs tests", () => {
     "go vet ./...",
     "cargo build",
     "cargo check",
+    "cargo nextest list run",
     "node index.js",
     "node scripts/test-data.js",
     "python app.py",
@@ -1303,12 +1366,21 @@ describe("the runner a command names", () => {
     ["cargo nextest run --profile ci --no-fail-fast", "nextest"],
     ["cargo nextest --color never run", "nextest"],
     ["cargo +nightly nextest r", "nextest"],
+    // an option's value stands before the subcommand, whether the option is written apart from it or with `=` or its short name
+    ["cargo nextest --profile ci run", "nextest"],
+    ["cargo nextest -P ci r", "nextest"],
+    ["cargo nextest --profile=ci run", "nextest"],
+    ["cargo nextest --manifest-path crates/pay/Cargo.toml --no-pager run --no-fail-fast", "nextest"],
     // `cypress open` and `install`, `deno fmt`, and what nextest only lists or archives, run no test
     ["cypress open", null],
     ["cypress install", null],
     ["deno fmt", null],
     ["cargo nextest list", null],
     ["cargo nextest archive --archive-file a.tar.zst", null],
+    // a word after the subcommand that reads `run` is the list's filter, not the subcommand
+    ["cargo nextest list run", null],
+    ["cargo nextest --profile ci list r", null],
+    ["cargo nextest show-config run", null],
     // two different runners in one line
     ["mocha && npx playwright test", null],
     ["python -m unittest && pytest", null],
