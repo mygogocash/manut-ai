@@ -1,0 +1,12 @@
+# The owner's ask of 3 Dec 2026: Manut AI's own MCP servers
+
+The owner asked "how can we support multiple MCP?", and after the answer (item 261, then a list of the app's own), "ok
+let's build it". `docs/mcp-servers.md` is the design.
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 3 Dec 2026 | The first version hands the list to Claude Code, Codex and ACP agents only, and each server's row says which agents get it | Those three have a way to be handed servers at the start of a session with no file of theirs written: Claude Code's `--mcp-config`, the server keys of `codex app-server`'s thread settings, ACP's `session/new`. The other agents' ways are not checked yet (item 261 reads their formats first) | Claude Opus | Add an agent to slice b's handing |
+| 3 Dec 2026 | No agent can add, change or remove a server of the list: only the person, on Settings › MCP and Skills. Lanes get the list as chats do, and a program named by a relative path is refused when it is added | A server is a program that runs as the person, so adding one is the person's own choice, as installing an app is. The list is the app's file, outside every lane, so a lane's agent cannot change a server the way it can change the lane's `.mcp.json` (item 89); a relative program would be the lane's own file | Claude Opus | `docs/mcp-servers.md`, "How each agent gets them" |
+| 3 Dec 2026 | A name must be new to the list and to every agent's own list on this Mac, and the form says which agent already has it | Two servers of one name would leave an agent to choose between them, and its tools are named after the server (`mcp__<name>__<tool>` in Claude Code), so the asks would read the same for two different programs | Claude Opus | The name check in slice a |
+| 3 Dec 2026 | One list of the app's own, kept in `~/.manut/mcp/servers.json` (0600) with every secret value in the macOS keychain, handed to each agent when its session starts, rather than written into each agent's own files | Each agent's files differ, and some are rewritten while the agent runs (Claude Code's `.claude.json`, item 72), so writing into them could lose a change and would change the person's own terminals too. One list is added once and approved once, and a secret value then never lands in a project, a command line or the page | Claude Opus | `docs/mcp-servers.md` |
+| 3 Dec 2026 | Build a way to add MCP servers in the app that reaches every agent, after item 261 | The owner's word | The owner | This file |
