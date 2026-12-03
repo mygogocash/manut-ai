@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { propertyOptions } from "../../../../test/property-options";
 import { MARK_ORDER, type FileMark, type FileMarked } from "./fileRead";
-import { buildTree, changedFolders, clickOnTree, foldersAbove, MARK_LETTER, nextLimit, PAGE_ROWS, pressOnTree, treeMove, treeOf, treeRows, type TreeFile, type TreeFolder, type TreeNode } from "./fileTree";
+import { buildTree, changedFolders, clickOnTree, foldersAbove, MARK_LETTER, nextLimit, PAGE_ROWS, pressOnTree, shownRows, treeMove, treeOf, treeRows, type TreeFile, type TreeFolder, type TreeNode } from "./fileTree";
 
 /** The tree as lines: a folder ends in a slash, a mark is its letter, and a folder shows the mark of the strongest file inside it. */
 const lines = (folder: TreeFolder, pad = ""): string[] => folder.children.flatMap((c) => c.kind === "folder"
@@ -101,6 +101,36 @@ describe("how many rows Show more asks for", () => {
   });
   it("always asks for more than is shown, whatever is shown", () => {
     fc.assert(fc.property(fc.integer({ min: 0, max: 100_000 }), (shown) => nextLimit(shown) === shown + PAGE_ROWS && nextLimit(shown) > shown), propertyOptions);
+  });
+});
+
+describe("how many rows are drawn", () => {
+  const flat = treeRows(buildTree(Array.from({ length: 300 }, (_, i) => `f${String(i).padStart(3, "0")}.txt`)), new Set());
+  it("is the limit, and more only so that the open file's row and the row that has focus are drawn", () => {
+    expect(shownRows(flat, 200, null, null)).toBe(200);
+    expect(shownRows(flat, 200, "f010.txt", "f020.txt")).toBe(200);
+    expect(shownRows(flat, 200, "f250.txt", null)).toBe(251);
+    expect(shownRows(flat, 200, null, "f280.txt")).toBe(281);
+    expect(shownRows(flat, 200, "f250.txt", "f280.txt")).toBe(281);
+    expect(shownRows(flat, 200, "f280.txt", "f250.txt")).toBe(281);
+  });
+  it("counts a path that is not a row for nothing", () => {
+    expect(shownRows(flat, 200, "gone.txt", "gone.txt")).toBe(200);
+    expect(shownRows(flat, 3, "f001.txt", null)).toBe(3);
+  });
+  it("keeps the focused folder when a key shuts the folder the open file is in, so the person's place in the tree does not vanish", () => {
+    // 250 shut folders and then `zz`, which holds the open file: `zz` is the 251st row, past the limit of 200
+    const paths = [...Array.from({ length: 250 }, (_, i) => `d${String(i).padStart(3, "0")}/a.txt`), "zz/deep.txt"];
+    const tree = buildTree(paths);
+    const opened = treeRows(tree, new Set(["zz"]));
+    expect(opened.findIndex((r) => r.node.path === "zz")).toBe(250);
+    // the open file's row is the 252nd, so 252 are drawn, and the left arrow goes to `zz` and then shuts it
+    expect(shownRows(opened, 200, "zz/deep.txt", null)).toBe(252);
+    const shut = treeRows(tree, new Set());
+    expect(shut.some((r) => r.node.path === "zz/deep.txt")).toBe(false);
+    // the open file's row is gone, and `limit` alone would leave `zz` past the 200 drawn: focus is what keeps it
+    expect(shownRows(shut, 200, "zz/deep.txt", null)).toBe(200);
+    expect(shownRows(shut, 200, "zz/deep.txt", "zz")).toBe(251);
   });
 });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTO_SAVE_DELAY, autoSaveOn, forgetAutoSave, setAutoSave, watchAutoSave } from "./autoSave";
+import { AUTO_SAVE_DELAY, autoSaveOn, forgetAutoSave, setAutoSave, watchAutoSave, watchEditor } from "./autoSave";
 import { FileEditorFlow } from "./fileEdit";
 
 const a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
@@ -208,6 +208,62 @@ describe("the watch that saves a draft a moment after the person stops typing", 
     await later(AUTO_SAVE_DELAY * 3);
     expect(off.save).not.toHaveBeenCalled();
     expect(saved.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("the watch of a mounted editor", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); } });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    forgetAutoSave();
+  });
+  /** An editor whose first save is held until `finish` is called, and in which a word is typed while it is in flight and the editor then goes. */
+  async function leftDuringASave() {
+    let finish!: (v: { status: "saved"; hash: string }) => void;
+    const save = vi.fn().mockImplementationOnce(() => new Promise((r) => { finish = r; })).mockResolvedValue({ status: "saved", hash: c });
+    const { flow } = editor(save);
+    const watch = watchEditor(flow);
+    flow.change("one");
+    await later(AUTO_SAVE_DELAY);
+    flow.change("one two");
+    watch.stop();
+    return { flow, save, finish: () => finish({ status: "saved", hash: b }) };
+  }
+  it("follows the choice as it is when the save is done: still on, the words typed during it are saved", async () => {
+    setAutoSave(true);
+    const { save, finish } = await leftDuringASave();
+    finish();
+    await later(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith("/lane", "a.txt", "one two", b);
+  });
+  it("follows the choice as it is when the save is done: turned off meanwhile (as in the next file's editor), nothing more is saved", async () => {
+    setAutoSave(true);
+    const { flow, save, finish } = await leftDuringASave();
+    // the person turns it off in another editor, which this one's own render knows nothing about
+    setAutoSave(false);
+    finish();
+    await later(AUTO_SAVE_DELAY * 3);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(flow.get()).toMatchObject({ text: "one two", baseline: "one" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("saves nothing while the choice is off, and a draft that waited is taken up when it is turned on", async () => {
+    const { flow, save } = editor();
+    const watch = watchEditor(flow);
+    flow.change("typed");
+    await later(AUTO_SAVE_DELAY * 3);
+    expect(save).not.toHaveBeenCalled();
+    setAutoSave(true);
+    watch.poke();
+    await later(AUTO_SAVE_DELAY);
+    expect(save).toHaveBeenCalledExactlyOnceWith("/lane", "a.txt", "typed", a);
+    watch.stop();
   });
 });
 

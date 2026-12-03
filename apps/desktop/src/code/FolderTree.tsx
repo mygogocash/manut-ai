@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import { ChevronDown, ChevronRight } from "../ui";
 import type { FileMark, LaneFiles } from "./fileRead";
-import { clickOnTree, MARK_LETTER, nextLimit, pressOnTree, treeOf, treeRows, type TreeActions, type TreeRow } from "./fileTree";
+import { clickOnTree, MARK_LETTER, nextLimit, pressOnTree, shownRows, treeOf, treeRows, type TreeActions, type TreeRow } from "./fileTree";
 import "./filetree.css";
 
 /** What a screen reader says for a mark: the letter beside a file is for the eye and is hidden from it. */
@@ -18,7 +18,7 @@ export interface FolderTreeProps {
   /** The folders that are open: the store keeps them, so a pane switch does not shut them. */
   open: ReadonlySet<string>;
   selected: string | null;
-  /** The most rows drawn, so a very long list is not all in the page; the row of `selected` is always drawn. */
+  /** The most rows drawn, so a very long list is not all in the page; the row of `selected` and the row that has focus are always drawn. */
   limit: number;
   onToggle(folder: string, open: boolean): void;
   onPick(path: string): void;
@@ -57,10 +57,12 @@ export function FolderTree(p: FolderTreeProps) {
   // Rebuilt only when the list or the open folders change, not on every key the person types in an editor beside it.
   const rows = useMemo(() => treeRows(treeOf(p.files), p.open), [p.files, p.open]);
   const picked = p.selected === null ? -1 : rows.findIndex((r) => r.node.path === p.selected);
-  const shown = Math.max(p.limit, picked + 1);
-  const drawn = rows.slice(0, shown);
   // Exactly one row is in the tab order (the roving tab stop): the one last focused, else the open file's, else the first.
   const [focused, setFocused] = useState<string | null>(null);
+  // The row that has focus is drawn whatever the limit, as the open file's row is: shutting the folder the open file is in leaves that folder
+  // with focus, and it may lie past the limit.
+  const shown = shownRows(rows, p.limit, p.selected, focused);
+  const drawn = rows.slice(0, shown);
   const held = useRef(new Map<string, HTMLElement>());
   const hold = (path: string, el: HTMLElement | null) => { if (el) held.current.set(path, el); else held.current.delete(path); };
   const stop = drawn.some((r) => r.node.path === focused) ? focused : picked >= 0 ? p.selected : drawn[0]?.node.path ?? null;

@@ -114,16 +114,22 @@ export function watchAutoSave(flow: FileEditorFlow, on: () => boolean, delay = A
   };
 }
 
-/** Runs `watchAutoSave` for a mounted editor, for as long as it is mounted. */
+/** The watch of a mounted editor. It asks the choice itself (`autoSaveOn`) and not a copy that one render took: a watch that waits for an
+ *  auto save in flight outlives its editor, and the person may turn the choice off in the next file's editor before that save is done. */
+export function watchEditor(flow: FileEditorFlow): AutoSaveWatch {
+  return watchAutoSave(flow, autoSaveOn);
+}
+
+/** Runs `watchEditor` for a mounted editor, for as long as it is mounted. `on` is the choice as the editor drew it, so a change of it is
+ *  the moment for the watch to look at the draft again: a draft that waited is taken up when it is turned on, and the second that was
+ *  running is dropped when it is turned off. */
 export function useAutoSaver(flow: FileEditorFlow, on: boolean): void {
-  const now = useRef(on);
   const watch = useRef<AutoSaveWatch | null>(null);
   useEffect(() => {
-    now.current = on;
     watch.current?.poke();
   }, [on]);
   useEffect(() => {
-    const w = watchAutoSave(flow, () => now.current);
+    const w = watchEditor(flow);
     watch.current = w;
     return () => {
       watch.current = null;

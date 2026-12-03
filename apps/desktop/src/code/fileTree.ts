@@ -133,6 +133,15 @@ export const PAGE_ROWS = 200;
  *  file's row lies past it (FolderTree always draws that row), where a page more than the limit would add nothing to the screen. */
 export const nextLimit = (shown: number): number => shown + PAGE_ROWS;
 
+/** How many rows are drawn: `limit`, or as many as it takes to draw the open file's row and the row that has focus. The open file's row is
+ *  never left out (where am I), and nor is the focused one: a key that shuts the folder the open file is in takes the open file's row away
+ *  and leaves that folder, which has focus, and were the page then to fall back to `limit` the folder could lie past it, vanish, and take
+ *  the person's place in the tree with it. A path that is not a row (a file that is gone, a folder shut above it) counts for nothing. */
+export function shownRows(rows: readonly TreeRow[], limit: number, selected: string | null, focused: string | null): number {
+  const through = (path: string | null): number => (path === null ? 0 : rows.findIndex((r) => r.node.path === path) + 1);
+  return Math.max(limit, through(selected), through(focused));
+}
+
 /** What a key does on the row at `at`, as the tree role's keyboard has it: Up and Down move to the row above or below, Home and End to the
  *  first and the last, Right opens a shut folder and then goes into it, Left shuts an open folder and then goes up to its parent, and
  *  Enter or Space opens a file or shuts and opens a folder. Anything else is nothing, so the page's own keys are left alone. */

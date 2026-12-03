@@ -191,3 +191,39 @@ test("Show more adds rows on every press when the open file's row lies past the 
   await expect(tree.locator("[data-path]")).toHaveCount(700);
   await expect(more).toHaveCount(0);
 });
+
+test("the left arrow from the open file, past the first 200 rows, goes to its folder and shuts it with the folder still drawn and focused", async ({ page }) => {
+  await page.evaluate(() => {
+    const staged = (window as any).__manutLaneFolder["*"];
+    // 250 shut folders, then `zz` with the open file in it: `zz` is the 251st row and the file the 252nd
+    const paths = [...Array.from({ length: 250 }, (_, i) => `d${String(i).padStart(3, "0")}/a.txt`), "zz/deep.txt"];
+    staged.files = { paths, cut: false };
+    staged.contents["zz/deep.txt"] = { path: "zz/deep.txt", kind: "text", content: "deep down", cut: false };
+    staged.search = { deep: { hits: [{ path: "zz/deep.txt", row: 1, text: "deep down" }], cut: false } };
+  });
+  await lane(page);
+  await page.getByTestId("lane-chip-files").click();
+  const query = page.getByTestId("lane-files-query");
+  await query.fill("deep");
+  await query.press("Enter");
+  await page.getByTestId("lane-files-results").getByRole("button").first().click();
+  await expect(page.getByTestId("lane-file-view")).toBeVisible();
+  await query.fill("");
+  const tree = page.getByTestId("lane-files-list");
+  const folder = tree.locator('[data-path="zz"]');
+  const file = tree.locator('[data-path="zz/deep.txt"]');
+  // opening the file opened `zz`, and both rows are drawn though they lie past the limit of 200
+  await expect(tree.locator("[data-path]")).toHaveCount(252);
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await file.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(folder).toBeFocused();
+  // shutting `zz` takes the open file's row away: the folder must stay, with focus, so the keys still have a row to act on
+  await page.keyboard.press("ArrowLeft");
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(file).toHaveCount(0);
+  await expect(folder).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(folder).toBeFocused();
+});

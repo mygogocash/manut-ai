@@ -1472,8 +1472,9 @@ thing it starts is the lane's preview, when the person presses Start.
     `UA`, `DU`, `UD`) is a conflict and never a plain change. The marks are against HEAD: work the agent already committed
     is not marked, the Diff's All changes shows that. When git cannot say whole and in time (it fails, its output is cut or
     is not NUL-terminated) `marks` is null, and the page says "Git could not say which files changed, so none are marked."
-    and marks nothing, never some files only. The 200 rows are rows and not paths, and the open file's row is always drawn;
-    Show more adds 200 to the rows on the screen, so it adds rows even when the open file's row lay past the 200.
+    and marks nothing, never some files only. The 200 rows are rows and not paths, and the open file's row and the row that
+    has focus are always drawn (a key that shuts the folder the open file is in leaves that folder with focus, and it may lie
+    past the 200); Show more adds 200 to the rows on the screen, so it adds rows even when the open file's row lay past the 200.
   - **Quick open.** Command+P (Ctrl+P elsewhere), settable as `quick-open` in Settings > Shortcuts and shown on the
     key sheet, opens a file list inside the existing palette. It is offered only for the open lane, including while its pane
     is hidden; Return opens the selected file and reveals Files, Esc returns focus. With no query the last successful opens
@@ -3800,7 +3801,8 @@ error, a file too large) until a save of the person's own goes through or they b
 the banner and does not ask for another try. The person may go on typing while an auto save is in flight; the words typed
 meanwhile are the next save's, and the draft is not marked saved. Nothing is saved while the discard question is open, and
 words typed just before the person goes to another file or closes the pane are saved on the way out (when an auto save is
-then in flight, those typed during it are saved as soon as it is done). Auto save is a watch
+then in flight, those typed during it are saved as soon as it is done, unless the person has turned auto save off by then, in
+the next file's editor or anywhere: the watch asks the choice itself and not a copy). Auto save is a watch
 around the editor in the main window and is not part of the buffer the lane's second window shares, so that window keeps
 its own Save as before and draws neither the comparison nor the checkbox. Saves into the lane's own folder remain the
 person's own local things (decision 175): auto save adds no approval-core request and no way to write that Save does not have.
