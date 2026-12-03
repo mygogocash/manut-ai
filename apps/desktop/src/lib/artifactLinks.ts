@@ -60,12 +60,12 @@ export function setArtifactSettings(patch: Partial<ArtifactSettings>): void {
   listeners.emit();
 }
 
+/** Tell `listener` each time the switches are saved on this computer (a page that shows them, and the share cards of item 246,
+ *  which are taken back when publishing goes off); the returned function stops it. */
+export function onArtifactSettings(listener: () => void): () => void {
+  return listeners.subscribe(listener);
+}
+
 export function useArtifactSettings(): ArtifactSettings {
-  return useSyncExternalStore(
-    (l) => {
-      return listeners.subscribe(l);
-    },
-    artifactSettings,
-    artifactSettings,
-  );
+  return useSyncExternalStore(onArtifactSettings, artifactSettings, artifactSettings);
 }
