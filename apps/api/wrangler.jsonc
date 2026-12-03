@@ -19,16 +19,26 @@
   // staging and production, where every /relay/ route answers 503
   // relay_disabled until the owner turns the relay on there
   // (docs/relay-protocol-v1.md, the kill switch).
-  // HOOKS_ENABLED is set nowhere, dev included (item 109): until the owner
-  // turns webhooks on, /v1/inbound/hook/<id> answers what a path that does not
-  // exist answers and the relay keeps no webhook address. It needs
-  // RELAY_ENABLED too. scripts/one-origin-contract.mjs fails a config that
-  // sets it, so turning it on is a change to that check as well.
+  // HOOKS_ENABLED is set in dev only (the owner, 3 Dec 2026, item 192:
+  // webhooks on in dev first). It stays unset in staging and production, where
+  // /v1/inbound/hook/<id> answers what a path that does not exist answers and
+  // the relay keeps no webhook address until the owner turns webhooks on
+  // there. It needs RELAY_ENABLED too, which dev sets.
+  // scripts/one-origin-contract.mjs pins both, so turning it on in another
+  // environment is a change to that check as well.
   // The relay's Web Push key (item 78d, src/web-push.ts) is two Wrangler
   // secrets, never in this file: WEB_PUSH_PRIVATE_KEY (base64url of the P-256
   // scalar) and WEB_PUSH_PUBLIC_KEY (base64url of the 65-byte point), put
   // together with `wrangler secret bulk` (docs/remote-access.md). Until both
   // are set the relay sends no push and /v1/health offers no key.
+  // Push to the iPhone app (item 241, src/apns.ts) is built and off: the
+  // relay sends no APNs alert, and /v1/health says apns "off", until the var
+  // APNS_ENABLED is "1" (RELAY_ENABLED too), the three Wrangler secrets
+  // APNS_KEY (the APNs key's .p8 text), APNS_KEY_ID and APNS_TEAM_ID are set,
+  // never in this file, and the var APNS_TOPIC names the app's bundle id. No
+  // environment sets APNS_ENABLED; dev sets the topic only
+  // (docs/turning-on.md, "Push to the iPhone app"). APNS_TOKEN, the one
+  // object that signs its provider tokens, is bound everywhere.
   // Manut AI pilot (docs/pilot-api.md): three settings, none of them in this
   // file. APPROVAL_LINK_SECRET signs the owner's approval links and is a
   // Wrangler secret (`wrangler secret put APPROVAL_LINK_SECRET`, at least 32
@@ -156,6 +166,14 @@
         // The phone relay's kill switch, on in dev only (the owner, 27 Nov
         // 2026, item 78d). Exactly "1" turns it on; anything else is off.
         "RELAY_ENABLED": "1",
+        // Threads started by a webhook, on in dev only (the owner, 3 Dec 2026,
+        // item 192: "Yes, dev first"). An address a Mac made now takes
+        // deliveries on /v1/inbound/hook/<id>, and the relay keeps new
+        // addresses. Exactly "1" turns it on, as for RELAY_ENABLED above, and it
+        // opens nothing unless RELAY_ENABLED is "1" as well, which it is here:
+        // a delivery reaches a Mac only through the relay. Staging and
+        // production leave it unset.
+        "HOOKS_ENABLED": "1",
         // Buddy's chat on, in dev only (the owner, 3 Dec 2026, item 102l-4: real
         // answers in dev). This is the default of the operator's buddyChat
         // switch, which reads exactly "1" as on; a value saved on the console's
@@ -169,6 +187,10 @@
         // The cap is per shop, so the key's own Anthropic workspace, with a $100
         // monthly spend limit (docs/turning-on.md), is what holds dev as a whole.
         "MODEL_DEFAULT_CAP_SATANG": "350000",
+        // The iPhone app's bundle id (item 241), the topic of its pushes. It
+        // sends nothing by itself: APNS_ENABLED stays unset until the owner
+        // adds the APNs key's three secrets and turns it on.
+        "APNS_TOPIC": "xyz.manut.ios",
         // The audience of the Access application "Manut AI dev console"
         // (dev.manut.xyz/ops and dev.manut.xyz/v1/admin, allowing only the
         // owner's email). An audience tag identifies the application and is
@@ -185,7 +207,8 @@
           {"name": "COMPANY", "class_name": "CompanyObject"},
           {"name": "RELAY", "class_name": "RelayObject"},
           {"name": "HOOK", "class_name": "HookObject"},
-          {"name": "HOOK_INDEX", "class_name": "HookIndexObject"}
+          {"name": "HOOK_INDEX", "class_name": "HookIndexObject"},
+          {"name": "APNS_TOKEN", "class_name": "ApnsTokenObject"}
         ]
       },
       "ratelimits": [
@@ -357,7 +380,8 @@
           {"name": "COMPANY", "class_name": "CompanyObject"},
           {"name": "RELAY", "class_name": "RelayObject"},
           {"name": "HOOK", "class_name": "HookObject"},
-          {"name": "HOOK_INDEX", "class_name": "HookIndexObject"}
+          {"name": "HOOK_INDEX", "class_name": "HookIndexObject"},
+          {"name": "APNS_TOKEN", "class_name": "ApnsTokenObject"}
         ]
       },
       "ratelimits": [
@@ -529,7 +553,8 @@
           {"name": "COMPANY", "class_name": "CompanyObject"},
           {"name": "RELAY", "class_name": "RelayObject"},
           {"name": "HOOK", "class_name": "HookObject"},
-          {"name": "HOOK_INDEX", "class_name": "HookIndexObject"}
+          {"name": "HOOK_INDEX", "class_name": "HookIndexObject"},
+          {"name": "APNS_TOKEN", "class_name": "ApnsTokenObject"}
         ]
       },
       "ratelimits": [
@@ -912,6 +937,10 @@
       {
         "name": "HOOK_INDEX",
         "class_name": "HookIndexObject"
+      },
+      {
+        "name": "APNS_TOKEN",
+        "class_name": "ApnsTokenObject"
       }
     ]
   },
@@ -951,6 +980,10 @@
     {
       "tag": "v9",
       "new_sqlite_classes": ["HookIndexObject"]
+    },
+    {
+      "tag": "v10",
+      "new_sqlite_classes": ["ApnsTokenObject"]
     }
   ]
 }

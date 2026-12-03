@@ -190,8 +190,8 @@ key in one place; item 167d added the key sheet below, and item 99 moved the key
 **Verdict: adopt** keys where the actions are: each palette row and each button that has a key shows it (the row's tail, a
 button's title and `aria-keyshortcuts`), the palette's foot says Return opens and Esc closes, and a key sheet lists every
 key, settable and fixed, read only, with a link to the Keyboard list (on Paradev's ⌘/ if `keys.ts` accepts it). **Adopt**
-lanes in the palette: a Lanes group first in the code mode, found by title and branch, and the open lane's actions (Open in
-the editor, the pane's chips, Put up for review, which opens its ask). **Keep ours**: the palette only goes somewhere or
+lanes in the palette: a Lanes group first in the code mode, found by title and branch, and the open lane's actions (built in
+167c: Open in the editor alone, `src/palette/groups.ts`; the pane's chips are row 249, and Put up for review, which would open its ask, is in no row). **Keep ours**: the palette only goes somewhere or
 presses what a button elsewhere presses, and never answers an ask, removes a lane or sends anything. Paradev's palette
 deletes a workspace (`R/commandPalette/ui/DeleteWorkspaceMount/DeleteWorkspaceMount.tsx`); here such a row would open the
 panel where the ask is answered. Import and Export of keys are not needed while keys stay on this Mac.
@@ -219,7 +219,7 @@ in a chat is close to Manut AI's card: "Run this command?", the command whole, D
 **Manut AI today.** A lane's state is decided once (`laneStatus` in `src/code/lane.ts`: needs you, working with its step and
 time, failed, reverted, checked, tests failed, not confirmed, not run) and drawn as a tag in the brand's tones (`laneTag`).
 Needs you is a page (`src/pages/NeedsPage.tsx`), a count in the menu, ⌘J and the Dock badge (`src/app/badge.ts`). An agent in
-a terminal shows working and done from its own OSC 9;4 and never needs you (`src/sessions/term/engine-marks.ts`, item 152).
+a terminal shows working and done from its own OSC 9;4 (`src/sessions/term/engine-marks.ts`) and, for Claude Code, needs you from its hooks (item 152).
 Nothing marks a lane that finished while the person was elsewhere. While a lane waits on its card, its chat still draws the
 working ring (picture 4).
 

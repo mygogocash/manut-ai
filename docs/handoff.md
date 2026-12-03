@@ -38,9 +38,12 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   and `it` (another organisation the owner asked to use); sub1 and sub9 are off for Claude Code; never Fronk's. A
   helper stopped by one account's five-hour limit resumes on another, since every account's `projects` links to
   `~/.claude/projects`. sub4 reached its weekly limit on the night of 2 to 3 Dec (it resets 6 Dec, 5am Bangkok). In
-  flight: 202 (#175) and 204 (#177), every open GitHub security alert, both re-merged with alpha by the lead and in CI;
-  205 (#197), 197 (#179), 208 (#178), 109b (#161), 240 (#195) and 241 (#193), each green on its own head but needing
-  alpha merged in first, since alpha has since changed files it also changed. Each merges alone on green CI with no
+  flight (3 Dec, 00:15 UTC): 208 (#178, alpha merged in by the lead, in CI), 241 (#193, its helper merging alpha in
+  over three conflicts with 109b), then 197 (#179) after 208, 205 (#197) after 241, 240 (#195) after both, and 192
+  (webhooks on in dev, the owner's yes) after 241; and new from item 220's audit and 207's study: 230, 231, 232, 234,
+  235, 236, 238, 245 and 212 (`docs/briefs/README.md`). The release pull request into `main` is #270, from
+  `release/2026-12-03` (alpha at 4ebec672), so alpha keeps moving; the other lead session runs it. A day scheduler (`/tmp/lead-cc/day-scheduler.py`) resumes a helper stopped by one account's limit
+  on another. Each merges alone on green CI with no
   blocker in its review; nothing of Claude's merges into `main`. The other lead session's tickets (195, 201, 200) are all in.
 - `pilot/week-1` is read-only since 3 Dec ("Freeze pilot", ruleset 28602524; `docs/decisions/2026-12-03-pilot-frozen.md`).
   Until the first release, retarget any Dependabot pull request into pilot to `alpha`.
@@ -59,7 +62,9 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   and the helper skill running `pnpm lint` before a push. On 3 Dec: #189, item 102l-4 (Buddy's real answers in dev,
   capped at $100 a month, live once the owner's key is in and dev is deployed); #183, item 110b; #176, item 207 (the
   session core study, rows 212 to 224); #192, item 209 (Bun measured, pnpm kept); #196, item 220 (desktop coverage, rows
-  230 to 294); #180, item 196a (`ci-wait.sh` also searches the unfiltered run listing). Since 3 Dec a pull request may merge without a second CI run
+  230 to 294); #180, item 196a (`ci-wait.sh` also searches the unfiltered run listing); #175, item 202 (CodeQL's
+  product alerts); #177, item 204 (Dependabot's two); #161, item 109b (webhooks' review points; 109c holds the rest).
+  The owner's "ok to all" of 3 Dec: `docs/decisions/2026-12-03-owner-answers.md`. Since 3 Dec a pull request may merge without a second CI run
   when alpha moved only in files it does not touch (`docs/decisions/2026-12-03-disjoint-merges.md`).
 - Next: 197 (`CI result` failing when an area is true but its job was skipped), after 195; 110b. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
@@ -990,6 +995,14 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   of 10" (from 99c): failed on its first try and its retry on 203's push run 46929000141, shard 6, 2 Dec 17:15 UTC, during
   GitHub's Actions outage; the resizer was still sliding in rounds 9 and 1. Row 245.
 - The `CodeMirrorFile` test flaked under load in 211's local runs, before its change (211's report).
+- Rust `local_door::tests::a_failed_start_leaves_no_door_and_closes_the_old_one` (`src/local_door.rs:393`) on CI's
+  macOS runner: failed once on 204's run 46935141499 and on 241's first attempt of run 46942572618 (2 Dec), passed on
+  re-runs. It checks a closed port with one raw 300 ms connect where its sibling waits through
+  `remote_door::nothing_listens`. Row 295.
+- Rust `terminal_daemon`'s 3-second SIGTERM exit check: failed once on an earlier head of 207 (2 Dec), passed on a re-run.
+  Row 295.
+- Rust tombstones test failing at `openpty` on CI's macOS runner (209's run 46936179345, 2 Dec), passed on a re-run;
+  `term_daemon/os.rs` drops that error, so the log names no error number. Row 295.
 - Rust `preview_view::tests::probe::the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else`
   (item 108m): on CI's macOS runner (run 46724927412, 2 Dec, on 153m's branch) the test's own shadow server could not bind
   `127.0.0.1:36000` ("is taken"). Passed in 108m's and train 20's runs. Likely a socket a child of another test kept for a
@@ -1132,7 +1145,7 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   `main` is never cancelled by the next push: one runs, the newest waits, and a run already waiting is replaced. The
   desktop's browser specs run as nine shards balanced by each spec file's measured time
   (`apps/desktop/e2e/timings.json`); when the shards drift apart, refresh it from a green run with
-  `node .github/scripts/e2e-timings.mjs <run id>` and commit it. One full run is 18 jobs at its widest, and the
+  `node .github/scripts/e2e-timings.mjs <run id>` and commit it. One full run is 19 jobs at its widest (Lint since item 208), and the
   organisation's free plan runs 20 at once (5 on macOS), so a second full run at the same moment waits a few minutes
   for places.
 - GitHub: `git push` works as it is. For `gh`, prefix commands with

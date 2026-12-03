@@ -2,11 +2,13 @@
 // push key, and the push address goes to the Mac inside the session (`notify`), never anywhere else; an address the
 // relay would not send to, or one the Mac refuses, is ended at once; turned off, or Forget this Mac, ends the
 // subscription; and at every session the Mac hears the address as it is now. The desktop's real Mac and the real relay
-// take the same request in apps/api/test/remote-phone.test.ts.
-import { importSharedSecret } from "@manut/remote-channel";
+// take the same request in apps/api/test/remote-phone.test.ts. In the iPhone app (item 241) the same switch registers
+// with APNs through the app's own notifications instead, and the token goes to the Mac the same way (`notify` with
+// `apns`).
+import { type ApnsTarget, importSharedSecret } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
 import { healthOf } from "../src/live";
-import type { PhonePush, SubscribeResult } from "../src/notify";
+import type { NativePush, PhonePush, RegisterResult, SubscribeResult } from "../src/notify";
 import type { PairResult } from "../src/pair";
 import { MacRemote, type MacBackend, type MacView } from "../src/remote";
 import type { MacLink, Message, SessionEnd } from "../src/session";
@@ -15,6 +17,9 @@ import { ManualClock, StandInPasskeys, settle } from "./kit";
 
 const KEY = "B".padEnd(87, "k");
 const APPLE = "https://web.push.apple.com/QGuQyavXutnMH8iVgwGGgVwKbd5Wfa1DXQWCeQGAkdaBJgJ1wUtklzp9KgAoWwPb";
+/// A made-up APNs device token: 32 bytes in hex, as iOS hands one to the app.
+const TOKEN = "a1".repeat(32);
+const TARGET: ApnsTarget = { token: TOKEN, env: "sandbox" };
 
 class FakeLink implements MacLink {
   readonly sent: Message[] = [];
@@ -60,7 +65,37 @@ class FakePush implements PhonePush {
   }
 }
 
-async function setup(options: { key?: string | null; push?: FakePush | null; macSays?: (message: Message) => Message | null; relay?: "on" | "off" } = {}) {
+/// The iPhone app's own notifications (item 241), as a test plays item 240's Swift side: what it was asked, and what it
+/// answers.
+class FakeNativePush implements NativePush {
+  readonly calls: string[] = [];
+  target: ApnsTarget | null = null;
+  answer: RegisterResult = { ok: true, target: TARGET };
+  async current(): Promise<ApnsTarget | null> {
+    return this.target;
+  }
+  async register(): Promise<RegisterResult> {
+    this.calls.push("register");
+    if (this.answer.ok) this.target = this.answer.target;
+    return this.answer;
+  }
+  async unregister(): Promise<void> {
+    this.calls.push("unregister");
+    this.target = null;
+  }
+}
+
+type SetupOptions = {
+  key?: string | null;
+  push?: FakePush | null;
+  macSays?: (message: Message) => Message | null;
+  relay?: "on" | "off";
+  /// The iPhone app's notifications, and what the health answer says of the relay's push to the app.
+  native?: FakeNativePush;
+  apns?: boolean | "unreadable";
+};
+
+async function setup(options: SetupOptions = {}) {
   const clock = new ManualClock();
   const vault = memoryVault();
   const passkeys = new StandInPasskeys();
@@ -78,10 +113,17 @@ async function setup(options: { key?: string | null; push?: FakePush | null; mac
   let reachable = true;
   const push = options.push === undefined ? new FakePush() : options.push;
   const macSays = options.macSays ?? ((message: Message) => (message.t === "list" ? { t: "chats", chats: [] } : message.t === "notify" ? { t: "done" } : null));
+  const asked = { apns: 0 };
+  const apns = async () => {
+    asked.apns += 1;
+    if (options.apns === "unreadable") throw new Error("no health answer");
+    return options.apns ?? true;
+  };
   const backend: MacBackend = {
     relay: async () => options.relay ?? "on",
     pushKey: async () => (options.key === undefined ? KEY : options.key),
     ...(push ? { push } : {}),
+    ...(options.native ? { nativePush: options.native, apns } : {}),
     vault,
     passkeys,
     now: () => clock.now,
@@ -95,7 +137,7 @@ async function setup(options: { key?: string | null; push?: FakePush | null; mac
     },
   };
   const remote = new MacRemote(backend);
-  return { remote, push: push!, links, link: () => links.at(-1)!, clock, setReachable: (on: boolean) => (reachable = on) };
+  return { remote, push: push!, links, link: () => links.at(-1)!, clock, asked, setReachable: (on: boolean) => (reachable = on) };
 }
 
 const notify = (view: MacView) => {
@@ -210,13 +252,145 @@ describe("the switch", () => {
   });
 });
 
+describe("in the iPhone app (item 241)", () => {
+  const refusing = (reason: string) => (m: Message) =>
+    m.t === "list" ? { t: "chats", chats: [] } : m.t === "notify" && m.apns ? { t: "refused", reason } : m.t === "notify" ? { t: "done" } : null;
+
+  it("is offered while the relay pushes to the app, in place of the browser's push, which is never asked", async () => {
+    for (const [apns, offered] of [[true, "yes"], [false, "no"], ["unreadable", "no"]] as const) {
+      const s = await setup({ native: new FakeNativePush(), apns });
+      await s.remote.start();
+      expect(notify(s.remote.view).offered, String(apns)).toBe(offered);
+      await settle();
+      expect(s.push.calls).toEqual([]);
+    }
+  });
+
+  it("registers from the tap, and sends the token and its environment to the Mac inside the session", async () => {
+    const native = new FakeNativePush();
+    const s = await setup({ native });
+    await s.remote.start();
+    await settle();
+    expect(s.link().notifies()).toEqual([{ t: "notify", endpoint: null }]);
+    const turning = s.remote.notifyOn();
+    // Asked before anything awaited, so iOS's permission prompt opens from the tap.
+    expect(native.calls).toEqual(["register"]);
+    expect(notify(s.remote.view).busy).toBe(true);
+    await turning;
+    expect(s.link().notifies().at(-1)).toEqual({ t: "notify", apns: { token: TOKEN, env: "sandbox" } });
+    expect(notify(s.remote.view)).toEqual({ offered: "yes", on: true, busy: false, note: null });
+    // Turned off: the app unregisters, and the Mac forgets the token through the same `endpoint: null` every Mac reads.
+    await s.remote.notifyOff();
+    expect(native.calls.at(-1)).toBe("unregister");
+    expect(s.link().notifies().at(-1)).toEqual({ t: "notify", endpoint: null });
+    expect(notify(s.remote.view)).toMatchObject({ on: false, note: null });
+    expect(s.push.calls).toEqual([]);
+  });
+
+  it("says why when permission is refused or registration fails, and sends nothing", async () => {
+    for (const why of ["denied", "failed"] as const) {
+      const native = new FakeNativePush();
+      native.answer = { ok: false, why };
+      const s = await setup({ native });
+      await s.remote.start();
+      await settle();
+      await s.remote.notifyOn();
+      expect(notify(s.remote.view)).toMatchObject({ on: false, note: why });
+      expect(s.link().notifies()).toEqual([{ t: "notify", endpoint: null }]);
+    }
+  });
+
+  it("ends a registration whose token the relay would not take, one the Mac refuses, and one a Mac not yet updated cannot keep", async () => {
+    for (const odd of [{ token: TOKEN.toUpperCase(), env: "sandbox" }, { token: TOKEN, env: "development" }, { token: "ab", env: "production" }]) {
+      const native = new FakeNativePush();
+      native.answer = { ok: true, target: odd as ApnsTarget };
+      const s = await setup({ native });
+      await s.remote.start();
+      await settle();
+      await s.remote.notifyOn();
+      expect(native.calls, JSON.stringify(odd)).toEqual(["register", "unregister"]);
+      expect(s.link().notifies()).toEqual([{ t: "notify", endpoint: null }]);
+      expect(notify(s.remote.view)).toMatchObject({ on: false, note: "refused" });
+    }
+
+    const refused = await setup({ native: new FakeNativePush(), macSays: refusing("push_token") });
+    await refused.remote.start();
+    await settle();
+    await refused.remote.notifyOn();
+    expect(notify(refused.remote.view)).toMatchObject({ on: false, note: "refused" });
+
+    // A Mac from before item 241 reads a token as a malformed request: the phone says to update the Mac.
+    const native = new FakeNativePush();
+    const old = await setup({ native, macSays: refusing("malformed") });
+    await old.remote.start();
+    await settle();
+    await old.remote.notifyOn();
+    expect(native.calls).toEqual(["register", "unregister"]);
+    expect(notify(old.remote.view)).toMatchObject({ on: false, note: "mac" });
+  });
+
+  it("turned on while the Mac is away, sends the token at the next session", async () => {
+    const s = await setup({ native: new FakeNativePush() });
+    s.setReachable(false);
+    await s.remote.start();
+    await settle();
+    await s.remote.notifyOn();
+    expect(notify(s.remote.view)).toMatchObject({ on: true, note: "later" });
+    s.setReachable(true);
+    s.clock.advance(1_000);
+    await settle();
+    expect(s.link().notifies()).toEqual([{ t: "notify", apns: { token: TOKEN, env: "sandbox" } }]);
+    expect(notify(s.remote.view)).toMatchObject({ on: true, note: null });
+  });
+
+  it("reads as on when the app is registered, tells the Mac at each session, ends a token the Mac refuses, and Forget this Mac unregisters", async () => {
+    const native = new FakeNativePush();
+    native.target = TARGET;
+    const s = await setup({ native });
+    await s.remote.start();
+    expect(notify(s.remote.view).on).toBe(true);
+    await settle();
+    expect(s.link().notifies()).toEqual([{ t: "notify", apns: { token: TOKEN, env: "sandbox" } }]);
+    expect(await s.remote.forget()).toBe(true);
+    await settle();
+    expect(native.calls).toEqual(["unregister"]);
+    expect(s.push.calls).toEqual([]);
+
+    const kept = new FakeNativePush();
+    kept.target = TARGET;
+    const refused = await setup({ native: kept, macSays: refusing("push_token") });
+    await refused.remote.start();
+    await settle();
+    expect(kept.calls).toEqual(["unregister"]);
+    expect(notify(refused.remote.view)).toMatchObject({ on: false, note: "refused" });
+  });
+
+  it("asks nothing of the app while the relay is off", async () => {
+    const native = new FakeNativePush();
+    const s = await setup({ native, relay: "off" });
+    await s.remote.start();
+    expect(s.remote.view).toEqual({ phase: "unavailable" });
+    expect(s.asked.apns).toBe(0);
+    expect(native.calls).toEqual([]);
+  });
+});
+
 describe("the push key", () => {
   it("comes from the API's public health answer, only while the relay is on", async () => {
     const answer = (body: unknown, ok = true) => (async () => new Response(JSON.stringify(body), { status: ok ? 200 : 500 })) as unknown as typeof fetch;
-    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "on", webPush: KEY }))).toEqual({ relay: "on", webPush: KEY });
-    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "off", webPush: KEY }))).toEqual({ relay: "off", webPush: null });
-    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "on", webPush: "short" }))).toEqual({ relay: "on", webPush: null });
-    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "on" }))).toEqual({ relay: "on", webPush: null });
-    expect(await healthOf("https://dev.manut.xyz", answer({}, false))).toEqual({ relay: "unknown", webPush: null });
+    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "on", webPush: KEY }))).toEqual({ relay: "on", webPush: KEY, apns: false });
+    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "off", webPush: KEY }))).toEqual({ relay: "off", webPush: null, apns: false });
+    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "on", webPush: "short" }))).toEqual({ relay: "on", webPush: null, apns: false });
+    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "on" }))).toEqual({ relay: "on", webPush: null, apns: false });
+    expect(await healthOf("https://dev.manut.xyz", answer({}, false))).toEqual({ relay: "unknown", webPush: null, apns: false });
+  });
+
+  it("says the relay pushes to the iPhone app only when it is on and says so", async () => {
+    const answer = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
+    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "on", apns: "on" }))).toEqual({ relay: "on", webPush: null, apns: true });
+    expect(await healthOf("https://dev.manut.xyz", answer({ relay: "off", apns: "on" }))).toEqual({ relay: "off", webPush: null, apns: false });
+    for (const apns of ["off", true, "yes", null]) {
+      expect((await healthOf("https://dev.manut.xyz", answer({ relay: "on", apns }))).apns, String(apns)).toBe(false);
+    }
   });
 });
