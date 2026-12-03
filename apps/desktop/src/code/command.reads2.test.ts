@@ -96,6 +96,67 @@ describe("gh's -w (part 12)", () => {
   });
 });
 
+describe("podman's and OpenTofu's options (part 13)", () => {
+  it("takes the options each one's source gives its reads", () => {
+    expect(
+      wrong([
+        // podman 6.2.1 (`cmd/podman` at 3471162e)
+        ["podman ps -a", "alone"],
+        ["podman ps -aq --no-trunc", "alone"],
+        ["podman ps --all --pod --ns --format '{{.Names}} {{.Status}}'", "alone"],
+        ["podman ps -n 3 --sort created --noheading", "alone"],
+        ["podman ps -f status=running -w 2", "alone"],
+        ["podman images --digests --history -n", "alone"],
+        ["podman images -f dangling=true --format json --sort size", "alone"],
+        ["podman logs -f --tail 50 -t web", "alone"],
+        ["podman logs --since 10m --names --color web", "alone"],
+        ["podman version -f '{{.Client.Version}}'", "alone"],
+        ["podman info --format '{{.Host.Arch}}'", "alone"],
+        // OpenTofu 1.13.11 (`internal/command/arguments` at 6658f545)
+        ["tofu plan -no-color -input=false", "alone"],
+        ["tofu plan -var-file=prod.tfvars -concise", "alone"],
+        ["tofu plan -target=module.web -exclude=module.db -refresh=false", "alone"],
+        ["tofu plan -detailed-exitcode -lock-timeout=60s -consolidate-warnings=false", "alone"],
+        ["tofu plan --var 'region=ap-southeast-1'", "alone"],
+        ["tofu validate -json -lint=all", "alone"],
+        ["tofu validate -no-tests -test-directory=tests", "alone"],
+        ["tofu show -no-color", "alone"],
+        ["tofu show -plan=plan.out", "alone"],
+      ]),
+    ).toEqual([]);
+  });
+
+  it("asks for what they leave out, and any option nobody read", () => {
+    expect(
+      wrong([
+        // podman's: a write to its own records, what a log driver attaches, its connection, and its compose, which has no list
+        ["podman ps --sync", "ask"],
+        ["podman logs --details web", "ask"],
+        ["podman --connection prod ps", "ask"],
+        ["podman ps --url ssh://root@203.0.113.9/run/podman/podman.sock", "ask"],
+        ["podman ps --frobnicate", "ask"],
+        ["podman images --frobnicate", "ask"],
+        ["podman compose ls -a", "ask"],
+        // `-n` is `--last` in ps alone: in logs it is `--names`, a flag, so a number after it is a container's name
+        ["podman logs -n 50 web", "alone"],
+        // OpenTofu's: sensitive values printed, a file written, addresses read from a file, the legacy state file
+        ["tofu plan -show-sensitive", "ask"],
+        ["tofu show -show-sensitive", "ask"],
+        ["tofu plan -json-into=plan.json", "ask"],
+        ["tofu plan -json", "ask"],
+        ["tofu plan -target-file=targets.txt", "ask"],
+        ["tofu plan -state=old.tfstate", "ask"],
+        ["tofu plan -backup=old.tfstate", "ask"],
+        ["tofu validate -json-into=v.json", "ask"],
+        ["tofu plan -frobnicate", "ask"],
+        // and as before: a saved plan is a change, and show's JSON prints every sensitive value
+        ["tofu plan -out=plan.out", "ask"],
+        ["tofu show -json", "ask"],
+      ]),
+    ).toEqual([]);
+  });
+});
+
 describe("GNU's cat and ls on Linux (part 14)", () => {
   const linux: Where = { ...at, gnu: true };
   // each read from coreutils 9.12's own option tables (`src/cat.c` and `src/ls.c` at c0f8514d)

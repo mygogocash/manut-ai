@@ -209,8 +209,8 @@ const TABLE: Record<string, Row[]> = {
     ["docker logs --details web", "ask"],
     ["docker ps --frobnicate", "ask"],
     ["docker compose ps --frobnicate", "ask"],
-    // podman's options were not read here (it is not installed): with any option it asks
-    ["podman ps -a", "ask"],
+    // podman's own list since item 234b (`command.reads2.test.ts`)
+    ["podman ps -a", "alone"],
   ],
   // kubectl 1.36.1: each read's `--help` and `kubectl options`
   kubectl: [
@@ -261,8 +261,8 @@ const TABLE: Record<string, Row[]> = {
     ["terraform plan -frobnicate", "ask"],
     ["terraform validate -frobnicate", "ask"],
     ["terraform show -no-color -frobnicate", "ask"],
-    // OpenTofu's options were not read here (it is not installed): with any option it asks
-    ["tofu plan -no-color", "ask"],
+    // OpenTofu's own list since item 234b (`command.reads2.test.ts`)
+    ["tofu plan -no-color", "alone"],
   ],
   // helm 4 (main at 54a8b35) and helm 3.22 (d6c1a0e): their flag definitions, read in the source, since helm is not
   // installed here

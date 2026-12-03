@@ -61,7 +61,7 @@ export function deployer(name: string, words: string[]): Verdict | null {
       // its outputs, sensitive ones among them, are printed in plain text with `-json` or `-raw`, and `show -json` prints
       // every sensitive value of the state or the plan (item 120)
       if (sub === "output" || (sub === "show" && hasNamed(words, "json"))) return thisMac();
-      // OpenTofu has no list here (it was not installed to read): with any option it asks
+      // each by its own list: terraform's from its help, OpenTofu's from its source (item 234b)
       if (["plan", "validate", "show"].includes(sub)) return listed(`${name} ${sub}`);
       if (["apply", "destroy", "import"].includes(sub)) return live();
       return sub === "init" ? v("install", say("kit.say.update"), 2) : sub === "fmt" ? v("change", say("kit.say.format"), 2) : unknownProgram(name);
@@ -126,7 +126,7 @@ export function docker(words: string[]): Verdict {
   }
   // inspect prints a container's environment, keys among them, as printenv does
   if (sub === "inspect" || (["container", "image"].includes(sub) && words[2] === "inspect")) return thisMac();
-  // by docker's own lists (item 234); podman's options were not read here, so with any option it asks
+  // by docker's own lists (item 234) and podman's (item 234b)
   if (["ps", "images", "logs", "version", "info"].includes(sub)) return readOptions(`${words[0]} ${sub}`, words.slice(2)) ? v("read", say("kit.say.read")) : unknownProgram("docker");
   if (["rm", "rmi", "prune"].includes(sub) || (["system", "volume", "image", "container"].includes(sub) && ["prune", "rm"].includes(words[2] ?? ""))) return v("delete", say("kit.say.delete"), "exact");
   return unknownProgram("docker");
