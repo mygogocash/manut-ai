@@ -90,5 +90,13 @@ export function useLaneFolder(dir: string | null, mark: string, host: ReadsLaneF
 
 /** The review of the lane's folder (the work not committed yet, and each commit), read while `on`. */
 export function useLaneReview(dir: string | null, mark: string, on: boolean, host: Partial<ReadsLaneReview> = getHost(), since?: number): FolderRead<LaneReview> {
-  return useFolderRead(dir, mark, async (d) => (since === undefined ? await host.laneReview?.(d) : await host.folderReview?.(d, since)) ?? null, on, host, since);
+  const read = async (d: string): Promise<LaneReview | null> => {
+    if (since === undefined) return (await host.laneReview?.(d)) ?? null;
+    const got = await host.folderReview?.(d, since);
+    // The review is asked for only while the folder's list was read, so a folder that now has nothing to read is a review that could not be
+    // made: a failed read, which the view says and offers Try again for, and not one that is still being made (which says Reading for ever).
+    if (!got) throw new Error("nothing_to_read");
+    return got;
+  };
+  return useFolderRead(dir, mark, read, on, host, since);
 }

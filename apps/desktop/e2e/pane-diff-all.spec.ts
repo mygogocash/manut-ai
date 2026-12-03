@@ -141,6 +141,18 @@ test.describe("a session in the developer's own folder", () => {
     await expect(page.getByTestId("lane-diff-scope")).toHaveCount(0);
   });
 
+  test("a review the folder cannot give is said to be unreadable, with Try again, and is not left reading", async ({ page }) => {
+    // the list was read, but the folder has nothing to review for it (it stopped being a repository between the two reads)
+    await page.evaluate(([root, own]) => ((window as any).__manutLaneFolder = { [root]: { diff: own.diff } }), [ROOT, OWN] as const);
+    const id = await startIn(page, ROOT, "Add a PromptPay QR to the checkout.");
+    await ready(page, id);
+    await expect(page.getByTestId("lane-diff-file")).toHaveCount(3);
+    await page.getByTestId("lane-diff-scope").getByRole("radio", { name: "Not committed" }).click();
+    await expect(page.getByTestId("lane-diff-failed")).toBeVisible();
+    await expect(page.getByTestId("lane-diff-retry")).toBeVisible();
+    await expect(page.getByTestId("lane-diff-reading")).toHaveCount(0);
+  });
+
   test("opens a file at the line of the number pressed, in the repository's top folder when the session works inside it", async ({ page }) => {
     const id = await startIn(page, SUB, "Add a PromptPay QR to the checkout.");
     await ready(page, id);

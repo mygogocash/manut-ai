@@ -1427,7 +1427,7 @@ thing it starts is the lane's preview, when the person presses Start.
     commands and a record of its own; the lane's commands refuse the developer's folder in turn, each tested), and say nothing
     (`None`, not an error) for a folder that is no repository, a bare one, a computer with no git, or a repository with no commit,
     so the pane keeps the chat's events there and does not show an error for ever (and goes back to them when a folder it had read
-    stops being one; a read that fails keeps what was shown, as a lane's does). A repository whose own config names a program
+    stops being one; a read that fails keeps what was shown, as a lane's does; and a review of it that cannot be made says it could not be read and offers Try again, rather than saying it is reading for ever). A repository whose own config names a program
     git would run (item 86) is not read, with the setting named, as for a lane. The read is at the repository's top (`root` in
     the answer), so every path is relative to one folder even when the session works in a subfolder. *The start:* the newest
     commit older than the session (`git rev-list -1 --before=<seconds> HEAD`), so the commits the session made show as a lane's

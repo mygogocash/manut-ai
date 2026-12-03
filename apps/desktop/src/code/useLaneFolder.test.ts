@@ -155,24 +155,43 @@ describe("a session in the developer's own folder (item 249)", () => {
     expect(none.folderDiff).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["whole", "review"] as const)("goes back to what the chat says when the folder had a %s read and then has nothing to read", async (scope) => {
+  it("goes back to what the chat says when the folder had a list read and then has nothing to read", async () => {
     // it was a repository when the session began and is none now: the list read before is not the folder's any more
-    const got = scope === "whole" ? folder : review;
-    const read = vi.fn<() => Promise<typeof got | null>>().mockResolvedValueOnce(got).mockResolvedValueOnce(null);
-    const host = { laneDiff: vi.fn(), laneReview: vi.fn(), folderDiff: read as () => Promise<LaneFolder | null>, folderReview: read as () => Promise<LaneReview | null> };
+    const read = vi.fn<() => Promise<LaneFolder | null>>().mockResolvedValueOnce(folder).mockResolvedValueOnce(null);
+    const host = { laneDiff: vi.fn(), folderDiff: read };
     let mark = "first";
-    const useOwnWhole = () => useLaneFolder("/Users/fon/shop", mark, host, SINCE);
-    const useOwnReview = () => useLaneReview("/Users/fon/shop", mark, true, host, SINCE);
-    const hook: () => ReturnType<typeof useOwnWhole> | ReturnType<typeof useOwnReview> = scope === "whole" ? useOwnWhole : useOwnReview;
-    render(hook);
+    const useOwn = () => useLaneFolder("/Users/fon/shop", mark, host, SINCE);
+    render(useOwn);
     await vi.advanceTimersByTimeAsync(READ_GAP_MS);
-    expect(render(hook).got).toBe(got);
+    expect(render(useOwn).got).toBe(folder);
     mark = "changed";
-    render(hook);
+    render(useOwn);
     await vi.advanceTimersByTimeAsync(READ_GAP_MS);
     // nothing to read is an answer and no failure, and it is not the old list
-    expect(render(hook)).toMatchObject({ got: null, failed: false, busy: false });
+    expect(render(useOwn)).toMatchObject({ got: null, failed: false, busy: false });
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("says the review could not be read, and offers Try again, when the own folder has nothing to read for it", async () => {
+    // the review is asked for only while the list was read, so a folder with nothing to review is a review that did not work: it must not
+    // sit saying it is reading, with no way on
+    const read = vi.fn<() => Promise<LaneReview | null>>().mockResolvedValueOnce(null).mockResolvedValueOnce(review).mockResolvedValueOnce(null);
+    const host = { laneReview: vi.fn(), folderReview: read };
+    let mark = "first";
+    const useOwn = () => useLaneReview("/Users/fon/shop", mark, true, host, SINCE);
+    render(useOwn);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(useOwn)).toMatchObject({ got: null, failed: true, busy: false });
+    // Try again reads once more, and a review that is there is shown and no longer failed
+    render(useOwn).retry();
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(useOwn)).toMatchObject({ got: review, failed: false });
+    // and when it is gone again the review that was shown is kept, with the failure said
+    mark = "changed";
+    render(useOwn);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(useOwn)).toMatchObject({ got: review, failed: true });
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
   it("keeps what it read when a later read of the developer's own folder fails", async () => {
