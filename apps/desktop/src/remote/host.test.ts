@@ -8,7 +8,7 @@ import { PLAIN } from "./testkit/chats";
 import { macHarness, pairPhone, turnOn, waitFor } from "./testkit/harness";
 import type { DoorShell } from "./door";
 import { HOOK_ANSWER_MS } from "./host";
-import type { HookDelivery, HookDesk } from "../workflows/hooks";
+import { HOOK_ASK, newHookAsk, type HookDelivery, type HookDesk } from "../workflows/hooks";
 
 describe("switched off", () => {
   it("opens no socket and makes no key until the switch is turned on", async () => {
@@ -469,7 +469,8 @@ describe("webhook addresses (item 109)", () => {
   }
 
   it("lets go at each ready an address the workflows no longer keep, and hears the relay's answer to the card's keep", async () => {
-    const { desk: hooks, listed } = desk([A]);
+    // C is the card's new address, which the workflows keep before the relay is asked (runner.ts `makeHook`)
+    const { desk: hooks, listed } = desk([A, C]);
     const h = macHarness({ hooks });
     h.relay.hooks = [A, B];
     await turnOn(h);
@@ -478,7 +479,7 @@ describe("webhook addresses (item 109)", () => {
     expect(h.relay.sent("unhook")).toEqual([{ t: "unhook", v: 1, id: B }]);
     expect(h.remote.snapshot().hooks).toEqual([A, B]);
     expect(await h.remote.keepHook(C, "github", SECRET)).toBe("kept");
-    expect(h.relay.sent("hook")).toEqual([{ t: "hook", v: 1, id: C, kind: "github", secret: SECRET }]);
+    expect(h.relay.sent("hook")).toEqual([{ t: "hook", v: 1, id: C, kind: "github", secret: SECRET, ask: expect.stringMatching(HOOK_ASK) }]);
     // item 109a: the kept address is in the list the card reads at once, not only after the next ready, so a card made just
     // now never reads as lost at the server; the workflows hear the list too
     expect(h.remote.snapshot().hooks).toEqual([A, B, C]);
@@ -496,7 +497,7 @@ describe("webhook addresses (item 109)", () => {
     expect(h.remote.snapshot().hooks).toBeNull();
     expect(await h.remote.keepHook(A, "github", SECRET)).toBe("hooks_off");
     expect(h.relay.sent("hook")).toEqual([]);
-    const quiet = macHarness({ hooks: desk([]).desk });
+    const quiet = macHarness({ hooks: desk([A, B]).desk });
     quiet.relay.hooks = [];
     quiet.relay.answerHooks = false;
     await turnOn(quiet);
@@ -544,5 +545,250 @@ describe("webhook addresses (item 109)", () => {
     await turnOn(h);
     h.relay.tellMac({ t: "delivery", v: 1, hook: A, id: "d-1", event: PR, at: 1 });
     await waitFor(() => h.relay.sent("taken").length === 1);
+  });
+
+  it("lets go at once an address the relay kept after the workflows stopped wanting it (item 109b)", async () => {
+    const wanted = [A, B];
+    const { desk: hooks, listed } = desk(wanted);
+    const h = macHarness({ hooks });
+    h.relay.hooks = [A];
+    h.relay.answerHooks = false;
+    await turnOn(h);
+    const waiting = h.remote.keepHook(B, "github", SECRET);
+    await settle();
+    h.clock.advance(HOOK_ANSWER_MS);
+    expect(await waiting).toBe("timeout");
+    // the card forgot the new address its wait gave up on (runner.ts `makeHook`): nobody holds the secret it was kept with
+    wanted.splice(wanted.indexOf(B), 1);
+    h.relay.tellMac({ t: "hook", v: 1, id: B });
+    await waitFor(() => h.relay.sent("unhook").length === 1);
+    expect(h.relay.sent("unhook")).toEqual([{ t: "unhook", v: 1, id: B }]);
+    expect(h.remote.snapshot().hooks).toEqual([A]);
+    expect(listed).toEqual([[A]]);
+  });
+
+  it("says which addresses' secrets the server cannot open while the link is up, and a new secret opens one once confirmed (item 109b)", async () => {
+    const h = macHarness({ hooks: desk([A, B]).desk });
+    h.relay.hooks = [A, B];
+    h.relay.unreadable = [A];
+    await turnOn(h);
+    await waitFor(() => h.remote.snapshot().unreadableHooks !== undefined);
+    expect(h.remote.snapshot().unreadableHooks).toEqual([A]);
+    // the relay says the whole list again when it changes
+    h.relay.unreadable = [A, B];
+    h.relay.tellMac({ t: "unreadable", v: 1, ids: [A, B] });
+    await waitFor(() => h.remote.snapshot().unreadableHooks?.length === 2);
+    // a secret the relay kept is one nobody has been shown yet, so the card goes on asking for one: a kept answer that came
+    // after the page stopped showing anything would otherwise turn it Ready while deliveries still got 401
+    const kept = newHookAsk();
+    expect(await h.remote.keepHook(A, "github", SECRET, kept)).toBe("kept");
+    await settle();
+    expect(h.remote.snapshot().unreadableHooks).toEqual([A, B]);
+    // the page showed it: the confirm names the version that was kept, and the relay takes the address off once its object
+    // settled the secret
+    h.remote.hookRoad().confirm(A, kept);
+    await waitFor(() => h.remote.snapshot().unreadableHooks?.length === 1);
+    expect(h.remote.snapshot().unreadableHooks).toEqual([B]);
+    expect(h.relay.sent("hook")[0]!.ask).toBe(kept);
+    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: kept }]);
+    // nothing was kept in time since, so a second confirm of that version sends nothing
+    h.remote.hookRoad().confirm(A, kept);
+    await settle();
+    expect(h.relay.sent("confirm")).toHaveLength(1);
+    h.relay.tellMac({ t: "unreadable", v: 1, ids: [] });
+    await waitFor(() => h.remote.snapshot().unreadableHooks === undefined);
+    // the list holds only while the link is up
+    h.relay.tellMac({ t: "unreadable", v: 1, ids: [B] });
+    await waitFor(() => h.remote.snapshot().unreadableHooks !== undefined);
+    h.relay.cut();
+    await waitFor(() => h.remote.snapshot().link !== "ready");
+    expect(h.remote.snapshot().unreadableHooks).toBeUndefined();
+  });
+
+  it("ends a wait only with the answer naming its own version, so a late answer to an earlier New secret is not this one's (item 109b)", async () => {
+    const h = macHarness({ hooks: desk([A]).desk });
+    h.relay.hooks = [A];
+    h.relay.answerHooks = false;
+    await turnOn(h);
+    const first = h.remote.keepHook(A, "github", SECRET);
+    await settle();
+    h.clock.advance(HOOK_ANSWER_MS);
+    expect(await first).toBe("timeout");
+    let answered: string | null = null;
+    const second = h.remote.keepHook(A, "github", "test-only-hook-secret-abcdefghij");
+    void second.then((answer) => (answered = answer));
+    await settle();
+    const [one, two] = h.relay.sent("hook").map((m) => m.ask as string);
+    expect(one).toMatch(HOOK_ASK);
+    expect(two).toMatch(HOOK_ASK);
+    expect(two).not.toBe(one);
+    // the relay's answers to the first come now: neither is the second's
+    h.relay.tellMac({ t: "hook", v: 1, id: A, ask: one });
+    h.relay.tellMac({ t: "error", v: 1, code: "hook_failed", id: A, ask: one });
+    await settle();
+    expect(answered).toBeNull();
+    // nor is the first's version, kept only after its wait ended, one a confirm can name
+    h.remote.hookRoad().confirm(A, one);
+    await settle();
+    expect(h.relay.sent("confirm")).toEqual([]);
+    h.relay.tellMac({ t: "hook", v: 1, id: A, ask: two });
+    expect(await second).toBe("kept");
+    h.remote.hookRoad().confirm(A, two);
+    await waitFor(() => h.relay.sent("confirm").length === 1);
+    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: two }]);
+  });
+
+  it("sends a confirm again at each ready until the relay says confirmed, and before that address's next hook (item 109b)", async () => {
+    const h = macHarness({ hooks: desk([A, B]).desk });
+    h.relay.hooks = [A, B];
+    h.relay.answerConfirms = false;
+    await turnOn(h);
+    expect(await h.remote.keepHook(A, "github", SECRET)).toBe("kept");
+    expect(await h.remote.keepHook(B, "github", SECRET)).toBe("kept");
+    const [askA, askB] = h.relay.sent("hook").map((m) => m.ask as string);
+    h.remote.hookRoad().confirm(A, askA);
+    h.remote.hookRoad().confirm(B, askB);
+    await waitFor(() => h.relay.sent("confirm").length === 2);
+    // the socket drops before the relay answered either: lost, the server would go on taking the secret before
+    const reconnect = async () => {
+      h.relay.cut();
+      await waitFor(() => h.remote.snapshot().link === "waiting");
+      h.clock.advance(1_000);
+      await waitFor(() => h.remote.snapshot().link === "ready");
+      await settle();
+    };
+    await reconnect();
+    expect(h.relay.sent("confirm").slice(2)).toEqual([{ t: "confirm", v: 1, id: A, ask: askA }, { t: "confirm", v: 1, id: B, ask: askB }]);
+    // before a newer secret for that address, so the one the person was shown is settled before it is replaced
+    h.relay.answerConfirms = true;
+    expect(await h.remote.keepHook(A, "github", "test-only-hook-secret-abcdefghij")).toBe("kept");
+    const said = h.relay.fromMacText.filter((m) => m.t === "confirm" || m.t === "hook").slice(-2);
+    expect(said).toEqual([{ t: "confirm", v: 1, id: A, ask: askA }, expect.objectContaining({ t: "hook", id: A })]);
+    // once the relay said confirmed, it is not sent again; and one for an address the relay no longer lists is let go
+    await waitFor(() => h.relay.sent("confirm").length === 5);
+    h.relay.answerConfirms = false;
+    h.relay.hooks = [A];
+    await reconnect();
+    expect(h.relay.sent("confirm")).toHaveLength(5);
+    h.relay.hooks = [A, B];
+    await reconnect();
+    expect(h.relay.sent("confirm")).toHaveLength(5);
+  });
+
+  it("takes an answer naming no version, which only a relay from before item 109b gives, as the answer to the ask waiting (CodeRabbit on #161)", async () => {
+    const h = macHarness({ hooks: desk([A]).desk });
+    h.relay.hooks = [A];
+    h.relay.answerHooks = false;
+    await turnOn(h);
+    const waiting = h.remote.keepHook(A, "github", SECRET);
+    await settle();
+    h.relay.tellMac({ t: "hook", v: 1, id: A });
+    expect(await waiting).toBe("kept");
+    // and the page's confirm then names the version this Mac asked with, which such a relay ignores
+    h.remote.hookRoad().confirm(A, h.relay.sent("hook")[0]!.ask as string);
+    await waitFor(() => h.relay.sent("confirm").length === 1);
+    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: h.relay.sent("hook")[0]!.ask }]);
+  });
+
+  it("sends a confirm nobody acknowledged with its own version, so it never settles a newer secret (CodeRabbit on #161)", async () => {
+    const h = macHarness({ hooks: desk([A]).desk });
+    h.relay.hooks = [A];
+    h.relay.unreadable = [A];
+    h.relay.answerConfirms = false;
+    await turnOn(h);
+    expect(await h.remote.keepHook(A, "github", SECRET)).toBe("kept");
+    const first = h.relay.sent("hook")[0]!.ask as string;
+    h.remote.hookRoad().confirm(A, first);
+    // a newer secret is kept before the relay acknowledged the confirm of the first, which goes again just before it
+    expect(await h.remote.keepHook(A, "github", "test-only-hook-secret-abcdefghij")).toBe("kept");
+    const newer = h.relay.sent("hook")[1]!.ask as string;
+    // at the next ready the confirm goes again, naming the first version: acknowledged, it settles nothing, and the card
+    // goes on asking until the page confirms the newer one
+    h.relay.answerConfirms = true;
+    h.relay.cut();
+    await waitFor(() => h.remote.snapshot().link === "waiting");
+    h.clock.advance(1_000);
+    await waitFor(() => h.remote.snapshot().link === "ready");
+    await waitFor(() => h.relay.sent("confirm").length === 3);
+    expect(h.relay.sent("confirm").map((m) => m.ask)).toEqual([first, first, first]);
+    await settle();
+    expect(h.remote.snapshot().unreadableHooks).toEqual([A]);
+    h.remote.hookRoad().confirm(A, newer);
+    await waitFor(() => h.remote.snapshot().unreadableHooks === undefined);
+    expect(h.relay.sent("confirm").at(-1)).toEqual({ t: "confirm", v: 1, id: A, ask: newer });
+  });
+
+  it("confirms only the version of the caller's own keep, so a page that showed an older secret settles none kept after it (CodeRabbit on #161)", async () => {
+    const h = macHarness({ hooks: desk([A]).desk });
+    h.relay.hooks = [A];
+    h.relay.unreadable = [A];
+    await turnOn(h);
+    const older = newHookAsk();
+    const newer = newHookAsk();
+    expect(await h.remote.keepHook(A, "github", SECRET, older)).toBe("kept");
+    // a second keep of the address is kept before the page that shows the first confirms it
+    expect(await h.remote.keepHook(A, "github", "test-only-hook-secret-abcdefghij", newer)).toBe("kept");
+    h.remote.hookRoad().confirm(A, older);
+    await settle();
+    expect(h.relay.sent("confirm")).toEqual([]);
+    expect(h.remote.snapshot().unreadableHooks).toEqual([A]);
+    // the page that shows the newer one confirms that one
+    h.remote.hookRoad().confirm(A, newer);
+    await waitFor(() => h.remote.snapshot().unreadableHooks === undefined);
+    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: newer }]);
+  });
+
+  it("is answered by a test relay that, as the real one, settles no confirm for an address it no longer keeps (CodeRabbit on #161)", async () => {
+    const h = macHarness({ hooks: desk([A]).desk });
+    h.relay.hooks = [A];
+    h.relay.unreadable = [A];
+    h.relay.answerConfirms = false;
+    await turnOn(h);
+    const shown = newHookAsk();
+    expect(await h.remote.keepHook(A, "github", SECRET, shown)).toBe("kept");
+    h.remote.hookRoad().confirm(A, shown);
+    await waitFor(() => h.relay.sent("confirm").length === 1);
+    // the relay lets the address go by itself before it acknowledged the confirm; a new secret for it is asked, and the
+    // confirm goes again just before it, for an address the relay no longer keeps
+    h.relay.hooks = [];
+    h.relay.answerConfirms = true;
+    expect(await h.remote.keepHook(A, "github", "test-only-hook-secret-abcdefghij")).toBe("kept");
+    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: shown }, { t: "confirm", v: 1, id: A, ask: shown }]);
+    await settle();
+    // acknowledged, and the card goes on asking: nobody was shown the secret the address holds now
+    expect(h.remote.snapshot().unreadableHooks).toEqual([A]);
+  });
+
+  it("lets the page confirm the version kept last while a later keep was refused, since the server holds that secret still (CodeRabbit on #161)", async () => {
+    const h = macHarness({ hooks: desk([A]).desk });
+    h.relay.hooks = [A];
+    h.relay.unreadable = [A];
+    await turnOn(h);
+    const kept = newHookAsk();
+    const refused = newHookAsk();
+    expect(await h.remote.keepHook(A, "github", SECRET, kept)).toBe("kept");
+    // a second keep starts before the first's page confirmed, and the relay refuses it
+    h.relay.answerHooks = false;
+    const second = h.remote.keepHook(A, "github", "test-only-hook-secret-abcdefghij", refused);
+    await settle();
+    h.relay.tellMac({ t: "error", v: 1, code: "hook_failed", id: A, ask: refused });
+    expect(await second).toBe("hook_failed");
+    h.remote.hookRoad().confirm(A, kept);
+    await waitFor(() => h.remote.snapshot().unreadableHooks === undefined);
+    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: kept }]);
+  });
+
+  it("is answered by a test relay that, as the real one, drops an address's mark when it lets the address go (CodeRabbit on #161)", async () => {
+    const h = macHarness({ hooks: desk([A, B]).desk });
+    h.relay.hooks = [A, B];
+    h.relay.unreadable = [A, B];
+    await turnOn(h);
+    await waitFor(() => h.remote.snapshot().unreadableHooks?.length === 2);
+    h.remote.dropHook(A);
+    const ask = newHookAsk();
+    expect(await h.remote.keepHook(B, "github", SECRET, ask)).toBe("kept");
+    h.remote.hookRoad().confirm(B, ask);
+    // the list the relay says once B's mark is lifted holds neither: A's went with its address
+    await waitFor(() => h.remote.snapshot().unreadableHooks === undefined);
   });
 });

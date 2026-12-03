@@ -34,11 +34,12 @@ export async function tenantSession(tenant: string, consent = true): Promise<{ a
 /// Unit fixture context only: SELF bypasses the local Access entry HTTP router.
 /// scripts/admin-access-contract.mjs separately proves native ctx.access through
 /// Miniflare.dispatchFetch. Real Access configuration/authentication remains owed.
-export async function adminFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
+/// `target` is the environment the Worker runs with, the test Worker's own unless a test needs a var set as a deployed one has it.
+export async function adminFetch(input: RequestInfo, init?: RequestInit, target: Env = bindings): Promise<Response> {
   const context = createExecutionContext();
   Object.defineProperty(context, "access", { value: { aud: bindings.ADMIN_ACCESS_AUD,
     getIdentity: async () => undefined }, configurable: true });
-  const response = await worker.fetch(new Request(input, init), bindings, context);
+  const response = await worker.fetch(new Request(input, init), target, context);
   await waitOnExecutionContext(context);
   return response;
 }

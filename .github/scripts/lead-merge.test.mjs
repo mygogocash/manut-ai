@@ -35,8 +35,9 @@ const commit = (env, cwd, file, text) => {
   return git(env, cwd, "rev-parse", "HEAD");
 };
 
-/** A stand-in gh that answers `run list` and `run view` from JSON files in `dir`, applying --jq with jq as gh does, and
- *  writes each call's arguments to `calls`, one line a call. */
+/** A stand-in gh that answers `run list`, `run view` and the unfiltered `api .../actions/runs` from JSON files in `dir`
+ *  (the last one empty unless a test writes `api-runs.json`), applying --jq with jq as gh does, and writes each call's
+ *  arguments to `calls`, one line a call. */
 function fakeGh(dir) {
   mkdirSync(dir, { recursive: true });
   const gh = join(dir, "gh");
@@ -46,6 +47,7 @@ case "$1 $2" in
   "auth token") exit 1 ;;
   "run list") data="${dir}/runs.json" ;;
   "run view") data="${dir}/run-$3.json" ;;
+  "api repos/"*"/actions/runs?"*) data="${dir}/api-runs.json"; [ -f "$data" ] || printf '%s' '{"workflow_runs":[]}' > "$data" ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;
 esac
 while [ $# -gt 0 ]; do if [ "$1" = "--jq" ]; then jq -r "$2" < "$data"; exit; fi; shift; done
@@ -70,7 +72,8 @@ describe("ci-wait.sh", () => {
   function wait(runs, views, ...args) {
     const dir = fakeGh(join(scratch, `gh-${Math.random().toString(36).slice(2)}`));
     writeFileSync(join(dir, "runs.json"), JSON.stringify(runs));
-    for (const [id, view] of Object.entries(views)) writeFileSync(join(dir, `run-${id}.json`), JSON.stringify(view));
+    if (views.unfiltered) writeFileSync(join(dir, "api-runs.json"), JSON.stringify({ workflow_runs: views.unfiltered }));
+    for (const [id, view] of Object.entries(views)) if (id !== "unfiltered") writeFileSync(join(dir, `run-${id}.json`), JSON.stringify(view));
     const out = spawnSync("bash", [join(scripts, "ci-wait.sh"), "feat/x", ...args], {
       env: { ...env, PATH: `${dir}:${process.env.PATH}`, CI_WAIT_REMOTE: origin, CI_WAIT_POLL: "0", CI_WAIT_TRIES: "1", CI_WAIT_MINUTES: "0" },
       encoding: "utf8",
@@ -118,12 +121,30 @@ describe("ci-wait.sh", () => {
     assert.match(onlyPr.out, /no CI run of .* on feat\/x yet/);
     // Which branches a push runs CI on is ci.yml's list, which alpha joins with row 195, so the message names the file
     // rather than a copy that can be wrong, and says how to start a run by hand.
-    assert.match(onlyPr.out, /\.github\/workflows\/ci\.yml lists under\npush; for any other, start one by hand: gh workflow run ci\.yml --ref feat\/x\n/);
+    assert.match(onlyPr.out, /\.github\/workflows\/ci\.yml lists under push; for any other, start one by hand:\ngh workflow run ci\.yml --ref feat\/x\n/);
+    assert.match(onlyPr.out, /after 1 looks in GitHub's filtered and unfiltered run listings/);
     assert.doesNotMatch(onlyPr.out, /alpha/);
     const byHand = wait([{ databaseId: 11, event: "pull_request" }, { databaseId: 12, event: "workflow_dispatch" }],
       { 12: { status: "completed", conclusion: "success", jobs: [job("Typecheck", "success")] } });
     assert.equal(byHand.status, 0, byHand.out);
     assert.match(byHand.out, /run 12:/);
+  });
+
+  // GitHub's listings filtered by branch or commit lagged minutes behind a busy queue on 2 Dec 2026 (row 196a): 99d's
+  // green push run was missing from them while the unfiltered listing had it, and ci-wait.sh gave up on a run that existed.
+  const listed = (over) => ({ id: 20, event: "push", path: ".github/workflows/ci.yml", head_branch: "feat/x", head_sha: sha, ...over });
+  it("finds a run only GitHub's unfiltered listing has yet, matched on workflow, branch, commit and event", () => {
+    const found = wait([], { unfiltered: [listed({})], 20: { status: "completed", conclusion: "success", jobs: [job("Typecheck", "success")] } });
+    assert.equal(found.status, 0, found.out);
+    assert.match(found.out, /run 20:/);
+  });
+
+  it("never takes another branch's, another commit's, another workflow's or a pull request's run from the unfiltered listing", () => {
+    for (const other of [{ head_branch: "feat/y" }, { head_sha: "e".repeat(40) }, { path: ".github/workflows/codeql.yml" }, { event: "pull_request" }]) {
+      const out = wait([], { unfiltered: [listed({ id: 21, ...other })], 21: { status: "completed", conclusion: "success", jobs: [] } });
+      assert.equal(out.status, 2, `${JSON.stringify(other)}: ${out.out}`);
+      assert.match(out.out, /no CI run of .* on feat\/x yet/);
+    }
   });
 
   it("refuses a commit that is not the branch's head on GitHub, and gives up on a run that does not finish", () => {

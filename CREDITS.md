@@ -136,6 +136,15 @@ signature as it comes (`fakeTokenOnce` in `docs/plans/worker-apns-spike-probe.ts
 Web Push instead of an APNs provider token; and its threat model's push rows (RT-11, RT-12), followed with Web Push in
 place of APNs.
 
+GoSpark again (at `a7537c80`, read in its checkout on this Mac on 3 Dec 2026) for the push to the iPhone app (item 241,
+`apps/api/src/apns.ts` and `apps/api/src/apns-token-object.ts`): its spike B0 (`docs/plans/worker-apns-spike.md`),
+whose 62 sends from a Worker answer whether one reaches APNs, and whose recommended design, one Durable Object as the
+only minter of provider tokens (`ApnsTokenObject`), handing out the token it holds until it is 40 minutes old and
+signing inside `blockConcurrencyWhile`, is built here without its copy in each isolate; the ES256 provider token signed
+with WebCrypto, as `docs/plans/worker-apns-spike-probe.ts` signs one; its relay protocol's `pushToken`, with its `env`,
+now acted on; and its Live Activity plan (`docs/plans/remote-live-activity-2026-09-23.md`) for the `liveactivity`
+push's topic, its size cap and its window of dismissal.
+
 The Agent Client Protocol's agent registry (Apache-2.0, `agentclientprotocol/registry`, release `v2026.11.26-3667256` at
 commit `36672565f76e7fb9796eb15182e0e14fb9e77c33`) for Settings › Providers › From the ACP registry (item 101c): its
 published `registry.json` is pinned byte for byte in `apps/desktop/src-tauri/acp-registry/` with its `quarantine.json`
@@ -253,6 +262,18 @@ run. MIT, Copyright (c) 2025-2026 Superset Inc. The full notice from its `LICENS
 headers. The reclaimer is ported against item 148's existing `leaked-input-modes.ts`; the line-aware ring and page attach
 are this app's own. Manut AI adds bounded snapshot validation, alternate-screen entry and cursor-shape replay, without
 adding a dependency or a terminal emulator to the daemon.
+
+Item 207's design (`docs/session-core-rust.md`) read OpenAI's Codex (`openai/codex` at
+`1396b2e0e72648cb63530dd2e968ee8dd8508da3`, Apache-2.0; its `NOTICE` names code derived from Ratatui, MIT): its `LICENSE`,
+`NOTICE` and the `codex-rs` workspace's manifest, the app server's pending requests (`app-server/src/outgoing_message.rs`)
+and TypeScript export (`app-server-protocol/src/export.rs`), its decision words (`protocol/src/protocol.rs`,
+`app-server/src/bespoke_event_handling.rs`), `utils/pty`, `rollout/src/recorder.rs`, `execpolicy` and
+`sandboxing/src/seatbelt.rs` with its profiles. It read T3 Code's server (MIT, Copyright (c) 2026 T3 Tools Inc.,
+`pingdotgg/t3code` at `758f73a7103c0efda3e9a4a333bde0c7a7119cce`: `apps/server/src/orchestration-v2/EventStore.ts`,
+`EffectOutbox.ts` and `CommandReceiptStore.ts`), Orca (MIT, Copyright (c) 2026 Lovecast Inc., `stablyai/orca` at
+`4eb988cba10d7835ef9af19c6db1dc76b1c483cc`: its daemon's listing and `src/main/daemon/AGENTS.md`) and ts-rs's licence (MIT,
+`Aleph-Alpha/ts-rs`). All of it through GitHub's read-only contents API: nothing was cloned, built or run, and no file of
+any of them was lifted for the design.
 
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from

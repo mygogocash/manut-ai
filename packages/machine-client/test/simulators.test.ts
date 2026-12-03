@@ -206,6 +206,22 @@ describe("on a machine", () => {
     } finally { s.machines.dispose(); }
   });
 
+  it("says why the machine opened no screen: this connection has it open already, or the machine's one preview window is open (item 110b)", async () => {
+    const s = await setup();
+    try {
+      const link = s.link(), asked = link.request.bind(link);
+      let reason = "busy";
+      // Within Work's session grace the first leg is the one that acts, so its refusal is the answer.
+      link.request = async (m, ms) => (m.t === "view_open" ? { t: "refused", request: "view_open", reason } : asked(m, ms));
+      const note = () => (s.remote.view.phase === "paired" ? s.remote.view.operation.note : null);
+      expect(await s.remote.openSimulator(IPHONE)).toBeNull();
+      expect(note()).toBe("already_open");
+      reason = "one_preview";
+      expect(await s.remote.openPreview(5173)).toBeNull();
+      expect(note()).toBe("one_preview");
+    } finally { s.machines.dispose(); }
+  });
+
   it("opens a simulator's screen as a view signed for that simulator", async () => {
     const s = await setup();
     try {

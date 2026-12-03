@@ -3396,7 +3396,8 @@ mod tests {
         // (crate, the version Cargo.lock holds, the events its source emits as each emit names them)
         let known: [(&str, &str, &[&str]); 8] = [
             ("tauri-plugin-deep-link", "2.6.3", &["\"deep-link://new-url\""]),
-            ("tauri-plugin-dialog", "2.8.4", &[]),
+            // 2.9.0 (30 Nov) has the very same `src/` as 2.8.4, byte for byte: only its manifest moved, to tauri 2.13 and rfd 0.18
+            ("tauri-plugin-dialog", "2.9.0", &[]),
             ("tauri-plugin-global-shortcut", "2.4.1", &[]),
             ("tauri-plugin-notification", "2.8.1", &[]),
             ("tauri-plugin-opener", "2.7.3", &[]),

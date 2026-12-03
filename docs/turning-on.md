@@ -113,33 +113,55 @@ the free plan sends: change the pin and the plan's two figures in the same pull 
 
 ### Real model calls (E2)
 
-From the owner: a paid Anthropic account's API key; the rate in whole satang per US dollar (3500 when unset); each shop's
-monthly cap in whole satang (20000, ฿200, when unset); a go for the team's cloud work; and, before Buddy's chat is turned on,
-answers to its four open questions (`docs/connected-chat.md`, "Open questions for the owner"): whether it is wanted for the
-pilot with each message billed to the shop's cap, the owner only or helpers too, how long chats are kept, and whether Buddy may
-later start the team's work from a chat. The lead records them in `docs/decisions/`; on 1 Dec 2026 they are still open, and
-the chat as built follows the design's recommendations.
+**Dev is on since 3 Dec 2026, and the key is the one step left, the owner's.** The owner decided on 3 Dec 2026 (item 102l-4,
+`docs/decisions/102l-4-buddy-dev.md`) to turn real answers on in dev only, with a cap of $100 a month. These lines are in
+`env.dev` of `apps/api/wrangler.jsonc`, and this copy of them is what the two checks read:
 
-1. `npx wrangler secret put ANTHROPIC_API_KEY --env dev`.
-2. The two numbers into `env.dev`'s `"vars"`, then deploy. Leave one out to keep its default.
+<!-- dev config: models -->
+```json
+{
+  "vars": {
+    "BUDDY_CHAT": "1",
+    "MODEL_DEFAULT_CAP_SATANG": "350000"
+  }
+}
+```
 
-   <!-- dev config: models -->
-   ```json
-   {
-     "vars": {
-       "MODEL_SATANG_PER_USD": "<whole satang per US dollar, such as 3400>",
-       "MODEL_DEFAULT_CAP_SATANG": "<each shop's monthly cap in whole satang, such as 20000>"
-     }
-   }
-   ```
+- `BUDDY_CHAT` is the default of Buddy's chat switch (`buddyChat`), and the API reads exactly `"1"` as on, never `"on"`. A value
+  saved on the console's Switches page wins over it: if Buddy's chat shows off there after dev is deployed, someone saved it off.
+- `MODEL_DEFAULT_CAP_SATANG` is each shop's monthly cap in whole satang: 350000 is ฿3,500, which is $100 at the default rate of
+  3500 satang a dollar. `MODEL_SATANG_PER_USD` is left unset so that rate holds. `apps/api/scripts/one-origin-contract.mjs` and
+  `apps/api/test/model-price.test.ts` pin both, so changing the rate means changing the cap with it.
+- Staging and production set neither, so the chat stays off there and the cap stays 20000 (฿200) until the owner says. Each is its
+  own block and its own deploy, which the owner approves.
+- The decision is a yes to the first of the chat's four open questions (`docs/connected-chat.md`, "Open questions for the owner")
+  for dev only, not yet for the pilot. The other three stay as built, which is the design's recommendations (the owner only, kept
+  until the owner deletes them, Buddy only talks), and the owner confirms them before staging or production.
 
-3. Switches: Cloud work (`officeCloud`), and for the check below Routines (`officeRoutines`). Buddy's chat (`buddyChat`)
-   only once the owner's answers above are recorded.
+**The owner's one step.** Until the key is set, a message that passes the chat's checks answers 503 `not_configured`, and
+nothing is sent or billed.
+
+1. Make the key in an Anthropic workspace of its own for dev, with a monthly spend limit of $100 on that workspace. The app's cap
+   is per shop and counts at the rate above, so it bounds one shop in satang and trusts the rate; the workspace's limit bounds all
+   of dev in dollars at Anthropic's own count, so the $100 holds even if the app's own cap were wrong.
+2. `npx wrangler secret put ANTHROPIC_API_KEY --env dev`, from `apps/api`, the key typed at Wrangler's prompt, never on the
+   command line, in a file or in chat.
+
+The lines above reach dev when the lead deploys it after item 102l-4 merges, and the key applies at once when it is put. In either
+order, Buddy answers for real once both are there.
+
+Switches for the routine check below, on the console's Switches page: Cloud work (`officeCloud`) and Routines
+(`officeRoutines`). Buddy's chat is not one of them: its default is on in dev.
 
 Every call also needs the shop's consent to cloud work. Today that is given only on a reply link's consent step, which
 the LINE steps below reach; the app has no screen for it, and its words are the owner's (`docs/handoff.md`).
 
-Check: on the console's Routines page, make a routine for the test shop in which Pim drafts a post, daily at a time a few
+Check, Buddy's chat: before the key, a message to Buddy from an owner's session on dev answers 503 `not_configured`. After
+it, Buddy answers and the console's Model spend page lists the call and what it cost. A message also needs the shop's
+consent to cloud work (403 `consent_required` without it), and on the desktop's Connected mode an owner whose account is
+linked to the shop, which waits on a screen for the link code ("What turning on does not cover", below).
+
+Check, the team's cloud work: on the console's Routines page, make a routine for the test shop in which Pim drafts a post, daily at a time a few
 minutes ahead (Bangkok time). When it runs, Drafts shows Pim's draft and Model spend lists the call and what it cost. If the
 run fails instead, the routine's latest run says why: "No model is set up yet." (the key is not set, or a number cannot be
 read), "The owner had not allowed it, or had withdrawn permission." (no consent yet), or that Cloud work or Routines were
@@ -238,18 +260,42 @@ waits on the review any more: each waits only for what its row below needs from 
 | Self-serve onboarding (a person makes their own shop) | var `SELF_SERVE_SHOPS` set to `"on"` | Who may sign up; whether self-serve shops are their own cohort, and their price; the Thai words; whether 20 new shops a day, all accounts together, is right (`SELF_SERVE_MAKES_PER_DAY`); and someone to count each new shop in (the console's Count it) before its team does any work. Sign-in must be on first | `docs/several-shops.md`; `docs/pilot-api.md` |
 | Google Sheets for Ton's books | secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | A Google Cloud project of the owner's: the Sheets API on; the consent screen named Manut AI and published out of Testing (in Testing, refresh tokens end after 7 days); a Web client whose one redirect is `https://<API host>/v1/google/callback` | `docs/connectors.md`, 4b |
 | Signed and notarized Mac builds in the release workflow (item 63) | Five Apple secrets in GitHub (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`); without them the workflow still builds, unsigned, and says so | The business's Apple Developer account (an organization): a Developer ID Application certificate, and an app-specific password | `docs/releasing.md`, "Needs the owner" |
-| Real models for the AI team | secret `ANTHROPIC_API_KEY`; vars `MODEL_SATANG_PER_USD` (default 3500, ฿35.00 a dollar) and `MODEL_DEFAULT_CAP_SATANG` (default 20000, ฿200 a shop a month) | Not wanted yet: on 25 Nov 2026 the owner said people bring their own model, by their coding agent's CLI login or their own API key in it. When wanted: a paid Anthropic account; the exchange rate; each shop's monthly cap. Steps for dev (issue #78): "Turning on for Cohort A", above | `docs/model-gateway.md` |
-| Buddy's chat on the API: the owner writes to Buddy from their own session, and each message is one model call billed to the shop's cap (item 102l-1) | `PUT /v1/admin/flags` with `buddyChat` (var `BUDDY_CHAT` is its default, and no environment sets it); until `ANTHROPIC_API_KEY` is set, every message that passes its checks answers `not_configured` | The owner's go, with answers to the chat's four open questions (`docs/connected-chat.md`, still open on 1 Dec 2026), and the key, cap and rate of the row above for real answers. Each shop also needs its owner's consent to cloud work. The desktop's Buddy on Connected uses it since 102l-2 (27 Nov 2026), for an owner whose account is linked to the shop, and no app shows an owner their link code yet ("What turning on does not cover", above). The door's limit (`CHAT_LIMITER`, 60 calls a minute per source address, before the session is checked) is bound in every environment already, counts with the switch off too, and has nothing to set | `docs/pilot-api.md`, "Chat"; `docs/connected-chat.md` |
+| Real models for the AI team | secret `ANTHROPIC_API_KEY`; vars `MODEL_SATANG_PER_USD` (default 3500, ฿35.00 a dollar) and `MODEL_DEFAULT_CAP_SATANG` (default 20000, ฿200 a shop a month) | On in dev since 3 Dec 2026, the owner's decision (item 102l-4): each shop's cap is 350000 satang a month ($100 at the default rate of 3500 satang a dollar), and the key, made in an Anthropic workspace of its own with a $100 monthly spend limit, is the one step left. Elsewhere not wanted yet: on 25 Nov 2026 the owner said people bring their own model, by their coding agent's CLI login or their own API key in it. When wanted in staging or production: a paid Anthropic account; the exchange rate; each shop's monthly cap. Steps for dev (issue #78): "Turning on for Cohort A", above | `docs/model-gateway.md` |
+| Buddy's chat on the API: the owner writes to Buddy from their own session, and each message is one model call billed to the shop's cap (item 102l-1) | `PUT /v1/admin/flags` with `buddyChat` (var `BUDDY_CHAT` is its default: `"1"` in dev since 3 Dec 2026, unset in staging and production); until `ANTHROPIC_API_KEY` is set, every message that passes its checks answers `not_configured` | The owner's go for staging and production, with answers to the chat's four open questions (`docs/connected-chat.md`; the owner's decision of 3 Dec 2026 is a yes to the first for dev only, and the rest are still open), and the key, cap and rate of the row above for real answers. Dev has its go and needs only the key. Each shop also needs its owner's consent to cloud work. The desktop's Buddy on Connected uses it since 102l-2 (27 Nov 2026), for an owner whose account is linked to the shop, and no app shows an owner their link code yet ("What turning on does not cover", above). The door's limit (`CHAT_LIMITER`, 60 calls a minute per source address, before the session is checked) is bound in every environment already, counts with the switch off too, and has nothing to set | `docs/pilot-api.md`, "Chat"; `docs/connected-chat.md` |
 | Routines running, and the team's cloud work | `PUT /v1/admin/flags` with `officeRoutines` and `officeCloud` (the console's operator key) | The owner's go. Each shop also gives its own consent to cloud work, from the owner's app or link | `docs/handoff.md`; `docs/pilot-api.md` |
 | Any write that leaves the app (a reply sent, a form submitted, a sheet appended) | `PUT /v1/admin/flags` with `officeExternalWrites`, as well as each write's own approval | The owner's go-ahead, and for the first browser write on a real site (a Shopee chat reply, say) a supervised trial | `docs/browser-control.md` |
 | Stripe payment links for the ฿499 subscription: an operator makes a link on the console's Pilot gate page, the owner pays by PromptPay or card on Stripe's page, and Stripe's webhook records the payment for the gate (the owner's decision of 2 Dec 2026) | Stripe payment links on the Switches page (`stripePayments`; var `STRIPE_PAYMENTS` is its default, and no environment sets it); secrets `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`; the webhook, `https://<API host>/v1/inbound/stripe`, made as an event destination in Stripe's dashboard. The webhook's limit (`STRIPE_INBOUND_LIMITER`, 300 a minute per source address, before the switch is read) is bound in every environment already and has nothing to set | A Stripe account for the business in Thailand with PromptPay on; its test-mode key and destination first, then live ones and the owner's go; and answers on Stripe's fee, receipts and tax invoices, and the Thai words for Stripe's page and the thank-you page. Steps for dev: "Stripe payments (test mode first)", above | `docs/pilot-api.md`, "Stripe payment links"; `docs/decisions/2026-12-02-stripe-subscription-payments.md` |
 | LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | A LINE Official Account for a test shop, which the owner is making (1 Dec 2026), its channel connected on the console's Messages tab. Steps for dev: "Turning on for Cohort A", above | `docs/connectors.md`, 1 |
 | Owner messages on LINE: a card for each reply waiting for the owner, and a morning brief at 08:00, from Manut AI's own LINE account (item 188, PRD story US3.2) | Owner messages on LINE on the Switches page (`ownerLine`; var `OWNER_LINE` is its default, and no environment sets it); Manut AI's account set with `POST /v1/admin/pilot/owner-line/account`, which seals its channel secret and access token in the vault; its webhook, `https://<API host>/v1/inbound/owner-line`, entered in the LINE Developers console. The brief's cron trigger (one an environment) is deployed either way and sends nothing while the flag is off | The owner's go; a LINE Official Account for Manut AI with a Messaging API channel; and its plan, since every card and brief is a push counted against Manut AI's monthly quota (the free plan stops at 300, `docs/connectors.md`). Answers to link codes are replies, which are free. The Thai words for the card, the brief and the answers to codes, which are in English now | `docs/pilot-api.md`, "Owner messages on LINE" |
 | Reaching your Mac from your phone: the relay, and its push "Your Mac needs you" (items 78 and 78d) | var `RELAY_ENABLED` set to `"1"`; for the push, secrets `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_PUBLIC_KEY`, made as `docs/remote-access.md` says (one key pair an environment, never in a file) | On in dev since 27 Nov 2026, the owner's choice. Staging and production: a yes for each, the consent notice's words naming the business that runs the relay, and the relay's cost (inside the Workers Paid plan for ten Macs, about $1 above it for a thousand) | `docs/remote-access.md`, `docs/relay-protocol-v1.md` |
+| Push to the iPhone app: "Your Mac needs you" through Apple's push service, for the store app (items 240 and 241) | var `APNS_ENABLED` set to `"1"`, beside `RELAY_ENABLED`; secrets `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID`; var `APNS_TOPIC`, the app's bundle id (`xyz.manut.ios`, in dev's vars already). The public health answer then says `apns: "on"`, and the app offers its switch | Off everywhere. The owner's one step: an APNs key from the business's Apple Developer account, put in as three secrets ("The APNs key for the iPhone app", below); then a yes for each environment that sends. Real pushes need the deployed Worker (a Worker on this Mac cannot reach Apple) and item 240's app on an iPhone | `docs/remote-access.md`, "What building 241 added"; `docs/decisions/241-iphone-push.md` |
 | Threads started by a webhook (item 109): an address on an allowed workflow's card that starts it when a pull request opens on GitHub or a payment succeeds on Stripe | var `HOOKS_ENABLED` set to `"1"`, beside `RELAY_ENABLED`; and the check in `apps/api/scripts/one-origin-contract.mjs` that fails a config setting it, changed for that environment | Off everywhere, dev included. A yes for each environment; the relay on there; which payment service the shops use, if a payment should start a workflow (Stripe is built; payments stay parked, item 189) | `docs/remote-access.md`, "Threads started by a webhook"; `docs/relay-protocol-v1.md` |
 | The live feed: a connected desktop shows a change at a shop within seconds instead of at its next one-minute read | `PUT /v1/admin/flags` with `shopFeed` (the console's operator key); var `SHOP_FEED` is its default, and no environment sets it | The owner's go, and a desktop build from `feat/live-feed` or later, whose CSP lets the page reach Manut AI's own API hosts and which opens each socket with a one-use ticket, so no session reaches Cloudflare's request logs. Running apps take it up within an hour, or at their next start. What it costs is below | `docs/pilot-api.md`, "The shop's live feed"; `docs/runtime-adapter.md`, "The live feed" |
 | Artifact links: an HTML or Markdown page published as a link anyone with it can open (the API, the desktop's Artifacts page and Settings › Artifacts, item 83) | `PUT /v1/admin/flags` with `artifactLinks` (var `ARTIFACT_LINKS` is its default, and no environment sets it); var `ARTIFACT_ORIGIN`, the links' own web address; and on each Mac, Settings › Artifacts › Allow publishing public artifact links, off by default | A sign-in turned on (a link belongs to a shop's account: email or Apple, rows above); a domain of its own for other people's pages, routed to this Worker as a custom domain, never `manut.xyz` or a host under it (`docs/pilot-api.md`, "The artifact origin"); the words of use for public content, which every person agrees to before their first link; and how a link is taken down on a complaint (today only the shop's owner can remove one, or the operator can switch every link off at once). What it costs is below | `docs/pilot-api.md`, "Artifact links" |
 | Skill links: a bundle of the person's own coding agent skills published as a link, and skills installed from a link (the API, the Artifacts page, Settings › Artifacts and Settings › MCP and Skills, item 84) | `PUT /v1/admin/flags` with `skillLinks` as well as `artifactLinks` (var `SKILL_LINKS` is its default, and no environment sets it), the same `ARTIFACT_ORIGIN`; and on each Mac, Settings › Artifacts › Allow sharing skills by link, off by default and apart from the pages' switch | Everything artifact links need, above; whether skills may be shared at all, since a skill tells a coding agent what to do and can hold scripts (the operator can allow pages and not skills); words of use that say a shared skill is the sharer's responsibility (the desktop already refuses, at publish and at install, a skill a coding agent would act on without asking: tools allowed in advance, hooks, a command run as it loads, any setting not on its harmless list, item 113); and how a link with a harmful skill is taken down on a complaint. It costs what a page link costs, below: a bundle is one record of at most 128 KiB, and installing reads the link's JSON once | `docs/pilot-api.md`, "Skill links" |
+
+### The APNs key for the iPhone app (item 241)
+
+The owner's one step, once, in the business's Apple Developer account (the organization's):
+
+1. In Certificates, Identifiers & Profiles, Keys, add a key with Apple Push Notifications service (APNs) turned on. If
+   Apple asks which environment it is for, pick both sandbox and production: a development build of the app gets
+   sandbox tokens, and TestFlight and the App Store production ones. Download its `.p8` file, which Apple gives only
+   once, and note the key's 10-character Key ID. The Team ID is in Membership details.
+2. On the Mac, put all three into dev's Wrangler secrets with one command, which prints only the secrets' names, so the
+   key is never shown and no copy is written anywhere. Put the file's path, the Key ID and the Team ID in place of the
+   three examples:
+
+   ```sh
+   node -e 'const [file, keyId, teamId] = process.argv.slice(1); process.stdout.write(JSON.stringify({ APNS_KEY: require("node:fs").readFileSync(file, "utf8"), APNS_KEY_ID: keyId, APNS_TEAM_ID: teamId }))' ~/Downloads/AuthKey_ABC123DEFG.p8 ABC123DEFG TEAM123456 | pnpm --filter @manut/api exec wrangler secret bulk --env dev
+   ```
+
+3. Keep the `.p8` file somewhere safe, such as the password manager, and delete it from Downloads.
+
+Nothing is sent until `APNS_ENABLED` is `"1"` in that environment's vars (`apps/api/wrangler.jsonc`), which is the
+owner's yes and a one-line change the lead makes and deploys to dev. Until then the relay keeps the tokens phones hand
+it and sends nothing. A new key later is the same command with the new file and id: the relay signs with it from the
+next push.
 
 ### What the live feed costs on Cloudflare
 
