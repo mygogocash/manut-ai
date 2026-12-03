@@ -1746,6 +1746,13 @@ mod tests {
         let _ = fs::remove_dir_all(real);
     }
 
+    /// A `~/.grok/trusted_folders.toml` entry for the folder `p`. The path is the table's key, written as a JSON string is, whose
+    /// escapes are TOML's own, so a path with backslashes (a Windows one, where `lane::tests::repo` makes the repository with
+    /// git) still parses; the same text is a plain quoted path anywhere else.
+    fn grok_entry(p: &Path, trusted: bool) -> String {
+        format!("[folders.{}]\ntrusted = {trusted}\ndecided_at = 1\n", Value::String(p.to_string_lossy().into_owned()))
+    }
+
     /// A made-up Grok home, a repository and a folder inside it `sub`, with servers and skills in each, and the folder not yet
     /// trusted (the test that wants trust writes `trusted_folders.toml`). `.claude/skills` holds a skill Grok also reads but
     /// this page leaves to Claude Code's own list.
@@ -1807,7 +1814,7 @@ disabled = ["off-skill"]
     #[test]
     fn grok_lists_what_it_has_as_the_program_does_in_a_project_it_trusts() {
         let Some((home, repo, sub)) = grok_home("grok-trusted") else { return };
-        put(&home, ".grok/trusted_folders.toml", &format!("[folders.\"{}\"]\ntrusted = true\ndecided_at = 1\n", repo.display()));
+        put(&home, ".grok/trusted_folders.toml", &grok_entry(&repo, true));
         let a = grok(&home, Some(&sub), &no_env);
         assert_eq!(a.agent, "grok");
         assert!(a.found);
@@ -1870,7 +1877,7 @@ disabled = ["off-skill"]
         assert!(a.skills.iter().any(|s| (s.name.as_str(), s.from, s.state) == ("p-skill", "project", "ask")));
         // only an entry for the repository's own root counts, and one that says no does not
         let file = home.join(".grok/trusted_folders.toml");
-        let entry = |p: &Path, trusted: bool| format!("[folders.\"{}\"]\ntrusted = {trusted}\ndecided_at = 1\n", p.display());
+        let entry = grok_entry;
         fs::write(&file, entry(repo.parent().unwrap(), true)).unwrap();
         assert!(!grok_trusts(&file, &repo));
         fs::write(&file, entry(&sub, true)).unwrap();
@@ -1891,13 +1898,29 @@ disabled = ["off-skill"]
         crate::lane::tests::sh(&repo, &["worktree", "add", "-q", "-b", "lane-one", &lane.to_string_lossy()]);
         put(&lane, ".grok/config.toml", "[mcp_servers.lane-one]\ncommand = \"/nonexistent/lane-one\"\n");
         let file = home.join(".grok/trusted_folders.toml");
-        let entry = |p: &Path| format!("[folders.\"{}\"]\ntrusted = true\ndecided_at = 1\n", p.display());
-        let state = || triples(&grok(&home, Some(&lane), &no_env).servers).into_iter().find(|s| s.0 == "lane-one").map(|s| s.2);
+        let entry = |p: &Path| grok_entry(p, true);
+        let state = ||triples(&grok(&home, Some(&lane), &no_env).servers).into_iter().find(|s| s.0 == "lane-one").map(|s| s.2);
         // a session in a lane is held back until the repository it belongs to is trusted, however the lane's own folder is marked
         fs::write(&file, entry(&lane)).unwrap();
         assert_eq!(state(), Some("ask"));
         fs::write(&file, entry(&repo)).unwrap();
         assert_eq!(state(), Some("on"));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// The trust entries the Grok tests write parse for a path with backslashes or a quote in it, which is what a Windows path is
+    /// (a plain `format!` of it made a key TOML refuses), and the reader finds the entry by that same path.
+    #[test]
+    fn a_grok_trust_entry_is_valid_toml_for_a_path_with_backslashes() {
+        let p = Path::new(r"C:\Users\me\code\web-app");
+        let doc: toml::Table = grok_entry(p, true).parse().expect("the entry is TOML");
+        assert_eq!(doc["folders"][r"C:\Users\me\code\web-app"]["trusted"].as_bool(), Some(true));
+        let quoted: toml::Table = grok_entry(Path::new("/tmp/odd \"name\""), false).parse().expect("a quote is escaped");
+        assert_eq!(quoted["folders"]["/tmp/odd \"name\""]["trusted"].as_bool(), Some(false));
+        let home = temp_home("grok-backslash");
+        let file = home.join("trusted_folders.toml");
+        put(&home, "trusted_folders.toml", &grok_entry(p, true));
+        assert!(grok_trusts(&file, p));
         let _ = fs::remove_dir_all(home);
     }
 
@@ -1991,7 +2014,7 @@ disabled = ["off-skill"]
         for trusted in [false, true] {
             let _ = fs::remove_file(&file);
             if trusted {
-                fs::write(&file, format!("[folders.\"{}\"]\ntrusted = true\ndecided_at = 1\n", repo.display())).unwrap();
+                fs::write(&file, grok_entry(&repo, true)).unwrap();
             }
             let ours = grok(&home, Some(&sub), &no_env);
             let seen: Value = serde_json::from_str(&run_real(&bin, &["inspect", "--json"], &sub, &home)).expect("grok inspect --json");
@@ -2024,7 +2047,7 @@ disabled = ["off-skill"]
         crate::lane::tests::sh(&repo, &["worktree", "add", "-q", "-b", "lane-real", &lane.to_string_lossy()]);
         put(&lane, ".grok/config.toml", "[mcp_servers.lane-one]\ncommand = \"/nonexistent/lane-one\"\n");
         for (marked, trusted) in [(&lane, false), (&repo, true)] {
-            fs::write(&file, format!("[folders.\"{}\"]\ntrusted = true\ndecided_at = 1\n", marked.display())).unwrap();
+            fs::write(&file, grok_entry(marked, true)).unwrap();
             let seen: Value = serde_json::from_str(&run_real(&bin, &["inspect", "--json"], &lane, &home)).expect("grok inspect --json in a worktree");
             assert_eq!(seen["projectTrusted"].as_bool(), Some(trusted), "worktree, entry for {}", marked.display());
             let ours = grok(&home, Some(&lane), &no_env);
