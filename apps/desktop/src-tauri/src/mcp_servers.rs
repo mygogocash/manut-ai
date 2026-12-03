@@ -2544,6 +2544,20 @@ mod tests {
         assert_eq!(hand_over(&f.cx).names(), vec!["plain"]);
     }
 
+    /// The path a program is found at when a session starts passes the program's own checks too: a folder whose name holds a
+    /// reference (which Claude Code would fill in), or a search that answers with a relative path, hands that server to no one.
+    #[test]
+    fn a_program_found_where_its_own_checks_would_refuse_it_is_not_handed() {
+        let mut f = fixture("found-at");
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        for found in ["/opt/${HOME}/bin/npx", "bin/npx"] {
+            f.cx.runnable = Box::new(move |_| Some(PathBuf::from(found)));
+            assert!(hand_over(&f.cx).names().is_empty(), "{found}");
+        }
+        f.cx.runnable = Box::new(|_| Some(PathBuf::from("/opt/made-up/bin/npx")));
+        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db"]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_list_that_cannot_be_trusted_hands_nothing_and_reads_no_value() {
