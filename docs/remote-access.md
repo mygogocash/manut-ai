@@ -15,7 +15,7 @@ A paired phone watches Buddy and Kit's lanes live from anywhere, and answers the
 to a question needs Face ID.
 
 It covers: network access (through the relay, not a port on the local network), approval of new devices (always on),
-permissions (one fixed set for every phone; since item 108b each phone has a level, Watch or Answer, set in Settings,
+permissions (one fixed set for every phone; since item 108b each phone has a level, Watch, Answer or Work, set in Settings,
 below), and notifications with no content in them (the last phase).
 
 What a person does:
@@ -37,9 +37,9 @@ What a person does:
    phone (over 20,000 characters) shows its start and says only the Mac can allow it; No still works.
 
 Left out on purpose: sending messages, Always allow, Kit's dial, modes, diffs and files, Live Activities, guest links,
-linked environments, the preview, and a listener on the local network (Tailscale is the second road, below). The need
-is "something waits on me and I am not at the Mac", and this reuses the relay and the ask path as they are, and adds
-no server to the Mac.
+linked environments, the preview, and a listener on the local network. Built since: sending messages and the preview at the
+Work level (108c, 108g), and a local-network door for the desktop app alone (108j); the rest stays out. The need is
+"something waits on me and I am not at the Mac", so the first version reuses the relay and the ask path and adds no server.
 
 ## The architecture
 
@@ -157,10 +157,10 @@ it as this section describes.
   name: `stays_on_mac` for Always allow, the session, a folder, the dial, a mode, pairing, Unpair, the switch, the
   consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b), and since item
   110 erasing a phone simulator (`sim_erase`, `docs/phone-simulators.md`);
-  `unknown_request` for the rest, the requests later phases of item 108 will serve included. Since item 108b each phone
-  holds a level in its record: Watch may `list`, `open`, `catchup`, say No, `stop` and send `notify`; Answer, which every
-  phone paired before then holds and every new pairing gets, may also `allow` and answer. A request the phone's level
-  does not cover is refused whole as `level`, with no challenge and nothing settled (`docs/multi-machine.md`, part 11). The challenge binds the device, `["<chat>","<ask>"]` as JSON, the revision and the
+  `unknown_request` for the rest. Since item 108b each phone holds a level in its record: Watch may `list`, `open`,
+  `catchup`, say No, `stop` and send `notify`; Answer, which every phone paired before then holds and every new pairing
+  gets, may also `allow` and answer; Work (from item 108c on) may also start lanes, message coding chats, view a preview or a
+  phone simulator and move a project, and with the Terminal or Manage permission open a terminal or look after the machine. A request the phone's level does not cover is refused whole as `level`, with no challenge and nothing settled (`docs/multi-machine.md`, part 11). The challenge binds the device, `["<chat>","<ask>"]` as JSON, the revision and the
   choice: `once` for an Allow, and for an answer `answer:` with a digest of the exact words (the package's
   `answerOption`), so the words sent, the words challenged and the words the passkey signed must all be the same.
 - **Answers need Face ID too** (third review, 26 Nov 2026). An answer to a question steers the agent as much as an
@@ -589,7 +589,7 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   roads, the consent sheets, the agents' sign-ins, the credential vault, Settings, and any ask the card marks as needing
   an app update.
 - **Each phone's level** (item 108b): Settings, Sharing and access sets each paired phone to Watch (it sees the chats, says
-  No and stops a turn) or Answer (also Allow once and answers, each with Face ID). The Mac reads it from the phone's own
+  No and stops a turn), Answer (also Allow once and answers, each with Face ID) or Work (item 108c: also starts lanes and messages coding chats). The Mac reads it from the phone's own
   record for every request, never from what the phone sends, and it applies to the phone's next request.
 - **A lost or stolen phone** can read the chats, say No and Stop. It cannot Allow, or answer an agent's question,
   without Face ID or the passcode.
