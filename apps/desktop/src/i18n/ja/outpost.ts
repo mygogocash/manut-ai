@@ -27,7 +27,7 @@ export const outpost: Record<keyof typeof en, string> = {
   "outpost.windowTitle": "Manut AI：このMacのブラウザ",
   "outpost.err.ownerOnly": "このMacを追加できるのはお店のオーナーだけです。",
   "outpost.err.tooMany": "お店にはすでにアウトポストが20台あります。オペレーターに1台削除してもらってください。",
-  "outpost.err.signedOut": "サインアウトしました。設定 › 開発者 でサインインしてください。",
+  "outpost.err.signedOut": "サインアウトしました。設定 › 一般 でサインインしてください。",
   "outpost.err.offline": "オフライン：Manut AI API に接続できません。",
   "outpost.err.keychain": "このMacの鍵をキーチェーンに保存できなかったため、設定されていません。もう一度お試しください。",
   "outpost.err.failed": "うまくいきませんでした。もう一度お試しください。",

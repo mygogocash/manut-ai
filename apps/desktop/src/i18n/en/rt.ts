@@ -22,7 +22,7 @@ export const rt = {
   "rt.notYet": "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now. Other changes come in a later version.",
   "rt.offline": "Offline: the Manut AI API cannot be reached.",
   "rt.unavailable": "The Manut AI API is not answering right now.",
-  "rt.signedOut": "Signed out. Sign in under Settings › Developer.",
+  "rt.signedOut": "Signed out. Sign in under Settings › General.",
   "rt.connectToAnswer": "Connect to answer this",
   "rt.notFound": "That is not in this shop any more.",
   "rt.untitled": "Untitled task",

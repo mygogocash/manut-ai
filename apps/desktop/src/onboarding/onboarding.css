@@ -69,14 +69,67 @@
 }
 .frun .ways {
   width: 100%;
-  max-width: 360px;
+  max-width: 440px;
   margin-top: 6px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 .frun .hero .fnote {
   text-align: center;
+}
+/* The desktop's own (item 231; the canvas's Welcome had one button): the two ways in, each a card with its name, one line on what
+   it means for the shop, and what to do there. The sign-in inside the first is Settings' own rows (settings.css), drawn here in a
+   card narrower than a page, so a row's words and its controls stack and its boxes take the card's width. */
+.frun .way {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.frun .way h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.frun .way > p {
+  margin: -4px 0 0;
+  color: var(--aui-muted);
+  font-size: 13px;
+}
+.frun .way .fnote,
+.frun .hero .way .fnote {
+  text-align: left;
+}
+.frun .way .st-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-height: 0;
+  padding: 0;
+}
+.frun .way .st-v {
+  max-width: none;
+  justify-content: flex-start;
+}
+.frun .way .st-pair {
+  width: 100%;
+}
+.frun .way .dev-in {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 0;
+}
+.frun .way .dev-code {
+  flex: 0 0 118px;
+}
+.frun .way .dev-mail .st-pair {
+  justify-content: flex-start;
 }
 .frun .langs {
   display: flex;

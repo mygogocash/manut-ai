@@ -4,10 +4,12 @@ export const onb = {
 
   // The first-run setup (src/onboarding/Onboarding.tsx): the design canvas's Welcome.dc.html and Onboarding.dc.html.
   // The canvas's own words wherever they are true of this build. Where the canvas shows what the app cannot do yet
-  // (signing in, connecting a channel), the words say what happens instead.
+  // (connecting a channel), the words say what happens instead. Signing in is real (item 231), where a Connected shop is
+  // saved, and Practice is the other choice; the words that name each are signin.practice and signin.connected.
   "onb.welcome.tagline": "One desktop app with an AI assistant, an AI team and an AI code editor for your shop.",
   "onb.welcome.continue": "Continue on this computer",
-  "onb.welcome.later": "Signing in comes later. Until then, everything you set up stays on this computer.",
+  "onb.welcome.stays": "Everything you set up here stays on this computer.",
+  "onb.welcome.noApi": "Signing in isn't set up on this computer yet. For now, try Practice.",
   "onb.welcome.promise": "Nothing is sent, posted or paid until you approve it.",
   "onb.steps": "Setup steps",
   "onb.step.shop": "Your shop",
