@@ -1014,15 +1014,24 @@ start, so a file changed by hand never starts what the page would refuse.
     stops the turn and sends nothing more.
   - **Cards.** Grok names a call's tool in `_meta["x.ai/tool"]` rather than `kind` (as GoSpark's `ACPToolMapping` reads it),
     so the card and the step read it there (`bash` runs a command, `search_replace`, `write_file` and `edit_file` change a
-    file, `read_file` reads one). Kit's dial reads ACP's own `kind` alone, so such a call asks. "Allow always" and Grok's
-    "Enable always-approve mode" (an `allow_always`) are never offered.
+    file, `read_file` reads one). Kit's dial reads ACP's own `kind` alone, so such a call asks. Item 234b kept it so: Grok
+    1.0.102's binary describes `x.ai/tool` with more than a name (a namespace, a label, `read_only` and the input) and
+    names its tools differently (`run_terminal_command`, `hashline_edit`, `apply_patch`), and what a real call carries in
+    them, an MCP server's tool among them, could not be seen without a sign-in. A step goes alone only once one signed-in
+    Grok turn is recorded. "Allow always" and Grok's "Enable always-approve mode" (an `allow_always`) are never offered.
   - **Sign-in.** Settings › Providers and Report a problem read `grok models`, whose first line says how Grok is signed in;
     only the answer is kept.
   - Not done or not checked: a real Grok turn, card and permission options (no sign-in); whether a request ever offers two
     `allow_once` answers (the adapter would show them as a question); a project's own `.grok/config.toml` and
     `.claude/settings*.json` allow rules, which apply as in Grok itself (below); a subagent definition with its own
-    `permissionMode`; macOS device management (`ai.x.grok`) and a default Grok's servers send, which no file holds; the
-    person's extra arguments on Settings › Providers are Grok's TUI's and go after `stdio`, where `agent stdio` takes none.
+    `permissionMode`; macOS device management (`ai.x.grok`) and a default Grok's servers send, which no file holds.
+  - **The person's arguments (item 234b).** Grok parses its line with clap, which stops at an option a place does not
+    take, and `grok agent stdio` takes only `--debug` of the options Settings › Providers allows Grok. So a chat puts
+    `--model=`, `-m=` and `--reasoning-effort=` (each with its value) between `agent` and `stdio`, where its guide puts
+    agent options, `--debug` after `stdio`, and leaves out `--no-alt-screen`, which only draws its terminal's screen. Its
+    screen's limits (`--disable-web-search`, `--disallowed-tools`, `--max-turns`), which neither place takes, refuse the
+    chat with a sentence naming the option, since passed elsewhere they might not hold with nothing said. A Grok terminal
+    takes them all as before (`providers::grok_chat_split`).
 - **Muse Code (item 101b): not offered.** Meta's Muse Code is the `muse` CLI (GoSpark's migration plan,
   `docs/plans/migrate-from-grok-muse-2026-09-25.md`, and its `docs/migration.md`): settings in `$XDG_CONFIG_HOME/muse/settings.json`,
   sessions in `$XDG_DATA_HOME/muse/sessions`, and a server mode, `muse serve`, which speaks its own protocol (MSP,

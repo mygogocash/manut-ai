@@ -109,6 +109,7 @@ type Why =
   | "arg_many"
   | "arg_unchecked"
   | "arg_cmd"
+  | "arg_screen"
   | "var_name"
   | "var_own"
   | "var_home"
@@ -241,6 +242,7 @@ const WHY_KEY: Record<Why, Key> = {
   arg_many: "prov.why.argMany",
   arg_unchecked: "prov.why.argUnchecked",
   arg_cmd: "prov.why.argCmd",
+  arg_screen: "prov.why.argScreen",
   var_name: "prov.why.varName",
   var_own: "prov.why.varOwn",
   var_home: "prov.why.varHome",
