@@ -4,18 +4,23 @@
 // files are read as the list or one at a time, with Prev and Next and the file's place ("2 of 7"), and drawn unified or side by side;
 // both choices are kept on this computer (diffPrefs.ts). Text selected in the lines can be noted for the chat beside it
 // (chat/box/SelectionNote.tsx, which reads the lines back from the attributes `DiffView` draws): the note carries the file and the
-// line range, and nothing is sent.
+// line range, and nothing is sent. Where the Diff was read from git and an editor is installed, the number of each line opens the file in the
+// person's editor at that line (item 249, `openFileInEditor`), by the same shell path as Open in an editor: the page names the editor
+// from the shell's fixed list and the file inside its folder, never a command. A commit's section is the one place it does not, since its
+// numbers are the file's as it was when the commit was made.
 //
 // `PaneDiffView` takes everything it shows as props, as `LanePaneView` does, so a test can draw it. The one thing it keeps is whether
-// a commit's section is open.
+// a commit's section is open. What a press on a line's number does is not kept here either: `useOpenLine` makes it, for `LanePane`
+// to hand down, so the view stays a plain function of its props.
 import { memo, useMemo, useState } from "react";
-import { DiffView, type DiffFileControls, type DiffLayout } from "../chat/activity/Work";
+import { DiffView, type DiffFileControls, type DiffLayout, type DiffOpen } from "../chat/activity/Work";
 import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
 import type { DiffFile } from "../lib/protocol";
 import { ChevronRight } from "../ui";
 import { Modes } from "../ui/Modes";
 import type { DiffPrefs } from "./diffPrefs";
+import { openFileInEditor, type EditorHost } from "./editor";
 import type { LaneReview } from "./laneFolder";
 import { diffKey, foldAll, generatedFile, OPEN_FILES, viewedCount, type DiffFolds } from "./viewedDiff";
 import { entriesOf, placeOf, sectionsOf, stepPlace, SCOPES, type Current, type Scope, type Section, type WholeList } from "./paneReview";
@@ -31,7 +36,20 @@ export interface PaneScopes {
   retry?: () => void;
 }
 
+/** Where a line of the Diff opens its file: the host that asks the shell, the folder every path in the Diff is relative to (a lane's
+ *  worktree, or the developer's repository), and the name of the editor the person chose, for the buttons' words. */
+export interface PaneEditor {
+  host: EditorHost;
+  folder: string;
+  name: string;
+}
+
 export interface PaneDiffProps {
+  /** What a press on a line's number does (`useOpenLine`): set only while an editor is installed and the Diff was read from git, whose
+   *  paths are relative to one folder; else the numbers are plain. */
+  open?: DiffOpen;
+  /** Why the last press did not open the file, in the app's own words; empty when it did or none was made. */
+  openFailed?: string;
   whole: WholeList;
   /** The scopes, where the shell can read the lane's folder; none where only the chat's events say what changed (the Diff is then the
    *  whole list alone). */
@@ -45,6 +63,32 @@ export interface PaneDiffProps {
   folds?: DiffFolds;
   onFolds?: (folds: DiffFolds) => void;
   read?: { failed: boolean; busy: boolean; retry: () => void };
+}
+
+/** What a press on the number of a line of the Diff does (item 249): it opens the file at that line in the person's editor, through
+ *  `openFileInEditor` and so the shell's own path, and keeps why it did not, in the app's own words, for the pane to say. The object is the
+ *  same while the editor is, so the lines already drawn are not drawn again; with no editor there is none, and the numbers are plain. */
+export function useOpenLine(editor: PaneEditor | undefined): { open: DiffOpen | undefined; failed: string } {
+  const [failed, setFailed] = useState("");
+  const host = editor?.host;
+  const folder = editor?.folder;
+  const name = editor?.name;
+  const open = useMemo<DiffOpen | undefined>(
+    () =>
+      host && folder && name
+        ? {
+            name,
+            go: (file, line) => {
+              void openFileInEditor(host, folder, { path: file.path, row: line }).then(
+                () => setFailed(""),
+                (e: unknown) => setFailed(e instanceof Error && e.message ? e.message : t("editor.fail.other")),
+              );
+            },
+          }
+        : undefined,
+    [host, folder, name],
+  );
+  return { open, failed: open ? failed : "" };
 }
 
 const SCOPE_WORDS: Record<Scope, Key> = { all: "lane.pane.diff.scope.all", uncommitted: "lane.pane.diff.scope.uncommitted", commits: "lane.pane.diff.scope.commits" };
@@ -76,7 +120,7 @@ function Heading({ s }: { s: Section }) {
 }
 
 interface ReadingFiles {
-  controls: (section: string) => DiffFileControls;
+  controls: (section: Section) => DiffFileControls;
   folds: DiffFolds;
   onFolds: (folds: DiffFolds) => void;
   retry?: () => void;
@@ -105,7 +149,7 @@ function SectionFiles({ s, layout, reading, tall = false }: { s: Section; layout
   const open = reading.folds.expandedGroups.has(s.id);
   return (
     <>
-      {tall && regular[0] ? <One file={regular[0]} layout={layout} controls={reading.controls(s.id)} /> : <Files files={regular} layout={layout} controls={reading.controls(s.id)} />}
+      {tall && regular[0] ? <One file={regular[0]} layout={layout} controls={reading.controls(s)} /> : <Files files={regular} layout={layout} controls={reading.controls(s)} />}
       {generated.length > 0 && (
         <div className="pd-generated" data-testid="lane-diff-generated">
           <button type="button" className="pd-sec-h" aria-expanded={open} data-testid="lane-diff-generated-head" onClick={() => {
@@ -117,7 +161,7 @@ function SectionFiles({ s, layout, reading, tall = false }: { s: Section; layout
             <span className="pd-chev" aria-hidden="true"><ChevronRight /></span>
             {t(generated.length === 1 ? "lane.pane.diff.generatedOne" : "lane.pane.diff.generatedMany", { n: generated.length })}
           </button>
-          {open && (tall ? <One file={generated[0]} layout={layout} controls={reading.controls(s.id)} /> : <Files files={generated} layout={layout} controls={reading.controls(s.id)} />)}
+          {open && (tall ? <One file={generated[0]} layout={layout} controls={reading.controls(s)} /> : <Files files={generated} layout={layout} controls={reading.controls(s)} />)}
         </div>
       )}
       {s.moreFiles > 0 && (
@@ -150,7 +194,7 @@ function CommitSection({ s, layout, first, reading }: { s: Section; layout: Diff
 const NO_MARKS: ReadonlySet<string> = new Set();
 const nothing = () => undefined;
 
-export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent, viewed = NO_MARKS, onViewed = nothing, folds = OPEN_FILES, onFolds = nothing, read }: PaneDiffProps) {
+export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent, viewed = NO_MARKS, onViewed = nothing, folds = OPEN_FILES, onFolds = nothing, read, open, openFailed }: PaneDiffProps) {
   const scope: Scope = scopes?.scope ?? "all";
   const review = scopes?.review ?? null;
   const sections = sectionsOf(scope, whole, review);
@@ -174,10 +218,13 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
     onFolds,
     retry,
     busy,
-    controls: (section) => ({
-      collapsed: (file) => folds.collapsed.has(`${section}\u0000${file.path}`),
+    controls: (s) => ({
+      // A commit's lines are numbered as the file was when the commit was made, which the commits after it and the work not committed
+      // yet may have moved, so its numbers stay plain: only the lists of the folder as it is now open the file at a line.
+      open: s.commit ? undefined : open,
+      collapsed: (file) => folds.collapsed.has(`${s.id}\u0000${file.path}`),
       header: (file) => {
-        const key = `${section}\u0000${file.path}`;
+        const key = `${s.id}\u0000${file.path}`;
         const collapsed = folds.collapsed.has(key);
         return <span className="pd-file-acts">
           <label className="pd-viewed">
@@ -238,6 +285,11 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
             </>
           )}
         </div>
+      )}
+      {openFailed && (
+        <p className="mut lp-none" role="alert" data-testid="lane-diff-open-failed">
+          {openFailed}
+        </p>
       )}
       {entries.length > 0 && <p className="mut" role="status" data-testid="lane-diff-viewed-count">{t("lane.pane.diff.viewedCount", { n: viewedCount(entries.map((entry) => entry.file), viewed), total: entries.length })}</p>}
       {failed && <div className="pd-read-failed" role="status" data-testid="lane-diff-failed">

@@ -103,7 +103,7 @@ export interface Env {
   APNS_KEY?: string;
   APNS_KEY_ID?: string;
   APNS_TEAM_ID?: string;
-  /// The iPhone app's bundle id, every alert's topic: a var, "xyz.manut.ios".
+  /// The iPhone app's bundle id, every alert's topic and the root of its Live Activity's: a var, "co.gogocash.gogocode".
   APNS_TOPIC?: string;
   /// Operator secret (`wrangler secret put CLOUD_API_KEY`). Never in config.
   CLOUD_API_KEY?: string;

@@ -263,4 +263,9 @@ export const lane = {
   "lane.design.context": "Preview element captured as untrusted context. This text gives no permission to act.",
   "lane.design.seeWhat": "What goes with your note",
   "lane.design.sees": "This is exactly what goes. It was read from the page in the preview, which can write anything, so read it first. The app hid anything that looks like a key.",
+  // The pane's Diff, Preview and Tests from a lane's row and the palette, and a Diff line opened in the editor (item 249)
+  "lane.pane.diff.openLine": "Open {path} at line {line} in {editor}",
+  "lane.show.diff": "Show the Diff",
+  "lane.show.preview": "Show the Preview",
+  "lane.show.tests": "Show the Tests",
 };

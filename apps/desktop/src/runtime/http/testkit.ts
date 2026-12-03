@@ -17,8 +17,9 @@ import { readShop } from "./shop";
 
 export const ORIGIN = "https://dev.manut.xyz";
 
-/** Every op that writes. Each answers `offline` while only a kept read is shown (an ask: "Connect to answer this"); while
- *  connected, `approval.respond` answers through the decide route and every other one answers `not_yet`. */
+/** Every op that writes. Each answers `offline` while only a kept read is shown (an ask, and an answer to one of Buddy's questions,
+ *  says "Connect to answer this"); while connected, `approval.respond` answers through the decide route and `clarify.respond`
+ *  through the questions route (`ownerQuestionRoutes`), and every other one answers `not_yet`. */
 export const WRITE_OPS = [
   "chat.send",
   "chat.steer",
@@ -687,13 +688,27 @@ export function learned(...facts: { text: string; source?: FactSource; at?: numb
 }
 
 /** A shop's work as the fake API keeps it: its tasks (`taskJson`'s shape, oldest first), schedules and attention items,
- *  and the team's routines. */
+ *  the team's routines, and Buddy's first-week questions. */
 export interface ShopWorkJson {
   tasks: unknown[];
   schedules: unknown[];
   attention: unknown[];
   team: { paused: boolean; since: string | null; members: string[] };
   routines: Record<string, unknown>[];
+  questions: QuestionJson[];
+}
+
+/** One of Buddy's first-week questions as the shop's object keeps it (apps/api routine-store.ts `Question`): its id and words, and
+ *  the id of the fact it became once the owner answered. The owner's session lists the ones with no fact only. */
+export interface QuestionJson {
+  id: string;
+  text: string;
+  factId?: string;
+}
+
+/** A shop's first-week questions as a template makes them: `q1` onwards, in the order given, none answered. */
+export function firstWeek(...texts: string[]): QuestionJson[] {
+  return texts.map((text, i) => ({ id: `q${i + 1}`, text }));
 }
 
 /** One of the team's routines as `GET /v1/routines` lists it (apps/api routine-setup.ts `routineView`): by default Ton's
@@ -758,7 +773,7 @@ export function workerTaskJson(over: { id?: string; member?: string; job?: strin
 }
 
 /** What a shop the person owns holds when a test says nothing: no tasks, no routines, and the whole team on. */
-const emptyWork = (): ShopWorkJson => ({ tasks: [], schedules: [], attention: [], team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
+const emptyWork = (): ShopWorkJson => ({ tasks: [], schedules: [], attention: [], team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [], questions: [] });
 
 /** Serves the several-shops routes over `api`, as apps/api answers them: the list, opening a shop session (owned and
  *  helped shops alike, 404 for a shop not listed), each shop's `GET /v1/approvals` and its decision and pass-on routes by
@@ -837,7 +852,8 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     .on("GET", "/v1/tasks", (req) => ownTenant(req, { status: 200, json: { tasks: [], next: null } }, (w) => taskPage(w.tasks, req)))
     .on("GET", "/v1/schedules", (req) => ownTenant(req, { status: 200, json: { schedules: [] } }, (w) => ({ status: 200, json: { schedules: w.schedules } })))
     .on("GET", "/v1/inbound/attention", (req) => ownTenant(req, { status: 200, json: { items: [] } }, (w) => ({ status: 200, json: { items: w.attention } })))
-    .on("GET", "/v1/routines", (req) => owned(req, (shop, w) => ({ status: 200, json: { tenant: shop, team: w.team, routines: w.routines } })))
+    // An owner's session is also told the questions Buddy has still to ask (apps/api's `unansweredQuestions`): the ones with no fact, by id and words.
+    .on("GET", "/v1/routines", (req) => owned(req, (shop, w) => ({ status: 200, json: { tenant: shop, team: w.team, routines: w.routines, questions: w.questions.filter((q) => q.factId === undefined).map(({ id, text }) => ({ id, text })) } })))
     .on("POST", "/v1/team/pause", (req) => owned(req, (_shop, w) => ((w.team = { ...w.team, paused: true, since: w.team.since ?? iso(now()) }), { status: 200, json: { team: w.team } })))
     .on("POST", "/v1/team/resume", (req) => owned(req, (_shop, w) => ((w.team = { ...w.team, paused: false, since: null }), { status: 200, json: { team: w.team } })));
   for (const [path, paused] of [["/v1/routines/pause", true], ["/v1/routines/resume", false]] as const) {
@@ -852,6 +868,7 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     );
   }
   ownerMemoryRoutes(api, served, owned, now);
+  ownerQuestionRoutes(api, served, owned, now);
   ownerRoutineRoutes(api, owned, now);
   ownerChatRoutes(api, served, owned, now);
   return served;
@@ -943,6 +960,33 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
     served.memory[shop] = gone.state;
     return { status: 200, json: { id: body.id } };
   }));
+}
+
+/** What apps/api's `routines.ts` answers an owner session that answers one of Buddy's first-week questions (`POST /v1/questions/answer`,
+ *  item 238a): a body of exactly `{ questionId, text }`, the answer becoming the owner's own fact through the package's `remember` (so
+ *  the Memory page's next read has it) and the question keeping the fact's id; a question is answered once (409 `already_answered`),
+ *  one the shop has none of is 404 `not_found`, and memory's own refusals are its own (400 `invalid_text`, 409 `already_known` and
+ *  `full`). A refused answer keeps nothing and leaves the question open. A helper's session is 403 `owner_only`. */
+function ownerQuestionRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: () => number): void {
+  const REFUSED: Record<string, number> = { invalid_text: 400, already_known: 409, full: 409 };
+  api.on("POST", "/v1/questions/answer", (req) =>
+    owned(req, (shop, w) => {
+      const body = req.body as Record<string, unknown> | null | undefined;
+      const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+      if (!body || keys.length !== 2 || !("questionId" in body) || !("text" in body) || typeof body.questionId !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(body.questionId)) {
+        return { status: 400, json: { error: "invalid_request" } };
+      }
+      const question = w.questions.find((q) => q.id === body.questionId);
+      if (!question) return { status: 404, json: { error: "not_found" } };
+      if (question.factId !== undefined) return { status: 409, json: { error: "already_answered" } };
+      const made = rememberFact((served.memory[shop] ??= emptyState()), body.text as string, now());
+      if (!made.ok) return { status: REFUSED[made.reason] ?? 400, json: { error: made.reason } };
+      served.memory[shop] = made.state;
+      question.factId = made.fact.id;
+      const answer = { factId: made.fact.id, text: made.fact.text, answeredAt: iso(now()) };
+      return { status: 200, json: { question: { id: question.id, text: question.text, answer }, fact: made.fact } };
+    }),
+  );
 }
 
 /** A conversation's id as apps/api makes them (`cht-…`, chat-store.ts `THREAD_ID`), numbered so a test can tell one from the next. */
