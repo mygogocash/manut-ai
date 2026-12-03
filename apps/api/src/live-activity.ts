@@ -165,6 +165,28 @@ export function liveEndNow(fields: LiveFields, now: number): LivePush | null {
   return { token: current.liveToken, event: "end", times: { dismissAt: now - AT_ONCE_SECONDS } };
 }
 
+/// What the relay keeps for one device that the rules below read: its Live Activity fields and its APNs device token.
+export type LiveDevice = LiveFields & { readonly pushToken?: string };
+
+/// The push that goes, if any, once its provider token is in hand (relay-object.ts `sendLive`), for `push` decided for
+/// the device token `owner` (null for `revoke`'s own end) and `device` as the relay keeps it then (undefined once
+/// unpaired). The Mac may have unpaired the phone, turned its switch off, registered it anew or handed other activity
+/// tokens while the provider token came:
+///
+/// - An end always goes, since ending is what each of those wants of an activity. An end decided just before an unpair
+///   has already spent its token, so `revoke` found none to end itself: it goes off the Lock Screen at once, as
+///   `revoke`'s own end does.
+/// - A start goes only while the device still has the device token it was decided for, so an unpaired phone, or one
+///   whose switch went off, is shown nothing more.
+/// - An update goes only then, and while the device still has that activity token: one the app took away belongs to an
+///   activity it is ending.
+export function liveDispatch<P extends LivePush>(push: P, owner: string | null, device: LiveDevice | undefined, now: number): P | null {
+  if (push.event === "end") return owner !== null && device === undefined ? { ...push, times: { dismissAt: now - AT_ONCE_SECONDS } } : push;
+  if (owner !== null && device?.pushToken !== owner) return null;
+  if (push.event === "update" && device?.liveToken !== push.token) return null;
+  return push;
+}
+
 /// What an ended activity shows: "Done", with nothing counted.
 export const DONE: ActivityContent = { status: "done", needsYou: 0, working: 0 };
 

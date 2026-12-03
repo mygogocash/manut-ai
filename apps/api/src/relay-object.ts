@@ -3,7 +3,7 @@ import { type ActivityContent, type ApnsBindings, type ApnsConfig, type ApnsEnvi
   apnsConfig, apnsDeviceToken, apnsEnvironment, liveActivityRequest, providerToken, sendApns } from "./apns";
 import { base64UrlDecode } from "./auth";
 import { DELIVERY_ID, HOOK_ASK, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_NOT_KEPT, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
-import { DONE, type LiveFields, type LivePush, activityContent, liveArrive, liveEndNow, liveFieldsOf, liveMissed, liveStep, liveTokenField,
+import { DONE, type LiveFields, type LivePush, activityContent, liveArrive, liveDispatch, liveEndNow, liveFieldsOf, liveMissed, liveStep, liveTokenField,
   withLive } from "./live-activity";
 import { RELAY_DIGEST, base64url, relayEnabled, verifyHostHello } from "./relay";
 import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./web-push";
@@ -733,9 +733,10 @@ export class RelayObject extends DurableObject {
   /// says whether none failed. Without a provider token none goes.
   ///
   /// The devices are read again once the provider token is in hand, since the Mac may have unpaired a device, or taken
-  /// its token away or replaced it, while it came: a push goes only while the device still has the token it was decided
-  /// for (`owner`), so an unpaired phone, or one whose switch went off, is shown nothing more. `revoke`'s own end has no
-  /// owner, being for a device already forgotten, and goes.
+  /// its tokens away or replaced them, while it came; live-activity.ts `liveDispatch` says what still goes: every end
+  /// (at once off the Lock Screen when its device was unpaired, since that end had spent the token `revoke` would have
+  /// ended), a start only while the device still has the device token it was decided for (`owner`), and an update only
+  /// while it also still has that activity token. `revoke`'s own end has no owner, being for a device already forgotten.
   ///
   /// A push that did not go is settled by live-activity.ts `liveMissed` if the device is still there: a token APNs says is
   /// gone (410) is spent and forgotten, and a start or an end that failed is taken back for the registration that decided
@@ -745,8 +746,9 @@ export class RelayObject extends DurableObject {
     if (pushes.length === 0) return true;
     const bearer = await providerToken(this.relayEnv, config.keyId);
     const paired = (await this.ctx.storage.get<Devices>("devices")) ?? {};
-    const outcomes = await Promise.all(pushes.map(async (push) => {
-      if (push.owner !== null && paired[push.id]?.pushToken !== push.owner) return { ...push, outcome: "unsent" as const };
+    const outcomes = await Promise.all(pushes.map(async (decided) => {
+      const push = liveDispatch(decided, decided.owner, paired[decided.id], now);
+      if (push === null) return { ...decided, outcome: "unsent" as const };
       const request = bearer === null ? null : liveActivityRequest(config, { token: push.token, env: push.env }, bearer, push.event, content, now, push.times);
       return { ...push, outcome: request === null ? ("failed" as const) : await sendApns(request) };
     }));

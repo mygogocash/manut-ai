@@ -7,7 +7,7 @@ import {
   apnsConfig, apnsDeviceToken, liveActivityRequest, reuseToken,
 } from "../src/apns";
 import {
-  LIVE_LIMIT_SECONDS, type LiveFields, MAX_SPENT_TOKENS, activityContent, liveArrive, liveExpire, liveMissed, liveStep,
+  LIVE_LIMIT_SECONDS, type LiveFields, MAX_SPENT_TOKENS, activityContent, liveArrive, liveDispatch, liveExpire, liveMissed, liveStep,
 } from "../src/live-activity";
 import { RelayObject } from "../src/relay-object";
 import worker, { type Env } from "../src/index";
@@ -840,6 +840,34 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     expect(liveMissed(end.fields, end.push!, "unsent", now + 100)).toEqual(end.fields);
     expect(liveMissed(started.fields, started.push!, "unsent", now)).toEqual({ liveStart: S });
   });
+
+  it("sends every end, but a start or an update only to the registration and the activity it was decided for", () => {
+    const D = "3d".repeat(32);
+    const start = { token: S, event: "start", times: {} } as const;
+    const update = { token: T, event: "update", times: { staleAt: now + 900 } } as const;
+    const end = { token: T, event: "end", times: { dismissAt: now + 1_200, expireAt: now + 3_600 }, since: now - 50 } as const;
+    const device = { pushToken: D, liveStart: S, liveToken: T, liveSince: now - 50 };
+    // The registration as it was decided for: each goes as decided.
+    for (const push of [start, update, end]) expect(liveDispatch(push, D, device, now)).toBe(push);
+    // Registered anew, or the switch turned off: no start or update, but the end still goes.
+    for (const changed of [{ ...device, pushToken: "4e".repeat(32) }, {}]) {
+      expect(liveDispatch(start, D, changed, now)).toBeNull();
+      expect(liveDispatch(update, D, changed, now)).toBeNull();
+      expect(liveDispatch(end, D, changed, now)).toBe(end);
+    }
+    // The activity token taken away or replaced: no update to it, while a start for the same registration still goes.
+    for (const taken of [{ pushToken: D, liveStart: S, livePushed: now - 50 }, { ...device, liveToken: U }]) {
+      expect(liveDispatch(update, D, taken, now)).toBeNull();
+      expect(liveDispatch(start, D, taken, now)).toBe(start);
+    }
+    // Unpaired: nothing but the end, which had spent the token `revoke` would have ended, so it goes off the Lock
+    // Screen at once, as `revoke`'s own does; `revoke`'s own end has no owner and goes as it is.
+    expect(liveDispatch(start, D, undefined, now)).toBeNull();
+    expect(liveDispatch(update, D, undefined, now)).toBeNull();
+    expect(liveDispatch(end, D, undefined, now)).toEqual({ ...end, times: { dismissAt: now - 60 } });
+    const revoked = { token: T, event: "end", times: { dismissAt: now - 60 } } as const;
+    expect(liveDispatch(revoked, null, undefined, now)).toBe(revoked);
+  });
 });
 
 describe("the Live Activity through the relay", () => {
@@ -1055,7 +1083,7 @@ describe("the Live Activity through the relay", () => {
     expect(JSON.parse(sent[0]!.body).aps.event).toBe("start");
   });
 
-  it("sends nothing decided for a device unpaired, or whose token went or changed, while the provider token came", async () => {
+  it("sends no update decided for a device unpaired, or whose tokens went or changed, while the provider token came, but every end", async () => {
     const key = await apnsKey("LIVE242010");
     const [phone, other] = [await newDevice(161), await newDevice(162)];
     const { host, mac } = await macWith([phone, other]);
@@ -1068,26 +1096,36 @@ describe("the Live Activity through the relay", () => {
     const now = nowSeconds();
     // The relay's own sender, as `activity` calls it once it has decided: the interleaving itself cannot be timed from
     // outside, so each case hands it what was decided before the registration changed.
-    const send = (owner: string | null, id = phone.device) => runInDurableObject(relayStub(host.hostID), (instance: RelayObject) =>
-      instance["sendLive"](apnsConfig(instance["relayEnv"])!, [{ token: activity, event: "update", times: { staleAt: now + 900 }, id, env: "sandbox", owner }],
-        activityContent(0, 1)!, now));
+    const send = (owner: string | null, event: "update" | "end" = "update", id = phone.device) =>
+      runInDurableObject(relayStub(host.hostID), (instance: RelayObject) => instance["sendLive"](apnsConfig(instance["relayEnv"])!,
+        [{ token: activity, event, times: event === "end" ? { dismissAt: now + 1_200, expireAt: now + 3_600 } : { staleAt: now + 900 }, id,
+          env: "sandbox", owner }], activityContent(0, event === "end" ? 0 : 1)!, now));
     // Decided for a token the device no longer has, or for a device with none: nothing goes, and no failure is told.
     expect(await send(deviceToken())).toBe(true);
-    expect(await send(token, other.device)).toBe(true);
+    expect(await send(token, "update", other.device)).toBe(true);
+    // Nor an update to an activity token the app took away meanwhile: it belongs to an activity being ended.
+    await giveLive(mac, phone.device, token, { activity: null });
+    expect(await send(token)).toBe(true);
     expect(sent()).toEqual([]);
-    // Decided for the token it has, it goes, and the stand-in's 500 is a failure the Mac hears of.
+    await giveLive(mac, phone.device, token, { activity });
+    // Decided for the tokens it has, it goes, and the stand-in's 500 is a failure the Mac hears of.
     expect(await send(token)).toBe(false);
     expect(sent()).toHaveLength(1);
     // Unpaired: `revoke` ends the running activity itself, with an end that has no owner, since the device is already
-    // forgotten; and nothing decided before goes any more.
+    // forgotten; and no update decided before goes any more.
     mac.send({ t: "revoke", v: 1, id: phone.device });
     await vi.waitFor(() => expect(sent()).toHaveLength(2));
     expect(JSON.parse(sent()[1]!.body).aps.event).toBe("end");
     expect(Object.keys((await stored(host.hostID)).devices!)).toEqual([other.device]);
     expect(await send(token)).toBe(true);
     expect(sent()).toHaveLength(2);
-    expect(await send(null)).toBe(false);
+    // An end decided before the unpair still goes, off the Lock Screen at once: it had spent its token, so `revoke`
+    // found no activity to end.
+    expect(await send(token, "end")).toBe(false);
     expect(sent()).toHaveLength(3);
+    const end = JSON.parse(sent()[2]!.body).aps as Record<string, number | string>;
+    expect(end.event).toBe("end");
+    expect(end["dismissal-date"]).toBeLessThan(end.timestamp as number);
   });
 
   it("gives a failed end back only to the registration that decided it", async () => {
