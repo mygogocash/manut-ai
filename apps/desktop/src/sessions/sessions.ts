@@ -46,7 +46,9 @@ import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term
 import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
-import { afterBranchRead, beforeBranchRead, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
+import { afterBranchRead, beforeBranchRead, dialVerdict, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
+import { askReachedWithoutDial } from "../measures/dial";
+import { chatContinues, chatSpoke } from "../measures/start";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
 import { openFolderInEditor } from "../code/editor";
@@ -529,9 +531,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!quiet) notify?.(full);
   };
 
-  /** What Kit's dial does with an ask from a coding session as it arrives (src/code/kitAsks.ts): when the project's
-   *  level, a kept rule or the project's edge settles it, the answer to send through the ask's own card. */
-  const kitAsk = (id: string, ev: ChatEvent): (() => Promise<unknown>) | null => {
+  /** Where an ask of chat `id` is asked, as Kit's dial reads it: null for what the dial does not read (not an ask, not a coding
+   *  chat, a chat with no folder). Shared by the dial and by item 212's count of asks that reached a person without it. */
+  const askContext = (id: string, ev: ChatEvent) => {
     const key = keys.get(id);
     const r = rec(id);
     if (ev.event !== "approval.request" || !key?.startsWith("agent:") || !r?.cwd) return null;
@@ -541,6 +543,23 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // would make its helper lanes careful too (item 102h; a workflow's lane offers no helpers today)
     const careful = !!r.workflow || (!!r.helperOf && !!rec(r.helperOf.lead)?.workflow);
     const ctx = { chat: key, root: workDir(r), project: r.cwd, home: state.home, branch: state.live[id]?.branch, ...(careful ? { careful: true } : {}) };
+    return { key, ask, ctx };
+  };
+
+  /** Item 212: ask `ev` reaches the person with no look from Kit's dial (a kept lane's replay today). What the dial's rules say of
+   *  it is worked out now, without changing anything the dial keeps, and counted only if a person then answers it
+   *  (src/measures/dial.ts). */
+  const noteWithoutDial = (id: string, ev: ChatEvent) => {
+    const got = askContext(id, ev);
+    if (got) askReachedWithoutDial(got.key, got.ask.request_id, dialVerdict(got.ask, got.ctx));
+  };
+
+  /** What Kit's dial does with an ask from a coding session as it arrives (src/code/kitAsks.ts): when the project's
+   *  level, a kept rule or the project's edge settles it, the answer to send through the ask's own card. */
+  const kitAsk = (id: string, ev: ChatEvent): (() => Promise<unknown>) | null => {
+    const got = askContext(id, ev);
+    if (!got) return null;
+    const { key, ask, ctx } = got;
     const card = { id: `approval-${ask.request_id}`, request_id: ask.request_id };
     // the ask was added quietly, as Kit means to answer it: one Kit leaves, or whose answer the runtime did not take, is the
     // person's again, and they are told of it as of any ask, so the agent never waits on a card nobody heard of
@@ -641,6 +660,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // through any failure, so a Resume never runs a second agent beside a lane the helper may keep (train 18 review).
     if (!proc.spoke && procs.get(id) === proc) {
       proc.spoke = true;
+      // item 212: a chat that continued by itself at this start has spoken (src/measures/start.ts)
+      chatSpoke(id);
       if (ev.event !== "session.kept" && rec(id)?.daemonKept) patchRec(id, { daemonKept: undefined });
     }
     if (ev.event === "session.kept") {
@@ -680,7 +701,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchLive(id, { commands: parseCommands(ev.commands) });
       } else if (ev.event === "session.usage" && typeof ev.used === "number" && typeof ev.max === "number" && ev.max > 0) {
         patchLive(id, { usage: { used: ev.used, max: ev.max } });
-      } else if (!ev.event.startsWith("session.") && ev.event !== "exit") dispatchChat(id, ev, true);
+      } else if (!ev.event.startsWith("session.") && ev.event !== "exit") {
+        if (ev.event === "approval.request") noteWithoutDial(id, ev);
+        dispatchChat(id, ev, true);
+      }
       return;
     }
     switch (ev.event) {
@@ -2453,6 +2477,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     set({ list: [...list, ...state.list] });
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
+    // item 212: each chat that continues by itself at this start has its first event timed (src/measures/start.ts)
+    for (const r of list) if (r.status === "starting" && keys.has(r.id)) chatContinues(r.id);
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles([...ids, ...draftFolders()]).catch(() => undefined));
@@ -2469,7 +2495,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     void loadAgents().then(() => {
       for (const id of later) {
         const r = rec(id);
-        if (r?.paused && continues(r.agent) && sessionMode(state.agents, r) === "chat") void resume(id);
+        if (r?.paused && continues(r.agent) && sessionMode(state.agents, r) === "chat") {
+          chatContinues(id);
+          void resume(id);
+        }
       }
       // an oh-my-hermes terminal whose `omh` is no longer here (only Hermes is) comes back paused, as it did before
       const gone = omhLater.filter((id) => {
@@ -2490,6 +2519,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       await Promise.all(kept.map(async (s) => {
         if (procs.has(s.id) || !rec(s.id)?.paused) return;
         patchRec(s.id, { status: "starting" });
+        chatContinues(s.id);
         await startAgentChat(s.id, s.agentSession, true);
       }));
     });

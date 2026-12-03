@@ -6,9 +6,12 @@ import { createSessions } from "../sessions/sessions";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createStore, type ApprovalItem, type BridgeLike } from "../state/store";
 import type { AskTool, BridgeEvent, EventOf } from "../lib/protocol";
-import { askOfItem, kitAnswer, kitAnswered, kitCard, keysIn, resetKitAsks } from "./kitAsks";
+import { askOfItem, beforeBranchRead, dialVerdict, kitAnswer, kitAnswered, kitCard, keysIn, resetKitAsks } from "./kitAsks";
 import { addRule, kitProjects, projectOf, resetKitProjects, setLevel, updateKitProjects } from "./project";
 import type { SavedKeys } from "./secrets";
+import { settleApproval } from "../chat/cards/respond";
+import { resetDial } from "../measures/dial";
+import { setMeasures, type DialVerdict } from "../measures/shell";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const ROOT = "/w/baanmali-preorder";
@@ -535,5 +538,182 @@ describe("Kit's dial for a lane in a folder of its own", () => {
     expect(run("pnpm build", `${LANE}/apps/web`)?.script).toBeUndefined();
     // package.json not read yet: the card says what it always said
     expect(kitCard({ ...asked("r8", "Run this command?", "pnpm run db:migrate"), cwd: LANE }, ctx)?.script).toBeUndefined();
+  });
+});
+
+// Item 212: what the dial's rules say of an ask, worked out for a count and never used to answer. It is read as `savesAlone` reads
+// (`readIn`, then `decideAsk`), so it must leave alone everything `kitAnswer` records as it reads.
+describe("Kit's dial read for item 212's count, never used to answer", () => {
+  beforeEach(() => {
+    resetKitProjects();
+    resetKitAsks();
+    resetDial();
+  });
+  afterEach(() => {
+    resetKitProjects();
+    resetKitAsks();
+    resetDial();
+    setMeasures(null);
+  });
+  const RUN = "Run this command?";
+  const ctx = (chat: string) => ({ chat, root: ROOT, home: "/w" });
+  const bash = (line: string): AskTool => ({ kind: "command", name: "Bash", line, cwd: ROOT });
+  const command = (id: string, line: string, over: Partial<EventOf<"approval.request">> = {}): EventOf<"approval.request"> => ({ ...asked(id, RUN, line), tool: bash(line), ...over });
+
+  it("says allow, refuse or ask as the dial then answers, for each kind of ask", async () => {
+    for (const [line, verdict, resolved] of [
+      ["pnpm test", "allow", "once"],
+      ["git status", "allow", "once"],
+      ["cat ../.ssh/id_rsa", "refuse", "deny"],
+      ["pnpm add qrcode", "ask", undefined],
+    ] as const) {
+      resetKitAsks();
+      const s = await session();
+      // worked out first, then the dial is given the same ask: what it did is what the count said it would
+      expect([line, dialVerdict(command("v", line), ctx(s.key))]).toEqual([line, verdict]);
+      expect([line, (await s.ask("v", RUN, line, bash(line))).resolved]).toEqual([line, resolved]);
+    }
+  });
+
+  it("says ask for an ask whose choices do not offer the answer the dial would give", async () => {
+    const s = await session();
+    expect(dialVerdict(command("c1", "pnpm test", { choices: ["deny"] }), ctx(s.key))).toBe("ask");
+    expect(dialVerdict(command("c2", "cat ../.ssh/id_rsa", { choices: ["once"] }), ctx(s.key))).toBe("ask");
+  });
+
+  it("says ask for an ask the dial cannot read, an outdated one included", async () => {
+    const s = await session();
+    expect(dialVerdict(command("o1", "pnpm test", { outdated: true }), ctx(s.key))).toBe("ask");
+    expect(dialVerdict({ ...asked("o2", "Allow WebFetch?", "https://example.com") }, ctx(s.key))).toBe("ask");
+  });
+
+  it("says allow for a commit as `savesAlone` counts it, and ask for a save no read could see", async () => {
+    updateKitProjects((p) => setLevel(p, ROOT, "everything_in_project"));
+    const s = await session();
+    expect(dialVerdict(command("s1", "git add -A && git commit -m x"), ctx(s.key))).toBe("allow");
+    for (const line of ["cp .env notes.txt && git add notes.txt && git commit -m notes", "git commit --allow-empty -F .env", "gh pr create -t fix -F .env"]) expect([line, dialVerdict(command("s2", line), ctx(s.key))]).toEqual([line, "ask"]);
+  });
+
+  it("weighs the keys the session has counted, as the dial does: a commit asks while one is in its changes", async () => {
+    updateKitProjects((p) => setLevel(p, ROOT, "everything_in_project"));
+    const s = await session();
+    expect(dialVerdict(command("k1", "git commit -m x"), ctx(s.key))).toBe("allow");
+    s.emit({ event: "tool.diff", tool_id: "t1", files: [{ path: "src/config.ts", kind: "update", lines: [`+export const KEY = "${FAKE_KEY}";`], added: 1, removed: 0 }] } as unknown as ChatEvent);
+    expect(dialVerdict(command("k2", "git commit -m x"), ctx(s.key))).toBe("ask");
+  });
+
+  it("changes nothing the dial keeps: a `cd` read for the count does not move the shell the next command is read from", async () => {
+    updateKitProjects((p) => setLevel(p, ROOT, "edits_and_safe_commands"));
+    const s = await session();
+    // the dial asks before a `cd` into hooks; were this given to it, its next command would be read from there and ask too
+    expect(dialVerdict(command("n1", "cd .git/hooks"), ctx(s.key))).toBe("ask");
+    expect((await s.ask("n2", RUN, "printf x > notes.md", bash("printf x > notes.md"))).resolved).toBe("once");
+  });
+
+  it("answers nothing, rings nothing and keeps no reading of the ask or of the branch", async () => {
+    const s = await session();
+    const before = beforeBranchRead(s.key);
+    expect(dialVerdict(command("a1", "pnpm test"), ctx(s.key))).toBe("allow");
+    expect(dialVerdict(command("a2", "git switch main"), ctx(s.key))).toBe("ask");
+    // `kitAnswer` notes an answer it gave and a step that may move the branch; the count notes neither
+    expect(kitAnswered(s.key, "a1")).toBeUndefined();
+    expect(beforeBranchRead(s.key)).toBe(before);
+    expect(s.answers()).toEqual([]);
+    expect(s.told.filter((e) => e.event === "approval.request")).toEqual([]);
+  });
+});
+
+// Item 212: a person's answer to an ask that reached them without the dial having looked is counted once, by what the dial's rules
+// said of it as it arrived. Today that is an ask replayed by a kept lane (sessions.ts: "Replay rebuilds state only").
+describe("asks a person answered that the dial was never given (item 212)", () => {
+  let counted: DialVerdict[] = [];
+  beforeEach(() => {
+    resetKitProjects();
+    resetKitAsks();
+    resetDial();
+    counted = [];
+    setMeasures({ mark: async () => {}, ask: async (v) => void counted.push(v), read: async () => null });
+  });
+  afterEach(() => {
+    resetKitProjects();
+    resetKitAsks();
+    resetDial();
+    setMeasures(null);
+  });
+  const RUN = "Run this command?";
+  const bash = (line: string): AskTool => ({ kind: "command", name: "Bash", line, cwd: ROOT });
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  type S = Awaited<ReturnType<typeof session>>;
+  /** An ask a kept lane replays: the dial is never given it. */
+  const replayed = async (s: S, id: string, line: string) => {
+    s.emit({ event: "approval.request", request_id: id, title: RUN, command: line, cwd: ROOT, choices: ["deny", "once", "session"], tool: bash(line), replay: true } as unknown as ChatEvent);
+    await tick();
+    await tick();
+    return s.store.getState().chats[s.key]!.items.find((i) => i.kind === "approval" && i.request_id === id) as ApprovalItem;
+  };
+
+  it("counts a person's allow of a replayed ask once, with what the dial would have done", async () => {
+    const s = await session();
+    for (const [id, line] of [["a", "pnpm test"], ["b", "cat ../.ssh/id_rsa"], ["c", "pnpm add qrcode"]] as const) {
+      const card = await replayed(s, id, line);
+      // the dial never answered it, and nothing is counted while it waits
+      expect([line, card.resolved]).toEqual([line, undefined]);
+    }
+    expect(counted).toEqual([]);
+    expect(await settleApproval(s.store, s.key, { id: "approval-b", request_id: "b" }, "deny", undefined, { from: "card" })).toBeNull();
+    expect(await settleApproval(s.store, s.key, { id: "approval-a", request_id: "a" }, "once", undefined, { from: "card" })).toBeNull();
+    expect(await settleApproval(s.store, s.key, { id: "approval-c", request_id: "c" }, "once", undefined, { from: "card" })).toBeNull();
+    expect(counted).toEqual(["refuse", "allow", "ask"]);
+  });
+
+  it("counts an answer from any surface, the phone's included", async () => {
+    const s = await session();
+    for (const [n, from] of (["card", "home", "notification", "phone", "window"] as const).entries()) {
+      await replayed(s, `f${n}`, "pnpm test");
+      expect(await settleApproval(s.store, s.key, { id: `approval-f${n}`, request_id: `f${n}` }, "once", from === "phone" ? "device-1" : undefined, { from })).toBeNull();
+    }
+    expect(counted).toEqual(["allow", "allow", "allow", "allow", "allow"]);
+  });
+
+  it("counts nothing for an ask the dial was given, whoever answers it: a live ask is read as it arrives", async () => {
+    const s = await session();
+    // answered by the dial itself (no `from`)
+    expect((await s.ask("l1", RUN, "pnpm test", bash("pnpm test"))).resolved).toBe("once");
+    // left to the person, who answers it from the card
+    const card = await s.ask("l2", RUN, "pnpm add qrcode", bash("pnpm add qrcode"));
+    expect(await settleApproval(s.store, s.key, card, "once", undefined, { from: "card" })).toBeNull();
+    expect(counted).toEqual([]);
+  });
+
+  it("counts nothing for the dial's own answer to an ask, a replayed one's included, which passes no `from`", async () => {
+    const s = await session();
+    await replayed(s, "d1", "pnpm test");
+    expect(await settleApproval(s.store, s.key, { id: "approval-d1", request_id: "d1" }, "once")).toBeNull();
+    expect(counted).toEqual([]);
+  });
+
+  it("counts nothing for an answer the runtime did not take, nor for an ask nobody answered", async () => {
+    const s = await session(undefined, undefined, { refuseAnswers: true });
+    await replayed(s, "x1", "pnpm test");
+    await replayed(s, "x2", "pnpm test");
+    expect(await settleApproval(s.store, s.key, { id: "approval-x1", request_id: "x1" }, "once", undefined, { from: "card" })).not.toBeNull();
+    expect(counted).toEqual([]);
+  });
+
+  it("counts an ask once when a second surface answers it after the first", async () => {
+    const s = await session();
+    await replayed(s, "t1", "pnpm test");
+    const card = { id: "approval-t1", request_id: "t1" };
+    expect(await settleApproval(s.store, s.key, card, "once", undefined, { from: "card" })).toBeNull();
+    expect(await settleApproval(s.store, s.key, card, "once", "device-1", { from: "phone" })).not.toBeNull();
+    expect(counted).toEqual(["allow"]);
+  });
+
+  it("reads a replayed ask without giving it to the dial: a replayed `cd` into hooks moves nothing the next live ask is read from", async () => {
+    updateKitProjects((p) => setLevel(p, ROOT, "edits_and_safe_commands"));
+    const s = await session();
+    await replayed(s, "h1", "cd .git/hooks");
+    expect((await s.ask("h2", RUN, "printf x > notes.md", bash("printf x > notes.md"))).resolved).toBe("once");
+    expect(kitAnswered(s.key, "h1")).toBeUndefined();
   });
 });
