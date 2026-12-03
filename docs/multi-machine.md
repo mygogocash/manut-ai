@@ -1924,9 +1924,12 @@ project's id, as `term_open` does, never a folder:
 
 #### What is kept where
 
-- On the client, in memory only: the open file's text, the person's unsaved edits and the hash, gone when the file
-  closes, when the greyed view clears, and on Forget and Revoke. A draft is never written to page storage, as 165's
-  drafts are not.
+- On the client, in memory only: the open file's text as read, the hash it was read with, and the person's unsaved
+  edits. The text as read goes with the greyed view (15 minutes after the machine last answered), as the rest of that
+  view does. The unsaved edits and their hash do not: they are the person's own typing, so they stay in the file's tab,
+  marked "Not saved on Studio Mac" with Copy and Discard, until the person saves or discards them, on Forget and
+  Revoke, or when the window closes. That is T3 Code's rule for drafts: an involuntary disconnect keeps them, and only
+  an explicit removal clears them. A draft is never written to page storage, as 165's drafts are not.
 - On the machine: nothing new. The file is the lane's own, written only by the shell's save. No log, report or journal
   holds a file's text or path, as R3 holds for a chat's words.
 
@@ -1934,8 +1937,8 @@ project's id, as `term_open` does, never a folder:
 
 - The file changed on the machine: 165's banner, as above.
 - The link drops during a save: the client cannot know whether it landed, says "Not known whether this was saved on
-  Studio Mac. Look again when it is back.", and keeps the edits; it never sends the save again by itself. Once the link
-  is back, Look again reads the file, and its hash tells whether the save landed.
+  Studio Mac. Look again when it is back.", and keeps the edits, even past the greyed view's clear; it never sends the
+  save again by itself. Once the link is back, Look again reads the file, and its hash tells whether the save landed.
 - The lane ended or was removed at the machine (`no_lane`): the file closes with "That lane is no longer on Studio Mac.",
   and the client keeps the unsaved text for the person to copy.
 - A save without Terminal, a path the lane did not list, a masked or cut file, or text over 256 KiB: refused with its
@@ -1983,6 +1986,6 @@ Proposed for `docs/plan.md` under item 278, one slice each. 278a, 278b, 278d, 27
 | next | 278f. Picking by role, in both clients (part 14): `pickMachine` leaves out a machine kept for other projects or for picking by name and puts first one kept for this project; the chip says why; a machine kept for other projects is greyed with its role; the machines page shows the role. Tests in `machinePick.test.ts` (each role with preferences, room and disk) and the clients' chip tests | 278e | Sonnet |
 | next | 278g. Changing a role from afar (part 14, question 10): `set_role` with Work and Manage and a passkey each time naming the new role, added to `REQUEST_TABLE` with its cell-by-cell test in `levels.test.ts` | 278e, and the owner's yes to question 10 | Opus |
 | next | 278h. A remote lane's files, read from afar (part 15): `files_list` (Work) and `file_read` (Work, the session's passkey), naming a chat and a path its lane listed, read by the machine through `lane_files.rs`; the desktop's Files for a remote lane, read only, and the browser page's read-only view. Tests: a chat that is not this app's lane, a path not listed, `.git` and an ignored file are refused; a masked or cut file comes without its hash; R3's frame scan in `apps/api/test/remote-mac.test.ts` extended to file reads | 278 | Opus |
-| next | 278i. Saving from afar (part 15): `file_save` with Work and Terminal and the session's passkey, whole UTF-8 text up to 256 KiB with the opened hash, through `lane_file_write.rs`'s `save`; the desktop's editor for a remote lane with 165's conflict banner; no create, rename or delete from afar; a save never sent again by itself. Tests: without Terminal refused; a changed file refused with its new hash; a masked file refused; a save cut by a drop shown as not known and not sent again | 278h | Opus |
+| next | 278i. Saving from afar (part 15): `file_save` with Work and Terminal and the session's passkey, whole UTF-8 text up to 256 KiB with the opened hash, through `lane_file_write.rs`'s `save`; the desktop's editor for a remote lane with 165's conflict banner; no create, rename or delete from afar; a save never sent again by itself. Tests: without Terminal refused; a changed file refused with its new hash; a masked file refused; a save cut by a drop shown as not known and not sent again; unsaved edits outlive the greyed view's 15-minute clear, and go on Discard, Forget, Revoke and the window closing | 278h | Opus |
 | next | 278j. The browser page's editor (part 15, question 11): CodeMirror 6 in `apps/web`, pinned as 165's is, for 278i's saves, with the same banner and words | 278i, and the owner's yes to question 11 | Sonnet |
 | next | 278k. Open on that machine, in an editor there (part 15): `editor_open` with Work and Terminal and a passkey each time, naming a chat or a listed project and an editor id the machine's `status` lists; the machine opens its own folder by `folder_open.rs`'s launcher on its own screen. Tests: an id outside 107's list, a path, a flag or a command field refused whole; an editor the machine lacks refused; the folder comes from the machine's mapping only | 278 | Opus |
