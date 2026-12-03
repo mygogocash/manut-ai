@@ -17,6 +17,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 # The Keychain item of paired Macs and the privacy cover (vault/, a Swift plugin).
 tauri-plugin-manut-vault = { path = "vault" }
+# Notifications and the Live Activity's tokens (push/, a Swift plugin; items 241 and 242).
+tauri-plugin-manut-push = { path = "push" }
 
 [features]
 # The spike build's one extra command (src/lib.rs, `spike_report`): it prints the spike page's results to standard output,

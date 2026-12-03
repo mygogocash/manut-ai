@@ -210,6 +210,17 @@ describe("notify, the seventh request (item 78d)", () => {
     expect(asked).toHaveLength(3);
   });
 
+  it("hands on the app's Live Activity tokens with its token (item 242), read for the Mac's rule to check", async () => {
+    const asked: (NotifyTarget | null)[] = [];
+    const token = "a1".repeat(32);
+    const s = await setup({ notify: (_device, target) => (asked.push(target), null) });
+    const start = "b2".repeat(32);
+    expect(await s.send(PHONE, { t: "notify", apns: { token, env: "sandbox", start, activity: null, title: "dropped" } })).toMatchObject({ t: "done" });
+    // A value the rule will refuse is handed on as it came, for the Mac to say `push_token`.
+    expect(await s.send(PHONE, { t: "notify", apns: { token, env: "sandbox", activity: 7 } })).toMatchObject({ t: "done" });
+    expect(asked).toEqual([{ token, env: "sandbox", start, activity: null }, { token, env: "sandbox", activity: 7 }]);
+  });
+
   it("is not offered by a Mac that keeps no push addresses", async () => {
     const s = await setup();
     expect(await s.send(PHONE, { t: "notify", endpoint: null })).toMatchObject({ t: "refused", reason: "not_offered" });

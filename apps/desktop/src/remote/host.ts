@@ -39,6 +39,7 @@ import {
   type RelyingParty,
   DecisionChallenges,
   acceptSession,
+  apnsTargetOf,
   apnsTargetOk,
   pushAddressOk,
 } from "@manut/remote-channel";
@@ -49,6 +50,7 @@ import { type LinkState, type RelayProbe, type SocketFactory, type Timers, Relay
 import { PairingDoor, type PairingView } from "./pairing";
 import { DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
+import { LivePlan, liveCounts } from "./live";
 import { Projector, askBinding } from "./project";
 import { type PushStore, type PushTarget, PushPlan, memoryPushStore, sameTarget } from "./push";
 import { askTold, toldReady } from "../lib/askTold";
@@ -221,6 +223,10 @@ export class RemoteMac {
   readonly #pushes: PushStore;
   /** Which asks were pushed for, or let go by, and when the last push went (push.ts). */
   readonly #pushPlan = new PushPlan(askTold("push"));
+  /** Which counts the relay last heard for the iPhone app's Live Activity, and when (item 242, live.ts). */
+  readonly #livePlan = new LivePlan();
+  /** The next look at the counts, for a change inside the gap or the beat while work goes on. */
+  #liveTimer: unknown = null;
   #on = false;
   #linkState: LinkState | "no_origin" | "no_keychain" = "stopped";
   #pairingView: PairingView = { phase: "idle" };
@@ -619,8 +625,12 @@ export class RemoteMac {
             this.#endHookWaits();
           }
           this.#changed();
+          // Item 242: the counts changed while the link was down, or the beat came due, are sent now that it is up,
+          // after the tokens `ready` handed the relay again.
+          if (state === "ready") this.#maybeLive();
         },
         onPushGone: (device, kind) => this.#pushGone(device, kind),
+        onActivityRefused: () => this.#liveRefused(),
         onHooks: (ids) => this.#onHooks(ids),
         onDelivery: (delivery) => this.#onDelivery(relay, delivery),
         onHookAnswer: (id, answer, ask) => this.#onHookAnswer(id, answer, ask),
@@ -733,6 +743,9 @@ export class RemoteMac {
     this.#generation += 1;
     if (this.#statusTimer !== null) this.#timers.clear(this.#statusTimer);
     this.#statusTimer = null;
+    if (this.#liveTimer !== null) this.#timers.clear(this.#liveTimer);
+    this.#liveTimer = null;
+    this.#livePlan.reset();
     this.#pairing?.cancel();
     this.#pairing = null;
     for (const stream of [...this.#streams.keys()]) this.#endStream(stream);
@@ -965,10 +978,12 @@ export class RemoteMac {
     this.#forgetPush(id);
   }
 
-  /** The store changed: phones watching a chat hear what moved, and phones away from it are woken for a new ask. */
+  /** The store changed: phones watching a chat hear what moved, phones away from it are woken for a new ask, and the
+   *  iPhone app's Live Activity hears the counts (item 242). */
   publish(): void {
     this.#server?.publish();
     this.#maybePush();
+    this.#maybeLive();
   }
 
   /** Every device with a session open now, by either road. */
@@ -992,9 +1007,47 @@ export class RemoteMac {
     if (this.#pushPlan.consider(this.#openAsks(), this.#deps.now(), canPush)) link.push(devices);
   }
 
-  /** A phone's `notify` (serve.ts): its push address, or the iPhone app's APNs token and environment (item 241), kept and
-   *  handed to the relay, or forgotten with null. Each is taken only by the rule the relay checks: an address on a known
-   *  push service, a token of lower-case hex for sandbox or production. */
+  /** The relay did not take the last counts, or their push did not go out (item 242): they go again later (live.ts
+   *  `refused`), so an end that did not reach the phone is sent once more. */
+  #liveRefused(): void {
+    this.#livePlan.refused(this.#deps.now());
+    this.#maybeLive();
+  }
+
+  /** The iPhone app's Live Activity (item 242, live.ts): the counts go to the relay when they change, on the beat while
+   *  work goes on, and at once with `force`, only while a paired phone gave this Mac Live Activity tokens. A send the link
+   *  could not take waits for its `ready`, a forced one included. */
+  #maybeLive(force = false): void {
+    if (this.#liveTimer !== null) this.#timers.clear(this.#liveTimer);
+    this.#liveTimer = null;
+    const link = this.#link;
+    const vault = this.#vault;
+    if (!this.#on || !link || !vault) return;
+    const wanted = Object.entries(this.#pushes.read())
+      .some(([id, target]) => vault.has(id) && typeof target !== "string" && !!(target.start || target.activity));
+    if (!wanted) return;
+    const counts = liveCounts(this.#deps.chats.list());
+    const now = this.#deps.now();
+    const decision = this.#livePlan.consider(counts, now, force);
+    let wait = decision.wait;
+    if (decision.send) {
+      if (!link.activity(counts)) return;
+      this.#livePlan.sent(counts, now);
+      wait = this.#livePlan.after(counts);
+    }
+    if (wait === null) return;
+    const generation = this.#generation;
+    this.#liveTimer = this.#timers.set(() => {
+      this.#liveTimer = null;
+      if (generation === this.#generation) this.#maybeLive();
+    }, wait);
+  }
+
+  /** A phone's `notify` (serve.ts): its push address, or the iPhone app's APNs token and environment (item 241) with its
+   *  Live Activity tokens (item 242), kept and handed to the relay, or forgotten with null. Each is taken only by the rule
+   *  the relay checks: an address on a known push service, tokens of lower-case hex for sandbox or production. New Live
+   *  Activity tokens are followed by the counts at once, so an activity started by push shows the counts of now as soon
+   *  as its token comes. */
   #notify(deviceId: string, target: NotifyTarget | null): string | null {
     if (!this.#vault?.has(deviceId)) return "unknown_device";
     let next: PushTarget | null = null;
@@ -1003,7 +1056,7 @@ export class RemoteMac {
       next = target;
     } else if (target !== null) {
       if (!apnsTargetOk(target)) return "push_token";
-      next = { token: target.token, env: target.env };
+      next = apnsTargetOf(target);
     }
     const book = this.#pushes.read();
     const before = book[deviceId] ?? null;
@@ -1013,6 +1066,7 @@ export class RemoteMac {
       this.#pushes.write(book);
       this.#tellRelay(deviceId, before, next);
       this.#changed();
+      if (next !== null && typeof next !== "string" && (next.start || next.activity)) this.#maybeLive(true);
     }
     return null;
   }
