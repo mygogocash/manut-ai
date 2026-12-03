@@ -411,7 +411,9 @@ fn gh_check_state(c: &Value) -> &'static str {
     }
 }
 
-fn gh_checks(v: &Value) -> Option<(Checks, Vec<Check>)> {
+/// A pull request's checks from `statusCheckRollup`: the counts (a skipped check counts as passed) and the list. None when the answer
+/// has no such list, which is an unknown and never "no checks" (item 251g reads it so; `gh_item` reads it as none).
+pub(crate) fn gh_checks(v: &Value) -> Option<(Checks, Vec<Check>)> {
     let rows = v.get("statusCheckRollup")?.as_array()?;
     let mut sum = Checks::default();
     let mut list = Vec::new();

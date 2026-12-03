@@ -9,6 +9,7 @@
 //    with a branch of its own and the cache is stale; a failed read is not tried again within the same time). Nothing is written
 //    to GitHub or GitLab; the call is one Tasks makes.
 // The cache lives in memory: a pull request's state is not something to show from last week.
+// What the host says of one request by number (item 251g) is kept apart, from `readReady` below, and is set by nothing above.
 //
 // A request is known by the repository its branch is in and the branch's name, never the name alone (item 86): anyone can open a
 // pull request from a fork on a branch named like a lane's (`kit/<words>`, public once pushed), and that request must never stand
@@ -16,10 +17,10 @@
 // this repository; any other is kept under its own, which no lane looks up.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { taskHost, type TaskHost } from "./host";
-import type { CliSource, PullRow, TaskChecks, TaskItem, TaskRemote } from "./types";
+import type { CliSource, PullReady, PullRow, TaskChecks, TaskItem, TaskRemote } from "./types";
 import { changes } from "../lib/changes";
 import type { LaneSource } from "../code/laneBranch";
-import { repoOk } from "./types";
+import { completeReady, repoOk } from "./types";
 
 /** A request's head comes from its list's integer, never its head's text or a pasted URL. */
 export const pullNumberOk = (number: number): boolean => Number.isInteger(number) && number > 0 && number <= 999_999_999;
@@ -154,6 +155,90 @@ export async function readPulls(host: TaskHost, source: CliSource, repo: string,
   }
 }
 
+// ---- What the host says of one request (item 251g) --------------------------------------------------------------------------
+// The owner's view offers Merge only for a request the host has said is ready, and said lately (docs/code-editor.md, "The owner's view of
+// Kit's work", "The one button"). What that rule reads is kept here, apart from everything above, because nothing above can stand for
+// it: a list's row has no head commit, its `checks` are null for a request the app noted itself and a total of 0 for one with none,
+// and the repository's one read time is set to now by a note. So each request has an entry of its own, set by `readReady` and by
+// nothing else: never by a list (`notePulls`, `readPulls`), never by the note `Review.tsx` makes of a request it has just opened, and
+// never by `dropPull`. Like the cache above, it lives in memory only.
+
+/** The last read of one request that the host answered. */
+export interface ReadyRead {
+  /** What the host said, as it said it: a null field is unknown, never none. */
+  said: PullReady;
+  /** When the app asked the host (ms since 1970). The read's age counts from here and so does the limit on asking again. The host
+   *  takes at most the shell's 20 seconds to answer, so the read is never older than this says, and never more than that younger. */
+  readAt: number;
+  /** When the app first saw this head commit with this update time (ms): the ask of the read that first showed that pair. Started again
+   *  by a new head and by a new update time, which is how a head that went from A to B and back to A between two reads starts it
+   *  again, since the host moved the update time on the way. Null while the read's head or update time is unknown: nothing is then
+   *  seen, and a later read starts the count at its own ask. */
+  headSince: number | null;
+}
+
+interface KeptReady {
+  read: ReadyRead | null;
+  /** When the app last asked the host about this request, whether it answered or not: the limit counts from here as well, so a read
+   *  that failed is not tried again within `PULLS_MAX_AGE`. */
+  tried: number;
+  /** The last ask failed (the host or the shell refused, or there was no shell), so `read`, if there is one, is older than that ask. */
+  failed: boolean;
+}
+const readies = new Map<string, KeptReady>();
+const readyKey = (source: CliSource, repo: string, number: number) => `${source}:${repo}#${number}`;
+
+/** The last read of request `number` of `repo` that the host answered, or null: never read, or read and refused. A list never gives
+ *  one and neither does the note of a request the app has just opened. It may be old; its age is the caller's to judge from `readAt`. */
+export function readyFor(source: CliSource, repo: string, number: number): ReadyRead | null {
+  return readies.get(readyKey(source, repo, number))?.read ?? null;
+}
+
+/** Whether the app's last ask of the host about this request failed. */
+export function readyFailed(source: CliSource, repo: string, number: number): boolean {
+  return readies.get(readyKey(source, repo, number))?.failed ?? false;
+}
+
+/** Whether a read of this request is due, by the limit `shouldRead` puts on a repository's list: the last answer is `PULLS_MAX_AGE`
+ *  old or more, and so is the last ask, answered or not. */
+export function shouldReadReady(source: CliSource, repo: string, number: number, now: number): boolean {
+  const kept = readies.get(readyKey(source, repo, number));
+  const at = kept?.read?.readAt ?? -Infinity;
+  const tried = kept?.tried ?? -Infinity;
+  return now - at >= PULLS_MAX_AGE && now - tried >= PULLS_MAX_AGE;
+}
+
+/** When the pair (`said`'s head, `said`'s update time) was first seen, given the read before it. */
+function firstSeen(before: ReadyRead | null, said: PullReady, now: number): number | null {
+  if (said.head === null || said.updated === null) return null;
+  if (before && before.headSince !== null && before.said.head === said.head && before.said.updated === said.updated) return before.headSince;
+  return now;
+}
+
+/** Ask the host what it says of request `number` of `repo`, if `shouldReadReady` says so, and keep the answer with the time of the ask.
+ *  Of that one request by number and never of the list, so a request no list shows is read the same way. Once for a request in
+ *  `PULLS_MAX_AGE`, whoever asks, and a failed read is not tried again within it; the last answer, if any, stays as it was and
+ *  `readyFailed` says that the later ask failed. A name or a number the shell would refuse is never sent. Nothing is shown from here. */
+export async function readReady(host: TaskHost, source: CliSource, repo: string, number: number, now: number): Promise<void> {
+  if (!pullLaneSource(source, repo, number)) return;
+  if (!shouldReadReady(source, repo, number, now)) return;
+  const key = readyKey(source, repo, number);
+  // the ask is counted before the answer comes, so a second lane asking for the same request meanwhile makes no second call
+  const asked = readies.get(key);
+  readies.set(key, { read: asked?.read ?? null, tried: now, failed: asked?.failed ?? false });
+  try {
+    if (!host.ready) throw new Error("no_shell");
+    // a field the answer lacks is null, never undefined and never a default: an unknown cannot be read as a "no" by a caller that
+    // forgot to ask whether it was said
+    const said = completeReady(await host.ready(source, repo, number));
+    const before = readies.get(key)?.read ?? null;
+    readies.set(key, { read: { said, readAt: now, headSince: firstSeen(before, said, now) }, tried: now, failed: false });
+  } catch {
+    readies.set(key, { read: readies.get(key)?.read ?? null, tried: now, failed: true });
+  }
+  bump();
+}
+
 const remotes = new Map<string, Promise<TaskRemote | null>>();
 /** The repository the folder `cwd` is a clone of (its `.git/config`), asked once per folder. */
 export function remoteOf(host: Pick<TaskHost, "remote">, cwd: string): Promise<TaskRemote | null> {
@@ -214,6 +299,7 @@ export function resetPulls(): void {
   known.clear();
   merged.clear();
   asked.clear();
+  readies.clear();
   remotes.clear();
   bump();
 }
