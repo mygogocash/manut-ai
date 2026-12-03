@@ -3196,7 +3196,9 @@ finds it now, and again when git names another top folder. It adds the lane's fo
 project once more, with one git process started in it: that process must name the project's real path as its top folder, and the
 lane's folder must name the git folder that process names (git writes the real path of the git folder it used into the lane's
 folder, so a link swapped back already is seen too; and one read leaves no moment between two looks for a link to come and go,
-which CodeRabbit found on #280). Otherwise the folder and its branch are taken back from the repository git made them in,
+which CodeRabbit found on #280). That git folder must also be the repository the lane's record names, which is read by the
+project's path before git runs: a link there only for that read, gone again before git made the lane, would leave a lane its
+project could neither list nor remove. Otherwise the folder and its branch are taken back from the repository git made them in,
 nothing of that repository is checked out or run in it, and the run is kept as skipped: "Its project folder was replaced by a
 link while its lane was being made, so nothing ran." (`swapped`). A folder git will not let go of there (one locked meanwhile,
 say) stays with its record, which then names the repository git made it in (`record_made_in`). So does a branch git will not
@@ -3340,8 +3342,11 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 ## Left for later
 
 - From item 91 (Workflows): on Windows a disk's top is known only as a drive's root (no mount check), untried; so is item 235's
-  comparison of a workflow lane's git folder without Windows' `\\?\` prefix (`lane.rs` `still_the_project`). Item 235 closed the
-  other two: the allowance is the shell's own file, and a workflow's project is checked again once git has made the lane's folder.
+  comparison of a workflow lane's git folder without Windows' `\\?\` prefix (`lane.rs` `still_the_project`). A project on a
+  network share (`\\server\share\...`) gets no workflow there: `plain` strips only a drive's `\\?\`, so a share's real path
+  keeps the `\\?\UNC\` form, which is neither the path written (`link` at Allow) nor the top folder git names (`swapped` as
+  the lane is made). Item 235 closed the other two: the allowance is the shell's own file, and a workflow's project is checked
+  again once git has made the lane's folder.
   What stays (item 235): a program of the person's can write the shell's file as it can any of their files (the dial asks before
   an agent writes under `~/.manut`), and a script in the page can still ask the shell to allow a file, though only as it is in the
   folder and only with a project the shell's own check passes. Every look at the project is by its path, so what reads it by
@@ -3351,9 +3356,12 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   as any lane's do, though the lane is then refused. A refused lane git would not take back from a swapped-in repository is
   out of sight until that repository is open in the app: showing it with the project its run started from would put git work
   in a repository the person did not choose behind a list they did open. And its record is written before git runs and
-  rewritten after (`record_made_in`): an app stopped in between, or a rewrite that fails, leaves it naming the project's
-  repository, so a folder that stayed is listed with the project and its removal refused (`not_a_lane`), and a branch that
-  stayed is out of sight once the record goes.
+  rewritten after (`record_made_in`): an app stopped in between, a folder whose repository git cannot name, or a rewrite
+  that fails, leaves it naming the repository read before git ran (the project's, unless a link was there then), so a folder
+  that stayed is listed there and its removal refused (`not_a_lane`), and a branch that stayed is out of sight once the record
+  goes. For any lane, a branch git made before it refused a folder that appeared in the lane's place (`already exists`) stays,
+  with no record, when git will not delete it: a record there would name that folder, which is not the lane's, so the page
+  would list someone else's folder as a lane.
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):

@@ -80,7 +80,8 @@ const SUBMODULES_MAX: usize = 100;
 pub(crate) static WRITING: Mutex<()> = Mutex::new(());
 
 /// A test's own step at a named moment between one of the app's reads and the write it allows (`checked`: a workflow's project
-/// looked at, nothing read in it yet; `claimed`: a lane's folder name taken, git not run yet; `added`: a lane's folder made
+/// looked at, nothing read in it yet; `topped`: its top folder looked at by git, the repository its lane's record names not
+/// read yet; `claimed`: a lane's folder name taken, git not run yet; `added`: a lane's folder made
 /// with nothing checked out yet; `fetched`: the automatic pull's fetch done, its one write still to come), standing in for
 /// another process writing the repository's shared config, or swapping a folder for a link, in that moment. Nothing at all
 /// outside a test.
@@ -158,9 +159,9 @@ pub struct Start {
     /// Item 235: a workflow's lane, the project's real path as its run checked it (workflows.rs `project`); empty for every other
     /// lane. Set, the lane is made only from that very folder as it still is: `cwd` must be it, the run's check must still say
     /// so before anything is made, and git must name it as the repository's top folder. Once git has made the lane's folder,
-    /// with nothing checked out yet, the project is checked again and the folder must be a worktree of the repository there
-    /// ([`still_the_project`]). So a folder swapped for a link between the run's check and git making the lane makes no lane,
-    /// and nothing of another repository is written or run in it: the answer is [`SWAPPED`].
+    /// with nothing checked out yet, the project is checked again and the folder must be a worktree of the repository there,
+    /// the one its record names ([`still_the_project`]). So a folder swapped for a link between the run's check and git making
+    /// the lane makes no lane, and nothing of another repository is written or run in it: the answer is [`SWAPPED`].
     #[serde(default)]
     pub checked: String,
 }
@@ -172,18 +173,22 @@ pub const SWAPPED: &str = "swapped";
 /// folder is now: the project is still that real path, a repository's top folder, and the git folder the lane's folder names is
 /// that project's git folder, both read at once ([`project_git_dir`]). Git writes the real path of the git folder it used into
 /// the lane's folder, so a folder swapped for a link to another repository is seen whether the link is still there (git names
-/// another top folder) or was swapped back already (the git folders differ). When it does not belong, the answer carries the
-/// git folder the lane's folder names (None when git cannot say), so the lane can be taken back from the repository it was
+/// another top folder) or was swapped back already (the git folders differ). That git folder must also be `repo`, the
+/// repository the lane's record names, which was read by the project's path before git ran: a link there only while it was
+/// read, and gone again before git made the folder, would leave a lane made in the project whose record names another
+/// repository, so the project would not list it and its removal would be refused. When it does not belong, the answer carries
+/// the git folder the lane's folder names (None when git cannot say), so the lane can be taken back from the repository it was
 /// really made in.
-fn still_the_project(git: &Git, checked: &str, wt: &Path) -> Result<(), Option<PathBuf>> {
+fn still_the_project(git: &Git, checked: &str, wt: &Path, repo: &Path) -> Result<(), Option<PathBuf>> {
     let made_in = git.common_dir(wt);
     #[cfg(test)]
     between::at("rechecked", Path::new(checked));
     // `common_dir` canonicalizes, which on Windows adds the verbatim prefix (`\\?\C:\...`) that neither the checked path nor
     // git's own answer has, so the git folder is compared without it, as the project check compares the project (CodeRabbit
-    // on #280). The answer keeps the canonical path, as every record's repository is written.
+    // on #280). The answer keeps the canonical path, as every record's repository is written, and is compared with the
+    // record's as it is.
     let compared = made_in.clone().map(crate::workflows::plain);
-    if compared.is_some() && project_git_dir(git, checked) == compared {
+    if compared.is_some() && project_git_dir(git, checked) == compared && made_in.as_deref() == Some(repo) {
         Ok(())
     } else {
         Err(made_in)
@@ -1298,6 +1303,8 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
     if !start.checked.is_empty() && (top != Path::new(&start.checked) || !prefix.is_empty()) {
         return Err(SWAPPED.into());
     }
+    #[cfg(test)]
+    between::at("topped", cwd);
     // a folder the branch does not hold (one git ignores, or only new files) would not be in the lane's folder
     if !prefix.is_empty() && git.line(cwd, &["cat-file", "-t", &format!("{at}:{prefix}")]).as_deref() != Some("tree") {
         return Err("not_committed".into());
@@ -1397,9 +1404,10 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         // a step after the checkout may fail the command (or a slow one be stopped): what matters is whether the folder is
         // there, on the lane's branch
         if git_branch::branch(&wt) == *name {
-            // Item 235: a workflow's project checked again now that git has made the lane's folder, which is still empty
+            // Item 235: a workflow's project checked again now that git has made the lane's folder, which is still empty, and
+            // with it the repository the lane's record names
             if !start.checked.is_empty() {
-                if let Err(made_in) = still_the_project(&git, &start.checked, &wt) {
+                if let Err(made_in) = still_the_project(&git, &start.checked, &wt, &repo) {
                     // taken back from the repository git made it in, which the project's path may no longer lead to. A folder
                     // that stays keeps its record, which then names that repository ([`record_made_in`]); one whose repository
                     // git cannot name stays with its record as written, as any folder not shown to be this call's does.
@@ -2790,7 +2798,9 @@ pub(crate) mod tests {
     /// again once the folder is there and before anything is checked out into it: the lane is refused, none of the other
     /// repository's files is written (its filter never runs), and the folder, its branch and its record are taken back from the
     /// repository git made them in. The same when the link was swapped back already by then, which only the git folder the
-    /// lane's folder names shows. With nothing swapped, the lane is made from the project as before, its files checked out.
+    /// lane's folder names shows; and whether the link came just after git looked at the top folder, so the lane's record names
+    /// the other repository too and only the project's own read tells, or once the record was written. With nothing swapped,
+    /// the lane is made from the project as before, its files checked out.
     #[cfg(unix)]
     #[test]
     fn a_workflows_lane_whose_project_is_swapped_for_a_link_as_git_makes_it_is_refused_and_taken_back() {
@@ -2798,10 +2808,10 @@ pub(crate) mod tests {
         let (other, marker) = another_repository(&home, &d);
         let aside = home.join("code").join("web-app-aside");
         let start = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
-        for back in [false, true] {
+        for (moment, back) in [("topped", false), ("topped", true), ("claimed", false), ("claimed", true)] {
             let (dd, aa, oo) = (d.clone(), aside.clone(), other.clone());
             between::set(Some(Box::new(move |step, _| match step {
-                "claimed" => swap_in(&dd, &aa, &oo),
+                s if s == moment => swap_in(&dd, &aa, &oo),
                 "added" if back => swap_back(&dd, &aa),
                 _ => {}
             })));
@@ -2810,13 +2820,13 @@ pub(crate) mod tests {
             if !back {
                 swap_back(&d, &aside);
             }
-            assert_eq!(got, Err(SWAPPED.to_string()), "swapped back: {back}");
-            assert!(!marker.exists(), "swapped back: {back}: a file of the other repository was checked out");
-            assert!(!home.join(".manut/lanes/web-app/nightly").exists(), "swapped back: {back}: the folder stayed");
-            assert!(!home.join(".manut/lanes/web-app/nightly.json").exists(), "swapped back: {back}: the record stayed");
+            assert_eq!(got, Err(SWAPPED.to_string()), "{moment}, swapped back: {back}");
+            assert!(!marker.exists(), "{moment}, swapped back: {back}: a file of the other repository was checked out");
+            assert!(!home.join(".manut/lanes/web-app/nightly").exists(), "{moment}, swapped back: {back}: the folder stayed");
+            assert!(!home.join(".manut/lanes/web-app/nightly.json").exists(), "{moment}, swapped back: {back}: the record stayed");
             for repo in [&d, &other] {
-                assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "swapped back: {back}: a branch stayed in {repo:?}");
-                assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "swapped back: {back}");
+                assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "{moment}, swapped back: {back}: a branch stayed in {repo:?}");
+                assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "{moment}, swapped back: {back}");
             }
         }
         let made = make_with(&home, &d, &names(&["kit/nightly"]), &start).unwrap();
@@ -3004,7 +3014,8 @@ pub(crate) mod tests {
 
     /// Item 235 (CodeRabbit on #280): the link is swapped back as git finishes, so the project is its own folder again, and in
     /// again just before its git folder is read, so a read of the git folder by the path alone would find the repository the
-    /// lane was really made in and pass it. The git folder is read by one git process that must name the project as its top
+    /// lane was really made in and pass it. The link was there from just after git looked at the top folder, so the lane's
+    /// record names that repository too. The git folder is read by one git process that must name the project as its top
     /// folder, so the link is seen there: the lane is refused and taken back, and none of the other repository's files is
     /// checked out. The same when the link leads to a linked worktree of that repository, whose git folder git names as a
     /// whole real path, which the top folder alone tells from the project's.
@@ -3023,7 +3034,7 @@ pub(crate) mod tests {
         for to in [&other, &linked] {
             let (dd, aa, oo) = (d.clone(), aside.clone(), to.clone());
             between::set(Some(Box::new(move |step, _| match step {
-                "claimed" | "rechecked" => swap_in(&dd, &aa, &oo),
+                "topped" | "rechecked" => swap_in(&dd, &aa, &oo),
                 "added" => swap_back(&dd, &aa),
                 _ => {}
             })));
@@ -3037,6 +3048,42 @@ pub(crate) mod tests {
                 assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "a link to {to:?}: {repo:?}");
             }
             assert_eq!([worktrees(&d), worktrees(&other)], before, "a link to {to:?}");
+        }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235: the project's path leads to another repository only while the repository the lane's record names is read, just
+    /// after git looked at the top folder, and back before git makes the lane. So git makes the lane in the project, from its
+    /// own files, but the record names the other repository: the project would not list the lane, and its removal would be
+    /// refused (`not_a_lane`). The lane is refused, and its folder, branch and record are taken back from the project, where
+    /// git made them; nothing stays in either repository.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflows_lane_is_refused_when_its_record_names_another_repository_than_the_one_git_made_it_in() {
+        let Some((home, d)) = repo("swapped-record") else { return };
+        let (other, marker) = another_repository(&home, &d);
+        let aside = home.join("code").join("web-app-aside");
+        let start = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        let rec_path = home.join(".manut/lanes/web-app/nightly.json");
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(None::<PathBuf>));
+        let (dd, aa, oo, rr, s) = (d.clone(), aside.clone(), other.clone(), rec_path.clone(), seen.clone());
+        between::set(Some(Box::new(move |step, _| match step {
+            "topped" => swap_in(&dd, &aa, &oo),
+            "claimed" => {
+                swap_back(&dd, &aa);
+                *s.borrow_mut() = read_record(&rr).map(|r| PathBuf::from(r.repo));
+            }
+            _ => {}
+        })));
+        let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+        between::set(None);
+        assert_eq!(seen.borrow().as_deref(), Some(other.join(".git").canonicalize().unwrap().as_path()), "the record named the project's repository");
+        assert_eq!(got, Err(SWAPPED.to_string()));
+        assert!(!marker.exists(), "a file of the other repository was checked out");
+        assert!(!home.join(".manut/lanes/web-app/nightly").exists() && !rec_path.exists());
+        for repo in [&d, &other] {
+            assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "{repo:?}");
+            assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "{repo:?}");
         }
         let _ = fs::remove_dir_all(home);
     }
