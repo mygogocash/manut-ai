@@ -183,16 +183,42 @@ fn still_the_project(git: &Git, checked: &str, wt: &Path, repo: &Path) -> Result
     let made_in = git.common_dir(wt);
     #[cfg(test)]
     between::at("rechecked", Path::new(checked));
-    // `common_dir` canonicalizes, which on Windows adds the verbatim prefix (`\\?\C:\...`) that neither the checked path nor
-    // git's own answer has, so the git folder is compared without it, as the project check compares the project (CodeRabbit
-    // on #280). The answer keeps the canonical path, as every record's repository is written, and is compared with the
-    // record's as it is.
-    let compared = made_in.clone().map(crate::workflows::plain);
+    // `common_dir` canonicalizes, which on Windows adds the verbatim prefix that neither the checked path nor git's own answer
+    // has, so the git folder is compared as git writes it ([`as_git_writes`], CodeRabbit on #280). The answer keeps the
+    // canonical path, as every record's repository is written, and is compared with the record's as it is.
+    let compared = made_in.clone().map(as_git_writes);
     if compared.is_some() && project_git_dir(git, checked) == compared && made_in.as_deref() == Some(repo) {
         Ok(())
     } else {
         Err(made_in)
     }
+}
+
+/// Item 235: a canonical path as git itself writes it, so a workflow lane's git folder compares with git's answer for the
+/// project's. On Windows that is without the verbatim prefix `canonicalize` adds: a drive's (`\\?\C:\...`) and a network
+/// share's (`\\?\UNC\server\share\...`, which git writes `//server/share/...`). A local project's `.git` can be a file that
+/// names a git folder on a share, which the project check does not rule out (CodeRabbit on #280): compared with the prefix,
+/// its lanes would all be refused as [`SWAPPED`]. A project folder on a share is still refused at Allow, by the project check's
+/// own comparison (`workflows.rs` `plain`), which takes off a drive's prefix only. Elsewhere the path is as it is.
+fn as_git_writes(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = without_verbatim(&p.to_string_lossy()) {
+            return PathBuf::from(s);
+        }
+    }
+    p
+}
+
+/// The text of a Windows path without its verbatim prefix (`\\?\C:\x` is `C:\x`, and `\\?\UNC\server\share\x` is
+/// `\\server\share\x`), or None for any other text. Plain text, so its test runs on every system.
+#[cfg(any(windows, test))]
+fn without_verbatim(s: &str) -> Option<String> {
+    let rest = s.strip_prefix(r"\\?\")?;
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    (rest.as_bytes().get(1) == Some(&b':')).then(|| rest.to_string())
 }
 
 /// Item 235: the git folder of the project at `checked` (a real path, as its run checked it), read by one git process: the top
@@ -3086,6 +3112,24 @@ pub(crate) mod tests {
             assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "{repo:?}");
         }
         let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): on Windows `canonicalize` writes a path with a verbatim prefix, a drive's or a network
+    /// share's, which git does not write, so a workflow lane's git folder is compared without it; a local project whose git
+    /// folder is on a share is not refused for the prefix alone. Any other text is left as it is. The text is plain, so this
+    /// runs on every system, though only Windows takes the prefix off.
+    #[test]
+    fn a_lanes_git_folder_is_compared_without_windows_verbatim_prefix_on_a_drive_and_on_a_share() {
+        assert_eq!(without_verbatim(r"\\?\C:\Users\me\shop\.git").as_deref(), Some(r"C:\Users\me\shop\.git"));
+        assert_eq!(without_verbatim(r"\\?\UNC\server\share\shop.git").as_deref(), Some(r"\\server\share\shop.git"));
+        for other in [r"C:\Users\me\shop\.git", r"\\server\share\shop.git", r"\\?\Volume{0b1e}\shop\.git", r"\\?\", "/home/me/shop/.git", ""] {
+            assert_eq!(without_verbatim(other), None, "{other}");
+        }
+        // elsewhere a backslash is part of a name, so nothing is taken off
+        #[cfg(not(windows))]
+        for p in ["/home/me/shop/.git", r"\\?\C:\Users\me\shop\.git"] {
+            assert_eq!(as_git_writes(PathBuf::from(p)), PathBuf::from(p));
+        }
     }
 
     /// Item 235: a workflow's lane is refused before git reads anything when its project is not, as it is now, the folder its

@@ -3433,11 +3433,13 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 ## Left for later
 
 - From item 91 (Workflows): on Windows a disk's top is known only as a drive's root (no mount check), untried; so is item 235's
-  comparison of a workflow lane's git folder without Windows' `\\?\` prefix (`lane.rs` `still_the_project`). A project on a
-  network share (`\\server\share\...`) gets no workflow there: `plain` strips only a drive's `\\?\`, so a share's real path
-  keeps the `\\?\UNC\` form, which is neither the path written (`link` at Allow) nor the top folder git names (`swapped` as
-  the lane is made). Item 235 closed the other two: the allowance is the shell's own file, and a workflow's project is checked
-  again once git has made the lane's folder.
+  comparison of a workflow lane's git folder as git writes it, without Windows' verbatim prefix, a drive's or a network share's
+  (`lane.rs` `as_git_writes`; only its text mapping is tested, on every system). So, by the code's reading, a local project
+  whose `.git` file names a git folder on a share gets its lanes. A project folder on a share (`\\server\share\...`) gets no
+  workflow there: the project check's `plain` strips only a drive's `\\?\`, so a share's real path keeps the `\\?\UNC\` form,
+  which is neither the path written (`link` at Allow) nor the top folder git names (`swapped` as the lane is made). Item 235
+  closed the other two: the allowance is the shell's own file, and a workflow's project is checked again once git has made the
+  lane's folder.
   What stays (item 235): a program of the person's can write the shell's file as it can any of their files (the dial asks before
   an agent writes under `~/.manut`), and a script in the page can still ask the shell to allow a file, though only as it is in the
   folder and only with a project the shell's own check passes. Every look at the project is by its path, so what reads it by
