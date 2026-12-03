@@ -467,9 +467,43 @@ program is known to take harmlessly (`KNOWN` in `src/code/command.ts`), and any 
   `--debug-port` and `--debug-brk` make any check ask, in any runner and in what a script is handed.
 
 None of the 221 everyday commands changed. Not yet on a list: the reads that item 112 checked against their manuals
-(cat, ls, head, diff and the like), git's, gh's, docker's, kubectl's, terraform's and helm's reads, the words
-`cargo test` hands its test binary after `--`, and jq and yq; their deny-lists and the option-value check above still
-apply.
+(head, diff and the like; cat and ls have lists since item 234, below), the words `cargo test` hands its test binary
+after `--`, and jq and yq; their deny-lists and the option-value check above still apply.
+
+#### The everyday reads, on lists of their own (item 234)
+
+cat, ls and the reads of git, gh, docker, kubectl, terraform and helm went alone with any option but the few each
+reading looked for. Item 220's audit, and a reading of each program's own documentation, found options among the rest
+that run a program the person's settings name, print the environment, read a file no path check reaches, or reach
+another computer. So each read is now read from a list of the options its program takes harmlessly, as item 116 did for
+the checks, and any other option asks (`apps/desktop/src/code/command/reads.ts`; `docs/decisions/234-ask-holes.md` says
+which options were left out, and why).
+
+- **From the documentation on this Mac.** cat and ls from macOS's own manuals (BSD's, so GNU's long options ask), git
+  2.54's manual pages and each subcommand's `-h`, the `--help` of gh 2.103.3, docker 29.9.3 with Compose 5.7.1, kubectl
+  1.36.1 and terraform 1.15.5, and helm, which is not installed there, from its flag definitions in its source. podman
+  and OpenTofu were not installed to read, so they have no list, and with any option they ask.
+- **Left out.** git's `--ext-diff`, `--textconv`, `--filters`, `--show-signature` and `--alternate-refs`, each of which
+  runs a program the person's settings name, and `--remerge-diff` and `--diff-merges`, which redo a merge and so run its
+  driver; `git help -m`, `-w` and `-i`, which start a viewer; gh's `--allow-escape-sequences`; `docker logs --details`
+  and compose config's `--environment` and `--resolve-image-digests`; kubectl's `--show-secrets`, `diff -k` (a
+  kustomization's remote bases), another identity, a key on the line, `--insecure-skip-tls-verify` and `-v`; terraform's
+  `-state`; helm's `--dependency-update`, `--enable-dns`, `--set-file`, `--post-renderer-args` and `--name-template`,
+  which is rendered with sprig's `env`.
+- **Values looked at beside the lists.** gh's `--jq` is a jq given gh's environment, so a filter with `$ENV` or `env`
+  asks, as jq's own does. kubectl's `-o go-template-file`, `templatefile`, `jsonpath-file` and `custom-columns-file`
+  print the file they read, named behind a second `=` (`--output=go-template-file=/…`) that no path check reaches. A git
+  format with a `%G` placeholder (a log's, or shortlog's `--group=format:`, `%+G?` and its `-` and space forms too) or
+  for-each-ref's `%(signature)` or `%(*signature)` (a branch or tag listing), and a listing's `--sort` by the signature
+  (`signature:grade`, `-signature`, `v:signature`, `*signature`), checks a signature with gpg. Each asks.
+- **A `--no-` form counts only as written.** Several are options of their own (`git diff --no-index`), and pflag, which
+  gh, docker, kubectl and helm use, takes none it was not given.
+- **git reflog's newer subcommands.** `reflog drop` removes a ref's whole log and `reflog write` adds an entry; only
+  `expire` and `delete` were looked for. Now the one is a delete and the other a change.
+
+`command.reads.test.ts` holds a table per program, each command with the verdict Kit's dial must give it at Asks every
+time: each of its 84 ask rows went alone on the deny-lists, and the plain rows beside them read as they did. Each
+mutant of the lists fails it: an option dropped, a list that takes any option, a program read by its last word.
 
 #### The folder a session's commands run in (item 116)
 
