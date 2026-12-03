@@ -18,7 +18,18 @@ const rowsOf = (html: string) => [...html.matchAll(/<div role="treeitem"([^>]*)>
   attr: (name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(m[1])?.[1] ?? null,
 }));
 const byPath = (html: string, path: string) => rowsOf(html).find((r) => r.attr("data-path") === path)!;
-const text = (html: string) => html.replace(/<[^>]*>/g, "");
+/** The words of the markup, its tags dropped. It scans and does not replace: dropping a tag with a replace can join the text on either side of
+ *  it into a new tag, which code scanning flags, and a scan has no such case. React escapes a "<" in a path, so no word here holds a raw one. */
+const text = (html: string) => {
+  let out = "";
+  let inTag = false;
+  for (const ch of html) {
+    if (ch === "<") inTag = true;
+    else if (ch === ">" && inTag) inTag = false;
+    else if (!inTag) out += ch;
+  }
+  return out;
+};
 
 describe("the lane's files drawn as a tree", () => {
   it("is a tree of rows, each saying its level, its place among its siblings and whether it is open", () => {
