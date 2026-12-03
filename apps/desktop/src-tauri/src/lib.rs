@@ -1776,6 +1776,24 @@ async fn lane_review(worktree: String) -> Result<lane_diff::LaneReview, String> 
     tauri::async_runtime::spawn_blocking(move || lane_diff::review(&home, &worktree)).await.map_err(|e| e.to_string())?
 }
 
+/// What changed in the developer's own folder since a session that works there began (item 249): the same read as `lane_diff`,
+/// for a session that has no lane. `since` is when the session began, in seconds since 1970. Only reads. Null when there is
+/// nothing to read (no repository, no git, no commit yet): the page then shows what the chat's events say. A lane's own folder
+/// is refused (`a_lane`): `lane_diff` reads those, from the lane's record.
+#[tauri::command]
+async fn folder_diff(dir: String, since: u64) -> Result<Option<lane_diff::LaneDiff>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_diff::read_own(&home, &dir, since)).await.map_err(|e| e.to_string())?
+}
+
+/// The same folder as sections for the pane's review: the work not committed yet and each commit made since the session began
+/// (lane_diff.rs `review_own`). Only reads; the same checks and caps as `folder_diff`.
+#[tauri::command]
+async fn folder_review(dir: String, since: u64) -> Result<Option<lane_diff::LaneReview>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_diff::review_own(&home, &dir, since)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn lane_files(worktree: String) -> Result<lane_files::Files, String> {
     let home = user_home()?;
@@ -2738,6 +2756,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_find_files,
         lane_file_editor,
         lane_review,
+        folder_diff,
+        folder_review,
         lane_remote,
         chat_close_all,
         buddy_start,
