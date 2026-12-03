@@ -241,30 +241,41 @@ export function liveEndNow(fields: LiveFields, now: number): LivePush | null {
   return { token: current.liveToken, event: "end", times: { staleAt: staleBy(now, ends), dismissAt: now - AT_ONCE_SECONDS } };
 }
 
-/// What the relay keeps for one device that the rules below read: its Live Activity fields and its APNs device token.
-export type LiveDevice = LiveFields & { readonly pushToken?: string };
+/// What the relay keeps for one device that the rules below read: its Live Activity fields, and its APNs device token
+/// with that token's environment.
+export type LiveDevice = LiveFields & { readonly pushToken?: string; readonly pushEnv?: string };
+
+/// The registration a push was decided for: a device token in its environment. Another device token or environment is
+/// another registration (relay-object.ts `setPushToken`, `liveAnew`).
+export type LiveOwner = { readonly token: string; readonly env: string };
+
+/// Whether `device` is still the registration `owner` names.
+export function liveRegistered(device: LiveDevice | undefined, owner: LiveOwner): boolean {
+  return device?.pushToken === owner.token && device.pushEnv === owner.env;
+}
 
 /// The push that goes, if any, once its provider token is in hand (relay-object.ts `sendLive`), for `push` decided at
-/// `now` for the device token `owner` (null for `revoke`'s own end) and `device` as the relay keeps it then (undefined
+/// `now` for the registration `owner` (null for `revoke`'s own end) and `device` as the relay keeps it then (undefined
 /// once unpaired). The Mac may have unpaired the phone, turned its switch off, registered it anew or handed other
 /// activity tokens while the provider token came:
 ///
 /// - An end always goes, since ending is what each of those wants of an activity. An end decided just before an unpair
 ///   has already spent its token, so `revoke` found none to end itself: it goes off the Lock Screen at once, as
 ///   `revoke`'s own end does.
-/// - A start goes only while the device still has the device token it was decided for, so an unpaired phone, or one
-///   whose switch went off, is shown nothing more; and only while all that decided it still holds: its own hold
+/// - A start goes only while the device is still the registration it was decided for, the same device token in the
+///   same environment, so an unpaired phone, or one whose switch went off, is shown nothing more, and nothing goes to
+///   an environment the device has left; and only while all that decided it still holds: its own hold
 ///   (`livePushed`) still the one set when it was decided, no count since saying the work is done (`liveDone`), the
 ///   same push-to-start token (Apple: a replaced one is not to be used), and no activity token. An activity token that
 ///   came meanwhile, even one taken away since, or an end's token given back, means an activity is there already, and
 ///   a second start would show two.
-/// - An update goes only while the device has that device token too, and that activity token, not taken away
+/// - An update goes only while the device is that registration too, and has that activity token, not taken away
 ///   (`liveHeld`): one the app took away belongs to an activity it is ending.
-export function liveDispatch<P extends LivePush>(push: P, owner: string | null, device: LiveDevice | undefined, now: number): P | null {
+export function liveDispatch<P extends LivePush>(push: P, owner: LiveOwner | null, device: LiveDevice | undefined, now: number): P | null {
   if (push.event === "end") {
     return owner !== null && device === undefined ? { ...push, times: { ...push.times, dismissAt: now - AT_ONCE_SECONDS } } : push;
   }
-  if (owner !== null && device?.pushToken !== owner) return null;
+  if (owner !== null && !liveRegistered(device, owner)) return null;
   if (push.event === "start" && (device?.livePushed !== now || device.liveDone !== undefined || device.liveStart !== push.token ||
     device.liveToken !== undefined)) return null;
   if (push.event === "update" && (device?.liveToken !== push.token || device.liveHeld !== undefined)) return null;
@@ -284,8 +295,9 @@ export const DONE: ActivityContent = { status: "done", needsYou: 0, working: 0 }
 ///   the relay was done with (`liveEnded`): another that came meanwhile, running or ended since, replaced that
 ///   activity, and one no longer counted as ended was taken away. A push-to-start token APNs said was gone meanwhile
 ///   is no activity, and changes nothing here. An update needs nothing, as the next count updates.
-/// - `unsent`, not sent because the device's registration changed while it waited: nothing is given back to a
-///   registration that did not decide it.
+/// - `unsent`, not sent because the device's registration changed while it waited, or answered for a registration the
+///   device has left (relay-object.ts `sendLive`): nothing is given back to, or spent from, a registration that did not
+///   decide it.
 /// - In all three, a start that did not go no longer holds the next one back, if the hold is still this start's own.
 export function liveMissed(fields: LiveFields, push: LivePush, outcome: "gone" | "failed" | "unsent", sentAt: number): LiveFields {
   const out: { -readonly [K in keyof LiveFields]: LiveFields[K] } = { ...fields };

@@ -4,7 +4,7 @@ import { type ActivityContent, type ApnsBindings, type ApnsConfig, type ApnsEnvi
 import { base64UrlDecode } from "./auth";
 import { DELIVERY_ID, HOOK_ASK, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_NOT_KEPT, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
 import { DONE, type LiveFields, type LivePush, activityContent, liveAnew, liveArrive, liveDispatch, liveEndNow, liveFieldsOf, liveMissed,
-  liveRefused, liveStep, liveTokenField, withLive } from "./live-activity";
+  liveRefused, liveRegistered, liveStep, liveTokenField, withLive } from "./live-activity";
 import { RELAY_DIGEST, base64url, relayEnabled, verifyHostHello } from "./relay";
 import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./web-push";
 
@@ -82,8 +82,9 @@ type Attachment = {
 /// live-activity.ts `LiveFields`): its tokens, which belong to the device token's environment, and when its activity began.
 type Device = { tokenHash: string; pushToken?: string; pushEnv?: string; webPush?: string } & LiveFields;
 type Devices = Record<string, Device>;
-/// One Live Activity push on its way (item 242): for which device, on which APNs host, and the device token it was decided
-/// for (`owner`), which it must still be when it goes; null for `revoke`'s end, whose device is already forgotten.
+/// One Live Activity push on its way (item 242): for which device, on which APNs host (`env`), and the device token it
+/// was decided for (`owner`), which in that environment is the registration the device must still be when it goes and
+/// when its answer is settled; null for `revoke`'s end, whose device is already forgotten.
 type LiveOutgoing = LivePush & { id: string; env: ApnsEnvironment; owner: string | null };
 /// A clock hour (hours since 1970) and how many messages of one kind were taken in it: `pushes`, `hookAsks` (item 109a)
 /// and `activities` (item 242).
@@ -719,9 +720,12 @@ export class RelayObject extends DurableObject {
     const now = nowSeconds();
     this.liveLatest = { content, at: now };
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
+    // A device whose start still waits is read too, though the Mac last handed it no token: a count saying the work is
+    // done must mark that start, which would otherwise go should the same push-to-start token come back first.
     const live = Object.keys(devices).filter((id) => {
       const device = devices[id]!;
-      return device.pushToken !== undefined && apnsEnvironment(device.pushEnv) && (device.liveStart !== undefined || device.liveToken !== undefined);
+      return device.pushToken !== undefined && apnsEnvironment(device.pushEnv) &&
+        (device.liveStart !== undefined || device.liveToken !== undefined || device.livePushed !== undefined);
     });
     if (live.length === 0) return;
     const steps = live.map((id) => ({ id, device: devices[id]!, ...liveStep(liveFieldsOf(devices[id]!), content, now) }));
@@ -754,17 +758,19 @@ export class RelayObject extends DurableObject {
   /// The devices are read again once the provider token is in hand, since the Mac may have unpaired a device, or taken
   /// its tokens away or replaced them, while it came; live-activity.ts `liveDispatch` says what still goes: every end
   /// (at once off the Lock Screen when its device was unpaired, since that end had spent the token `revoke` would have
-  /// ended), a start only while the device still has the device token it was decided for (`owner`) and still waits on
-  /// that start (the same push-to-start token, no activity token, and no count since saying the work is done), and an
-  /// update only while it also still has that activity token. `revoke`'s own end has no owner, being for a device
-  /// already forgotten. A start shows the Mac's latest counts (`liveLatest`), which may have come while it waited: it
-  /// is its activity's only push until the app hands that activity's token on. An update and an end show the counts
-  /// that decided them.
+  /// ended), a start only while the device is still the registration it was decided for (`owner`, a device token in
+  /// its environment, `env`) and still waits on that start (the same push-to-start token, no activity token, and no
+  /// count since saying the work is done), and an update only while it also still has that activity token. `revoke`'s
+  /// own end has no owner, being for a device already forgotten. A start shows the Mac's latest counts (`liveLatest`),
+  /// which may have come while it waited: it is its activity's only push until the app hands that activity's token on.
+  /// An update and an end show the counts that decided them.
   ///
-  /// A push that did not go is settled by live-activity.ts `liveMissed` if the device is still there: a token APNs says is
-  /// gone (410) is spent and forgotten, and a start or an end that failed is taken back for the registration that decided
-  /// it, so the Mac's counts sent again try once more. Neither a gone token nor a push that was not sent is a failure the
-  /// Mac is told of: the app hands its tokens again at its next session, and a new registration has counts of its own.
+  /// A push that did not go is settled by live-activity.ts `liveMissed` only while the device is still the registration
+  /// it was decided for: a token APNs says is gone (410) is spent and forgotten, and a start or an end that failed is
+  /// taken back, so the Mac's counts sent again try once more. An answer for a registration the device has left, or for
+  /// `revoke`'s end, settles nothing but a start's own hold: a 410 from an environment the device left says nothing of
+  /// the tokens it has now. Neither a gone token nor a push that was not sent is a failure the Mac is told of: the app
+  /// hands its tokens again at its next session, and a new registration has counts of its own.
   private async sendLive(config: ApnsConfig, pushes: LiveOutgoing[], content: ActivityContent, now: number): Promise<boolean> {
     if (pushes.length === 0) return true;
     const bearer = await providerToken(this.relayEnv, config.keyId);
@@ -773,7 +779,7 @@ export class RelayObject extends DurableObject {
     // does not go, so the latest counts a start shows always say work goes on.
     const latest = this.liveLatest ?? { content, at: now };
     const outcomes = await Promise.all(pushes.map(async (decided) => {
-      const push = liveDispatch(decided, decided.owner, paired[decided.id], now);
+      const push = liveDispatch(decided, decided.owner === null ? null : { token: decided.owner, env: decided.env }, paired[decided.id], now);
       if (push === null) return { ...decided, outcome: "unsent" as const };
       const shown = push.event === "start" ? latest : { content, at: now };
       const request = bearer === null ? null
@@ -785,10 +791,10 @@ export class RelayObject extends DurableObject {
     // Read again: the Mac may have handed new tokens while the pushes were out.
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
     let changed = false;
-    for (const { id, outcome, owner, ...push } of missed) {
+    for (const { id, outcome, owner, env, ...push } of missed) {
       const device = devices[id];
       if (device === undefined || outcome === "sent") continue;
-      const settled = outcome === "failed" && owner !== null && device.pushToken !== owner ? "unsent" : outcome;
+      const settled = owner !== null && liveRegistered(device, { token: owner, env }) ? outcome : "unsent";
       const next = withLive(device, liveMissed(liveFieldsOf(device), push, settled, now));
       if (sameDevice(device, next)) continue;
       devices[id] = next;
@@ -842,9 +848,11 @@ export class RelayObject extends DurableObject {
       now[id] = rest;
       told.push({ t: "webpush", v: 1, id, endpoint: null });
     }
-    for (const { id, token } of goneTokens) {
+    for (const { id, token, env } of goneTokens) {
       const device = now[id];
-      if (device?.pushToken !== token) continue;
+      // Only while the device is still that token in that environment: a 410 from the environment it left says nothing
+      // of the registration it has now.
+      if (device?.pushToken !== token || device.pushEnv !== env) continue;
       const { pushToken: _gone, pushEnv: _env, ...rest } = device;
       // The Live Activity's tokens go with the device token they came beside (item 242).
       now[id] = withLive(rest, {});
