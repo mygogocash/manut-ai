@@ -630,6 +630,7 @@ export class RemoteMac {
           if (state === "ready") this.#maybeLive();
         },
         onPushGone: (device, kind) => this.#pushGone(device, kind),
+        onActivityRefused: () => this.#liveRefused(),
         onHooks: (ids) => this.#onHooks(ids),
         onDelivery: (delivery) => this.#onDelivery(relay, delivery),
         onHookAnswer: (id, answer, ask) => this.#onHookAnswer(id, answer, ask),
@@ -1006,9 +1007,16 @@ export class RemoteMac {
     if (this.#pushPlan.consider(this.#openAsks(), this.#deps.now(), canPush)) link.push(devices);
   }
 
+  /** The relay did not take the last counts, or their push did not go out (item 242): they go again later (live.ts
+   *  `refused`), so an end that did not reach the phone is sent once more. */
+  #liveRefused(): void {
+    this.#livePlan.refused(this.#deps.now());
+    this.#maybeLive();
+  }
+
   /** The iPhone app's Live Activity (item 242, live.ts): the counts go to the relay when they change, on the beat while
    *  work goes on, and at once with `force`, only while a paired phone gave this Mac Live Activity tokens. A send the link
-   *  could not take waits for its `ready`. */
+   *  could not take waits for its `ready`, a forced one included. */
   #maybeLive(force = false): void {
     if (this.#liveTimer !== null) this.#timers.clear(this.#liveTimer);
     this.#liveTimer = null;

@@ -1,7 +1,8 @@
 // When the Mac sends the iPhone app's Live Activity its counts (item 242, live.ts): from the chats' own states, at once
-// the first time, at most every 15 seconds for a change, on the beat while work goes on, and once when it is done.
+// the first time, at most every 15 seconds for a change, on the beat while work goes on, once when it is done, and again
+// after the retry's wait when the relay refused them.
 import { describe, expect, it } from "vitest";
-import { LIVE_BEAT_MS, LIVE_GAP_MS, LivePlan, MAX_LIVE_COUNT, liveCounts } from "./live";
+import { LIVE_BEAT_MS, LIVE_GAP_MS, LIVE_RETRY_MS, LivePlan, MAX_LIVE_COUNT, liveCounts } from "./live";
 import type { ChatSource } from "./project";
 
 const chat = (key: string, working: boolean, open = false): ChatSource => ({
@@ -52,5 +53,31 @@ describe("the Live Activity's plan", () => {
     expect(plan.consider(working, 1, true)).toEqual({ send: true, wait: null });
     plan.reset();
     expect(plan.consider(working, 2)).toEqual({ send: true, wait: null });
+  });
+
+  it("keeps a forced send until one goes, done or not", () => {
+    const plan = new LivePlan();
+    plan.sent(done, 0);
+    // Forced while the relay is away: nothing went, so the next look sends the same done counts once it is back.
+    expect(plan.consider(done, 1, true)).toEqual({ send: true, wait: null });
+    expect(plan.consider(done, 2)).toEqual({ send: true, wait: null });
+    plan.sent(done, 2);
+    expect(plan.consider(done, 3)).toEqual({ send: false, wait: null });
+  });
+
+  it("holds refused counts back for the retry's wait, then sends the counts of then, an end included", () => {
+    const plan = new LivePlan();
+    plan.sent(done, 0);
+    plan.refused(10);
+    // Nothing goes meanwhile, a change or a forced send included.
+    expect(plan.consider(done, 11)).toEqual({ send: false, wait: LIVE_RETRY_MS - 1 });
+    expect(plan.consider(working, LIVE_GAP_MS * 2, true)).toEqual({ send: false, wait: LIVE_RETRY_MS + 10 - LIVE_GAP_MS * 2 });
+    expect(plan.consider(done, 10 + LIVE_RETRY_MS)).toEqual({ send: true, wait: null });
+    plan.sent(done, 10 + LIVE_RETRY_MS);
+    expect(plan.consider(done, 20 + LIVE_RETRY_MS)).toEqual({ send: false, wait: null });
+    // A reset forgets a refusal too.
+    plan.refused(LIVE_RETRY_MS * 2);
+    plan.reset();
+    expect(plan.consider(working, LIVE_RETRY_MS * 2 + 1)).toEqual({ send: true, wait: null });
   });
 });

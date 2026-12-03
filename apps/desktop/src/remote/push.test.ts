@@ -4,7 +4,7 @@
 // Unpair forgets the address and the relay's `revoke` takes it there.
 import { describe, expect, it } from "vitest";
 import type { SourceApproval } from "./project";
-import { LIVE_BEAT_MS, LIVE_GAP_MS } from "./live";
+import { LIVE_BEAT_MS, LIVE_GAP_MS, LIVE_RETRY_MS } from "./live";
 import { PUSH_GAP_MS, PUSH_KEY, PushPlan, localPushStore, memoryPushStore, sameTarget } from "./push";
 import { ToldLedger } from "../lib/askTold";
 import { settle } from "./testkit/clock";
@@ -460,6 +460,45 @@ describe("the iPhone app's Live Activity (item 242)", () => {
     h.remote.publish();
     await settle();
     expect(h.relay.sent("activity")).toHaveLength(sent);
+    session.close();
+  });
+
+  it("sends the counts again after the retry's wait when the relay refused them or their push did not go, an end included", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox", activity: ACTIVITY } });
+    expect(h.relay.sent("activity")).toHaveLength(1);
+    allDone(h);
+    h.clock.advance(LIVE_GAP_MS);
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity").at(-1)).toEqual({ t: "activity", v: 1, needsYou: 0, working: 0 });
+    // The end did not go out: nothing goes for the wait, a change included, and then the counts of then.
+    h.relay.tellMac({ t: "error", v: 1, code: "activity_failed" });
+    await settle();
+    h.chats.chats = h.chats.chats.map((c) => (c.key === "kit" ? { ...c, working: true } : c));
+    h.remote.publish();
+    h.clock.advance(LIVE_RETRY_MS - 1);
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(2);
+    allDone(h);
+    h.clock.advance(1);
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(3);
+    expect(h.relay.sent("activity").at(-1)).toEqual({ t: "activity", v: 1, needsYou: 0, working: 0 });
+    // The relay's hour is spent: the same.
+    h.relay.tellMac({ t: "error", v: 1, code: "activity_limit" });
+    await settle();
+    h.clock.advance(LIVE_RETRY_MS);
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(4);
+    // Taken, done goes no more.
+    h.clock.advance(LIVE_BEAT_MS * 3);
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(4);
     session.close();
   });
 

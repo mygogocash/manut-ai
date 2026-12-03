@@ -98,6 +98,9 @@ export interface LinkEvents {
   /** The relay forgot a device's push address because its push service said it is gone (item 78d), or its APNs token
    *  because APNs said it is no longer active (item 241): `kind` names which, by the relay's message. */
   onPushGone?(device: string, kind: "webpush" | "pushToken"): void;
+  /** Item 242: the relay did not take the last counts for the Live Activity (`activity_limit`), or a push they asked for
+   *  did not go out (`activity_failed`), so they count as not sent (live.ts `refused`). */
+  onActivityRefused?(): void;
   /** Item 109: the webhook addresses the relay keeps for this Mac, at each `ready`; null while it takes none. */
   onHooks?(ids: readonly string[] | null): void;
   /** Item 109: one webhook delivery the relay held for this Mac: its address, the sender's id, its event and when it came. */
@@ -509,6 +512,10 @@ export class RelayLink {
       this.#events.onConfirmed?.(message.id, message.ask as string);
     } else if (message.t === "reverted" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
       this.#events.onReverted?.(message.id, message.ask as string);
+    } else if (message.t === "error" && (message.code === "activity_limit" || message.code === "activity_failed")) {
+      // Item 242: counts that did not reach the phone would leave its Live Activity as it was, an end included, so they go
+      // again later.
+      this.#events.onActivityRefused?.();
     }
     // `error` (`device_limit`, `push_address`, `push_token`, `push_limit`) and anything newer are not acted on: the Mac
     // keeps at most seven phones and a door, checks an address or a token before it sends one, and pushes far less often
