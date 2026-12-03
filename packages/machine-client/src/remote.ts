@@ -27,7 +27,7 @@
 import { MachineTerminal, terminalBytes } from "./terminal";
 import { MachinePreview, PREVIEW_ID } from "./preview";
 import { SIM_ACTIONS, SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimListing, type SimAction, type SimListing } from "./simulators";
-import { answerOption, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
+import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
@@ -56,6 +56,8 @@ export const CLEAR_MS = 15 * 60_000;
 /// How often the list is read again while it is shown and the Mac is connected: the Mac sends events only for a chat
 /// the phone has open.
 export const LIST_MS = 5_000;
+/// The highest count a Live Activity shows, as the relay's (item 242).
+const MAX_ACTIVITY_COUNT = 999;
 /// The wait before dialling again after a drop, doubling from the first to the last.
 export const RETRY_FIRST_MS = 1_000;
 export const RETRY_MAX_MS = 60_000;
@@ -340,9 +342,20 @@ export class MacRemote {
   #notify: NotifyView = { offered: "no", on: false, busy: false, note: null };
   /// Counts the person's turns of the switch, so the session's catch-up never sends an address read before one.
   #notifyTurns = 0;
+  /// Whether a sync runs now, and whether another was asked for meanwhile, or while the switch turned (item 242: a Live
+  /// Activity token that came then), which runs once that ends, reading the target then.
+  #syncing = false;
+  #syncAgain = false;
+  /// Stops listening to the app's Live Activity tokens (item 242).
+  readonly #unwatchLive: (() => void) | null;
 
   constructor(backend: MacBackend) {
     this.#backend = backend;
+    // Item 242: a Live Activity token that changes while a session is open (an activity started by push gave its token,
+    // say) reaches the Mac now, in the same `notify` as the device token, not at the next session.
+    this.#unwatchLive = backend.nativePush?.activity?.watch(() => {
+      if (!this.#disposed) void this.#syncNotify();
+    }) ?? null;
   }
 
   get deviceId(): string | null { return this.#mac?.deviceId ?? null; }
@@ -449,8 +462,11 @@ export class MacRemote {
   }
 
   #setNotify(change: Partial<NotifyView>): void {
+    const wasBusy = this.#notify.busy;
     this.#notify = { ...this.#notify, ...change };
     this.#paired((v) => ({ ...v, notify: this.#notify }));
+    // The switch has turned, by whichever way the turn ended: a sync asked for meanwhile runs now.
+    if (wasBusy && !this.#notify.busy && this.#syncAgain && !this.#disposed) void this.#syncNotify();
   }
 
   /// Tells the Mac this phone's push address or APNs token, or none: "done", "refused" with one the Mac will not take,
@@ -458,7 +474,8 @@ export class MacRemote {
   /// session is open. None goes as `endpoint: null`, which every Mac reads, and takes either kind away.
   async #tellMac(target: PushTarget | null): Promise<"done" | "refused" | "mac" | "later"> {
     if (!this.#link) return "later";
-    const request = target === null || typeof target === "string" ? { t: "notify", endpoint: target } : { t: "notify", apns: { token: target.token, env: target.env } };
+    // An APNs target goes with its Live Activity tokens (item 242), which a Mac from before ignores.
+    const request = target === null || typeof target === "string" ? { t: "notify", endpoint: target } : { t: "notify", apns: apnsTargetOf(target) };
     const answer = await this.#ask(request);
     if (!answer) return "later";
     if (answer.t === "done") return "done";
@@ -496,10 +513,29 @@ export class MacRemote {
     this.#setNotify({ busy: false, on: false, note: told === "later" ? "later" : null });
   }
 
-  /// At each session: the Mac hears this phone's push address or token as it is now, or none. One it refuses is ended.
+  /// At each session, and whenever the app's Live Activity tokens change (item 242): the Mac hears this phone's push
+  /// address or token as it is now, or none. One it refuses is ended. One at a time, and one asked for while another runs
+  /// or the switch turns runs once that ends, so a token that changed meanwhile is not lost and an older read never
+  /// follows a newer one.
   async #syncNotify(): Promise<void> {
+    if (this.#syncing || this.#notify.busy) {
+      this.#syncAgain = true;
+      return;
+    }
+    this.#syncing = true;
+    try {
+      do {
+        this.#syncAgain = false;
+        await this.#syncOnce();
+      } while (this.#syncAgain && !this.#notify.busy && !this.#disposed);
+    } finally {
+      this.#syncing = false;
+    }
+  }
+
+  async #syncOnce(): Promise<void> {
     const waker = this.#waker();
-    if (!waker || !waker.syncs || this.#notify.busy) return;
+    if (!waker || !waker.syncs) return;
     const turned = this.#notifyTurns;
     const target = await waker.current().catch(() => null);
     // The person turned it on or off meanwhile: that told the Mac, and what was read here is old.
@@ -701,6 +737,7 @@ export class MacRemote {
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
       this.#paired((v) => ({ ...v, chats }));
+      this.#showActivity(chats);
     }
     if (this.#link && this.#view.phase === "paired" && this.#visible) {
       this.#listTimer = this.#backend.timers.set(() => {
@@ -708,6 +745,16 @@ export class MacRemote {
         void this.#readList();
       }, LIST_MS);
     }
+  }
+
+  /// Item 242: where iOS cannot let the relay start the Live Activity (17.0 and 17.1), the app keeps its own while it is
+  /// open with its switch on, from the list's own states: the counts of chats that need the person and that work. The
+  /// relay updates it by push from then on, once the Mac has its token.
+  #showActivity(chats: readonly ChatRow[]): void {
+    const live = this.#backend.nativePush?.activity;
+    if (!live || live.pushToStart || !this.#notify.on) return;
+    const count = (state: ChatRow["state"]) => Math.min(chats.filter((c) => c.state === state).length, MAX_ACTIVITY_COUNT);
+    void live.show({ needsYou: count("needs_you"), working: count("working") }).catch(() => undefined);
   }
 
   async #catchUp(chat: string): Promise<void> {
@@ -1290,6 +1337,7 @@ export class MacRemote {
   /// The tab went away: the session closes and nothing is kept.
   dispose(): void {
     this.#disposed = true;
+    this.#unwatchLive?.();
     this.#stopAll();
     this.#listeners.clear();
     this.#view = { phase: "unpaired", failed: null };

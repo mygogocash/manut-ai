@@ -3,7 +3,8 @@ import { base64url } from "./relay";
 
 /// APNs for the relay (item 241, docs/remote-access.md, "Push to the iPhone app"; docs/ios-design.md, questions 4 and 5):
 /// a push with no content that wakes the iPhone app (item 240) as Web Push wakes the Your Mac tab (web-push.ts), and the
-/// request a Live Activity update will take (item 242), built and tested here but sent by nothing yet.
+/// pushes that start, update and end its Live Activity (item 242, live-activity.ts says when), which carry a status word
+/// and two counts and nothing else.
 ///
 /// - **Token-based connection** (Apple, "Establishing a token-based connection to APNs"). Each request carries
 ///   `authorization: bearer <JWT>`: a provider token signed with ES256 by the owner's APNs key (the `.p8` file's text,
@@ -214,39 +215,80 @@ export function alertRequest(config: ApnsConfig, target: ApnsTarget, bearer: str
 export const ACTIVITY_STATUSES = ["needs_you", "working", "done"] as const;
 export type ActivityStatus = (typeof ACTIVITY_STATUSES)[number];
 export type ActivityContent = { readonly status: ActivityStatus; readonly needsYou: number; readonly working: number };
-const MAX_ACTIVITY_COUNT = 999;
-/// How long an update stays current before iOS shows it as out of date: an update the relay could not follow with
-/// another is not left claiming to be live. Item 242 sets the final values.
-const ACTIVITY_STALE_SECONDS = 15 * 60;
+/// The highest count a push carries. The Mac sends no more (apps/desktop/src/remote/live.ts), and the widget shows
+/// "999" at most.
+export const MAX_ACTIVITY_COUNT = 999;
+/// How long an update stays current before iOS shows it as out of date: the Mac sends its counts again every ten minutes
+/// while work goes on (apps/desktop/src/remote/live.ts), so an activity it could no longer follow, a Mac that slept or
+/// lost its network, says so within a quarter of an hour instead of claiming to be live.
+export const ACTIVITY_STALE_SECONDS = 15 * 60;
 /// How long an ended activity stays on the Lock Screen: 20 minutes, GoSpark's `dismissAfter`, within the 15 to 30 the
 /// Human Interface Guidelines suggest.
-const ACTIVITY_DISMISS_SECONDS = 20 * 60;
+export const ACTIVITY_DISMISS_SECONDS = 20 * 60;
 
-/// An update or the end of a Live Activity (Apple, "Starting and updating Live Activities with ActivityKit push
-/// notifications"): push type `liveactivity`, the topic with `.push-type.liveactivity` added, and a `content-state` of
-/// the status word and the counts alone, rebuilt here so nothing else can ride along. Its `timestamp` is the relay's own
-/// `now`, never a caller's, since a time far ahead would freeze the activity; every update carries a `stale-date`, and an
-/// end a `dismissal-date`. Priority 10 only when the person is needed, since Apple budgets those; otherwise 5. Null for
-/// content that is not a status word and two counts from 0 to 999. Nothing sends it until item 242.
-export function liveActivityRequest(config: ApnsConfig, target: ApnsTarget, bearer: string, event: "update" | "end",
-  content: ActivityContent, now: number): ApnsRequest | null {
+/// The Swift type the app declares its activity with (`ManutActivityAttributes`, apps/phone/src-tauri/live): a push that
+/// starts an activity names it (`attributes-type`), and its attributes are empty, so a start carries nothing an update
+/// does not.
+export const ACTIVITY_ATTRIBUTES_TYPE = "ManutActivityAttributes";
+
+/// The alert a push-to-start must carry (Apple: "Include an alert in the JSON payload", so an activity never appears
+/// unannounced): a title only, one of two fixed keys, which the app's `Localizable.strings` turns into the phone's
+/// language (apps/phone/src-tauri/gen/apple/manut-phone_iOS/<language>.lproj). Each key is the English sentence itself,
+/// so a phone without the strings shows English. No sound: the alert that says "Your Mac needs you" already sounds, and
+/// a start that sounded too would ring twice for one ask.
+export const LIVE_ALERT_KEYS: Readonly<Record<Exclude<ActivityStatus, "done">, string>> = {
+  needs_you: "Buddy needs you",
+  working: "Buddy is working",
+};
+
+/// What a Live Activity push does: `start` a new one with the push-to-start token (iOS 17.2 and later), or `update` or
+/// `end` the one an activity token names.
+export type LiveEvent = "start" | "update" | "end";
+
+/// The times a Live Activity push carries, in Unix seconds, when the caller sets them (live-activity.ts sets them from
+/// the activity's eight hours): when iOS shows it as out of date (`stale-date`), when APNs stops trying to deliver it
+/// (`apns-expiration`), and for an end, when it leaves the Lock Screen (`dismissal-date`, at once when in the past).
+export type LiveTimes = { readonly staleAt?: number; readonly expireAt?: number; readonly dismissAt?: number };
+
+/// A Live Activity push (Apple, "Starting and updating Live Activities with ActivityKit push notifications"): push type
+/// `liveactivity`, the topic with `.push-type.liveactivity` added, and a `content-state` of the status word and the counts
+/// alone, rebuilt here so nothing else can ride along. Its `timestamp` is the relay's own `now`, never a caller's, since a
+/// time far ahead would freeze the activity. Every push carries a `stale-date` (15 minutes on unless `times` says
+/// sooner), and an end a `dismissal-date` (20 minutes on unless `times` says otherwise). A start adds what Apple asks of
+/// one: the attributes' type with empty attributes, `input-push-token` so that iOS 18 gives the new activity a token the
+/// app can hand on, and an alert whose title is one of `LIVE_ALERT_KEYS`. Priority 10 for a start and when the person is
+/// needed, since Apple budgets those; otherwise 5. Null for content that is not a status word and two counts from 0 to
+/// 999, and for a start that would show "Done".
+export function liveActivityRequest(config: ApnsConfig, target: ApnsTarget, bearer: string, event: LiveEvent,
+  content: ActivityContent, now: number, times: LiveTimes = {}): ApnsRequest | null {
   const counts = [content.needsYou, content.working];
   if (!ACTIVITY_STATUSES.includes(content.status) || !counts.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= MAX_ACTIVITY_COUNT)) {
     return null;
   }
+  const { status } = content;
+  if (event === "start" && status === "done") return null;
+  const staleAt = times.staleAt ?? now + ACTIVITY_STALE_SECONDS;
   return requestTo(target, {
     authorization: `bearer ${bearer}`,
     "apns-push-type": "liveactivity",
     "apns-topic": `${config.topic}.push-type.liveactivity`,
-    "apns-priority": content.status === "needs_you" ? "10" : "5",
-    "apns-expiration": String(now + ACTIVITY_STALE_SECONDS),
+    "apns-priority": event === "start" || status === "needs_you" ? "10" : "5",
+    "apns-expiration": String(times.expireAt ?? staleAt),
   }, {
     aps: {
       timestamp: now,
       event,
-      "content-state": { status: content.status, needsYou: content.needsYou, working: content.working },
-      "stale-date": now + ACTIVITY_STALE_SECONDS,
-      ...(event === "end" ? { "dismissal-date": now + ACTIVITY_DISMISS_SECONDS } : {}),
+      "content-state": { status, needsYou: content.needsYou, working: content.working },
+      "stale-date": staleAt,
+      ...(event === "end" ? { "dismissal-date": times.dismissAt ?? now + ACTIVITY_DISMISS_SECONDS } : {}),
+      ...(event === "start" && status !== "done"
+        ? {
+          "attributes-type": ACTIVITY_ATTRIBUTES_TYPE,
+          attributes: {},
+          "input-push-token": 1,
+          alert: { title: { "loc-key": LIVE_ALERT_KEYS[status] } },
+        }
+        : {}),
     },
   });
 }

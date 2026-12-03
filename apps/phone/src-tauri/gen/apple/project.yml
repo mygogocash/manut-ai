@@ -4,9 +4,19 @@ options:
   deploymentTarget:
     iOS: 17.0
 fileGroups: [../../src]
+# PushCore (item 242): the Live Activity's content, attributes and words, shared by the push plugin, which links it into
+# the app through its own Swift package (../../push/ios), and by the widget extension below.
+packages:
+  PushCore:
+    path: ../../push/core
 configs:
   debug: debug
   release: release
+# The team signs the app and its widget extension alike (tauri.conf.json's `developmentTeam`). In the spec, so that
+# regenerating the project keeps it for both targets.
+settings:
+  base:
+    DEVELOPMENT_TEAM: N66J8AA6TA
 settingGroups:
   app:
     base:
@@ -37,6 +47,9 @@ targets:
       - path: Externals
         excludes: ["**/*.a"]
       - path: manut-phone_iOS
+      # The Live Activity's words in the app's four languages (item 242), for the relay's start alert, whose lines iOS
+      # looks up here. Written from the dictionaries by apps/phone/test/liveWords.test.ts; the extension carries them too.
+      - path: LiveWords
       - path: assets
         buildPhase: resources
         type: folder
@@ -59,8 +72,15 @@ targets:
         CFBundleShortVersionString: 0.1.0
         CFBundleVersion: "0.1.0"
         NSFaceIDUsageDescription: Manut AI uses Face ID to unlock the Macs this phone is paired with.
+        # The Live Activity (item 242): the app may have one, which the relay starts, updates and ends by push.
+        NSSupportsLiveActivities: true
     entitlements:
       path: manut-phone_iOS/manut-phone_iOS.entitlements
+      # Push (items 241 and 242). A development build carries `development`; Xcode writes `production` into a build it
+      # exports for TestFlight or the App Store. The App ID's Push Notifications capability allows both
+      # (docs/owner-setup.md, step 3).
+      properties:
+        aps-environment: development
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -76,6 +96,8 @@ targets:
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
       groups: [app]
     dependencies:
+      # The Live Activity's widget extension (item 242), embedded in the app's PlugIns folder.
+      - target: ManutActivity
       - framework: libapp.a
         embed: false
       - sdk: CoreGraphics.framework
@@ -93,3 +115,33 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  # The Live Activity's widget extension (item 242, docs/remote-access.md, "The Live Activity"): the Lock Screen and
+  # Dynamic Island views of the app's activity, and nothing else. Its own bundle ID under the app's; it needs no
+  # capability of its own (the app's Push Notifications covers the activity's pushes), and its version must be the app's.
+  ManutActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: 17.0
+    sources:
+      - path: ManutActivity
+      - path: LiveWords
+    info:
+      path: ManutActivity/Info.plist
+      properties:
+        CFBundleDisplayName: Manut AI
+        CFBundleShortVersionString: 0.1.0
+        CFBundleVersion: "0.1.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: ManutActivity
+        PRODUCT_BUNDLE_IDENTIFIER: co.gogocash.gogocode.liveactivity
+        ARCHS: [arm64]
+        SWIFT_VERSION: "5.0"
+        SKIP_INSTALL: true
+    dependencies:
+      - package: PushCore
+      - sdk: ActivityKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework

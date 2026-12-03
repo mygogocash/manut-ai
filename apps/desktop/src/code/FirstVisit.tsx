@@ -12,10 +12,13 @@ import { shownName, statusLine } from "../settings/providers/model";
 import { getStore } from "../state/store";
 import { openImport } from "../importPast/offer";
 import { canImport } from "../importPast/ImportPast";
+import { Row } from "../settings/DevRow";
+import { Toggle } from "../pages/kit";
 import { NewProject } from "./NewProject";
 import { useKitProject } from "./project";
 import { setCodeProject, shownProject, useCodeProject } from "./codeProject";
 import { advanceCodeVisit, chooseCodeAgent, chooseCodeLevel, chooseCodeProject, readVisitProviders, useCodePreferences, VISIT_STEPS, type VisitProviders, type VisitStep } from "./codeVisitState";
+import { CODE_VIEWS, setCodeView, useCodeView, type CodeView } from "./codeView";
 import "./kit.css";
 import "./firstvisit.css";
 
@@ -27,6 +30,7 @@ interface ChoiceProps {
   providers: VisitProviders | null;
   failed: boolean;
   level: KitLevel;
+  view: CodeView;
   canNew: boolean;
   canBring: boolean;
   onProject: (root: string) => void;
@@ -35,6 +39,7 @@ interface ChoiceProps {
   onAgent: (id: string) => void;
   onBring: () => void;
   onLevel: (level: KitLevel) => void;
+  onView: (view: CodeView) => void;
   onRetry: () => void;
   children?: ReactNode;
 }
@@ -75,13 +80,39 @@ export function CodeChoiceView(p: ChoiceProps) {
         <p className="mut">{t("kit.live")}</p>
         {!p.project && <p className="mut">{t("codevisit.needsProject")}</p>}
       </>}
+      {p.step === "view" && (
+        <div className="dial" role="group" aria-label={t("codevisit.view")}>
+          {CODE_VIEWS.map((view) => <button key={view} type="button" aria-pressed={p.view === view} onClick={() => p.onView(view)} data-testid={`code-visit-view-${view}`}>
+            {t(view === "owner" ? "codevisit.viewOwner" : "codevisit.viewDeveloper")}
+          </button>)}
+        </div>
+      )}
       <p className="mut">{t("codevisit.later")}</p>
     </section>
   );
 }
 
-/** Settings uses all three cards without the visit's Next and Skip. It cannot reopen or reset the once-only visit. */
+/** The row of Settings › Under the hood › Code: off for the owner's view, on for the developer's. A plain function, so that a test can
+ *  press its switch, and the one place the search index's line for it (`settings/search/entries.ts`) is drawn. */
+export function ShowCodeRow({ view, onView }: { view: CodeView; onView: (view: CodeView) => void }) {
+  return (
+    <div className="st-grp" data-testid="code-view-group">
+      <Row title={t("codevisit.showCode")} hint={t("codevisit.showCodeHint")} testId="code-view-row">
+        <Toggle on={view === "developer"} label={t("codevisit.showCode")} onChange={(on) => onView(on ? "developer" : "owner")} testId="code-view-toggle" />
+      </Row>
+    </div>
+  );
+}
+
+/** The cards Settings draws as they are. The fourth step of the visit is the same choice as the row "Show the code" there (item 251a:
+ *  a switch is what Settings gives a choice between two), so Settings draws it as that row and never as a card beside it. */
+const SETTINGS_CARDS: readonly VisitStep[] = VISIT_STEPS.filter((step) => step !== "view");
+
+/** Settings uses the first three cards and the row "Show the code", without the visit's Next and Skip. It cannot reopen or reset the
+ *  once-only visit. The view is read first, at the first draw of either, so that a person who is new to Code is decided as an owner
+ *  before the project, the agent or the level they choose here could show them to be a developer (`codeView.ts`). */
 export function CodePreferences({ visit = false }: { visit?: boolean }) {
+  const view = useCodeView();
   const prefs = useCodePreferences();
   const ss = useSessions();
   const folderPrefs = useFolderPrefs();
@@ -129,19 +160,22 @@ export function CodePreferences({ visit = false }: { visit?: boolean }) {
     } catch { setFolderFailed(true); }
   };
   if (visit && prefs.stage === "done") return null;
-  const steps = visit ? [prefs.stage as VisitStep] : VISIT_STEPS;
+  const steps = visit ? [prefs.stage as VisitStep] : SETTINGS_CARDS;
+  // In Settings the page is a `.st-page` like every page that has a row: that is what lets the search hide the cards while it shows
+  // only the row it found (`settings/search/tidy.ts` sweeps `.st-page`). The visit sits in the Code page's own column and stays as it was.
   return (
-    <div className="code-preferences" data-testid={visit ? "code-first-visit" : "code-preferences"} data-step={visit ? prefs.stage : undefined}>
-      {steps.map((step) => <CodeChoiceView key={step} step={step} project={root} projects={projects} agent={prefs.agent} providers={providers} failed={failed} level={kit.level}
+    <div className={visit ? "code-preferences" : "code-preferences st-page"} data-testid={visit ? "code-first-visit" : "code-preferences"} data-step={visit ? prefs.stage : undefined}>
+      {steps.map((step) => <CodeChoiceView key={step} step={step} project={root} projects={projects} agent={prefs.agent} providers={providers} failed={failed} level={kit.level} view={view}
         canNew={!!host.projectNew} canBring={canImport(host)} onProject={project} onFolder={() => void chooseFolder()} onNew={() => setMaking((v) => !v)}
-        onAgent={(id) => chooseCodeAgent(id, providers?.views ?? [])} onBring={() => openImport()} onLevel={(level) => chooseCodeLevel(root, level)} onRetry={retryProviders}>
+        onAgent={(id) => chooseCodeAgent(id, providers?.views ?? [])} onBring={() => openImport()} onLevel={(level) => chooseCodeLevel(root, level)} onView={setCodeView} onRetry={retryProviders}>
         {folderFailed && <p role="status">{t("codevisit.folderFailed")}</p>}
         <NewProject host={host} home={ss.home} open={making} onClose={() => setMaking(false)} onMade={made} />
       </CodeChoiceView>)}
+      {!visit && <ShowCodeRow view={view} onView={setCodeView} />}
       {visit && <div className="code-choice-actions code-visit-foot">
         <button type="button" className="btn" onClick={() => advanceCodeVisit(true)} data-testid="code-visit-skip-all">{t("codevisit.skipAll")}</button>
         <button type="button" className="btn" onClick={() => advanceCodeVisit()} data-testid="code-visit-skip">{t("codevisit.skip")}</button>
-        <button type="button" className="btn" onClick={() => advanceCodeVisit()} data-testid="code-visit-next">{t(prefs.stage === "dial" ? "codevisit.done" : "codevisit.next")}</button>
+        <button type="button" className="btn" onClick={() => advanceCodeVisit()} data-testid="code-visit-next">{t(prefs.stage === "view" ? "codevisit.done" : "codevisit.next")}</button>
       </div>}
     </div>
   );

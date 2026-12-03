@@ -11,6 +11,7 @@
 // - A road taken away closes every stream that came by it, as its phones see their socket close.
 import type { ApnsTarget } from "@manut/remote-channel";
 import type { LinkEvents, RelayPresence } from "./link";
+import type { LiveCounts } from "./live";
 import type { RoadEvents } from "./door";
 
 /** What a road does for the host: the relay's link and the door both. */
@@ -26,6 +27,8 @@ export interface Road {
   setWebPush?(id: string, endpoint: string | null): void;
   setApnsToken?(id: string, target: ApnsTarget | null): void;
   push?(devices: readonly string[]): boolean;
+  /** The Live Activity's counts (item 242), the relay's alone too. */
+  activity?(counts: LiveCounts): boolean;
 }
 
 export type RoadName = "relay" | "door" | "local";
@@ -150,6 +153,13 @@ export class Roads {
     if (target === null) this.#apns.delete(id);
     else this.#apns.set(id, target);
     for (const r of this.#roads.values()) r.setApnsToken?.(id, target);
+  }
+
+  /** Hands the Live Activity's counts to every road that pushes (item 242); true when one took them. */
+  activity(counts: LiveCounts): boolean {
+    let sent = false;
+    for (const r of this.#roads.values()) sent = (r.activity?.(counts) ?? false) || sent;
+    return sent;
   }
 
   /** Asks every road that pushes to wake `devices`; true when one took it. */

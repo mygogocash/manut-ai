@@ -14,7 +14,10 @@ import type { KitLevel } from "@manut/member-grants";
 
 export const CODE_VISIT_KEY = "manut.code.visit";
 export const CODE_PREFS_KEY = "manut.code.preferences";
-export const VISIT_STEPS = ["project", "agent", "dial"] as const;
+/** The cards of the first visit, in the order they are asked. "view" is the fourth (item 251a): what the person wants to see of
+ *  Kit's work. A visit kept at "dial" goes on to it, and a finished or skipped visit never comes back for it: the same choice is
+ *  always in Settings › Under the hood › Code, as the first three are. */
+export const VISIT_STEPS = ["project", "agent", "dial", "view"] as const;
 export type VisitStep = (typeof VISIT_STEPS)[number];
 export type VisitStage = VisitStep | "done";
 interface CodePreferences { project: string | null; agent: AgentId | null }
@@ -30,15 +33,24 @@ function read(key: string): string | null {
   try { return typeof localStorage === "undefined" ? null : localStorage.getItem(key); } catch { return null; }
 }
 
+/** The project and the agent a saved record chooses. A record that cannot be read chooses nothing, and so does a project that is
+ *  not an absolute path or an agent that never asks first (pi and OmO). It is pure so that the default view can ask the same
+ *  question of the same record (`codeView.ts`: a project or an agent chosen on the first visit shows a person used Code). */
+export function parseCodePreferences(raw: string | null): Pick<Snapshot, "project" | "agent"> {
+  let prefs: Partial<CodePreferences> = {};
+  try { prefs = JSON.parse(raw ?? "{}") ?? {}; } catch { /* An unreadable preference chooses nothing. */ }
+  return {
+    project: typeof prefs.project === "string" && prefs.project.startsWith("/") ? prefs.project : null,
+    agent: typeof prefs.agent === "string" && asksFirst(prefs.agent as AgentId) ? prefs.agent as AgentId : null,
+  };
+}
+
 export function codePreferences(): Snapshot {
   if (cache) return cache;
-  let prefs: Partial<CodePreferences> = {};
-  try { prefs = JSON.parse(read(CODE_PREFS_KEY) ?? "{}") ?? {}; } catch { /* An unreadable preference chooses nothing. */ }
   const stage = read(CODE_VISIT_KEY);
   cache = {
     stage: stage === "done" || VISIT_STEPS.includes(stage as VisitStep) ? stage as VisitStage : "project",
-    project: typeof prefs.project === "string" && prefs.project.startsWith("/") ? prefs.project : null,
-    agent: typeof prefs.agent === "string" && asksFirst(prefs.agent as AgentId) ? prefs.agent as AgentId : null,
+    ...parseCodePreferences(read(CODE_PREFS_KEY)),
   };
   return cache;
 }

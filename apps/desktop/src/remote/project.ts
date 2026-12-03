@@ -161,7 +161,9 @@ export function askBinding(chat: string, ask: string): string {
   return JSON.stringify([chat, ask]);
 }
 
-function chatState(source: ChatSource): ChatState {
+/** A chat's state as its row shows it: an open ask needs the person, else it works or is done. The Live Activity's counts
+ *  (live.ts) are these states too. */
+export function chatState(source: ChatSource): ChatState {
   if (source.items.some((i) => i.kind !== "message" && i.open)) return "needs_you";
   return source.working ? "working" : "done";
 }
@@ -327,7 +329,8 @@ export type ChatEvent =
   | { readonly k: "message"; readonly message: MessageView }
   | { readonly k: "ask"; readonly ask: AskView };
 
-/** The events that take a phone from `before` to `after`. */
+/** The events that take a phone from `before` to `after`. Every message and ask that enters `after`, or differs in it,
+ *  is an event carrying it whole; one that only leaves is none. `chatChanges` rests on the first half. */
 export function chatEvents(before: ChatView | null, after: ChatView): ChatEvent[] {
   const out: ChatEvent[] = [];
   if (!before || before.state !== after.state || before.step !== after.step || before.title !== after.title) {
@@ -338,4 +341,41 @@ export function chatEvents(before: ChatView | null, after: ChatView): ChatEvent[
   const oldAsks = new Map(before?.asks.map((a) => [a.id, JSON.stringify(a)]) ?? []);
   for (const ask of after.asks) if (oldAsks.get(ask.id) !== JSON.stringify(ask)) out.push({ k: "ask", ask });
   return out;
+}
+
+/** A chat's changes since a cursor, the answer to `catchup` with `compact: true` (docs/multi-machine.md, part 13): its
+ *  title, state and step now, the ids of its messages and asks in their order now, and each message and ask that an event
+ *  since the cursor touched and that is still in the chat, once, as it is now. */
+export interface ChatChanges {
+  readonly chat: string;
+  readonly title: string;
+  readonly state: ChatState;
+  readonly step: string | null;
+  readonly order: { readonly messages: readonly string[]; readonly asks: readonly string[] };
+  readonly messages: readonly MessageView[];
+  readonly asks: readonly AskView[];
+}
+
+/** The changes that take a copy of the chat as it stood at a cursor to `now`, given the journal's events since that cursor.
+ *  A client builds the chat from its kept copy and these (the client package's `applyChanges`): an id in the order that no
+ *  event touched was in the chat at the cursor and is unchanged since, because every message and ask that enters the view
+ *  or changes in it is an event (`chatEvents`). Built from the order now, rather than from fewer events replayed, the result
+ *  is this Mac's own view: a message that comes back into the newest 100 lands where it is here, not at the end, and an ask
+ *  that left the settled 20 goes, neither of which a replay says. */
+export function chatChanges(now: ChatView, since: readonly ChatEvent[]): ChatChanges {
+  const messages = new Set<string>();
+  const asks = new Set<string>();
+  for (const event of since) {
+    if (event.k === "message") messages.add(event.message.id);
+    else if (event.k === "ask") asks.add(event.ask.id);
+  }
+  return {
+    chat: now.chat,
+    title: now.title,
+    state: now.state,
+    step: now.step,
+    order: { messages: now.messages.map((m) => m.id), asks: now.asks.map((a) => a.id) },
+    messages: now.messages.filter((m) => messages.has(m.id)),
+    asks: now.asks.filter((a) => asks.has(a.id)),
+  };
 }

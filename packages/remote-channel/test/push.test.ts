@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { APNS_ENVIRONMENTS, MAX_APNS_TOKEN, MAX_PUSH_ADDRESS, MIN_APNS_TOKEN, PUSH_HOSTS, apnsTargetOk, apnsTokenOk, pushAddressOk } from "../src/index";
+import {
+  APNS_ENVIRONMENTS, MAX_APNS_TOKEN, MAX_PUSH_ADDRESS, MIN_APNS_TOKEN, PUSH_HOSTS, apnsTargetOf, apnsTargetOk, apnsTokenOk, pushAddressOk,
+  sameApnsTarget,
+} from "../src/index";
 
 /// A phone's push address (item 78d): only the three push services' own hosts, over https at the default port, with a
 /// path, and in the URL parser's own form. The relay checks the same rule (apps/api/src/web-push.ts), and its tests hold
@@ -86,5 +89,31 @@ describe("an APNs target", () => {
     ]) {
       expect(apnsTargetOk(value), JSON.stringify(value)).toBe(false);
     }
+  });
+});
+
+describe("an APNs target's Live Activity tokens (item 242)", () => {
+  const token = "a1".repeat(32);
+  const start = "b2".repeat(32);
+  const activity = "c3".repeat(40);
+
+  it("are taken absent, null, or by the device token's own rule", () => {
+    for (const value of [{ token, env: "sandbox", start }, { token, env: "production", activity }, { token, env: "sandbox", start, activity },
+      { token, env: "sandbox", start: null, activity: null }]) {
+      expect(apnsTargetOk(value), JSON.stringify(value)).toBe(true);
+    }
+    for (const value of [{ token, env: "sandbox", start: start.toUpperCase() }, { token, env: "sandbox", activity: "ab" },
+      { token, env: "sandbox", start: 7 }, { token, env: "sandbox", activity: `${activity.slice(4)}/../` }, { token, env: "sandbox", start: "" }]) {
+      expect(apnsTargetOk(value), JSON.stringify(value)).toBe(false);
+    }
+  });
+
+  it("are kept and compared with the target, and nothing else of it is", () => {
+    const sent = { token, env: "sandbox" as const, start, activity: null, title: "Refund for order 1042" };
+    expect(apnsTargetOf(sent)).toEqual({ token, env: "sandbox", start });
+    expect(sameApnsTarget({ token, env: "sandbox", start }, { token, env: "sandbox", start, activity: null })).toBe(true);
+    expect(sameApnsTarget({ token, env: "sandbox", start }, { token, env: "sandbox", start, activity })).toBe(false);
+    expect(sameApnsTarget({ token, env: "sandbox" }, { token, env: "sandbox", start })).toBe(false);
+    expect(sameApnsTarget({ token, env: "sandbox" }, { token, env: "production" })).toBe(false);
   });
 });
