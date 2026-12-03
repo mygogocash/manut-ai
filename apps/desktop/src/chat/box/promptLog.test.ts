@@ -238,6 +238,49 @@ describe("what it learns from the store", () => {
     expect(texts()).toEqual(["start the report"]);
   });
 
+  it("keeps words another chat sent the same while a refused steer of the first chat stood for them: the log holds them once", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    s = sent(s, "kami", "local-2", "add Fridays", { held: true, steer: true });
+    // the same words go in another chat: one entry, not two, and now two rows stand for it
+    s = sent(s, "fon", "local-3", "add Fridays");
+    expect(texts()).toEqual(["start the report", "add Fridays"]);
+    // the first chat's steer is refused: the other chat really sent those words
+    act(s, { type: "queue.steered", bot: "kami", id: "local-2", ok: false, now: 3_000 });
+    expect(texts()).toEqual(["start the report", "add Fridays"]);
+  });
+
+  it("takes shared words back out only when every steer that stood for them is refused", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    s = sent(s, "fon", "local-2", "and the week?");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "fon" }, now: 2_100 });
+    s = sent(s, "kami", "local-3", "add Fridays", { held: true, steer: true });
+    s = sent(s, "fon", "local-4", "add Fridays", { held: true, steer: true });
+    expect(texts()).toEqual(["start the report", "and the week?", "add Fridays"]);
+    s = act(s, { type: "queue.steered", bot: "kami", id: "local-3", ok: false, now: 3_000 });
+    expect(texts()).toEqual(["start the report", "and the week?", "add Fridays"]);
+    act(s, { type: "queue.steered", bot: "fon", id: "local-4", ok: false, now: 3_100 });
+    expect(texts()).toEqual(["start the report", "and the week?"]);
+  });
+
+  it("never takes back an entry from an earlier run when a repeat of it is refused: that entry is nobody's of this run", () => {
+    const store = withStorage();
+    store.set(HISTORY_KEY, JSON.stringify([{ text: "add Fridays", at: 1 }]));
+    reloadPromptLog();
+    expect(texts()).toEqual(["add Fridays"]);
+    let s = initialState();
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    s = sent(s, "kami", "local-1", "add Fridays", { held: true, steer: true });
+    expect(texts()).toEqual(["add Fridays"]);
+    act(s, { type: "queue.steered", bot: "kami", id: "local-1", ok: false, now: 3_000 });
+    expect(texts()).toEqual(["add Fridays"]);
+  });
+
   it("keeps a held message the running turn took by a steer, and not one it refused", () => {
     withStorage();
     let s = initialState();

@@ -126,9 +126,21 @@ export function walkable(own: readonly string[] | undefined, logged: readonly Lo
 
 // ---- learning from the store ----------------------------------------------------------------------------------------
 
-/** The rows learned this run, by chat and row, each with the entry it made: a row that changes (held, then taken, then
- *  steered) is kept once, and one that leaves the history again takes its entry with it. */
+/** The rows learned this run, by chat and row, each with the entry it stands for: a row that changes (held, then taken, then
+ *  steered) is kept once, and one that leaves the history again takes its entry with it, unless another row stands for it
+ *  too. */
 const learned = new Map<string, Logged>();
+
+const sameEntry = (a: Logged, b: Logged): boolean => a.at === b.at && a.text === b.text;
+const standsFor = (entry: Logged): boolean => [...learned.values()].some((e) => sameEntry(e, entry));
+
+/** The entry these words already have, when they repeat the newest one and a row learned this run stands for it: the repeat
+ *  (the same words sent in another chat) shares it, so a refused steer in the first chat does not take back words the second
+ *  really sent. A newest entry no row of this run made came from an earlier run, and is nobody's to take back. */
+function sharedEntry(text: string): Logged | null {
+  const newest = log[log.length - 1];
+  return newest && keepable(text) === newest.text && standsFor(newest) ? newest : null;
+}
 
 /** The user row `id` of a chat's items, newest first (a send just added it at the end). */
 function rowOf(items: AppState["chats"][string]["items"] | undefined, id: string) {
@@ -153,12 +165,13 @@ export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): voi
   const made = learned.get(mark);
   if (row?.text?.trim() && wasSent(row)) {
     if (made) return;
-    const entry = recordPrompt(row.text, nowMs);
+    const entry = recordPrompt(row.text, nowMs) ?? sharedEntry(row.text);
     if (entry) learned.set(mark, entry);
   } else if (made) {
-    // out of the history again: a refused steer waits among the held, and one the person deleted never went
-    forget(made);
+    // out of the history again: a refused steer waits among the held, and one the person deleted never went. The entry goes
+    // only when no other sent row stands for it
     learned.delete(mark);
+    if (!standsFor(made)) forget(made);
   }
 }
 
