@@ -11,6 +11,7 @@ import { getHost } from "../sessions/host";
 import { getSessions } from "../sessions/sessions";
 import { accountsNow, reloadAccounts } from "../settings/accounts/useAccounts";
 import { shownName, signinAgent } from "../settings/providers/model";
+import { getMeasures } from "../measures/shell";
 import { recentErrors } from "./errors";
 import type { ReportAgent, ReportInput } from "./report";
 
@@ -51,7 +52,12 @@ function switches(): { label: string; on: boolean }[] {
 /** Everything the report is built from, read now. Agent versions are read one at a time (each starts a program). */
 export async function gather(): Promise<ReportInput> {
   const host = getHost();
-  const [facts, tools] = await Promise.all([systemFacts().catch(() => ({ app: "", macos: "", chip: "" })), host.sourceTools?.().catch(() => null) ?? Promise.resolve(null)]);
+  const [facts, tools, measures] = await Promise.all([
+    systemFacts().catch(() => ({ app: "", macos: "", chip: "" })),
+    host.sourceTools?.().catch(() => null) ?? Promise.resolve(null),
+    // item 212's counters: read from the shell only, and null where none are kept
+    getMeasures().read().catch(() => null),
+  ]);
   await reloadAccounts().catch(() => undefined);
   const acc = accountsNow();
   const views = (await host.providers?.().catch(() => [])) ?? [];
@@ -82,5 +88,6 @@ export async function gather(): Promise<ReportInput> {
     errors: recentErrors(),
     switches: switches(),
     home: getSessions().getState().home ?? "",
+    measures,
   };
 }

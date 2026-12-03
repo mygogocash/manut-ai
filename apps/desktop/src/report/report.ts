@@ -9,6 +9,7 @@
 // person's home folder as `~` (and any other `/Users/<name>` or `/home/<name>`), and any long quoted stretch, which is
 // where a message that quotes a prompt would put it.
 import { maskSecrets } from "../lib/secrets";
+import type { MeasuresLaunch, MeasuresPage, MeasuresSnapshot } from "../measures/shell";
 
 export interface ReportAgent {
   /** The agent's own name (Claude Code), never the name the person gave it. */
@@ -30,6 +31,8 @@ export interface ReportInput {
   switches: { label: string; on: boolean }[];
   /** The person's home folder, replaced by `~` wherever it appears. */
   home: string;
+  /** Item 212's counters, kept on this computer only (src/measures/): numbers, never a name. Absent or null where none are kept. */
+  measures?: MeasuresSnapshot | null;
 }
 
 /** How many problems the report shows. */
@@ -57,6 +60,45 @@ export function stamp(at: number): string {
 
 const word = (v: string, home: string): string => clean(v, home).slice(0, 40) || "unknown";
 
+const times = (n: number): string => `${n} ${n === 1 ? "time" : "times"}`;
+const ms = (n: number): string => `${Math.round(n)} ms`;
+const part = (label: string, value: number | null, from = 0): string => `${label} ${value === null ? "not seen" : ms(from + value)}`;
+
+/** How a launch's pages loaded again and how often its content process ended, for the lines below. */
+const again = (l: MeasuresLaunch): number => Math.max(l.loads - 1, 0);
+
+/** A page's start-up marks as one line: from the process's start for the launch's first page (`from` is when its load began), and
+ *  from the load's own start for a page that loaded again, which is how long that reload took to a usable chat. */
+function startOf(p: MeasuresPage, first: boolean): string {
+  const from = first ? p.beganMs : 0;
+  const chats = p.chatsMs.length ? p.chatsMs.map((c) => ms(from + c)).join(", ") : "none continued";
+  return `${part("first paint", p.firstPaintMs, from)}, ${part("session list", p.listMs, from)}, continuing chats' first events ${chats}`;
+}
+
+/** Item 212's counters as report lines, all numbers and fixed words (src/measures/, docs/session-core-rust.md). They are the
+ *  person's own, kept on this computer only; they are in the report, which they read before it goes anywhere. */
+export function measuresLines(m: MeasuresSnapshot | null | undefined): string[] {
+  if (!m) return ["Measures: not kept in this build"];
+  const out = [`Measures (kept on this computer only, counted since ${stamp(m.since)}):`];
+  const now = m.launches[m.launches.length - 1];
+  if (!now) return out;
+  out.push(`- This launch (started ${stamp(now.at)}): main's page loaded again ${times(again(now))}, main's content process ended ${times(now.ends)}`);
+  const first = now.pages[0];
+  if (first && now.loads <= now.pages.length) out.push(`- This launch's start, from the process's start: ${startOf(first, true)}`);
+  const last = now.pages[now.pages.length - 1];
+  if (last && now.pages.length > 1) out.push(`- The latest load, a reload (it began ${ms(last.beganMs)} after the process started), from its own start: ${startOf(last, false)}`);
+  const n = m.launches.length;
+  const sum = (pick: (l: MeasuresLaunch) => number) => m.launches.reduce((total, l) => total + pick(l), 0);
+  out.push(`- All ${n} launch${n === 1 ? "" : "es"} counted: main's page loaded again ${times(sum(again))}, main's content process ended ${times(sum((l) => l.ends))}`);
+  const a = m.asks;
+  out.push(
+    a.answered === 0
+      ? "- Asks you answered that Kit's dial was never given: none yet"
+      : `- Asks you answered that Kit's dial was never given: ${a.answered}; its rules would have allowed ${a.allowed} and refused ${a.refused} by themselves`,
+  );
+  return out;
+}
+
 /** The report, as plain text. */
 export function buildReport(i: ReportInput): string {
   const home = i.home;
@@ -77,6 +119,8 @@ export function buildReport(i: ReportInput): string {
   out.push("");
   out.push("Switches:");
   for (const s of i.switches) out.push(`- ${clean(s.label, home).slice(0, 60)}: ${s.on ? "on" : "off"}`);
+  out.push("");
+  for (const line of measuresLines(i.measures)) out.push(clean(line, home));
   out.push("");
   const errors = i.errors.slice(0, MAX_ERRORS);
   out.push(errors.length ? `Last problems (newest first, ${errors.length}):` : "Last problems: none since this run started");

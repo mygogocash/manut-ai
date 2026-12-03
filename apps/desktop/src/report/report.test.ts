@@ -1,7 +1,8 @@
 // The report (item 105): what it says, and what it never lets through. Every input below carries a made-up key, an email, a
 // home path and a chat line, and none of them may reach the text.
 import { describe, expect, it } from "vitest";
-import { buildReport, clean, issueOf, issueUrl, MAX_ERRORS, repoOf, stamp, type ReportInput } from "./report";
+import { buildReport, clean, issueOf, issueUrl, MAX_ERRORS, measuresLines, repoOf, stamp, type ReportInput } from "./report";
+import type { MeasuresSnapshot } from "../measures/shell";
 
 const HOME = "/Users/ana";
 // made-up values, assembled so no scanner reads this file as holding a real key
@@ -125,5 +126,91 @@ describe("the issue", () => {
     const url = decodeURIComponent(issueUrl("a/b", { title: "t", body: "x".repeat(9000) }));
     expect(url.length).toBeLessThan(6600);
     expect(url).toContain("[cut:");
+  });
+});
+
+// Item 212's counters in the report: numbers and fixed words, kept on this computer and shown before anything goes anywhere.
+describe("the counters in the report (item 212)", () => {
+  const reading = (over: Partial<MeasuresSnapshot> = {}): MeasuresSnapshot => ({
+    since: Date.UTC(2026, 11, 1, 8, 0),
+    now: Date.UTC(2026, 11, 3, 9, 0),
+    launches: [
+      { at: Date.UTC(2026, 11, 1, 8, 0), loads: 2, ends: 2, pages: [] },
+      {
+        at: Date.UTC(2026, 11, 3, 1, 2),
+        loads: 3,
+        ends: 1,
+        pages: [
+          { beganMs: 30, firstPaintMs: 410, listMs: 520, chatsMs: [800, 900] },
+          { beganMs: 60_000, firstPaintMs: 120, listMs: 200, chatsMs: [] },
+          { beganMs: 90_000, firstPaintMs: 100, listMs: null, chatsMs: [250] },
+        ],
+      },
+    ],
+    asks: { answered: 4, allowed: 3, refused: 1 },
+    ...over,
+  });
+
+  it("says how often main's page loaded again and its content process ended, in this launch and in all of them", () => {
+    expect(measuresLines(reading())).toEqual([
+      "Measures (kept on this computer only, counted since 2026-12-01 08:00 UTC):",
+      "- This launch (started 2026-12-03 01:02 UTC): main's page loaded again 2 times, main's content process ended 1 time",
+      "- This launch's start, from the process's start: first paint 440 ms, session list 550 ms, continuing chats' first events 830 ms, 930 ms",
+      "- The latest load, a reload (it began 90000 ms after the process started), from its own start: first paint 100 ms, session list not seen, continuing chats' first events 250 ms",
+      "- All 2 launches counted: main's page loaded again 3 times, main's content process ended 3 times",
+      "- Asks you answered that Kit's dial was never given: 4; its rules would have allowed 3 and refused 1 by themselves",
+    ]);
+  });
+
+  it("counts the first load of a launch as the launch's own, never as a load again", () => {
+    const once = reading({ launches: [{ at: 5, loads: 1, ends: 0, pages: [{ beganMs: 10, firstPaintMs: 300, listMs: 400, chatsMs: [] }] }] });
+    const lines = measuresLines(once).join("\n");
+    expect(lines).toContain("main's page loaded again 0 times, main's content process ended 0 times");
+    expect(lines).toContain("continuing chats' first events none continued");
+    // one page: its start is the launch's, and there is no reload to speak of
+    expect(lines).not.toContain("The latest load");
+  });
+
+  it("counts a content process that ended even when no page loaded after it", () => {
+    const ended = reading({ launches: [{ at: 5, loads: 1, ends: 3, pages: [] }] });
+    expect(measuresLines(ended)).toContain("- This launch (started 1970-01-01 00:00 UTC): main's page loaded again 0 times, main's content process ended 3 times");
+  });
+
+  it("says a start that was never seen as not seen, and a start of no page as nothing", () => {
+    const hidden = reading({ launches: [{ at: 5, loads: 1, ends: 0, pages: [{ beganMs: 20, firstPaintMs: null, listMs: null, chatsMs: [] }] }] });
+    expect(measuresLines(hidden).join("\n")).toContain("first paint not seen, session list not seen, continuing chats' first events none continued");
+    expect(measuresLines(reading({ launches: [] }))).toHaveLength(1);
+  });
+
+  it("says none yet when no ask has been answered that the dial was never given", () => {
+    expect(measuresLines(reading({ asks: { answered: 0, allowed: 0, refused: 0 } })).pop()).toBe("- Asks you answered that Kit's dial was never given: none yet");
+  });
+
+  it("says plainly when no counters are kept, as a plain browser has none", () => {
+    expect(measuresLines(null)).toEqual(["Measures: not kept in this build"]);
+    expect(measuresLines(undefined)).toEqual(["Measures: not kept in this build"]);
+    expect(buildReport(base())).toContain("Measures: not kept in this build");
+  });
+
+  it("puts them in the report between the switches and the last problems", () => {
+    const r = buildReport(base({ measures: reading() }));
+    const at = (s: string) => r.indexOf(s);
+    expect(at("Switches:")).toBeGreaterThan(-1);
+    expect(at("Measures (kept on this computer only")).toBeGreaterThan(at("- Automatically pull: off"));
+    expect(at("Last problems")).toBeGreaterThan(at("- Asks you answered that Kit's dial was never given"));
+  });
+
+  it("holds nothing but the numbers it is given: a field a caller adds is never copied", () => {
+    const dirty = reading() as unknown as Record<string, unknown>;
+    dirty.secret = KEY;
+    (dirty.launches as Record<string, unknown>[])[1]!.title = CHAT;
+    (dirty.launches as { pages: Record<string, unknown>[] }[])[1]!.pages[0]!.url = `${HOME}/shop/orders.csv`;
+    (dirty.asks as Record<string, unknown>).command = `cat .env ${KEY}`;
+    const r = buildReport(base({ measures: dirty as unknown as MeasuresSnapshot }));
+    for (const gone of [KEY, "Somchai", "refund", HOME, "orders.csv", "cat .env"]) expect(r, gone).not.toContain(gone);
+  });
+
+  it("has no em-dash and no emoji", () => {
+    expect(measuresLines(reading()).join("\n")).not.toMatch(/—|[\u{1F300}-\u{1FAFF}]/u);
   });
 });
