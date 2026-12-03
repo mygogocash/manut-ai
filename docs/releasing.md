@@ -68,15 +68,17 @@ them and that `latest.json` names `linux-x86_64` and `windows-x86_64`.
 
 ## The nightly channel
 
-`.github/workflows/nightly-desktop.yml` builds `pilot/week-1` every night it changed since the last nightly (its first
-job compares the branch with the commit named in the feed release's body). It builds Apple silicon, Intel, Linux and
+`.github/workflows/nightly-desktop.yml` builds `alpha`, the early-access branch, every night it changed since the last
+nightly (its first job compares the branch with the commit named in the feed release's body). Until 2 Dec 2026 it built
+`pilot/week-1`, which alpha replaced (item 195); the file reads `BRANCH: alpha`, but see "When it runs" below for the
+copy a schedule uses. It builds Apple silicon, Intel, Linux and
 Windows, one after another, into a published prerelease `nightly-<date>`, with the version `<next patch>-nightly.<date>`
 (so each nightly is newer than the stable version it follows). Only when all four built does a last job copy that release's `latest.json` into
 `nightly.json` (checked by `.github/scripts/nightly.mjs`), upload it to the fixed prerelease tagged `nightly`, and write
 the commit into that release's body.
 
 The updater files are signed with the nightly's own key (item 141), never the stable one: the nightly builds whatever
-`pilot/week-1` holds, Dependabot bumps merged on a green run included, and the build runs with the key in its
+`alpha` holds, Dependabot bumps merged on a green run included, and the build runs with the key in its
 environment. The key is `NIGHTLY_SIGNING_PRIVATE_KEY` and its password, secrets of the `nightly` environment. Each
 nightly build is made with the public half (the repository variable `NIGHTLY_UPDATER_PUBKEY`, checked by `nightly.mjs
 updater`) and the nightly feed as its updater config, so it trusts only nightly files and reads only `nightly.json`.
@@ -103,8 +105,10 @@ another key. Nothing else is signed: no Apple secret is read, the Mac app is ad 
   a nightly's files, which its key did not sign, and a nightly build reads only `nightly.json`, whichever choice its
   Settings row shows. Join Nightly from the newest `nightly-<date>` release; leave it by installing the stable release.
 - **When it runs.** A `schedule` trigger runs only from the default branch, so the workflow does nothing nightly until it
-  is on `main`. "Run workflow" works from `main` only, since the `nightly` environment lets no other branch reach the
-  key, and its `force` box builds an unchanged branch.
+  is on `main`, and it runs the copy that `main` holds. That copy still reads `BRANCH: pilot/week-1` (checked on `main`
+  at `2bee13b6`, the 2 Dec 2026 pilot release), so until the first release pull request carries alpha's file to `main` a
+  scheduled night builds the frozen `pilot/week-1`, not alpha. "Run workflow" works from `main` only, since the
+  `nightly` environment lets no other branch reach the key, and its `force` box builds an unchanged branch.
 - **Cost.** A changed night is four builds, two of them on macOS. Nothing deletes old `nightly-<date>` releases.
 - **Never stable.** A prerelease is never GitHub's `latest`, so `releases/latest/download/latest.json` is untouched.
   Any other release in this repository must still be a prerelease or a draft.
@@ -117,8 +121,8 @@ a log. The workflows print names only.
 
 | Name | Kept in | What it is | Where it comes from | Status |
 | --- | --- | --- | --- | --- |
-| `TAURI_SIGNING_PRIVATE_KEY` | `release` | Manut AI's updater signing key (minisign key id `C74B6B3F298928A7`) | Made 25 Nov; one copy is in `~/manut-ai-updater-key` on the Mac it was made on, for the owner's password manager | Added to the repository; to move (below, step 3) |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | `release` | That key's password | Same folder | Added to the repository; to move |
+| `TAURI_SIGNING_PRIVATE_KEY` | `release` | Manut AI's updater signing key (minisign key id `B63CC33A3F959336`) | Made 3 Dec 2026 on the M5 Max by the lead at the owner's choice, with a random password; the copy for the owner's password manager is in `~/manut-ai-updater-key` on that Mac, deleted once saved | In `release` since 3 Dec; the repository copies are deleted |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | `release` | That key's password | Same folder | In `release` since 3 Dec |
 | `APPLE_CERTIFICATE` | `release` | The Developer ID Application certificate with its private key, as a `.p12` file turned into one line of base64 | See "Needs the owner", step 1 | Not added |
 | `APPLE_CERTIFICATE_PASSWORD` | `release` | The password chosen when exporting that `.p12` | Same step | Not added |
 | `APPLE_ID` | `release` | The email of an Apple ID that belongs to the business's developer team | The person who will notarize | Not added |
@@ -175,12 +179,11 @@ available to public repositories.
    - Save protection rules.
 2. **`nightly`.** New environment, `nightly`. Deployment branches and tags: Selected branches and tags, one rule, Ref
    type Branch, `main`. That is the branch the nightly's schedule runs from: a `schedule` runs on the default branch,
-   and the rule is matched against the run's ref (`GITHUB_REF`), not the `pilot/week-1` commit the nightly checks out.
+   and the rule is matched against the run's ref (`GITHUB_REF`), not the `alpha` commit the nightly checks out.
    No reviewer: it runs at 02:17 in Bangkok.
-3. **Move the secrets.** In `release`, Environment secrets, Add secret, once for each: `TAURI_SIGNING_PRIVATE_KEY` and
-   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from your password manager's copy (GitHub never shows a secret again), and the
-   five `APPLE_` secrets when they exist. Then Settings, Secrets and variables, Actions, Repository secrets: delete
-   each of them. Until the repository copy is gone, any branch can still read it.
+3. **Move the secrets.** Done for the updater key on 3 Dec: the 25 Nov key's copy had stayed on the Mac it was made
+   on, so the owner chose a new key (`docs/decisions/198-updater-key.md`); it went straight into `release` and the
+   repository copies were deleted. Still to do: the five `APPLE_` secrets, into `release` only, when they exist.
 4. **The nightly key pair.** In the repository on your Mac:
    `pnpm --filter @manut/desktop exec tauri signer generate -w "$HOME/manut-ai-nightly-key/nightly.key"`, and choose a
    password when it asks. It writes the private key to `nightly.key` and the public key to `nightly.key.pub`.
@@ -212,7 +215,7 @@ real test.
 
 ## How the updater decides
 
-- `apps/desktop/src-tauri/tauri.conf.json` pins the public key (id `C74B6B3F298928A7`) and one endpoint:
+- `apps/desktop/src-tauri/tauri.conf.json` pins the public key (id `B63CC33A3F959336`, since 3 Dec; the 25 Nov key `C74B6B3F298928A7` is retired) and one endpoint:
   `https://github.com/mygogocash/manut-ai/releases/latest/download/latest.json`.
 - GitHub serves that address from the newest release that is published and not a prerelease. A draft is skipped, so the
   run's `latest.json` does nothing until the owner publishes. That needs the repository to be public, which it is.

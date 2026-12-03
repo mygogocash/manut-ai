@@ -26,9 +26,9 @@ const shellFile = (name: string) => JSON.parse(readFileSync(fileURLToPath(new UR
 describe("the shell's updater config", () => {
   const conf = shellFile("tauri.conf.json");
 
-  it("pins Manut AI's own public key, minisign key id C74B6B3F298928A7", () => {
+  it("pins Manut AI's own public key, minisign key id B63CC33A3F959336", () => {
     const pub = Buffer.from(conf.plugins.updater.pubkey, "base64").toString("utf8");
-    expect(pub).toContain("minisign public key: C74B6B3F298928A7");
+    expect(pub).toContain("minisign public key: B63CC33A3F959336");
   });
 
   it("asks one https endpoint on this repository's releases that skips drafts, so it moves only when the owner publishes", () => {
