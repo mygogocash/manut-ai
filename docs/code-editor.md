@@ -141,7 +141,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
-| Your own MCP servers and skills, wherever the agent runs | Part (item 72): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Claude Code account does not get the servers added with `claude mcp add`, an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's and Codex's only | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`), `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
+| Your own MCP servers and skills, wherever the agent runs | Part (item 72): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Claude Code account does not get the servers added with `claude mcp add`, an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's and Codex's only. The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`), `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
 
@@ -2592,6 +2592,13 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   until the app closes); Codex's is not known. Plugin skills are one row per plugin. The page changes nothing and names the
   commands that do (`claude mcp add`, `codex mcp remove`, the skills folders), says where else the settings reach, and in a
   browser says there is nothing to read.
+
+The app's own list (3 Dec 2026; design in `docs/mcp-servers.md`, shell in `src-tauri/src/mcp_servers.rs`, page in
+`src/settings/mcp/AppServers.tsx`). A server is added once on Settings › MCP and Skills, for every agent: `~/.manut/mcp/servers.json`
+(0600, in a 0700 folder) holds the list and the macOS keychain (service `xyz.manut.desktop.mcp`) every secret value, which the page
+never gets back, only that one is kept. Slice a keeps and shows the list, and its section is hidden behind an off-by-default
+switch in Settings › Under the hood › Developer, since no agent is handed a server yet. Slice b, after item 261, hands the servers
+that are on to Claude Code, Codex and ACP agents when a session starts, and takes the switch out.
 
 ### What a project's own files cannot do
 
