@@ -38,6 +38,8 @@ import type { ShopAnswer } from "./shops";
 import { RemovalRequests } from "./removal";
 import { isObj } from "../../lib/guards";
 
+const publishUnknown = () => new OpError("publish_outcome_unknown", t("art.err.publishUnknown"));
+
 const ARTIFACTS_PATH = "/v1/artifacts";
 const ARTIFACTS_REMOVE_PATH = "/v1/artifacts/remove";
 
@@ -190,9 +192,14 @@ export function artifactHandlers(link: OwnerLink, allowed: () => boolean = () =>
       const shop = target(plan.shop);
       const refused = shareRefusal(plan);
       if (refused) throw refusal(refused);
-      const json = ok(await link.write(shop, ARTIFACTS_PATH, shareBody(plan)), shop, true);
+      const answer = await link.write(shop, ARTIFACTS_PATH, shareBody(plan));
+      // Without a usable reply the API may have published already. A known configuration refusal still means no write.
+      if (answer.kind === "offline" || (answer.kind === "unavailable" && answer.code !== "artifact_origin_not_configured")) {
+        throw publishUnknown();
+      }
+      const json = ok(answer, shop, true);
       const made = isObj(json) ? decodeLink(json.artifact) : null;
-      if (!made) throw new OpError("unavailable", t("rt.change.unreadable"));
+      if (!made) throw publishUnknown();
       return { link: made };
     },
 
