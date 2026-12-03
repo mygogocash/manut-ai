@@ -555,6 +555,7 @@ describe("in the sessions store", () => {
     const hostOf = new Map<number, string>();
     const inputs: { id: string; kind: string; text?: string }[] = [];
     const reads: string[] = [];
+    const env = { closeRefused: false };
     const host = {
       kind: "mock",
       reset: async () => {},
@@ -568,7 +569,11 @@ describe("in the sessions store", () => {
         return sinks.size;
       },
       chatInput: async (h: number, i: { kind: string; text?: string }) => void inputs.push({ id: hostOf.get(h) ?? "?", kind: i.kind, ...(i.text !== undefined ? { text: i.text } : {}) }),
-      chatClose: async () => {},
+      // as the shell's close, which returns before the program has gone (it stops it on a thread of its own, with a grace period),
+      // so an exit, if one comes, comes later: this one sends none. Refused here when `closeRefused` says so
+      chatClose: async () => {
+        if (env.closeRefused) throw new Error("The terminal helper did not answer.");
+      },
       removeFiles: async () => {},
       pruneFiles: async () => {},
       historyPrune: async () => {},
@@ -585,6 +590,8 @@ describe("in the sessions store", () => {
     await vi.advanceTimersByTimeAsync(10);
     const chat = () => store.getState().chats[ss.chatKey(id)!];
     const emit = (e: ChatEvent) => sinks.get(id)?.(e);
+    /** Where the session's program now sends its events. */
+    const sink = () => sinks.get(id)!;
     const cards = () => (chat()?.items ?? []).filter((i): i is ShareAskItem => i.kind === "shareAsk");
     let n = 0;
     /** A turn of the agent's that asks to share pages/menu.html, as its program sends it, and the card it opens. */
@@ -597,8 +604,9 @@ describe("in the sessions store", () => {
       expect(card.done).toBeUndefined();
       return card;
     };
-    return { api, ss, id, inputs, reads, chat, emit, cards, ask };
+    return { api, ss, id, inputs, reads, env, chat, emit, sink, cards, ask };
   }
+  type Setup = Awaited<ReturnType<typeof setup>>;
 
   it("tells the agent with each message, hides its block, opens the card at the turn's end, and publishes only on the yes", async () => {
     setArtifactSettings({ publish: true });
@@ -657,4 +665,52 @@ describe("in the sessions store", () => {
     expect(t.api.to("POST", "/v1/artifacts")).toEqual([]);
   });
 
+  it.each<[string, (t: Setup) => unknown]>([
+    ["Stop", (t) => t.ss.stopIdle(t.id)],
+    ["its agent found signed out", (t) => t.emit({ event: "session.error", kind: "signed_out", message: "Not signed in", login: "claude /login" })],
+    ["its program ending by itself", (t) => t.emit({ event: "exit", code: 0, error: "" })],
+  ])("the chat stopping takes its open card back at once, with no exit to wait for: %s", async (_name, stop) => {
+    setArtifactSettings({ publish: true });
+    const t = await setup();
+    const card = await t.ask();
+    // MUTANT 4a (stopped, card left open): only an exit the page hears took the cards back, and a close sends none
+    await stop(t);
+    expect(t.cards()[0]).toMatchObject({ done: "gone", why: "chat_ended" });
+    expect((await artifactAskRecord(card.id))?.status).toBe("withdrawn");
+    expect(await t.ss.answerShare(t.id, card.id, true)).toEqual({ ok: false, refused: "already_decided" });
+    expect(t.api.to("POST", "/v1/artifacts")).toEqual([]);
+  });
+
+  it("Stop for a missing history takes the card back once its program's close went, and not while it is refused", async () => {
+    setArtifactSettings({ publish: true });
+    const t = await setup();
+    // a lane the terminal helper keeps, whose history is missing
+    t.emit({ event: "session.kept", history_missing: true });
+    const card = await t.ask();
+    t.env.closeRefused = true;
+    expect(await t.ss.stopHistory(t.id)).toBe(false);
+    // the chat runs on, and its card with it
+    expect(t.cards()[0].done).toBeUndefined();
+    t.env.closeRefused = false;
+    expect(await t.ss.stopHistory(t.id)).toBe(true);
+    expect(t.cards()[0]).toMatchObject({ done: "gone", why: "chat_ended" });
+    expect((await artifactAskRecord(card.id))?.status).toBe("withdrawn");
+    expect(t.api.to("POST", "/v1/artifacts")).toEqual([]);
+  });
+
+  it("a stopped program's late exit leaves the cards of the program that replaced it", async () => {
+    setArtifactSettings({ publish: true });
+    const t = await setup();
+    const stopped = t.sink();
+    expect(await t.ss.stopIdle(t.id)).toBe(true);
+    await t.ss.restart(t.id);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.sink()).not.toBe(stopped);
+    const card = await t.ask();
+    // MUTANT 4b (any exit takes the cards back): the old program's exit withdraws the new program's card
+    stopped({ event: "exit", code: 0, error: "" });
+    expect(t.cards().at(-1)?.done).toBeUndefined();
+    expect(await t.ss.answerShare(t.id, card.id, true)).toEqual({ ok: true });
+    expect(t.api.to("POST", "/v1/artifacts")).toHaveLength(1);
+  });
 });

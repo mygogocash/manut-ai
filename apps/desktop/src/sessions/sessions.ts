@@ -602,6 +602,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  shell sends the turn's end before the exit when its adapter knew of the turn; this covers the rest (manut
    *  stopped it, so its last events are dropped). */
   const endLiveTurn = (id: string, outcome: "interrupted" | "ended") => {
+    // every way a chat's program ends or is stopped passes here (Stop, Stop for a missing history once its close went, a sign-in
+    // that ended it, a refused copy, its own exit), so its open share cards are taken back here, at once: the agent that asked is
+    // gone, and a yes must publish nothing for a chat that stopped (item 246). A stopped program's late exit does not come here,
+    // so it cannot take back the cards of the program that replaced it.
+    share.ended(id);
     const key = keys.get(id);
     if (!key) return;
     if (store().getState().chats[key]?.turn) store().dispatch({ type: "event", ev: { event: "turn.end", bot: key, outcome } as BridgeEvent, now: Date.now() });
@@ -840,8 +845,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       case "exit": {
         if (procs.get(id) === proc) procs.delete(id);
         rewinding.get(id)?.fail(tr("ss.agentNotRunning", { agent: agentDef(rec(id)?.agent ?? "claude").label }));
-        // its open share cards are taken back, a stopped chat's too: the agent that asked is gone (item 246)
-        share.ended(id);
+        // a stopped program's share cards went when it was stopped (`endLiveTurn`); its exit may come after a new program of the
+        // session's has opened cards of its own, which stay
         if (proc.stopping) return;
         endLiveTurn(id, "ended");
         const code = typeof ev.code === "number" ? ev.code : null;
