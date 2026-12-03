@@ -14,10 +14,14 @@ import { ShareCardView, shareRefusedWords } from "./ShareCards";
 afterEach(() => setLang("en"));
 
 const draw = (el: ReturnType<typeof createElement>) => renderToString(el).replace(/<!-- -->/g, "");
-const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+const ENTITIES: Record<string, string> = { "&#x27;": "'", "&quot;": '"', "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+// react-dom's escapes undone in one pass, so the `&amp;lt;` it writes for a page's own `&lt;` reads back as `&lt;`: one replace per
+// escape would undo it twice, into a `<` the page does not have (CodeQL's js/double-escaping)
+const text = (html: string) => withoutTags(html).replace(/&(?:#x27|quot|amp|lt|gt);/g, (e) => ENTITIES[e] ?? e);
 const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
-// a long page, so the card is seen to show all of it, its last line included
-const PAGE = `<!doctype html>\n<h1>Somtam Baan Mali</h1>\n${Array.from({ length: 300 }, (_, i) => `<p>Dish ${i + 1}: 60 baht</p>`).join("\n")}\n<footer>Open 10:00 to 21:00</footer>\n`;
+// a long page, so the card is seen to show all of it, its last line included, with HTML's own escapes in it, which the card shows as
+// they are written: they are what is published
+const PAGE = `<!doctype html>\n<h1>Somtam Baan Mali</h1>\n${Array.from({ length: 300 }, (_, i) => `<p>Dish ${i + 1}: 60 baht</p>`).join("\n")}\n<p>Sticky rice &amp; mango &lt;new&gt;</p>\n<footer>Open 10:00 to 21:00</footer>\n`;
 const ASK: ShareAsk = {
   asker: "s1",
   path: "pages/menu.html",
