@@ -5,7 +5,8 @@
 // 2. filters and kinds reach the host as fixed words (list calls recorded in window.__manutTaskCalls); search filters
 //    the page; pagination asks for the next page;
 // 3. a row opens the read-only drawer (description, comments, checks for a PR, Open in browser);
-// 4. Start in thread and Start N lanes use coding chat drafts, each in Ask mode, with the masked issue text;
+// 4. Start in thread and Start N lanes use coding chat drafts, each in Ask mode, with the masked issue text; the lanes that wait for
+//    a place are still waiting, in order, after a page reload, and a lane that ran or was closed is not started (item 259);
 // 5. gh not signed in: one sentence naming `gh auth login` and a button that opens a terminal shell;
 // 6. right-click the row -> Hide from sidebar; Settings › General shows it again.
 // The old seventh test, Linear's connect screen, is gone: the page offers GitHub and GitLab only (SOURCES in
@@ -270,6 +271,51 @@ test("select three issues and Start 3 lanes: one Ask-mode lane each, through the
   await expect(page.getByTestId("lane-title")).toHaveCount(3);
   for (const n of [1836, 1817, 1815]) await expect(page.getByTestId("lane-title").filter({ hasText: `#${n} ` })).toBeVisible();
   expect((await taskCalls(page)).every((c: any) => ["status", "remote", "list", "view", "ghAccounts", "me", "board", "pullView", "methods", "otherRemote", "otherBoard"].includes(c.op))).toBe(true);
+});
+
+test("lanes waiting for a place when the app closes are still waiting, in order, when it opens; lanes that ran are not sent again and a closed one stays closed (item 259)", async ({ page }) => {
+  await setup(page);
+  // A message that opens with the stand-in agent's /slow never ends its first turn, so each lane that starts keeps its place and the rest wait.
+  await page.evaluate(() => localStorage.setItem("manut.tasks.template.codex", "/slow #{number} {title}"));
+  await openThreadFolder(page);
+  await openOn(page, "github");
+  const numbers = [1836, 1817, 1815, 1789, 1692, 1600];
+  for (const n of numbers) await page.getByTestId(`tasks-select-${n}`).check();
+  await page.getByTestId("tasks-lanes-agent").selectOption("codex");
+  await page.getByTestId("tasks-start-lanes").click();
+  const issueOf = (text: string) => Number(/#(\d+)/.exec(text)?.[1]);
+  const sent = async () => (await taskSends(page)).map((s) => issueOf(s.text));
+  // This Mac runs 2 at once: two lanes run and four wait.
+  await expect.poll(sent).toHaveLength(2);
+  const ran = await sent();
+  // What the resume snapshot keeps of the waiting lanes, in the queue's order.
+  const waiting = () =>
+    page.evaluate(() => {
+      const snap = JSON.parse(localStorage.getItem("manut.resume") || "null") as { sessions?: { id: string; queued?: { first: string; place: number } }[] } | null;
+      return (snap?.sessions ?? []).flatMap((s) => (s.queued ? [{ id: s.id, place: s.queued.place, issue: Number(/#(\d+)/.exec(s.queued.first)?.[1]) }] : [])).sort((a, b) => a.place - b.place);
+    });
+  await expect.poll(async () => (await waiting()).length).toBe(4);
+  const queue = await waiting();
+  expect(queue.map((w) => w.place)).toEqual([0, 1, 2, 3]);
+  expect([...ran, ...queue.map((w) => w.issue)].sort((a, b) => a - b)).toEqual([...numbers].sort((a, b) => a - b));
+  // The person closes the lane at the front of the queue: it leaves the snapshot and the lanes behind it close ranks.
+  const [closed, ...left] = queue;
+  await page.evaluate((id) => (window as unknown as { __manutSessions: { close(id: string): void } }).__manutSessions.close(id), closed.id);
+  await expect.poll(async () => (await waiting()).map((w) => [w.issue, w.place])).toEqual(left.map((w, i) => [w.issue, i]));
+  // The app closes and opens again. Nothing runs after a restart, so both places are free: the lanes that waited start in their order
+  // and the third keeps waiting, the two that ran come back paused, and the closed one is not there.
+  await page.reload();
+  const [first, second] = left.map((w) => w.issue);
+  await expect.poll(sent).toEqual([first, second]);
+  await page.waitForTimeout(1_500);
+  const starts = (await taskLaneCalls(page)).filter((c) => c.op === "chat.start");
+  expect(starts).toHaveLength(2);
+  expect(starts.every((c) => c.agent === "codex" && c.mode === "ask")).toBe(true);
+  expect(await sent()).toEqual([first, second]);
+  await openCode(page);
+  const titles = page.getByTestId("lane-title");
+  for (const n of [...ran, first, second]) await expect(titles.filter({ hasText: `#${n} ` })).toHaveCount(1);
+  await expect(titles.filter({ hasText: `#${closed.issue} ` })).toHaveCount(0);
 });
 
 test("Select all follows the visible search; closing Tasks forgets the selection", async ({ page }) => {
