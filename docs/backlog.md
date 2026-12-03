@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 9, ready to build 35, waiting on another item 8, waiting on the owner 32, later 14, parked 4.
+In flight 8, ready to build 33, waiting on another item 7, waiting on the owner 32, later 14, parked 4.
 
-## In flight (9)
+## In flight (8)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -17,20 +17,18 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 | 212 | `feat/core-measures` | Measures before the session core moves (item 207, `docs/session-core-rust.md`): counters kept on this computer only and shown in Report a problem, for how often main's ... | Sonnet |
 | 230 | `feat/owner-link-code` | The owner's link code in the app (`docs/several-shops.md:113`, `docs/turning-on.md:170-172`): a signed-in owner asks for the code (`POST /v1/shops/owner-code`, built in ... | Sonnet |
-| 231 | `feat/sign-in-where` | Signing in where an owner looks for it (`docs/sign-in-options.md:59-89`, plan row 33): the email code screen of Settings › Developer (`src/settings/EmailSignIn.tsx`) ... | Sonnet |
 | 232 | `feat/cloud-consent` | A shop's consent to cloud work on the desktop (`docs/turning-on.md:173`, `docs/pilot-api.md:3001-3002`): Settings › Shop reads `GET /v1/consent/cloud` and changes it ... | Opus |
 | 234 | `fix/ask-holes` | The asking rules' remaining holes (`docs/code-editor.md:469`, `:542`, `:982`, `:990`, `:2146`, `:2568`, `:2630`, `:3381`): everyday reads (cat, ls, git's, gh's ... | Opus |
 | 235 | `fix/workflow-holes` | Workflows' two safety holes (`docs/code-editor.md:3304-3306`): the workflow allowance kept where only the app writes it (the shell's own file or the keychain), not in ... | Opus |
-| 240 | `feat/iphone-app` | The iPhone app (the owner, 3 Dec, item 111e): Tauri 2's iOS target hosting the web app's Your Mac pages and the phone channel as they are; first the design's spikes (Web ... | Opus |
+| 242 | `feat/live-activity` | The Live Activity on the Dynamic Island (the owner, 3 Dec: live by push, status only): a Swift widget extension (ActivityKit) with the compact, minimal and expanded ... | Opus |
 | 245 | `fix/panel-max-flake` | `e2e/panel-max.spec.ts`'s "restore-slide double-click whose second press lands on bare header background maximises 10 of 10" failed twice on 203's push run (46929000141 ... | Sonnet |
 
-## Ready to build (35)
+## Ready to build (33)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 109c | What 109b's reviews left in webhooks (`docs/decisions/109b-hooks-left.md`, the rows on what is left for row 109c): a confirm the Mac has not heard `confirmed` for lives ... | Opus |
 | 205a | What 205 left in masking (`docs/decisions/205-mask-in-rust.md`): key blocks with `\r\n` line ends, which both the package and the core show unmasked today (with the ... | Opus |
 | 215 | approval-core's rules in Rust, with one case file (item 207): a script exports `packages/approval-core`'s contract suite (`test/store-contract.ts`) and model check ... | Opus |
 | 237 | The design canvas against this list: the lead, or a helper given the canvas, reads each board and adds as rows what it draws that no document promises, with this ... | Opus |
@@ -63,17 +61,15 @@ Everything each depends on is done, and nothing waits on the owner.
 | 280 | An editor chosen for one project (`docs/backlog-notes.md:23-24`, `docs/t3code-parity.md:125`): Settings › Developer › Editor holds one choice for all projects ... | Sonnet |
 | 281 | The look's leftovers (`docs/design-audit.md:15`, `:82`, `:94`, `:146`; `docs/motion.md:75`): the 196 font sizes of 10 to 11.5px in 31 stylesheets, and the eleven under ... | Sonnet |
 | 282 | Lane review, Viewed and project-command words in ko, ja and zh (`docs/code-editor.md:1534`; rows 145, 146, 167h): the English copies left in those dictionaries ... | Sonnet |
-| 295 | Three flaky Rust tests on CI's macOS runner (the 3 Dec reports of 204, 207, 209 and 241; `docs/handoff.md`, "Known flaky tests") ... | Sonnet |
 | 296 | A release rehearsal before the next desktop release, for Tauri 2.13 (item 204, #177's "Needs the lead"): its bundler adds a pacman target to `"all"` and fetches a ... | Sonnet |
 
-## Waiting on another item (8)
+## Waiting on another item (7)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 213 | Adopt, do not reset: chats (item 207): a page that loads takes up the chats the app's process still runs instead of stopping them (`chat_close_all` in `reset()`). The ... | 212 | Opus |
 | 214 | Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes ... | 213 | Sonnet |
 | 216 | Asks in the core (item 207): each agent ask (`approval.request`, `clarify.request`) is opened as an approval-core record in the core when its adapter emits it, decided ... | 213, 215 | Opus |
-| 242 | The Live Activity on the Dynamic Island (the owner, 3 Dec: live by push, status only): a Swift widget extension (ActivityKit) with the compact, minimal and expanded ... | 240 | Opus |
 | 257 | What comes into a new lane's folder (`docs/code-editor.md:3319-3320`, `:3334`): the developer's uncommitted changes, or an ask first; other agents' project files ... | 233 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
