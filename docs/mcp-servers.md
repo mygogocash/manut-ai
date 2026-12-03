@@ -62,7 +62,10 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   on the next save (access is only taken away, never given: a folder the person made read-only stays so).
 - **The secret values**: the macOS keychain, one generic password item each (service `xyz.manut.desktop.mcp`, account
   `<server name>/<secret name>`), through the keychain helpers `api_link.rs` already has. Never in the file, the page,
-  a log, a test or a command line.
+  a log, a test or a command line. Slice a returns no value from any command and keeps no copy of one. To say that a
+  value is kept it asks the keychain for the item through `api_link.rs`'s one reader, which decodes the value into a buffer
+  that is wiped when dropped and returns only whether there was one; a lookup that never fetches the value would answer
+  the same with less handling, and is a later change (slice b reads values to hand them on, and so reads them anyway).
 - **What the page gets**: the entries without any secret value, and for each secret only its name and that it is kept.
   The program, its arguments and the address come with the list, for the person's own Edit form: they typed them, and
   the form says to keep keys out of them; a row draws an address by its host alone.
@@ -76,12 +79,24 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   nothing to add.
 - **Limits**: 50 servers; a name up to 40, a program up to 1024 and an address up to 2048 characters; up to 64 arguments
   of up to 4096 characters each; up to 16 secrets, each name up to 64 characters and each value up to 8 KiB. The file
-  itself may not pass 1 MiB. Each field is within its own limit, so only many large entries together can reach it, and the
-  save that would is refused before anything is changed (the list as it would be kept is made first): a list written and
-  then found too big to read would stop every later change.
+  itself may not pass 1 MiB. Each field is within its own limit, so only many large entries together can reach it. No
+  command writes a list over the limit: a save that would is refused before anything is changed (the list as it would be
+  kept is made first), and so is a switch that would (`off` is a byte longer than `on`), by the same check in the one
+  place the file is written. A list written and then found too big to read would stop every later change.
 - **A save that fails part of the way**: the keychain is written first and the file last, so the list is never changed by
-  a save that fails, but a secret value that replaced another cannot be put back (no value is ever read out of the
-  keychain). The words for a keychain or file failure say so: the list was not changed, but some secret values may have been.
+  a save that fails, but a secret value that replaced another cannot be put back (the shell keeps no copy of a value), and
+  the item of a secret the change dropped is already gone, so the old entry may name a secret whose item is missing (the
+  page shows it as not kept, and a value typed again or the secret removed mends it). The words for a keychain or file
+  failure say so: the list was not changed, but some secret values may have been.
+- **Known limits of slice a**, not fixed here:
+  - A crash, or a failed cleanup, between the keychain and the file can leave an item that no entry names. It holds only
+    what the person typed, nothing reads it, adding a server of the same name again replaces it, and it shows in Keychain
+    Access under the service `xyz.manut.desktop.mcp`. Listing and Remove visit only the items an entry names, so a sweep of
+    the service's items that no entry names is a later change (it needs a keychain query by service, which the app has
+    none of yet).
+  - The write lock is the app's own, in one process. macOS opens an app that is already running instead of starting a
+    second copy, so two copies at once need a launch that skips that (`open -n`, or the binary run by hand), and then each
+    could publish an older snapshot over the other's. A lock on the folder, taken by both, is a later change.
 
 ## How each agent gets them
 
@@ -138,4 +153,6 @@ Each slice is its own pull request, with its tests.
     person who never saves again keeps a folder as it was). Slice a already refuses a folder or file that another account
     owns, whenever it reads;
   - adds the servers a project has of its own (its `.mcp.json`) to what a name must be new to: slice a reads no project,
-    so its name check does not know them.
+    so its name check does not know them;
+  - takes up the known limits under "Where it is kept" (a sweep of keychain items that no entry names, a lock on the
+    folder across processes, and a presence lookup that does not fetch the value), or says why not.

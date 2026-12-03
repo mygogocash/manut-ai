@@ -231,7 +231,10 @@ pub fn read_draft(raw: serde_json::Value) -> Checked<Draft> {
 // ---- the keychain, and everything else this module asks of the computer -------------------------------------------------
 
 /// The keychain, as far as this list needs it: whether an item is there, put a value in (replacing one), take an item out. No
-/// method reads a value back. An answer is `keychain` (it did not answer) or `unavailable` (this system has none).
+/// method returns a value, so the shell keeps no copy of one. (On the Mac `kept` asks for the item through `api_link`'s one reader,
+/// which decodes the value into a buffer that is wiped when dropped and returns only whether there was one. A lookup that never
+/// fetches the value would answer the same with less handling; slice b, which reads values to hand them on, reads them anyway.)
+/// An answer is `keychain` (it did not answer) or `unavailable` (this system has none).
 pub trait Vault {
     fn kept(&self, account: &str) -> Result<bool, &'static str>;
     fn put(&self, account: &str, value: &str) -> Result<(), &'static str>;
@@ -590,11 +593,16 @@ fn load(cx: &Context) -> Option<Vec<Entry>> {
 
 static TEMP: AtomicU64 = AtomicU64::new(0);
 
-/// The bytes of the file for this list. `save` asks for them before it changes anything, so a list too big to be read again is
-/// refused there, and never written and then found unreadable, which would stop every later change.
-fn encode(servers: &[Entry]) -> Result<Vec<u8>, String> {
-    let mut body = serde_json::to_vec_pretty(&Stored { version: VERSION, servers: servers.to_vec() }).map_err(|e| e.to_string())?;
+/// The bytes of the file for this list, or `form.too_big` when they pass [`FILE_MAX`], which [`load`] would refuse to read: a list
+/// written and then found unreadable would stop every later change, so none is ever written. [`store`] asks for them, so no command
+/// can write one (a switch from on to off adds a byte to a list that was exactly at the limit), and `save` asks before it changes
+/// anything else, so a refused save has touched neither the keychain nor the file.
+fn encode(servers: &[Entry]) -> Checked<Vec<u8>> {
+    let mut body = serde_json::to_vec_pretty(&Stored { version: VERSION, servers: servers.to_vec() }).map_err(|_| no("form", "file"))?;
     body.push(b'\n');
+    if body.len() as u64 > FILE_MAX {
+        return Err(no("form", "too_big"));
+    }
     Ok(body)
 }
 
@@ -622,22 +630,26 @@ fn private(_cx: &Context, _folder: &Path) -> Result<(), String> {
 }
 
 /// Writes the list whole: a new file made for this account only (0600) in a folder of the app's own (0700), put in place by a
-/// rename, so a crash leaves the old file or the new and never half of one. Never through a link.
-fn store(cx: &Context, servers: &[Entry]) -> Result<(), String> {
-    let root = cx.home.join(".manut");
-    crate::lane::own_dir(&root)?;
-    let folder = dir(&cx.home);
-    crate::lane::own_dir(&folder)?;
-    // Both folders are the list's way in: one that another account can write in would let it put its own folder, or its own file, in place.
-    private(cx, &root)?;
-    private(cx, &folder)?;
+/// rename, so a crash leaves the old file or the new and never half of one. Never through a link, and never one [`load`] would
+/// refuse for its size (`form.too_big`); any other failure is `form.file`.
+fn store(cx: &Context, servers: &[Entry]) -> Checked {
     let body = encode(servers)?;
-    let temp = folder.join(format!("servers.json.{}-{}.tmp", std::process::id(), TEMP.fetch_add(1, Ordering::Relaxed)));
-    crate::lane::write_new(&temp, &body).map_err(|e| e.to_string())?;
-    std::fs::rename(&temp, file(&cx.home)).map_err(|e| {
-        let _ = std::fs::remove_file(&temp);
-        e.to_string()
-    })
+    let written = || -> Result<(), String> {
+        let root = cx.home.join(".manut");
+        crate::lane::own_dir(&root)?;
+        let folder = dir(&cx.home);
+        crate::lane::own_dir(&folder)?;
+        // Both folders are the list's way in: one that another account can write in would let it put its own folder, or its own file, in place.
+        private(cx, &root)?;
+        private(cx, &folder)?;
+        let temp = folder.join(format!("servers.json.{}-{}.tmp", std::process::id(), TEMP.fetch_add(1, Ordering::Relaxed)));
+        crate::lane::write_new(&temp, &body).map_err(|e| e.to_string())?;
+        std::fs::rename(&temp, file(&cx.home)).map_err(|e| {
+            let _ = std::fs::remove_file(&temp);
+            e.to_string()
+        })
+    };
+    written().map_err(|_| no("form", "file"))
 }
 
 fn account(server: &str, secret: &str) -> String {
@@ -773,16 +785,12 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         Some(i) => servers[i] = entry,
         None => servers.push(entry),
     }
-    match encode(&servers) {
-        Ok(body) if body.len() as u64 <= FILE_MAX => {}
-        Ok(_) => return Err(no("form", "too_big")),
-        Err(_) => return Err(no("form", "file")),
-    }
+    encode(&servers)?;
 
     // The keychain first, then the file, so the list never names a secret that was not kept. A failure part of the way takes
     // back the items this call made that nothing else names: every one for a server being added, and for one being changed
-    // only those of a secret the saved entry did not have. A value that replaced another cannot be put back, since no value is
-    // ever read out of the keychain, and stays: the entry still names that secret and the page shows it as kept.
+    // only those of a secret the saved entry did not have. A value that replaced another cannot be put back, since the shell keeps
+    // no copy of one, and stays: the entry still names that secret and the page shows it as kept.
     //
     // The items of secrets the entry no longer names go before the file is written, not after. If that failed after the
     // write, the item would be left with nothing naming it and no later Remove or Save would ever reach it; this way a
@@ -814,14 +822,16 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         }
     }
 
-    if store(cx, &servers).is_err() {
+    if let Err(refusal) = store(cx, &servers) {
         undo(&fresh);
-        return Err(no("form", "file"));
+        return Err(refusal);
     }
     Ok(list(cx))
 }
 
-/// Switches server `name` on or off for every agent. The keychain is not asked.
+/// Switches server `name` on or off for every agent. Nothing is written to the keychain; the list it answers with asks it, as every
+/// command's answer does, whether each secret is kept. A switch that would make the file too big to read (`off` is a byte longer
+/// than `on`) is refused, with the file as it was.
 pub fn switch(cx: &Context, name: &str, on: bool) -> Checked<Listing> {
     if !cx.available {
         return Err(no("form", "unavailable"));
@@ -832,7 +842,7 @@ pub fn switch(cx: &Context, name: &str, on: bool) -> Checked<Listing> {
     if entry.on != on {
         entry.on = on;
         entry.changed = (cx.now)().max(entry.added);
-        store(cx, &servers).map_err(|_| no("form", "file"))?;
+        store(cx, &servers)?;
     }
     Ok(list(cx))
 }
@@ -850,7 +860,7 @@ pub fn remove(cx: &Context, name: &str) -> Checked<Listing> {
         cx.vault.clear(&account(&entry.name, secret)).map_err(keychain_refusal)?;
     }
     servers.retain(|e| e.name != name);
-    store(cx, &servers).map_err(|_| no("form", "file"))?;
+    store(cx, &servers)?;
     Ok(list(cx))
 }
 
@@ -1536,6 +1546,59 @@ mod tests {
         let small = save(&f.cx, &program("small", vec![]));
         assert!(small.is_ok() || refused(small) == ("form", "too_big", None));
         assert!(list(&f.cx).readable);
+    }
+
+    #[test]
+    fn a_switch_that_would_make_the_list_too_big_to_read_is_refused_and_the_list_stays_readable() {
+        let f = fixture("switch-limit");
+        let entry = |name: &str, args: Vec<String>| Entry {
+            name: name.into(),
+            kind: Kind::Program,
+            program: "npx".into(),
+            args,
+            address: String::new(),
+            bearer: false,
+            secrets: vec![],
+            on: true,
+            added: 1_000,
+            changed: 1_000,
+        };
+        let size = |servers: &[Entry]| serde_json::to_vec_pretty(&Stored { version: VERSION, servers: servers.to_vec() }).unwrap().len() as u64 + 1;
+        let with_pad = |servers: &[Entry], args: Vec<String>| {
+            let mut all = servers.to_vec();
+            all.push(entry("pad", args));
+            all
+        };
+        let coarse = "a".repeat(4_000);
+        let big: Vec<Entry> = (0..4).map(|i| entry(&format!("big-{i}"), vec![coarse.clone(); MAX_ARGS])).collect();
+        // A last entry, its arguments added while the file stays within the limit, and then one argument whose length makes the file
+        // exactly the limit: the most a list can hold, which `off` ("false") is a byte more than `on` ("true") to pass.
+        let mut args: Vec<String> = Vec::new();
+        while size(&with_pad(&big, [args.clone(), vec![coarse.clone()]].concat())) <= FILE_MAX {
+            args.push(coarse.clone());
+        }
+        let mut one = size(&with_pad(&big, [args.clone(), vec!["a".into()]].concat()));
+        if one > FILE_MAX {
+            args.pop();
+            one = size(&with_pad(&big, [args.clone(), vec!["a".into()]].concat()));
+        }
+        args.push("a".repeat(1 + (FILE_MAX - one) as usize));
+        let full = with_pad(&big, args);
+        assert_eq!(size(&full), FILE_MAX);
+        std::fs::create_dir_all(dir(&f.home)).unwrap();
+        std::fs::write(file(&f.home), encode(&full).unwrap()).unwrap();
+        let before = on_disk(&f);
+        assert_eq!(before.len() as u64, FILE_MAX);
+        assert_eq!(list(&f.cx).servers.len(), 5, "a list of exactly the limit is read");
+        // refused, with the file as it was and the list still read: the person can still remove a server
+        assert_eq!(refused(switch(&f.cx, "big-0", false)), ("form", "too_big", None));
+        assert_eq!(on_disk(&f), before);
+        assert_eq!(list(&f.cx).servers.len(), 5);
+        assert!(list(&f.cx).servers.iter().all(|s| s.on));
+        remove(&f.cx, "pad").unwrap();
+        assert_eq!(list(&f.cx).servers.len(), 4);
+        // and with room again, the switch is made
+        assert!(!switch(&f.cx, "big-0", false).unwrap().servers[0].on);
     }
 
     #[cfg(unix)]
