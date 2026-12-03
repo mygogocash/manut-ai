@@ -134,6 +134,11 @@ export const rt = {
   "rt.ask.noReply": "No reply from the API. Checking whether your answer arrived",
   "rt.ask.removed": "The owner removed you on {date}. Ask them if this is a mistake",
   "rt.ask.removedNoDate": "The owner removed you from this shop. Ask them if this is a mistake",
+  // Buddy's first-week questions on the connected runtime (src/runtime/http/questions.ts, item 238a)
+  "rt.question.forShop": "For {shop}: {question}",
+  "rt.question.already_answered": "Already answered.",
+  "rt.question.already_known": "The team already knows exactly this.",
+  "rt.question.full": "The team already knows {max} facts. Forget one in Customize › Memory and routines first.",
   // Mission Control: the job view, the activity log and Pause everyone (src/pages/Job*, Activity*, Pause*)
   "rt.notYetShow": "Not yet: Connected mode cannot show this for now. It comes in a later version.",
   // Buddy's chat on the connected runtime (item 102l-2, src/runtime/http/chat.ts): a refused message is marked not sent with these

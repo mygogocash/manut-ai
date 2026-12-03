@@ -120,7 +120,13 @@ wants the web deployed before this desktop release reaches people, and Tauri 2.1
 
 - **APNs key (for 241 and 242):** developer.apple.com, Keys, +, tick "Apple Push Notifications service (APNs)",
   Continue, Register, download the `.p8` (only once) and keep it with its Key ID in your password manager. The lead
-  gives the one command that adds it as a dev secret when 241 is ready.
+  gives the one command that adds it as a dev secret when 241 is ready. The same key sends the Live Activity's pushes
+  (242), on the app's own topic.
+- **The Live Activity's widget extension (242): nothing to register.** It has its own bundle ID,
+  `co.gogocash.gogocode.liveactivity`, under the app's, and no capability of its own: Push Notifications on
+  `co.gogocash.gogocode` (step 3) covers the activity's pushes, and Xcode's list of capabilities offers Push for apps,
+  not for their extensions. Xcode's automatic signing registers the identifier on the first build for a device. Only if
+  you sign by hand: Identifiers, +, App IDs, that bundle ID, nothing ticked.
 - **The Mac app's Apple signing (181):** a "Developer ID Application" certificate exported as `.p12`, and the five
   `APPLE_` secrets of `docs/releasing.md` into `release`.
 - **The nightly key pair:** `docs/releasing.md`, "The two environments and the nightly key", step 4.

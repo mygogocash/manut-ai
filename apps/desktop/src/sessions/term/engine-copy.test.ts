@@ -111,6 +111,8 @@ describe("getTerminalSelectionForCopy", () => {
     terminal.getSelectionPosition = () => undefined;
     expect(getTerminalSelectionForCopy(terminal)).toBe("foo\nbar");
     expect(
+      // A stub with only the members the copy reads, to reach the branch without a selection position.
+      // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
       getTerminalSelectionForCopy({
         getSelection: () => "foo   \nbar  ",
       } as XTerm),

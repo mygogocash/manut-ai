@@ -59,6 +59,8 @@ describe("settleDecorationRemovals", () => {
     expect(settleDecorationRemovals(t)).toBe(true);
     expect(settleDecorationRemovals(t)).toBe(true);
     t.dispose();
+    // An empty stand-in is the case under test: a terminal without the decoration service.
+    // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
     expect(settleDecorationRemovals({} as Terminal)).toBe(false);
   });
 });

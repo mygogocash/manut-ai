@@ -243,7 +243,7 @@ describe("when the API cannot be reached", () => {
     await rt.connect();
     for (const op of WRITE_OPS) {
       const out = await refusal(ask(rt)(op, { bot: "buddy", request_id: "action-1@1", choice: "once", text: "hi", job: "sched-1" }));
-      expect(out, op).toEqual({ code: "offline", message: t(op === "approval.respond" ? "rt.connectToAnswer" : "rt.offline") });
+      expect(out, op).toEqual({ code: "offline", message: t(op === "approval.respond" || op === "clarify.respond" ? "rt.connectToAnswer" : "rt.offline") });
     }
     serveShop(api);
     await vi.advanceTimersByTimeAsync(2_000);
