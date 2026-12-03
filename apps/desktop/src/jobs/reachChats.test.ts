@@ -531,11 +531,22 @@ describe("in the sessions store", () => {
     expect(readFromChat(t.users(b).at(-1)!.text)).toMatchObject({ words: "The payload now ends with a CRC-16 checksum." });
     expect(kept()).toEqual(["Add a PromptPay QR", "Fix the receipt layout"]);
 
-    // a lane another chat's card opens: its first message is the card's brief
-    await t.turn(a, block("open", { title: "Thai date on the receipt", brief: "Show the Thai Buddhist date in src/receipt.tsx.", agent: "codex" }));
+    // and to a chat that is idle: it goes at once
+    t.emit(b, { event: "turn.end", outcome: "done" });
+    await tick();
+    await t.turn(a, block("send", { chat: "1", message: "And the footer too." }));
     await t.ss.answerReach(a, t.cards(a)[2].id, true);
     await tick();
-    const lane = t.cards(a)[2].lane!;
+    expect(t.users(b).at(-1)).toMatchObject({ posted: true });
+    expect(t.users(b).at(-1)?.held).toBeFalsy();
+    expect(readFromChat(t.users(b).at(-1)!.text)).toMatchObject({ words: "And the footer too." });
+    expect(kept()).toEqual(["Add a PromptPay QR", "Fix the receipt layout"]);
+
+    // a lane another chat's card opens: its first message is the card's brief
+    await t.turn(a, block("open", { title: "Thai date on the receipt", brief: "Show the Thai Buddhist date in src/receipt.tsx.", agent: "codex" }));
+    await t.ss.answerReach(a, t.cards(a)[3].id, true);
+    await tick();
+    const lane = t.cards(a)[3].lane!;
     expect(lane).toBeTruthy();
     expect(t.users(lane)[0]).toMatchObject({ posted: true });
     expect(readFromChat(t.users(lane)[0].text)).toMatchObject({ words: "Show the Thai Buddhist date in src/receipt.tsx." });

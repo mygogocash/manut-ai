@@ -186,7 +186,7 @@ export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): voi
     id = a.ev.id;
   } else {
     if (a.type === "local.user") {
-      if (a.replay || a.posted) return;
+      if (a.replay) return;
     } else if (a.type !== "queue.take" && a.type !== "queue.steered" && a.type !== "queue.drop" && a.type !== "queue.resend") return;
     bot = a.bot;
     id = a.id;
@@ -195,8 +195,8 @@ export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): voi
   if (a.type === "queue.steered" && !a.ok) unlearnWaiting(bot, state);
   const mark = `${bot}\n${id}`;
   const row = rowOf(state.chats[bot]?.items, id);
-  // a posted row can be held and let go later (a card's message to a chat that is busy): its words are still not the
-  // person's own
+  // the row, not the action, says whether a card posted it: a posted row can be held and let go later (a card's message to
+  // a chat that is busy), and its words are still not the person's own
   if (row?.posted) return;
   const made = learned.get(mark);
   if (row?.text?.trim() && wasSent(row)) {
