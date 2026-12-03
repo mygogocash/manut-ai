@@ -10,6 +10,7 @@ import type { AskTool } from "../lib/protocol";
 import { steersOf } from "./controls";
 import { withoutHelperPolicy } from "../jobs/helperPolicy";
 import { withoutReachNote } from "../jobs/reachList";
+import { withoutShareNote } from "../jobs/shareBlocks";
 import { readHelperBrief } from "../jobs/helperBrief";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
@@ -2002,8 +2003,8 @@ class MockChat {
       }
       if (this.how.noChat) return; // the old program reads it and says nothing
       // the lead's note in front of a message while Helpers is on (item 102e) is read as instructions, not as the command
-      // and the note naming its "Kit may reach" list (item 102k)
-      let text = withoutReachNote(withoutHelperPolicy(i.text)).trim();
+      // and the note naming its "Kit may reach" list (item 102k), and the one on sharing a file with its answers (item 246)
+      let text = withoutShareNote(withoutReachNote(withoutHelperPolicy(i.text))).trim();
       // a helper lane's brief (item 102h): what e2e set for helper lane n (`__manutMockHelpers`), else it does the task at once
       const brief = readHelperBrief(text);
       if (brief) text = (globalThis as { __manutMockHelpers?: Record<number, string> }).__manutMockHelpers?.[brief.n] ?? `/helperdone ${brief.n}`;
