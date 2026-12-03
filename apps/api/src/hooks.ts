@@ -26,6 +26,17 @@ export const HOOK_KINDS: ReadonlySet<string> = new Set(Object.keys(HOOK_EVENTS))
 /// An address's id: base64url of 32 bytes, always 43 characters, as a host id is.
 export const HOOK_ID = /^[A-Za-z0-9_-]{43}$/;
 
+/// One `hook` of the Mac's, by the version it names (item 109b): base64url of 16 random bytes, 22 characters, made for each
+/// ask. The relay's answer names it, so the Mac never takes a late answer for its next ask's, and `confirm` names it, so the
+/// address's object settles only the secret the Mac showed. It is no credential: only the Mac's own socket carries it.
+export const HOOK_ASK = /^[A-Za-z0-9_-]{22}$/;
+
+/// What a relay object answers an address's object that asks about an address its Mac no longer keeps (`/hook-check`, a
+/// delivery to `/hook-delivery`), so the address forgets everything (item 109b): 410, an answer of its own. A relay object
+/// answers 404 for a path it does not know, and one still running code from before a path was added would otherwise
+/// have every address that asks it forget itself while the Mac's card says Ready.
+export const HOOK_NOT_KEPT = 410;
+
 /// One delivery's id, always signed content: Stripe's event id (`evt_...`), or for GitHub the hex SHA-256 of its signed
 /// body, since GitHub signs no header (hook-object.ts `checkGitHub`). The address remembers it to refuse a second copy,
 /// and the Mac hears it.

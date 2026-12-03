@@ -16,11 +16,11 @@
 # the merge's run checks only what the lead added on top (the plan marked), not the item again (30 Nov 2026).
 #
 # How many runs fit at once: GitHub's Free plan runs 20 jobs at a time for the whole organisation, 5 of them on macOS
-# (GitHub's "Actions limits", job concurrency for standard hosted runners). A full run is 18 jobs at its widest, once
-# What changed is done: ten checks (two of them on macOS, the Rust tests' two halves) and eight Playwright shards. So one
-# full run fits, and a second full run started at the same moment begins with 2 places and takes the rest as the first
+# (GitHub's "Actions limits", job concurrency for standard hosted runners). A full run is 19 jobs at its widest, once
+# What changed is done: eleven checks (two of them on macOS, the Rust tests' two halves) and eight Playwright shards. So one
+# full run fits, and a second full run started at the same moment begins with 1 place and takes the rest as the first
 # run's short jobs end, a minute or two later; two full runs' macOS halves fit at once, and a third run's wait. Most
-# pushes are not full runs: a docs push is three jobs, and a push to the desktop app twelve. Item 180 (1 Dec 2026) made
+# pushes are not full runs: a docs push is three jobs, and a push to the desktop app thirteen. Item 180 (1 Dec 2026) made
 # the long jobs shorter rather than fewer: a full run takes about as many runner minutes as before, in about half the
 # time when runners are free.
 name: CI
@@ -105,6 +105,31 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
       - run: pnpm typecheck
+
+  lint:
+    # Oxlint with type information over the three apps' sources and the packages (`pnpm lint`, .oxlintrc.json; item 208,
+    # the owner, 2 Dec 2026: "please maximize Bun, oxlint, orbstack for our project"). Since item 211 the tree is clean
+    # and every rule that is on is an error, so any finding fails the job, and so CI result; in Actions oxlint prints
+    # each one as an annotation on its line. There is no --quiet or --deny-warnings: nothing is a warning, and a rule
+    # someone sets to warn later should show in the log, not hide in it.
+    #
+    # It runs when the type check does, not on every run (the owner, 25 Nov 2026: skip what is not used). Type-aware
+    # oxlint reads the same sources and tsconfig files the type check reads, and what else decides its answer, its config
+    # (.oxlintrc.json), its version (package.json and the lockfile) and the install, is in files that run every job. So
+    # a push of words or of the shell's Rust has nothing for it to read, and a pull request into main runs it with every
+    # other job. The lint itself takes seconds; what the job costs is the install it shares with the others, and one
+    # place of the organisation's 20 for a minute or two.
+    name: Lint
+    needs: changes
+    if: needs.changes.outputs.typecheck == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm lint
 
   api:
     # vitest in real workerd, then the admin Access contract and the one-origin contract on a local Worker that
@@ -238,8 +263,9 @@ jobs:
       # its automatic merge of low-risk work (the classifier and the two scripts, item 130): they read the workflows, the
       # desktop's config and the lead-merge skill's scripts, so they run where a change to any of them does. The script
       # Paradev runs in each new workspace (.paradev/setup.sh) is here too: no rule in changed-areas.mjs names .paradev/,
-      # so a change there runs every job, this one included.
-      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .paradev/setup.test.mjs
+      # so a change there runs every job, this one included. So is the lockfiles' floors test (item 204): it reads
+      # pnpm-lock.yaml, and a change to that file runs every job.
+      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/promote-alpha.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .github/scripts/lockfile-floors.test.mjs .paradev/setup.test.mjs
 
   packages:
     name: Package tests
@@ -369,7 +395,7 @@ jobs:
     # longest file is now about 2m 30s, since panel-max's slide cases were split into four files). Three workers is the
     # most a 4-CPU runner holds: each makes a test about a third slower than one alone would, and four made tests fail
     # (item 133). Eight shards cost about the same runner minutes as four, plus a minute of setup each, and a full run
-    # is 18 jobs at its widest, within the organisation's 20.
+    # is 18 jobs at its widest (19 since item 208's lint job), within the organisation's 20.
     name: Desktop Playwright (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
@@ -494,15 +520,16 @@ jobs:
     # its name, so no list of them could be required: the rule would wait forever. This one runs after all of them,
     # always, a cancelled run included, so a cancelled run fails it rather than skipping it (a ruleset reads a skipped
     # check as passed). It fails when any of them failed or was cancelled; a skipped job counts as passed, as in
-    # ci-wait.sh, since it could not see the change. .github/scripts/ci-result.test.mjs runs its script and holds its
-    # `needs` to every other job here.
+    # ci-wait.sh, since it could not see the change, unless What changed answered true for its area: then it never ran
+    # what it should have, and this fails (item 197). .github/scripts/ci-result.test.mjs runs its script, holds its
+    # `needs` to every other job here and its table of areas to the jobs' own conditions.
     # Only a pull request's run into main is named "CI result", the name main's ruleset requires; every other run's is
     # "CI result (not main)". A push run measures what changed, and a run into another branch may leave its jobs to the
     # push run, so neither may stand for main's full run. GitHub starts no run when a pull request's base changes, so a
     # pull request moved to main has no "CI result" until a push, or closing and reopening it, runs it into main: it
     # waits, and never passes on an older check (CodeRabbit's second review of #145).
     name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'CI result' || 'CI result (not main)' }}
-    needs: [changes, typecheck, api, web, web-phones, desktop, packages, rust, e2e, e2e-summary]
+    needs: [changes, typecheck, lint, api, web, web-phones, desktop, packages, rust, e2e, e2e-summary]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -516,7 +543,17 @@ jobs:
           EVERY_JOB: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
         run: |
           node -e '
-            const jobs = Object.entries(JSON.parse(process.env.RESULTS));
+            const needs = JSON.parse(process.env.RESULTS);
+            // What changed answered true or false for each area, and each job below waits on one of them. A job skipped
+            // although its area is true never ran what it should have, so it is not the skip of a change it could not
+            // see: it fails here in every run, not only into main (item 197). The test holds this table to the
+            // conditions of the jobs, so a job added without a row here fails the test.
+            const flags = needs.changes?.outputs ?? {};
+            const area = { typecheck: "typecheck", lint: "typecheck", api: "api", web: "web", "web-phones": "phones", desktop: "desktop", packages: "packages", rust: "rust", e2e: "e2e", "e2e-summary": "e2e" };
+            const jobs = Object.entries(needs).map(([job, { result }]) => {
+              const missed = result === "skipped" && flags[area[job]] === "true";
+              return [job, { result: missed ? `skipped although ${area[job]} is true` : result }];
+            });
             const passed = process.env.EVERY_JOB === "true" ? ["success"] : ["success", "skipped"];
             for (const [job, { result }] of jobs) console.log(`${job}: ${result}`);
             const bad = jobs.filter(([, { result }]) => !passed.includes(result));

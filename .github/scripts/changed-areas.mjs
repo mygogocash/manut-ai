@@ -30,7 +30,9 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-/** The areas ci.yml's jobs are tied to. `phones` is Web on phones and `e2e` the desktop's Playwright shards. */
+/** The areas ci.yml's jobs are tied to. `phones` is Web on phones and `e2e` the desktop's Playwright shards. `typecheck`
+ *  is the type check and, since item 208, the lint job too: type-aware oxlint reads the same sources and tsconfig files, so
+ *  narrowing this area narrows the lint (changed-areas.test.mjs holds it to every file oxlint reads). */
 export const AREAS = ["typecheck", "api", "web", "phones", "desktop", "e2e", "rust", "packages"];
 
 const flags = (on) => Object.fromEntries(AREAS.map((area) => [area, on]));
@@ -90,7 +92,7 @@ function areasOfPath(path) {
   if (path.startsWith(".claude/skills/lead-merge/scripts/")) return only("desktop");
   if (path.startsWith(".github/") || path.startsWith(".claude/") || path.startsWith(".vscode/") ||
       [".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE"].includes(path)) return flags(false);
-  // The one masker's package reaches the shell too: tasks.rs reads its patterns and its table of cases with include_str!.
+  // The one masker's package reaches the shell too: mask.rs reads its patterns and its table of cases with include_str!.
   if (path.startsWith("packages/mask-secrets/")) {
     return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e", "rust");
   }
@@ -120,6 +122,9 @@ export function areasOf(paths) {
   }
   return need;
 }
+
+/** A commit's own name: 40 hexadecimal characters, or 64 in a repository that names its commits with SHA-256. */
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** GitHub answers a comparison with 300 files at most; at this many the list may be cut short, so everything runs. */
 export const MOST_FILES = 100;
@@ -151,7 +156,10 @@ export async function decide(run, payload, api) {
     let from = "the last commit CI passed on";
     if (run.event === "pull_request") {
       const pr = payload?.pull_request;
-      if (!pr?.head?.sha || !pr?.base?.sha) return all("the pull request's commits could not be read");
+      // The event's file is the runner's copy of GitHub's own payload, and the two commits are all of it that go into an
+      // address on GitHub's API, so each is taken only as a commit's name: anything else there would reach the request
+      // as it stands (CodeQL #12, item 202).
+      if (!COMMIT.test(pr?.head?.sha ?? "") || !COMMIT.test(pr?.base?.sha ?? "")) return all("the pull request's commits could not be read");
       // A pull request into main runs every job. main's ruleset requires this run's CI result (item 194), so the run
       // must stand on its own. It can't be left to the push run of its branch: GitHub reads the checks of a pull
       // request's test merge commit before its head's, so a run that skipped every job here would pass the rule

@@ -16,19 +16,26 @@ describe("lane file answers and Quick open", () => {
     expect(readFiles(null)).toBeNull();
     expect(relativeFile("notes:today.txt")).toBe(true);
   });
-  it("masks before cutting and discards binary contents; only safe raster data addresses are images", () => {
-    const key = "sk-FAKE0000000000000000TEST";
-    const file = readFile({ path: "a.txt", kind: "text", content: `${key} ${"x".repeat(300_000)}`, cut: false });
-    expect(file.content).not.toContain(key);
+  it("cuts text and discards binary contents; only safe raster data addresses are images", () => {
+    const file = readFile({ path: "a.txt", kind: "text", content: `token=•••• ${"x".repeat(300_000)}`, cut: false });
+    expect(file.content.startsWith("token=•••• xx")).toBe(true);
     expect(file.cut).toBe(true);
     expect(file.content.length).toBe(256 * 1024);
-    expect(readFile({ path: "a.bin", kind: "binary", content: key, cut: false }).content).toBe("");
+    expect(readFile({ path: "a.bin", kind: "binary", content: "never drawn", cut: false }).content).toBe("");
     for (const content of ["https://outside/a.png", "data:image/svg+xml;base64,PHN2Zz4="]) expect(() => readFile({ path: "a.png", kind: "image", content, cut: false })).toThrow();
-    expect(readSearch({ hits: [{ path: "src/a.ts", row: 4, text: key }, { path: "../a", row: 1, text: "outside" }], cut: true }).hits).toEqual([{ path: "src/a.ts", row: 4, text: expect.not.stringContaining(key) }]);
+    expect(readSearch({ hits: [{ path: "src/a.ts", row: 4, text: "token=••••" }, { path: "../a", row: 1, text: "outside" }], cut: true }).hits).toEqual([{ path: "src/a.ts", row: 4, text: "token=••••" }]);
+  });
+  it("shows the shell's answer as it is: the shell masked it before it left, so nothing is masked twice (item 205)", () => {
+    // what the shell sends for a file with a key on a classic Mac line (lane_files.rs's test of the same file): the key
+    // masked, line ends kept, and no hash, since a masked view must never be saved over the file
+    const sent = { path: "mac.yml", kind: "text", content: "name: shop\rpassword: ••••\rport: 1\r", cut: false, tracked: true };
+    expect(readFile(sent)).toEqual(sent);
+    const found = { hits: [{ path: "mac.yml", row: 1, text: "••••" }, { path: "notes.md", row: 2, text: "x\u2028y" }], cut: false };
+    expect(readSearch(found)).toEqual(found);
   });
 });
-it("allows editing only a complete, unmasked text view with a valid shell hash", () => {
+it("allows editing only a complete text view the shell gave a valid hash, which it gives no view it masked", () => {
   const file = { path: "a.txt", kind: "text", content: "plain", cut: false, tracked: true, hash: "a".repeat(64) };
   expect(readFile(file).hash).toBe(file.hash);
-  for (const over of [{ cut: true }, { hash: "invalid" }, { kind: "binary" }, { content: "sk-FAKE0000000000000000TEST" }]) expect(readFile({ ...file, ...over }).hash).toBeUndefined();
+  for (const over of [{ cut: true }, { hash: "invalid" }, { kind: "binary" }, { content: "token=••••", hash: undefined }]) expect(readFile({ ...file, ...over }).hash).toBeUndefined();
 });
