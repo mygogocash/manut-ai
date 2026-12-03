@@ -816,15 +816,16 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     expect(ended.push).toMatchObject({ token: T, event: "end" });
     expect(ended.fields).toEqual({ liveStart: S, liveHeld: now, liveSpent: [T] });
     expect(liveStep(ended.fields, working, now + 40).push).toBeNull();
-    // Without a push-to-start token nothing could start a second one, and the token goes; a start still waiting for its
+    // Without a push-to-start token just then, the token is kept and held all the same: the app may hand one again, and
+    // the kept token is what tells a failed end of an older activity that this one came. A start still waiting for its
     // activity's token keeps its own hold.
-    expect(liveArrive({ liveToken: T, liveSince: now - 50 }, null, null, now)).toEqual({});
+    expect(liveArrive({ liveToken: T, liveSince: now - 50 }, null, null, now)).toEqual({ liveToken: T, liveSince: now - 50, liveHeld: now });
     expect(liveArrive({ liveStart: S, livePushed: now - 50 }, null, null, now)).toEqual({ livePushed: now - 50 });
     // A hold already made stays too, so the push-to-start token handed again starts nothing while it lasts.
     const unstarted = liveArrive(taken, null, null, now + 50);
-    expect(unstarted).toEqual({ liveHeld: now });
+    expect(unstarted).toEqual({ liveToken: T, liveSince: now - 50, liveHeld: now });
     const restarted = liveArrive(unstarted, S, null, now + 60);
-    expect(restarted).toEqual({ liveStart: S, liveHeld: now });
+    expect(restarted).toEqual({ liveStart: S, liveToken: T, liveSince: now - 50, liveHeld: now });
     expect(liveStep(restarted, working, now + 70).push).toBeNull();
     // A spent start token is not taken again either, and the list of spent tokens stays short.
     expect(liveArrive({ liveSpent: [S] }, S, null, now)).toEqual({ liveSpent: [S] });
@@ -893,6 +894,10 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     const replacedAndEnded = liveStep(replaced, done, now + 200);
     expect(replacedAndEnded.fields).toEqual({ liveStart: S, liveSpent: [T, U] });
     expect(liveMissed(replacedAndEnded.fields, end.push!, "failed", now + 100)).toEqual(replacedAndEnded.fields);
+    // Nor once another came and was taken away, with no push-to-start token at either time: its kept token says so.
+    const withdrawn = liveArrive(liveArrive(end.fields, null, U, now + 150), null, null, now + 160);
+    expect(withdrawn).toEqual({ liveSpent: [T], liveToken: U, liveSince: now + 150, liveHeld: now + 160 });
+    expect(liveMissed(withdrawn, end.push!, "failed", now + 100)).toEqual(withdrawn);
     expect(liveMissed({ liveStart: S }, end.push!, "failed", now + 100)).toEqual({ liveStart: S });
     expect(liveMissed(running, { token: T, event: "update", times: { staleAt: now + 900 } }, "failed", now)).toEqual(running);
     // One not sent because the device's registration changed gives nothing back, but a start's own hold still goes.
@@ -935,6 +940,23 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     expect(liveDispatch(retried.push!, D, { ...retried.fields, pushToken: D }, now + 300)).toBe(retried.push);
     const meanwhile = liveArrive(liveArrive(retried.fields, S, T, now + 301), S, null, now + 302);
     expect(liveDispatch(retried.push!, D, { ...meanwhile, pushToken: D }, now + 300)).toBeNull();
+    // The push-to-start token replaced meanwhile: Apple says a replaced one is not to be used, so the start does not
+    // go, and once settled the next count starts by the new one.
+    const replaced = liveArrive(first.fields, U, null, now + 1);
+    expect(liveDispatch(first.push!, D, { ...replaced, pushToken: D }, now)).toBeNull();
+    expect(liveStep(liveMissed(replaced, first.push!, "unsent", now), working, now + 2).push).toEqual({ token: U, event: "start", times: {} });
+    // An end is out when work goes on again, so a start is decided; the end then fails, and its token comes back. Its
+    // activity is still there, so the start does not go, and once settled the next count updates that activity.
+    const running: LiveFields = { liveStart: S, liveToken: T, liveSince: now - 50 };
+    const ended = liveStep(running, done, now);
+    const resumed = liveStep(ended.fields, working, now + 1);
+    expect(resumed.push).toEqual(start);
+    const back = liveMissed(resumed.fields, ended.push!, "failed", now);
+    expect(back).toEqual({ ...running, livePushed: now + 1 });
+    expect(liveDispatch(resumed.push!, D, { ...back, pushToken: D }, now + 1)).toBeNull();
+    const settled = liveMissed(back, resumed.push!, "unsent", now + 1);
+    expect(settled).toEqual(running);
+    expect(liveStep(settled, working, now + 2).push).toEqual({ token: T, event: "update", times: { staleAt: now + 2 + 900 } });
     // Unpaired: nothing but the end, which had spent the token `revoke` would have ended, so it goes off the Lock
     // Screen at once, as `revoke`'s own does, its other times kept; `revoke`'s own end has no owner and goes as it is.
     expect(liveDispatch(start, D, undefined, now)).toBeNull();
@@ -942,6 +964,34 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     expect(liveDispatch(end, D, undefined, now)).toEqual({ ...end, times: { ...end.times, dismissAt: now - 60 } });
     const revoked = { token: T, event: "end", times: { dismissAt: now - 60 } } as const;
     expect(liveDispatch(revoked, null, undefined, now)).toBe(revoked);
+  });
+
+  it("sends no start decided for work that ended before it went, and sends it if work goes on again", () => {
+    const D = "3d".repeat(32);
+    // A start is decided and waits for its provider token; a count meanwhile says the work is done, and marks it.
+    const started = liveStep({ liveStart: S }, working, now);
+    const ended = liveStep(started.fields, done, now + 1);
+    expect(ended).toEqual({ fields: { liveStart: S, livePushed: now, liveDone: now + 1 }, push: null });
+    // It does not go, and once settled as not sent, the next count of work starts one.
+    expect(liveDispatch(started.push!, D, { ...ended.fields, pushToken: D }, now)).toBeNull();
+    const settled = liveMissed(ended.fields, started.push!, "unsent", now);
+    expect(settled).toEqual({ liveStart: S });
+    expect(liveStep(settled, working, now + 300).push).toEqual({ token: S, event: "start", times: {} });
+    // Work goes on again before it went: the mark goes, and the start goes after all.
+    const resumed = liveStep(ended.fields, working, now + 2);
+    expect(resumed).toEqual({ fields: { liveStart: S, livePushed: now }, push: null });
+    expect(liveDispatch(started.push!, D, { ...resumed.fields, pushToken: D }, now)).toBe(started.push);
+    // A start that went before the mark keeps its hold; when its activity's token comes the mark goes, and the counts
+    // the Mac sends on handing that token on end the activity.
+    const arrived = liveArrive(ended.fields, S, T, now + 5);
+    expect(arrived).toEqual({ liveStart: S, liveToken: T, liveSince: now });
+    expect(liveStep(arrived, done, now + 6).push).toMatchObject({ token: T, event: "end" });
+    // The mark stays while no activity token is handed on, and goes with the start's own hold: taken back, or over.
+    expect(liveArrive(ended.fields, S, null, now + 5)).toEqual(ended.fields);
+    expect(liveMissed(ended.fields, started.push!, "failed", now)).toEqual({ liveStart: S });
+    expect(liveExpire(ended.fields, now + LIVE_LIMIT_SECONDS)).toEqual({ liveStart: S });
+    // With no start waiting, a done count marks nothing.
+    expect(liveStep({ liveStart: S }, done, now)).toEqual({ fields: { liveStart: S }, push: null });
   });
 });
 
@@ -959,9 +1009,11 @@ describe("the Live Activity through the relay", () => {
       expect(await mac.next(), JSON.stringify(bad)).toEqual({ t: "error", v: 1, code: "push_token" });
     }
     expect((await stored(host.hostID)).devices![phone.device]).toEqual(kept);
-    // Handed on without them, they go; and they go with the device token.
+    // Handed on without them, the push-to-start token goes, and the running activity's is kept but held, as the app may
+    // follow a newer activity whose token is to come; all of them go with the device token.
     await giveLive(mac, phone.device, token, {});
-    expect((await stored(host.hostID)).devices![phone.device]).toEqual({ tokenHash: phone.tokenHash, pushToken: token, pushEnv: "sandbox" });
+    expect((await stored(host.hostID)).devices![phone.device]).toEqual({ tokenHash: phone.tokenHash, pushToken: token, pushEnv: "sandbox",
+      liveToken: activity, liveSince: kept.liveSince, liveHeld: expect.any(Number) });
     await giveLive(mac, phone.device, token, { start, activity: null });
     mac.send({ t: "pushToken", v: 1, id: phone.device, token: null });
     await vi.waitFor(async () => expect((await stored(host.hostID)).devices![phone.device]).toEqual({ tokenHash: phone.tokenHash }));
@@ -1340,6 +1392,51 @@ describe("the Live Activity through the relay", () => {
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 4 });
       await vi.waitFor(() => expect(sent).toHaveLength(3));
       expect((await stored(host.hostID)).activities).toEqual({ hour: hour + 1, count: 1 });
+    } finally {
+      RelayObject.activitiesPerHour = allowance;
+      RelayObject.hourClock = clock;
+    }
+  });
+
+  it("charges the hour's allowance only for counts that send a push, and keeps nothing a count past it decided", async () => {
+    const key = await apnsKey("LIVE242013");
+    const phone = await newDevice(165);
+    const { host, mac } = await macWith([phone]);
+    await turnOn(host.hostID, key);
+    const [token, start, activity] = [deviceToken(), deviceToken(), deviceToken()];
+    await giveLive(mac, phone.device, token, { start });
+    const sent = apnsStandIn();
+    const allowance = RelayObject.activitiesPerHour;
+    const clock = RelayObject.hourClock;
+    const HOUR = 3_600_000;
+    const hour = 500_000;
+    RelayObject.activitiesPerHour = 2;
+    RelayObject.hourClock = () => hour * HOUR + HOUR / 2;
+    try {
+      // The start is charged. The counts while its activity's token is still to come send nothing and are not charged,
+      // so they leave the allowance to the counts that will update it.
+      mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      for (const working of [2, 3, 4]) mac.send({ t: "activity", v: 1, needsYou: 0, working });
+      await settle(mac, phone.device);
+      expect(sent).toHaveLength(1);
+      expect((await stored(host.hostID)).activities).toEqual({ hour, count: 1 });
+      // Its token comes: the next count updates it, and is charged.
+      await giveLive(mac, phone.device, token, { start, activity });
+      mac.send({ t: "activity", v: 1, needsYou: 0, working: 5 });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect((await stored(host.hostID)).activities).toEqual({ hour, count: 2 });
+      // Past the allowance the end the work's end asks for is not sent, nor kept as sent: the activity is still the
+      // device's, and the same count in the next hour ends it.
+      mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
+      expect(await mac.next()).toEqual({ t: "error", v: 1, code: "activity_limit" });
+      expect(sent).toHaveLength(2);
+      expect((await stored(host.hostID)).devices![phone.device]).toMatchObject({ liveToken: activity });
+      RelayObject.hourClock = () => (hour + 1) * HOUR + HOUR / 2;
+      mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
+      await vi.waitFor(() => expect(sent).toHaveLength(3));
+      expect(sent[2]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
+      expect(JSON.parse(sent[2]!.body).aps.event).toBe("end");
     } finally {
       RelayObject.activitiesPerHour = allowance;
       RelayObject.hourClock = clock;

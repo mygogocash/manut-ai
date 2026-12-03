@@ -223,9 +223,10 @@ export class RelayObject extends DurableObject {
   /// `revert` (item 109c): the Mac sends one after each new secret, and again at a `ready` and on a timer that waits a
   /// minute and then twice as long each time, up to an hour, only until the relay says it was taken.
   static hooksPerHour = 30;
-  /// The most `activity` messages one Mac may have sent on in a clock hour (item 242). The Mac sends one when its counts
-  /// change, at most every 15 seconds, and again every ten minutes while work goes on (apps/desktop/src/remote/live.ts),
-  /// so an honest Mac stays under 240; past it the Mac hears `activity_limit` and nothing is sent until the next hour.
+  /// The most `activity` messages one Mac may have sent on in a clock hour (item 242), counting only those that send
+  /// some push. The Mac sends one when its counts change, at most every 15 seconds, and again every ten minutes while
+  /// work goes on (apps/desktop/src/remote/live.ts), so an honest Mac stays under 240; past it the Mac hears
+  /// `activity_limit` and nothing is sent until the next hour.
   static activitiesPerHour = 240;
   /// The clock those allowances count clock hours by (`spendInHour`), so a test can keep its messages inside one hour,
   /// or move on to the next, instead of failing when a real hour ends between two of them.
@@ -698,9 +699,9 @@ export class RelayObject extends DurableObject {
   /// The Mac's counts (item 242): how many chats need the person and how many are working, two whole numbers from 0 to
   /// 999 (anything else closes the socket with 4400). While APNs is on, each device that handed the relay Live Activity
   /// tokens gets the one push live-activity.ts's rules ask for, a start, an update or an end, carrying the status word
-  /// and the two counts alone. At most `activitiesPerHour` of these a clock hour count, and only those that reach a
-  /// device; past that the Mac hears `activity_limit`. When a push did not go, other than to a token APNs says is gone,
-  /// the Mac hears `activity_failed`. The counts are not stored.
+  /// and the two counts alone. At most `activitiesPerHour` of these a clock hour count, and only those that send a
+  /// push; past that the Mac hears `activity_limit`, and nothing that message decided is kept. When a push did not go,
+  /// other than to a token APNs says is gone, the Mac hears `activity_failed`. The counts are not stored.
   private async liveActivity(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
     const content = activityContent(message.needsYou, message.working);
     if (content === null) return ws.close(CLOSE.badRequest, "bad_request");
@@ -712,10 +713,6 @@ export class RelayObject extends DurableObject {
       return device.pushToken !== undefined && apnsEnvironment(device.pushEnv) && (device.liveStart !== undefined || device.liveToken !== undefined);
     });
     if (live.length === 0) return;
-    if (!(await this.spendInHour("activities", RelayObject.activitiesPerHour))) {
-      ws.send(JSON.stringify({ t: "error", v: 1, code: "activity_limit" }));
-      return;
-    }
     const now = nowSeconds();
     const pushes: LiveOutgoing[] = [];
     for (const id of live) {
@@ -723,6 +720,14 @@ export class RelayObject extends DurableObject {
       const { fields, push } = liveStep(liveFieldsOf(device), content, now);
       devices[id] = withLive(device, fields);
       if (push !== null) pushes.push({ ...push, id, env: device.pushEnv as ApnsEnvironment, owner: device.pushToken as string });
+    }
+    // Only a count that sends something is charged to the hour's allowance: a phone whose started activity's token is
+    // still to come, or whose token was taken away, gets none, and must not use up the counts that will update it.
+    // Past the allowance nothing it decided is kept, since nothing goes. Storage alone is awaited from the read to the
+    // write below, so no other message is taken in between.
+    if (pushes.length > 0 && !(await this.spendInHour("activities", RelayObject.activitiesPerHour))) {
+      ws.send(JSON.stringify({ t: "error", v: 1, code: "activity_limit" }));
+      return;
     }
     // Kept before anything is sent, in the turn that read them: a count that arrives while these pushes are out reads
     // what this one decided, so one activity is never started twice.
@@ -739,8 +744,9 @@ export class RelayObject extends DurableObject {
   /// its tokens away or replaced them, while it came; live-activity.ts `liveDispatch` says what still goes: every end
   /// (at once off the Lock Screen when its device was unpaired, since that end had spent the token `revoke` would have
   /// ended), a start only while the device still has the device token it was decided for (`owner`) and still waits on
-  /// that start, and an update only while it also still has that activity token. `revoke`'s own end has no owner, being
-  /// for a device already forgotten.
+  /// that start (the same push-to-start token, no activity token, and no count since saying the work is done), and an
+  /// update only while it also still has that activity token. `revoke`'s own end has no owner, being for a device
+  /// already forgotten.
   ///
   /// A push that did not go is settled by live-activity.ts `liveMissed` if the device is still there: a token APNs says is
   /// gone (410) is spent and forgotten, and a start or an end that failed is taken back for the registration that decided
