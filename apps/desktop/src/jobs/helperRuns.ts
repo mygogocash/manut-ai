@@ -504,6 +504,9 @@ export function createHelperRuns(deps: RunDeps) {
       void pump();
     },
     taskQueued: (id: string): boolean => queue.some((entry) => entry.kind === "task" && entry.id === id),
+    /** The issue lanes of the queue in the order they are admitted, the ones that already hold a place first (item 259): what a restart
+     *  needs to put the waiting ones back in the same order. */
+    taskOrder: (): string[] => queue.flatMap((entry) => (entry.kind === "task" ? [entry.id] : [])),
     /** The same reservations and waiting entries admission uses, including helpers whose draft does not exist yet. */
     load: (): { working: number; waiting: number } => ({ working: running(), waiting: queue.reduce((n, entry) => n + (entry.kind === "helpers" ? deps.rounds(entry.lead).waiting.length : tasks.has(entry.id) ? 0 : 1), 0) }),
     taskCounts(n: number): { now: number; waiting: number } {

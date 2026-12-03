@@ -4,7 +4,7 @@
 // update restarts manut. Nothing is saved until the boot has put the old snapshot back, so a slow start never
 // overwrites it with an empty one.
 import { getStore, heldDrafts, type AppState } from "../state/store";
-import { getSessions } from "../sessions/sessions";
+import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
 
@@ -35,9 +35,11 @@ function read(): ResumeSnap | null {
   }
 }
 
-function snapshot(): ResumeSnap {
-  const st: AppState = getStore().getState();
-  const ss = getSessions();
+/** What the snapshot reads of the sessions store. */
+type SnapshotSessions = Pick<SessionsStore, "getState" | "chatKey" | "savedHelperRounds" | "savedTaskLane">;
+
+/** The snapshot of the app as it is now. The restart tests hand it a store and sessions of their own, as the page hands it the app's. */
+export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessions = getSessions()): ResumeSnap {
   const list = ss.getState().list;
   const snap = buildResume(
     {
@@ -65,6 +67,8 @@ function snapshot(): ResumeSnap {
         running: r.status === "running" || r.status === "starting" || !!r.paused,
         ...(r.daemonKept ? { daemonKept: true } : {}),
         ...(r.status === "draft" ? { draft: true } : {}),
+        // an issue lane still waiting for its place keeps its message, its name and its place, so the restart puts the queue back (item 259)
+        ...((q) => (q ? { queued: q } : {}))(ss.savedTaskLane(r.id)),
         ...(r.status === "failed" ? { failed: true } : {}),
         ...(r.resumeFailed && r.status === "exited" ? { resumeFailed: true } : {}),
         ...(r.used ? { used: true } : {}),

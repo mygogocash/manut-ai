@@ -56,7 +56,7 @@ import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { forgetPreview } from "../code/previewStore";
 import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
-import { continuesItself, type SavedSession } from "../app/resume";
+import { continuesItself, MAX_QUEUED_FIRST, type SavedQueued, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { ASK_MODE, modesOf, steersOf } from "./controls";
 import { askRefusal, type AskPick, type AskRefusal } from "../jobs/ask";
@@ -2120,6 +2120,44 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return true;
   };
 
+  /** The message and the name of each issue lane waiting for its place, kept beside the queue's own entry (which holds only how to start
+   *  it) so the snapshot can save them and a restart can queue the lane again (item 259). An entry goes once the lane starts, is
+   *  refused or is closed. */
+  const queuedTasks = new Map<string, { first: string; title: string }>();
+
+  /** Put issue lane `id`, a draft the Tasks page made, in 102h's queue: when this Mac has a place it starts in its agent's Ask mode with
+   *  `first` as its first message and takes `title` as its name. The Tasks actions and a restart both queue through here, so a lane that
+   *  waited before the app closed starts exactly as one just made does. `first` was masked before it got here. */
+  const queueTask = (id: string, first: string, title: string) => {
+    queuedTasks.set(id, { first, title });
+    runs.enqueueTask(id, async () => {
+      try {
+        // a restart queues the lane again at boot, which can be before the agents are listed
+        if (state.agents === null) await loadAgents();
+        const ok = await start(id, first, undefined, [], taskStart);
+        rename(id, title);
+        return ok && rec(id)?.status === "running";
+      } catch (e) {
+        patchRec(id, { status: "failed", error: errText(e) });
+        note(id, errText(e));
+        return false;
+      } finally {
+        queuedTasks.delete(id);
+      }
+    });
+  };
+
+  /** What a restart needs to put issue lane `id`'s wait back (item 259), or null when it is not waiting for a place: its message, its name
+   *  and its place among the issue lanes still to start (0 starts first). A lane that has started, was refused or is closed is not
+   *  waiting. One whose message is more than the snapshot keeps is not saved as waiting, rather than cut: its agent would be sent less
+   *  than the template said. */
+  const savedTaskLane = (id: string): SavedQueued | null => {
+    const q = queuedTasks.get(id);
+    if (!q || rec(id)?.status !== "draft" || q.first.length > MAX_QUEUED_FIRST) return null;
+    const place = runs.taskOrder().filter((x) => queuedTasks.has(x) && rec(x)?.status === "draft").indexOf(id);
+    return place < 0 ? null : { first: q.first, title: q.title.slice(0, NAME_MAX), place };
+  };
+
   // ---- terminals (terminals.ts) ------------------------------------------------------------------------------------------
   const terminals = createTerminals({
     host,
@@ -2305,6 +2343,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     const list: SessionRec[] = [];
     const again: { id: string; resume: string }[] = [];
+    // issue lanes that were waiting for a place when the app closed: they wait again, in their saved order (item 259)
+    const waiting: (SavedQueued & { id: string })[] = [];
     // generic ACP agents the shell has not described yet (it answers after this): whether they continue by themselves
     // is known once it has
     const later: string[] = [];
@@ -2348,6 +2388,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         continue;
       }
       if (s.draft) {
+        // an issue lane that was waiting for a place waits again, unless a restart that starts nothing by itself (the remote updater's)
+        // brought it back: it is then the draft it was before item 259. It is made as `draftChat` makes one, with its agent's Ask mode.
+        const waits = !manual && !s.continuedFrom ? s.queued : undefined;
+        const ask = ASK_MODE[s.agent];
         // a New session chat that never started: a draft again, with its agent and folder fixed by the person
         list.push({
           id: s.id,
@@ -2356,9 +2400,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           startedAt: s.startedAt,
           view: "chat",
           status: "draft",
+          ...(waits && ask && modesOf(s.agent).includes(ask) ? { mode: ask } : {}),
           // a chat made by Continue with keeps the lane it shares, its link and the account it continues under (item 97)
           ...(s.continuedFrom ? { continuedFrom: s.continuedFrom, ...(s.lane ? { lane: s.lane } : {}), ...(s.account ? { account: s.account } : {}), ...(s.modelWant ? { modelWant: s.modelWant } : {}) } : {}),
         });
+        if (waits) waiting.push({ id: s.id, ...waits });
         picked.set(s.id, { agent: true, cwd: true });
         seq = Math.max(seq, Number(s.id.slice(1)) || 0);
         continue;
@@ -2453,6 +2499,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     set({ list: [...list, ...state.list] });
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
+    // the waiting issue lanes join the queue in the order they had, ahead of anything queued since: nothing runs yet, so the first of them
+    // start as soon as this Mac's cap is read, and the rest as those end (item 259)
+    for (const w of [...waiting].sort((a, b) => a.place - b.place)) queueTask(w.id, w.first, w.title);
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles([...ids, ...draftFolders()]).catch(() => undefined));
@@ -2666,6 +2715,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     sentFiles.forget(id);
     // a helper lane that had not reported is back as stopped by the person; a lead's helper lanes stop and land nothing (item 102h)
     runs.closed(id);
+    queuedTasks.delete(id);
     leads.forget(id);
     reach.forget(id);
     const key = keys.get(id);
@@ -2840,17 +2890,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     draft,
     draftChat,
     /** The Tasks actions enter 102h's shared scheduler and use the draft's existing start path. */
-    queueTaskLane: (id: string, first: string, title: string) => runs.enqueueTask(id, async () => {
-      try {
-        const ok = await start(id, first, undefined, [], taskStart);
-        rename(id, title);
-        return ok && rec(id)?.status === "running";
-      } catch (e) {
-        patchRec(id, { status: "failed", error: errText(e) });
-        note(id, errText(e));
-        return false;
-      }
-    }),
+    queueTaskLane: queueTask,
+    /** What a restart keeps of issue lane `id`'s wait for a place (item 259), or null. */
+    savedTaskLane,
     taskLaneWaiting: (id: string) => runs.taskQueued(id) && rec(id)?.status === "draft",
     taskLaneCounts: (n: number) => runs.taskCounts(n),
     /** Suggestions count ordinary working lanes too; unstarted personal drafts take no room. */
