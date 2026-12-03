@@ -35,12 +35,18 @@ import { ACTIVITY_DISMISS_SECONDS, ACTIVITY_STALE_SECONDS, type ActivityContent,
 ///   push-to-start token just then (the app may hand that token later): the kept token is also what tells a failed end
 ///   of an older activity that another came since (`liveMissed`).
 /// - **Work ending before a start went.** A start is decided, and kept, before its provider token is in hand. A count
-///   that says the work is done meanwhile marks it (`liveDone`), and it does not go (`liveDispatch`); a later count of
-///   work going on clears the mark. One that went keeps its hold, and when its token comes the Mac sends its counts
-///   again, which end it.
+///   that says the work is done meanwhile marks it (`liveDone`), whether or not that count also ends an activity, or
+///   was refused by the hour's allowance (`liveRefused`), and it does not go (`liveDispatch`); a later count of work
+///   going on clears the mark. One that went keeps its hold, and when its token comes the Mac sends its counts again,
+///   which end it.
+/// - **A new registration.** Another device token or environment (the app installed again, or another build) keeps
+///   none of the old registration's starts or holds, only the tokens the relay is done with, and the running activity's
+///   token if the app hands it again (`liveAnew`).
 ///
 /// A token the relay is done with, ended or refused by APNs as gone, is remembered (`liveSpent`, the last few), since the
-/// Mac hands its last known tokens back at every `ready` and would otherwise bring an ended activity back to life.
+/// Mac hands its last known tokens back at every `ready` and would otherwise bring an ended activity back to life. The
+/// last activity token the relay was done with is also kept apart (`liveEnded`), so a failed end can tell whether
+/// another activity came since.
 
 /// Apple's limit on a Live Activity's life, in seconds.
 export const LIVE_LIMIT_SECONDS = 8 * 3_600;
@@ -68,10 +74,14 @@ export type LiveFields = {
   readonly liveHeld?: number;
   /// Tokens the relay is done with, oldest first.
   readonly liveSpent?: readonly string[];
+  /// The activity token the relay was last done with (ended, past its eight hours, or gone): an end that failed gives
+  /// its token back only while it is still this one. Kept apart from `liveSpent`, where a push-to-start token APNs said
+  /// was gone also goes, since that token never stood for an activity.
+  readonly liveEnded?: string;
 };
 
-export const LIVE_FIELDS = ["liveStart", "liveToken", "liveSince", "livePushed", "liveDone", "liveHeld", "liveSpent"] as const satisfies
-  readonly (keyof LiveFields)[];
+export const LIVE_FIELDS = ["liveStart", "liveToken", "liveSince", "livePushed", "liveDone", "liveHeld", "liveSpent",
+  "liveEnded"] as const satisfies readonly (keyof LiveFields)[];
 
 /// One push the rules ask for: which token, which event, and its times. An end also says when its activity began, so an
 /// end that did not go can give its token back (`liveMissed`).
@@ -100,6 +110,7 @@ export function liveFieldsOf(device: LiveFields): LiveFields {
   if (device.liveDone !== undefined) out.liveDone = device.liveDone;
   if (device.liveHeld !== undefined) out.liveHeld = device.liveHeld;
   if (device.liveSpent !== undefined && device.liveSpent.length > 0) out.liveSpent = device.liveSpent;
+  if (device.liveEnded !== undefined) out.liveEnded = device.liveEnded;
   return out;
 }
 
@@ -123,7 +134,8 @@ export function liveArrive(fields: LiveFields, start: string | null, activity: s
   const spent = fields.liveSpent ?? [];
   const startToken = start !== null && !spent.includes(start) ? start : undefined;
   const token = activity !== null && !spent.includes(activity) ? activity : undefined;
-  const base = { ...(startToken !== undefined ? { liveStart: startToken } : {}), ...(spent.length > 0 ? { liveSpent: spent } : {}) };
+  const base = { ...(startToken !== undefined ? { liveStart: startToken } : {}), ...(spent.length > 0 ? { liveSpent: spent } : {}),
+    ...(fields.liveEnded !== undefined ? { liveEnded: fields.liveEnded } : {}) };
   if (token === undefined) {
     // A start still waiting for its activity's token keeps its hold, and its mark if work ended meanwhile.
     const pushed = fields.livePushed !== undefined
@@ -140,6 +152,19 @@ export function liveArrive(fields: LiveFields, start: string | null, activity: s
   return { ...base, liveToken: token, liveSince: fields.livePushed ?? now };
 }
 
+/// What a new registration of the device (another APNs device token or environment: the app installed again, or another
+/// build) keeps of the old one's fields, before the tokens it hands are taken (`liveArrive`): the tokens the relay is
+/// done with, still refused, and the running activity's token if the app hands it again, with when that activity began.
+/// Nothing that holds a start back is kept, neither a start sent nor a token taken away: deleting an app ends its
+/// activities, so a hold from before would keep the new registration from starting one for up to eight hours. Nor is
+/// the last ended token, since an end decided for the old registration gives nothing back to a new one.
+export function liveAnew(fields: LiveFields, activity: string | null): LiveFields {
+  const again = activity !== null && activity === fields.liveToken
+    ? { liveToken: activity, ...(fields.liveSince !== undefined ? { liveSince: fields.liveSince } : {}) }
+    : {};
+  return { ...(fields.liveSpent !== undefined && fields.liveSpent.length > 0 ? { liveSpent: fields.liveSpent } : {}), ...again };
+}
+
 /// The fields once eight hours are over: an activity past them is iOS's to end, so its token is spent, and a start sent,
 /// or a token taken away, that long ago no longer holds the next one back.
 export function liveExpire(fields: LiveFields, now: number): LiveFields {
@@ -150,7 +175,7 @@ export function liveExpire(fields: LiveFields, now: number): LiveFields {
   }
   if (out.liveToken !== undefined && now >= (out.liveSince ?? now) + LIVE_LIMIT_SECONDS) {
     const { liveToken, liveSince: _since, ...rest } = out;
-    out = { ...rest, liveSpent: spend(rest.liveSpent, liveToken) };
+    out = { ...rest, liveSpent: spend(rest.liveSpent, liveToken), liveEnded: liveToken };
   }
   if (out.livePushed !== undefined && now >= out.livePushed + LIVE_LIMIT_SECONDS) {
     const { livePushed: _pushed, liveDone: _done, ...rest } = out;
@@ -170,11 +195,13 @@ export function liveStep(fields: LiveFields, content: ActivityContent, now: numb
   const { liveToken: token, liveSince: since = now } = current;
   const ends = since + LIVE_LIMIT_SECONDS;
   if (content.status === "done") {
-    // No activity to end. A start decided but not sent yet is for work that is over, so it is marked not to go.
-    if (token === undefined) return { fields: current.livePushed !== undefined ? { ...current, liveDone: now } : current, push: null };
-    const { liveToken: _token, liveSince: _since, ...rest } = current;
+    // A start decided but not sent yet is for work that is over, so it is marked not to go, whether or not this count
+    // also ends an activity (one whose failed end gave its token back while the start waited).
+    const marked = current.livePushed !== undefined ? { ...current, liveDone: now } : current;
+    if (token === undefined) return { fields: marked, push: null };
+    const { liveToken: _token, liveSince: _since, ...rest } = marked;
     return {
-      fields: { ...rest, liveSpent: spend(rest.liveSpent, token) },
+      fields: { ...rest, liveSpent: spend(rest.liveSpent, token), liveEnded: token },
       // An end is worth delivering for as long as the activity could still be showing "working"; its stale date stays
       // inside the eight hours like any other, while its 20 minutes on the Lock Screen may run past them.
       push: {
@@ -194,6 +221,15 @@ export function liveStep(fields: LiveFields, content: ActivityContent, now: numb
   // Work goes on, so a start marked by a count that said done may go after all.
   const { liveDone: _done, ...going } = current;
   return { fields: going, push: null };
+}
+
+/// The fields after a count the hour's allowance refused (relay-object.ts `liveActivity`). Nothing is sent, so nothing
+/// a push would have settled is kept, and nothing that would let a push go either; what needs no push is kept: the
+/// eight hours' end, and a start waiting to go marked not to when the count says the work is done (`liveDone`), even
+/// when the push that count asked for was another phone's.
+export function liveRefused(fields: LiveFields, content: ActivityContent, now: number): LiveFields {
+  const current = liveExpire(fields, now);
+  return content.status === "done" && current.livePushed !== undefined ? { ...current, liveDone: now } : current;
 }
 
 /// The push that ends the running activity and takes it off the Lock Screen at once, when the device is unpaired
@@ -240,12 +276,14 @@ export const DONE: ActivityContent = { status: "done", needsYou: 0, working: 0 }
 
 /// The fields after `push`, decided at `sentAt`, did not reach its activity, read again once it was out:
 ///
-/// - `gone`, APNs's 410: its token is spent, and forgotten as the start token or the activity's.
+/// - `gone`, APNs's 410: its token is spent, and forgotten as the start token or the activity's; an activity's is then
+///   the last activity token the relay was done with (`liveEnded`).
 /// - `failed`, any other answer or no provider token to send it with: what the push settled is taken back, so the Mac's
 ///   counts, which it sends again on hearing `activity_failed`, try once more. An end gives its token back, with when its
-///   activity began, only while no other activity token is the device's and its own is still the last one the relay was
-///   done with: another that came meanwhile, running or ended since, replaced that activity, and one no longer counted
-///   as ended was taken away. An update needs nothing, as the next count updates.
+///   activity began, only while no other activity token is the device's and its own is still the last activity token
+///   the relay was done with (`liveEnded`): another that came meanwhile, running or ended since, replaced that
+///   activity, and one no longer counted as ended was taken away. A push-to-start token APNs said was gone meanwhile
+///   is no activity, and changes nothing here. An update needs nothing, as the next count updates.
 /// - `unsent`, not sent because the device's registration changed while it waited: nothing is given back to a
 ///   registration that did not decide it.
 /// - In all three, a start that did not go no longer holds the next one back, if the hold is still this start's own.
@@ -262,13 +300,15 @@ export function liveMissed(fields: LiveFields, push: LivePush, outcome: "gone" |
     if (out.liveToken === push.token) {
       delete out.liveToken;
       delete out.liveSince;
+      out.liveEnded = push.token;
     }
     return out;
   }
   if (outcome === "failed" && push.event === "end" && push.since !== undefined && out.liveToken === undefined &&
-      (out.liveSpent ?? []).at(-1) === push.token) {
+      out.liveEnded === push.token) {
     out.liveToken = push.token;
     out.liveSince = push.since;
+    delete out.liveEnded;
     const spent = (out.liveSpent ?? []).filter((t) => t !== push.token);
     if (spent.length > 0) out.liveSpent = spent;
     else delete out.liveSpent;
