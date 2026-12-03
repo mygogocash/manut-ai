@@ -56,7 +56,7 @@ import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { forgetPreview } from "../code/previewStore";
 import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
-import { continuesItself, type SavedSession } from "../app/resume";
+import { continuesItself, flushResume, MAX_QUEUED_FIRST, MAX_QUEUED_TOTAL, type SavedQueued, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { ASK_MODE, modesOf, steersOf } from "./controls";
 import { askRefusal, type AskPick, type AskRefusal } from "../jobs/ask";
@@ -76,6 +76,9 @@ import { restoreRounds, saveRounds, type SavedRounds } from "../jobs/helperResto
 import { createHelperRuns, type StartHelper } from "../jobs/helperRuns";
 import type { LaneMade } from "../code/laneBranch";
 import { createReach, type OpenLane } from "../jobs/reachChats";
+import { createShare } from "../jobs/shareChats";
+import { artifactSettings, onArtifactSettings } from "../lib/artifactLinks";
+import { runtimeKind } from "../runtime";
 import { appReader } from "../chat/box/contextReader";
 import { chatScope } from "../chat/box/scope";
 import type { ThreadRef } from "../chat/box/threadContext";
@@ -188,6 +191,30 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     openLane: (p) => startOpenedLane(p),
     laneScope: (agent) => chatScope("agent:", null, { agent: agent as AgentId, status: "draft" }, accounts()),
   });
+  /** An agent asking to share a file of its lane as a public link (item 246, src/jobs/shareChats.ts): offered only while Settings ›
+   *  Artifacts › Allow publishing public artifact links is on, on the Connected runtime, in a chat the app runs as its own. Its card
+   *  is the Artifacts page's own ask, and nothing is published but by the person's yes on it. */
+  const share = createShare({
+    rec,
+    chatKey: (id) => keys.get(id),
+    store: () => store(),
+    agents: () => state.agents,
+    // read at the moment it is asked, never kept: turning the switch off stops the next note, card and press
+    allowed: () => artifactSettings().publish,
+    connected: () => runtimeKind() === "http",
+    readFile: (dir, path) => (host.laneFile ? host.laneFile(dir, path) : Promise.reject(new Error("unread"))),
+    list: () => store().actions.artifactsList(),
+    publish: (ask) => store().actions.artifactsPublish(ask),
+    // the answer goes at once only to an idle chat with nothing of the person's waiting; else it waits for the next message
+    sendFromApp: (id, text) => {
+      const key = keys.get(id);
+      if (working(id) || (key && chatOf(key)?.queue?.length)) return Promise.resolve(false);
+      return sendFromApp(id, text);
+    },
+  });
+  // the switch turned off takes back every open share card at that moment, so turning it on again makes none answerable; it lives
+  // as long as the store, as the bridge's listeners below do
+  onArtifactSettings(() => share.switched());
   /** Helper lanes (item 102h, src/jobs/helperRuns.ts): each round the person approved with Start helpers starts its helper lanes as
    *  this Mac has room (`startHelperLane`), each in its agent's Ask mode, and runs their budgets, their Stop and their end. Nothing of
    *  it answers an ask: a helper's asks are its own cards. */
@@ -575,6 +602,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  shell sends the turn's end before the exit when its adapter knew of the turn; this covers the rest (manut
    *  stopped it, so its last events are dropped). */
   const endLiveTurn = (id: string, outcome: "interrupted" | "ended") => {
+    // every way a chat's program ends or is stopped passes here (Stop, Stop for a missing history once its close went, a sign-in
+    // that ended it, a refused copy, its own exit), so its open share cards are taken back here, at once: the agent that asked is
+    // gone, and a yes must publish nothing for a chat that stopped (item 246). A stopped program's late exit does not come here,
+    // so it cannot take back the cards of the program that replaced it.
+    share.ended(id);
     const key = keys.get(id);
     if (!key) return;
     if (store().getState().chats[key]?.turn) store().dispatch({ type: "event", ev: { event: "turn.end", bot: key, outcome } as BridgeEvent, now: Date.now() });
@@ -649,10 +681,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       proc.replaying = ev.history_missing !== true;
       proc.keptIdle = ev.idle === true;
       patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || undefined, paused: undefined });
+      // an issue lane taken up again that the helper says is idle has no first turn to end: its place is back (item 259)
+      if (ev.idle === true) giveBack(id);
       return;
     }
     if (ev.event === "session.live") {
       proc.replaying = false;
+      // what the helper replayed may have ended the turn: nothing is left to end it, so its place is back (item 259)
+      if (!working(id)) giveBack(id);
       return;
     }
     if (proc.kept || ev.replay === true || typeof ev.daemon_event === "string") daemonAsks.observe(id, ev);
@@ -813,6 +849,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       case "exit": {
         if (procs.get(id) === proc) procs.delete(id);
         rewinding.get(id)?.fail(tr("ss.agentNotRunning", { agent: agentDef(rec(id)?.agent ?? "claude").label }));
+        // a stopped program's share cards went when it was stopped (`endLiveTurn`); its exit may come after a new program of the
+        // session's has opened cards of its own, which stay
         if (proc.stopping) return;
         endLiveTurn(id, "ended");
         const code = typeof ev.code === "number" ? ev.code : null;
@@ -854,6 +892,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a chat with chats on its "Kit may reach" list: its turn is marked so the chat hides its reach blocks, and what it writes is
         // kept for its end to read (item 102k)
         ev = reach.before(id, ev);
+        // a chat where sharing a file is offered: its turn is marked so the chat hides its share block, and what it writes is kept
+        // for its end to read (item 246)
+        ev = share.before(id, ev);
         // Kit's dial: the card is added either way, so the chat says what was done; its answer goes through the card
         const kit = kitAsk(id, ev);
         dispatchChat(id, ev, !!kit);
@@ -862,6 +903,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         void leads.after(id, ev);
         // and a reach block becomes its card, or a line saying why not (item 102k)
         void reach.after(id, ev);
+        // and a share block becomes its card, or a line saying why not (item 246)
+        void share.after(id, ev);
         if (ev.event === "tool.diff" && Array.isArray(ev.files)) noteChange(keys.get(id) ?? "", ev.files as DiffFile[]);
         // what the lane's work has shown: its test runs read from their output, and the files that changed
         noteLaneEvent(keys.get(id) ?? "", ev, Date.now(), laneWhere(id));
@@ -961,13 +1004,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // the helper that may keep this session's agent cannot be asked: nothing was started beside it, and the row waits with its
       // flag, saying why, for a Resume that asks again
       if (errText(e) === KEPT_UNREACHABLE) {
+        // a place held for this issue lane stays held, as its flag does: nothing proves its agent ended (item 259)
         patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, error: tr("daemon.kept.unreachable") });
         return;
       }
       if (adoptOnly) {
         // only a helper that was asked and keeps no lane of it lets the flag go; a list or an attach that failed partway proves
         // nothing of the agent it may still keep, and the shell's connection may be dead for the rest of this launch
-        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(errText(e) === KEPT_GONE ? { daemonKept: undefined } : {}) });
+        const gone = errText(e) === KEPT_GONE;
+        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(gone ? { daemonKept: undefined } : {}) });
+        // a place held for an issue lane goes back on the same word and on no other: with the flag kept the agent may still be working, so
+        // the place waits for its turn to end, for the person to close the row, or for a Resume that asks the helper again (item 259)
+        if (gone) giveBack(id);
         return;
       }
       // the shell's refusal to start an agent whose ask rules it could not prove (acp_chat.rs NO_RULES), translated
@@ -1078,20 +1126,24 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
       if (i.kind === "send" && i.id && REWINDS.includes(r.agent) && !(key && store().getState().chats[key]?.turn)) await turns.beforeSend(id, workDir(r), i.id);
-      if (i.kind === "send") {
-        // a message of the person's reaches the agent: it gets its own rounds of helper lanes, and while Helpers is on the lead's
-        // note goes in front of it, never into the bubble (item 102e). The app's own report (item 102j) is not the person's: it
-        // gives no new rounds (R4), and carries the lead's note only while one more round is open.
-        const app = !!i.id && fromApp.delete(i.id);
-        if (!app) leads.personSpoke(id);
-        // and while chats are on its "Kit may reach" list, the note naming them goes in front too (item 102k)
-        const reached = reach.wire(id, i.text);
-        i = { ...i, text: !app || leads.roundsLeft(id) ? leads.wire(id, reached) : reached };
-      }
-      // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
-      if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
-      const release = i.kind === "send" && key ? beginMachineInput(store().actions, key, i.id) : null;
+      let shareMessage: ReturnType<typeof share.wire> | undefined;
+      let release: (() => void) | null = null;
       try {
+        if (i.kind === "send") {
+          // a message of the person's reaches the agent: it gets its own rounds of helper lanes, and while Helpers is on the lead's
+          // note goes in front of it, never into the bubble (item 102e). The app's own report (item 102j) is not the person's: it
+          // gives no new rounds (R4), and carries the lead's note only while one more round is open.
+          const app = !!i.id && fromApp.delete(i.id);
+          if (!app) leads.personSpoke(id);
+          // and while chats are on its "Kit may reach" list, the note naming them goes in front too (item 102k), and while sharing a
+          // file is offered there, the note on how to ask, with what became of its earlier requests (item 246)
+          shareMessage = share.wire(id, i.text);
+          const reached = reach.wire(id, shareMessage.text);
+          i = { ...i, text: !app || leads.roundsLeft(id) ? leads.wire(id, reached) : reached };
+        }
+        // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
+        if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
+        if (i.kind === "send" && key) release = beginMachineInput(store().actions, key, i.id);
         if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
@@ -1099,7 +1151,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, "answer", () => host.chatInput(proc.hostId!, answer));
         } else await host.chatInput(proc.hostId, i);
-      } catch (error) { release?.(); throw error; }
+      } catch (error) {
+        shareMessage?.finish(false);
+        release?.();
+        throw error;
+      }
+      shareMessage?.finish(true);
       return;
     }
     const a = store().actions;
@@ -2120,6 +2177,70 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return true;
   };
 
+  /** The message and the name of each issue lane waiting for its place, kept beside the queue's own entry (which holds only how to start
+   *  it) so the snapshot can save them and a restart can queue the lane again (item 259). An entry goes once the lane starts, is
+   *  refused or is closed. */
+  const queuedTasks = new Map<string, { first: string; title: string }>();
+
+  /** The issue lanes still holding the place they held before the restart, while the terminal helper keeps their agent (item 259). A
+   *  place goes back only on proof that the agent is not working: its turn ends (which the queue sees by itself), or the helper says the
+   *  lane is idle, has replayed a finished turn or no longer has it, or the person stops the lane (here) or closes it (the queue's own
+   *  rule). A helper that is off or cannot be reached, or an attach that failed partway, proves nothing, so the place stays held. */
+  const holding = new Set<string>();
+  const giveBack = (id: string) => {
+    if (holding.delete(id)) runs.placeReturned(id);
+  };
+
+  /** Put issue lane `id`, a draft the Tasks page made, in 102h's queue: when this Mac has a place it starts in its agent's Ask mode with
+   *  `first` as its first message and takes `title` as its name. The Tasks actions and a restart both queue through here, so a lane that
+   *  waited before the app closed starts exactly as one just made does. `first` was masked before it got here. */
+  const queueTask = (id: string, first: string, title: string) => {
+    queuedTasks.set(id, { first, title });
+    runs.enqueueTask(id, async () => {
+      // its turn has come: the snapshot stops calling it waiting, and is written before its agent exists, so a crash in the short delay
+      // before the next write cannot bring it back to be started a second time (item 259)
+      queuedTasks.delete(id);
+      flushResume();
+      try {
+        // a restart queues the lane again at boot, which can be before the agents are listed
+        if (state.agents === null) await loadAgents();
+        const ok = await start(id, first, undefined, [], taskStart);
+        rename(id, title);
+        return ok && rec(id)?.status === "running";
+      } catch (e) {
+        patchRec(id, { status: "failed", error: errText(e) });
+        note(id, errText(e));
+        return false;
+      }
+    });
+  };
+
+  /** What a restart needs to put issue lane `id`'s wait back (item 259), or null when it is not waiting for a place: its message, its name
+   *  and its place among the issue lanes still to start (0 starts first). A lane that has started, was refused or is closed is not
+   *  waiting. One whose message is more than the snapshot keeps is not saved as waiting, rather than cut: its agent would be sent less
+   *  than the template said. */
+  const savedTaskLane = (id: string): SavedQueued | null => {
+    const q = queuedTasks.get(id);
+    if (!q || rec(id)?.status !== "draft" || q.first.length > MAX_QUEUED_FIRST) return null;
+    const order = runs.taskOrder().filter((x) => queuedTasks.has(x) && rec(x)?.status === "draft");
+    const place = order.indexOf(id);
+    if (place < 0) return null;
+    // the snapshot is one write shared with every session: the messages and names of the waits ahead of this one and of its own may come
+    // to only so much, and the lanes past that come back as plain drafts (a prefix of the queue is kept, so what is kept stays in order)
+    const upTo = order.slice(0, place + 1).reduce((n, x) => {
+      const w = queuedTasks.get(x);
+      return n + (w ? w.first.length + Math.min(w.title.length, NAME_MAX) : 0);
+    }, 0);
+    return upTo > MAX_QUEUED_TOTAL ? null : { first: q.first, title: q.title.slice(0, NAME_MAX), place };
+  };
+
+  /** Whether issue lane `id` is in its first turn, holding a place of 102h's queue, and the terminal helper keeps its agent (item 259):
+   *  the snapshot says so, so a restart that takes the lane up again holds the place and the waiting issues do not start over the cap. */
+  const savedPlaceHeld = (id: string): boolean => {
+    const r = rec(id);
+    return !!r && r.status !== "draft" && r.daemonKept === true && runs.holdsPlace(id);
+  };
+
   // ---- terminals (terminals.ts) ------------------------------------------------------------------------------------------
   const terminals = createTerminals({
     host,
@@ -2246,6 +2367,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (procs.get(id) === proc) procs.delete(id);
     endLiveTurn(id, "interrupted");
     patchRec(id, { status: "exited", historyMissing: undefined, daemonKept: undefined, exitCode: null });
+    // the process is closed, so the place an issue lane held for its first turn is free: the exit that would have returned it arrives
+    // after the lane has stopped being current, and the queue is told of no exit that is not current (item 259)
+    giveBack(id);
     return true;
   };
 
@@ -2305,6 +2429,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     const list: SessionRec[] = [];
     const again: { id: string; resume: string }[] = [];
+    // issue lanes that were waiting for a place when the app closed: they wait again, in their saved order (item 259)
+    const waiting: (SavedQueued & { id: string })[] = [];
     // generic ACP agents the shell has not described yet (it answers after this): whether they continue by themselves
     // is known once it has
     const later: string[] = [];
@@ -2348,6 +2474,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         continue;
       }
       if (s.draft) {
+        // an issue lane that was waiting for a place waits again, unless a restart that starts nothing by itself (the remote updater's)
+        // brought it back: it is then the draft it was before item 259. It is made as `draftChat` makes one, with its agent's Ask mode.
+        const waits = !manual && !s.continuedFrom ? s.queued : undefined;
+        const ask = ASK_MODE[s.agent];
         // a New session chat that never started: a draft again, with its agent and folder fixed by the person
         list.push({
           id: s.id,
@@ -2356,9 +2486,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           startedAt: s.startedAt,
           view: "chat",
           status: "draft",
+          ...(waits && ask && modesOf(s.agent).includes(ask) ? { mode: ask } : {}),
           // a chat made by Continue with keeps the lane it shares, its link and the account it continues under (item 97)
           ...(s.continuedFrom ? { continuedFrom: s.continuedFrom, ...(s.lane ? { lane: s.lane } : {}), ...(s.account ? { account: s.account } : {}), ...(s.modelWant ? { modelWant: s.modelWant } : {}) } : {}),
         });
+        if (waits) waiting.push({ id: s.id, ...waits });
         picked.set(s.id, { agent: true, cwd: true });
         seq = Math.max(seq, Number(s.id.slice(1)) || 0);
         continue;
@@ -2453,6 +2585,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     set({ list: [...list, ...state.list] });
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
+    // chat lanes the terminal helper kept running through the restart are taken up again below, once the helper is asked
+    const kept = saved.filter((s) => !manual && s.running && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat");
+    // an issue lane among them that was still in its first turn holds the place it held, until the helper says otherwise or its turn ends,
+    // so the waiting lanes below do not start over the cap beside it (item 259)
+    for (const s of kept) {
+      if (!s.placeHeld) continue;
+      holding.add(s.id);
+      runs.holdPlace(s.id);
+    }
+    // the waiting issue lanes join the queue in the order they had, ahead of anything queued since: with no lane running (they come back
+    // paused) the first of them start as soon as this Mac's cap is read, and the rest as those end (item 259)
+    for (const w of [...waiting].sort((a, b) => a.place - b.place)) queueTask(w.id, w.first, w.title);
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles([...ids, ...draftFolders()]).catch(() => undefined));
@@ -2484,10 +2628,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (go.length && typeof document !== "undefined") void loadXterm().then((m) => go.forEach((id) => startOffPage(m, id)));
     });
     if (again.length) void ready().then(() => Promise.all(again.filter(({ id }) => !procs.has(id)).map(({ id, resume: rid }) => startAgentChat(id, rid))));
-    const kept = saved.filter((s) => !manual && s.running && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat");
     if (kept.length) void ready().then(async () => {
+      // with the helper off, what it keeps runs on: a place held for such an issue lane stays held, as its row keeps its flag, until
+      // its row is closed or a Resume reaches the helper (item 259)
       if (!(await host.daemonEnabled?.().catch(() => false))) return;
       await Promise.all(kept.map(async (s) => {
+        // taken up or closed meanwhile: its own events, or its close, give a held place back
         if (procs.has(s.id) || !rec(s.id)?.paused) return;
         patchRec(s.id, { status: "starting" });
         await startAgentChat(s.id, s.agentSession, true);
@@ -2666,8 +2812,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     sentFiles.forget(id);
     // a helper lane that had not reported is back as stopped by the person; a lead's helper lanes stop and land nothing (item 102h)
     runs.closed(id);
+    const wasWaiting = queuedTasks.delete(id);
+    holding.delete(id);
     leads.forget(id);
     reach.forget(id);
+    // its share cards' asks are taken back with it, so nothing of them can be published (item 246)
+    share.forget(id);
     const key = keys.get(id);
     if (key) {
       // a title being written for it stops with it (item 96): nobody is left to read it, and it is the person's own use
@@ -2694,6 +2844,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const ui = store().getState().ui;
     // main's own move to the next row after the one in view closed: no person asked for that session, so it moves no window (item 163l)
     if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list), { automatic: true });
+    // a lane closed while it waited is out of the snapshot before a crash in its short delay could bring it back to be started (item 259)
+    if (wasWaiting) flushResume();
   };
 
   /** A person's own agent was removed on Settings › Agents: each open session of it ends cleanly (its program is
@@ -2840,17 +2992,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     draft,
     draftChat,
     /** The Tasks actions enter 102h's shared scheduler and use the draft's existing start path. */
-    queueTaskLane: (id: string, first: string, title: string) => runs.enqueueTask(id, async () => {
-      try {
-        const ok = await start(id, first, undefined, [], taskStart);
-        rename(id, title);
-        return ok && rec(id)?.status === "running";
-      } catch (e) {
-        patchRec(id, { status: "failed", error: errText(e) });
-        note(id, errText(e));
-        return false;
-      }
-    }),
+    queueTaskLane: queueTask,
+    /** What a restart keeps of issue lane `id`'s wait for a place (item 259), or null. */
+    savedTaskLane,
+    /** Whether a restart should hold the place issue lane `id` holds in its first turn, if the terminal helper keeps it (item 259). */
+    savedPlaceHeld,
     taskLaneWaiting: (id: string) => runs.taskQueued(id) && rec(id)?.status === "draft",
     taskLaneCounts: (n: number) => runs.taskCounts(n),
     /** Suggestions count ordinary working lanes too; unstarted personal drafts take no room. */
@@ -2924,6 +3070,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     /** The person's yes (`yes`) or no on reach card `askId` of session `id`: checked again, settled once in approval-core, and only
      *  then read, sent or opened (item 102k). */
     answerReach: (id: string, askId: string, yes: boolean) => reach.answer(id, askId, yes),
+    /** Sharing a file of its lane as a public link is offered in session `id`'s chat now (item 246): its agent is told how to ask. */
+    shareOffered: (id: string): boolean => share.offered(id),
+    /** The person's Publish (`yes`) or Don't publish on share card `askId` of session `id`: the switch read again, the card's ask
+     *  settled once in approval-core, and only after a yes published by the runtime, by the ask's id alone (item 246). */
+    answerShare: (id: string, askId: string, yes: boolean) => share.answer(id, askId, yes),
     /** Session `id` may show the Helpers switch (item 102e). */
     helpersOffered: (id: string): boolean => leads.offered(id),
     /** The person's Start helpers (`start`) or Not now on the card `askId` of session `id`: settled once in approval-core; no agent

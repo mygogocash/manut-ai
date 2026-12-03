@@ -7,6 +7,7 @@ import { acpreg } from "./zh/acpreg";
 import { act } from "./zh/act";
 import { ag } from "./zh/ag";
 import { art } from "./zh/art";
+import { ashare } from "./zh/ashare";
 import { ask } from "./zh/ask";
 import { att } from "./zh/att";
 import { auto } from "./zh/auto";
@@ -26,6 +27,7 @@ import { cn } from "./zh/cn";
 import { codevisit } from "./zh/codevisit";
 import { computer } from "./zh/computer";
 import { conn } from "./zh/conn";
+import { consent } from "./zh/consent";
 import { cont } from "./zh/cont";
 import { copy } from "./zh/copy";
 import { ctl } from "./zh/ctl";
@@ -186,6 +188,7 @@ export const zh: Record<Key, string> = {
   ...act,
   ...ag,
   ...art,
+  ...ashare,
   ...ask,
   ...att,
   ...auto,
@@ -205,6 +208,7 @@ export const zh: Record<Key, string> = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,

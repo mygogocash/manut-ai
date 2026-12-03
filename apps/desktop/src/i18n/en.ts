@@ -8,6 +8,7 @@ import { acpreg } from "./en/acpreg";
 import { act } from "./en/act";
 import { ag } from "./en/ag";
 import { art } from "./en/art";
+import { ashare } from "./en/ashare";
 import { ask } from "./en/ask";
 import { att } from "./en/att";
 import { auto } from "./en/auto";
@@ -27,6 +28,7 @@ import { cn } from "./en/cn";
 import { codevisit } from "./en/codevisit";
 import { computer } from "./en/computer";
 import { conn } from "./en/conn";
+import { consent } from "./en/consent";
 import { cont } from "./en/cont";
 import { copy } from "./en/copy";
 import { ctl } from "./en/ctl";
@@ -187,6 +189,7 @@ export const en = {
   ...act,
   ...ag,
   ...art,
+  ...ashare,
   ...ask,
   ...att,
   ...auto,
@@ -206,6 +209,7 @@ export const en = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,

@@ -1,0 +1,28 @@
+/* The share card (ShareCards.tsx) takes the reach cards' form (reach.css, helpers.css): what would be published in the quiet panel,
+   whole, under the file's name, kind and size, then the card's lines and its two buttons. The page's text keeps its own lines, in
+   the code font, as the file holds it. */
+.sh-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.sh-facts dt {
+  color: var(--aui-muted);
+}
+.sh-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.sh-card .sh-text {
+  max-height: 320px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.sh-url {
+  overflow-wrap: anywhere;
+  user-select: text;
+}

@@ -7,6 +7,7 @@ import { acpreg } from "./ko/acpreg";
 import { act } from "./ko/act";
 import { ag } from "./ko/ag";
 import { art } from "./ko/art";
+import { ashare } from "./ko/ashare";
 import { ask } from "./ko/ask";
 import { att } from "./ko/att";
 import { auto } from "./ko/auto";
@@ -26,6 +27,7 @@ import { cn } from "./ko/cn";
 import { codevisit } from "./ko/codevisit";
 import { computer } from "./ko/computer";
 import { conn } from "./ko/conn";
+import { consent } from "./ko/consent";
 import { cont } from "./ko/cont";
 import { copy } from "./ko/copy";
 import { ctl } from "./ko/ctl";
@@ -186,6 +188,7 @@ export const ko: Record<Key, string> = {
   ...act,
   ...ag,
   ...art,
+  ...ashare,
   ...ask,
   ...att,
   ...auto,
@@ -205,6 +208,7 @@ export const ko: Record<Key, string> = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,
