@@ -56,6 +56,13 @@ describe("reading the shell's list", () => {
     expect(readList({ available: true, readable: true, keychain: false, servers: [] })).toMatchObject({ keychain: false });
   });
 
+  it("keeps why a server is held back only when it is one of the three reasons the page has words for", () => {
+    const servers = ["reference", "changed", "earlier", "other", 5, null].map((withheld, i) => ({ ...SERVER, name: `s${i}`, withheld }));
+    const list = readList({ available: true, readable: true, keychain: true, servers });
+    expect(list.servers.map((s) => s.withheld)).toEqual(["reference", "changed", "earlier", undefined, undefined, undefined]);
+    expect(list.servers[3]).not.toHaveProperty("withheld");
+  });
+
   it("keeps at most fifty servers, whatever came", () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ ...SERVER, name: `s${i}` }));
     expect(readList({ available: true, readable: true, keychain: true, servers: many }).servers).toHaveLength(50);
@@ -146,6 +153,17 @@ describe("the browser stand-in", () => {
     expect(await shell.save(draft({ adding: false, secrets: [{ name: "NEW_ONE", value: "" }] }))).toEqual({ ok: false, refusal: { field: "secrets", why: "value_missing", with: "1" } });
     expect(await shell.switch("nobody", true)).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
     expect(await shell.remove("nobody")).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
+  });
+
+  it("asks for each kept value again for a server changed outside the app or saved earlier, and a save mends it", async () => {
+    for (const withheld of ["changed", "earlier"] as const) {
+      const { g, shell } = fresh();
+      g.__manutAppServers!.list.servers.push({ ...SERVER, kind: "program", withheld });
+      expect(await shell.save(draft({ adding: false, secrets: [{ name: "SHOP_KEY", value: "" }] })), withheld).toEqual({ ok: false, refusal: { field: "secrets", why: "value_again", with: "1" } });
+      const typed = await shell.save(draft({ adding: false, secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
+      expect(typed.ok && typed.list.servers[0], withheld).not.toHaveProperty("withheld");
+      expect(JSON.stringify(typed)).not.toContain(SECRET);
+    }
   });
 
   it("changes how an address signs in with nothing kept across the change, and a bearer token is the one secret named bearer", async () => {

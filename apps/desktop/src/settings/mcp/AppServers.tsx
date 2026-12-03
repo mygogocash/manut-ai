@@ -71,15 +71,17 @@ function Server({ s, keychain, p }: { s: AppServer; keychain: boolean; p: AppSer
   const none = s.secrets.length === 0;
   // a value the keychain does not hold is said only when the keychain answered: when it did not, none is known to be missing
   const lost = keychain && s.secrets.some((x) => !x.kept);
+  // A server missing a value, or held back until it is saved again, is handed to no agent (the shell hands nothing for an entry it cannot
+  // fill or that its values were not sealed to), which its own line says in place of the agents that would get it.
+  const held = s.withheld ? t(`mcp.app.withheld.${s.withheld}`) : null;
   return (
     <>
       <Row
         title={s.name}
         hint={what(s)}
-        // a server missing a value is handed to no agent (the shell hands nothing for an entry it cannot fill), which its missing line says
-        hints={[lost ? null : agentsWords(s), none ? null : t("mcp.app.secrets", { names: secretNames(s) }), lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
+        hints={[lost || held ? null : agentsWords(s), none ? null : t("mcp.app.secrets", { names: secretNames(s) }), held, !held && lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
         testId={`app-server-${s.name}`}
-        attrs={{ "data-on": s.on ? "true" : "false" }}
+        attrs={{ "data-on": s.on ? "true" : "false", "data-withheld": s.withheld }}
       >
         <span className="st-pair">
           <Toggle on={s.on} label={t("mcp.app.switch", { name: s.name })} onChange={(on) => p.onSwitch(s.name, on)} disabled={p.busy} testId={`app-switch-${s.name}`} />

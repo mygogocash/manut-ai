@@ -30,8 +30,11 @@ export interface FormState {
 
 export const emptyForm = (): FormState => ({ adding: true, name: "", kind: "program", program: "", args: "", address: "", bearer: false, secrets: [], kept: { names: [], bearer: false } });
 
-/** The form for changing `s`: everything it holds but the values of its secrets, which the page never has. */
+/** The form for changing `s`: everything it holds but the values of its secrets, which the page never has. A server held back because it was
+ *  changed outside the app or saved by an earlier version has no value the shell will keep (its seal is not this entry's), so none shows as kept
+ *  and the person types each again. */
 export function formFrom(s: AppServer): FormState {
+  const sealed = s.withheld !== "changed" && s.withheld !== "earlier";
   return {
     adding: false,
     name: s.name,
@@ -42,7 +45,7 @@ export function formFrom(s: AppServer): FormState {
     bearer: s.bearer,
     // a bearer token is one value with no name of its own to show
     secrets: s.bearer ? [{ name: "", value: "" }] : s.secrets.map((x) => ({ name: x.name, value: "" })),
-    kept: { names: s.secrets.filter((x) => x.kept).map((x) => x.name), bearer: s.bearer },
+    kept: { names: sealed ? s.secrets.filter((x) => x.kept).map((x) => x.name) : [], bearer: s.bearer },
   };
 }
 
@@ -131,6 +134,7 @@ export const REFUSAL_CODES = [
   ["secrets", "value_missing"],
   ["secrets", "value_bad"],
   ["secrets", "value_reference"],
+  ["secrets", "value_again"],
   ["secrets", "bearer_value"],
   ["form", "unavailable"],
   ["form", "file_unreadable"],
@@ -155,6 +159,7 @@ export const NAMES_ROW: ReadonlySet<string> = new Set([
   "secrets.value_missing",
   "secrets.value_bad",
   "secrets.value_reference",
+  "secrets.value_again",
 ]);
 
 const known = (k: string): k is Key => k in DICT.en;

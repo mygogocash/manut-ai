@@ -36,7 +36,14 @@ export interface AppServer {
   /** When it was added and last changed, in seconds since 1970. */
   added: number;
   changed: number;
+  /** Why no agent gets it until it is saved again, when the shell can tell from the list alone (`mcp_servers::Shown::withheld`). */
+  withheld?: Withheld;
 }
+
+/** `reference`: its program or an argument holds `${`, as slice a allowed. `changed`: its program, arguments or address are not the ones its
+ *  values were saved for here, so it was changed outside the app. `earlier`: saved by slice a, before each value was sealed to its server. */
+export type Withheld = "reference" | "changed" | "earlier";
+const WITHHELD: readonly Withheld[] = ["reference", "changed", "earlier"];
 
 /** The whole list (`mcp_servers::Listing`). */
 export interface AppServersList {
@@ -119,8 +126,15 @@ function readServer(raw: unknown): AppServer | null {
     on: r.on === true,
     added: count(r.added),
     changed: count(r.changed),
+    // one of the three codes the page has words for, or none
+    ...withheldOf(r.withheld),
   };
 }
+
+const withheldOf = (v: unknown): { withheld?: Withheld } => {
+  const w = WITHHELD.find((x) => x === v);
+  return w ? { withheld: w } : {};
+};
 
 /** The shell's answer to any of the four commands. A malformed answer reads as a build that keeps no list, which offers nothing. */
 export function readList(raw: unknown): AppServersList {
@@ -228,8 +242,13 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       const old = at >= 0 ? m.list.servers[at]! : null;
       const names = draft.bearer ? ["bearer"] : draft.secrets.map((s) => s.name);
       const keptBefore = old && old.bearer === draft.bearer ? old.secrets.filter((s) => s.kept).map((s) => s.name) : [];
+      // A server changed outside the app or saved by an earlier version keeps no value: the shell's would be sealed to another entry. The
+      // shell keeps one for a changed server whose program or address is put back; this stand-in knows no seal and asks for each again.
+      const unsealed = old?.withheld === "changed" || old?.withheld === "earlier";
       for (const [i, s] of draft.secrets.entries()) {
-        if (s.value === "" && !keptBefore.includes(names[i]!)) return refuse("secrets", "value_missing", String(i + 1));
+        if (s.value !== "") continue;
+        if (!keptBefore.includes(names[i]!)) return refuse("secrets", "value_missing", String(i + 1));
+        if (unsealed) return refuse("secrets", "value_again", String(i + 1));
       }
       const now = Math.floor(Date.now() / 1000);
       const next: AppServer = {

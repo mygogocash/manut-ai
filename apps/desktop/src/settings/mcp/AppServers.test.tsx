@@ -174,6 +174,30 @@ describe("the rows", () => {
     expect(words(silent)).not.toContain("No value is kept");
   });
 
+  // The shell holds back a server whose values were not sealed to it (CodeRabbit's review of #321): changed outside the app, saved by an earlier
+  // version, or holding `${`. The row says so in place of the agents that would get it, and that line wins over a missing value's.
+  it("says why a server held back until it is saved again goes to no agent", () => {
+    const row = (html: string, name: string) => {
+      const from = html.indexOf(`data-testid="app-server-${name}"`);
+      const next = html.indexOf('data-testid="app-server-', from + 1);
+      return html.slice(from, next < 0 ? undefined : next);
+    };
+    for (const [withheld, says] of [
+      ["changed", "changed outside the app, so no agent gets it"],
+      ["earlier", "saved by an earlier version of the app, so no agent gets it"],
+      ["reference", "hold ${, which an agent would fill in"],
+    ] as const) {
+      const html = draw({ state: { kind: "list", list: { ...LIST, servers: [{ ...PROGRAM, withheld }, BEARER] } } });
+      const held = row(html, "shop-db");
+      expect(words(held), withheld).toContain(says);
+      expect(held, withheld).toContain(`data-withheld="${withheld}"`);
+      expect(words(held), withheld).not.toContain("For Claude Code");
+      expect(words(held), withheld).not.toContain("No value is kept");
+      expect(words(row(html, "shop-token")), withheld).toContain("For Claude Code, Codex and the ACP agents that take an address");
+    }
+    expect(draw()).not.toContain("data-withheld");
+  });
+
   it("asks once before a removal, under the row it is about, and for no other row", () => {
     const html = draw({ removing: "shop-db" });
     expect(html.match(/data-testid="app-remove-confirm"/g)).toHaveLength(1);

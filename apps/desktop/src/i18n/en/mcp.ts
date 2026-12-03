@@ -59,6 +59,10 @@ export const mcp = {
   "mcp.app.secrets": "Secret values: {names}",
   "mcp.app.bearerName": "a bearer token",
   "mcp.app.missing": "No value is kept for {names}, so no agent gets it. Choose Edit to add one.",
+  // why no agent gets a server until it is saved again (`Shown::withheld` in src-tauri/src/mcp_servers.rs)
+  "mcp.app.withheld.changed": "Its program, arguments or address were changed outside the app, so no agent gets it. Choose Edit, check them and save.",
+  "mcp.app.withheld.earlier": "It was saved by an earlier version of the app, so no agent gets it. Choose Edit, type its secret values again and save.",
+  "mcp.app.withheld.reference": "Its program or arguments hold ${, which an agent would fill in from its own variables, so no agent gets it. Choose Edit and take it out.",
   "mcp.app.agents.program": "For Claude Code, Codex and the ACP agents",
   "mcp.app.agents.address": "For Claude Code, Codex and the ACP agents that take an address",
   "mcp.app.agents.off": "Off: no agent gets it",
@@ -132,6 +136,7 @@ export const mcp = {
   "mcp.app.why.secrets.value_missing": "Row {n}: type a value. None is kept for it yet.",
   "mcp.app.why.secrets.value_bad": "Row {n}: a value cannot hold a line break, begin or end with a space, or be very long, and a header's value uses only plain letters, digits and punctuation.",
   "mcp.app.why.secrets.value_reference": "Row {n}: a value cannot hold ${, which an agent would fill in from its own variables. Type the value itself.",
+  "mcp.app.why.secrets.value_again": "Row {n}: type this value again. The kept one was saved for another program or address, or by an earlier version of the app.",
   "mcp.app.why.secrets.bearer_value": "A bearer token has only letters, digits and - . _ ~ + / =, with no spaces.",
   "mcp.app.why.form.unavailable": "Only the Mac app keeps this list.",
   "mcp.app.why.form.file_unreadable": "The list's file could not be read, so nothing was changed.",

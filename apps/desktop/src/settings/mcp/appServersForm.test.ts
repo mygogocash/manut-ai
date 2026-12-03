@@ -135,6 +135,17 @@ describe("the form for changing a server", () => {
     expect(isKept({ ...emptyForm(), secrets: [{ name: "SHOP_KEY", value: "" }] }, { name: "SHOP_KEY", value: "" })).toBe(false);
   });
 
+  // The shell keeps no value of a server changed outside the app or saved by an earlier version (its seal is another entry's), so the form does
+  // not say "kept" there; a server held back only for a `${` in its program or arguments still has its values.
+  it("shows no value as kept for a server held back because its values were sealed to something else", () => {
+    for (const withheld of ["changed", "earlier"] as const) {
+      const f = formFrom({ ...PROGRAM, withheld });
+      expect(isKept(f, f.secrets[0]!), withheld).toBe(false);
+    }
+    const f = formFrom({ ...PROGRAM, withheld: "reference" });
+    expect(isKept(f, f.secrets[0]!)).toBe(true);
+  });
+
   it("holds a bearer token as one row with no name, kept until the server is made to sign in another way", () => {
     const f = formFrom(BEARER);
     expect(f.bearer).toBe(true);

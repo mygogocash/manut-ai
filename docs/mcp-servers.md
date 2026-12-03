@@ -42,7 +42,9 @@ Settings › MCP and Skills gets a section at the top, **Manut AI's servers**, a
   a path or query is where a key may have been put), which agents get it ("For Claude Code, Codex and the ACP agents"; an
   address "... and the ACP agents that take an address"; "Off: no agent gets it"), the names of its secrets, and a switch
   (on for every agent, or off). A secret with no value kept says so on the row, and that no agent gets the server until it
-  has one. **Edit** opens the form with everything but the secret values. **Remove** asks once ("Remove <name>? Agents
+  has one. A server held back until it is saved again says why in place of the agents: its program, arguments or address
+  were changed outside the app, it was saved by an earlier version (its values are typed again), or its program or
+  arguments hold `${`. **Edit** opens the form with everything but the secret values. **Remove** asks once ("Remove <name>? Agents
   stop getting it from their next chat."). What the last chat said of a server (connected, failed, needs sign-in) shows
   under each agent's own list, as a server no file there names; the row here does not repeat it yet.
 - Under the intro the section says when the agents get the servers (each new chat and lane, whichever account it uses,
@@ -70,8 +72,19 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   `<server name>/<secret name>`), through the keychain helpers `api_link.rs` already has. Never in the file, the page,
   a log, a test or a command line. No command returns a value or keeps a copy of one. To say that a value is kept the
   shell asks the keychain whether the item is there without fetching its data (`api_link::mac::kept_in`, slice b). A value
-  is read only when a session starts and the server is handed on, into a buffer that is wiped when it goes, as is every
-  entry it is copied into on the way.
+  is read only when a session starts and the server is handed on, or when a save keeps a value left empty and checks its
+  seal (below), into a buffer that is wiped when it goes, as is every entry it is copied into on the way.
+- **The seal** (slice b): each item holds `manut-seal-1:`, a seal and `:` before the value. The seal is the SHA-256 of
+  where the value goes: the server's name, what it is, its program and arguments or its address and how it signs in, and
+  the variable or header the value is given as, each part counted by its length. A value is handed on only with the entry
+  its seal names. The file is anyone's to write who runs as the person, an agent with file tools included, so an entry in
+  it is not taken as the person's choice of where a value goes; but another program cannot read an item's value without
+  macOS asking the person, so it can write only an item whose value it already knows, and only the app's own save seals
+  the person's value. A save with a value left empty keeps it when it is sealed to the entry as saved now, or to the entry
+  as the list had it (a change made here, sealed again to the new entry); any other is typed again
+  (`secrets.value_again`). The file keeps each entry's own digest (`sealed`) so the page can say, without reading a value,
+  that a server needs saving again: its program, arguments or address were changed outside the app, or it was saved by
+  slice a, before values were sealed. That note decides nothing, since whoever edits the file can write it too.
 - **What the page gets**: the entries without any secret value, and for each secret only its name and that it is kept.
   The program, its arguments and the address come with the list, for the person's own Edit form: they typed them, and
   the form says to keep keys out of them; a row draws an address by its host alone.
@@ -82,7 +95,8 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   another account owns, over 1 MiB, of another version, or holding an entry that fails the shell's checks
   (`mcp_servers.rs`) is unreadable, and nothing writes it: an older app must not lose what a newer one wrote, and an
   entry put there by hand must not be dropped by the next save or handed on unchecked. The page says so and offers
-  nothing to add.
+  nothing to add. A program or an argument holding `${`, which slice a allowed and a save now refuses, is read: the row
+  says the server is held back, and no agent gets it until it is saved without the reference.
 - **Limits**: 50 servers; a name up to 40, a program up to 1024 and an address up to 2048 characters; up to 64 arguments
   of up to 4096 characters each; up to 16 secrets, each name up to 64 characters and each value up to 8 KiB. The file
   itself may not pass 1 MiB. Each field is within its own limit, so only many large entries together can reach it. No
@@ -93,7 +107,9 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   a save that fails, but a secret value that replaced another cannot be put back (the shell keeps no copy of a value), and
   the item of a secret the change dropped is already gone, so the old entry may name a secret whose item is missing (the
   page shows it as not kept, and a value typed again or the secret removed mends it). The words for a keychain or file
-  failure say so: the list was not changed, but some secret values may have been.
+  failure say so: the list was not changed, but some secret values may have been. A value that save put in is sealed to
+  the entry it would have written, so it never goes to the program or address the list still has: that server is handed
+  to no agent until it is saved again.
 - **Two copies of the app at once** (slice b): macOS opens an app that is already running instead of starting a second
   copy, but `open -n`, or the binary run by hand, starts one. Every save, switch and remove holds an exclusive lock on
   `~/.manut/mcp/servers.lock` (0600, never through a link, never one another account owns) beside the app's own lock, and
@@ -111,9 +127,12 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
 The shell hands the servers that are on when it starts an agent's session: a chat, Buddy, a lane's chat, an added
 account's, and a Claude Code terminal alike (`mcp_servers::hand_over`). It reads the list and the keychain again then, and
 checks again what a save checked, since an agent with file tools could have edited `servers.json` or a value could have
-been changed in Keychain Access: an entry that fails (a name kept for the app's own servers, a value missing or not of its
-kind, a program that is no longer found or is found at a path its own checks refuse, no folder to run it in) is left out and
-the rest are handed. `~/.manut`, `~/.manut/mcp` and the file must give no access to the group or others, or nothing is
+been changed in Keychain Access: an entry that fails (a name kept for the app's own servers, a program or an argument
+holding `${`, a value missing, not of its kind or not sealed to this very entry, a program that is no longer found or is
+found at a path its own checks refuse, no folder to run it in) is left out and the rest are handed. The seal makes the
+list and its values one reading: a save between the hand-over's reading of the list and of a value leaves that server
+out of the session, which gets it as it was before the save, as it is after, or not at all, and never an old program or
+address with a new value. `~/.manut`, `~/.manut/mcp` and the file must give no access to the group or others, or nothing is
 handed: slice a closes them only when it writes. A server switched on or added later reaches each agent from its next
 session; one switched off or removed is no longer handed from then (tests start two sessions with the list changed
 between). No agent can add, change or remove a server: only the person, on this page.
@@ -172,7 +191,11 @@ program named by a relative path is refused when it is added, so a lane's files 
 and a file a crash leaves is removed by item 261's sweep of files over a day old; Codex's hooks and `notify` program get its
 environment (the blanking covers its agent's shell commands); a variable the shell keeps read-only (`UID`, `EUID`, `PPID`)
 cannot be a program's variable under Codex, whose `/bin/sh` cannot set it; and a managed Codex `requirements.toml` that
-allows servers by their command may refuse one started through `/bin/sh`.
+allows servers by their command may refuse one started through `/bin/sh`. The seal's own limits, each of which keeps a
+value from an agent and never sends one anywhere: after a save that failed part of the way the row can show a server as
+ready while no agent gets it until it is saved again, since the page never reads a value; an edit outside the app that
+writes the file's note again too is not shown on the row, though no agent gets that server; a value changed by hand in
+Keychain Access is not handed on; and each value slice a saved is typed once more.
 
 ## What it does not do yet
 
@@ -207,7 +230,10 @@ Each slice is its own pull request, with its tests.
   - checks each entry again with `mcp_servers.rs`'s own checks at the moment it is handed on, and reads the secrets from
     the keychain only then; and checks that `~/.manut`, `~/.manut/mcp` and the file are closed to others;
   - refuses `${` in a program, an argument or a secret value (`program.reference`, `args.reference`,
-    `secrets.value_reference`), since Claude Code would fill one in from its own environment;
+    `secrets.value_reference`), since Claude Code would fill one in from its own environment, and still reads a list
+    slice a saved with one, holding that server back;
+  - seals each value to the server it was saved for (CodeRabbit's review of #321), so an edit of the file outside the
+    app, a save that fails part of the way or one that runs during a hand-over never sends a value anywhere else;
   - adds the servers the project chosen on the page has of its own to what a name must be new to;
   - took up slice a's known limits: a presence lookup that does not fetch the value, and a lock across processes; the
     sweep of keychain items that no entry names is still a later change, and "Where it is kept" says why.
