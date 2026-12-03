@@ -96,9 +96,14 @@ struct Front {
     described: bool,
 }
 
-/// The front matter of a `SKILL.md`, or `None` when the file has none (its first line is not `---`) or cannot be read.
+/// The front matter of a `SKILL.md`, or `None` when the file has none (its first line is not `---`) or cannot be read. A
+/// `SKILL.md` that is not a regular file is not opened (a named pipe with no writer would make the open wait for ever, and every
+/// caller reads through here); a link to a regular file is read, since `metadata` follows links.
 fn front_matter(file: &Path) -> Option<Front> {
     use std::io::Read;
+    if !std::fs::metadata(file).map(|m| m.is_file()).unwrap_or(false) {
+        return None;
+    }
     let mut text = String::new();
     std::fs::File::open(file).ok()?.take(SKILL_HEAD).read_to_string(&mut text).ok()?;
     let mut lines = text.lines().peekable();
@@ -214,31 +219,37 @@ fn codex_servers(file: &Path, from: &'static str, on: &'static str) -> Vec<Item>
     out
 }
 
-/// `1.10.0` or `1.0.0-beta`: the three numbers, and the part after a dash. Nothing else counts as a version (not `v1.0.0`, not
-/// `1.0`, not a build suffix): only these were tried against Codex.
-fn semver(s: &str) -> Option<([u64; 3], Option<&str>)> {
-    let (core, pre) = match s.split_once('-') {
-        Some((c, p)) => (c, Some(p)),
-        None => (s, None),
-    };
-    let mut n = core.split('.');
-    let nums = [n.next()?.parse().ok()?, n.next()?.parse().ok()?, n.next()?.parse().ok()?];
-    n.next().is_none().then_some((nums, pre))
+/// The order Codex 0.173.0 puts two version folders of a plugin in, as found on made-up plugins (`real_codex_agrees_on_plugins`
+/// repeats them): two names that both parse as semantic versions go by semantic-version precedence, which is the order of the
+/// `semver` crate (`1.10.0` over `1.9.0`; `1.0.0` over `1.0.0-beta`; `1.0.0-rc.10` over `1.0.0-rc.2`; `1.0.0+b` over `1.0.0`;
+/// `1.10.0` over `1.9.0+x`), and any other two go by their text (`zzz` over `aaa`; `1.9` over `1.10`; `v1.9.0` over `v1.10.0`;
+/// `2.0.0` over `1.5`; `abcdef12` over `1.0.0`). The newest folder by date does not matter.
+///
+/// That is not one order over a mix of both kinds: `1.9.0` is under `1.10.0` by number, `1.10.0` under `1.5` and `1.5` under
+/// `1.9.0` by text. [`newest_version`] is why no sort has to be asked for one.
+fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
+    match (semver::Version::parse(a), semver::Version::parse(b)) {
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        _ => a.cmp(b),
+    }
 }
 
-/// The order Codex 0.173.0 took the active version of a plugin in, as found on made-up plugins: two names that are versions
-/// go by number (`1.10.0` over `1.9.0`, `10.0.0` over `9.9.9`) and a release over its pre-release (`1.0.0` over `1.0.0-beta`);
-/// any other two go by their text (`zzz` over `aaa`, `abcdef12` over `1.0.0`). The newest folder by date does not matter.
-fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering::{Equal, Greater, Less};
-    match (semver(a), semver(b)) {
-        (Some((x, px)), Some((y, py))) => x.cmp(&y).then(match (px, py) {
-            (None, None) => Equal,
-            (None, Some(_)) => Greater,
-            (Some(_), None) => Less,
-            (Some(p), Some(q)) => p.cmp(q),
-        }),
-        _ => a.cmp(b),
+/// The version folder Codex reads out of the names `names`: `local` when there is one, else the greatest by [`version_order`].
+/// The greatest of each kind is found on its own, since each kind is one order (the semantic versions by precedence, the other
+/// names by text), and of those two the one the text puts later wins, as Codex's rule for two names of different kinds has it.
+/// That is the answer wherever the rule has one. A mix with none (`1.9.0`, `1.10.0` and `1.5`) gets this fixed answer, where
+/// Codex's own depended on the order it read the folders in. Nothing is sorted, so no comparator is asked for an order it
+/// cannot give.
+fn newest_version(names: Vec<String>) -> Option<String> {
+    if names.iter().any(|n| n == "local") {
+        return Some("local".into());
+    }
+    let (versions, others): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| semver::Version::parse(n).is_ok());
+    let best_version = versions.into_iter().max_by(|a, b| version_order(a, b));
+    let best_other = others.into_iter().max();
+    match (best_version, best_other) {
+        (Some(v), Some(o)) => Some(if version_order(&o, &v).is_gt() { o } else { v }),
+        (v, o) => v.or(o),
     }
 }
 
@@ -249,10 +260,12 @@ fn safe_part(s: &str) -> bool {
 }
 
 /// The folder of the version of plugin `plugin` of marketplace `market` that Codex reads: one of the version folders of
-/// `<cache>/<market>/<plugin>/`, `local` when there is one, else the greatest by [`version_order`].
+/// `<cache>/<market>/<plugin>/`, by [`newest_version`]. A folder that is a link leading out of the cache is not read, whether
+/// the link is the version, the plugin's folder or the marketplace's (a version that is a link is never one of the folders
+/// looked at; the other two are caught by where the chosen folder really is).
 fn plugin_version_dir(cache: &Path, market: &str, plugin: &str) -> Option<PathBuf> {
     let base = cache.join(market).join(plugin);
-    let mut versions: Vec<String> = std::fs::read_dir(&base)
+    let names: Vec<String> = std::fs::read_dir(&base)
         .ok()?
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
@@ -260,18 +273,18 @@ fn plugin_version_dir(cache: &Path, market: &str, plugin: &str) -> Option<PathBu
         .filter(|n| !n.starts_with('.'))
         .take(MAX_ITEMS)
         .collect();
-    if versions.iter().any(|v| v == "local") {
-        return Some(base.join("local"));
-    }
-    versions.sort_by(|a, b| version_order(a, b));
-    versions.pop().map(|v| base.join(v))
+    let dir = base.join(newest_version(names)?);
+    dir.canonicalize().ok()?.starts_with(cache.canonicalize().ok()?).then_some(dir)
 }
 
 /// The manifest Codex reads for a plugin in `root`: `.codex-plugin/plugin.json`, else `.claude-plugin/plugin.json`, else
 /// `.cursor-plugin/plugin.json`, the first of them that is a file (the ones after it are never looked at). `None` when there is
-/// none or it is not a JSON object: Codex loads no server and no skill of a plugin without one.
+/// none or it is not a JSON object: Codex loads no server and no skill of a plugin without one. A manifest that is a link to a
+/// file outside the plugin is not read either, as a path it names that leaves the plugin is not (see [`inside`]): its servers
+/// would otherwise come from a file the plugin's own folder does not hold.
 fn plugin_manifest(root: &Path) -> Option<Value> {
     let file = [".codex-plugin", ".claude-plugin", ".cursor-plugin"].iter().map(|d| root.join(d).join("plugin.json")).find(|f| f.is_file())?;
+    file.canonicalize().ok()?.starts_with(root.canonicalize().ok()?).then_some(())?;
     acp_mcp::read_json_file(&file, MAX_FILE).filter(Value::is_object)
 }
 
@@ -531,6 +544,27 @@ fn gemini_names(v: Option<&Value>) -> Option<Vec<String>> {
     Some(v?.as_array()?.iter().filter_map(Value::as_str).map(|s| s.trim().to_lowercase()).take(MAX_ITEMS).collect())
 }
 
+/// What `mcp-server-enablement.json` says, by lower-case server name, as the object it is; `None` when every server is off.
+/// Gemini reads this file as plain JSON and fails closed: a file that is not there is an empty one (no server is off by it),
+/// and one that is there and cannot be read, is not a JSON object, is not a regular file or is bigger than this page reads
+/// (`MAX_FILE`, counted as the file is read, so one that grows meanwhile is not read whole) turns every server off. Gemini
+/// itself would read a bigger file, so for one of those this page shows `off`, the side that never says a server is running
+/// when it may not be.
+fn gemini_enablement(file: &Path) -> Option<serde_json::Map<String, Value>> {
+    use std::io::Read;
+    match std::fs::metadata(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Default::default()),
+        Ok(m) if m.is_file() => {}
+        _ => return None,
+    }
+    let mut text = String::new();
+    std::fs::File::open(file).ok()?.take(MAX_FILE + 1).read_to_string(&mut text).ok()?;
+    if text.len() as u64 > MAX_FILE {
+        return None;
+    }
+    serde_json::from_str::<Value>(&text).ok()?.as_object().cloned()
+}
+
 /// What Gemini CLI has (item 261), by its own documentation and code and by running Gemini 0.65.0 on made-up folders with the
 /// network denied (`real_gemini_agrees`): the servers and skills in `~/.gemini` and in the folder's own `.gemini` and
 /// `.agents`, never its extensions (whether one is on depends on rules per folder in a file whose format the documentation does
@@ -538,7 +572,11 @@ fn gemini_names(v: Option<&Value>) -> Option<Vec<String>> {
 /// - Servers: `mcpServers` of the user's `settings.json`, with the folder's added by name (the folder's replaces a user server
 ///   of the same name). Off when `mcp.allowed` is set and does not name it, `mcp.excluded` names it, or
 ///   `mcp-server-enablement.json` says `enabled: false` (and all are off when that file cannot be read, as Gemini treats it).
-///   The folder's own list replaces the user's.
+///   The user's lists and a trusted folder's are both used, as Gemini's own `getConsolidated...McpServers` do (read in the
+///   shipped code, and agreed by `real_gemini_agrees`): a server must be named by every `mcp.allowed` there is (their
+///   intersection, so a folder's list narrows the user's and never widens it), and is out when any `mcp.excluded` names it
+///   (their union). An untrusted folder's lists are not used, and nor are an administrator's system-wide settings, which this
+///   page does not read.
 /// - A folder Gemini does not trust connects no server at all, the person's own included, and its own skills are not listed:
 ///   with a project chosen and not trusted, every server is `ask` and the project's skills are too.
 /// - Skills: see [`gemini_skills_in`]. The folder's win over the user's of the same name, and `.agents/skills` over
@@ -555,15 +593,16 @@ fn gemini(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<Stri
     if let Some((_, v)) = &own {
         servers.extend(keys(v.get("mcpServers")).into_iter().map(|n| (n, "project")));
     }
+    // a setting that is one value (`skills.enabled`) is the folder's when it has one, else the user's
     let pick = |pointer: &str| local.and_then(|v| v.pointer(pointer)).or_else(|| user.pointer(pointer));
-    let allowed = gemini_names(pick("/mcp/allowed"));
-    let excluded = gemini_names(pick("/mcp/excluded")).unwrap_or_default();
-    // a file that is not there is an empty one, and one that is there and cannot be read turns every server off
-    let enablement: Option<serde_json::Map<String, Value>> = match std::fs::read_to_string(dir.join("mcp-server-enablement.json")) {
-        Ok(text) => serde_json::from_str::<Value>(&text).ok().and_then(|v| v.as_object().cloned()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
-        Err(_) => None,
+    // a list that is not there is not a list that is empty: an empty `mcp.allowed` allows nothing, a missing one allows all
+    let allow = |v: Option<&Value>| gemini_names(v.and_then(|v| v.pointer("/mcp/allowed")));
+    let allowed = match (allow(Some(&user)), allow(local)) {
+        (Some(a), Some(b)) => Some(a.into_iter().filter(|n| b.contains(n)).collect::<Vec<_>>()),
+        (a, b) => a.or(b),
     };
+    let excluded: Vec<String> = [Some(&user), local].into_iter().flat_map(|v| gemini_names(v.and_then(|v| v.pointer("/mcp/excluded")))).flatten().collect();
+    let enablement = gemini_enablement(&dir.join("mcp-server-enablement.json"));
     let servers = servers
         .into_iter()
         .filter_map(|(name, from)| {
@@ -950,6 +989,30 @@ mod tests {
             serve(&r, ".mcp.json", &[db], true);
             skill(&r, "skills/s", &format!("{p}-{}-skill", v.replace('.', "")));
         }
+        // versions that are not plain numbers, each pair with the one Codex read (the label names it): a pre-release's numbers go by
+        // number, a build suffix is part of a version, and two numbers, a prefix or a mix go by the text
+        for (p, v, label) in [
+            ("prerelease", "1.0.0-rc.2", "prerelease-two"),
+            ("prerelease", "1.0.0-rc.10", "prerelease-ten"),
+            ("buildmeta", "1.0.0", "buildmeta-plain"),
+            ("buildmeta", "1.0.0+b", "buildmeta-build"),
+            ("buildlower", "1.9.0+x", "buildlower-old"),
+            ("buildlower", "1.10.0", "buildlower-new"),
+            ("mixednum", "2.0.0", "mixednum-semver"),
+            ("mixednum", "1.5", "mixednum-two"),
+            ("twopart", "1.10", "twopart-ten"),
+            ("twopart", "1.9", "twopart-nine"),
+            ("vprefix", "v1.10.0", "vprefix-ten"),
+            ("vprefix", "v1.9.0", "vprefix-nine"),
+            ("mixedtext", "1.5", "mixedtext-two"),
+            ("mixedtext", "1.10.0", "mixedtext-ten"),
+            ("mixedtext2", "1.5", "mixedtext2-two"),
+            ("mixedtext2", "1.9.0", "mixedtext2-nine"),
+        ] {
+            let r = plugin(&cache, p, v, Manifest::Bare);
+            serve(&r, ".mcp.json", &[&format!("{label}-db")], true);
+            skill(&r, "skills/s", &format!("{label}-skill"));
+        }
         // pn1: a path written without `./` is not read; pn2: a number where `mcpServers` goes leaves the default file; omicron: a path
         // that leaves the plugin is not read; eta: the manifest names the skill folder, so `skills/` is not read
         let r = plugin(&cache, "pn1", "1.0.0", Manifest::At(".codex-plugin/plugin.json", json!({"name": "pn1", "mcpServers": "custom-mcp.json", "skills": "custom-skills"}).to_string()));
@@ -988,7 +1051,10 @@ mod tests {
             std::os::unix::fs::symlink(r.join("skills/link-target"), r.join("skills/inner-link")).unwrap();
         }
         let mut config = String::from("[mcp_servers.own-server]\ncommand = \"own\"\n\n");
-        for id in ["alpha", "gamma", "delta", "epsilon", "zeta", "iota", "theta", "psi", "omega", "kappa2", "nomanifest", "nu", "sigma", "tau", "pn1", "pn2", "omicron", "eta", "xi", "rho", "chi", "kappa"] {
+        for id in [
+            "alpha", "gamma", "delta", "epsilon", "zeta", "iota", "theta", "psi", "omega", "kappa2", "nomanifest", "nu", "sigma", "tau", "prerelease", "buildmeta", "buildlower", "mixednum", "twopart", "vprefix", "mixedtext", "mixedtext2", "pn1", "pn2", "omicron", "eta", "xi", "rho", "chi",
+            "kappa",
+        ] {
             config.push_str(&format!("[plugins.\"{id}@exp\"]\nenabled = true\n\n"));
         }
         config.push_str("[plugins.\"beta@exp\"]\nenabled = false\n\n[plugins.\"lambda@exp\"]\n\n");
@@ -1025,18 +1091,26 @@ mod tests {
             by_plugin(&x.servers),
             expect(&[
                 ("alpha", &["alpha-v2-db"]),
+                ("buildlower", &["buildlower-new-db"]),
+                ("buildmeta", &["buildmeta-build-db"]),
                 ("delta", &["delta-flat-db"]),
                 ("epsilon", &["epsilon-custom-db"]),
                 ("gamma", &["gamma-local-db"]),
                 ("iota", &["iota-inline-db"]),
                 ("lambda", &["lambda-db"]),
+                ("mixednum", &["mixednum-semver-db"]),
+                ("mixedtext", &["mixedtext-two-db"]),
+                ("mixedtext2", &["mixedtext2-nine-db"]),
                 ("nu", &["nu-v110-db"]),
                 ("omega", &["omega-inline-db"]),
                 ("pn2", &["pn2-default-db"]),
+                ("prerelease", &["prerelease-ten-db"]),
                 ("psi", &["psi-inline-db"]),
                 ("sigma", &["sigma-release-db"]),
                 ("tau", &["tau-hash-db"]),
                 ("theta", &["theta-db"]),
+                ("twopart", &["twopart-nine-db"]),
+                ("vprefix", &["vprefix-nine-db"]),
                 ("zeta", &["zeta-inline-db"]),
             ])
         );
@@ -1051,16 +1125,24 @@ mod tests {
             by_plugin(&x.skills),
             expect(&[
                 ("alpha", &["alpha-v2-skill"]),
+                ("buildlower", &["buildlower-new-skill"]),
+                ("buildmeta", &["buildmeta-build-skill"]),
                 ("chi", &chi),
                 ("eta", &["eta-custom-skill"]),
                 ("gamma", &["gamma-local-skill"]),
                 ("iota", &["front-matter-name"]),
                 ("lambda", &["lambda-skill"]),
+                ("mixednum", &["mixednum-semver-skill"]),
+                ("mixedtext", &["mixedtext-two-skill"]),
+                ("mixedtext2", &["mixedtext2-nine-skill"]),
                 ("nu", &["nu-1100-skill"]),
+                ("prerelease", &["prerelease-ten-skill"]),
                 ("rho", &depths),
                 ("sigma", &["sigma-100-skill"]),
                 ("tau", &["tau-abcdef12-skill"]),
                 ("theta", &["theta-skill"]),
+                ("twopart", &["twopart-nine-skill"]),
+                ("vprefix", &["vprefix-nine-skill"]),
                 ("xi", &["inner-skill"]),
             ])
         );
@@ -1076,7 +1158,10 @@ mod tests {
         let _ = fs::remove_dir_all(home);
     }
 
-    /// Codex takes `local` when a plugin has it, else the highest version, which the number decides when both names are versions.
+    /// Codex takes `local` when a plugin has it, else the highest version, which semantic-version precedence decides when both
+    /// names are versions and the text when they are not. Each pair below (but the equal one) was put to Codex 0.173.0 as two
+    /// folders of one made-up plugin and the one it read is the greater here; the pairs that decide something of their own are
+    /// plugins of [`codex_plugin_home`], which `real_codex_agrees_on_plugins` runs again.
     #[test]
     fn the_version_of_a_plugin_codex_reads_is_local_else_the_highest() {
         use std::cmp::Ordering::{Equal, Greater, Less};
@@ -1085,13 +1170,47 @@ mod tests {
             ("10.0.0", "9.9.9", Greater),
             ("1.0.0", "1.0.0-beta", Greater),
             ("1.0.0-alpha", "1.0.0-beta", Less),
+            // a pre-release's numeric parts go by number, a numeric one is under a text one, and a longer one is over a shorter
+            ("1.0.0-rc.10", "1.0.0-rc.2", Greater),
+            ("1.0.0-10", "1.0.0-2", Greater),
+            ("1.0.0-alpha.1", "1.0.0-alpha.beta", Less),
+            ("1.0.0-beta.1", "1.0.0-beta", Greater),
+            // a build suffix is part of a version, over none and compared by the same parts
+            ("1.0.0+b", "1.0.0", Greater),
+            ("1.0.0+10", "1.0.0+2", Greater),
+            ("1.0.0+a.10", "1.0.0+a.2", Greater),
+            ("1.10.0", "1.9.0+x", Greater),
+            // anything that is not three numbers (a prefix, two or four of them, a word) goes by its text, whatever the other is
             ("zzz", "aaa", Greater),
             ("abcdef12", "1.0.0", Greater),
             ("1.0", "1.0.1", Less),
+            ("1.10", "1.9", Less),
+            ("1.0.0.10", "1.0.0.9", Less),
+            ("v1.10.0", "v1.9.0", Less),
+            ("10", "9", Less),
+            ("latest", "1.0.0", Greater),
+            ("2.0.0", "1.5", Greater),
+            ("1.5", "1.10.0", Greater),
+            ("1.5", "1.9.0", Less),
             ("2.0.0", "2.0.0", Equal),
         ] {
             assert_eq!(version_order(a, b), order, "{a} against {b}");
             assert_eq!(version_order(b, a), order.reverse(), "{b} against {a}");
+        }
+        // the pairs above are not one order over a mix (`1.9.0` < `1.10.0` < `1.5` < `1.9.0`), so the greatest is taken without
+        // sorting, is the one Codex's rule gives wherever it gives one, and is the same whatever order the names come in
+        let newest = |names: &[&str]| newest_version(names.iter().map(|s| s.to_string()).collect());
+        assert_eq!(newest(&[]), None);
+        assert_eq!(newest(&["1.9.0", "1.10.0", "zzz", "local"]), Some("local".into()));
+        assert_eq!(newest(&["1.9.0", "1.10.0"]), Some("1.10.0".into()));
+        assert_eq!(newest(&["abcdef12", "1.0.0"]), Some("abcdef12".into()));
+        assert_eq!(newest(&["2.0.0", "1.5", "0.9.9"]), Some("2.0.0".into()));
+        assert_eq!(newest(&["1.0.0-rc.2", "1.0.0-rc.10", "1.0.0-beta"]), Some("1.0.0-rc.10".into()));
+        assert_eq!(newest(&["1.5", "1.4"]), Some("1.5".into()));
+        let cycle = ["1.9.0", "1.10.0", "1.5"];
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let names: Vec<&str> = order.iter().map(|&i| cycle[i]).collect();
+            assert_eq!(newest(&names), Some("1.5".into()), "{names:?}");
         }
         let cache = std::env::temp_dir().join(format!("manut-agentcfg-versions-{}", std::process::id()));
         let _ = fs::remove_dir_all(&cache);
@@ -1105,8 +1224,9 @@ mod tests {
         let _ = fs::remove_dir_all(cache);
     }
 
-    /// A plugin id that is not one folder of the cache, a manifest path that leaves its plugin, and a plugin or version that is a
-    /// link, reach no file outside the plugins' own folders.
+    /// A plugin id that is not one folder of the cache, a manifest path that leaves its plugin, a plugin, a marketplace or a
+    /// version that is a link out of the cache, and a manifest that is a link out of its plugin, reach no file outside the
+    /// plugins' own folders.
     #[test]
     fn a_plugin_cannot_lead_the_list_outside_its_own_folder() {
         let home = std::env::temp_dir().join(format!("manut-agentcfg-escape-{}", std::process::id()));
@@ -1125,19 +1245,50 @@ mod tests {
             std::os::unix::fs::symlink(outside.join(".mcp.json"), r.join(".mcp.json")).unwrap_or(());
             fs::create_dir_all(cache.join("viaversion")).unwrap();
             std::os::unix::fs::symlink(&outside, cache.join("viaversion/1.0.0")).unwrap();
+            // a plugin's folder and a marketplace's folder that are links to a folder outside the cache, whose version is a real
+            // folder with servers (the review of #314: the version then looks like any other and was read)
+            let farm = plugin(&home.join("farm"), "p", "1.0.0", Manifest::Bare);
+            serve(&farm, ".mcp.json", &["farm-db"], true);
+            std::os::unix::fs::symlink(home.join("farm/p"), cache.join("linkedplugin")).unwrap();
+            std::os::unix::fs::symlink(home.join("farm"), dir.join("plugins/cache/linkedmarket")).unwrap();
+            // a manifest that is a link to a file outside its plugin, with the servers in it
+            let elsewhere = home.join("elsewhere.json");
+            fs::write(&elsewhere, json!({"name": "x", "mcpServers": {"manifest-linked-db": {"command": SECRET}}}).to_string()).unwrap();
+            let r = plugin(&cache, "linkedmanifest", "1.0.0", Manifest::None);
+            fs::create_dir_all(r.join(".codex-plugin")).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, r.join(".codex-plugin/plugin.json")).unwrap();
         }
         put(
             &dir,
             "config.toml",
-            "[plugins.\"leaky@exp\"]\nenabled = true\n[plugins.\"linked@exp\"]\nenabled = true\n[plugins.\"viaversion@exp\"]\nenabled = true\n[plugins.\"../outside@exp\"]\nenabled = true\n[plugins.\"outside@../exp\"]\nenabled = true\n[plugins.\"a/b@exp\"]\nenabled = true\n[plugins.\"noat\"]\nenabled = true\n",
+            "[plugins.\"leaky@exp\"]\nenabled = true\n[plugins.\"linked@exp\"]\nenabled = true\n[plugins.\"viaversion@exp\"]\nenabled = true\n[plugins.\"../outside@exp\"]\nenabled = true\n[plugins.\"outside@../exp\"]\nenabled = true\n[plugins.\"a/b@exp\"]\nenabled = true\n[plugins.\"noat\"]\nenabled = true\n[plugins.\"linkedplugin@exp\"]\nenabled = true\n[plugins.\"p@linkedmarket\"]\nenabled = true\n[plugins.\"linkedmanifest@exp\"]\nenabled = true\n",
         );
         let x = &read(&home, None, &no_env)[1];
         let page = serde_json::to_string(x).unwrap();
-        for never in ["outside-db", "outside-skill", "leaky-default-db"] {
+        for never in ["outside-db", "outside-skill", "leaky-default-db", "farm-db", "manifest-linked-db"] {
             assert!(!page.contains(never), "{never} in {page}");
         }
         // what is left is only the plugins that stay inside the cache
         assert!(x.servers.iter().all(|s| s.from != "plugin"), "{:?}", x.servers);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// The checks that keep a plugin inside the cache turn away nothing that is inside it: a cache that is itself a link (a
+    /// dotfiles folder holding `~/.codex/plugins`) and a manifest that is a link to a file in its own plugin are still read.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_that_is_a_link_and_a_manifest_linked_inside_its_plugin_are_still_read() {
+        let home = temp_home("codex-linked-cache");
+        let store = home.join("dotfiles/plugins");
+        let r = plugin(&store.join("cache/exp"), "good", "1.0.0", Manifest::None);
+        put(&r, "manifests/real.json", &json!({"name": "good", "mcpServers": {"good-db": {"command": SECRET}}}).to_string());
+        fs::create_dir_all(r.join(".codex-plugin")).unwrap();
+        std::os::unix::fs::symlink(r.join("manifests/real.json"), r.join(".codex-plugin/plugin.json")).unwrap();
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        std::os::unix::fs::symlink(&store, home.join(".codex/plugins")).unwrap();
+        put(&home, ".codex/config.toml", "[plugins.\"good@exp\"]\nenabled = true\n");
+        let x = &read(&home, None, &no_env)[1];
+        assert_eq!(by_plugin(&x.servers), expect(&[("good", &["good-db"])]));
         let _ = fs::remove_dir_all(home);
     }
 
@@ -1172,7 +1323,10 @@ mod tests {
         assert_eq!(mine, theirs, "servers");
         // skills are named `plugin:name` in what Codex shows the model
         let prompt = run(&["debug", "prompt-input"]);
-        let all_plugins = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "iota", "theta", "psi", "omega", "kappa", "kappa2", "nomanifest", "lambda", "mu", "nu", "sigma", "tau", "pn1", "pn2", "omicron", "eta", "xi", "rho", "chi"];
+        let all_plugins = [
+            "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "iota", "theta", "psi", "omega", "kappa", "kappa2", "nomanifest", "lambda", "mu", "nu", "sigma", "tau", "prerelease", "buildmeta", "buildlower", "mixednum", "twopart", "vprefix", "mixedtext", "mixedtext2", "pn1", "pn2", "omicron",
+            "eta", "xi", "rho", "chi",
+        ];
         let found = regex::Regex::new(&format!(r"\b({}):([A-Za-z0-9-]+)", all_plugins.join("|"))).unwrap();
         let mut theirs: Vec<String> = found.captures_iter(&prompt).map(|c| format!("{}:{}", &c[1], &c[2])).collect();
         let mut mine: Vec<String> = ours.skills.iter().filter(|s| s.from == "plugin").map(|s| format!("{}:{}", s.plugin.as_deref().unwrap(), s.name)).collect();
@@ -1287,6 +1441,44 @@ mod tests {
         (home, trusted, untrusted)
     }
 
+    /// A made-up Gemini home for the rule that the user's `mcp` lists and a trusted folder's are used together: five servers, the
+    /// user allowing `a b d e` and excluding `a` and `e`, and a folder (`proj-trusted`, which the trust file names, and its twin
+    /// `proj-untrusted`, which it does not) allowing `b c d e` and excluding `d`. A server is out of what the program starts
+    /// unless every allow-list names it and no exclusion list does.
+    fn gemini_lists_home(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let home = temp_home(name);
+        let (trusted, untrusted) = (home.join("proj-trusted"), home.join("proj-untrusted"));
+        put(
+            &home,
+            ".gemini/settings.json",
+            r#"{"mcpServers": {"a": {"command": "/nonexistent/a"}, "b": {"command": "/nonexistent/b"}, "c": {"command": "/nonexistent/c"}, "d": {"command": "/nonexistent/d"}, "e": {"command": "/nonexistent/e"}}, "mcp": {"allowed": ["a", "B", "d", "e"], "excluded": ["a", "E "]}}"#,
+        );
+        put(&home, ".gemini/trustedFolders.json", &json!({ trusted.to_string_lossy(): "TRUST_FOLDER" }).to_string());
+        for p in [&trusted, &untrusted] {
+            put(p, ".gemini/settings.json", r#"{"mcp": {"allowed": ["b", "C", "D", "e"], "excluded": ["d"]}}"#);
+        }
+        (home, trusted, untrusted)
+    }
+
+    /// `name=state` of each server, in the order given.
+    fn states(a: &AgentConfig) -> Vec<String> {
+        a.servers.iter().map(|s| format!("{}={}", s.name, s.state)).collect()
+    }
+
+    /// Item 261, the review of #314: Gemini's allow-lists meet (a server must be on every one there is) and its exclusion lists
+    /// add up, the user's and a trusted folder's together, as `getConsolidatedAllowedMcpServers` and
+    /// `getConsolidatedExcludedMcpServers` do (the same fixture is run against the real program in `real_gemini_agrees`).
+    #[test]
+    fn gemini_allows_what_every_allow_list_names_and_excludes_what_any_exclusion_names() {
+        let (home, trusted, untrusted) = gemini_lists_home("gemini-merge");
+        // allowed by the user: a b d e; by the folder: b c d e; so `b d e` get through. `a` is out by the user's exclusion, `c`
+        // is not on the user's list, `d` is the folder's exclusion and `e` the user's (in other letters, with a space)
+        assert_eq!(states(&gemini(&home, Some(&trusted), &no_env)), ["a=off", "b=on", "c=off", "d=off", "e=off"]);
+        // an untrusted folder's lists are not used (the program reads none of its settings): `d` is only held back, not out
+        assert_eq!(states(&gemini(&home, Some(&untrusted), &no_env)), ["a=off", "b=ask", "c=off", "d=ask", "e=off"]);
+        let _ = fs::remove_dir_all(home);
+    }
+
     #[test]
     fn gemini_lists_what_it_has_as_the_program_does_in_a_folder_it_trusts() {
         let (home, trusted, _) = gemini_home("gemini-trusted");
@@ -1389,7 +1581,8 @@ mod tests {
         rules("not json");
         assert!(!gemini_trusts(&file, &no_settings, &proj));
         // the program strips comments from this file before it reads it
-        rules(&format!("{{\n  // trusted on purpose\n  \"{}\": \"TRUST_FOLDER\"\n}}", key(&proj)));
+        // (the rule is written as JSON, so a path with backslashes is escaped as it must be, and the comment goes in after)
+        rules(&json!({ key(&proj): "TRUST_FOLDER" }).to_string().replacen('{', "{\n  // trusted on purpose\n  ", 1));
         assert!(gemini_trusts(&file, &no_settings, &proj));
         // turning folder trust off in the user's settings trusts every folder
         assert!(gemini_trusts(&file, &json!({"security": {"folderTrust": {"enabled": false}}}), &proj));
@@ -1421,21 +1614,37 @@ mod tests {
     }
 
     #[test]
-    fn gemini_lists_by_its_allow_list_and_its_enablement_file_and_reads_the_folders_lists_in_place_of_the_users() {
+    fn gemini_lists_by_the_allow_and_exclude_lists_of_the_user_and_the_folder_together_and_by_its_enablement_file() {
         let home = temp_home("gemini-lists");
         let proj = home.join("proj");
         put(&home, ".gemini/settings.json", r#"{"mcpServers": {"a": {"command": "x"}, "b": {"command": "x"}, "c": {"command": "x"}}, "mcp": {"allowed": ["a", "B"], "excluded": ["a"]}}"#);
         put(&home, ".gemini/trustedFolders.json", &json!({ proj.to_string_lossy(): "TRUST_FOLDER" }).to_string());
         fs::create_dir_all(&proj).unwrap();
         // allowed: only the names it lists; excluded: not the ones it lists (`a` is in both, so it is out)
-        let states = |a: &AgentConfig| triples(&a.servers).iter().map(|(n, _, s)| format!("{n}={s}")).collect::<Vec<_>>();
         assert_eq!(states(&gemini(&home, None, &no_env)), ["a=off", "b=on", "c=off"]);
-        // the folder's own list replaces the user's, it is not added to it
+        // the folder's allow-list is used with the user's, and a server must be in both: a name only the folder allows (`c`) is
+        // not allowed, and two lists with no name in common allow nothing (Gemini's own `getConsolidatedAllowedMcpServers`)
         put(&proj, ".gemini/settings.json", r#"{"mcp": {"allowed": ["c"]}}"#);
-        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off", "c=on"]);
-        // an empty allow-list allows nothing
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off", "c=off"]);
+        put(&proj, ".gemini/settings.json", r#"{"mcp": {"allowed": ["b", "C"]}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=on", "c=off"]);
+        // an empty allow-list allows nothing, which is not what a missing one does
         put(&proj, ".gemini/settings.json", r#"{"mcp": {"allowed": []}}"#);
         assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off", "c=off"]);
+        put(&proj, ".gemini/settings.json", r#"{"mcp": {"excluded": []}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=on", "c=off"]);
+        // the exclusions of both are used, the user's kept when the folder has its own (their union): `a` by the user, `b` by the
+        // folder (in other letters, with a space), and a list that is the only one there is (the folder's allow-list) is the list
+        put(&home, ".gemini/settings.json", r#"{"mcpServers": {"a": {"command": "x"}, "b": {"command": "x"}, "c": {"command": "x"}}, "mcp": {"excluded": ["a"]}}"#);
+        put(&proj, ".gemini/settings.json", r#"{"mcp": {"excluded": ["B "]}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off", "c=on"]);
+        put(&proj, ".gemini/settings.json", r#"{"mcp": {"allowed": ["b", "c"]}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=on", "c=on"]);
+        // a folder Gemini does not trust has none of its lists used: only the user's say what is off, and the rest wait
+        let other = home.join("proj-untrusted");
+        put(&other, ".gemini/settings.json", r#"{"mcp": {"allowed": ["c"], "excluded": ["b"]}}"#);
+        assert_eq!(states(&gemini(&home, Some(&other), &no_env)), ["a=off", "b=ask", "c=ask"]);
+        put(&proj, ".gemini/settings.json", "{}");
         // an enablement file that cannot be read turns every server off, and one that is not there turns none
         fs::remove_file(proj.join(".gemini/settings.json")).unwrap();
         put(&home, ".gemini/settings.json", r#"{"mcpServers": {"a": {"command": "x"}, "b": {"command": "x"}}}"#);
@@ -1450,6 +1659,20 @@ mod tests {
         assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off"]);
         put(&home, ".gemini/mcp-server-enablement.json", "{ // Gemini reads this file as plain JSON");
         assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off"]);
+        // a file one byte over what the page reads is not read, and one that is a folder is not a file: both turn every server off
+        // (Gemini would read the first), while one of exactly the most is read
+        let file = home.join(".gemini/mcp-server-enablement.json");
+        let mut full = String::from(r#"{"b": {"enabled": false}}"#);
+        full.push_str(&" ".repeat(MAX_FILE as usize - full.len()));
+        put(&home, ".gemini/mcp-server-enablement.json", &full);
+        assert_eq!(fs::metadata(&file).unwrap().len(), MAX_FILE);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=on", "b=off"]);
+        put(&home, ".gemini/mcp-server-enablement.json", &format!("{full} "));
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off"]);
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off"]);
+        fs::remove_dir(&file).unwrap();
         // every skill is off when skills are, and a folder's settings are not read in the home folder itself
         put(&home, ".gemini/settings.json", r#"{"skills": {"enabled": false}}"#);
         front(&home.join(".gemini/skills"), "s", Some("s"), Some("d"));
@@ -1486,6 +1709,41 @@ mod tests {
         // a comment that never ends takes the rest, and a lone slash stays
         assert_eq!(without_comments("1 /* never ends"), "1 ");
         assert_eq!(without_comments("a / b"), "a / b");
+    }
+
+    /// A `SKILL.md` that is a named pipe with no writer is passed over at once, by every list that reads a skill file: opening
+    /// one waits for ever. (Review of #314.) A link to a regular file is still read, and the read runs on its own thread so that
+    /// a regression fails the test, not hangs it.
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_file_that_is_not_a_regular_file_is_never_opened() {
+        let (root, real) = (temp_home("fifo-skill"), temp_home("fifo-skill-real"));
+        fs::create_dir_all(root.join("piped")).unwrap();
+        fs::create_dir_all(root.join("linked")).unwrap();
+        front(&real, "target", Some("linked-skill"), Some("d"));
+        std::os::unix::fs::symlink(real.join("target/SKILL.md"), root.join("linked/SKILL.md")).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(root.join("piped/SKILL.md")).status().expect("run mkfifo");
+        assert!(made.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = root.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send((
+                front_matter(&dir.join("piped/SKILL.md")).is_none(),
+                gemini_skills_in(&dir),
+                grok_skills_in(&dir),
+                codex_skills_in(&dir, "p").into_iter().map(|i| i.name).collect::<Vec<_>>(),
+                skills_in(&dir, "home", None).into_iter().map(|i| i.name).collect::<Vec<_>>(),
+            ));
+        });
+        let (piped, by_gemini, by_grok, by_codex, by_claude) = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("a skill list waited on a named pipe");
+        assert!(piped);
+        // the pipe is passed over by every reader, and the skill reached through a link is listed by each
+        assert_eq!(by_gemini, ["linked-skill"]);
+        assert_eq!(by_grok, ["linked-skill"]);
+        assert_eq!(by_codex, ["linked-skill"]);
+        assert_eq!(by_claude, ["linked-skill"]);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(real);
     }
 
     /// A made-up Grok home, a repository and a folder inside it `sub`, with servers and skills in each, and the folder not yet
@@ -1702,6 +1960,21 @@ disabled = ["off-skill"]
             let mut mine: Vec<(String, bool)> = ours.skills.iter().filter(|s| s.state != "ask").map(|s| (s.name.clone(), s.state == "off")).collect();
             mine.sort();
             assert_eq!(mine, theirs, "skills {listing}");
+        }
+        let _ = fs::remove_dir_all(home);
+        // the user's lists and a trusted folder's used together: the allow-lists meet and the exclusions add up. Here a server
+        // the program blocks is `off` and one it holds back for an untrusted folder is `ask`, with nothing else to turn one off.
+        let (home, trusted, untrusted) = gemini_lists_home("real-gemini-lists");
+        for project in [&trusted, &untrusted] {
+            let out = run_real(&bin, &["mcp", "list"], project, &home);
+            let mut theirs: Vec<String> = line
+                .captures_iter(&out)
+                .map(|c| format!("{}={}", &c[1], match &c[2] { "Connected" | "Disconnected" => "on", "Blocked" => "off", _ => "ask" }))
+                .collect();
+            theirs.sort();
+            let mut mine = states(&gemini(&home, Some(project), &no_env));
+            mine.sort();
+            assert_eq!(mine, theirs, "lists in {}\n{out}", project.display());
         }
         let _ = fs::remove_dir_all(home);
     }

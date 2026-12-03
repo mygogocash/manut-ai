@@ -2550,7 +2550,8 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   an event or the page; `--strict-mcp-config` is never passed, so the session keeps every server it would load; the account's
   `.claude.json` is never written. The file is removed when the session ends (the `Exit` its sink sees), when a start is
   refused after it was made, and by a sweep of the app's own files over a day old that the app does not hold (a terminal
-  session the helper kept past the app, or a crash). What the documentation does not say, so the design does not depend on it:
+  session the helper kept past the app, or a crash); the sweep runs only when a later file is made, so no longest time a file
+  stays is promised. What the documentation does not say, so the design does not depend on it:
   where a server given with `--mcp-config` ranks against a same-named one of another scope (hence the left-out names), how a
   `${VAR}` in such a file is read, and whether a running session reads the file again (a session older than a day may then
   find it gone). Limits: a server that signs in with OAuth asks again in each added account, since no credential is carried
@@ -2617,9 +2618,12 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   project), its `skills/` (Codex lists it as a skill root in `codex debug prompt-input`), `~/.agents/skills` and the project's.
   Codex's plugins (item 261) are read the way Codex reads them, from `<codex home>/plugins/cache/<market>/<name>/<version>/`:
   a plugin counts when `config.toml` has a `[plugins."name@market"]` table that is not `enabled = false` (a cache folder with
-  no table is not loaded); the version is `local` when there is one, else the highest (by semver when both are `X.Y.Z` or
-  `X.Y.Z-pre`, else by text, never by file time); the manifest is `.codex-plugin/plugin.json`, else `.claude-plugin/plugin.json`,
-  else `.cursor-plugin/plugin.json`, and a plugin with none is not loaded. Its servers are the manifest's `mcpServers` when that
+  no table is not loaded); the version is `local` when there is one, else the highest (by semantic-version precedence, the
+  `semver` crate's, when both names parse as versions, so `1.0.0-rc.10` is over `1.0.0-rc.2` and `1.0.0+b` over `1.0.0`; else by
+  text, so `1.9` is over `1.10` and `2.0.0` over `1.5`; never by file time; a mix of both kinds with no greatest by that rule gets
+  a fixed answer, `newest_version`); a version, plugin or marketplace folder that is a link leading out of the cache is not read,
+  nor is a manifest that is a link to a file outside its plugin; the manifest is `.codex-plugin/plugin.json`, else
+  `.claude-plugin/plugin.json`, else `.cursor-plugin/plugin.json`, and a plugin with none is not loaded. Its servers are the manifest's `mcpServers` when that
   is an object (the plugin's `.mcp.json` is then not read), the file a `./` path names when it is a string (inside the plugin,
   or nothing), else the plugin's own `.mcp.json` (bare or inside `mcpServers`). Its skills are in `skills/` or in the folder the
   manifest's `skills` string names (a `./` path inside the plugin), down to six folders, skipping dot-folders, and a `SKILL.md`
@@ -2632,16 +2636,18 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   listed them: `~/.gemini/settings.json` (`$GEMINI_CLI_HOME/.gemini` when set) and the chosen project's
   `.gemini/settings.json` (never read for the home folder itself), JSON with comments, their `mcpServers` merged by name with
   the project's winning. A server is off when `mcp.excluded` names it (names compared trimmed and in lower case), when
-  `mcp.allowed` exists and does not name it (the project's list replaces the person's), or when `mcp-server-enablement.json`
-  has `enabled: false` under its lower-case name (a file that is not a JSON object turns every server off, and a key written
-  in capitals matches nothing, as in the program). A folder is trusted only when `trustedFolders.json` says so (the longest path
+  `mcp.allowed` exists and does not name it (the person's lists and a trusted project's are used together, as the program
+  does: every allow-list there is must name a server, so a project's list narrows the person's and never widens it, and any
+  exclusion list that names it takes it out), or when `mcp-server-enablement.json` has `enabled: false` under its lower-case
+  name (a file that is not a JSON object, is not a regular file or is over 1 MiB turns every server off, and a key written in
+  capitals matches nothing, as in the program). A folder is trusted only when `trustedFolders.json` says so (the longest path
   that covers it wins: `TRUST_FOLDER`, `TRUST_PARENT`, `DO_NOT_TRUST`; no rule is not trusted) unless
   `security.folderTrust.enabled` is false. In a folder it does not trust Gemini starts no server, the person's own included, and
   does not use the folder's own skills, so those show as waiting for a yes (a server turned off stays off). Its skills are the
   direct subfolders of `~/.gemini/skills`, `~/.agents/skills` and the project's `.gemini/skills` and `.agents/skills` whose
   `SKILL.md` has both `name:` and `description:` (the project's over the person's, `.agents` over `.gemini`), off when
-  `skills.disabled` names one or `skills.enabled` is false. Its extensions' servers and skills and its built-in skills are not
-  listed, and the page says so. `gemini mcp list` and `gemini skills list` start MCP discovery, so they were run only on a
+  `skills.disabled` names one or `skills.enabled` is false. Its extensions' servers and skills, its built-in skills and what an
+  administrator's system-wide settings add or turn off are not listed, and the page says so. `gemini mcp list` and `gemini skills list` start MCP discovery, so they were run only on a
   throwaway home with made-up servers that are not programs, a cleared environment and the network denied by `sandbox-exec`;
   `real_gemini_agrees` repeats that (ignored by default, `MANUT_GEMINI_BIN` names the binary).
   Grok's (item 261, 1.0.102) come from its own user guide (`~/.grok/docs/user-guide/07-mcp-servers.md` and `08-skills.md`) and

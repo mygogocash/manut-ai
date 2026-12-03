@@ -29,7 +29,7 @@ export const mcp = {
   "mcp.changeToggle": "To turn a server off or on without removing it, run {off} or {on} in a terminal.",
   "mcp.trust.gemini": "Gemini CLI uses nothing from a folder it does not trust: it starts none of the servers there, yours included, and skips the folder's own skills. Trust the folder in Gemini CLI itself to change that.",
   "mcp.trust.grok": "Grok uses a repository's own servers and skills only after you trust the repository: its servers are listed but wait for your yes, and its skills are not used. Your own are not held back. Trust the repository in Grok itself to change that.",
-  "mcp.unlisted.gemini": "Not listed here: the servers and skills of Gemini CLI's extensions, and its built-in skills.",
+  "mcp.unlisted.gemini": "Not listed here: the servers and skills of Gemini CLI's extensions, its built-in skills, and what an administrator's system-wide settings add or turn off.",
   "mcp.unlisted.grok": "Not listed here: the servers and skills Grok takes from plugins, from Claude Code's and Cursor's own files, and from extra skill folders its config names.",
   "mcp.browser": "Only the desktop app can read this computer's files, so there is nothing to list here.",
   "mcp.loading": "Reading the agents' settings",

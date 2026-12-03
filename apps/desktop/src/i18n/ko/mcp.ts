@@ -31,7 +31,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.changeToggle": "서버를 삭제하지 않고 끄거나 켜려면 터미널에서 {off} 또는 {on}을 실행하세요.",
   "mcp.trust.gemini": "Gemini CLI는 신뢰하지 않는 폴더의 것은 아무것도 쓰지 않아요. 내 서버를 포함해 그 폴더에서는 서버를 하나도 시작하지 않고, 폴더 자체의 스킬도 건너뛰어요. 바꾸려면 Gemini CLI에서 그 폴더를 신뢰하세요.",
   "mcp.trust.grok": "Grok은 저장소를 신뢰하기 전에는 그 저장소 자체의 서버와 스킬을 쓰지 않아요. 서버는 목록에 보이지만 내 허락을 기다리고, 스킬은 쓰이지 않아요. 내 것은 막히지 않아요. 바꾸려면 Grok에서 그 저장소를 신뢰하세요.",
-  "mcp.unlisted.gemini": "여기에 보여 주지 않는 것: Gemini CLI 확장 프로그램의 서버와 스킬, 그리고 기본 제공 스킬.",
+  "mcp.unlisted.gemini": "여기에 보여 주지 않는 것: Gemini CLI 확장 프로그램의 서버와 스킬, 기본 제공 스킬, 그리고 관리자의 시스템 전체 설정이 추가하거나 끄는 것.",
   "mcp.unlisted.grok": "여기에 보여 주지 않는 것: Grok이 플러그인, Claude Code와 Cursor 자체의 파일, 설정에 적힌 추가 스킬 폴더에서 가져오는 서버와 스킬.",
   "mcp.browser": "이 컴퓨터의 파일은 데스크톱 앱만 읽을 수 있어서 여기에는 보여 줄 것이 없어요.",
   "mcp.loading": "에이전트 설정을 읽는 중",

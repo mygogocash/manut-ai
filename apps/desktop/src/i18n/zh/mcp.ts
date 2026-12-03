@@ -31,7 +31,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.changeToggle": "要在不删除服务器的情况下关闭或开启它，请在终端中运行 {off} 或 {on}。",
   "mcp.trust.gemini": "Gemini CLI 不会使用未受信任文件夹中的任何内容：在那里它不会启动任何服务器（包括你自己的），也会跳过该文件夹自己的技能。要改变这一点，请在 Gemini CLI 中信任该文件夹。",
   "mcp.trust.grok": "在你信任某个仓库之前，Grok 不会使用该仓库自己的服务器和技能：服务器会列出但等待你的同意，技能则不会被使用。你自己的不受影响。要改变这一点，请在 Grok 中信任该仓库。",
-  "mcp.unlisted.gemini": "此处未列出：Gemini CLI 扩展的服务器和技能，以及它内置的技能。",
+  "mcp.unlisted.gemini": "此处未列出：Gemini CLI 扩展的服务器和技能、它内置的技能，以及管理员的系统级设置所添加或关闭的内容。",
   "mcp.unlisted.grok": "此处未列出：Grok 从插件、Claude Code 和 Cursor 自己的文件，以及其配置中指定的额外技能文件夹里取得的服务器和技能。",
   "mcp.browser": "只有桌面应用能读取这台电脑上的文件，所以这里没有可列出的内容。",
   "mcp.loading": "正在读取智能体的设置",
