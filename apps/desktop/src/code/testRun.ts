@@ -3,8 +3,10 @@
 // Two questions are asked apart. Whether a command runs tests is read from its words (`runsTests`): the dial's own
 // reading (command.ts) answers whether Kit may run a command alone, and it calls an unquoted pattern unreadable, which
 // a test run is not. What a run found is read from its output (`readTestOutput`): vitest, jest, node's own runner,
-// pytest, `go test`, `cargo test`, mocha, Playwright Test and Python's unittest each print a summary, and the counts and
-// the failing tests' names are taken from it. Pure: nothing runs and nothing is looked up.
+// pytest, `go test`, `cargo test`, mocha, Playwright Test, Python's unittest, Cypress, ava, `deno test` and `cargo
+// nextest` each print a summary, and the counts and the failing tests' names are taken from it, with the few lines in
+// which the runner says what was wrong with each (its expected and received values). Pure: nothing runs and nothing is
+// looked up.
 //
 // The rule that matters is the one about a pass. A run is read as passed only when its output says tests ran, says
 // none failed, and its command did not end with an error. Anything else the parser cannot read is `unknown`, which
@@ -19,16 +21,28 @@ export type TestRead =
   /** Tests ran and none failed; `passed` is how many, or null when the runner gives no count (`go test` without -v). */
   | { kind: "passed"; passed: number | null }
   /** The output says the run failed. `failed` of `total` tests (null when it gives no count), and which, when it names
-   *  them: at most `MAX_NAMES`, each cut to a short line. */
-  | { kind: "failed"; failed: number | null; total: number | null; names: string[] }
+   *  them: at most `MAX_NAMES`, each cut to a short line. `wrong` is, for the tests that have it, the runner's own words
+   *  about what was wrong; absent when the reading keeps none. */
+  | { kind: "failed"; failed: number | null; total: number | null; names: string[]; wrong?: Wrong[] }
   /** The output does not say. It is never a pass. */
   | { kind: "unknown"; why: "no_output" | "no_summary" | "no_tests" | "errors" | "exit" };
 
-export type Runner = "vitest" | "jest" | "node" | "pytest" | "go" | "cargo" | "mocha" | "playwright" | "unittest";
+/** What the runner printed under one failing test to say what was wrong, a few lines as it printed them: the value it
+ *  expected and the one it got, in the runner's own form (`Expected: "590.00"`, `left: "59.00"`, `- 59.00`). Nothing is
+ *  worked out from them: a runner that prints two values does not always say which one the test wanted. */
+export interface Wrong {
+  name: string;
+  lines: string[];
+}
+
+export type Runner = "vitest" | "jest" | "node" | "pytest" | "go" | "cargo" | "mocha" | "playwright" | "unittest" | "cypress" | "ava" | "deno" | "nextest";
 
 /** The most failing tests named, and the longest a name is. The lane shows a few; the terminal has the rest. */
 export const MAX_NAMES = 10;
 const NAME_MAX = 160;
+/** The most lines kept of what one failing test said was wrong, and the longest one. */
+const WRONG_LINES = 6;
+const WRONG_LINE_MAX = 200;
 /** How much of the end of an output is read. A summary is at the end, and the shell sends no more than its end. */
 const TAIL_MAX = 64 * 1024;
 /** A line longer than this is no summary and no name; skipping it keeps every pattern below linear in the output. */
@@ -58,6 +72,37 @@ function nameOf(raw: string): string {
   return one.length > NAME_MAX ? `${one.slice(0, NAME_MAX - 1)}…` : one;
 }
 
+// `apps/web test: ` at the start of each line of a package's run, which pnpm prints when it runs a script in several packages
+// at once. The readers that match whole lines from their start take it off first; a line that has none is as it was.
+const PNPM_PREFIX = /^[\w@./-]+ \S+: /;
+const unprefixed = (line: string): string => line.replace(PNPM_PREFIX, "");
+
+// A line that ends what a runner says about one failure: a stack frame, a numbered line of source with the caret under it, the
+// rule of a report, and the notes a runner adds after its message.
+const MESSAGE_END = /^\s*(?:at \S|❯|⎯|[-=_─]{5,}\s*$|(?:>\s*)?\d+\s*\|(?:\s|$)|\|\s*\^|note: |stack backtrace:|Traceback \(|File ")/;
+
+/** A line of what a runner said was wrong, cut short. */
+const cut = (text: string): string => (text.length > WRONG_LINE_MAX ? `${text.slice(0, WRONG_LINE_MAX - 1)}…` : text);
+
+/** The first lines of what the runner says about one failure, from line `from` on: the ones that say something, up to a line that
+ *  ends a message (`MESSAGE_END`) or matches `stop`, which is the heading of the next failure. Each is as the runner printed it
+ *  without its indent, and cut to a short line. */
+function messageFrom(lines: string[], from: number, stop?: RegExp): string[] {
+  const out: string[] = [];
+  for (let i = from; i < lines.length && out.length < WRONG_LINES; i++) {
+    const line = unprefixed(lines[i]);
+    if (MESSAGE_END.test(line) || stop?.test(line)) break;
+    const text = line.trim();
+    if (text) out.push(cut(text));
+  }
+  return out;
+}
+
+/** `message` kept under `name` unless the name has one already, or the runner said nothing. */
+function keep(wrong: Map<string, string[]>, name: string, message: string[]): void {
+  if (message.length && !wrong.has(name)) wrong.set(name, message);
+}
+
 // ---- one runner's summary, as the parts of the output it found ----------------------------------------------------
 
 /** One summary of one run. `ran`: at least one test ran, or the run failed. A summary of zero tests is a part with `ran`
@@ -78,11 +123,14 @@ interface Found {
   parts: Part[];
   /** The failing tests' names, kept only when the parser found its own summary: another runner's lines are not read. */
   names: string[];
+  /** For some of the names, what the runner said was wrong (`Wrong`): a few lines each, as it printed them. */
+  wrong: Map<string, string[]>;
 }
 
 const part = (p: Partial<Part>): Part => ({ ran: true, passed: 0, failed: 0, total: null, broke: false, fault: false, ...p });
-const nothing: Found = { parts: [], names: [] };
-const found = (parts: Part[], names: string[]): Found => (parts.length ? { parts, names } : nothing);
+// shared by every reader that finds nothing, so it is never added to
+const nothing: Found = { parts: [], names: [], wrong: new Map() };
+const found = (parts: Part[], names: string[], wrong: Map<string, string[]> = new Map()): Found => (parts.length ? { parts, names, wrong } : nothing);
 
 const VITEST_TESTS = /\bTests\s+(\d+ (?:failed|passed|skipped|todo|pending)(?: \| \d+ (?:failed|passed|skipped|todo|pending))*) \((\d+)\)\s*$/;
 const VITEST_FILES = /\bTest Files\s+(\d+ (?:failed|passed|skipped)(?: \| \d+ (?:failed|passed|skipped))*) \((\d+)\)\s*$/;
@@ -92,13 +140,15 @@ const VITEST_FAIL = /^\s*FAIL\s+(\S.*)$/;
 function vitest(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
+  const wrong = new Map<string, string[]>();
   // a `Test Files` line comes first; a file that could not run has no test to count, so it fails the run by itself
   let filesFailed = 0;
   const closeFiles = () => {
     if (filesFailed > 0) parts.push(part({ failed: null, broke: true }));
     filesFailed = 0;
   };
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const files = VITEST_FILES.exec(line);
     if (files) {
       closeFiles();
@@ -119,11 +169,13 @@ function vitest(lines: string[]): Found {
       // `|project| file > suite > test` in a workspace; a file that could not load is `file [ file ]`
       const rest = fail[1].replace(/^\|[^|]*\|\s*/, "");
       const at = rest.indexOf(" > ");
-      names.push(nameOf(at >= 0 ? rest.slice(at + 3) : rest.replace(/\s*\[.*\]\s*$/, "")));
+      const name = nameOf(at >= 0 ? rest.slice(at + 3) : rest.replace(/\s*\[.*\]\s*$/, ""));
+      names.push(name);
+      keep(wrong, name, messageFrom(lines, i + 1, VITEST_FAIL));
     }
   }
   closeFiles();
-  return found(parts, names);
+  return found(parts, names, wrong);
 }
 
 const JEST_TESTS = /(?:^|\s)Tests:\s+(\d+ [a-z]+(?:, \d+ [a-z]+)*)\s*$/;
@@ -137,8 +189,13 @@ function jest(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
   const files: string[] = [];
+  const wrong = new Map<string, string[]>();
+  // what jest says under `● Test suite failed to run` is kept under the file named by the `FAIL` line above it
+  const wrongOfFile = new Map<string, string[]>();
+  let lastFile = "";
   let suitesFailed = 0;
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const suites = JEST_SUITES.exec(line);
     if (suites) {
       suitesFailed = counts(suites[1]).failed ?? 0;
@@ -156,12 +213,18 @@ function jest(lines: string[]): Found {
       continue;
     }
     const name = JEST_NAME.exec(line);
-    if (name && !JEST_NOT_A_TEST.test(name[1])) names.push(nameOf(name[1]));
+    if (name && !JEST_NOT_A_TEST.test(name[1])) {
+      names.push(nameOf(name[1]));
+      keep(wrong, nameOf(name[1]), messageFrom(lines, i + 1, JEST_NAME));
+    } else if (name?.[1].startsWith("Test suite failed to run") && lastFile) keep(wrongOfFile, lastFile, messageFrom(lines, i + 1, JEST_NAME));
     const file = JEST_FAIL_FILE.exec(line);
-    if (file) files.push(nameOf(file[1]));
+    if (file) {
+      files.push(nameOf(file[1]));
+      lastFile = nameOf(file[1]);
+    }
   }
   // a suite that could not run names no test, so its file is the name
-  return found(parts, names.length ? names : files);
+  return names.length ? found(parts, names, wrong) : found(parts, files, wrongOfFile);
 }
 
 const NODE_COUNT = /^\s*(?:ℹ|#)\s+(tests|suites|pass|fail|cancelled|skipped|todo)\s+(\d+)\s*$/;
@@ -180,6 +243,7 @@ function node(lines: string[]): Found {
     block = null;
   };
   const names: string[] = [];
+  const wrong = new Map<string, string[]>();
   let listing = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -196,7 +260,11 @@ function node(lines: string[]): Found {
       continue;
     }
     const failed = listing ? NODE_FAILED.exec(line) : null;
-    if (failed) names.push(nameOf(failed[1]));
+    if (failed) {
+      names.push(nameOf(failed[1]));
+      // what follows is the error, up to its stack, and the next failure begins with `test at file:line` and its own `✖`
+      keep(wrong, nameOf(failed[1]), messageFrom(lines, i + 1, /^(?:test at |\s*✖)/));
+    }
     // the TAP reporter marks a failure `not ok N - name`, and a suite that failed because a test in it did is marked too:
     // its block says `type: 'suite'`
     const tap = TAP_NOT_OK.exec(line);
@@ -210,18 +278,35 @@ function node(lines: string[]): Found {
     }
   }
   close();
-  return found(parts, names);
+  return found(parts, names, wrong);
 }
 
 // `=== 1 failed, 13 passed in 2.31s ===`, or `1 failed, 13 passed in 2.31s (0:00:02)` with -q, ending the line
 const PYTEST_END = / in (?:\d+(?:\.\d+)?)s(?: \(\d+:\d+:\d+\))?[\s=]*$/;
 const PYTEST_OUTCOME = /^(\d+) ([a-z]+(?: [a-z]+)?)$/;
 const PYTEST_NAME = /^(?:FAILED|ERROR) +(\S+::\S+|\S+\.py)(?= |$)/;
+// each failure has a header, `____ test_x ____` (`____ ERROR at setup of test_x ____`), and under it the lines pytest marks with an E:
+// the error, and the two values it compared. The `?` lines of a diff only point at what differs.
+const PYTEST_HEADER = /^_{3,} (\S.*?) _{3,}$/;
+const PYTEST_E = /^E\s+(\S.*)$/;
 
 function pytest(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
+  const blocks = new Map<string, string[]>();
+  let block: string[] | null = null;
   for (const line of lines) {
+    const header = PYTEST_HEADER.exec(line);
+    if (header) {
+      block = [];
+      blocks.set(header[1], block);
+      continue;
+    }
+    if (block) {
+      const e = PYTEST_E.exec(line);
+      if (/^={5,}/.test(line)) block = null;
+      else if (e && !/^\?(?:\s|$)/.test(e[1]) && block.length < WRONG_LINES) block.push(cut(e[1].trim()));
+    }
     const name = PYTEST_NAME.exec(line);
     if (name) names.push(nameOf(name[1]));
     const end = PYTEST_END.exec(line);
@@ -243,13 +328,31 @@ function pytest(lines: string[]): Found {
     if (failed + passed + others === 0) continue;
     parts.push(part({ ran: failed + passed > 0, passed, failed, total: failed + passed + others, broke: failed > 0 }));
   }
-  return found(parts, names);
+  // the short summary names `file.py::Class::test_x` after the details, whose header says `Class.test_x` or `test_x`
+  const wrong = new Map<string, string[]>();
+  for (const name of names) {
+    const at = name.lastIndexOf("::");
+    const last = at >= 0 ? name.slice(at + 2) : name;
+    for (const [title, message] of blocks) if (title === last || title.endsWith(`.${last}`) || title.endsWith(` ${last}`)) keep(wrong, name, message);
+  }
+  return found(parts, names, wrong);
 }
 
 const GO_OK = /^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?:\s+(.*))?$/;
 const GO_FAIL_PACKAGE = /^FAIL\s+\S+\s+(?:\d+(?:\.\d+)?s|\[(?:build|setup) failed\])/;
 const GO_TEST = /^--- (PASS|FAIL|SKIP): (\S+) \(/;
 const GO_RUN = /^=== (?:RUN|CONT|PAUSE)\s/;
+
+/** What a failed Go test logged, which `go test` prints indented: under its `--- FAIL:` line, and with -v above it. */
+function goMessage(lines: string[], at: number): string[] {
+  const logged = (l: string) => /^[ \t]+\S/.test(l) && !/^\s*(?:--- |=== )/.test(l);
+  const below: string[] = [];
+  for (let i = at + 1; i < lines.length && /^[ \t]/.test(lines[i]) && below.length < WRONG_LINES; i++) if (logged(lines[i])) below.push(cut(lines[i].trim()));
+  if (below.length) return below;
+  const above: string[] = [];
+  for (let i = at - 1; i >= 0 && /^[ \t]+\S/.test(lines[i]) && above.length < WRONG_LINES; i--) if (logged(lines[i])) above.unshift(cut(lines[i].trim()));
+  return above;
+}
 
 function go(lines: string[]): Found {
   let ok = 0;
@@ -258,7 +361,9 @@ function go(lines: string[]): Found {
   let verbose = false;
   const seen = { PASS: 0, FAIL: 0, SKIP: 0 };
   const names: string[] = [];
-  for (const line of lines) {
+  const wrong = new Map<string, string[]>();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const pass = GO_OK.exec(line);
     if (pass) {
       if (pass[1]?.includes("[no tests to run]")) empty++;
@@ -272,24 +377,34 @@ function go(lines: string[]): Found {
     const test = GO_TEST.exec(line);
     if (test) {
       seen[test[1] as keyof typeof seen]++;
-      if (test[1] === "FAIL") names.push(nameOf(test[2]));
+      if (test[1] === "FAIL") {
+        names.push(nameOf(test[2]));
+        keep(wrong, nameOf(test[2]), goMessage(lines, i));
+      }
     } else if (GO_RUN.test(line)) verbose = true;
   }
   // a run without -v prints no line per test, so a pass has no count
   verbose ||= seen.PASS + seen.SKIP > 0;
   const total = verbose ? seen.PASS + seen.FAIL + seen.SKIP : null;
-  if (broken > 0 || seen.FAIL > 0) return { parts: [part({ passed: verbose ? seen.PASS : null, failed: seen.FAIL > 0 ? seen.FAIL : null, total, broke: true })], names };
-  if (ok > 0 && !(verbose && seen.PASS === 0)) return { parts: [part({ passed: verbose ? seen.PASS : null, total })], names: [] };
-  return ok + empty > 0 ? { parts: [part({ ran: false })], names: [] } : nothing;
+  if (broken > 0 || seen.FAIL > 0) return { parts: [part({ passed: verbose ? seen.PASS : null, failed: seen.FAIL > 0 ? seen.FAIL : null, total, broke: true })], names, wrong };
+  if (ok > 0 && !(verbose && seen.PASS === 0)) return { parts: [part({ passed: verbose ? seen.PASS : null, total })], names: [], wrong: new Map() };
+  return ok + empty > 0 ? { parts: [part({ ran: false })], names: [], wrong: new Map() } : nothing;
 }
 
 const CARGO_RESULT = /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;/;
 const CARGO_FAILED = /^test (\S.*?) \.\.\. FAILED$/;
+// under `failures:` each failed test has what it printed, after a heading `---- tests::x stdout ----`: the panic, with the values
+// `assert_eq!` compared
+const CARGO_OUTPUT = /^---- (\S.*?) stdout ----$/;
+// the line that says where a thread panicked holds no value, only the thread's name and a place
+const PANICKED = /^thread '.*' (?:\(\d+\) )?panicked at /;
 
 function cargo(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
-  for (const line of lines) {
+  const wrong = new Map<string, string[]>();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const r = CARGO_RESULT.exec(line);
     if (r) {
       const passed = num(r[2]);
@@ -299,14 +414,11 @@ function cargo(lines: string[]): Found {
     }
     const f = CARGO_FAILED.exec(line);
     if (f) names.push(nameOf(f[1]));
+    const output = CARGO_OUTPUT.exec(line);
+    if (output) keep(wrong, nameOf(output[1]), messageFrom(lines, i + 1, /^----\s|^failures:\s*$/).filter((l) => !PANICKED.test(l)));
   }
-  return found(parts, names);
+  return found(parts, names, wrong);
 }
-
-// `apps/web test: ` at the start of each line of a package's run, which pnpm prints when it runs a script in several packages
-// at once. The three readers below match whole lines from their start, so they take it off first; a line that has none is as it was.
-const PNPM_PREFIX = /^[\w@./-]+ \S+: /;
-const unprefixed = (line: string): string => line.replace(PNPM_PREFIX, "");
 
 /** What a reporter prints for a time: `309ms`, `1.2s`, `3m`. Playwright prints `-` when it has none. */
 const TIME = "\\d+(?:\\.\\d+)?(?:ms|s|m|h|d)";
@@ -342,6 +454,7 @@ function mochaTitle(lines: string[], at: number, first: string): { title: string
 function mocha(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
+  const wrong = new Map<string, string[]>();
   let block: { passing: number; pending: number; failing: number } | null = null;
   // the number of the next failure the list names, once a line has said there are some: 0 until then, and no failure is numbered 0
   let next = 0;
@@ -370,13 +483,15 @@ function mocha(lines: string[]): Found {
       const title = mochaTitle(lines, i, failure[2]);
       if (title) {
         names.push(nameOf(title.title));
+        // the error follows the title, up to its stack: mocha indents only its first line, so a diff may stand at the margin
+        keep(wrong, nameOf(title.title), messageFrom(lines, title.end + 1, /^ {2}\d+\) /));
         i = title.end;
       }
       next++;
     }
   }
   close();
-  return found(parts, names);
+  return found(parts, names, wrong);
 }
 
 // ---- Playwright Test -----------------------------------------------------------------------------------------------
@@ -409,6 +524,14 @@ function pwName(raw: string): string | null {
 function playwright(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
+  const wrong = new Map<string, string[]>();
+  // each failure is told in full above the summary, under a heading `  1) [chromium] › tests/a.spec.ts:4:3 › suite › test ────`
+  const headings = new Map<string, number>();
+  for (let i = 0; i < lines.length; i++) {
+    const heading = /^ {2}\d+\) (\S.*)$/.exec(unprefixed(lines[i]));
+    const name = heading ? pwName(`    ${heading[1]}`) : null;
+    if (name !== null && !headings.has(name)) headings.set(name, i);
+  }
   let block: Partial<Record<(typeof PW_KINDS)[number], number>> | null = null;
   let last = -1;
   let errors = false;
@@ -452,11 +575,13 @@ function playwright(lines: string[]): Found {
         const name = pwName(lines[j]);
         if (name === null) break;
         names.push(name);
+        const at = headings.get(name);
+        if (at !== undefined) keep(wrong, name, messageFrom(lines, at + 1, /^ {2}\d+\) /));
       }
     }
   }
   close();
-  return found(parts, names);
+  return found(parts, names, wrong);
 }
 
 // ---- Python's unittest ---------------------------------------------------------------------------------------------
@@ -471,15 +596,30 @@ const UT_RULE = /^={20,}$/;
 const UT_NAME = /^(?:FAIL|ERROR): (\S.*)$/;
 const UT_INFO = /^(failures|errors|skipped|expected failures|unexpected successes)=(\d+)$/;
 
+/** Python 3.12 puts the method in the dotted path as well: `test_x (tests.test_a.A.test_x)`, where 3.11 and before say `test_x (tests.test_a.A)`. */
+const unittestName = (raw: string): string => nameOf(raw.replace(/^(\S+) \((.*)\.\1\)$/, "$1 ($2)"));
+
+/** What unittest printed under the header at line `at`: a rule, then the traceback, indented, whose last line is the error, and a
+ *  diff after it. Only the error and what follows it are kept; the `?` lines of a diff point at what differs and hold no value. */
+function unittestMessage(lines: string[], at: number): string[] {
+  let i = at + 1;
+  while (i < lines.length && /^(?:-{20,}$|Traceback \(|\s|$)/.test(unprefixed(lines[i]))) i++;
+  return messageFrom(lines, i).filter((l) => !/^\?(?:\s|$)/.test(l));
+}
+
 function unittest(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
+  const wrong = new Map<string, string[]>();
   // the line before was the rule of `=` that stands above each header: a test's own output may print `FAIL: …` anywhere else
   let afterRule = false;
   for (let i = 0; i < lines.length; i++) {
     const line = unprefixed(lines[i]);
     const name = afterRule ? UT_NAME.exec(line) : null;
-    if (name) names.push(nameOf(name[1]));
+    if (name) {
+      names.push(unittestName(name[1]));
+      keep(wrong, unittestName(name[1]), unittestMessage(lines, i));
+    }
     afterRule = UT_RULE.test(line);
     const ran = UT_RAN.exec(line);
     if (!ran) continue;
@@ -500,10 +640,180 @@ function unittest(lines: string[]): Found {
     if (verdict[1] === "NO TESTS RAN") parts.push(part({ ran: false }));
     else parts.push(part({ ran: passed + failed > 0, passed, failed: failed > 0 || verdict[1] === "OK" ? failed : null, total, broke: verdict[1] === "FAILED" || failed > 0 }));
   }
-  return found(parts, names);
+  return found(parts, names, wrong);
 }
 
-const PARSERS: Record<Runner, (lines: string[]) => Found> = { vitest, jest, node, pytest, go, cargo, mocha, playwright, unittest };
+// ---- Cypress -------------------------------------------------------------------------------------------------------
+
+// `cypress run` ends with a table of its spec files and a last row for all of them: `✔  All specs passed!   00:02   2   2   -   -   -`,
+// or `✖  1 of 2 failed (50%)   00:02   14   13   1   -   -`, under the heads Tests, Passing, Failing, Pending and Skipped, with a dash
+// for none. A run that was stopped says `The run was canceled` and is read as nothing. Each spec's own epilogue is mocha's, so the
+// failing tests are named as mocha's are. Read from Cypress's source (packages/server/lib/util/print-run.ts), not from a run of it.
+const CY_TIME = "\\d+ms|(?:\\d+:)?\\d{2}:\\d{2}";
+const CY_FOOTER = new RegExp(`^\\s*[✔√✖×]\\s+(All specs passed!|\\d+ of \\d+ failed \\(\\d+%\\))\\s+(?:${CY_TIME})\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s*$`);
+
+function cypress(lines: string[]): Found {
+  const parts: Part[] = [];
+  const n = (s: string): number => (s === "-" ? 0 : num(s));
+  for (const raw of lines) {
+    const m = CY_FOOTER.exec(unprefixed(raw));
+    if (!m) continue;
+    const [tests, passed, failed] = [n(m[2]), n(m[3]), n(m[4])];
+    const specsFailed = !m[1].startsWith("All");
+    // a spec that could not run is a failed spec with no test of its own to count
+    parts.push(part({ ran: passed + failed > 0 || specsFailed, passed, failed: failed > 0 || !specsFailed ? failed : null, total: tests > 0 ? tests : null, broke: specsFailed || failed > 0 }));
+  }
+  if (!parts.length) return nothing;
+  const named = mocha(lines);
+  return { parts, names: named.names, wrong: named.wrong };
+}
+
+// ---- ava -----------------------------------------------------------------------------------------------------------
+
+// A run ends with a line for each kind of outcome there is, indented two spaces and in this order: `1 lifecycle function failed`,
+// `1 test failed` (or, when none did, `2 tests passed`), `1 known failure`, `1 test skipped`, `1 test todo`, and last what makes a
+// pass a failure: unhandled rejections, uncaught exceptions, tests left pending by a timeout. A failed test is marked as it ends,
+// `✘ [fail]: title`, and told in full after a rule: its title, its place, the code around it, and what was wrong.
+const AVA_LINE = /^ {2}(\d+) (lifecycle functions? failed|tests? failed|tests? passed|known failures?|tests? skipped|tests? todo|snapshots? updated|snapshots? removed|unhandled rejections?|uncaught exceptions?|tests? remained pending after a timeout|previous failures? in test files that were not rerun)(?: \[\d{2}:\d{2}:\d{2}\])?$/;
+const AVA_NAME = /^ {2}✘ \[(?:fail|unexpected pass|postcondition failure[^\]]*)\]: (\S.*)$/;
+const AVA_KINDS: [RegExp, "hooks" | "failed" | "passed" | "other" | "faults"][] = [
+  [/^lifecycle/, "hooks"],
+  [/^tests? failed/, "failed"],
+  [/^tests? passed/, "passed"],
+  [/^(?:unhandled|uncaught|tests? remained|previous)/, "faults"],
+  [/./, "other"],
+];
+
+function ava(lines: string[]): Found {
+  const parts: Part[] = [];
+  const names: string[] = [];
+  const wrong = new Map<string, string[]>();
+  let block: Record<string, number> | null = null;
+  const close = () => {
+    if (block) {
+      const failed = (block.failed ?? 0) + (block.hooks ?? 0);
+      const faults = block.faults ?? 0;
+      const passed = block.passed ?? 0;
+      // ava counts the tests that passed only when none failed, so a failed run has no total to show
+      parts.push(part({ ran: passed + failed > 0 || faults > 0, passed: failed + faults > 0 ? null : passed, failed: failed > 0 || faults === 0 ? failed : null, total: failed + faults > 0 ? null : passed + (block.other ?? 0), broke: failed + faults > 0 }));
+    }
+    block = null;
+  };
+  // the full account of a failure: a title, a place `tests/a.js:10`, numbered lines of code, then what was wrong
+  const told = new Map<string, string[]>();
+  for (let i = 0; i < lines.length; i++) {
+    const line = unprefixed(lines[i]);
+    const name = AVA_NAME.exec(line);
+    if (name) names.push(nameOf(name[1]));
+    if (/^ {2}\S+:\d+$/.test(line) && i >= 2 && lines[i - 1].trim() === "" && /^ {2}\S/.test(lines[i - 2])) {
+      let at = i + 1;
+      while (at < lines.length && (lines[at].trim() === "" || /^\s+\d+: /.test(lines[at]))) at++;
+      keep(told, nameOf(lines[i - 2]), messageFrom(lines, at, /^\s*›/));
+    }
+    const m = AVA_LINE.exec(line);
+    if (m) {
+      const kind = AVA_KINDS.find(([re]) => re.test(m[2]))?.[1] ?? "other";
+      (block ??= {})[kind] = (block[kind] ?? 0) + num(m[1]);
+    } else if (line.trim() !== "") close();
+  }
+  close();
+  // the title in the account is the test's title; the name on the `✘` line may be followed by the error's message
+  for (const name of names) for (const [title, message] of told) if (name === title || name.startsWith(`${title} `)) keep(wrong, name, message);
+  return found(parts, names, wrong);
+}
+
+// ---- Deno ----------------------------------------------------------------------------------------------------------
+
+// `deno test` ends with one line, `ok | 2 passed | 0 failed | 1 ignored (1ms)` or `FAILED | 1 passed | 1 failed (13ms)`. A test with
+// steps counts them beside its own: `1 passed (2 steps) | 0 failed (1ms)`. `ignored`, `measured` and `filtered out` come only when there
+// are some. A failed test is named twice, under ` ERRORS ` with its message and under ` FAILURES `, as `test => ./file.ts:9:6`; a failed
+// step as `test ... step => ./file.ts:5:11`.
+const DENO_STEPS = "(?: \\(\\d+ steps?\\))?";
+const DENO_SUMMARY = new RegExp(`^(ok|FAILED) \\| (\\d+ passed${DENO_STEPS} \\| \\d+ failed${DENO_STEPS}(?: \\| \\d+ (?:ignored|measured|filtered out)${DENO_STEPS})*) \\(\\d[^()]*\\)$`);
+const DENO_SECTION = /^ (?:ERRORS|FAILURES) $/;
+const DENO_FAILED = /^(\S.*?) => \S+:\d+:\d+$/;
+
+function deno(lines: string[]): Found {
+  const parts: Part[] = [];
+  const names: string[] = [];
+  const wrong = new Map<string, string[]>();
+  let section = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = unprefixed(lines[i]);
+    if (DENO_SECTION.test(line)) {
+      section = true;
+      continue;
+    }
+    const summary = DENO_SUMMARY.exec(line);
+    if (summary) {
+      const c = counts(summary[2]);
+      const passed = c.passed ?? 0;
+      const failed = c.failed ?? 0;
+      const broke = summary[1] === "FAILED" || failed > 0;
+      const total = passed + failed + (c.ignored ?? 0) + (c.measured ?? 0) + (c.filtered ?? 0);
+      // "0 tests" is no total to keep beside a run that failed
+      parts.push(part({ ran: passed + failed > 0 || broke, passed, failed: failed > 0 || !broke ? failed : null, total: total > 0 ? total : null, broke }));
+      section = false;
+      continue;
+    }
+    const failed = section ? DENO_FAILED.exec(line) : null;
+    if (failed) {
+      const name = nameOf(failed[1].replace(/ \.\.\. /g, " > "));
+      names.push(name);
+      // the message ends where the source line begins (`throw new AssertionError(message);`) or the next heading does
+      keep(wrong, name, messageFrom(lines, i + 1, /^\s*throw |^\S.* => \S+:\d+:\d+$|^ (?:ERRORS|FAILURES) $/));
+    }
+  }
+  return found(parts, names, wrong);
+}
+
+// ---- cargo nextest -------------------------------------------------------------------------------------------------
+
+// A run ends with `Summary [   0.009s] 2 tests run: 1 passed, 1 failed, 1 skipped`: `1 test run` for one, and `1/3 tests run` when the
+// run was cut short (a test failed and the rest were not started). Beside `passed` may stand `(1 slow, 1 flaky, 1 leaky)`, and after
+// `failed` come `exec failed` and `timed out` when there are any. A flaky test failed and then passed on a retry, which nextest calls a
+// pass. Each failing test is marked as it ends, `FAIL [   0.006s] (2/2) binary tests::name`, with its output under it, and marked
+// again after the summary.
+const NEXTEST_SUMMARY = /^\s*Summary \[\s*\d+(?:\.\d+)?s\] (\d+)(?:\/(\d+))? tests? run: (\d+) passed(?: \((?:\d+ (?:slow|flaky|leaky)(?:, )?)+\))?, (?:(\d+) failed(?: \(\d+ due to being leaky\))?, )?(?:(\d+) exec failed, )?(?:(\d+) timed out, )?(\d+) skipped$/;
+const NEXTEST_FAIL = /^\s*(?:FAIL|TIMEOUT|EXEC-FAIL|LEAK-FAIL|SIG[A-Z]+) \[\s*\d+(?:\.\d+)?s\] \(\s*\d+\/\d+\) \S+ (\S+)\s*$/;
+// the lines that end one test's output: the next test's status, the rule above the summary, and the note that the run is stopping
+const NEXTEST_STOP = /^\s*(?:Cancelling|Killing)\b|^\s*[A-Z][A-Z0-9-]*(?: \d+(?:\/\d+)?)? \[/;
+
+function nextest(lines: string[]): Found {
+  const parts: Part[] = [];
+  const names: string[] = [];
+  const wrong = new Map<string, string[]>();
+  for (let i = 0; i < lines.length; i++) {
+    const line = unprefixed(lines[i]);
+    const summary = NEXTEST_SUMMARY.exec(line);
+    if (summary) {
+      const finished = num(summary[1]);
+      const planned = summary[2] ? num(summary[2]) : finished;
+      // a test that could not start and one that timed out failed as much as one whose assertion did
+      const failed = num(summary[4] ?? "0") + num(summary[5] ?? "0") + num(summary[6] ?? "0");
+      // a run that stopped early with nothing failed was interrupted: whatever passed is no pass of the whole
+      parts.push(part({ ran: finished > 0, passed: num(summary[3]), failed, total: planned, broke: failed > 0, fault: failed === 0 && finished < planned }));
+      continue;
+    }
+    const fail = NEXTEST_FAIL.exec(line);
+    if (!fail) continue;
+    names.push(nameOf(fail[1]));
+    // the panic is under `stderr ───`; what `stdout ───` holds is the test binary's own `running 1 test` and its result
+    for (let j = i + 1; j < lines.length && !NEXTEST_STOP.test(unprefixed(lines[j])) && !/^[─]{5,}\s*$/.test(lines[j]); j++) {
+      if (/^\s*stderr ───\s*$/.test(lines[j])) {
+        keep(wrong, nameOf(fail[1]), messageFrom(lines, j + 1, NEXTEST_STOP).filter((l) => !PANICKED.test(l)));
+        break;
+      }
+    }
+  }
+  return found(parts, names, wrong);
+}
+
+const PARSERS: Record<Runner, (lines: string[]) => Found> = { vitest, jest, node, pytest, go, cargo, mocha, playwright, unittest, cypress, ava, deno, nextest };
+// Runners whose output carries another runner's lines: Cypress prints mocha's counts for each spec. When the first has its summary,
+// the second's lines are the same tests counted again. (Nextest prints each failing test's `test result:` too, but indented, where
+// cargo test's reader looks at the start of a line only.)
+const INCLUDES: [Runner, Runner][] = [["cypress", "mocha"]];
 
 // ---- an output as one reading -------------------------------------------------------------------------------------
 
@@ -516,7 +826,10 @@ export function readTestOutput(output: string | undefined, opts: { ok?: boolean;
   if (typeof output !== "string") return { kind: "unknown", why: "no_output" };
   const text = stripAnsi(output.length > TAIL_MAX ? output.slice(-TAIL_MAX) : output).replace(/\r\n?/g, "\n");
   const lines = text.split("\n").filter((l) => l.length <= LINE_MAX);
-  const all = (opts.runner ? [PARSERS[opts.runner]] : Object.values(PARSERS)).map((parse) => parse(lines));
+  const runners = opts.runner ? [opts.runner] : (Object.keys(PARSERS) as Runner[]);
+  const read = new Map(runners.map((r) => [r, PARSERS[r](lines)] as const));
+  for (const [outer, inner] of INCLUDES) if (read.get(outer)?.parts.length) read.delete(inner);
+  const all = [...read.values()];
   const parts = all.flatMap((f) => f.parts);
   if (!parts.length) return { kind: "unknown", why: "no_summary" };
   const live = parts.filter((p) => p.ran);
@@ -525,7 +838,12 @@ export function readTestOutput(output: string | undefined, opts: { ok?: boolean;
   if (live.some((p) => p.broke)) {
     // a count is known only when every run that failed gave one
     const sum = (f: (p: Part) => number | null): number | null => live.reduce<number | null>((n, p) => (n === null || f(p) === null ? null : n + (f(p) as number)), 0);
-    return { kind: "failed", failed: sum((p) => p.failed), total: sum((p) => p.total), names: unique(all.flatMap((f) => f.names)).slice(0, MAX_NAMES) };
+    const names = unique(all.flatMap((f) => f.names)).slice(0, MAX_NAMES);
+    const wrong = names.flatMap((name): Wrong[] => {
+      const lines = all.map((f) => f.wrong.get(name)).find((l) => l !== undefined);
+      return lines ? [{ name, lines }] : [];
+    });
+    return { kind: "failed", failed: sum((p) => p.failed), total: sum((p) => p.total), names, ...(wrong.length ? { wrong } : {}) };
   }
   if (live.some((p) => p.fault)) return { kind: "unknown", why: "errors" };
   if (opts.ok === false) return { kind: "unknown", why: "exit" };
@@ -618,9 +936,9 @@ function hitOf(words: string[]): Hit | null {
   // `playwright test` runs tests; `playwright install`, `codegen` and `show-report` do not
   if (program === "playwright") return rest[0] === "test" ? { runner: "playwright" } : null;
   if (program === "mocha" || program === "_mocha") return { runner: "mocha" };
-  // runners whose output none of the nine parsers reads: a lane that ran them says so, and never that they passed
-  if (program === "cypress") return rest[0] === "run" ? { runner: null } : null;
-  if (program === "ava") return { runner: null };
+  // `cypress run` runs the specs; `cypress open`, `install` and `verify` do not
+  if (program === "cypress") return rest[0] === "run" ? { runner: "cypress" } : null;
+  if (program === "ava") return { runner: "ava" };
   if (/^python[\d.]*$/.test(program)) {
     const m = rest.indexOf("-m");
     const module = m >= 0 ? rest[m + 1] : undefined;
@@ -636,14 +954,17 @@ function hitOf(words: string[]): Hit | null {
   }
   if (program === "go") return rest.find((w) => !w.startsWith("-")) === "test" ? { runner: "go" } : null;
   if (program === "cargo") {
-    const sub = rest.find((w) => !w.startsWith("-") && !w.startsWith("+"));
-    return sub === "test" ? { runner: "cargo" } : sub === "nextest" ? { runner: null } : null;
+    const words = rest.filter((w) => !w.startsWith("-") && !w.startsWith("+"));
+    // `cargo nextest run` (or `r`) runs tests; `list`, `archive` and `show-config` do not. A global option's value (`--profile ci run`)
+    // may stand before the word, so the next two are looked at.
+    if (words[0] === "nextest") return words.slice(1, 3).some((w) => w === "run" || w === "r") ? { runner: "nextest" } : null;
+    return words[0] === "test" ? { runner: "cargo" } : null;
   }
   if (program === "npx" || program === "bunx" || program === "pnpx") {
     const p = positionals(rest, RUNNER_VALUE_OPTIONS)[0];
     return p ? hitOf(rest.slice(p.at)) : null;
   }
-  if (program === "deno") return rest.find((w) => !w.startsWith("-")) === "test" ? { runner: null } : null;
+  if (program === "deno") return rest.find((w) => !w.startsWith("-")) === "test" ? { runner: "deno" } : null;
   if (program === "pnpm" || program === "npm" || program === "yarn" || program === "bun") {
     const pos = positionals(rest, PM_VALUE_OPTIONS);
     let i = 0;

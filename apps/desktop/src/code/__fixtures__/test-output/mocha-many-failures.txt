@@ -1,0 +1,650 @@
+
+
+  many
+    1) case 0 keeps the amount
+    2) case 1 keeps the amount
+    3) case 2 keeps the amount
+    4) case 3 keeps the amount
+    5) case 4 keeps the amount
+    6) case 5 keeps the amount
+    7) case 6 keeps the amount
+    8) case 7 keeps the amount
+    9) case 8 keeps the amount
+    10) case 9 keeps the amount
+    11) case 10 keeps the amount
+    12) case 11 keeps the amount
+    13) case 12 keeps the amount
+    14) case 13 keeps the amount
+    15) case 14 keeps the amount
+    16) case 15 keeps the amount
+    17) case 16 keeps the amount
+    18) case 17 keeps the amount
+    19) case 18 keeps the amount
+    20) case 19 keeps the amount
+    21) case 20 keeps the amount
+    22) case 21 keeps the amount
+    23) case 22 keeps the amount
+    24) case 23 keeps the amount
+    25) case 24 keeps the amount
+    26) case 25 keeps the amount
+    27) case 26 keeps the amount
+    28) case 27 keeps the amount
+    29) case 28 keeps the amount
+    30) case 29 keeps the amount
+    31) case 30 keeps the amount
+    32) case 31 keeps the amount
+    33) case 32 keeps the amount
+    34) case 33 keeps the amount
+    35) case 34 keeps the amount
+    36) case 35 keeps the amount
+    37) case 36 keeps the amount
+    38) case 37 keeps the amount
+    39) case 38 keeps the amount
+    40) case 39 keeps the amount
+
+
+  0 passing (8ms)
+  40 failing
+
+  1) many
+       case 0 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'0' !== '0.00'
+
+      + expected - actual
+
+      -0
+      +0.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  2) many
+       case 1 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'1' !== '1.00'
+
+      + expected - actual
+
+      -1
+      +1.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  3) many
+       case 2 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'2' !== '2.00'
+
+      + expected - actual
+
+      -2
+      +2.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  4) many
+       case 3 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'3' !== '3.00'
+
+      + expected - actual
+
+      -3
+      +3.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  5) many
+       case 4 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'4' !== '4.00'
+
+      + expected - actual
+
+      -4
+      +4.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  6) many
+       case 5 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'5' !== '5.00'
+
+      + expected - actual
+
+      -5
+      +5.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  7) many
+       case 6 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'6' !== '6.00'
+
+      + expected - actual
+
+      -6
+      +6.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  8) many
+       case 7 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'7' !== '7.00'
+
+      + expected - actual
+
+      -7
+      +7.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  9) many
+       case 8 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'8' !== '8.00'
+
+      + expected - actual
+
+      -8
+      +8.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  10) many
+       case 9 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'9' !== '9.00'
+
+      + expected - actual
+
+      -9
+      +9.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  11) many
+       case 10 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'10' !== '10.00'
+
+      + expected - actual
+
+      -10
+      +10.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  12) many
+       case 11 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'11' !== '11.00'
+
+      + expected - actual
+
+      -11
+      +11.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  13) many
+       case 12 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'12' !== '12.00'
+
+      + expected - actual
+
+      -12
+      +12.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  14) many
+       case 13 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'13' !== '13.00'
+
+      + expected - actual
+
+      -13
+      +13.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  15) many
+       case 14 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'14' !== '14.00'
+
+      + expected - actual
+
+      -14
+      +14.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  16) many
+       case 15 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'15' !== '15.00'
+
+      + expected - actual
+
+      -15
+      +15.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  17) many
+       case 16 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'16' !== '16.00'
+
+      + expected - actual
+
+      -16
+      +16.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  18) many
+       case 17 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'17' !== '17.00'
+
+      + expected - actual
+
+      -17
+      +17.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  19) many
+       case 18 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'18' !== '18.00'
+
+      + expected - actual
+
+      -18
+      +18.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  20) many
+       case 19 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'19' !== '19.00'
+
+      + expected - actual
+
+      -19
+      +19.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  21) many
+       case 20 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'20' !== '20.00'
+
+      + expected - actual
+
+      -20
+      +20.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  22) many
+       case 21 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'21' !== '21.00'
+
+      + expected - actual
+
+      -21
+      +21.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  23) many
+       case 22 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'22' !== '22.00'
+
+      + expected - actual
+
+      -22
+      +22.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  24) many
+       case 23 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'23' !== '23.00'
+
+      + expected - actual
+
+      -23
+      +23.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  25) many
+       case 24 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'24' !== '24.00'
+
+      + expected - actual
+
+      -24
+      +24.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  26) many
+       case 25 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'25' !== '25.00'
+
+      + expected - actual
+
+      -25
+      +25.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  27) many
+       case 26 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'26' !== '26.00'
+
+      + expected - actual
+
+      -26
+      +26.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  28) many
+       case 27 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'27' !== '27.00'
+
+      + expected - actual
+
+      -27
+      +27.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  29) many
+       case 28 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'28' !== '28.00'
+
+      + expected - actual
+
+      -28
+      +28.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  30) many
+       case 29 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'29' !== '29.00'
+
+      + expected - actual
+
+      -29
+      +29.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  31) many
+       case 30 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'30' !== '30.00'
+
+      + expected - actual
+
+      -30
+      +30.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  32) many
+       case 31 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'31' !== '31.00'
+
+      + expected - actual
+
+      -31
+      +31.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  33) many
+       case 32 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'32' !== '32.00'
+
+      + expected - actual
+
+      -32
+      +32.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  34) many
+       case 33 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'33' !== '33.00'
+
+      + expected - actual
+
+      -33
+      +33.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  35) many
+       case 34 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'34' !== '34.00'
+
+      + expected - actual
+
+      -34
+      +34.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  36) many
+       case 35 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'35' !== '35.00'
+
+      + expected - actual
+
+      -35
+      +35.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  37) many
+       case 36 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'36' !== '36.00'
+
+      + expected - actual
+
+      -36
+      +36.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  38) many
+       case 37 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'37' !== '37.00'
+
+      + expected - actual
+
+      -37
+      +37.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  39) many
+       case 38 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'38' !== '38.00'
+
+      + expected - actual
+
+      -38
+      +38.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+  40) many
+       case 39 keeps the amount:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'39' !== '39.00'
+
+      + expected - actual
+
+      -39
+      +39.00
+      
+      at Context.<anonymous> (test/many.test.js:8:14)
+      at process.processImmediate (node:internal/timers:574:21)
+
+
+
