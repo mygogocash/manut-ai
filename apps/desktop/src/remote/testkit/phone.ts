@@ -186,12 +186,15 @@ export class PhoneSession {
     }
   }
 
-  /** One request, and the Mac's answer to it; unasked events that arrive first are kept for `pushed`. */
+  /** One request, and the Mac's answer to it; unasked events that arrive first are kept for `pushed`. `ms` is the whole wait for
+   *  the answer: the Mac pushes events to an open session while a request waits, and a wait that began again at each of them would
+   *  outlast the limit for as long as they came. */
   async request(message: Record<string, unknown>, ms = 5_000): Promise<Record<string, unknown>> {
     const id = this.#nextId++;
     await this.sendRaw({ ...message, id });
+    const deadline = Date.now() + ms;
     for (;;) {
-      const reply = await this.receive(ms);
+      const reply = await this.receive(Math.max(0, deadline - Date.now()));
       if (reply === null) throw new Error("closed");
       if (reply.id === id) return reply;
       if (reply.t === "road") this.roads.push(reply);
@@ -248,13 +251,13 @@ export class TestPhone {
     this.#hello = params.hello ?? null;
   }
 
-  /** Dials the relay as `device` with `token` and waits for `ready`. */
-  async #dial(hostId: string, device: string, token: string): Promise<{ socket: PhoneSocket; inbox: Inbox }> {
+  /** Dials the relay as `device` with `token` and waits for `ready`, `ms` at most (five seconds when it is not given). */
+  async #dial(hostId: string, device: string, token: string, ms?: number): Promise<{ socket: PhoneSocket; inbox: Inbox }> {
     const own = this.#hello ? await this.#hello({ hostId, device, token }) : null;
     const socket = await this.#connect(hostId);
     const inbox = new Inbox(socket);
     socket.send(own ?? JSON.stringify({ t: "hello", v: 1, device, token }));
-    const ready = json(await inbox.next());
+    const ready = json(await inbox.next(ms));
     if (ready?.t !== "ready") throw new Error(`relay said ${JSON.stringify(ready)} ${JSON.stringify(inbox.closed)}`);
     return { socket, inbox };
   }
@@ -314,13 +317,15 @@ export class TestPhone {
     return typeof outcome?.reason === "string" ? outcome.reason : "closed";
   }
 
-  /** Opens a session with K, through the relay. */
-  async connect(): Promise<PhoneSession> {
+  /** Opens a session with K, through the relay. `ms` is how long the door may take to say `ready` and the Mac to welcome the
+   *  phone, each, five seconds when it is not given: the stand-in phone of item 212 gives a window that has been hidden far
+   *  longer than a test does, since how long it takes is what that phone is there to measure. */
+  async connect(ms?: number): Promise<PhoneSession> {
     if (!this.hostId || !this.deviceId || !this.#token || !this.#secret) throw new Error("not paired");
-    const { socket, inbox } = await this.#dial(this.hostId, this.deviceId, this.#token);
+    const { socket, inbox } = await this.#dial(this.hostId, this.deviceId, this.#token, ms);
     const { hello, phone } = await startSession({ hostId: this.hostId, deviceId: this.deviceId, secret: this.#secret });
     socket.send(hello);
-    const welcome = await inbox.next();
+    const welcome = await inbox.next(ms);
     if (!(welcome instanceof Uint8Array)) throw new Error("no welcome");
     const { finish, channel } = await phone.receiveWelcome(welcome);
     socket.send(finish);

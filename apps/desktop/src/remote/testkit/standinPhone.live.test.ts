@@ -68,7 +68,7 @@ describe.skipIf(link === "")("the stand-in phone against a built app", () => {
 
       say(`Close the app's window now. The visits start counting in ${hideSeconds} seconds, and come at ${marks.join(", ")} minutes after that.`);
       await systemTiming.wait(hideSeconds * 1000);
-      const rows = await new StandInPhone({ phone, open: () => phone.connect() }).sweep(marks);
+      const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms) }).sweep(marks);
       say(renderRows(rows));
       say("Done. Unpair the desktop this run left, in Settings, Sharing and access.");
       expect(rows.length).toBe(marks.length * 5);

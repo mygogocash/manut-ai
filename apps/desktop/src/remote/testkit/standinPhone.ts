@@ -81,13 +81,15 @@ function openAsk(view: unknown): { id: string; revision: number } | null {
 
 export class StandInPhone {
   readonly #phone: TestPhone;
-  readonly #open: () => Promise<PhoneSession>;
+  readonly #open: (waitMs: number) => Promise<PhoneSession>;
   readonly #timing: Timing;
   readonly #answerMs: number;
   /** Where each chat was when the last visit opened it, so the next visit catches up from there, as a phone does after a while. */
   readonly #cursors = new Map<string, unknown>();
 
-  constructor(params: { phone: TestPhone; open: () => Promise<PhoneSession>; timing?: Timing; answerMs?: number }) {
+  /** `open` makes a session, and is told how long it may wait for the Mac (`answerMs`, the wait of every request): a window that has
+   *  been hidden may welcome a phone later than a test's Mac does, and a start that is given up on early is a visit with no numbers. */
+  constructor(params: { phone: TestPhone; open: (waitMs: number) => Promise<PhoneSession>; timing?: Timing; answerMs?: number }) {
     this.#phone = params.phone;
     this.#open = params.open;
     this.#timing = params.timing ?? systemTiming;
@@ -109,7 +111,7 @@ export class StandInPhone {
     let began = clock.now();
     let session: PhoneSession;
     try {
-      session = await this.#open();
+      session = await this.#open(limit);
       add("connect", clock.now() - began);
     } catch (e) {
       add("connect", null, why(e, limit));
