@@ -915,7 +915,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_read_of_one_request_asks_for_its_readiness_fields_only_and_only_reads() {
+    fn a_read_of_one_request_asks_github_for_the_eight_fields_the_design_names_and_no_other() {
         let gh = ready_argv(Source::Github, "shop/site", 7).unwrap();
         assert_eq!(gh[..6], ["pr", "view", "7", "--repo", "shop/site", "--json"]);
         // the eight fields the design names under "How a request is known to be ready", and no other
@@ -925,16 +925,35 @@ pub(crate) mod tests {
         want.sort_unstable();
         assert_eq!(fields, want);
         assert_eq!(gh.len(), 7);
+    }
+
+    #[test]
+    fn a_read_of_one_request_asks_gitlab_for_the_request_as_its_api_gives_it() {
         assert_eq!(ready_argv(Source::Gitlab, "shop/sub/site", 7).unwrap(), ["mr", "view", "7", "--repo", "shop/sub/site", "--output", "json"]);
-        for a in [gh, ready_argv(Source::Gitlab, "o/r", 1).unwrap()] {
+    }
+
+    #[test]
+    fn a_read_of_one_request_is_a_view_and_only_reads() {
+        for a in [ready_argv(Source::Github, "shop/site", 7).unwrap(), ready_argv(Source::Gitlab, "o/r", 1).unwrap()] {
             assert_eq!(a[1], "view", "{a:?}");
+            assert!(!a.iter().any(|w| matches!(w.as_str(), "merge" | "close" | "edit" | "comment" | "review" | "ready" | "checkout")), "{a:?}");
         }
-        // the repository and the number are checked words, as every other read's are
-        assert!(ready_argv(Source::Github, "--exec/x", 7).is_err() && ready_argv(Source::Github, "a/b/c", 7).is_err());
+    }
+
+    #[test]
+    fn the_repository_of_a_read_is_a_checked_name_as_every_other_read_s_is() {
+        assert!(ready_argv(Source::Github, "--exec/x", 7).is_err());
+        assert!(ready_argv(Source::Github, "a/b/c", 7).is_err(), "GitHub's are owner/repo and no more");
         assert!(ready_argv(Source::Gitlab, "-x/y", 7).is_err());
+        assert!(ready_argv(Source::Gitlab, "shop/sub/site", 7).is_ok(), "GitLab's may name subgroups");
+    }
+
+    #[test]
+    fn the_number_of_a_read_is_a_positive_integer_of_nine_digits_at_most() {
         assert!(ready_argv(Source::Github, "shop/site", 0).is_err());
         assert!(ready_argv(Source::Github, "shop/site", 999_999_999).is_ok());
         assert!(ready_argv(Source::Github, "shop/site", 1_000_000_000).is_err());
+        assert!(ready_argv(Source::Gitlab, "shop/site", 0).is_err());
     }
 
     #[test]
@@ -963,14 +982,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_answer_that_says_nothing_is_all_unknown_and_one_that_is_no_request_is_an_error() {
-        // nothing said: every field unknown, and no error (the read worked, the host just did not say)
+    fn an_answer_that_says_nothing_is_all_unknown_and_no_error() {
+        // every field unknown, and no error: the read worked, the host just did not say
         assert_eq!(parse_ready(Source::Github, "{}").unwrap(), Ready::default());
         assert_eq!(parse_ready(Source::Gitlab, "{}").unwrap(), Ready::default());
-        // an answer that is not a request at all is a failed read
+        // JSON nulls are the same as saying nothing
+        let nulls = r#"{"isDraft": null, "state": null, "headRefOid": null, "statusCheckRollup": null, "head_pipeline": null}"#;
+        let r = parse_ready(Source::Github, nulls).unwrap();
+        assert_eq!((r.draft, r.state, r.head, r.checks), (None, None, None, None));
+    }
+
+    #[test]
+    fn an_answer_that_is_not_an_object_is_no_request_and_a_failed_read() {
         assert!(parse_ready(Source::Github, "[]").is_err());
         assert!(parse_ready(Source::Gitlab, "\"text\"").is_err());
+        assert!(parse_ready(Source::Gitlab, "null").is_err());
+    }
+
+    #[test]
+    fn an_answer_that_is_not_json_is_a_failed_read() {
         assert!(parse_ready(Source::Github, "not json").is_err());
+        assert!(parse_ready(Source::Gitlab, "").is_err());
     }
 
     #[test]
@@ -1203,12 +1235,32 @@ pub(crate) mod tests {
         let r = b.ready(Source::Github, "shop/site", 77).unwrap();
         assert_eq!((r.head.as_deref(), r.review.as_deref()), (Some(HEAD_A), Some("approved")));
         assert_eq!(log_lines(&dir), vec![format!("pr view 77 --repo shop/site --json {GH_READY} ")]);
-        // nothing is kept in the shell: each ask goes to the host (the page is what limits them)
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_shell_keeps_no_read_so_each_ask_goes_to_the_host() {
+        let dir = temp("ready-each");
+        fs::write(dir.join("answer.json"), gh_answer(serde_json::json!({}))).unwrap();
+        let gh = stand_in(&dir, &format!("case \"$1 $2\" in\n\"pr view\") cat '{}'; exit 0;;\nesac\nexit 2", dir.join("answer.json").display()));
+        // even with a long time to keep a list, a read of a request is not kept: the page is what limits them
+        let b = Boards::with(gh, dir.join("none"), Duration::from_secs(3600));
+        b.ready(Source::Github, "shop/site", 77).unwrap();
         b.ready(Source::Github, "shop/site", 77).unwrap();
         assert_eq!(log_lines(&dir).len(), 2);
-        // a bad name or number never reaches the host
-        assert!(b.ready(Source::Github, "--x/y", 77).is_err() && b.ready(Source::Github, "shop/site", 0).is_err());
-        assert_eq!(log_lines(&dir).len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_bad_name_or_number_never_reaches_the_host() {
+        let dir = temp("ready-bad");
+        fs::write(dir.join("answer.json"), gh_answer(serde_json::json!({}))).unwrap();
+        let gh = stand_in(&dir, &format!("case \"$1 $2\" in\n\"pr view\") cat '{}'; exit 0;;\nesac\nexit 2", dir.join("answer.json").display()));
+        let b = Boards::with(gh, dir.join("none"), Duration::ZERO);
+        assert!(b.ready(Source::Github, "--x/y", 77).is_err());
+        assert!(b.ready(Source::Github, "shop/site", 0).is_err());
+        assert!(b.ready(Source::Github, "shop/site", 1_000_000_000).is_err());
+        assert!(log_lines(&dir).is_empty(), "{:?}", log_lines(&dir));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1219,11 +1271,18 @@ pub(crate) mod tests {
         let b = Boards::with(gh, dir.join("none"), Duration::ZERO);
         let err = b.ready(Source::Github, "shop/site", 9).unwrap_err();
         assert!(err.contains("Could not resolve"), "{err}");
-        // gh answering something that is not a request is a failed read too
-        let gh = stand_in(&dir, "echo 'not json'; exit 0");
-        assert!(Boards::with(gh, dir.join("none"), Duration::ZERO).ready(Source::Github, "shop/site", 9).is_err());
         // and glab missing is said
         assert_eq!(Boards::with(dir.join("none"), dir.join("none"), Duration::ZERO).ready(Source::Gitlab, "shop/site", 9), Err("glab is not installed".into()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_request_is_a_failed_read_through_the_shell_too() {
+        let dir = temp("ready-nojson");
+        let gh = stand_in(&dir, "echo 'not json'; exit 0");
+        assert!(Boards::with(gh, dir.join("none"), Duration::ZERO).ready(Source::Github, "shop/site", 9).is_err());
+        let gh = stand_in(&dir, "echo '[]'; exit 0");
+        assert!(Boards::with(gh, dir.join("none"), Duration::ZERO).ready(Source::Github, "shop/site", 9).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 

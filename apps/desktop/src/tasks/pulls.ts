@@ -173,7 +173,8 @@ export interface ReadyRead {
   /** When the app first saw this head commit with this update time (ms): the ask of the read that first showed that pair. Started again
    *  by a new head and by a new update time, which is how a head that went from A to B and back to A between two reads starts it
    *  again, since the host moved the update time on the way. Null while the read's head or update time is unknown: nothing is then
-   *  seen, and a later read starts the count at its own ask. */
+   *  seen, and a later read starts the count at its own ask. It is the ask's time and not the answer's, so a count can run ahead of
+   *  what was seen by as long as that read took (a second or so, and at most the shell's 20 seconds). */
   headSince: number | null;
 }
 
@@ -224,8 +225,8 @@ export async function readReady(host: TaskHost, source: CliSource, repo: string,
   if (!shouldReadReady(source, repo, number, now)) return;
   const key = readyKey(source, repo, number);
   // the ask is counted before the answer comes, so a second lane asking for the same request meanwhile makes no second call
-  const asked = readies.get(key);
-  readies.set(key, { read: asked?.read ?? null, tried: now, failed: asked?.failed ?? false });
+  const prior = readies.get(key);
+  readies.set(key, { read: prior?.read ?? null, tried: now, failed: prior?.failed ?? false });
   try {
     if (!host.ready) throw new Error("no_shell");
     // a field the answer lacks is null, never undefined and never a default: an unknown cannot be read as a "no" by a caller that
