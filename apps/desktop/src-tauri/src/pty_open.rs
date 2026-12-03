@@ -134,8 +134,9 @@ mod tests {
         // behind words that name no number, and at the top
         assert_eq!(number_of(&Dup(io::Error::from_raw_os_error(24))), Some(24));
         assert_eq!(number_of(&io::Error::from_raw_os_error(23)), Some(23));
-        // what the number means is the system's own: the refusal reads it from the number
-        assert_eq!(os_error(&*said_by_portable_pty(24, "x")).unwrap().to_string(), "Too many open files (os error 24)");
+        // what the number means is the system's own (its words differ by system, so they are the system's, not a literal): the
+        // refusal reads them from the number
+        assert_eq!(os_error(&*said_by_portable_pty(24, "x")).unwrap().to_string(), io::Error::from_raw_os_error(24).to_string());
         // an error that holds no number, or one that is not in that shape, gives none
         for message in [
             "failed to openpty: out of ptys",
