@@ -2248,10 +2248,12 @@ mod tests {
     fn a_change_waits_for_another_copy_of_the_app_and_keeps_what_that_copy_wrote() {
         let f = fixture("across");
         save(&f.cx, &program("shop-db", vec![])).unwrap();
-        // the other copy's own handle on the lock file (made here when the app's has not made it), as a second process has one
-        let other = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir(&f.home).join(LOCK)).unwrap();
-        other.lock().unwrap();
         std::thread::scope(|s| {
+            // The other copy's own handle on the lock file, as a second process has one. It is opened inside the scope so that a
+            // failure below drops it, which lets the lock go, before the scope waits for the save it holds back: opened outside, a
+            // failed assertion would leave the scope waiting on that save for ever (CodeRabbit's review of #321).
+            let other = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir(&f.home).join(LOCK)).unwrap();
+            other.lock().unwrap();
             let waiting = s.spawn(|| save(&f.cx, &program("shop-crm", vec![])));
             std::thread::sleep(std::time::Duration::from_millis(300));
             assert!(!waiting.is_finished(), "a save went ahead while another copy held the lock");
