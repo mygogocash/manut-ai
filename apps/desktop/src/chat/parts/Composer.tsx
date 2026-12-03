@@ -543,11 +543,18 @@ export function Composer({
 
   // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble. A chip handed to a
   // send that has not ended counts as sent: a box that goes first (Home opens the chat it started) must not take the
-  // picture out of the bubble. A send that fails takes its chips back.
+  // picture out of the bubble. If the send fails, the chips return to the draft or are released if the box already left.
   const latest = useRef(chips);
   latest.current = chips;
   const handedOver = useRef(new Set<string>());
-  useEffect(() => () => latest.current.forEach((c) => c.url && !handedOver.current.has(c.id) && URL.revokeObjectURL(c.url)), []);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      latest.current.forEach((c) => c.url && !handedOver.current.has(c.id) && URL.revokeObjectURL(c.url));
+    };
+  }, []);
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
   /** Another chat's context as one chip above the box (item 97), from a row dropped on it or picked in Bring context from…; a
@@ -607,9 +614,15 @@ export function Composer({
     setSending(true);
     setErr(null);
     for (const c of good) handedOver.current.add(c.id);
+    const releaseFailed = () => {
+      for (const c of good) {
+        handedOver.current.delete(c.id);
+        if (!mounted.current && c.url) URL.revokeObjectURL(c.url);
+      }
+    };
     try {
       if ((await onSendFiles(body, good, how, key)) === false) {
-        for (const c of good) handedOver.current.delete(c.id);
+        releaseFailed();
         return;
       }
       spend(taken);
@@ -621,7 +634,7 @@ export function Composer({
       const took = new Set(good.map((c) => c.id));
       setChips((cur) => cur.filter((c) => c.reason || !took.has(c.id)));
     } catch (e) {
-      for (const c of good) handedOver.current.delete(c.id);
+      releaseFailed();
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);

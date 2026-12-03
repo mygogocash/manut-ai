@@ -31,6 +31,8 @@ async function practice(page: Page) {
 }
 
 const box = (page: Page) => page.getByTestId("home-box");
+const pictureUrl = (page: Page) => box(page).getByTestId("attach-chip").locator("img").getAttribute("src");
+const canReadPicture = (page: Page, url: string) => page.evaluate((src) => fetch(src).then((r) => r.ok, () => false), url);
 
 async function pickMode(page: Page, mode: "chat" | "make") {
   await page.getByTestId("home-mode-pick").click();
@@ -69,8 +71,8 @@ async function noteInto(page: Page, quote: string) {
 
 /** Holds a store action open until `release` lets it go, as a slow computer or a slow thread would: whatever the send awaits
  *  waits, and Home's box stays open meanwhile. Called through the store's own `actions`, which is how the store calls itself. */
-async function hold(page: Page, action: "newThread" | "threadSend") {
-  await page.evaluate(async (name) => {
+async function hold(page: Page, action: "newThread" | "threadSend", fail?: "refuse" | "reject") {
+  await page.evaluate(async ({ name, fail }) => {
     const mod = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: Record<string, (...a: unknown[]) => Promise<unknown>> } };
     const actions = mod.getStore().actions;
     const real = actions[name];
@@ -79,9 +81,11 @@ async function hold(page: Page, action: "newThread" | "threadSend") {
     (window as unknown as Record<string, () => void>)[`__release_${name}`] = open;
     actions[name] = async (...a) => {
       await gate;
+      if (fail === "refuse") return null;
+      if (fail === "reject") throw new Error("Kit is not connected");
       return real.apply(actions, a);
     };
-  }, action);
+  }, { name: action, fail });
 }
 const release = (page: Page, action: "newThread" | "threadSend") =>
   page.evaluate((name) => (window as unknown as Record<string, () => void>)[`__release_${name}`](), action);
@@ -97,7 +101,9 @@ test.describe("Home's box is the chat's own", () => {
     const mine = page.getByTestId("bubble-user").last();
     await expect(mine).toContainText("Which shelf is the jasmine candle on?");
     // Home's box went before the send ended: the picture is still there to see in the bubble
-    await expect(mine.getByTestId("sent-files")).toBeVisible();
+    const picture = mine.getByTestId("sent-files");
+    await expect(picture).toBeVisible();
+    expect(await canReadPicture(page, (await picture.locator("img").getAttribute("src"))!)).toBe(true);
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said:");
     // the shell kept a copy outside Buddy's folder and the message names it, as in the chat
     const c = await calls(page);
@@ -221,6 +227,25 @@ test.describe("Home's box is the chat's own", () => {
     await expect(page.getByTestId("home-drafts")).toHaveCount(0);
   });
 
+  for (const failure of ["refuse", "reject"] as const) {
+    test(`leaving Home releases the attachment after a delayed send can ${failure}`, async ({ page }) => {
+      await pickMode(page, "make");
+      await addPicture(page, "shelf.png", { menu: false });
+      const url = (await pictureUrl(page))!;
+      await hold(page, "newThread", failure);
+      await homeAsk(page).fill("Translate a message");
+      await homeAsk(page).press(CMD);
+      await expect(homeSend(page)).toBeDisabled();
+
+      await openChat(page, "nam", "Nam");
+      await expect(box(page)).toHaveCount(0);
+      expect(await canReadPicture(page, url)).toBe(true);
+
+      await release(page, "newThread");
+      await expect.poll(() => canReadPicture(page, url)).toBe(false);
+    });
+  }
+
   test("a Chat send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {
     await addPicture(page);
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = "the disk is full"));
@@ -233,6 +258,7 @@ test.describe("Home's box is the chat's own", () => {
     await expect(homeAsk(page)).toHaveValue("Which shelf is the jasmine candle on?");
     await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
     expect((await sentToBuddy(page)).filter((i) => i?.kind === "send")).toEqual([]);
+    expect(await canReadPicture(page, (await pictureUrl(page))!)).toBe(true);
     // the reason is gone: the same box sends, and the chat opens with the picture in the message
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = undefined));
     await homeAsk(page).press("Enter");
@@ -259,6 +285,7 @@ test.describe("Home's box is the chat's own", () => {
     await expect(page.getByTestId("page-home")).toBeVisible();
     await expect(homeAsk(page)).toHaveValue("Translate a message");
     await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
+    expect(await canReadPicture(page, (await pictureUrl(page))!)).toBe(true);
     // typing again takes the line away
     await homeAsk(page).press("End");
     await homeAsk(page).pressSequentially("!");
