@@ -75,16 +75,23 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   is read only when a session starts and the server is handed on, or when a save keeps a value left empty and checks its
   seal (below), into a buffer that is wiped when it goes, as is every entry it is copied into on the way.
 - **The seal** (slice b): each item holds `manut-seal-1:`, a seal and `:` before the value. The seal is the SHA-256 of
-  where the value goes: the server's name, what it is, its program and arguments or its address and how it signs in, and
-  the variable or header the value is given as, each part counted by its length. A value is handed on only with the entry
-  its seal names. The file is anyone's to write who runs as the person, an agent with file tools included, so an entry in
-  it is not taken as the person's choice of where a value goes; but another program cannot read an item's value without
-  macOS asking the person, so it can write only an item whose value it already knows, and only the app's own save seals
-  the person's value. A save with a value left empty keeps it when it is sealed to the entry as saved now, or to the entry
-  as the list had it (a change made here, sealed again to the new entry); any other is typed again
+  where the value goes and of the save that put it there: the server's name, what it is, its program and arguments or its
+  address and how it signs in, the save's generation, and the variable or header the value is given as, each part counted
+  by its length. Every save of a server is a new generation (32 random bytes, kept on the entry as `generation`): it seals
+  each of the server's values again with it, a typed one and a kept one alike, and writes the file that names it last. A
+  value is handed on only with the entry its seal names, so a session gets the values of one finished save, never a new
+  value beside an old one. The file is anyone's to write who runs as the person, an agent with file tools included, so an
+  entry in it is not taken as the person's choice of where a value goes; but another program cannot read an item's value
+  without macOS asking the person, so it can write only an item whose value it already knows, and only the app's own save
+  seals the person's value. A save with a value left empty keeps it when it is sealed to the entry as the list has it (and
+  seals it again to the new one: a change made here is the person's), or to the entry the form names in the list's
+  generation (a server changed outside the app and put back as it was saved); any other is typed again
   (`secrets.value_again`). The file keeps each entry's own digest (`sealed`) so the page can say, without reading a value,
   that a server needs saving again: its program, arguments or address were changed outside the app, or it was saved by
-  slice a, before values were sealed. That note decides nothing, since whoever edits the file can write it too.
+  slice a, before values were sealed. That note decides nothing, since whoever edits the file can write it too. A program
+  is sealed by its path, not by the file there: a seal of the file's contents would hold a server back after every update
+  of its program (`node` or `python` updated by Homebrew), and a program an agent could rewrite is not handed on at all
+  ("A program an agent could rewrite", below).
 - **What the page gets**: the entries without any secret value, and for each secret only its name and that it is kept.
   The program, its arguments and the address come with the list, for the person's own Edit form: they typed them, and
   the form says to keep keys out of them; a row draws an address by its host alone.
@@ -108,12 +115,21 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   the item of a secret the change dropped is already gone, so the old entry may name a secret whose item is missing (the
   page shows it as not kept, and a value typed again or the secret removed mends it). The words for a keychain or file
   failure say so: the list was not changed, but some secret values may have been. A value that save put in is sealed to
-  the entry it would have written, so it never goes to the program or address the list still has: that server is handed
-  to no agent until it is saved again.
+  that save's generation, which the list never names, so it goes to no agent: not to the program or address the list
+  still has, and not beside the old save's values, even when the save changed nothing but a value. That server is handed
+  to no agent until it is saved again. The keychain is written in the order that keeps the mending short: the items of
+  secrets the change dropped go first, so a failure there changes no value; then the values typed, which the form still
+  holds for a retry; then the kept values, sealed again. Only a failure among those last leaves a kept value sealed to a
+  save that never finished, and the retry asks for it again (`secrets.value_again`).
 - **Two copies of the app at once** (slice b): macOS opens an app that is already running instead of starting a second
   copy, but `open -n`, or the binary run by hand, starts one. Every save, switch and remove holds an exclusive lock on
   `~/.manut/mcp/servers.lock` (0600, never through a link, never one another account owns) beside the app's own lock, and
-  reads the list again under it, so neither copy publishes a list made from an older read over the other's.
+  reads the list again under it, so neither copy publishes a list made from an older read over the other's. A form opened
+  before the other copy saved its server is refused too (`form.list_changed`): each server comes to the page with its
+  digest, an Edit sends back the one its form was drawn from, and the shell, under the lock, saves only an Edit whose
+  digest is the server's now. Otherwise the form's empty values would keep the other copy's (a new address and the token
+  for it) and seal them to the older address the form still names. The page then shows the list as it is, and the person
+  makes the change again. A form with no digest (a page older than the shell) is taken as out of date.
 - **Known limit**, not fixed: a crash, or a failed cleanup, between the keychain and the file can leave an item that no
   entry names. It holds only what the person typed, nothing hands it on (a session reads only the items an entry names),
   and it shows in Keychain Access under the service `xyz.manut.desktop.mcp`. Adding a server of the same name again
@@ -128,12 +144,14 @@ The shell hands the servers that are on when it starts an agent's session: a cha
 account's, and a Claude Code terminal alike (`mcp_servers::hand_over`). It reads the list and the keychain again then, and
 checks again what a save checked, since an agent with file tools could have edited `servers.json` or a value could have
 been changed in Keychain Access: an entry that fails (a name kept for the app's own servers, a program or an argument
-holding `${`, a value missing, not of its kind or not sealed to this very entry, a program that is no longer found or is
-found at a path its own checks refuse, no folder to run it in) is left out and the rest are handed. The seal makes the
-list and its values one reading: a save between the hand-over's reading of the list and of a value leaves that server
-out of the session, which gets it as it was before the save, as it is after, or not at all, and never an old program or
-address with a new value. `~/.manut`, `~/.manut/mcp` and the file must give no access to the group or others, or nothing is
-handed: slice a closes them only when it writes. A server switched on or added later reaches each agent from its next
+holding `${`, a value missing, not of its kind or not sealed to this very entry and save, a program that is no longer
+found or is found at a path its own checks refuse, one an agent could rewrite, no folder to run it in) is left out and
+the rest are handed. Where a server runs is settled before any of its values is read, so the keychain is asked only for a
+server that can be handed on. The seal makes the list and its values one reading: a save between the hand-over's reading
+of the list and of a value leaves that server out of the session, which gets it as it was before the save, as it is
+after, or not at all, and never an old program or address with a new value, nor a new value beside an old one.
+`~/.manut`, `~/.manut/mcp` and the file must give no access to the group or others, or nothing is handed: slice a closes
+them only when it writes. A server switched on or added later reaches each agent from its next
 session; one switched off or removed is no longer handed from then (tests start two sessions with the list changed
 between). No agent can add, change or remove a server: only the person, on this page.
 
@@ -173,6 +191,20 @@ which have no setting for the folder, start it through `/bin/sh -c 'cd "$1" || e
 file a server needs is named by its full path, and the form says so. The program itself is the path it was found at when
 the session started, never a name an agent's own search path (which a lane's could change) would look up.
 
+**A program an agent could rewrite.** The seal names a program by its path, so it cannot vouch for what runs when an
+agent can write that file. A program is handed to no agent when its real path (every link followed) lies inside a folder
+an agent works in; nor is one with an argument that names a file there, the argument itself or what follows `=` in an
+option such as `--script=<path>`, a relative one read from the run folder, as the program would read it; nor is any
+program while the run folder itself lies inside one (a session opened in the home folder). A folder an argument names (a
+filesystem server's root) is what the server reads, not what it runs, and stays allowed. The folders agents work in are
+the session's own; every folder a session of the app's agents has started in, a chat's or a terminal's, whichever agent
+it is (Grok and oh-my-pi included, which are handed nothing but can still change the files), noted by its real path in
+`~/.manut/mcp/folders.json` (0600 beside the list, newest first, the latest 256, written whole under the list's locks);
+the app's folder of lanes; and each lane's folder and the project it was made from, from the lanes' own records. A
+session whose folder cannot be noted is handed nothing, since a later session elsewhere would not know of it. The page
+works the folder rule out as the hand-over does and says on the server's row why no agent gets it (`agent_folder`): keep
+the server's files in a folder no agent works in, then save their new place.
+
 **Names an agent already has.** A server of an alike name that an agent already has in that session keeps its place, and
 the list's is not handed to it (`mcp_servers::taken_for`): Claude Code's own (the person's or the added account's, user and
 local scope) and its plugins', not the project's `.mcp.json`, which a chat does not load (`--setting-sources user`, item 89)
@@ -187,15 +219,21 @@ servers. Claude Code's file is at most a mebibyte: an added account's own server
 list's follow in its order while they fit, counted exactly as the file is written (`mcp_file::Entries::add_what_fits`).
 Codex's values take at most 256 KiB of its environment (`mcp_servers::CODEX_ENV_ROOM`, a quarter of this Mac's
 `ARG_MAX`, which bounds a program's arguments and environment together), since past the system's limit Codex would not
-start at all; a server whose values would not fit is handed neither its settings nor any value. In both a shorter server
-after one that did not fit still goes in, and a chat or a lane's chat says once which of the list's it was not handed
-(`ss.mcpAppLeft`, from the shell's `mcp_app_left` note). A terminal and Buddy's chat have no line for it: there the servers
+start at all. What Codex starts with anyway is counted first (`codex_room`): its command line, the environment it
+inherits from the app less the names the start sets, `PATH`, the session's own variables, and 16 KiB for what the system
+adds; the app's values get what that leaves, up to 256 KiB, which can be nothing. A server whose values would not fit is
+handed neither its settings nor any value. In both a shorter server after one that did not fit still goes in, and a chat
+or a lane's chat says once which of the list's it was not handed (`ss.mcpAppLeft`, from the shell's `mcp_app_left`
+note). A chat whose Claude Code file could not be written (item 261's writer refuses one for a session in a folder that
+holds the app's own, such as the home folder) starts without the list's servers, and says which
+(`ss.mcpAppUnwritten`, from `mcp_app_unwritten`). A terminal and Buddy's chat have no line for either: there the servers
 that fit are handed, and nothing says which were not.
 
 In a lane the list is handed as in any chat. It is the app's own file, outside the lane, so nothing the lane's agent
 writes can change a server, unlike a lane's own `.mcp.json` (item 89); and a lane's `.mcp.json` server of the same name
 neither replaces one of the list's nor hides it (tests start an ACP chat and a Codex lane's thread with one there). A
-program named by a relative path is refused when it is added, so a lane's files can never stand in for it.
+program named by a relative path is refused when it is added, so a lane's files can never stand in for it, and a program
+inside a lane's folder, or inside the project the lane was made from, is handed to no session at all (above).
 
 **Known limits of slice b**: copies of a value inside the standard library's process start and pipe buffers are not wiped
 (every buffer of the app's own is); a backup taken while a Claude Code session runs (Time Machine) can hold its 0600 file,
@@ -203,12 +241,28 @@ and a file a crash leaves is removed by item 261's sweep of files over a day old
 environment (the blanking covers its agent's shell commands); a variable the shell keeps read-only (`UID`, `EUID`, `PPID`)
 cannot be a program's variable under Codex, whose `/bin/sh` cannot set it; a managed Codex `requirements.toml` that allows
 servers by their command may refuse one started through `/bin/sh`; a terminal and Buddy's chat do not say which of the
-list's servers they had no room for; and Codex's room was chosen for macOS and Linux, and Windows' limits were not checked.
-The seal's own limits, each of which keeps a value from an agent and never sends one anywhere: after a save that failed
-part of the way the row can show a server as
-ready while no agent gets it until it is saved again, since the page never reads a value; an edit outside the app that
-writes the file's note again too is not shown on the row, though no agent gets that server; a value changed by hand in
-Keychain Access is not handed on; and each value slice a saved is typed once more.
+list's servers they had no room or no file for; and Codex's room was chosen for macOS and Linux, and Windows' limits were
+not checked. The seal's own limits, each of which keeps a value from an agent and never sends one anywhere: after a save
+that failed part of the way the row can show a server as ready while no agent gets it until it is saved again, since the
+page never reads a value; an edit outside the app that writes the file's note again too is not shown on the row, though
+no agent gets that server; a value changed by hand in Keychain Access is not handed on; and each value slice a saved is
+typed once more.
+
+The folder rule's own limits:
+
+- Only the folders the app knows agents work in are checked. A project is known once a session of the app has started
+  there since this version (the page's list of projects is the page's own), or through a lane made from it; the first
+  session in a new folder is checked against that folder all the same. The file keeps the newest 256 folders, and one
+  older is known again when a session starts there.
+- A session opened in the home folder notes the home folder, and from then on every program under it, the run folder
+  included, is held back, until a later version lets a noted folder be forgotten ("What it does not do yet").
+- What a program loads from elsewhere is not followed: the interpreter its first line names, a module it imports, a file
+  it reads by a name of its own, or a path inside a longer argument (`-s<path>`, code given to `-e`).
+- A file an argument names inside such a folder is held back whether the program runs it or only reads it (a database
+  file), since the shell cannot tell which; a folder an argument names is allowed.
+- An agent the person lets change files outside its folder (an ask approved, or a mode that does not ask) could change a
+  program there too, as it could any other program the person runs. The rule covers the folders where changing files is
+  an agent's work, and where a person approves a change most readily.
 
 ## What it does not do yet
 
@@ -219,6 +273,9 @@ Keychain Access is not handed on; and each value slice a saved is typed once mor
 - Handing the list to Grok, OpenCode, oh-my-pi and Codex in a terminal, and saying on each row what the last chat said of
   its server (that shows under each agent's own list for now).
 - A sweep of keychain items that no entry names (see "Where it is kept").
+- A way to forget a folder the app noted as one an agent works in (follow-up 298c in
+  `docs/decisions/2026-12-03-mcp-servers.md`): a session opened once in the home folder, or in the folder that holds a
+  server's program, holds those servers back until then, and only the file's own limit of 256 folders forgets one today.
 - Windows, whose keychain counterpart is not built (row 190), and the team in the cloud (Connected), which does not run on
   this Mac.
 
@@ -245,11 +302,15 @@ Each slice is its own pull request, with its tests.
   - refuses `${` in a program, an argument or a secret value (`program.reference`, `args.reference`,
     `secrets.value_reference`), since Claude Code would fill one in from its own environment, and still reads a list
     slice a saved with one, holding that server back;
-  - seals each value to the server it was saved for (CodeRabbit's review of #321), so an edit of the file outside the
-    app, a save that fails part of the way or one that runs during a hand-over never sends a value anywhere else;
-  - hands each agent only what it has room for (CodeRabbit's review of #321): an added account keeps its own servers in
-    Claude Code's file whatever the list holds, Codex is always started within its system's limit, and a chat says which
-    of the list's servers it was not handed;
+  - seals each value to the server it was saved for and to the save that put it there (CodeRabbit's two reviews of #321),
+    so an edit of the file outside the app, a save that fails part of the way or one that runs during a hand-over never
+    sends a value anywhere else, nor a new value beside an old one; and refuses an Edit drawn from a list that another
+    copy of the app has changed since (`form.list_changed`);
+  - holds back a program an agent could rewrite (CodeRabbit's second review of #321): one inside a folder an agent works
+    in, by its real path, or given a file there, and says so on its row (`agent_folder`);
+  - hands each agent only what it has room for (CodeRabbit's reviews of #321): an added account keeps its own servers in
+    Claude Code's file whatever the list holds, Codex is always started within its system's limit with what it inherits
+    counted first, and a chat says which of the list's servers it was not handed, for lack of room or of a file;
   - adds the servers the project chosen on the page has of its own to what a name must be new to;
   - took up slice a's known limits: a presence lookup that does not fetch the value, and a lock across processes; the
     sweep of keychain items that no entry names is still a later change, and "Where it is kept" says why.
