@@ -10,6 +10,7 @@ const note = (name: string) => () => void calls.push(name);
 vi.mock("react-dom/client", () => ({ createRoot: () => ({ render: note("render") }) }));
 vi.mock("../lib/firstPaint", () => ({ startMotionDriver: note("startMotionDriver") }));
 vi.mock("../app/hidden", () => ({ startHiddenMark: note("startHiddenMark") }));
+vi.mock("../measures/start", () => ({ watchFirstPaint: note("watchFirstPaint") }));
 vi.mock("../app/App", () => ({ App: () => null }));
 vi.mock("../sessions/sessions", () => ({ getSessions: () => ({ reset: () => (calls.push("reset"), Promise.resolve()) }) }));
 vi.mock("../app/resumeBoot", () => ({ bootResume: note("bootResume") }));
@@ -55,6 +56,8 @@ describe("the owner window's start-up", () => {
       "startSnapshots",
       "startMotionDriver",
       "startHiddenMark",
+      // item 212: the start's first paint is watched before the page draws anything, so the paint it times is the first one
+      "watchFirstPaint",
       "render",
       // the two that are loaded when they are wanted come back once the steps above have run
       "resumeRemote",
@@ -77,7 +80,7 @@ describe("the owner window's start-up", () => {
     startMain();
     startMain();
     await settle();
-    for (const step of ["reset", "bootResume", "startTermLinks", "startTermShare", "startSnapshots", "resumeRemote", "resumeMachines", "render"]) {
+    for (const step of ["reset", "bootResume", "startTermLinks", "startTermShare", "startSnapshots", "watchFirstPaint", "resumeRemote", "resumeMachines", "render"]) {
       expect(calls.filter((c) => c === step), step).toHaveLength(1);
     }
   });

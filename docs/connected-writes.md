@@ -1,8 +1,9 @@
 # Connected's writes that answer "not yet" (item 238)
 
 The design for row 238 of `docs/plan.md` (issue #218), from item 220's coverage audit (`docs/desktop-coverage.md`), written
-3 Dec 2026. It is a design only: nothing here is built yet, and the rows at the end are the order to build it in, one slice
-each.
+3 Dec 2026. It was written as a design only, and the rows at the end are the order to build it in, one slice each. A slice's
+section says when it was built: slice 1, answering Buddy's first-week questions, was (item 238a, 3 Dec 2026); the others are not
+built yet.
 
 On Connected (the owner's real shop through `apps/api`), the desktop's runtime answers these writes with `not_yet`, the
 words "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages
@@ -12,7 +13,7 @@ alone is that runtime's host, and `mock/host.ts` Practice's (`src/runtime/mock/h
 
 | Op | What the person pressed |
 | --- | --- |
-| `clarify.respond` | answered a question card |
+| `clarify.respond` | answered a question card (built: item 238a, below) |
 | `automations.add`, `automations.remove` | New, or Delete, on the Automations page |
 | `chat.attach` | + › Files in a chat box |
 | `chat.interrupt` | Stop |
@@ -94,6 +95,21 @@ and faces, and Buddy's model, are settings an owner may never touch.
   answer one.
 - **Practice instead.** The demo's `/clarify` and `/interview` ask scripted questions in Buddy's chat, and the questions
   Buddy's coding agent asks come back the same way (`mock/host.ts:967`, and `answerAgent` from `:338`). The sample shop has no first-week questions, and Practice does not change.
+- **Built (item 238a, 3 Dec 2026).** The API half is `apps/api/src/routines.ts` (the questions in an owner session's `GET
+  /v1/routines`, and `POST /v1/questions/answer` through the operator's own `answerQuestion`, with the workerd tests in
+  `apps/api/test/owner-questions.test.ts`), the desktop's is `src/runtime/http/questions.ts` with `answerQuestion` in `host.ts`
+  (`docs/runtime-adapter.md`, "Buddy's first-week questions"), and the routes are in `docs/pilot-api.md`. Where the build differs
+  from what is written above, each choice is a row in `docs/decisions/238a-connected-questions.md`:
+  - `clarify.request` has no shop field, so a person in more than one shop reads whose question it is in the question's own words
+    ("For Baan Mali: ..."), not in a new field of the protocol, the reducer and the card, which other rows are changing. The words
+    follow the number of shops: a question still waiting is told again when a second shop joins or only one is left, and its open card
+    takes the new words, so no card names a shop beside cards that do not.
+  - `already_answered` is said "Already answered." in the refusal, and the card closes as answered elsewhere (`prompt.expired`,
+    `resolved`), the words the card already has for an ask decided elsewhere.
+  - `full` says where to Forget a fact ("Forget one in Customize › Memory and routines first"), since the card is in Buddy's chat
+    and not on the Memory page, and its count is the package's own limit.
+  - While only a kept read is shown an answer is refused `offline` in the words an ask is, "Connect to answer this", since it too
+    needs the live shop to settle once.
 
 ### 2. Add or remove a schedule (`automations.add`, `automations.remove`)
 
@@ -341,7 +357,7 @@ holding its requests (`docs/runtime-adapter.md:538-542`, `:1315-1316`).
 
 | Order | Work | Waits on | Model |
 | --- | --- | --- | --- |
-| next | 238a. Answer Buddy's first-week questions on Connected (`docs/connected-writes.md`, 1): `GET /v1/routines` lists the questions not answered yet, and `POST /v1/questions/answer` with exactly `{ questionId, text }` is the operator's `answerQuestion` on an owner session; each question a card in Buddy's chat, `clarify.respond` answering it with the owner session of its shop. Workerd tests: the owner, a helper's 403, a person's own sign-in, once only, the fact confirmed with the owner as source, the log by account; host tests over the fake API | 238 | Sonnet |
+| built | 238a. Answer Buddy's first-week questions on Connected (`docs/connected-writes.md`, 1): `GET /v1/routines` lists the questions not answered yet, and `POST /v1/questions/answer` with exactly `{ questionId, text }` is the operator's `answerQuestion` on an owner session; each question a card in Buddy's chat, `clarify.respond` answering it with the owner session of its shop. Workerd tests: the owner, a helper's 403, a person's own sign-in, once only, the fact confirmed with the owner as source, the log by account; host tests over the fake API | 238 | Sonnet |
 | next | 238b. Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision, approve }`, then `/v1/routines/remove` with exactly `{ routineId, approval }`, a `routine` kind in `apps/api/src/removal-approval.ts` consumed in the transaction that removes it, `{ routineId }` alone refused; the desktop's `removeRoutine` takes the three steps from Customize's Remove question. Workerd tests as 172's and 175's (another routine with the same name, another shop, a helper, no, expired, replay, at once), each guard removed once to see its test fail | 238 | Opus |
 | next | 238c. The Automations page on Connected (2): New draws Customize's routine form (`RoutineFormView`, `routine.create`), `automations.remove` finds the row's routine as `switchAutomation` does and goes through `removeRoutine`, `automations.add` stays refused for Hermes' shape, and a schedule that is no routine says why it cannot change. Desktop only; the Automations specs that assert New and Delete | 238b | Sonnet |
 | next | 238d. Text files in Buddy's chat (3): `POST /v1/chat/messages` takes an optional `file`, exactly `{ name, text }` (20,000 characters, one a message, ten a conversation), masked, fenced as material and not instructions (R3), kept with the message, in the export and the wipe; `chat.attach` on Connected holds a text file for the next `chat.send`, which gains `files`, never in `text`; the message route's own body limit of 192 KiB and the store's of 384 KiB. Tests: the fence in `@manut/agent-prompts`, a file with an instruction in it, a key masked, the limits, a whole message of escaped Thai at every limit taken, and removing a thread still held to 64 KiB | 238 | Opus |

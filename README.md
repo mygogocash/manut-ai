@@ -54,7 +54,7 @@
 | **Needs you** | The inbox for decisions. When the team wants to send, spend or publish, it asks here first, with the exact action spelled out. |
 | **Kit, the code editor** | Ask Kit to build or fix something. Each piece of work gets a lane (its own git worktree), a diff you can read, and a pull request on GitHub or GitLab when you say so. |
 | **Reads every command** | Kit reads what an agent wants to run. Reads and checks go alone; anything that writes, pushes or spends asks you, with the whole command shown and only the keys hidden. |
-| **Report a problem** | One button gathers what's wrong (versions, which agents are signed in, the last errors), masks every key and path, and hands it to your own agent to fix. |
+| **Report a problem** | One button gathers what's wrong (versions, which agents are signed in, the last errors, and a few counts of how steadily the app started and reloaded, kept on your computer only), masks every key and path, and hands it to your own agent to fix. |
 | **Practice mode** | Try the whole thing with a demo team. No account, nothing sent. |
 | **Light and dark** | Warm off-white by day, soft charcoal by night, Geist everywhere. Quiet, not loud. |
 

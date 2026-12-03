@@ -19,6 +19,7 @@ import { askOpen } from "../../state/selectors";
 import type { AnswerRun } from "../../state/createStore";
 import type { ApprovalItem, AppState, AskExpiry, Store } from "../../state/store";
 import { askDisplay } from "../../windows/askDisplay";
+import { personAnswered } from "../../measures/dial";
 
 /** The words of a settled approval's line, by the choice that settled it. */
 export const ALLOW_LABEL: Record<ApprovalChoice, Key> = {
@@ -244,6 +245,9 @@ export async function settleApprovalOutcome(
   } finally {
     book.delete(key);
   }
+  // item 212: a person's answer (every surface passes `from`, Kit's dial never does) is counted when the ask had reached them
+  // without the dial having looked (src/measures/dial.ts). Nothing is decided or sent by it.
+  if (settled.kind === "accepted" && opts.from !== undefined) personAnswered(bot, item.request_id);
   done(settled);
   return settled;
 }

@@ -8,7 +8,7 @@
 import { type ApnsTarget, importSharedSecret } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
 import { healthOf } from "../src/live";
-import type { NativePush, PhonePush, RegisterResult, SubscribeResult } from "../src/notify";
+import type { ActivityCounts, LiveActivity, NativePush, PhonePush, RegisterResult, SubscribeResult } from "../src/notify";
 import type { PairResult } from "../src/pair";
 import { MacRemote, type MacBackend, type MacView } from "../src/remote";
 import type { MacLink, Message, SessionEnd } from "../src/session";
@@ -71,13 +71,18 @@ class FakeNativePush implements NativePush {
   readonly calls: string[] = [];
   target: ApnsTarget | null = null;
   answer: RegisterResult = { ok: true, target: TARGET };
+  activity?: LiveActivity;
+  /// Holds Apple's answer back until it settles, so a test can change the tokens while the switch turns.
+  gate?: Promise<void>;
   async current(): Promise<ApnsTarget | null> {
     return this.target;
   }
   async register(): Promise<RegisterResult> {
     this.calls.push("register");
-    if (this.answer.ok) this.target = this.answer.target;
-    return this.answer;
+    const answer = this.answer;
+    if (answer.ok) this.target = answer.target;
+    if (this.gate) await this.gate;
+    return answer;
   }
   async unregister(): Promise<void> {
     this.calls.push("unregister");
@@ -372,6 +377,105 @@ describe("in the iPhone app (item 241)", () => {
     expect(s.remote.view).toEqual({ phase: "unavailable" });
     expect(s.asked.apns).toBe(0);
     expect(native.calls).toEqual([]);
+  });
+});
+
+/// The app's Live Activity (item 242), as a test plays its Swift side: who listens, and what it was asked to show.
+class FakeLiveActivity implements LiveActivity {
+  readonly shown: ActivityCounts[] = [];
+  readonly listeners = new Set<() => void>();
+  constructor(readonly pushToStart: boolean) {}
+  watch(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  async show(counts: ActivityCounts): Promise<void> {
+    this.shown.push(counts);
+  }
+  /// The tokens changed on the phone.
+  changed(): void {
+    for (const listener of this.listeners) listener();
+  }
+}
+
+describe("the iPhone app's Live Activity (item 242)", () => {
+  const START = "c3".repeat(32);
+  const ACTIVITY = "d4".repeat(40);
+  const rows = [
+    { chat: "a", title: "Refund for order 1042", state: "needs_you", updatedAt: 1 },
+    { chat: "b", title: "Price list", state: "working", updatedAt: 2 },
+    { chat: "c", title: "Stock", state: "working", updatedAt: 3 },
+    { chat: "d", title: "Done one", state: "done", updatedAt: 4 },
+  ];
+  const listing = (message: Message): Message | null => (message.t === "list" ? { t: "chats", chats: rows } : message.t === "notify" ? { t: "done" } : null);
+
+  it("hands the Mac its tokens with the device token, and again within the session whenever they change", async () => {
+    const native = new FakeNativePush();
+    const live = new FakeLiveActivity(true);
+    native.activity = live;
+    native.answer = { ok: true, target: { token: TOKEN, env: "sandbox", start: START } };
+    const s = await setup({ native });
+    await s.remote.start();
+    await settle();
+    await s.remote.notifyOn();
+    expect(s.link().notifies().at(-1)).toEqual({ t: "notify", apns: { token: TOKEN, env: "sandbox", start: START } });
+    // An activity started by push gave its token while the app is open: the Mac hears it now.
+    native.target = { token: TOKEN, env: "sandbox", start: START, activity: ACTIVITY, extra: "dropped" } as ApnsTarget;
+    live.changed();
+    await settle();
+    expect(s.link().notifies().at(-1)).toEqual({ t: "notify", apns: { token: TOKEN, env: "sandbox", start: START, activity: ACTIVITY } });
+    // iOS lets the relay start it here, so the app never shows one of its own.
+    expect(live.shown).toEqual([]);
+    // Gone with the tab: it listens no more.
+    s.remote.dispose();
+    expect(live.listeners.size).toBe(0);
+  });
+
+  it("hands on tokens that changed while the switch was turning, once the turn has told the Mac", async () => {
+    const native = new FakeNativePush();
+    const live = new FakeLiveActivity(true);
+    native.activity = live;
+    native.answer = { ok: true, target: { token: TOKEN, env: "sandbox", start: START } };
+    let answer!: () => void;
+    native.gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const s = await setup({ native });
+    await s.remote.start();
+    await settle();
+    const before = s.link().notifies().length;
+    const turning = s.remote.notifyOn();
+    await settle();
+    // The activity's token comes while Apple's answer is out: nothing goes yet.
+    native.target = { token: TOKEN, env: "sandbox", start: START, activity: ACTIVITY };
+    live.changed();
+    await settle();
+    expect(s.link().notifies()).toHaveLength(before);
+    // The turn tells the Mac what it was answered, and the token that came meanwhile follows.
+    answer();
+    await turning;
+    await settle();
+    expect(s.link().notifies().slice(before)).toEqual([
+      { t: "notify", apns: { token: TOKEN, env: "sandbox", start: START } },
+      { t: "notify", apns: { token: TOKEN, env: "sandbox", start: START, activity: ACTIVITY } },
+    ]);
+  });
+
+  it("keeps its own activity from the list's states where iOS cannot start one by push, only with the switch on", async () => {
+    const native = new FakeNativePush();
+    const live = new FakeLiveActivity(false);
+    native.activity = live;
+    const s = await setup({ native, macSays: listing });
+    await s.remote.start();
+    await settle();
+    // The switch is off: nothing is shown.
+    expect(live.shown).toEqual([]);
+    await s.remote.notifyOn();
+    s.clock.advance(5_000);
+    await settle();
+    // Only the two counts, from the rows' states; never a title.
+    expect(live.shown.at(-1)).toEqual({ needsYou: 1, working: 2 });
+    expect(JSON.stringify(live.shown)).not.toContain("Refund");
   });
 });
 

@@ -58,6 +58,7 @@ import { home } from "./ja/home";
 import { id } from "./ja/id";
 import { imp } from "./ja/imp";
 import { inbox } from "./ja/inbox";
+import { island } from "./ja/island";
 import { job } from "./ja/job";
 import { jobview } from "./ja/jobview";
 import { key } from "./ja/key";
@@ -239,6 +240,7 @@ export const ja: Record<Key, string> = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,

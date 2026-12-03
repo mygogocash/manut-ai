@@ -51,6 +51,8 @@
 //                  for an interview, then again with the same answer and "passkey":<passkey answer>
 //                  {"t":"notify","id","endpoint":<push address or null>}
 //                  {"t":"notify","id","apns":{"token":<lower-case hex>,"env":"sandbox"|"production"} or null}
+//                  since item 242 `apns` may also carry "start" and "activity", the app's Live Activity tokens
+//                  (lower-case hex or null), which the Mac keeps with the token and hands the relay
 //                  where a passkey answer is {challengeId,credentialId,clientDataJSON,authenticatorData,signature}
 //                  (base64url, challengeId being the challenge's nonce)
 //   Mac -> phone   {"t":"chats","id",chats} | {"t":"chat","id",view,cursor} | {"t":"events","id",chat,events,cursor}
@@ -129,8 +131,9 @@ const MOVE_FIELDS: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> =
 export type Refusal = string;
 
 /** What a phone's `notify` asks the Mac to keep, read but not yet checked: a push address (item 78d), or the iPhone app's
- *  APNs device token and environment (item 241), which the host checks by the relay's own rules. */
-export type NotifyTarget = string | { readonly token: string; readonly env: string };
+ *  APNs device token and environment (item 241) with, since item 242, its Live Activity tokens, which the host checks by
+ *  the relay's own rules. */
+export type NotifyTarget = string | { readonly token: string; readonly env: string; readonly start?: unknown; readonly activity?: unknown };
 
 /** A `notify` request's target: its `apns` when it names one, otherwise its `endpoint`; undefined when it cannot be read. */
 function notifyTarget(request: Message): NotifyTarget | null | undefined {
@@ -138,8 +141,9 @@ function notifyTarget(request: Message): NotifyTarget | null | undefined {
   if (apns === undefined) return endpoint === null || typeof endpoint === "string" ? endpoint : undefined;
   if (apns === null) return null;
   if (typeof apns !== "object" || Array.isArray(apns)) return undefined;
-  const { token, env } = apns as Record<string, unknown>;
-  return typeof token === "string" && typeof env === "string" ? { token, env } : undefined;
+  const { token, env, start, activity } = apns as Record<string, unknown>;
+  if (typeof token !== "string" || typeof env !== "string") return undefined;
+  return { token, env, ...(start !== undefined ? { start } : {}), ...(activity !== undefined ? { activity } : {}) };
 }
 
 /** What the Mac does for a phone, each through the same store action its own buttons use (fromStore.ts). Each answers

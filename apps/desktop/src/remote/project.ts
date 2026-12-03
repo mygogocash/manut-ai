@@ -161,7 +161,9 @@ export function askBinding(chat: string, ask: string): string {
   return JSON.stringify([chat, ask]);
 }
 
-function chatState(source: ChatSource): ChatState {
+/** A chat's state as its row shows it: an open ask needs the person, else it works or is done. The Live Activity's counts
+ *  (live.ts) are these states too. */
+export function chatState(source: ChatSource): ChatState {
   if (source.items.some((i) => i.kind !== "message" && i.open)) return "needs_you";
   return source.working ? "working" : "done";
 }
