@@ -9,6 +9,7 @@ Manut AI is built on other people's good work. This file names every project we 
 | `apps/api` | Cloudflare Workers backend: tenants, members, tasks with exact-action approvals, a one-use dispatch broker, an encrypted credential vault, schedules, retention | GoSpark's `cloud/` at `a7537c80`, lifted whole |
 | `apps/web` | The owner's approval page (`/approve/:token`), the page an invite link opens (`/join/:token`, off until signing in by email is on), the owner's web app for the phone's home screen (`/app/`, `docs/web-app.md`, off until signing in by email is on) and the operator console (`/ops`), served from the API's own origin by a pages Worker behind the API Worker | The design canvas's classes and states; the desktop's reading of approvals (`apps/desktop/src/runtime/http/approvals.ts`) |
 | `apps/desktop` | The desktop app (Tauri 2 + React 19): shell, chat, Needs you, terminal and coding-agent adapters, running on a demo runtime until the real one exists | A fork of Oh My Hermes (`apps/omher` at `77b8646`), Hermes bridge removed |
+| `apps/phone` | The iPhone and iPad app (Tauri 2's iOS target), hosting `apps/web`'s Your Mac pages, Practice mode and the shared client as they are, with a Keychain plugin (`src-tauri/vault`) | The web app's pages, imported rather than copied; the desktop's record of a paired Mac (`KeptMachine`, `toRecord` in `apps/desktop/src/machines/keys.ts`); the plugin's layout (a build script with `ios_path`, the Swift package beside the crate, `ios_plugin_binding!` and `@_cdecl`) as Tauri's own `tauri-plugin-dialog` 2.9.0 lays it out (Apache-2.0 or MIT), no code copied |
 | `packages/approval-core` | Settle-once approval rules shared by every client | GoSpark's decision binding and Orca's settle-once journal |
 | `packages/agent-events` | The one event contract every agent reports through, with tolerant decoders and a timeline reducer | GoSpark's provider events (`ProviderSession.swift`) and their tests |
 | `packages/format` | How the app writes money and times (satang to text, typed text to satang, VAT split, relative times) | Written for Manut AI |
@@ -135,6 +136,15 @@ GoSpark again (at `a7537c80`, the same checkout, 27 Nov 2026) for the relay's We
 signature as it comes (`fakeTokenOnce` in `docs/plans/worker-apns-spike-probe.ts`), here as RFC 8292's VAPID token for
 Web Push instead of an APNs provider token; and its threat model's push rows (RT-11, RT-12), followed with Web Push in
 place of APNs.
+
+GoSpark again (at `a7537c80`, read in its checkout on this Mac on 3 Dec 2026) for the push to the iPhone app (item 241,
+`apps/api/src/apns.ts` and `apps/api/src/apns-token-object.ts`): its spike B0 (`docs/plans/worker-apns-spike.md`),
+whose 62 sends from a Worker answer whether one reaches APNs, and whose recommended design, one Durable Object as the
+only minter of provider tokens (`ApnsTokenObject`), handing out the token it holds until it is 40 minutes old and
+signing inside `blockConcurrencyWhile`, is built here without its copy in each isolate; the ES256 provider token signed
+with WebCrypto, as `docs/plans/worker-apns-spike-probe.ts` signs one; its relay protocol's `pushToken`, with its `env`,
+now acted on; and its Live Activity plan (`docs/plans/remote-live-activity-2026-09-23.md`) for the `liveactivity`
+push's topic, its size cap and its window of dismissal.
 
 The Agent Client Protocol's agent registry (Apache-2.0, `agentclientprotocol/registry`, release `v2026.11.26-3667256` at
 commit `36672565f76e7fb9796eb15182e0e14fb9e77c33`) for Settings › Providers › From the ACP registry (item 101c): its

@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Mutation-check the core's masker (item 205): each mutant must make its test fail, and the source is always restored.
+
+The mutants are the ways the Rust port could quietly mask less than the package: a pattern dropped, a mask that keeps
+the key's end, a step of the JavaScript reading undone, and the file view or found line sent unmasked. Run from anywhere:
+    CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target-<item>" python3 apps/desktop/scripts/check-mask-mutations.py
+"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1] / "src-tauri"
+MASK = ROOT / "src/mask.rs"
+LANE = ROOT / "src/lane_files.rs"
+TABLE = "mask::tests::the_shared_masker_table"
+READING = "mask::tests::a_pattern_means_what_it_means_in_javascript"
+BOUNDARY = "lane_files::tests::a_file_read_or_found_through_the_core_reaches_the_page_masked"
+CONTEXT = "lane_files::tests::search_never_sends_a_private_key_body_without_its_masking_context"
+B = "\\"
+# The last four characters of a capture group, as a mutant that keeps the key's end shows them.
+END = "[{g}.char_indices().rev().nth(3).map_or(0, |(i, _)| i)..]"
+# (name, file, text to replace, its replacement, how many times the text stands there, the test that must fail).
+# A text given as ("line", prefix) is the one whole line that starts with the prefix.
+MUTANTS = [
+    ("drop-first-kept-pattern", MASK, 'kept: entries("kept").iter().map(compiled).collect(),', 'kept: entries("kept").iter().skip(1).map(compiled).collect(),', 1, TABLE),
+    ("drop-the-yaml-kept-pattern", MASK, 'kept: entries("kept").iter().map(compiled).collect(),', 'kept: entries("kept").iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, e)| compiled(e)).collect(),', 1, BOUNDARY),
+    ("drop-first-whole-pattern", MASK, 'whole: entries("whole").iter().map(', 'whole: entries("whole").iter().skip(1).map(', 1, TABLE),
+    ("drop-the-tokens-pass", MASK, "t = mask_tokens(s, &s.tokens, t, false);", "let _ = &s.tokens;", 1, TABLE),
+    ("kept-mask-keeps-the-end", MASK, 'format!("{}{}{}", &c[1], s.mask, &c[3])', 'format!("{}{}{}{}", &c[1], s.mask, &c[2]' + END.format(g="c[2]") + ", &c[3])", 1, TABLE),
+    ("whole-mask-keeps-the-end", MASK, "{ c[0].to_string() } else { s.mask.clone() }", '{ c[0].to_string() } else { format!("{}{}", s.mask, &c[0]' + END.format(g="c[0]") + ") }", 1, TABLE),
+    ("rust-white-space", MASK, ("line", "const JS_SPACE: &str = "), 'const JS_SPACE: &str = r"' + B + 's";', 1, TABLE),
+    ("rust-dot", MASK, ("line", "const JS_DOT: &str = "), 'const JS_DOT: &str = ".";', 1, READING),
+    ("rust-case-folding", MASK, ".multi_line(lines).crlf(lines).build()", ".multi_line(lines).crlf(lines).case_insensitive(fold).build()", 1, TABLE),
+    ("no-carriage-return-line-ends", MASK, ".crlf(lines)", ".crlf(false)", 1, BOUNDARY),
+    ("whole-text-at-once", MASK, "if !self.lines || !(t.contains(", "if true || !(t.contains(", 1, TABLE),
+    ("line-end-crlf-only", MASK, 'out += r"(?:$|(?-R:$))";', "out.push('$');", 1, TABLE),
+    ("no-cut-after-carriage-return", MASK, "(self.starts && ch == '" + B + "n' && at > 0 && b[at - 1] == b'" + B + "r')", "false", 1, READING),
+    ("counts-not-halved", MASK, "if halve {", "if false {", 1, TABLE),
+    ("halved-counts-not-judged", MASK, "if units.is_match(&wide) {", "if true {", 1, READING),
+    ("unicode-word-boundary", MASK, "'b' => (r\"(?-u:" + B + "b)\".into(), false),", "'b' => (r\"" + B + "b\".into(), false),", 1, TABLE),
+    ("unicode-digits", MASK, "'d' => (\"[0-9]\".into(), false),", "'d' => (r\"" + B + "d\".into(), false),", 1, READING),
+    ("file-view-sent-unmasked", LANE, "let masked = mask_secrets(text);", "let masked = text.to_string();", 1, BOUNDARY),
+    ("found-lines-of-a-key-file-sent", LANE, "mask_secrets(source) != source", "false", 1, CONTEXT),
+]
+
+
+def anchored(source, text):
+    """The text a mutant replaces, and how many times it stands in the source."""
+    if isinstance(text, tuple):
+        lines = [line for line in source.split("\n") if line.startswith(text[1])]
+        return (lines[0] if lines else text[1]), len(lines)
+    return text, source.count(text)
+
+
+def main():
+    if os.name != "posix":
+        raise SystemExit("The lane file tests require Unix.")
+    originals = {path: path.read_bytes() for path in {MASK, LANE}}
+    # Every anchor is checked before anything is changed, so a moved line fails here and never half-way.
+    for name, path, before, _after, count, _test in MUTANTS:
+        if anchored(originals[path].decode(), before)[1] != count:
+            raise RuntimeError(f"{name}: mutation anchor changed")
+    env = dict(os.environ)
+    env.setdefault("CARGO_BUILD_JOBS", "2")
+    env.setdefault("CARGO_TARGET_DIR", str(Path.home() / "Library/Caches/manut-ai-cargo-target"))
+    logs = Path(tempfile.mkdtemp(prefix="item205-mutations-"))
+    print(f"Mutation logs: {logs}", flush=True)
+
+    def run(label, test, mutated=False):
+        log = logs / f"{label}.log"
+        with log.open("w") as out:
+            result = subprocess.run(["cargo", "test", "--locked", "--lib", test, "--", "--exact"], cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=1800)
+        output = log.read_text()
+        expected = "FAILED" if mutated else "ok"
+        if "running 1 test" not in output or f"test {test} ... {expected}" not in output or result.returncode != (101 if mutated else 0):
+            raise RuntimeError(f"{label}: missing expected assertion result; inspect {log}")
+        print(f"{label}: {'CAUGHT' if mutated else 'PASS'}", flush=True)
+
+    targets = sorted({test for *_, test in MUTANTS})
+    try:
+        for test in targets:
+            run(f"baseline-{test.rsplit('::', 1)[1]}", test)
+        for name, path, before, after, _count, test in MUTANTS:
+            source = originals[path].decode()
+            text, _ = anchored(source, before)
+            try:
+                path.write_text(source.replace(text, after))
+                run(name, test, True)
+            finally:
+                path.write_bytes(originals[path])
+        for test in targets:
+            run(f"restored-{test.rsplit('::', 1)[1]}", test)
+    finally:
+        for path, original in originals.items():
+            path.write_bytes(original)
+    print(f"{len(MUTANTS)}/{len(MUTANTS)} mutants caught; sources restored.", flush=True)
+    # The logs hold the table's made-up keys as the failing tests printed them, so they are kept only when a run went wrong.
+    shutil.rmtree(logs, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

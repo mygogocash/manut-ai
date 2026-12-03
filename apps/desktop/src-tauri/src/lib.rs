@@ -40,6 +40,7 @@ mod machine;
 mod machine_keys;
 mod machine_passkey;
 mod machine_project;
+mod mask;
 mod move_project;
 mod omp_asks;
 mod outside_use;
@@ -68,6 +69,7 @@ mod local_socket;
 mod remote_keys;
 #[cfg(all(test, unix))]
 mod pty_bench;
+mod pty_open;
 mod running;
 mod session_files;
 mod sessions;

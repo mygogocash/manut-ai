@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { type ApnsBindings, type ApnsConfig, type ApnsOutcome, type ApnsTarget, alertRequest, apnsConfig, apnsDeviceToken,
+  apnsEnvironment, providerToken, sendApns } from "./apns";
 import { base64UrlDecode } from "./auth";
 import { DELIVERY_ID, HOOK_ASK, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_NOT_KEPT, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
 import { RELAY_DIGEST, base64url, relayEnabled, verifyHostHello } from "./relay";
@@ -12,13 +14,19 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// Sockets hibernate between messages, so everything a socket needs lives in its attachment and
 /// never in a field of this instance. Storage keeps only what the threat model's section 6 lists:
 /// `hostKey`, `devices`, `status`, `lastHostSeen` and `usage:<YYYY-MM-DD>`, and since item 78d each
-/// device's push address inside `devices` and the hour's count of pushes, `pushes`. The object logs
-/// nothing, so no key, token, nonce, signature, frame or push address can reach a log.
+/// device's push address inside `devices` and the hour's count of pushes, `pushes`, and since item 241
+/// each device's APNs token and its environment inside `devices`. The object logs nothing, so no key,
+/// token, nonce, signature, frame, push address or device token can reach a log.
 ///
 /// Push (item 78d, docs/remote-access.md): the Mac's `webpush` gives one of its own devices a push
 /// address on a known push service, or takes it away, and its `push` wakes the devices it names with
 /// a Web Push that carries nothing (web-push.ts), at most `pushesPerHour` times an hour. A push
 /// service that says the address is gone (404, 410) makes the relay forget it and tell the Mac.
+///
+/// Push to the iPhone app (item 241, apns.ts): the Mac's `pushToken` gives one of its own devices an
+/// APNs device token with its environment, or takes it away, and the same `push` wakes that device
+/// with an alert that says only "Your Mac needs you", while `APNS_ENABLED` is on. APNs's 410 makes the
+/// relay forget the token and tell the Mac with its own `pushToken`.
 ///
 /// Webhook addresses (item 109, hooks.ts, hook-object.ts), only while `HOOKS_ENABLED` is on as well: the Mac's `hook`
 /// gives one of its addresses its kind and secret, which go to the address's own object (`hook:<id>`) and never into this
@@ -29,7 +37,8 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// address's object asks here once a day whether the Mac still keeps it, saying whether its card should ask for a secret;
 /// the Mac hears which of its addresses' should (`unreadable`), and `confirm`s a new secret its page showed, which the
 /// relay acknowledges (`confirmed`). Each `hook` may name a version (`ask`), which every answer to it names too (item
-/// 109b).
+/// 109b). The Mac `revert`s a new secret no page showed, which the relay acknowledges (`reverted`), and each of the two is
+/// acknowledged only once the address's object gave an answer no try again would change (item 109c).
 
 type Presence = "available" | "paused" | "sleeping" | "off";
 
@@ -57,7 +66,8 @@ type Attachment = {
 };
 
 /// `webPush` is the device's push address (item 78d), the endpoint of its Web Push subscription. `pushToken` and
-/// `pushEnv` are GoSpark's APNs fields, which this relay never sets.
+/// `pushEnv` are GoSpark's APNs fields, kept since item 241: the iPhone app's device token, lower-case hex, and the
+/// APNs environment it belongs to, `sandbox` or `production`.
 type Devices = Record<string, { tokenHash: string; pushToken?: string; pushEnv?: string; webPush?: string }>;
 /// A clock hour (hours since 1970) and how many messages of one kind were taken in it: `pushes`, and `hookAsks` (item 109a).
 type HourCount = { hour: number; count: number };
@@ -68,7 +78,7 @@ type Usage = { day: string; stored: number; unflushed: number };
 /// so the Mac hears of it only from the claim's own answer, and its senders try again once that has come. An address
 /// whose object says its card should ask for a secret is `unreadable` (item 109b): its seal opens under no configured
 /// key, so every delivery to it is refused, or its secret is a new one nobody may hold. The mark stays until the object
-/// says otherwise or confirms the Mac's new secret (`confirmHook`), not at a new secret's claim: an answer that came after
+/// says otherwise or confirms the Mac's new secret (`settleHook`), not at a new secret's claim: an answer that came after
 /// the Mac stopped waiting showed the person nothing.
 type Hooks = Record<string, { kind: HookKind; claiming?: true; unreadable?: true }>;
 /// One delivery held for the Mac: which address, the sender's id for it, its event, and when the API took it (seconds).
@@ -118,7 +128,7 @@ const HOOK_EVENT_NAMES: ReadonlySet<string> = new Set(Object.values(HOOK_EVENTS)
 /// Storage deletes at most 128 keys a call.
 const DELETE_BATCH = 128;
 
-type RelayEnv = { RELAY_ENABLED?: string; HOOKS_ENABLED?: string; HOOK?: DurableObjectNamespace } & WebPushEnv;
+type RelayEnv = { RELAY_ENABLED?: string; HOOKS_ENABLED?: string; HOOK?: DurableObjectNamespace } & WebPushEnv & ApnsBindings;
 
 function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
@@ -142,6 +152,17 @@ function sizeWithin(message: string | ArrayBuffer, limit: number): number | null
 function unreadableOf(hooks: Hooks): string[] {
   return Object.keys(hooks).filter((id) => !hooks[id]!.claiming && hooks[id]!.unreadable);
 }
+
+/// The answers of an address's object to the Mac's `confirm` or `revert` that no try again would change (item 109c): it
+/// was done (200), or there was nothing it could do (400; 404 or 409 for a confirm, hook-object.ts `confirm`; 409 for a
+/// revert, whose object answers 200 when it holds no claim). Only these are acknowledged, so the Mac stops sending it. Any
+/// other answer is not: a 503 for a new secret whose seal does not open now, which a key put back opens, or a 404 from an
+/// object still running code from before `revert`, which says nothing of the address. The Mac sends it again later, and
+/// the object meanwhile takes the secret before.
+const SETTLED: Record<"confirm" | "revert", ReadonlySet<number>> = {
+  confirm: new Set([200, 400, 404, 409]),
+  revert: new Set([200, 400, 409]),
+};
 
 function attachmentOf(ws: WebSocket): Attachment {
   return ws.deserializeAttachment() as Attachment;
@@ -169,8 +190,9 @@ export class RelayObject extends DurableObject {
   /// (threat model RT-1) and the byte budget alone let one send tens a second. A Mac sends `hook` only when its person
   /// makes an address, gives one a new secret or pastes Stripe's (apps/desktop/src/remote/host.ts), a handful a day, so
   /// thirty lets a person make all twenty addresses in one hour and try some again, and holds a host id that loops to
-  /// one claim every two minutes. Each `confirm` that reaches an address's object counts too (item 109b): the Mac sends
-  /// one after each new secret its page showed, and again at a `ready` only until the relay says it was taken.
+  /// one claim every two minutes. Each `confirm` that reaches an address's object counts too (item 109b), and each
+  /// `revert` (item 109c): the Mac sends one after each new secret, and again at a `ready` and on a timer that waits a
+  /// minute and then twice as long each time, up to an hour, only until the relay says it was taken.
   static hooksPerHour = 30;
   /// How long the relay waits for an address's object to answer one call, a claim, a release or a confirmation (item
   /// 109a): twice the Mac's own wait for an answer (HOOK_ANSWER_MS, 15 seconds, apps/desktop/src/remote/host.ts), so the
@@ -507,6 +529,8 @@ export class RelayObject extends DurableObject {
         return this.closeStream(ws, message);
       case "webpush":
         return this.setWebPush(ws, message);
+      case "pushToken":
+        return this.setPushToken(ws, message);
       case "push":
         return this.push(ws, message);
       case "hook":
@@ -514,11 +538,12 @@ export class RelayObject extends DurableObject {
       case "unhook":
         return this.inHookTurn(() => this.dropHook(ws, message));
       case "confirm":
-        return this.inHookTurn(() => this.confirmHook(ws, message));
+        return this.inHookTurn(() => this.settleHook(ws, message, "confirm"));
+      case "revert":
+        return this.inHookTurn(() => this.settleHook(ws, message, "revert"));
       case "taken":
         return this.takeDelivery(ws, message);
       default:
-        // `pushToken` (GoSpark's APNs token) is accepted and does nothing: this relay pushes by Web Push alone.
         return;
     }
   }
@@ -592,10 +617,36 @@ export class RelayObject extends DurableObject {
     await this.ctx.storage.put("devices", devices);
   }
 
-  /// Wakes the devices the Mac names (all of its devices with a push address when it names none) with a push that
-  /// carries nothing (web-push.ts). It does nothing while no push key is configured, and at most `pushesPerHour` times a
-  /// clock hour: past that the Mac hears `push_limit` and nothing is sent. A push service that says an address is gone
-  /// has it forgotten, if it is still the device's, and the Mac hears `webpush` for that device with no address.
+  /// Gives one of this Mac's devices its APNs device token with the environment it belongs to, or takes it away with
+  /// `token: null` (item 241; GoSpark's `pushToken`, whose `env` this relay reads only beside a token). Only a device the
+  /// Mac registered here: an id this object does not hold, another Mac's included, is ignored, as `webpush` ignores one.
+  /// A token or an environment the relay would not send to is not kept, and the Mac hears `push_token`. Only the token
+  /// and its environment are kept, beside the device's token hash, whether or not pushes to the app are on, as a push
+  /// address is kept while no push key is set.
+  private async setPushToken(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+    const { id, token, env } = message;
+    if (typeof id !== "string" || !DEVICE_ID.test(id) || (token !== null && (typeof token !== "string" || typeof env !== "string"))) {
+      return ws.close(CLOSE.badRequest, "bad_request");
+    }
+    if (token !== null && (!apnsDeviceToken(token) || !apnsEnvironment(env))) {
+      ws.send(JSON.stringify({ t: "error", v: 1, code: "push_token" }));
+      return;
+    }
+    const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
+    const known = devices[id];
+    if (!known || ((known.pushToken ?? null) === token && (token === null || known.pushEnv === env))) return;
+    const { pushToken: _token, pushEnv: _env, ...rest } = known;
+    devices[id] = token === null ? rest : { ...rest, pushToken: token, pushEnv: env as string };
+    await this.ctx.storage.put("devices", devices);
+  }
+
+  /// Wakes the devices the Mac names (all of its devices with a push address or an APNs token when it names none) with a
+  /// push that carries nothing: a Web Push (web-push.ts) to each address while the push key is configured, and an APNs
+  /// alert (apns.ts) to each token while pushes to the iPhone app are on. It does nothing while neither is, and at most
+  /// `pushesPerHour` times a clock hour, one `push` counting once however many it wakes: past that the Mac hears
+  /// `push_limit` and nothing is sent. A push service that says an address is gone, or APNs a token (410), has it
+  /// forgotten, if it is still the device's, and the Mac hears `webpush` with no address, or `pushToken` with no token,
+  /// for that device.
   private async push(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
     const { kind, devices: named } = message;
     const names = named === undefined ? null : Array.isArray(named) ? named : [null];
@@ -603,32 +654,57 @@ export class RelayObject extends DurableObject {
         (names.length > MAX_DEVICES || !names.every((d) => typeof d === "string" && DEVICE_ID.test(d))))) {
       return ws.close(CLOSE.badRequest, "bad_request");
     }
-    const config = webPushConfig(this.relayEnv);
-    if (config === null) return;
+    const web = webPushConfig(this.relayEnv);
+    const apns = apnsConfig(this.relayEnv);
+    if (web === null && apns === null) return;
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
-    const targets = Object.entries(devices).flatMap(([id, device]) =>
-      device.webPush !== undefined && (names === null || names.includes(id)) ? [{ id, address: device.webPush }] : []);
-    if (targets.length === 0) return;
+    const wanted = Object.entries(devices).filter(([id]) => names === null || names.includes(id));
+    const addresses = web === null ? [] : wanted.flatMap(([id, device]) => (device.webPush !== undefined ? [{ id, address: device.webPush }] : []));
+    const tokens = apns === null ? [] : wanted.flatMap(([id, device]) =>
+      device.pushToken !== undefined && apnsEnvironment(device.pushEnv) ? [{ id, token: device.pushToken, env: device.pushEnv }] : []);
+    if (addresses.length === 0 && tokens.length === 0) return;
     if (!(await this.spendPush())) {
       ws.send(JSON.stringify({ t: "error", v: 1, code: "push_limit" }));
       return;
     }
-    const outcomes = await Promise.all(targets.map(async (target) => ({ ...target, outcome: await sendWebPush(config, target.address) })));
-    const gone = outcomes.filter((o) => o.outcome === "gone");
-    if (gone.length === 0) return;
-    // Read again: the Mac may have changed an address while the pushes were out.
+    const [webOutcomes, apnsOutcomes] = await Promise.all([
+      web === null ? [] : Promise.all(addresses.map(async (target) => ({ ...target, outcome: await sendWebPush(web, target.address) }))),
+      this.sendAlerts(apns, tokens),
+    ]);
+    const goneAddresses = webOutcomes.filter((o) => o.outcome === "gone");
+    const goneTokens = apnsOutcomes.filter((o) => o.outcome === "gone");
+    if (goneAddresses.length === 0 && goneTokens.length === 0) return;
+    // Read again: the Mac may have changed an address or a token while the pushes were out.
     const now = (await this.ctx.storage.get<Devices>("devices")) ?? {};
-    const forgotten: string[] = [];
-    for (const { id, address } of gone) {
+    const told: Record<string, unknown>[] = [];
+    for (const { id, address } of goneAddresses) {
       const device = now[id];
       if (device?.webPush !== address) continue;
       const { webPush: _gone, ...rest } = device;
       now[id] = rest;
-      forgotten.push(id);
+      told.push({ t: "webpush", v: 1, id, endpoint: null });
     }
-    if (forgotten.length === 0) return;
+    for (const { id, token } of goneTokens) {
+      const device = now[id];
+      if (device?.pushToken !== token) continue;
+      const { pushToken: _gone, pushEnv: _env, ...rest } = device;
+      now[id] = rest;
+      told.push({ t: "pushToken", v: 1, id, token: null });
+    }
+    if (told.length === 0) return;
     await this.ctx.storage.put("devices", now);
-    for (const id of forgotten) this.tellHost({ t: "webpush", v: 1, id, endpoint: null });
+    for (const message of told) this.tellHost(message);
+  }
+
+  /// Sends each device token the alert, every one with the one provider token its key's own object hands out (item 241,
+  /// apns-token-object.ts). When no provider token can be had nothing is sent, and every device token is kept.
+  private async sendAlerts(config: ApnsConfig | null, targets: (ApnsTarget & { id: string })[]):
+    Promise<(ApnsTarget & { id: string; outcome: ApnsOutcome })[]> {
+    if (config === null || targets.length === 0) return [];
+    const bearer = await providerToken(this.relayEnv, config.keyId);
+    if (bearer === null) return [];
+    const now = nowSeconds();
+    return Promise.all(targets.map(async (target) => ({ ...target, outcome: await sendApns(alertRequest(config, target, bearer, now)) })));
   }
 
   /// Counts one `push` against this clock hour's allowance, and says whether it was within it.
@@ -779,41 +855,47 @@ export class RelayObject extends DurableObject {
     await this.releaseHooks([id]);
   }
 
-  /// Item 109b: the Mac's page showed the new secret its `hook` `ask` gave address `id`, so the address's object settles it
-  /// and no longer takes the one before it (hook-object.ts `confirm`). Run as a turn of its own, after the `hook` it
-  /// confirms, so it never confirms a newer secret; and the object settles only the secret of that very `ask`, so a
-  /// confirm sent again after a newer `hook` settles nothing. Once the object answered, the Mac hears `confirmed` with the
-  /// id and the ask, and stops sending it; it sends it again at each `ready` until then. On a 200 the address's card no
-  /// longer asks for a secret: the one the Mac confirmed is sealed under the current key, so it opens. An id this Mac does
-  /// not keep, or keeps only as claiming, has nothing to confirm, and the Mac hears so. Counted against `hooksPerHour`, as
-  /// a `hook` is, since each one that reaches an object costs a call there.
-  private async confirmHook(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+  /// Items 109b and 109c: the Mac settles the new secret its `hook` `ask` gave address `id`. A `confirm` says its page showed
+  /// it (or the person pasted it from Stripe), so the address's object settles it and no longer takes the one before it; a
+  /// `revert` says no page did, so the object goes back to the one before (hook-object.ts `confirm`, `revert`). Run as a turn
+  /// of its own, after the `hook` it settles, so it never settles a newer secret; and the object settles only the secret of
+  /// that very `ask`, so one sent again after a newer `hook` settles nothing. Once the object gave an answer no try again
+  /// would change (`SETTLED`), the Mac hears `confirmed` or `reverted` with the id and the ask, and stops sending it; until
+  /// then it sends it again at each `ready` and on a timer (item 109c, remote/host.ts). On a confirm's 200 the address's card
+  /// no longer asks for a secret: the one the Mac confirmed opens. A revert leaves the mark as it is: the object tells the
+  /// relay at its next delivery or daily check should that change. An id this Mac does not keep, or keeps only as
+  /// claiming, has nothing to settle, and the Mac hears so. Counted against `hooksPerHour`, as a `hook` is, since each one
+  /// that reaches an object costs a call there.
+  private async settleHook(ws: WebSocket, message: Record<string, unknown>, how: "confirm" | "revert"): Promise<void> {
     const { id, ask } = message;
     if (typeof id !== "string" || !HOOK_ID.test(id) || typeof ask !== "string" || !HOOK_ASK.test(ask)) {
       return ws.close(CLOSE.badRequest, "bad_request");
     }
+    const done = { t: how === "confirm" ? "confirmed" : "reverted", v: 1, id, ask };
     if (!hooksEnabled(this.relayEnv)) return;
     const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
     const kept = Object.hasOwn(hooks, id) ? hooks[id] : undefined;
-    if (kept === undefined || kept.claiming) return this.tellHost({ t: "confirmed", v: 1, id, ask });
-    // Past the hour's allowance the confirm waits for the Mac's next `ready`: the object keeps taking the secret before.
+    if (kept === undefined || kept.claiming) return this.tellHost(done);
+    // Past the hour's allowance it is not passed on, nor acknowledged, so the Mac sends it again later: the object keeps
+    // taking the secret before meanwhile.
     if (!(await this.spendInHour("hookAsks", RelayObject.hooksPerHour))) return;
     const host = await this.hostId();
     const stub = this.hookStub(id);
     if (host === null || stub === null) return;
     let status = 0;
     try {
-      status = (await this.askHook(stub, new Request("https://hook/confirm", {
+      status = (await this.askHook(stub, new Request(`https://hook/${how}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ host, ask }),
       }))).status;
     } catch {
-      // Not answered: the Mac sends it again at its next `ready`, and the object meanwhile drops the secret before at the
-      // first delivery signed with the new one.
+      // Not answered: the Mac sends it again later, and the object meanwhile drops the secret before at the first delivery
+      // signed with the new one.
       return;
     }
-    if (status === 200) {
+    if (!SETTLED[how].has(status)) return;
+    if (how === "confirm" && status === 200) {
       const now = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
       const entry = Object.hasOwn(now, id) ? now[id] : undefined;
       if (entry?.unreadable) {
@@ -822,7 +904,7 @@ export class RelayObject extends DurableObject {
         this.tellHost({ t: "unreadable", v: 1, ids: unreadableOf(now) });
       }
     }
-    this.tellHost({ t: "confirmed", v: 1, id, ask });
+    this.tellHost(done);
   }
 
   /// Item 109b: an address's object asks, at its daily check, whether this Mac still keeps it, and says whether its card

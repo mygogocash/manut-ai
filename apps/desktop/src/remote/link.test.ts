@@ -69,11 +69,12 @@ async function setup(probe: "on" | "off" | "unknown" = "on") {
       onFrame: (stream, payload) => frames.push([stream, [...payload]]),
       onClose: (stream, reason) => events.push(`close ${stream} ${reason}`),
       onState: (state) => events.push(state),
-      onPushGone: (device) => events.push(`gone ${device}`),
+      onPushGone: (device, kind) => events.push(kind === "webpush" ? `gone ${device}` : `gone ${kind} ${device}`),
       onHooks: (ids) => events.push(`hooks ${ids === null ? "none" : ids.join(",")}`),
       onDelivery: (d) => events.push(`delivery ${d.hook} ${d.id} ${d.event} ${d.at}`),
       onHookAnswer: (id, answer, ask) => events.push(`answer ${id} ${answer}${ask === null ? "" : ` ${ask}`}`),
       onConfirmed: (id, ask) => events.push(`confirmed ${id} ${ask}`),
+      onReverted: (id, ask) => events.push(`reverted ${id} ${ask}`),
       onUnreadable: (ids) => events.push(`unreadable ${ids.join(",")}`),
     },
   });
@@ -157,6 +158,38 @@ describe("the relay link", () => {
       { t: "webpush", v: 1, id: DEVICE, endpoint: APPLE },
       { t: "revoke", v: 1, id: DEVICE },
     ]);
+    s.link.allowDevice(DEVICE, HASH);
+    s.last().drop(1006);
+    s.clock.advance(1_000);
+    await s.handshake([DEVICE]);
+    expect(s.last().texts().slice(1).map((m) => m.t)).toEqual(["device"]);
+  });
+
+  it("gives each iPhone app's APNs token again at every ready, and hears a token the relay lost (item 241)", async () => {
+    const TOKEN = "a1".repeat(32);
+    const s = await setup();
+    s.link.allowDevice(DEVICE, HASH);
+    s.link.setApnsToken(DEVICE, { token: TOKEN, env: "sandbox" });
+    s.link.start();
+    await s.handshake([DEVICE]);
+    expect(s.last().texts().slice(1)).toEqual([
+      { t: "device", v: 1, id: DEVICE, tokenHash: HASH },
+      { t: "pushToken", v: 1, id: DEVICE, token: TOKEN, env: "sandbox" },
+    ]);
+    // Taken away while up, it goes at once with no token, and is not given at the next ready.
+    s.link.setApnsToken(DEVICE, null);
+    expect(s.last().texts().at(-1)).toEqual({ t: "pushToken", v: 1, id: DEVICE, token: null });
+    s.link.setApnsToken(DEVICE, { token: TOKEN, env: "production" });
+    // The relay forgot it, because APNs no longer knows it: it is not given again at the next ready.
+    s.last().receive({ t: "pushToken", v: 1, id: DEVICE, token: null });
+    expect(s.events.at(-1)).toBe(`gone pushToken ${DEVICE}`);
+    s.last().drop(1006);
+    s.clock.advance(1_000);
+    await s.handshake([DEVICE]);
+    expect(s.last().texts().slice(1).map((m) => m.t)).toEqual(["device"]);
+    // Given again, then the device revoked: never sent again either.
+    s.link.setApnsToken(DEVICE, { token: TOKEN, env: "production" });
+    s.link.revokeDevice(DEVICE);
     s.link.allowDevice(DEVICE, HASH);
     s.last().drop(1006);
     s.clock.advance(1_000);
@@ -315,7 +348,25 @@ describe("the relay link", () => {
     t.link.dropHook("A".repeat(42) + "w");
     t.link.taken("A".repeat(42) + "w", "evt_1");
     expect(t.link.confirmHook("A".repeat(42) + "w", "Q".repeat(21) + "w")).toBe(false);
+    expect(t.link.revertHook("A".repeat(42) + "w", "Q".repeat(21) + "w")).toBe(false);
     expect(t.last().sent.length).toBe(before);
+  });
+
+  it("reverts a new secret nobody was shown, and hears the relay's word that it is done (item 109c)", async () => {
+    const ID = "A".repeat(42) + "w";
+    const ASK = "Q".repeat(21) + "w";
+    const t = await setup();
+    t.link.start();
+    await t.handshake([], [ID]);
+    expect(t.link.revertHook(ID, ASK)).toBe(true);
+    expect(t.link.revertHook("short", ASK)).toBe(false);
+    expect(t.link.revertHook(ID, "not a version")).toBe(false);
+    expect(t.last().texts().filter((m) => m.t === "revert")).toEqual([{ t: "revert", v: 1, id: ID, ask: ASK }]);
+    // only a word naming an address and a version the Mac could have made is heard, and it is not taken for a confirm's
+    t.last().receive({ t: "reverted", v: 1, id: ID, ask: ASK });
+    t.last().receive({ t: "reverted", v: 1, id: ID, ask: "not a version" });
+    t.last().receive({ t: "reverted", v: 1, id: "short", ask: ASK });
+    expect(t.events.filter((e) => e.startsWith("reverted") || e.startsWith("confirmed"))).toEqual([`reverted ${ID} ${ASK}`]);
   });
 
   it("hears which addresses' secrets the server cannot open, at ready and whenever that changes, and confirms a new secret (item 109b)", async () => {

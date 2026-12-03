@@ -30,7 +30,9 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-/** The areas ci.yml's jobs are tied to. `phones` is Web on phones and `e2e` the desktop's Playwright shards. */
+/** The areas ci.yml's jobs are tied to. `phones` is Web on phones and `e2e` the desktop's Playwright shards. `typecheck`
+ *  is the type check and, since item 208, the lint job too: type-aware oxlint reads the same sources and tsconfig files, so
+ *  narrowing this area narrows the lint (changed-areas.test.mjs holds it to every file oxlint reads). */
 export const AREAS = ["typecheck", "api", "web", "phones", "desktop", "e2e", "rust", "packages"];
 
 const flags = (on) => Object.fromEntries(AREAS.map((area) => [area, on]));
@@ -90,7 +92,7 @@ function areasOfPath(path) {
   if (path.startsWith(".claude/skills/lead-merge/scripts/")) return only("desktop");
   if (path.startsWith(".github/") || path.startsWith(".claude/") || path.startsWith(".vscode/") ||
       [".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE"].includes(path)) return flags(false);
-  // The one masker's package reaches the shell too: tasks.rs reads its patterns and its table of cases with include_str!.
+  // The one masker's package reaches the shell too: mask.rs reads its patterns and its table of cases with include_str!.
   if (path.startsWith("packages/mask-secrets/")) {
     return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e", "rust");
   }
@@ -104,6 +106,11 @@ function areasOfPath(path) {
   if (path.startsWith("apps/desktop/src-tauri/")) return only("rust", "desktop");
   if (path.startsWith("apps/desktop/e2e/")) return only("typecheck", "e2e");
   if (path.startsWith("apps/desktop/")) return only("typecheck", "desktop", "e2e");
+  // The iPhone and iPad app: its type check, and its tests, which run in the web job because they host the web app's
+  // pages. No job builds its shell (docs/decisions/240-iphone-app.md), so a change there runs the same two. Its
+  // Cargo.lock is also held to the lockfile floors, whose test runs in the desktop's job.
+  if (path === "apps/phone/src-tauri/Cargo.lock") return only("typecheck", "web", "desktop");
+  if (path.startsWith("apps/phone/")) return only("typecheck", "web");
   return null;
 }
 

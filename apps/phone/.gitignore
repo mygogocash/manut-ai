@@ -1,0 +1,12 @@
+node_modules/
+dist/
+src-tauri/target/
+# Tauri writes the permission schemas on every build, as the desktop's do (apps/desktop/.gitignore). The Xcode project
+# beside them (src-tauri/gen/apple) is kept: its Info.plist, entitlements and icon set are the iOS app's own source,
+# and its own .gitignore leaves out what Xcode builds.
+src-tauri/gen/schemas/
+# The vault plugin's build: the copy of Tauri's Swift API its build script writes, and Swift's own build folders.
+src-tauri/vault/.tauri/
+.build/
+.swiftpm/
+*.tsbuildinfo

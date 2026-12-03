@@ -15,7 +15,7 @@ A paired phone watches Buddy and Kit's lanes live from anywhere, and answers the
 to a question needs Face ID.
 
 It covers: network access (through the relay, not a port on the local network), approval of new devices (always on),
-permissions (one fixed set for every phone; since item 108b each phone has a level, Watch or Answer, set in Settings,
+permissions (one fixed set for every phone; since item 108b each phone has a level, Watch, Answer or Work, set in Settings,
 below), and notifications with no content in them (the last phase).
 
 What a person does:
@@ -37,9 +37,9 @@ What a person does:
    phone (over 20,000 characters) shows its start and says only the Mac can allow it; No still works.
 
 Left out on purpose: sending messages, Always allow, Kit's dial, modes, diffs and files, Live Activities, guest links,
-linked environments, the preview, and a listener on the local network (Tailscale is the second road, below). The need
-is "something waits on me and I am not at the Mac", and this reuses the relay and the ask path as they are, and adds
-no server to the Mac.
+linked environments, the preview, and a listener on the local network. Built since: sending messages and the preview at the
+Work level (108c, 108g), and a local-network door for the desktop app alone (108j); the rest stays out. The need is
+"something waits on me and I am not at the Mac", so the first version reuses the relay and the ask path and adds no server.
 
 ## The architecture
 
@@ -157,10 +157,10 @@ it as this section describes.
   name: `stays_on_mac` for Always allow, the session, a folder, the dial, a mode, pairing, Unpair, the switch, the
   consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b), and since item
   110 erasing a phone simulator (`sim_erase`, `docs/phone-simulators.md`);
-  `unknown_request` for the rest, the requests later phases of item 108 will serve included. Since item 108b each phone
-  holds a level in its record: Watch may `list`, `open`, `catchup`, say No, `stop` and send `notify`; Answer, which every
-  phone paired before then holds and every new pairing gets, may also `allow` and answer. A request the phone's level
-  does not cover is refused whole as `level`, with no challenge and nothing settled (`docs/multi-machine.md`, part 11). The challenge binds the device, `["<chat>","<ask>"]` as JSON, the revision and the
+  `unknown_request` for the rest. Since item 108b each phone holds a level in its record: Watch may `list`, `open`,
+  `catchup`, say No, `stop` and send `notify`; Answer, which every phone paired before then holds and every new pairing
+  gets, may also `allow` and answer; Work (from item 108c on) may also start lanes, message coding chats, view a preview or a
+  phone simulator and move a project, and with the Terminal or Manage permission open a terminal or look after the machine. A request the phone's level does not cover is refused whole as `level`, with no challenge and nothing settled (`docs/multi-machine.md`, part 11). The challenge binds the device, `["<chat>","<ask>"]` as JSON, the revision and the
   choice: `once` for an Allow, and for an answer `answer:` with a digest of the exact words (the package's
   `answerOption`), so the words sent, the words challenged and the words the passkey signed must all be the same.
 - **Answers need Face ID too** (third review, 26 Nov 2026). An answer to a question steers the agent as much as an
@@ -177,7 +177,7 @@ it as this section describes.
   one: a phone answering a chat it never opened, or a Mac started again, is refused as `changed`, and the phone opens
   the chat again.
 - **What a phone sees** is masked with `lib/secrets.ts` and shown whole. The masker is the workspace package
-  `packages/mask-secrets`: its patterns are `src/secrets.json` there, shared with the shell's `tasks::mask_secrets` and held
+  `packages/mask-secrets`: its patterns are `src/secrets.json` there, shared with the shell's `mask::mask_secrets` and held
   by one table both run (`test/secrets.cases.json`): tokens by their
   prefix, private key blocks, JSON web tokens, credentials in HTTP headers, `password:` and `"password":` values, the
   password in `scheme://user:pass@host`, quoted `KEY="..."` and `--password value`, each with its name kept so the line
@@ -340,6 +340,54 @@ push key is unset; the owner chose to turn it on in dev only):
   is made by the lead and the relay is turned on in dev by the lead. Apple's page asks a server behind a firewall to
   allow `*.push.apple.com`; only `web.push.apple.com` is taken, the host Safari's subscriptions are on, and an Apple
   subscription on another host would be refused as `push_address`.
+
+**What building 241 added** (push to the iPhone app through APNs, 3 Dec 2026, for the store app of item 240; built so
+it sends nothing until the owner puts in an APNs key and turns `APNS_ENABLED` on; every call is in
+`docs/decisions/241-iphone-push.md`):
+
+- **The phone** (`packages/machine-client/src/notify.ts`, `remote.ts`, `live.ts`). The app's own notifications are a
+  seam, `NativePush` (`current`, `register`, `unregister`), which item 240's Swift part fills and passes to
+  `liveBackend` as `nativePush`. Where it is given, the same switch, "Tell me when my Mac needs me", uses it in place
+  of the browser's push, offered while the health answer's `apns` is `"on"`. The tap asks iOS's permission before
+  anything awaits and registers with Apple; the device token and the environment the build was signed for (`sandbox`
+  or `production`) go to the Mac inside the channel, as `notify` with `apns`, never to the API. A token the relay would
+  not take, one the Mac refuses (`push_token`), and one a Mac from before 241 cannot keep (it answers `malformed`, and
+  the phone says to update the Mac) are unregistered at once. At every session the phone tells the Mac its token as it
+  is now. Turning it off, and Forget this Mac, unregister, and the Mac hears `endpoint: null`, which takes either kind
+  away.
+- **The Mac** (`apps/desktop/src/remote/push.ts`, `serve.ts`, `host.ts`, `link.ts`, `roads.ts`). `notify` with `apns`
+  keeps the token and its environment in the same store as addresses (`manut.remote.push`), one target a device, by the
+  package's `apnsTargetOk`, and hands it to the relay as `pushToken`, now and at every `ready`; a device that changes
+  kind has the other kind cleared at the relay. The relay's `pushToken` with no token forgets it. Unpair forgets it,
+  and the relay's `revoke` deletes it there.
+- **The relay** (`apps/api/src/apns.ts`, `apns-token-object.ts`, `relay-object.ts`). `pushToken` is taken only from the
+  Mac's socket and only for a device that Mac registered, only as lower-case hex of 32 to 255 bytes with `sandbox` or
+  `production` (anything else answers `push_token` and keeps nothing), and is stored beside the device's token hash
+  whatever the switch says. `push` now also sends each named device with a token, in the same call as Web Push and
+  counted once against the same 30 an hour, an alert to its own environment's host: `POST /3/device/<token>` with
+  `apns-push-type: alert`, `apns-topic` the app's bundle id, priority 10, `apns-expiration` an hour on,
+  `apns-collapse-id: manut-mac`, and the body `{"aps":{"alert":{"title":"Your Mac needs you"},"sound":"default"}}`
+  and nothing more. Its `authorization` is a provider token (ES256 signed with WebCrypto; `kid` the key id, `iss` the
+  Team ID, `iat`) that one Durable Object a key, `ApnsTokenObject`, signs and hands to every relay until it is 40
+  minutes old, so Apple never sees it change more often than every 20 minutes or used past its hour; it keeps the
+  token, its time, the ids and the key's public half, never the key. A 410 forgets the token if it is still the
+  device's and tells the Mac `pushToken` with `token: null`; any other answer keeps it. The public health answer says
+  `apns: "on"` while the relay is on, every APNs setting is set and the key is a P-256 one. `liveActivityRequest`
+  shapes a Live Activity's update or end (status words and counts only) for item 242; nothing sends one yet.
+- **Tested.** In workerd (`apps/api/test/relay-apns.test.ts`, 19 tests, Apple a stand-in on the global fetch):
+  `pushToken` kept, replaced, removed, refused and revoked; alerts with their headers, body and expiry to each token's
+  own host, beside Web Push in one `push`; the bearer verified with the test's own key; a 410 forgetting the token and
+  telling the Mac, but not a token the Mac changed meanwhile; 400, 403 and 500 keeping it; the switch off or any setting
+  missing sending and counting nothing; the provider token reused until 40 minutes and signed again after, signed again
+  for a new key under the same id, one for three relays at once, and nothing but the token kept. Through the real relay
+  (`remote-phone.test.ts`), with a stand-in for the Swift side: the token crosses sealed from the phone, the only message
+  that carries it readable is the Mac's own `pushToken`, the relay keeps it, and with the switch on a new ask reaches
+  the stand-in Apple as the alert alone. The phone's `macNotify.test.ts`, the Mac's `push.test.ts`, `serve.test.ts`,
+  `link.test.ts` and `roads.test.ts`, and the channel package's `push.test.ts`. Mutation checks: 12 on the relay (the
+  token's renewal and the 410 path among them) and 8 on the phone, every one caught.
+- **Not observed.** Nothing has been sent to Apple. A Worker on this Mac speaks HTTP/1.1 alone and Apple takes HTTP/2
+  alone, while Cloudflare's edge speaks HTTP/2 to Apple (GoSpark's spike B0, in the decisions file). The first real
+  alert needs the owner's key, `APNS_ENABLED` in dev, the deployed dev Worker and item 240's app on an iPhone.
 
 **What only a real phone shows, and what the owner should try** (with the dev relay on, which is the owner's call):
 
@@ -541,7 +589,7 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   roads, the consent sheets, the agents' sign-ins, the credential vault, Settings, and any ask the card marks as needing
   an app update.
 - **Each phone's level** (item 108b): Settings, Sharing and access sets each paired phone to Watch (it sees the chats, says
-  No and stops a turn) or Answer (also Allow once and answers, each with Face ID). The Mac reads it from the phone's own
+  No and stops a turn), Answer (also Allow once and answers, each with Face ID) or Work (item 108c: also starts lanes and messages coding chats). The Mac reads it from the phone's own
   record for every request, never from what the phone sends, and it applies to the phone's next request.
 - **A lost or stolen phone** can read the chats, say No and Stop. It cannot Allow, or answer an agent's question,
   without Face ID or the passcode.
@@ -630,7 +678,7 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   at its next delivery, at its daily check, or when the operator's re-seal walk reaches it (`POST
   /v1/admin/hooks/reseal`, item 109a); with no key it keeps no address. A new secret's address keeps the one before it
   the same way until the Mac confirms that it holds the new one, or a delivery signed with the new one comes (item
-  109b).
+  109b), or the Mac reverts the new one, which no page showed, and the one before is its only secret again (item 109c).
 - **Asks.** No new ask path, no Allow from a webhook, no answer to an ask. A run waits at its first ask until the person
   answers on the Mac, or on a paired phone with Face ID, as every workflow's run does.
 - **Off by default.** The route answers only while `RELAY_ENABLED` and `HOOKS_ENABLED` are both exactly `"1"`; otherwise
@@ -643,13 +691,16 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 - The Worker (`index.ts`): `POST /v1/inbound/hook/<id>`, counted by `HOOK_INBOUND_LIMITER` per source group before
   anything is read, a body of at most 256 KB, handed to the address's object with only the headers its checks read.
 - `HookObject` (`hook-object.ts`), one for each address, named `hook:<id>`: `claim` (the Mac's host id, the kind and
-  the secret, sealed, and the one before a new secret until the Mac confirms it, item 109b; written only by that Mac's
-  relay object), `indexedAt`, `seen:<delivery id>` for 4 days, at most 10,000 of them, `seenCount`, `takenInHour` (at
-  most 100) and `sealTold` (item 109b). It checks the signature, the freshness and the event, and passes on the
-  delivery's id, event and time. An address its Mac no longer keeps is forgotten there and then. Its alarm forgets old
-  ids 128 at a time, no oftener than hourly, and comes at least daily while it holds a claim, to seal the secret again
-  after a key rotation; that daily check then asks its Mac's relay object whether it still keeps the address, telling
-  it whether the seal opens, and forgets the address if not (item 109b). It adds its id to the index below before it
+  the secret, sealed, and the one before a new secret until the Mac confirms or reverts it, items 109b and 109c;
+  written only by that Mac's relay object), `indexedAt`, `seen:<delivery id>` for 4 days, at most 10,000 of them,
+  `seenCount`, `takenInHour` (at most 100) and `sealTold` (item 109b). It checks the signature, the freshness and the
+  event, with the secret now or the one before it while that is kept (with the one before alone when the secret now
+  does not open, a vault rolled back, item 109c), and passes on the delivery's id, event and time. An address its Mac
+  no longer keeps is forgotten there and then. Its alarm forgets old ids 128 at a time, no oftener than hourly, and
+  comes at least daily while it holds a claim, to seal the secret again after a key rotation; that daily check then asks
+  its Mac's relay object whether it still keeps the address, telling it whether its card should ask for a secret (the
+  secret its sender is known to hold does not open: the secret itself, or while a new one is not yet confirmed, the one
+  before it, item 109c), and forgets the address if not (item 109b). It adds its id to the index below before it
   writes its first claim, not at a new secret (every first claim waits on that one index, item 109a), again at the daily
   check, so one the index lost is back within a day, and takes it out when it forgets the claim, or when the walk
   reaches it holding none; its writes there go one at a time, in the order asked (item 109b). A claim during which the
@@ -661,7 +712,9 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 - `RelayObject` (`relay-object.ts`): the Mac's `hook` (keeps the id and kind under `hooks`, never the secret, then claims
   the address's object for this Mac, and undoes the first when the claim fails, so a delivery that comes while the claim
   is out finds its address kept), `unhook`, `confirm` (passed on to the address's object with the version of the `hook`
-  it confirms, then answered `confirmed`, item 109b) and `taken`, each `hook`, `unhook` and `confirm` in turn; an
+  it confirms, then answered `confirmed`, item 109b), `revert` (passed on the same way, then answered `reverted`, item
+  109c; each answered only once the object's answer settles it, never after a 503 or no answer) and `taken`, each
+  `hook`, `unhook`, `confirm` and `revert` in turn; an
   address's daily question whether it is still kept (410 when not, the relay's own answer, so a 404 from code that does
   not know the question lets nothing go, item 109b), with its word on whether its card should ask for a secret, which the
   relay keeps as `unreadable` and tells the Mac (item 109b);
@@ -669,21 +722,29 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   for up to 24 hours, 10 for each address; `delivery` to the Mac while its socket is up, and every held one after each
   `ready`, which lists the addresses it keeps. A new address is marked `claiming` until its claim answers (item 109a):
   `ready` leaves it out, a delivery for it is refused, so the sender is answered 503 and tries again, and the answer
-  goes to the Mac's socket as it is then. A Mac may send 30 `hook` messages a clock hour, a `confirm` that reaches an
-  address's object counting as one (`hookAsks`; past that `hook_failed`, and a `confirm` goes unanswered, item 109b),
+  goes to the Mac's socket as it is then. A Mac may send 30 `hook` messages a clock hour, a `confirm` or `revert` that
+  reaches an address's object counting as one (`hookAsks`; past that `hook_failed`, and a `confirm` or `revert` goes
+  unanswered, items 109b and 109c),
   and an address's object that does not answer a claim or a release within 30 seconds, twice the Mac's
   own wait, is taken as having failed (item 109a). Forgetting a Mac after 30 days lets its addresses go.
 - The Mac: `remote/link.ts` carries the messages, `remote/host.ts` keeps the relay's addresses in step with the
   workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone, and one the relay
   answers kept joins its list at once, item 109a, or is `unhook`ed at once if the workflows no longer keep it, item
   109b). It holds the relay's list of addresses whose card should ask for a secret, names each `hook` with a version of
-  its own and takes only the answer naming it (or naming none, as a relay from before item 109b answers), confirms only
-  the version its caller's own `hook` named, and only while that is the last kept for the address, and sends a
-  `confirm` again at each `ready` until the relay says `confirmed` (item 109b). `workflows/hooks.ts` keeps which address
-  starts which workflow and the ids seen, and hands a delivery to the runner, which confirms a Stripe secret once the
-  relay kept it (item 109b). Settings › Workflows shows it on each card, which confirms a new GitHub secret, under the
-  version it was kept with, once it has shown it, and asks for a secret again for an address the server cannot open
-  (item 109b).
+  its own and takes only the answer naming it (or naming none, as a relay from before item 109b answers), and confirms
+  or reverts only the version its caller's own `hook` named, and only while that is the last kept for the address
+  (items 109b, 109c). It keeps each new secret's keep, by address and version and never the secret, in the app's
+  storage (`manut.workflows.hookSettles`) until the relay says it is finished (item 109c): a keep whose answer is lost
+  (no answer in time, the link gone, `hook_failed`), or that an earlier life of the app left undecided, is reverted for
+  GitHub, since nobody was shown it, and confirmed for Stripe, whose secret the person pasted; one the relay refused
+  leaves nothing to finish. What the relay has not acknowledged is sent again at each `ready`, before the address's next
+  `hook`, and on one timer while the link stays up: after a minute, then twice as long each time up to an hour, starting
+  over at each `ready`, so a Mac back after a long time away sends one of each, not one for every wait it missed.
+  `workflows/hooks.ts` keeps which address starts which workflow and the ids seen, and hands a delivery to the runner,
+  which confirms a Stripe secret once the relay kept it (item 109b). Settings › Workflows shows it on each card, which
+  confirms a new GitHub secret, under the version it was kept with, once it has shown it (from an effect, after React
+  commits it to the screen, once for each keep, item 109c), reverts one it was handed but never showed, and asks for a
+  secret again for an address the server cannot open (item 109b).
 
 **What remains.** Whoever controls the API's code and its vault key (the relay operator, or someone with the Cloudflare
 account) can open every address's secret, though its storage alone shows none, so they could start a workflow that has
@@ -703,18 +764,27 @@ within 30 seconds is a failed one, though the object may still be working on it:
 go, and a claim the release overtakes is not written after it (item 109b); should the release not arrive at all, the
 object forgets the claim at its first delivery or daily check, as above. A new secret whose answer is lost or late
 after the object kept it leaves the Mac saying the change failed, so the card never shows it, and the object goes on
-taking the secret before it, which GitHub still signs with, until the Mac confirms a newer one or a delivery signed
-with the new one comes (item 109b): the card's Ready stays true. So it does when the person opened another page before
-the answer came, since only a page that showed the secret confirms it; and a late answer is never taken as a later New
-secret's, since each names the version of its own `hook`. Should the Mac's `confirm` be lost, the Mac sends it again at
-each `ready` and before the next new secret for that address, until the relay says `confirmed`, but only while the app
-runs: an app quit before then leaves the old secret taken until the first delivery signed with the new one, with no end
-date (row 109c). So does a `confirm` past the hour's allowance of `hook` messages, which the relay leaves unanswered:
-the Mac sends it again at its next `ready` or new secret for the address, not on a timer while the link stays up (row
-109c too). Should a later new secret's answer be lost too before then, the address keeps the last secret the Mac
-confirmed beside the newest, not the one the card showed in between, so its deliveries are refused until the person
-makes a new secret again. An address whose seal no configured key opened, given a new secret whose answer came late,
-goes on asking for a secret until a page shows one and confirms it, since its deliveries are still refused. An
+taking the secret before it, which GitHub still signs with (item 109b): the card's Ready stays true. The Mac then
+reverts the new one, which nobody was shown, so the address goes back to the secret before as its only one (item
+109c). So it does when the person opened another page before the answer came, or before the page showed the secret,
+since only a page that showed it confirms it. A Stripe secret whose answer is lost is confirmed instead, since the person
+pasted it from Stripe. A late answer is never taken as a later New secret's, since each names the version of its own
+`hook`. A `confirm` or `revert` the relay has not acknowledged (lost on the way, past the hour's allowance of `hook`
+messages, or answered 503 by the object) is kept in the app's storage and sent again at each `ready`, before the next
+new secret for that address, and on the Mac's timer while the link stays up, after a minute, then twice as long each
+time up to once an hour; an app quit only waits for the next start (item 109c). Until it arrives the object takes
+deliveries signed with either secret, and the first signed with the new one settles it; a Mac that never comes back
+leaves both taken until the address is let go. Should a later new secret's answer be lost too before a confirm reached
+the object, the address keeps the last secret the object settled (beside the newest until the Mac reverts that), not the
+one the card showed in between, so its deliveries are refused until the person makes a new secret again. An address
+whose seal no configured key opened, given a new secret whose answer came late, goes on asking for a secret until a
+page shows one and confirms it, since its deliveries are still refused; so does one whose secret before stops opening
+while a new one is not yet confirmed, since its sender signs with the one before (item 109c). A vault rolled back past
+the key a new secret was sealed under still takes deliveries signed with the secret before, settles nothing with them,
+and answers the rest 503 until a key opens the new one; its confirm is answered 503 too, and the Mac sends it again
+until then (item 109c). Code rolled back to before item 109b reads only an address's secret now, so while it runs a
+sender still signing with the secret before an unconfirmed new one is refused, and its walk counts no secret before:
+`docs/pilot-api.md` says how a key rotation is finished after such a rollback (item 109c). An
 address takes at most 100
 deliveries in a clock hour and remembers at most 10,000 ids: a burst is refused for the rest of its hour, and Stripe's
 own retries bring it in over the next hours, while GitHub's deliveries past 100 in an hour wait for Redeliver. A
@@ -743,6 +813,7 @@ documented signing, until the owner names the one the shops use.
 | 78b | The Mac side and Settings, Sharing and access: consent, the QR code, the Allow card, the phone list, Unpair; tested against a fake socket, and through the real relay object in the API's tests, where no readable text may cross | Nothing |
 | 78c | The phone's Your Mac tab, with catch-up from the journal and the greyed view; two browsers against a local relay | The dev relay turned on, and a real iPhone check |
 | 78d | A push with no content ("Your Mac needs you") when an ask opens and no phone is connected. Built (above), on in dev only (the owner, 27 Nov 2026) | The lead makes the push key as Wrangler secrets and turns the dev relay on; the owner tries it on an iPhone from the Home Screen |
+| 241 | Push to the iPhone app through APNs, for the store app (item 240). Built (above), sending nothing until the owner's switch | The owner's APNs key as three secrets (`docs/turning-on.md`), then `APNS_ENABLED` in dev; item 240's app on an iPhone |
 | 78f | The Tailscale road. First the read-only `tailscale.rs` and Settings' four states, tested with a stand-in CLI whose call log shows only `status --json`. Then `remote_door.rs`, the serve entry, the phone's second road and the 1.5 second race | The first part, nothing. The door: a tailnet, an iPhone and an Android phone |
 
 ## What the owner decides or provides
@@ -764,7 +835,8 @@ documented signing, until the owner names the one the shops use.
 - **Words:** the consent notice and the privacy policy's lines, naming the business that runs the relay. The relay
   forgets a Mac 30 days after it last saw it.
 - **Push key:** one key pair for Web Push, made by us and kept as a Wrangler secret. No outside account.
-- **Apple:** nothing for this version. Web Push works on iOS 16.4 and later from the Home Screen.
+- **Apple:** nothing for this version. Web Push works on iOS 16.4 and later from the Home Screen. The store app's push
+  (item 241) needs an APNs key from the business's developer account (`docs/turning-on.md`).
 - **Webhooks (item 109):** turning `HOOKS_ENABLED` on beside the relay, in dev first; and, if a payment should start a
   workflow, which payment service the shops use (Stripe is built because its signing is documented; payments stay
   parked, item 189).

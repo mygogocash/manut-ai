@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_PHONES } from "./keys";
 import { DEFAULT_GRANT, type Grant, REQUEST_TABLE, STAYS_ON_MACHINE } from "./levels";
 import type { SourceApproval } from "./project";
-import { REQUESTS, type ServeDeps, Server } from "./serve";
+import { type NotifyTarget, REQUESTS, type ServeDeps, Server } from "./serve";
 import { FakeChats } from "./testkit/chats";
 import { RP } from "./testkit/harness";
 import { TestAuthenticator } from "./testkit/phone";
@@ -172,7 +172,7 @@ async function setup(options: { open?: boolean; notify?: ServeDeps["notify"] } =
 
 describe("notify, the seventh request (item 78d)", () => {
   it("hands only the speaking device's push address on, needs no passkey, and touches nothing of the Mac's", async () => {
-    const asked: [string, string | null][] = [];
+    const asked: [string, NotifyTarget | null][] = [];
     const s = await setup({ notify: (device, endpoint) => (asked.push([device, endpoint]), endpoint === "https://bad.example/x" ? "push_address" : null) });
     expect(await s.send(PHONE, { t: "notify", endpoint: "https://fcm.googleapis.com/fcm/send/a" })).toMatchObject({ t: "done" });
     // A device id in the request is not read: who asks is the channel's device.
@@ -193,6 +193,21 @@ describe("notify, the seventh request (item 78d)", () => {
     expect(asked).toHaveLength(3);
     expect(s.chats.done).toEqual([]);
     expect(s.challenges.size).toBe(0);
+  });
+
+  it("hands on the iPhone app's APNs token and environment with `apns` (item 241), read as the Mac's rule will check it", async () => {
+    const asked: [string, NotifyTarget | null][] = [];
+    const token = "a1".repeat(32);
+    const s = await setup({ notify: (device, target) => (asked.push([device, target]), typeof target === "object" && target?.env === "dev" ? "push_token" : null) });
+    expect(await s.send(PHONE, { t: "notify", apns: { token, env: "production", extra: "dropped" } })).toMatchObject({ t: "done" });
+    // `apns` is read before `endpoint`, and null takes either kind away.
+    expect(await s.send(PHONE, { t: "notify", apns: null, endpoint: "https://fcm.googleapis.com/fcm/send/a" })).toMatchObject({ t: "done" });
+    expect(await s.send(PHONE, { t: "notify", apns: { token, env: "dev" } })).toMatchObject({ t: "refused", request: "notify", reason: "push_token" });
+    expect(asked).toEqual([[PHONE, { token, env: "production" }], [PHONE, null], [PHONE, { token, env: "dev" }]]);
+    for (const apns of [token, 42, [token, "sandbox"], { token }, { env: "sandbox" }, { token: 7, env: "sandbox" }]) {
+      expect(await s.send(PHONE, { t: "notify", apns }), JSON.stringify(apns)).toMatchObject({ t: "refused", reason: "malformed" });
+    }
+    expect(asked).toHaveLength(3);
   });
 
   it("is not offered by a Mac that keeps no push addresses", async () => {

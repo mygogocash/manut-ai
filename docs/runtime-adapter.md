@@ -37,6 +37,12 @@ apply; like any reload, that stops the terminals and coding sessions the app run
 Practice, or another origin, also deletes the last read of the shop that was kept for offline use (`saveRuntimeChoice`
 in `src/runtime/link.ts` is the only code that saves the choice, and a test keeps it so).
 
+Each is named in an owner's words, one line each (`signin.practice` and `signin.connected`): Practice is "a sample shop to
+try the app on this computer", and Connected is "your real shop". The words are said wherever the person chooses: under
+the Runtime row, in Settings › General's Sign in group, which marks the one running ("On now"), and on the first run's
+Welcome. Only Developer's Runtime row changes the choice; General says to choose Connected there, and says it where no API
+address was ever saved.
+
 A quiet line above the account row says which runtime this is: "Practice mode", or "Connected to dev.manut.xyz", or
 how the link stands ("Signed out · …", "Offline · …", "Not answering · …"); while the API cannot be reached and a read
 is kept, "Offline. Showing what was here at 14:05". Clicking it opens Settings › Developer.
@@ -163,7 +169,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `connections.add`, `connections.password`, `connections.members`, `connections.rename`, `connections.remove` | the owner's change, to `POST /v1/vault/sign-ins`, `/v1/vault/sign-ins/password`, `/v1/vault/sign-ins/members`, `/v1/vault/outposts/rename` or `/remove` (below) |
 | `people.list` | who can use Manut AI for the shop the switcher shows, `GET /v1/people`, for Settings › People (below) |
 | `people.invite`, `people.cancelInvite`, `people.remove`, `people.setAway`, `people.clearAway` | the owner's change, to `POST /v1/people/invites`, `/invites/revoke`, `/remove`, `/away` or `/away/clear` (below) |
-| every other write (`chat.steer`, `automations.add`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. |
+| every other write (`chat.steer`, `automations.add`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
 
 The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
 this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the
@@ -257,7 +263,7 @@ The API side is `apps/api/src/approvals.ts` (docs/pilot-api.md, "Approvals for a
 | 403 `feature_disabled` | "Answering is switched off on this API for now" | stays open |
 | 400 `invalid_request`, `not_offered`, any other 4xx | "The API could not read the answer, so nothing was decided", "That answer is not offered here", "The API did not take this answer, so nothing was decided" | stays open |
 | 401 `removed` | "The owner removed you on Sunday, November 22. Ask them if this is a mistake" | the session ends here, with the kept read |
-| 401, twice | "Signed out. Sign in under Settings › Developer." | |
+| 401, twice | "Signed out. Sign in under Settings › General." | |
 | no answer, a 5xx, a body that does not say | "No reply from the API. Checking whether your answer arrived" | the read that follows says where it stands |
 
 A time is "19:42" on its own day and "Nov 22 19:42" on another. A helper is named by the name the owner gave them when
@@ -1143,9 +1149,10 @@ trusts the backend's committed test key:
 3. In Settings › Developer choose Connected, save `http://localhost:8787`, paste the token and the raw nonce, sign in,
    and restart.
 
-The other way in is a code sent by email, which Settings › Developer takes too (`docs/sign-in-options.md`, "The desktop"):
-the API has it switched off in every environment, so the screen says it isn't on yet, and in Practice it runs on a
-pretend code. The session it makes is kept and refreshed as an Apple one is.
+The other way in is a code sent by email, which Settings › Developer takes too, and Settings › General and the first run's
+Welcome, as the one screen (`docs/sign-in-options.md`, "The desktop"): the API has it switched off in every environment, so
+the screen says it isn't on yet, and in Practice Developer's runs on a pretend code. The session it makes is kept and
+refreshed as an Apple one is.
 
 The signed-in tenant is the identity's own (`apple:<subject>`, or `email:` and a hash of the address), so it starts empty. A pilot shop is a tenant of its own
 (`pilot:<uuid>`), and `apps/api/src/pilot.ts` says no session can ever carry such a tenant. So even signed in, the

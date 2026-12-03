@@ -6,13 +6,13 @@ goes straight from the password manager into the command or page named here.
 
 | # | What | Time | Then the lead |
 | --- | --- | --- | --- |
-| 1 | Two new Claude seats signed in | 5 min | puts helpers on them at once |
-| 2 | The update-signing key into the protected `release` environment | 3 min | deletes the repository copies |
-| 3 | The iPhone app's App ID and App Store Connect record; the Team ID | 10 min | wires passkeys and push into item 240 |
-| 4 | The Anthropic key for real Buddy answers in dev | 5 min | deploys dev with Buddy on |
-| 5 | A token for automatic promotion | 3 min | turns on automatic promotion (200) |
-| 6 | Approve the CodeQL dismissal requests | 2 min | nothing: the alerts close |
-| 7 | Merge the release pull request from alpha into `main` | 1 min | watches CodeQL close the fixed alerts |
+| 1 | Done 3 Dec: sub5 and sub6 signed in; helpers run on them | none | - |
+| 2 | Done 3 Dec: a new update-signing key in `release` (the old copy stayed on the old Mac); repository copies deleted | 1 min left: save `~/manut-ai-updater-key`'s two files to your password manager | deletes the folder when you say "saved" |
+| 3 | Done 3 Dec: Push and Associated Domains on GoSpark's App ID `co.gogocash.gogocode` | none | wires passkeys and push into item 240 |
+| 4 | Done 3 Dec: the Anthropic key in dev; dev deployed with Buddy on | none | tells you when the desktop can show a real answer (230 to 232) |
+| 5 | Done 3 Dec: `PROMOTE_TOKEN` in `promote` | none | promotion runs by itself once #270 is on `main` |
+| 6 | Done 3 Dec: the CodeQL dismissal requests, approved on your "ok to all" | none | nothing: the alerts are dismissed |
+| 7 | Done 3 Dec: release #270 merged into `main` (89bcc2f5, as a squash; the lead merged `main` back into alpha) | none | watches CodeQL close the fixed alerts; later releases merge by themselves |
 | 8 | Later: APNs key; the Mac app's Apple signing; the nightly key pair | 15 min | finishes 241, 242 and 181 |
 
 ## 1. Two new Claude seats
@@ -43,14 +43,16 @@ Say "keys in": the lead checks both names are in `release` and deletes the repos
 
 ## 3. The iPhone app's Apple records (item 243, for 240 to 242)
 
-On developer.apple.com, Certificates, Identifiers & Profiles:
+Decided 3 Dec: the iPhone app ships as the next version of GoSpark's App Store record ("GoSpark: Spark it. Ship it.",
+bundle ID `co.gogocash.gogocode`, team `N66J8AA6TA`), so there is no new App ID or record to make; GoSpark stays on
+the Mac App Store. One thing to switch on:
 
-1. Identifiers, +, App IDs, App. Description `Manut AI`, Bundle ID explicit `xyz.manut.ios` (the desktop app is
-   `xyz.manut.desktop`). Capabilities: Push Notifications, Associated Domains. Register.
-2. App Store Connect, Apps, +, New App: iOS, name `Manut AI`, bundle ID `xyz.manut.ios`, SKU `manut-ios`.
-3. Tell the lead your Team ID (Membership details, ten characters; it is not a secret).
+1. developer.apple.com, Certificates, Identifiers & Profiles, Identifiers, open `co.gogocash.gogocode` (it has Sign
+   in with Apple today). Tick **Push Notifications** and **Associated Domains**, then Save. Xcode's profiles pick it up
+   on the next build.
 
-The Live Activity's widget extension gets its own App ID later (item 242 names it).
+The Live Activity's widget extension gets its own identifier under it later (`co.gogocash.gogocode.<name>`, item 242),
+and the first upload must carry a version above GoSpark's 1.1.1.
 
 ## 4. Real Buddy answers in dev (item 102l-4)
 
@@ -86,11 +88,11 @@ needed.
 To hold a release once promotion is automatic, turn its pull request back into a draft (the workflow leaves drafts
 alone; turning auto-merge off would be armed again by the next green alpha), and mark it ready to let it go.
 
-## 6. CodeQL dismissal requests
+## 6. CodeQL dismissal requests: done
 
-github.com/mygogocash/manut-ai/security/code-scanning: the repository delegates dismissals, so each false positive
-waits for your approval. Open each alert with a dismissal request and approve. Ten are filed (3 Dec), each with its
-reason from `docs/decisions/202-codeql-product.md` or 203's:
+Approved on 3 Dec at 00:10 UTC on your "ok to all": the lead approved the ten requests through GitHub's API from your
+account (`docs/decisions/2026-12-03-owner-answers.md`). Nothing left here. They were, with their reasons from
+`docs/decisions/202-codeql-product.md` or 203's:
 
 | Alert | Reason | Why, in short |
 | --- | --- | --- |
@@ -106,9 +108,9 @@ and changed the code of #43, #44 and #45; 203 fixed the test-side ones.
 
 ## 7. The release into `main`
 
-The other lead session opens one pull request from `alpha` into `main` once the security fixes (202, 204) are in
-alpha, checks its `CI result`, adds that check to `main`'s rules and marks the pull request ready; it says when. Merge
-it with **Create a merge commit**, never Squash (a squash loses alpha's history and the next release replays
+The other lead session opened the release pull request, #270, from `release/2026-12-03` (alpha at 4ebec672, with the
+security fixes 202 and 204 in it; alpha keeps moving for the next release). It checks its `CI result`, adds that
+check to `main`'s rules and marks the pull request ready; it says when. Merge it with **Create a merge commit**, never Squash (a squash loses alpha's history and the next release replays
 everything). CodeQL then scans `main` and closes the fixed alerts. Once item 200 is live, this step happens by itself.
 What it carries is listed in its description (every merge into alpha since the last release); two notes for it: 110b
 wants the web deployed before this desktop release reaches people, and Tauri 2.13 (204) gets a release rehearsal

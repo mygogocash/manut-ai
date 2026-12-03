@@ -1,8 +1,8 @@
 // The Mac's one socket to the relay (docs/remote-access.md, "The architecture"; docs/relay-protocol-v1.md, sections 5 to
 // 11). It dials `/relay/v1/hosts/<hostID>/socket` on the API origin the app is already connected to, signs the relay's
 // challenge with the Mac's relay key as `apps/api/test/fixtures/relay-v1-vectors.json` pins it, and then carries three
-// things only: the Mac's own messages (`device`, `revoke`, `status`, `close`, and since item 78d `webpush` and `push`), the
-// relay's (`open`, `close`, `error`, `webpush`), and
+// things only: the Mac's own messages (`device`, `revoke`, `status`, `close`, since item 78d `webpush` and `push`, and since
+// item 241 `pushToken`), the relay's (`open`, `close`, `error`, `webpush`, `pushToken`), and
 // binary stream frames, whose first four bytes are the stream number. It reads no frame: the channel inside each one is
 // the package's (`@manut/remote-channel`), and the relay cannot read it either.
 //
@@ -18,7 +18,8 @@
 //
 // Push (item 78d): each phone's push address goes to the relay as `webpush`, now while the socket is up and again at every
 // `ready`, as the devices do; `push` asks the relay to wake the phones it names; and the relay's own `webpush` with no
-// address says it forgot one whose push service said it is gone.
+// address says it forgot one whose push service said it is gone. The iPhone app's APNs token (item 241) travels the same
+// way as `pushToken`, and the relay's own `pushToken` with no token says APNs called it no longer active.
 //
 // Webhook addresses (item 109, docs/remote-access.md "Threads started by a webhook"): `hook` asks the relay to keep one of
 // this Mac's addresses with its secret (sent once, never kept here), `unhook` lets one go, and `taken` says a delivery was
@@ -28,11 +29,14 @@
 // was shown a new secret the relay kept, so the server stops taking the one before it, and the relay answers
 // `confirmed` once it has done what it can with that; and the relay says which addresses' cards should ask for a
 // secret: in `ready` (`unreadable`, only when there is one) and in an `unreadable` message of its own whenever that
-// changes, the whole list each time.
+// changes, the whole list each time. Since item 109c the Mac sends `revert` for a new secret nobody was shown, so the
+// server goes back to the one before it, which the relay answers `reverted`; and the relay acknowledges either only once
+// the server gave an answer no try again changes, so the Mac sends it again until then (remote/host.ts).
 //
 // Nothing here touches the DOM, the store or the shell, so the API's tests run it against the real relay object in
 // workerd, and the desktop's tests against a fake socket.
 
+import type { ApnsTarget } from "@manut/remote-channel";
 import { HOOK_ASK, HOOK_ID, parseDelivery, type HookAnswer, type HookDelivery, type HookKind } from "../workflows/hooks";
 
 /** What a socket needs to be for the link: the page's `WebSocket`, or a test's stand-in. */
@@ -90,8 +94,9 @@ export interface LinkEvents {
   /** The relay ended a stream, or the socket went down with every stream on it. */
   onClose(stream: number, reason: string): void;
   onState(state: LinkState): void;
-  /** The relay forgot a device's push address because its push service said it is gone (item 78d). */
-  onPushGone?(device: string): void;
+  /** The relay forgot a device's push address because its push service said it is gone (item 78d), or its APNs token
+   *  because APNs said it is no longer active (item 241): `kind` names which, by the relay's message. */
+  onPushGone?(device: string, kind: "webpush" | "pushToken"): void;
   /** Item 109: the webhook addresses the relay keeps for this Mac, at each `ready`; null while it takes none. */
   onHooks?(ids: readonly string[] | null): void;
   /** Item 109: one webhook delivery the relay held for this Mac: its address, the sender's id, its event and when it came. */
@@ -102,6 +107,9 @@ export interface LinkEvents {
   /** Item 109b: the relay has done what it can with the Mac's `confirm` of address `id` at version `ask`: it need not be
    *  sent again. */
   onConfirmed?(id: string, ask: string): void;
+  /** Item 109c: the relay has done what it can with the Mac's `revert` of address `id` at version `ask`: it need not be sent
+   *  again. */
+  onReverted?(id: string, ask: string): void;
   /** Item 109b: the addresses whose secret the server can no longer open, so they turn every delivery away until they are
    *  given one again: at each `ready` (empty when it names none) and whenever the relay says the list changed. */
   onUnreadable?(ids: readonly string[]): void;
@@ -154,6 +162,11 @@ function readJson(text: string): Record<string, unknown> | null {
   }
 }
 
+/** The relay's `pushToken` for `id` (item 241): its token and environment, or no token to take it away. */
+function pushTokenMessage(id: string, target: ApnsTarget | null): Record<string, unknown> {
+  return target === null ? { t: "pushToken", v: 1, id, token: null } : { t: "pushToken", v: 1, id, token: target.token, env: target.env };
+}
+
 const isStream = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff;
 
 /** The webhook address ids in a list the relay sent; anything else in it is left out, and a value that is no list is none. */
@@ -177,6 +190,8 @@ export class RelayLink {
   readonly #wanted = new Map<string, string>();
   /** Each paired phone's push address the relay should hold (item 78d). */
   readonly #webPush = new Map<string, string>();
+  /** Each paired iPhone app's APNs token and environment the relay should hold (item 241). */
+  readonly #apns = new Map<string, ApnsTarget>();
   readonly #streams = new Set<number>();
   #socket: RelaySocket | null = null;
   #state: LinkState = "stopped";
@@ -233,8 +248,9 @@ export class RelayLink {
   revokeDevice(id: string): void {
     if (!DEVICE_ID.test(id)) return;
     this.#wanted.delete(id);
-    // The relay's `revoke` deletes the device with its push address, so nothing is sent for it again.
+    // The relay's `revoke` deletes the device with its push address and its token, so nothing is sent for it again.
     this.#webPush.delete(id);
+    this.#apns.delete(id);
     if (this.#ready) this.#sendJson({ t: "revoke", v: 1, id });
   }
 
@@ -245,6 +261,15 @@ export class RelayLink {
     if (endpoint === null) this.#webPush.delete(id);
     else this.#webPush.set(id, endpoint);
     if (this.#ready) this.#sendJson({ t: "webpush", v: 1, id, endpoint });
+  }
+
+  /** Gives `id` its APNs device token with its environment (item 241), or takes it away with null: sent now while the
+   *  socket is up, and a token again at every `ready`, as a push address is. */
+  setApnsToken(id: string, target: ApnsTarget | null): void {
+    if (!DEVICE_ID.test(id)) return;
+    if (target === null) this.#apns.delete(id);
+    else this.#apns.set(id, target);
+    if (this.#ready) this.#sendJson(pushTokenMessage(id, target));
   }
 
   /** Asks the relay to wake `devices` with a push that carries nothing. Only while the socket is up: a push is news of
@@ -278,11 +303,19 @@ export class RelayLink {
   }
 
   /** Item 109b: the person was shown the new secret the relay kept for address `id` at version `ask`, so the server stops
-   *  taking the one before it. Unsent while the socket is down: the host sends it again at the next `ready` until the
-   *  relay says `confirmed` (remote/host.ts). Says whether it was sent. */
+   *  taking the one before it. Unsent while the socket is down: the host sends it again at the next `ready`, and on its
+   *  timer (item 109c), until the relay says `confirmed` (remote/host.ts). Says whether it was sent. */
   confirmHook(id: string, ask: string): boolean {
     if (!this.#ready || !HOOK_ID.test(id) || !HOOK_ASK.test(ask)) return false;
     this.#sendJson({ t: "confirm", v: 1, id, ask });
+    return true;
+  }
+
+  /** Item 109c: nobody was shown the new secret the relay kept for address `id` at version `ask`, so the server goes back to
+   *  the secret before it. Sent again as `confirm` is, until the relay says `reverted`. Says whether it was sent. */
+  revertHook(id: string, ask: string): boolean {
+    if (!this.#ready || !HOOK_ID.test(id) || !HOOK_ASK.test(ask)) return false;
+    this.#sendJson({ t: "revert", v: 1, id, ask });
     return true;
   }
 
@@ -416,6 +449,7 @@ export class RelayLink {
     for (const [id, tokenHash] of this.#wanted) this.#sendJson({ t: "device", v: 1, id, tokenHash });
     for (const id of listed) if (!this.#wanted.has(id)) this.#sendJson({ t: "revoke", v: 1, id });
     for (const [id, endpoint] of this.#webPush) if (this.#wanted.has(id)) this.#sendJson({ t: "webpush", v: 1, id, endpoint });
+    for (const [id, target] of this.#apns) if (this.#wanted.has(id)) this.#sendJson(pushTokenMessage(id, target));
     if (this.#presence) this.#sendJson({ t: "status", v: 1, ...this.#presence });
     this.#ping = this.#timers.set(() => this.#pingNow(), PING_MS);
     this.#setState("ready");
@@ -443,7 +477,11 @@ export class RelayLink {
     } else if (message.t === "webpush" && message.endpoint === null && typeof message.id === "string" && DEVICE_ID.test(message.id)) {
       // The relay forgot this address because its push service said it is gone: it is not sent again.
       this.#webPush.delete(message.id);
-      this.#events.onPushGone?.(message.id);
+      this.#events.onPushGone?.(message.id, "webpush");
+    } else if (message.t === "pushToken" && message.token === null && typeof message.id === "string" && DEVICE_ID.test(message.id)) {
+      // The relay forgot this token because APNs said it is no longer active (item 241): it is not sent again.
+      this.#apns.delete(message.id);
+      this.#events.onPushGone?.(message.id, "pushToken");
     } else if (message.t === "delivery") {
       const delivery = parseDelivery(message);
       if (delivery) this.#events.onDelivery?.(delivery);
@@ -456,9 +494,12 @@ export class RelayLink {
       this.#events.onHookAnswer?.(message.id, message.code as HookAnswer, askOf(message.ask));
     } else if (message.t === "confirmed" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
       this.#events.onConfirmed?.(message.id, message.ask as string);
+    } else if (message.t === "reverted" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
+      this.#events.onReverted?.(message.id, message.ask as string);
     }
-    // `error` (`device_limit`, `push_address`, `push_limit`) and anything newer are not acted on: the Mac keeps at most
-    // seven phones and a door, checks an address before it sends one, and pushes far less often than the relay allows.
+    // `error` (`device_limit`, `push_address`, `push_token`, `push_limit`) and anything newer are not acted on: the Mac
+    // keeps at most seven phones and a door, checks an address or a token before it sends one, and pushes far less often
+    // than the relay allows.
   }
 
   #frame(bytes: Uint8Array): void {
