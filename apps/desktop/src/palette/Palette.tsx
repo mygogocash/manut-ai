@@ -13,6 +13,7 @@ import { composing } from "../lib/ime";
 import { getStore, selectSidebarBots, useStore } from "../state/store";
 import { homeBot } from "../sidebar/menu";
 import { peopleOffered } from "../pages/PeoplePane";
+import { consentOffered } from "../pages/ConsentPane";
 import { historyDays } from "../pages/HistoryPage";
 import { useJobList } from "../pages/RecentWork";
 import { openNewSessionMenu } from "../sessions/newMenu";
@@ -212,6 +213,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       // a new thread needs a member the runtime can reach that does not run on another computer, as the Team page's menu does
       buddy: leadBot && leadBot.status !== "offline" && !leadBot.host ? { name: leadBot.name, displayName: leadBot.display_name } : null,
       people: peopleOffered(),
+      consent: consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null),
       places,
       editor,
       lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: s.ui.view === "session" ? s.ui.session : null, rows: laneRowsFrom(laneStores, () => true), open: openLane },
