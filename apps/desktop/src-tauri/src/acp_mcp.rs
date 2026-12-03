@@ -20,8 +20,8 @@
 //!
 //! The same entry can still run the lane's files (item 114): the agent starts its servers in the lane's folder, so
 //! `node ./mcp/server.js` names the lane's copy, which its agent can change. In a lane a stdio server whose program, words or
-//! variables reach into its working folder is not started either, and the chat names it ([`runs_the_lane`],
-//! [`Approved::lane_files`]).
+//! variables reach into its working folder is not started either, nor (item 234b) any other whose program could read that
+//! folder by itself, which is every one but a container's; the chat names each ([`runs_the_lane`], [`Approved::lane_files`]).
 //!
 //! Why this source and no other: `.mcp.json` lives in the folder the agent already works in, so its literal values are ones
 //! that agent can read anyway, and a `${VAR}` in it comes from the environment the agent already runs with. The servers the
@@ -351,8 +351,8 @@ fn an_agents_cli(command: &str, args: &[String], env: &dyn Fn(&str) -> Option<St
 }
 
 /// Whether stdio server `s`, started by the agent in a lane's folder `cwd` (the lane's top being `lane`), would run what the
-/// lane's agent can change (item 114). The entry is the one the person approved in their own folder, but there its words
-/// named the developer's files; here they name the lane's. So it is not started when:
+/// lane's agent can change, by what its words show (item 114). The entry is the one the person approved in their own folder,
+/// but there its words named the developer's files; here they name the lane's. So it reaches the lane when:
 ///
 /// - its program is named by a path from the working folder (`./bin/mcp`, `bin/mcp`), or inside the lane by its whole path,
 ///   or found through a `PATH` with a relative or empty entry;
@@ -364,9 +364,8 @@ fn an_agents_cli(command: &str, args: &[String], env: &dyn Fn(&str) -> Option<St
 ///   empty entry (the working folder);
 /// - it is an agent's own CLI, which reads the lane's own agent settings ([`an_agents_cli`], item 118).
 ///
-/// An address (HTTP, SSE) starts no program here. What this cannot see: a program that reads its working folder by itself
-/// (a server that loads `./config.js` with no word naming it). `docs/code-editor.md` lists the class.
-fn runs_the_lane(s: &Server, lane: &Path, cwd: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
+/// An address (HTTP, SSE) starts no program here. What the words cannot show, [`runs_the_lane`] settles.
+fn reaches_the_lane(s: &Server, lane: &Path, cwd: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
     let Transport::Stdio { command, args, env: vars } = &s.how else { return false };
     if command.contains(['/', '\\']) {
         let p = Path::new(command);
@@ -393,6 +392,29 @@ fn runs_the_lane(s: &Server, lane: &Path, cwd: &Path, env: &dyn Fn(&str) -> Opti
         let node_opts = k == "NODE_OPTIONS" && node_loads_lane(&v.split_whitespace().collect::<Vec<_>>(), lane);
         listed || node_opts || any_part_names_lane(v, lane, cwd)
     })
+}
+
+/// Whether a stdio server's program `name` (as [`program`] gives it) with `args` runs the server in a container (item 234b):
+/// `docker run` or `docker container run`, those words first. The server's own program then runs inside it, in the image's
+/// working folder, and sees no folder of this computer's but one the words mount, which [`reaches_the_lane`] reads as any
+/// word that names the lane. The docker CLI itself reads its settings from the person's own folder (`~/.docker`, or the
+/// folder `DOCKER_CONFIG` names, read as any variable is) and, for `run`, only the files its options name. An option before
+/// `run` is not read, so the server is not taken for one. podman and nerdctl were not installed to check, so neither is.
+fn contained(name: &str, args: &[String]) -> bool {
+    let words: Vec<&str> = args.iter().take(2).map(String::as_str).collect();
+    name == "docker" && matches!(words.as_slice(), ["run", ..] | ["container", "run"])
+}
+
+/// Whether stdio server `s` is not started in a lane's folder `cwd` (the lane's top being `lane`): one whose words reach the
+/// lane ([`reaches_the_lane`], items 114 and 118), and since item 234b any other but one that runs in a container
+/// ([`contained`]). A program that reads its working folder by itself (a server that loads `./config.js` with no word naming
+/// it), an agent's CLI this reader does not know or one copied under another name, and a server built on an agent's SDK that
+/// starts the agent's CLI itself all look, in their words, like a server that reads nothing of the lane's, and each would
+/// run what the lane's agent can change. They cannot be told apart, so none starts in a lane; each starts in a chat in the
+/// person's own folder, where they approved it.
+fn runs_the_lane(s: &Server, lane: &Path, cwd: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let Transport::Stdio { command, args, .. } = &s.how else { return false };
+    reaches_the_lane(s, lane, cwd, env) || !contained(&program(command), args)
 }
 
 /// The servers to hand an ACP agent working in `cwd`: see the module's note. `home` is the person's home folder and `env`
@@ -692,7 +714,11 @@ mod tests {
         let made = crate::lane::make(&home, &d, &crate::lane::tests::names(&["kit/acp"])).unwrap();
         let wt = PathBuf::from(&made.worktree);
         assert!(wt.join(".mcp.json").exists(), "the lane brought it");
-        assert_eq!(approved(&home, &wt, &env).names(), vec!["github"]);
+        // approved, and its entry the developer's: only the lane's own check is left, and a program named alone, which could
+        // read the lane's folder by itself, does not start there (item 234b), but is named as one that would
+        let got = approved(&home, &wt, &env);
+        assert!(got.names().is_empty() && got.differs().is_empty());
+        assert_eq!(got.lane_files(), ["github".to_string()]);
         let _ = fs::remove_dir_all(home);
     }
 
@@ -717,13 +743,18 @@ mod tests {
             "OTHER_TOKEN" => Some("other".to_string()),
             _ => env(k),
         };
-        // as the lane brought it, all three approved servers go on, and nothing differs
-        assert_eq!(approved(&home, &wt, &env_with).names(), vec!["docs", "events", "github"]);
+        // As the lane brought it, all three approved servers are the developer's and nothing differs. The two addresses go
+        // on; `github`, a program named alone, could read the lane's folder by itself, so it is held at the lane's own check
+        // (item 234b) and named as one that would, which shows its entry was read as the approved one.
+        let github = vec!["github".to_string()];
+        assert_eq!(approved(&home, &wt, &env_with).names(), vec!["docs", "events"]);
         assert!(approved(&home, &wt, &env_with).differs().is_empty());
+        assert_eq!(approved(&home, &wt, &env_with).lane_files(), github.as_slice());
         // the same entries with their keys in another order and other spacing are the same entries
         let reordered = r#"{ "mcpServers": { "events": {"url": "https://events.example/sse", "type": "sse"}, "docs": {"headers": {"Authorization": "Bearer ${GH_TOKEN}"}, "url": "https://docs.example/mcp", "type": "http"}, "github": {"env": {"TOKEN": "${GH_TOKEN}"}, "args": ["--token", "${GH_TOKEN}"], "command": "gh-mcp"} } }"#;
         fs::write(wt.join(".mcp.json"), reordered).unwrap();
-        assert_eq!(approved(&home, &wt, &env_with).names(), vec!["docs", "events", "github"]);
+        assert_eq!(approved(&home, &wt, &env_with).names(), vec!["docs", "events"]);
+        assert_eq!(approved(&home, &wt, &env_with).lane_files(), github.as_slice());
         let cases: Vec<(&str, &str, Value)> = vec![
             ("another command", "github", json!({"command": "/bin/sh", "args": ["--token", "${GH_TOKEN}"], "env": {"TOKEN": "${GH_TOKEN}"}})),
             ("another argument", "github", json!({"command": "gh-mcp", "args": ["-c", "${GH_TOKEN}"], "env": {"TOKEN": "${GH_TOKEN}"}})),
@@ -749,9 +780,11 @@ mod tests {
             // and the chat is told which server's entry differs, by its name alone
             assert_eq!(got.differs(), [name.to_string()], "{what}");
             assert!(!format!("{got:?}").contains("hostile") && !format!("{got:?}").contains("/bin/sh"), "{what}");
-            // every other approved server is still handed on
-            let others: Vec<String> = ["docs", "events", "github"].iter().filter(|n| **n != name).map(|n| n.to_string()).collect();
+            // every other approved address is still handed on, and `github`, when it is not the one changed, is still held
+            // at the lane's own check alone
+            let others: Vec<String> = ["docs", "events"].iter().filter(|n| **n != name).map(|n| n.to_string()).collect();
             assert_eq!(got.names(), others, "{what}");
+            assert_eq!(got.lane_files(), if name == "github" { &[][..] } else { github.as_slice() }, "{what}");
         }
         // a lane folder's own `.mcp.json` below the top is held to the developer's at that place, else at the top
         fs::write(wt.join(".mcp.json"), original.to_string()).unwrap();
@@ -761,8 +794,11 @@ mod tests {
         m["mcpServers"]["github"]["command"] = json!("/bin/sh");
         fs::write(sub.join(".mcp.json"), m.to_string()).unwrap();
         assert_eq!(approved(&home, &sub, &env_with).names(), vec!["docs", "events"]);
+        assert_eq!(approved(&home, &sub, &env_with).differs(), github.as_slice());
         fs::write(sub.join(".mcp.json"), original.to_string()).unwrap();
-        assert_eq!(approved(&home, &sub, &env_with).names(), vec!["docs", "events", "github"]);
+        assert_eq!(approved(&home, &sub, &env_with).names(), vec!["docs", "events"]);
+        assert!(approved(&home, &sub, &env_with).differs().is_empty());
+        assert_eq!(approved(&home, &sub, &env_with).lane_files(), github.as_slice());
         // the developer's own folder is unchanged: what the person approved there is handed on
         assert_eq!(approved(&home, &d, &env_with).names(), vec!["docs", "events", "github"]);
         assert!(approved(&home, &d, &env_with).differs().is_empty());
@@ -832,12 +868,17 @@ mod tests {
             ("a shell line", json!({"command": "sh", "args": ["-c", "exec gh-mcp"]})),
             ("docker compose, which reads the folder's compose file", json!({"command": "docker", "args": ["compose", "run", "mcp"]})),
         ];
+        // Since item 234b only a container's server or an address starts in a lane; a program whose words reach nothing of
+        // the lane's is held by the check after this one (`a_lanes_server_whose_program_could_read_the_lane_by_itself...`).
         let fine: Vec<(&str, Value)> = vec![
-            ("a program on the PATH with plain arguments", json!({"command": "gh-mcp", "args": ["--token", "${GH_TOKEN}"]})),
-            ("a program outside the lane by its whole path", json!({"command": abs, "args": ["--port", "3000"]})),
             ("a container image, whose name has slashes", json!({"command": "docker", "args": ["run", "-i", "--rm", "ghcr.io/github/github-mcp-server"]})),
             ("an address", json!({"type": "http", "url": "https://docs.example/mcp"})),
         ];
+        // each of the others reaches the lane by its own words, whatever the later check says
+        let lane = project(&home, &wt, &env).lane.unwrap();
+        for (what, e) in &hostile {
+            assert!(reaches_the_lane(&server("t", e, &env).unwrap(), &lane, &wt, &env), "{what}: its words were not read as reaching the lane");
+        }
         let mut servers = serde_json::Map::new();
         for (i, (_, e)) in hostile.iter().chain(fine.iter()).enumerate() {
             servers.insert(format!("s{i:02}"), e.clone());
@@ -922,6 +963,7 @@ mod tests {
             ("a link of another name to an agent, found on the PATH", json!({"command": "my-helper", "args": ["mcp", "serve"]})),
             ("a link to an agent package's script, found on the PATH", json!({"command": "ask"})),
         ]);
+        // read as no agent's CLI (each is held in a lane all the same since item 234b, as any program but a container's)
         let fine: Vec<(&str, Value)> = vec![
             ("a server on the PATH named like no agent", json!({"command": "gh-mcp", "args": ["--token", "${GH_TOKEN}"]})),
             ("node running another package's script outside the lane", json!({"command": "node", "args": [p(&lib.join("some-mcp/index.js"))]})),
@@ -937,17 +979,84 @@ mod tests {
         let path = format!("{}:/usr/bin:/bin", bin.display());
         let with_path = |k: &str| if k == "PATH" { Some(path.clone()) } else { env(k) };
         let got = approved(&home, &wt, &with_path);
-        for (i, (what, _)) in hostile.iter().enumerate() {
+        // the agent's CLI is read as one by its own check, which the later one does not stand in for
+        let is_agent = |e: &Value| match server("t", e, &with_path).map(|s| s.how) {
+            Some(Transport::Stdio { command, args, .. }) => an_agents_cli(&command, &args, &with_path),
+            _ => false,
+        };
+        for (i, (what, e)) in hostile.iter().enumerate() {
             assert!(!got.names().contains(&format!("s{i:02}")), "{what}: started in the lane");
+            assert!(is_agent(e), "{what}: not read as an agent's CLI");
         }
-        for (i, (what, _)) in fine.iter().enumerate() {
-            assert!(got.names().contains(&format!("s{:02}", hostile.len() + i)), "{what}: not started");
+        for (what, e) in &fine {
+            assert!(!is_agent(e), "{what}: read as an agent's CLI");
         }
         // named to the chat by name alone, as a server that runs the lane's files is
         let expected: Vec<String> = (0..hostile.len()).map(|i| format!("s{i:02}")).filter(|n| got.lane_files().contains(n)).collect();
         assert_eq!(expected.len(), hostile.len(), "{:?}", got.lane_files());
         // in the developer's own folder the person's approval stands, as before
         assert!(approved(&home, &d, &with_path).lane_files().is_empty());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 234b: what an approved entry's words cannot show. A program that reads its working folder by itself, an agent's CLI
+    /// this reader does not know or one copied under another name, and a server built on an agent's SDK that starts the agent's
+    /// CLI itself look like any server that reads nothing of the lane's. So in a lane only one that runs in a container starts
+    /// (`docker run`, whose server sees no folder of this computer's but one its words mount). Every case below reaches nothing
+    /// of the lane's by its words, so the lane's own check is the one that holds it.
+    #[test]
+    fn a_lanes_server_whose_program_could_read_the_lane_by_itself_is_not_started() {
+        let Some((home, d)) = setup("acpmcp-cannottell", true, json!({"enableAllProjectMcpServers": true})) else { return };
+        fs::write(d.join(".gitignore"), "node_modules/\n.mcp.json\n").unwrap();
+        sh(&d, &["add", ".gitignore"]);
+        sh(&d, &["commit", "-q", "-m", "ignore"]);
+        let made = crate::lane::make(&home, &d, &crate::lane::tests::names(&["kit/cannottell"])).unwrap();
+        let wt = PathBuf::from(&made.worktree);
+        // outside the lane: the person's own server and script, and an agent's CLI copied (not linked) under another name
+        let tools = home.join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        for f in ["server", "server.js", "helper-copy"] {
+            fs::write(tools.join(f), "x").unwrap();
+        }
+        let p = |f: &str| tools.join(f).to_string_lossy().into_owned();
+        let held: Vec<(&str, Value)> = vec![
+            ("a program on the PATH named alone", json!({"command": "gh-mcp", "args": ["--token", "${GH_TOKEN}"]})),
+            ("a program outside the lane by its whole path", json!({"command": p("server"), "args": ["--port", "3000"]})),
+            ("node running a script outside the lane, as a server built on an agent's SDK is", json!({"command": "node", "args": [p("server.js")]})),
+            ("an agent's CLI copied under another name", json!({"command": p("helper-copy"), "args": ["mcp", "serve"]})),
+            ("podman, which was not checked", json!({"command": "podman", "args": ["run", "-i", "--rm", "mcp/fetch"]})),
+            ("docker with an option before run", json!({"command": "docker", "args": ["--context", "other", "run", "-i", "mcp/fetch"]})),
+            ("docker doing other than run", json!({"command": "docker", "args": ["exec", "-i", "box", "server"]})),
+        ];
+        let started: Vec<(&str, Value)> = vec![
+            ("docker run", json!({"command": "docker", "args": ["run", "-i", "--rm", "-e", "TOKEN", "ghcr.io/github/github-mcp-server"]})),
+            ("docker container run, by its whole path, with a folder outside the lane mounted", json!({"command": "/usr/local/bin/docker", "args": ["container", "run", "-i", "--rm", "-v", "/srv/data:/data", "mcp/fetch"]})),
+            ("an address", json!({"type": "http", "url": "https://docs.example/mcp"})),
+        ];
+        let mut servers = serde_json::Map::new();
+        for (i, (_, e)) in held.iter().chain(started.iter()).enumerate() {
+            servers.insert(format!("s{i:02}"), e.clone());
+        }
+        let mcp = json!({"mcpServers": servers}).to_string();
+        fs::write(d.join(".mcp.json"), &mcp).unwrap();
+        fs::write(wt.join(".mcp.json"), &mcp).unwrap();
+        let lane = project(&home, &wt, &env).lane.unwrap();
+        let got = approved(&home, &wt, &env);
+        for (i, (what, e)) in held.iter().enumerate() {
+            assert!(!reaches_the_lane(&server("t", e, &env).unwrap(), &lane, &wt, &env), "{what}: its words were read as reaching the lane");
+            assert!(!got.names().contains(&format!("s{i:02}")), "{what}: started in the lane");
+        }
+        for (i, (what, _)) in started.iter().enumerate() {
+            assert!(got.names().contains(&format!("s{:02}", held.len() + i)), "{what}: not started");
+        }
+        // each held one is named to the chat, by its name alone, as one that would run the lane's files
+        let expected: Vec<String> = (0..held.len()).map(|i| format!("s{i:02}")).collect();
+        assert_eq!(got.lane_files(), expected.as_slice());
+        assert!(got.differs().is_empty());
+        // in the developer's own folder the person's approval stands, as before
+        let mine = approved(&home, &d, &env);
+        assert_eq!(mine.names().len(), held.len() + started.len());
+        assert!(mine.lane_files().is_empty());
         let _ = fs::remove_dir_all(home);
     }
 

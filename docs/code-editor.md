@@ -2731,14 +2731,18 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   starts and the few a person runs themselves (`hermes`, `amp`, `goose`, `aider`), by name (with a Windows ending in any
   case; `grok`, `pi` and `dsh`, which other programs share, count by name here too), by its real path, found on `PATH` when
   it is named alone (a link of another name leads to the agent it is), by an npm package's folder in that path, and for
-  `node` and the other interpreters by the script they run. The chat says "Not started in this lane: <names>. It runs files
-  from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder."
-  (`mcp_lane_files`, names only), for an agent's CLI too, whose settings are such files. What a person loses: in a lane, a
-  project server started through `npx` or `uvx` (the usual way to name one) no longer starts, nor one whose argument
-  happens to name a file the lane has, nor an agent's own MCP server; in their own folder every approved server starts as
-  before. Not ruled out: a program named alone that reads its working folder by itself, with no word naming it (a server
-  that loads `./config.js` on its own), and an agent this reader does not know, or one copied (not linked) under another
-  name outside an npm package, or a server built on an agent's SDK that starts the agent's CLI itself. This one source because `.mcp.json` lives in the folder the agent already works in, so its
+  `node` and the other interpreters by the script they run. The chat says "Not started in this lane: <names>. It may run
+  files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder."
+  (`mcp_lane_files`, names only), for an agent's CLI too, whose settings are such files. Item 234b closed what the words
+  cannot show: a program named alone that reads its working folder by itself, with no word naming it (a server that loads
+  `./config.js` on its own), an agent this reader does not know, or one copied (not linked) under another name outside an
+  npm package, and a server built on an agent's SDK that starts the agent's CLI itself each look like a server that reads
+  nothing of the lane's, so they cannot be told apart from one. In a lane, then, a stdio server starts only when it runs in
+  a container: `docker run` or `docker container run`, those words first (`acp_mcp::contained`), whose server runs in the
+  image's own folder and sees no folder of this computer's but one its words mount, a mount of the lane's being refused as
+  any word naming the lane is. podman and nerdctl were not installed to check, so theirs do not start in a lane. What a
+  person loses: in a lane, every project server but a container's or an address no longer starts (`npx`, `uvx`, a program
+  on the `PATH`, a script); in their own folder every approved server starts as before. This one source because `.mcp.json` lives in the folder the agent already works in, so its
   literal values are ones the agent can read anyway, and its `${VAR}` and `${VAR:-default}` are filled in from the environment
   the agent already runs with (a server with a variable that is not set is left out). The servers the person added to Claude
   Code or Codex themselves are not handed on: their secrets were given to those agents. Shapes from the protocol's Session
