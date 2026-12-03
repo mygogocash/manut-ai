@@ -840,6 +840,17 @@ describe("a test run's output", () => {
       expect(read("nextest-fail")).toEqual({ kind: "failed", failed: 1, total: 2, names: [name], wrong: [{ name, lines: ["assertion `left == right` failed", 'left: "59.00"', 'right: "590.00"'] }] });
     });
 
+    it("quotes the panic of a failure when pnpm put its package's name before every line of the report", () => {
+      const name = "tests::locks_the_amount_into_the_qr";
+      const prefixed = fixture("nextest-fail")
+        .split("\n")
+        .map((l) => (l === "" ? l : `crates/pay test: ${l}`))
+        .join("\n");
+      // the `stderr ───` marker and the rule under the panic carry the prefix too, and the reading is the one the plain report gets
+      expect(readTestOutput(prefixed, { runner: "nextest" })).toEqual(readTestOutput(fixture("nextest-fail"), { runner: "nextest" }));
+      expect(readTestOutput(prefixed, { runner: "nextest" })).toMatchObject({ kind: "failed", wrong: [{ name, lines: ["assertion `left == right` failed", 'left: "59.00"', 'right: "590.00"'] }] });
+    });
+
     it("reads a run cut short at its first failure as the failure of the tests it chose, those still running or not", () => {
       const name = "fails_at_once";
       expect(read("nextest-cancelled")).toMatchObject({ kind: "failed", failed: 1, total: 3, names: [name] });
@@ -956,6 +967,18 @@ describe("a test run's output", () => {
     it("reads a spec that could not run as a failed run with no count, and a canceled run that counted no test as no test run", () => {
       expect(readTestOutput(cyTable("    ✖  1 of 1 failed (100%)                     00:01        -        -        -        -        -  "), { runner: "cypress" })).toEqual({ kind: "failed", failed: null, total: null, names: [] });
       expect(readTestOutput(cyTable("    -  The run was canceled                     00:01        -        -        -        -        -  "), { runner: "cypress" })).toEqual({ kind: "unknown", why: "no_tests" });
+    });
+
+    it("does not let a mocha run that passed stand for the whole when a Cypress run beside it was canceled before its first test", () => {
+      // the table counts nothing (a dash for each), so the canceled run is no test run of its own, and a run that did not finish
+      // is still not a reason to call the output a pass
+      const none = cyRun("", cyCanceled("-        -        -        -        -"));
+      expect(readTestOutput(none, { runner: "cypress" })).toEqual({ kind: "unknown", why: "no_tests" });
+      for (const both of [`${MOCHA_PASS}${none}`, `${none}${MOCHA_PASS}`]) {
+        expect(readTestOutput(both)).toEqual({ kind: "unknown", why: "errors" });
+      }
+      // a mocha run that passed beside a Cypress run that finished is still the pass of both
+      expect(readTestOutput(`${MOCHA_PASS}${cyRun(cyEpilogue(2), cyPassed(2))}`)).toEqual({ kind: "passed", passed: 7 });
     });
 
     it("never reads a canceled run as a pass, whatever its specs printed, and as a failure only when a test in it failed", () => {
@@ -1087,6 +1110,21 @@ describe("a test run's output", () => {
       expect(read).toMatchObject({ kind: "failed", failed: 2 });
       expect(read.kind === "failed" ? read.names : []).toEqual(["checkout › pays"]);
       expect(read).not.toHaveProperty("wrong");
+    });
+
+    it("gives a Playwright failure no lines when two reports in one output head the same place, since the output does not say whose is whose", () => {
+      const heading = (n: number, place: string) => `  ${n}) ${place} ─────────────────────────`;
+      const said = (got: string) => ["", "    Error: expect(received).toBe(expected) // Object.is equality", "", '    Expected: "590.00"', `    Received: "${got}"`, "", "        at /w/tests/x.spec.ts:5:21", ""];
+      // one step ran two commands: the test was flaky in the first's report and failed in the second's, at the one place
+      const place = "[chromium] › tests/pay.spec.ts:9:3 › checkout › pays";
+      const firstRun = text("", heading(1, place), ...said("0.00"), "  1 flaky", `    ${place} ────`, "  3 passed (1s)", "");
+      const secondRun = text("", heading(1, place), ...said("59.00"), "  1 failed", `    ${place} ────`, "  3 passed (1s)", "");
+      const read = readTestOutput(`${firstRun}${secondRun}`);
+      expect(read).toMatchObject({ kind: "failed", failed: 1, names: ["checkout › pays"] });
+      // not the flaky run's value under the failing test's name
+      expect(read).not.toHaveProperty("wrong");
+      // the second run alone is as it was: its own lines
+      expect(first(readTestOutput(secondRun))).toContain('Received: "59.00"');
     });
 
     it("keeps no more than a few short lines of a long message, and none where the runner said none", () => {

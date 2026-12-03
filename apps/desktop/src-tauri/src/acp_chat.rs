@@ -999,12 +999,19 @@ impl Acp {
             return;
         }
         self.turn = false;
-        // a Deny whose call never reported an end belongs to no later call
-        self.denied.clear();
+        // a Deny whose call never reported an end belongs to no later call, but it is still its own call's: the step it refused
+        // ends declined with the turn, as it would have when the agent reported its end, or the page would read it as a test
+        // run with nothing to read and put Not confirmed in place of the result the lane had
+        let denied = std::mem::take(&mut self.denied);
         // a step still open when the turn ends ended with it
         for (id, tool) in self.tools.drain() {
             if tool.shown {
-                emit(st, ev("tool.end", json!({"tool_id": id, "name": "", "ok": outcome == "done", "ms": 0})));
+                let end = if tool.name == "terminal" && denied.contains(&id) {
+                    command_end(&id, false, 0, &tool.command, "", true)
+                } else {
+                    json!({"tool_id": id, "name": "", "ok": outcome == "done", "ms": 0})
+                };
+                emit(st, ev("tool.end", end));
             }
         }
         for (rid, _) in self.pending.drain() {
@@ -1323,10 +1330,11 @@ impl Acp {
                     let denied = self.denied.remove(&id);
                     // a command's end carries its whole line and what it printed, as the other agents' do, for the page to read a
                     // test run's result from (`show` kept the newest of each from this update and the ones before); any other
-                    // call's end says only how it went. A command call the person denied has the end of a command even when no
-                    // update ever gave its line: the step's start may have been titled with one that reads as a test run, and
-                    // only the end's `declined` keeps that step from replacing an earlier result.
-                    let end = if tool.name == "terminal" && (!tool.command.is_empty() || denied) {
+                    // call's end says only how it went. A command call has the end of a command even when no update ever gave its
+                    // line (`command_end` leaves the line out then): the step's start may have been titled with one that reads as
+                    // a test run, and the page reads what the end printed by that title, and, for a call the person denied, only
+                    // the end's `declined` keeps that step from replacing an earlier result.
+                    let end = if tool.name == "terminal" {
                         // The person's Deny of this call's request means the command never ran, whatever status the agent reported
                         // after it (a call it called `completed` is the agent's word against the answer manut sent it), so its end
                         // is a failed step that is no test run and cannot replace an earlier result. A command that exited with an
@@ -2093,6 +2101,46 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
             assert_eq!((end["ok"].clone(), end.get("declined").is_some()), (json!(!never_ran), never_ran), "{answer}");
             // no line and no output either way: the page reads the step by the title its start had
             assert!(end.get("command").is_none() && end.get("output").is_none(), "{answer}");
+        }
+    }
+
+    /// A command call that no update gave a line for (a description and no command) still ends as a command's end, with no line:
+    /// what it printed and the exit code it gave come with it, and the page reads them by the title its start had, which it reads as
+    /// a test run. A plain end would be a run with nothing to read, and the lane would put Not confirmed in place of its result.
+    #[test]
+    fn an_allowed_command_call_that_never_named_its_line_ends_with_what_it_printed() {
+        let said = "      Tests  1 failed | 2 passed (3)\n";
+        let mut a = opencode_turn();
+        let mut events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "pnpm test", "kind": "execute", "status": "pending", "rawInput": {"cwd": "/w/proj", "description": "run the tests"}}))).events;
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": said}}], "rawOutput": {"output": said, "metadata": {"exit": 1}}}))).events);
+        assert_eq!(s(of(&events, "tool.start")[0], "detail"), "pnpm test");
+        let end = of(&events, "tool.end")[0];
+        // a step that exited with an error, with what it printed and no line
+        assert_eq!((end["ok"].clone(), s(end, "output")), (json!(false), said.to_string()));
+        assert!(end.get("command").is_none() && end.get("declined").is_none());
+    }
+
+    /// A call the person denied that is still open when the turn ends ends declined with it, as it does when the agent reports its
+    /// end: the plain end that a turn's close gives an open step has no `declined`, so the page would read the step, titled
+    /// `pnpm test`, as a test run with nothing to read and put Not confirmed in place of the lane's result. Another call that was
+    /// open then, and one the person allowed, end as the plain steps they were.
+    #[test]
+    fn a_denied_command_call_still_open_when_the_turn_ends_ends_declined() {
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute"}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}});
+        for (answer, never_ran) in [("deny", true), ("once", false)] {
+            let mut a = opencode_turn();
+            let mut events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "pnpm test", "kind": "execute", "status": "pending", "rawInput": {"cwd": "/w/proj", "description": "run the tests"}}))).events;
+            assert_eq!(of(&a.on_line(&ask.to_string()).events, "approval.request").len(), 1);
+            a.on_input(Input::Approve { request_id: "acp-41".into(), choice: answer.into() }).unwrap();
+            events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "bash", "kind": "execute", "status": "in_progress", "rawInput": {"command": "ls"}}))).events);
+            // the agent ends its turn with both calls still open
+            let prompt = a.prompt_id.unwrap();
+            events.extend(a.on_line(&json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}).to_string()).events);
+            let ends = of(&events, "tool.end");
+            assert_eq!(ends.len(), 2, "{answer}");
+            let by = |id: &str| ends.iter().find(|e| s(e, "tool_id") == id).copied().unwrap();
+            assert_eq!((by("c1")["ok"].clone(), by("c1").get("declined").is_some()), (json!(!never_ran), never_ran), "{answer}");
+            assert!(by("c1").get("output").is_none() && by("c2").get("declined").is_none() && by("c2")["ok"] == json!(true), "{answer}");
         }
     }
 
@@ -3183,10 +3231,10 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(tools, [("terminal".to_string(), "pwd".to_string())]);
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], true);
         // its end carries the command's `CommandLine` and what it printed, with Antigravity's own lines round it (`exit_code`
-        // 0 is a step that went well)
+        // 0 is a step that went well); the recording's `\r\n` comes as `\n`, the form the masker reads (`printed_tail`)
         let end = of(&st.events, "tool.end")[0];
         assert_eq!(s(end, "command"), "pwd");
-        assert!(s(end, "output").ends_with("Command output:\n/w/proj\r\n"), "{}", s(end, "output"));
+        assert!(s(end, "output").ends_with("Command output:\n/w/proj\n"), "{}", s(end, "output"));
         let msgs: Vec<String> = of(&st.events, "message").iter().map(|e| s(e, "text")).collect();
         assert_eq!(msgs, ["/w/proj"]);
     }

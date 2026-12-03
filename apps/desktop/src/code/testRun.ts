@@ -558,10 +558,15 @@ function playwright(lines: string[]): Found {
   // a row of the summary finds its own by the whole place: a title is not the test's alone (a flaky test of the same title in another
   // file has a heading too, and may come first)
   const headings = new Map<string, number>();
+  // a place that two headings give (a test that was flaky in one command's output and failed in another's, when one step ran both)
+  // names no one failure, and the output does not say where one command's report ends: a row of that place is given no lines
+  const twice = new Set<string>();
   for (let i = 0; i < lines.length; i++) {
     const heading = /^ {2}\d+\) (\S.*)$/.exec(unprefixed(lines[i]));
     const at = heading ? pwPlace(`    ${heading[1]}`) : null;
-    if (at !== null && !headings.has(at.place)) headings.set(at.place, i);
+    if (at === null) continue;
+    if (headings.has(at.place)) twice.add(at.place);
+    else headings.set(at.place, i);
   }
   // the places of the failing tests of each name: what the runner said is kept by name, so a name of two tests has none
   const places = new Map<string, Set<string>>();
@@ -609,7 +614,7 @@ function playwright(lines: string[]): Found {
         if (row === null) break;
         names.push(row.name);
         places.set(row.name, (places.get(row.name) ?? new Set<string>()).add(row.place));
-        const at = headings.get(row.place);
+        const at = twice.has(row.place) ? undefined : headings.get(row.place);
         if (at !== undefined) keep(wrong, row.name, messageFrom(lines, at + 1, /^ {2}\d+\) /));
       }
     }
@@ -865,8 +870,11 @@ function nextest(lines: string[]): Found {
     if (!fail) continue;
     names.push(nameOf(fail[1]));
     // the panic is under `stderr ───`; what `stdout ───` holds is the test binary's own `running 1 test` and its result
-    for (let j = i + 1; j < lines.length && !NEXTEST_STOP.test(unprefixed(lines[j])) && !/^[─]{5,}\s*$/.test(lines[j]); j++) {
-      if (/^\s*stderr ───\s*$/.test(lines[j])) {
+    for (let j = i + 1; j < lines.length; j++) {
+      // every line is read as the others are, without the prefix pnpm puts before each line of a package's run
+      const next = unprefixed(lines[j]);
+      if (NEXTEST_STOP.test(next) || /^[─]{5,}\s*$/.test(next)) break;
+      if (/^\s*stderr ───\s*$/.test(next)) {
         keep(wrong, nameOf(fail[1]), messageFrom(lines, j + 1, NEXTEST_STOP).filter((l) => !PANICKED.test(l)));
         break;
       }
@@ -925,7 +933,9 @@ export function readTestOutput(output: string | undefined, opts: { ok?: boolean;
     });
     return { kind: "failed", failed: sum((p) => p.failed), total: sum((p) => p.total), names, ...(wrong.length ? { wrong } : {}) };
   }
-  if (live.some((p) => p.fault)) return { kind: "unknown", why: "errors" };
+  // a run that did not finish counts though it ran no test: a Cypress run canceled before its first test, or a nextest run
+  // interrupted before its first ended, is no reason to read a run beside it (`cypress run; mocha`) as the pass of the whole
+  if (parts.some((p) => p.fault)) return { kind: "unknown", why: "errors" };
   if (opts.ok === false) return { kind: "unknown", why: "exit" };
   return { kind: "passed", passed: live.reduce<number | null>((n, p) => (n === null || p.passed === null ? null : n + p.passed), 0) };
 }

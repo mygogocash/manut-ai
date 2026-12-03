@@ -630,8 +630,14 @@ pub(crate) fn output_tail(text: &str) -> &str {
 /// In that order, because the masker knows the body of a private key only by the `BEGIN` line above it: a cut that falls
 /// inside a key's body leaves lines that no masker can tell from any other base64, so the text is masked while all of it is
 /// still there. The page masks what it keeps once more, which changes nothing in text that is already masked.
+///
+/// The text is masked as the page masks it, without its colour codes and with its line ends made `\n` (`masked` in
+/// `src/code/lane.ts`; the two places that read an end's `output`, the lane and the pull request linker, strip colour codes
+/// themselves). A key whose lines each stand between a colour code and its reset, or end in `\r\n`, is no key to a masker that
+/// has not done that, and the cut would then leave its body to a masker that cannot see where it began.
 pub(crate) fn printed_tail(text: &str) -> String {
-    output_tail(&mask_secrets(text)).to_string()
+    let plain = strip_ansi(text).replace("\r\n", "\n").replace('\r', "\n");
+    output_tail(&mask_secrets(&plain)).to_string()
 }
 
 /// A tool result's text: its `content` when that is a string, else the text of each of its blocks, one to a line.

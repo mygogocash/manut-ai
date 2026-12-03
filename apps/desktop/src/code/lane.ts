@@ -28,6 +28,11 @@ export interface LaneRecord {
   /** The test runs in flight (ids of `steps`) that a file began to change after, when there are any. What such a run says is of code
    *  that was already changing, so its end does not make the lane current: it ends as a run that a file changed after. */
   edited?: string[];
+  /** The ids of the other command steps in flight, those whose start did not read as a test run. A step's end may carry the whole
+   *  command, which can be a test run the start's was not (the shell cuts a step's detail short, and an ACP step with no line is titled
+   *  by its description), so a file that began to change while one of them ran must be known to have, or its result would make the
+   *  lane current though it never saw the change. Each goes when its step ends. */
+  shells?: string[];
   /** The person took a turn back at this time (ms), and none has started since. */
   revertedAt?: number;
   /** That rewind put the files back too. Rewind to before a turn (sessions/rewind.ts) puts the folder's files back before it
@@ -51,17 +56,19 @@ const text = (v: unknown): string => (typeof v === "string" ? v : "");
 /** `lane` after a file began to change: what the last run said is of older code, and so is what each run still in flight will say,
  *  since it began before the change and its output does not tell whether it saw it. The same object when this changes nothing. */
 function changed(lane: LaneRecord): LaneRecord {
-  const open = Object.keys(lane.steps).filter((id) => !lane.edited?.includes(id));
+  // every command in flight, not the test runs alone: one whose start did not read as a test run may be read as one at its end
+  const open = [...Object.keys(lane.steps), ...(lane.shells ?? [])].filter((id) => !lane.edited?.includes(id));
   if (lane.changed && open.length === 0) return lane;
   return { ...lane, changed: true, ...(open.length > 0 ? { edited: [...(lane.edited ?? []), ...open] } : {}) };
 }
 
-/** `lane` with test run `id` no longer in flight. */
+/** `lane` with command step `id` no longer in flight, and no mark of it left. */
 function without(lane: LaneRecord, id: string): LaneRecord {
   const { [id]: _done, ...steps } = lane.steps;
-  const { edited, ...rest } = lane;
-  const left = edited?.filter((k) => k !== id) ?? [];
-  return { ...rest, steps, ...(left.length > 0 ? { edited: left } : {}) };
+  const { edited, shells, ...rest } = lane;
+  const marked = edited?.filter((k) => k !== id) ?? [];
+  const others = shells?.filter((k) => k !== id) ?? [];
+  return { ...rest, steps, ...(marked.length > 0 ? { edited: marked } : {}), ...(others.length > 0 ? { shells: others } : {}) };
 }
 
 /** A step's output as the lane takes everything from it: without its colours and carriage returns, and with any key in it hidden by
@@ -124,7 +131,11 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       const id = text(ev.tool_id);
       const detail = text(ev.detail);
       // a step's `name` is the shell's own kind for it: a command is `terminal`, a file edit `patch`
-      if (ev.name === "terminal" && id && ownRun(detail, where)) return { ...lane, steps: { ...lane.steps, [id]: detail } };
+      if (ev.name === "terminal" && id) {
+        if (ownRun(detail, where)) return { ...lane, steps: { ...lane.steps, [id]: detail } };
+        // any other command is kept by its id alone, for its end may carry the command that makes it a test run (`shells`)
+        return lane.shells?.includes(id) ? lane : { ...lane, shells: [...(lane.shells ?? []), id] };
+      }
       return ev.name === "patch" ? changed(lane) : lane;
     }
     case "tool.diff":
@@ -138,10 +149,12 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       // step's end may carry the whole command, which is read in its place and may be a test run the start's was not
       const began = lane.steps[id];
       const command = text(ev.command) || began;
-      if (command === undefined || !runsTests(command)) return lane;
-      const rest = without(lane, id);
+      // the step is over whatever it was: a run that its end's command no longer reads as one (the shell cut that command short) is
+      // not left in flight, and a command kept by its id alone is in flight no more
+      const rest = began !== undefined || lane.shells?.includes(id) ? without(lane, id) : lane;
+      if (command === undefined || !runsTests(command)) return rest;
       // the whole command, read at the end, ran its tests in another folder: no run of the lane's
-      if (!ownRun(command, where)) return began === undefined ? lane : rest;
+      if (!ownRun(command, where)) return rest;
       // the person said no, so the command never ran: it is no test run, and an earlier result stands
       if (ev.declined === true) return rest;
       // masked once, as a whole, and read and kept from that (`masked`): the reading's names and wrong lines hold no key either
@@ -161,9 +174,9 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       // chat did not come back, and its line says so
       return lane.revertedAt === undefined ? lane : { ...lane, revertedAt: undefined, revertedFiles: undefined, backAt: now };
     case "turn.end":
-      // a run still in flight when its turn ended (Stop) has no end that counts
-      if (Object.keys(lane.steps).length === 0) return { ...lane, endedAt: now };
-      const { edited: _edited, ...rest } = lane;
+      // a run still in flight when its turn ended (Stop) has no end that counts, and no command is in flight after it
+      if (Object.keys(lane.steps).length === 0 && lane.shells === undefined && lane.edited === undefined) return { ...lane, endedAt: now };
+      const { edited: _edited, shells: _shells, ...rest } = lane;
       return { ...rest, steps: {}, endedAt: now };
     case "rewound":
       // the work the turn did is taken back, so what its tests said is of nothing that is there now

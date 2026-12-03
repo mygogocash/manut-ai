@@ -2004,6 +2004,27 @@ mod tests {
         assert!(out.ends_with(&after));
     }
 
+    /// The masker reads the text as the page's does, without colour codes and with `\n` line ends. A key whose lines each stand
+    /// between a colour code and its reset, or end in `\r\n`, is hidden before the cut as one printed plain, and what the end
+    /// carries has no colour code in it (the lane and the pull request linker strip them anyway).
+    #[test]
+    fn a_key_printed_with_colour_codes_and_carriage_returns_is_hidden_before_the_output_is_cut() {
+        // made up, as in the test above
+        let body = ["QUJD".repeat(16), "REVG".repeat(16), "R0hJ".repeat(16)];
+        let lines = ["-----BEGIN PRIVATE KEY-----".to_string(), body[0].clone(), body[1].clone(), body[2].clone(), "-----END PRIVATE KEY-----".to_string()];
+        let key = lines.iter().map(|l| format!("\u{1b}[32m{l}\u{1b}[39m")).collect::<Vec<_>>().join("\r\n");
+        let after = "ok\n".repeat((OUTPUT_TAIL - 150) / 3);
+        let long = format!("{}{key}\r\n{after}", "ok\n".repeat(OUTPUT_TAIL / 3));
+        let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!(long), false));
+        let out = s(&of(&st.events, "tool.end")[0], "output");
+        for line in &body {
+            assert!(!out.contains(line.as_str()), "{line}");
+        }
+        assert!(out.contains("••••") && !out.contains("PRIVATE KEY"), "{}", out.chars().take(200).collect::<String>());
+        assert!(!out.contains('\u{1b}') && !out.contains('\r'));
+        assert!(out.ends_with(&after));
+    }
+
     /// A mocha run prints its counts before its failures, so the end of a long one is not where its counts are. This one is
     /// a real run (mocha 12.0.3, forty tests failing: its counts are 12.6 KB from the end of 13.9 KB), the file
     /// `src/code/testRun.test.ts` reads the counts from. All of it goes with the step, so the page can read `40 failing`.

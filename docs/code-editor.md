@@ -1366,7 +1366,11 @@ not end in an error. Anything else the parser cannot read is Not confirmed. A fa
 status says, since `vitest run || true` hides it from the status and not from the output. A file that changes after a run makes
 its result old: the lane then says Not run yet, whatever the run said. So does a file that began to change while the run was
 still going: the run saw the code as it was when it began, and its output does not say whether it saw the edit, so its end does
-not make the lane current (the result is kept, and the Tests view says what it said).
+not make the lane current (the result is kept, and the Tests view says what it said). The lane keeps the id of every command in
+flight for this (`shells`), not only of those that read as a test run when they began, since a step's end may carry the command
+that makes it one (the shell cuts a step's detail short, and an ACP step with no line is titled by its description). A step's
+end always takes its step out, so a run whose end's command no longer reads as a test (an ACP end's command is capped at 4 KiB)
+is not left Running.
 
 The shell hands on the last 64 KiB of a command's output, with any key in it hidden first, with its step's `tool.end` (`output`), and the whole command line
 (`command`: the step's start cuts it to 160 characters, and a long folder before `pnpm test` would hide it), for Claude
@@ -1380,7 +1384,9 @@ the words the shell sends back for a Deny, Codex from its own `declined` status,
 status the agent then reports: a call it calls `completed` after the Deny is its word against the answer it was sent, and the
 step ends as failed and no test run, so it cannot replace an earlier result; that holds for a call whose updates never gave its
 line as well (the step's start was titled with `pnpm test`, which the page reads as a test run), which then ends as a refused
-command with no line and no output. The other order is not reconciled: an agent that reports a call finished while its card
+command with no line and no output. An allowed call of that shape ends the same way, with what it printed and its exit code,
+which the page reads by the title its start had, and a denied call still open when its turn ends ends declined with it. The
+other order is not reconciled: an agent that reports a call finished while its card
 still waits has its end handed on then, and a Deny that comes after takes nothing back (the end has been read, and the run it
 reports did happen). A command the agent stopped (`Command aborted`)
 was not refused: it ends as a failed step with that line as its output. An ACP command whose reported exit code is not 0
@@ -1394,7 +1400,9 @@ cited it; the protocol's page could not be read here, and the recorded streams d
 What reaches the page in `output` has had any key in it hidden by the shell's own masker (`mask_secrets`, the twin of the
 page's) before the cut to 64 KiB (`printed_tail`), in `command_end` for every agent and in the ACP adapter when it keeps what a
 call printed: the masker knows the body of a private key only by the `BEGIN` line above it, so masking after the cut would leave
-the lines of a key that the cut split. The page masks what it keeps again, which changes nothing in text that is masked. The
+the lines of a key that the cut split. The text is masked as the page masks it, without colour codes (`ESC [` to its final
+letter) and with `\r\n` and `\r` made `\n`, so what the end carries has neither; a key broken by an escape of another kind (a
+title, a hyperlink) is not hidden before the cut. The page masks what it keeps again, which changes nothing in text that is masked. The
 page's chat keeps only when a step ended and whether it worked, the lane keeps the masked, cut end in
 memory (above), and the one other reader, the pull request linker (`chatPull.ts`), looks in it for an address and keeps none of
 it, asking the host for one view of that address and no more. None of these writes the output to disk or sends it on. (The
@@ -1439,7 +1447,7 @@ nextest the subcommand is the first word that is no option and no option's value
 | mocha | the end of the spec reporter (dot, min, progress and list share it): `N passing (time)`, then `N pending` and `N failing` when there are some; each failure's title from the list after them, on one line or on several, joined with `>` | no `passing` line with its time (a line of the others alone is no summary), none passing and none failing, only pending, a run whose command ended in an error |
 | Playwright Test | the summary the list, line and dot reporters end with: one line for each kind (`failed`, `interrupted`, `flaky`, `skipped`, `did not run`, `passed (time)`) and the place of each failed test under its line, without the project's name or the file's. A flaky test passed on its retry and counts as passed, as Playwright's own exit status counts it | a test that did not run or was interrupted, an error outside any test, no summary at all (a spec file with a syntax error, "No tests found"), a line that only looks like one (`passed` with no time, `failed` with no test under it) |
 | `unittest` | `Ran N tests`, then `OK` or `FAILED (failures=, errors=, skipped=, expected failures=, unexpected successes=)`; each `FAIL:` or `ERROR:` header under a line of `=` names a test. A test that raised or could not be imported counts as failed, an unexpected success is a failure (as unittest's own verdict makes it), a skipped test or an expected failure is neither passed nor failed | `Ran 0 tests` with `OK` (Python before 3.12) or `NO TESTS RAN`, every test skipped, a `Ran` line with no verdict after it |
-| Cypress | the table that ends `cypress run`: its last row totals every spec, `✔  All specs passed!` or `✖  1 of 2 failed (50%)`, then the time and the counts under Tests, Passing, Failing, Pending and Skipped (a dash for none). A failing test is named, and what was wrong quoted, from a spec's own epilogue, which is mocha's: the mocha counts between a run's `(Run Starting)` banner and its table are the table's own and are not counted a second time, while a mocha run before the banner or after the table is a run of its own, and counts. A run that was canceled (`-  The run was canceled`, with the counts of the specs that ran) did not finish: it is a failure when a test in it failed, and Not confirmed when none did, and its specs' mocha lines are dropped like any run's | a canceled run that failed no test, a table whose tests were all pending, the row of one spec in its box, no table at all; a spec that could not run is a failed run with no count |
+| Cypress | the table that ends `cypress run`: its last row totals every spec, `✔  All specs passed!` or `✖  1 of 2 failed (50%)`, then the time and the counts under Tests, Passing, Failing, Pending and Skipped (a dash for none). A failing test is named, and what was wrong quoted, from a spec's own epilogue, which is mocha's: the mocha counts between a run's `(Run Starting)` banner and its table are the table's own and are not counted a second time, while a mocha run before the banner or after the table is a run of its own, and counts. A run that was canceled (`-  The run was canceled`, with the counts of the specs that ran) did not finish: it is a failure when a test in it failed, and Not confirmed when none did, and its specs' mocha lines are dropped like any run's; one canceled before its first test still makes a mocha pass beside it Not confirmed, and alone it reads as no tests | a canceled run that failed no test, a table whose tests were all pending, the row of one spec in its box, no table at all; a spec that could not run is a failed run with no count |
 | ava | the lines that end a run, one for each kind of outcome, indented two spaces: `2 tests passed` (or, when any failed, `1 test failed` and `1 lifecycle function failed`), `1 known failure`, `1 test skipped`, `1 test todo`, and last what makes a pass a failure. A failed test is named from its `✘ [fail]: title` line, and what was wrong quoted from the account that follows its rule. ava counts the tests that passed only when none failed, so a failed run has no total | an unhandled rejection, an uncaught exception, a test left pending by a timeout or a failure in a file that was not rerun, beside tests that passed; tests all skipped; a count that is not at two spaces |
 | `deno test` | the one line that ends a run, `ok \| 2 passed \| 0 failed \| 1 ignored (1ms)` or `FAILED \| 1 passed \| 1 failed (13ms)`; a test with steps counts the tests and not its steps. A failed test is named under `FAILURES` (a failed step after its test, `test > step`) and what was wrong quoted from under `ERRORS` | every test filtered out or ignored, no summary line (no test module found, a run that did not compile); a `FAILED` line with no failed test is a failure with no count |
 | `cargo nextest` | `Summary [   0.009s] 2 tests run: 1 passed, 1 failed, 1 skipped`, where `exec failed` and `timed out` count as failed and a flaky test that passed on its retry counts as passed, as nextest's own exit status counts it. A failing test is named from its `FAIL [...]` line, and its panic quoted from under `stderr` | no test chosen (`0 tests run`), a run cut short with nothing failed (`1/3 tests run`: interrupted, so whatever passed is no pass of the whole), the output of `cargo test`, which cargo's reader reads and nextest's does not |
@@ -1453,7 +1461,8 @@ and a function's with its name alone, so a test is matched to its details by the
 (the same function in two files, which pytest heads alike) is given none rather than the other test's. Playwright's are found
 by the test's whole place, its project, file and position and title (a flaky test of the same title in another file has a heading
 too), and ava's by the account whose title is the test's own name before one that only begins it; where two failing tests of one
-run share a name, neither is given lines.
+run share a name, neither is given lines, and nor is a place that two headings give (a test flaky in one command's report and
+failing in the next's, when one output holds both: it does not say where one report ends).
 
 pnpm's package prefix (`apps/web test: `) is taken off each line of these seven first, so the runs of a workspace add up.
 Mocha prints its counts before its list of failures. The shell's 8 KiB used to push them out of a long list and leave the run

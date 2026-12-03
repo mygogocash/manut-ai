@@ -219,6 +219,40 @@ describe("what a lane learns from its events", () => {
     expect(feed([{ event: "rewound" }], feed([start("t1", "pnpm test"), start("e1", "a.ts +1", "patch")])).edited).toBeUndefined();
   });
 
+  it("knows a command that its end reads as a test run was in flight when a file began to change, though its start read as none", () => {
+    // an ACP step with no line is titled by its description, and the command comes with its end
+    const checks = (change: Ev[]) => feed([start("s1", "Run project checks"), ...change, { ...end("s1", true, out("vitest-pass")), command: "pnpm test" }]);
+    const lane = checks([start("e1", "a.ts +3 -1", "patch")]);
+    expect(testState(lane)).toBe("stale");
+    expect(laneStatus(laneFactsOf({ status: "running" }, lane, false, 0))).not.toBe("checked");
+    expect(lane.run?.read).toEqual({ kind: "passed", passed: 2 });
+    // no mark of it is left behind
+    expect(lane.edited).toBeUndefined();
+    expect(lane.shells).toBeUndefined();
+    // a change that finished before the step began is no reason: the run saw it
+    expect(testState(feed([start("e1", "a.ts +3 -1", "patch"), start("s1", "Run project checks"), { ...end("s1", true, out("vitest-pass")), command: "pnpm test" }]))).toBe("passed");
+    // a command that is no test run leaves the record as it was, and no mark, whether or not a file changed while it ran
+    const base = feed(ran("pnpm test", true, out("vitest-pass")));
+    expect(feed([start("s2", "pnpm build"), { ...end("s2", true, "built"), command: "pnpm build" }], base)).toEqual(base);
+    const built = feed([start("s2", "pnpm build"), start("e1", "a.ts +3 -1", "patch"), { ...end("s2", true, "built"), command: "pnpm build" }], base);
+    expect([built.edited, built.shells]).toEqual([undefined, undefined]);
+    // a command still in flight when its turn ends, or the lane is rewound, leaves nothing either
+    const open = feed([start("s1", "ls"), start("e1", "a.ts +3 -1", "patch")]);
+    expect([open.edited, open.shells]).toEqual([["s1"], ["s1"]]);
+    for (const ev of [{ event: "turn.end", outcome: "interrupted" }, { event: "rewound" }]) {
+      const after = feed([ev], open);
+      expect([after.edited, after.shells], ev.event).toEqual([undefined, undefined]);
+    }
+  });
+
+  it("does not leave a test run in flight when its end's command, cut short, no longer reads as one", () => {
+    // ACP puts the normalized `pnpm test` on the step's start and caps the command it puts on its end
+    const lane = feed([start("t1", "pnpm test"), { ...end("t1", true, out("vitest-pass")), command: "te" }]);
+    expect(lane.steps).toEqual({});
+    expect(testState(lane)).toBe("none");
+    expect(lane.run).toBeUndefined();
+  });
+
   it("takes a rewound turn's results away, and says it was reverted until the next turn starts", () => {
     const rewound = feed([...ran("pnpm test", true, out("vitest-pass")), { event: "rewound" }]);
     expect(testState(rewound)).toBe("none");
