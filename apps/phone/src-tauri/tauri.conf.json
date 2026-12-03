@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Manut AI",
   "version": "0.1.0",
-  "identifier": "xyz.manut.ios",
+  "identifier": "co.gogocash.gogocode",
   "build": {
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"
@@ -37,7 +37,8 @@
     "category": "Productivity",
     "shortDescription": "Watch your Mac's work and answer what it asks",
     "iOS": {
-      "minimumSystemVersion": "17.0"
+      "minimumSystemVersion": "17.0",
+      "developmentTeam": "N66J8AA6TA"
     }
   }
 }

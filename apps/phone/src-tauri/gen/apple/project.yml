@@ -1,6 +1,6 @@
 name: manut-phone
 options:
-  bundleIdPrefix: xyz.manut.ios
+  bundleIdPrefix: co.gogocash.gogocode
   deploymentTarget:
     iOS: 17.0
 fileGroups: [../../src]
@@ -11,7 +11,7 @@ settingGroups:
   app:
     base:
       PRODUCT_NAME: Manut AI
-      PRODUCT_BUNDLE_IDENTIFIER: xyz.manut.ios
+      PRODUCT_BUNDLE_IDENTIFIER: co.gogocash.gogocode
 targetTemplates:
   app:
     type: application

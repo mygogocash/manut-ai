@@ -43,8 +43,10 @@ Practice mode only, and the tour builds for the dev API. Nothing here signs the 
 
 ## What waits for the owner's Apple account (item 243)
 
-- **The team ID and signing.** Nothing here names a team; the Simulator needs none. The App ID the owner registers is
-  the app's bundle ID, `xyz.manut.ios` (`docs/owner-setup.md`, step 3).
+- **Signing.** The app ships as the next iPhone version of GoSpark's App Store record (the owner, 3 Dec 2026): bundle
+  ID `co.gogocash.gogocode`, team `N66J8AA6TA` (GOGO HOLDING (THAILAND)), in `tauri.conf.json`; the Simulator needs
+  neither. That App ID has Sign in with Apple today; the owner turns on Push Notifications and Associated Domains
+  (`docs/owner-setup.md`, step 3). The first upload's version must be above GoSpark's 1.1.1.
 - **Passkeys.** The associated-domains entitlement (`webcredentials:` the API's host), `apple-app-site-association` on
   manut.xyz naming the app by team ID, and a small Swift plugin answering `create` and `get` through
   AuthenticationServices in place of `noPasskeysYet`. Until then a pairing stops with `no_passkeys` before the code is
