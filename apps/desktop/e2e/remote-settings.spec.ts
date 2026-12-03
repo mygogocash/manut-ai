@@ -151,7 +151,7 @@ test("What this machine is for starts as Anything, and keeps each choice and eac
 
   await kind("Only when picked by name").click();
   await expect(kind("Only when picked by name")).toHaveAttribute("aria-checked", "true");
-  await expect(role).toContainText("Freest machine never picks this machine.");
+  await expect(role).toContainText("This machine reports this choice to paired devices. The choice does not restrict new work from afar in this build.");
   await expect(page.getByTestId("machine-role-pick")).toHaveCount(0);
   expect(await stored()).toBe(JSON.stringify({ kind: "named" }));
 
@@ -229,6 +229,66 @@ test("a project of the role that this machine no longer lists is named, and a ch
   await expect(role.getByRole("checkbox", { name: "till", exact: true })).not.toBeChecked();
   await expect(page.getByTestId("machine-role-kind").getByRole("radio", { name: "These projects only" })).toHaveAttribute("aria-checked", "true");
   expect(await stored()).toBe(roleOf());
+});
+
+test("a failed project read keeps the inventory, and only the newest read can replace it", async ({ page }) => {
+  await page.addInitScript((folder) => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.setItem("manut.term.folders", JSON.stringify({ collapsed: [], order: [], added: [folder] }));
+    localStorage.setItem("manut.remote.role", JSON.stringify({ kind: "projects", projects: [] }));
+  }, FOLDERS[0]);
+  await page.goto("/");
+  await openRemoteSettings(page);
+  const role = page.getByTestId("machine-role");
+  const shop = role.getByRole("checkbox", { name: "shop-site" });
+  const retry = role.getByRole("button", { name: "Retry" });
+  await expect(shop).toBeEnabled();
+
+  // Delay only the project hash, so each focus or retry can settle independently.
+  const queue = await page.evaluateHandle((prefix) => {
+    const pending: ((ok: boolean) => Promise<void>)[] = [];
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    crypto.subtle.digest = (algorithm, data) => {
+      if (!new TextDecoder().decode(data).startsWith(prefix)) return digest(algorithm, data);
+      return new Promise((resolve, reject) => pending.push(async (ok) => {
+        if (ok) resolve(await digest(algorithm, data));
+        else reject(new Error("Project read failed"));
+      }));
+    };
+    return pending;
+  }, "/Users/demo/");
+  const waitForRead = (count: number) => expect.poll(() => queue.evaluate((pending) => pending.length)).toBe(count);
+  const settle = (index: number, ok: boolean) => queue.evaluate(async (pending, args) => {
+    await pending[args.index](args.ok);
+    await new Promise(requestAnimationFrame);
+  }, { index, ok });
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+  await focus();
+  await waitForRead(1);
+  await settle(0, false);
+  await expect(role.getByRole("alert")).toHaveText("Could not read this machine's projects.");
+  await expect(shop).toBeDisabled();
+  await expect(role).not.toContainText("This machine lists no projects yet");
+
+  await retry.click();
+  await waitForRead(2);
+  await focus();
+  await waitForRead(3);
+  await page.evaluate(async (folder) => {
+    const { setFolderPrefs } = await import("/src/sessions/folders.ts" as string) as typeof import("../src/sessions/folders");
+    setFolderPrefs({ collapsed: [], order: [], added: [folder] });
+    window.dispatchEvent(new Event("focus"));
+  }, FOLDERS[1]);
+  await waitForRead(4);
+  await settle(3, true);
+  const till = role.getByRole("checkbox", { name: "till" });
+  await expect(till).toBeEnabled();
+  await settle(1, true);
+  await settle(2, false);
+  await expect(till).toBeEnabled();
+  await expect(shop).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
 });
 
 for (const theme of ["light", "dark"] as const) {

@@ -12,7 +12,7 @@ const shop: RoleProject = { id: "shop-id", name: "Shop website" };
 const till: RoleProject = { id: "till-id", name: "Till" };
 const old: RoleProject = { id: "old-id", name: "Old shop" };
 const only = (...projects: RoleProject[]): MachineRole => ({ kind: "projects", projects });
-const props = (over: Partial<RoleViewProps> = {}): RoleViewProps => ({ role: ANYTHING, listed: [shop, till], failed: false, onKind: vi.fn(), onTick: vi.fn(), ...over });
+const props = (over: Partial<RoleViewProps> = {}): RoleViewProps => ({ role: ANYTHING, listed: [shop, till], failed: false, readFailed: false, onRetry: vi.fn(), onKind: vi.fn(), onTick: vi.fn(), ...over });
 
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);
@@ -50,10 +50,10 @@ describe("What this machine is for", () => {
     expect((p.onKind as ReturnType<typeof vi.fn>).mock.calls).toEqual([["projects"], ["named"]]);
   });
 
-  it("says plainly what picking by name does and does not do, with no project list", () => {
+  it("explains how this build handles the named role, with no project list", () => {
     const p = props({ role: { kind: "named" } });
     expect(radios(p).map((r) => r.props["aria-checked"])).toEqual([false, false, true]);
-    expect(words(p)).toContain("Freest machine never picks this machine. New work from afar starts here only when a person names this machine.");
+    expect(words(p)).toContain("This machine reports this choice to paired devices. The choice does not restrict new work from afar in this build.");
     expect(byId(p, "machine-role-pick")).toHaveLength(0);
     expect(words(p)).not.toContain("Projects this machine is for");
   });

@@ -39,7 +39,13 @@ export const ANYTHING: MachineRole = Object.freeze({ kind: "any" });
 const NAMED: MachineRole = Object.freeze({ kind: "named" });
 
 type Store = Pick<globalThis.Storage, "getItem" | "setItem">;
-const browserStore = (): Store | undefined => (typeof localStorage === "undefined" ? undefined : localStorage);
+function browserStore(): Store | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
 
 /** A role from what was kept. Anything not understood is Anything; within "These projects only", an entry that is not a project is left out
  *  and so are repeats and every project past the twentieth, so a hand-edited record can only narrow. */

@@ -38,6 +38,16 @@ it("reads as Anything when nothing is kept, and when what is kept is not a role 
   expect(readRole(blocked.store)).toEqual(ANYTHING);
 });
 
+it("uses the fallback when the browser denies access to storage itself", () => {
+  vi.stubGlobal("localStorage", storage().store);
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() { throw new DOMException("blocked", "SecurityError"); },
+  });
+  expect(readRole()).toBe(ANYTHING);
+  expect(writeRole(only(shop))).toBe(false);
+});
+
 it("keeps each of the three roles under manut.remote.role and reads it back as written", () => {
   expect(ROLE_KEY).toBe("manut.remote.role");
   for (const role of [ANYTHING, { kind: "named" } as const, only(shop, till), only()]) {
