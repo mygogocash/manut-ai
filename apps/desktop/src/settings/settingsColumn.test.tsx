@@ -10,7 +10,7 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { parseCss, type CssRule } from "../theme/cssRules";
 import { Modes } from "../ui/Modes";
-import { APP_PAGES, EVERYDAY_PAGES, HOOD_PAGES, inHood } from "./pages";
+import { APP_PAGES, EVERYDAY_PAGES, HOOD_PAGES, inHood, LIST_ICON } from "./pages";
 
 const SRC = join(__dirname, "..");
 const read = (f: string) => readFileSync(join(SRC, f), "utf8");
@@ -69,11 +69,33 @@ describe("Settings' list", () => {
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-remote", "settings-nav-machines", "settings-nav-bots", "settings-nav-people", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    // Practice's own shop is the person's, so its Permission is listed after its People (item 232)
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-remote", "settings-nav-machines", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
-    // every page's icon is its own
+    // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);
     expect(new Set(icons).size).toBe(icons.length);
+    const all = [...icons, ...Object.values(LIST_ICON)];
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("lists Permission for a shop the person owns, and not for one they help at, where a link to it opens General (item 232)", async () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const { getStore } = await import("../state/store");
+    const { HELPED_SHOP, OWN_SHOP } = await import("../runtime/mock/shops");
+    const owned = renderToString(<Settings page="consent" onClose={noop} />);
+    expect(nav(owned)).toMatch(/class="on" aria-current="page" data-testid="settings-nav-consent"/);
+    expect(owned).toContain('data-testid="settings-page-consent"');
+    await getStore().actions.switchShop(HELPED_SHOP);
+    try {
+      expect(getStore().getState().shops.current).toBe(HELPED_SHOP);
+      const helped = renderToString(<Settings page="consent" onClose={noop} />);
+      expect(nav(helped)).not.toContain("settings-nav-consent");
+      expect(helped).toContain('data-testid="settings-page-general"');
+      expect(helped).not.toContain('data-testid="consent"');
+    } finally {
+      await getStore().actions.switchShop(OWN_SHOP);
+    }
   });
 
   it("opens the hood by itself when a link names one of its pages, with that page chosen", () => {

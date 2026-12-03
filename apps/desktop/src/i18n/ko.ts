@@ -26,6 +26,7 @@ import { cn } from "./ko/cn";
 import { codevisit } from "./ko/codevisit";
 import { computer } from "./ko/computer";
 import { conn } from "./ko/conn";
+import { consent } from "./ko/consent";
 import { cont } from "./ko/cont";
 import { copy } from "./ko/copy";
 import { ctl } from "./ko/ctl";
@@ -205,6 +206,7 @@ export const ko: Record<Key, string> = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,

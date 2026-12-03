@@ -188,6 +188,10 @@ describe("each page that is the owner's, viewing the shop the person helps at", 
     expect(await refusal(host.handle("connections.list", {}))).toEqual({ code: "owner_only", message: t("conn.err.ownerOnly") });
     expect(await refusal(host.handle("google.status", {}))).toMatchObject({ code: "owner_only" });
     expect(await refusal(host.handle("people.list", {}))).toMatchObject({ code: "owner_only" });
+    // the shop's consent to cloud work: neither read nor given nor taken back (item 232)
+    expect(await refusal(host.handle("consent.read", {}))).toEqual({ code: "owner_only", message: t("consent.err.ownerOnly") });
+    expect(await refusal(host.handle("consent.set", { shop: SHOP_B.id, cloudWork: true }))).toEqual({ code: "owner_only", message: t("consent.err.ownerOnly") });
+    expect(await refusal(host.handle("consent.set", { shop: SHOP_B.id, cloudWork: false }))).toEqual({ code: "owner_only", message: t("consent.err.ownerOnly") });
     // past work, the activity log, the routines' list and Buddy's threads have nothing the helper's session could read
     expect(await host.handle("jobs.list", {})).toEqual({ jobs: [] });
     expect(await host.handle("activity.list", {})).toEqual({ events: [], keptMonths: null });
