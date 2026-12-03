@@ -20,7 +20,8 @@
 import { NoKeychain, type CacheStore } from "./cache";
 
 interface FetchInit {
-  method: "GET" | "POST" | "DELETE";
+  /** A PUT reaches only the shop's consent: the shell refuses one to any other path (api_link.rs, `PUT_PATHS`). */
+  method: "GET" | "POST" | "PUT" | "DELETE";
   headers: Record<string, string>;
   body?: string;
 }
