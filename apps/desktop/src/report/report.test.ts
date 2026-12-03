@@ -211,6 +211,6 @@ describe("the counters in the report (item 212)", () => {
   });
 
   it("has no em-dash and no emoji", () => {
-    expect(measuresLines(reading()).join("\n")).not.toMatch(/—|[\u{1F300}-\u{1FAFF}]/u);
+    expect(measuresLines(reading()).join("\n")).not.toMatch(/\u2014|[\u{1F300}-\u{1FAFF}]/u);
   });
 });
