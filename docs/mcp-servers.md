@@ -13,7 +13,8 @@ Claude Code's into added accounts.
 What is still missing is a way to add a server from the app. Today each agent has its own command (`claude mcp add`,
 `codex mcp add`, `gemini mcp add`), its own file and its own format, so a server added for one agent is missing in the
 next. A shop owner will not type any of them. This item gives the app one list of its own: a server is added once, on
-Settings › MCP and Skills, and every agent the app starts gets it.
+Settings › MCP and Skills, and the agents the app starts get it. Slice a keeps the list and hands it to no agent; slice b
+hands it to Claude Code, Codex and ACP agents, and the others later (see "How each agent gets them").
 
 ## What a person sees
 
@@ -29,10 +30,14 @@ Settings › MCP and Skills gets a section at the top, **Manut AI's servers**, a
     items): to change either, add a new server and remove the old one.
   - **What it is**: *A program on this Mac* (the program, by an absolute path or a name found on `PATH`, and its
     arguments, one per line), or *An address* (an `https://` address; plain `http://` only for this Mac's own
-    `localhost`).
+    `localhost`; a square bracket only as an IPv6 address has one, around the whole host). A name is looked for in
+    absolute `PATH` folders only: an entry such as `.` is read against whichever folder the app was started in, so a
+    program found through it would be a relative path in disguise.
   - **Secret values**: for a program, environment variables (a name and a value each); for an address, headers (a name
     and a value each) or one bearer token. The form says that a key belongs here, not in the arguments or the address.
-    A saved value is never shown again: the field shows that one is kept, and typing a new one replaces it.
+    A saved value is never shown again: the field shows that one is kept, and typing a new one replaces it. The name
+    `bearer` is the one secret of a bearer token (its keychain account is `<server>/bearer`), so a header may not take
+    it, and a header and a token can never share an item.
 - Each server's row shows its name, what it is (a program by the name or path typed; an address by its host alone, since
   a path or query is where a key may have been put), the names of its secrets, a switch (on for every agent, or off), and
   what the last chat of each agent said of it (connected, failed, needs sign-in), as the agents' own lists already do
@@ -51,7 +56,10 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
 
 - **The list**: `~/.manut/mcp/servers.json`, mode 0600 in a 0700 folder, written only by the shell, as a new file put in
   place by a rename so that a crash never leaves half of one. Each entry holds the name, what it is, the program and its
-  arguments or the address, the names of its secrets, the switch, and when it was added and changed.
+  arguments or the address, the names of its secrets, the switch, and when it was added and changed. The list is read back
+  as the person's own, so `~/.manut` and `~/.manut/mcp` must be real folders this account owns: one that is a link or that
+  another account owns is not read and not written. One that exists with access for the group or others is closed to them
+  on the next save (access is only taken away, never given: a folder the person made read-only stays so).
 - **The secret values**: the macOS keychain, one generic password item each (service `xyz.manut.desktop.mcp`, account
   `<server name>/<secret name>`), through the keychain helpers `api_link.rs` already has. Never in the file, the page,
   a log, a test or a command line.
@@ -61,12 +69,19 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
 - **What a refusal says**: the part of the form it is about, a short code the page has words for in every language, and
   what it names (an agent, or the number of a secret's row); never text the person typed, since a key typed into the
   wrong field must not come back in an error.
-- **A file that cannot be trusted**: one that is a link, over 1 MiB, of another version, or holding an entry that fails
-  the shell's checks (`mcp_servers.rs`) is unreadable, and nothing writes it: an older app must not lose what a newer one
-  wrote, and an entry put there by hand must not be dropped by the next save or handed on unchecked. The page says so and
-  offers nothing to add.
+- **A file that cannot be trusted**: one that is a link, owned by another account, in a folder that is a link or that
+  another account owns, over 1 MiB, of another version, or holding an entry that fails the shell's checks
+  (`mcp_servers.rs`) is unreadable, and nothing writes it: an older app must not lose what a newer one wrote, and an
+  entry put there by hand must not be dropped by the next save or handed on unchecked. The page says so and offers
+  nothing to add.
 - **Limits**: 50 servers; a name up to 40, a program up to 1024 and an address up to 2048 characters; up to 64 arguments
-  of up to 4096 characters each; up to 16 secrets, each name up to 64 characters and each value up to 8 KiB.
+  of up to 4096 characters each; up to 16 secrets, each name up to 64 characters and each value up to 8 KiB. The file
+  itself may not pass 1 MiB. Each field is within its own limit, so only many large entries together can reach it, and the
+  save that would is refused before anything is changed (the list as it would be kept is made first): a list written and
+  then found too big to read would stop every later change.
+- **A save that fails part of the way**: the keychain is written first and the file last, so the list is never changed by
+  a save that fails, but a secret value that replaced another cannot be put back (no value is ever read out of the
+  keychain). The words for a keychain or file failure say so: the list was not changed, but some secret values may have been.
 
 ## How each agent gets them
 
@@ -110,13 +125,17 @@ Each slice is its own pull request, with its tests.
   commands to list, add, change, switch and remove a server, the page getting no secret value; on the page, the section,
   the form, the rows, the four dictionaries, the unit tests and a browser spec against a stand-in list. A server added
   here is kept and shown, and the section says that agents get it from slice b. The section is hidden behind the
-  Developer switch until then, and the keychain items are tested for real only in CI (the tests named `keychain`).
+  Developer switch until then. The real keychain is tested only in CI's macOS legs (the test named `keychain`), which run
+  on the push to alpha, after the merge; everything else about the keychain is tested against an in-memory vault.
 - **b. Handing them on** (after item 261): Claude Code, Codex and ACP agents, each with tests that no secret value is
   ever on a command line, in a log or sent to the page. Slice b also:
   - takes out what slice a added only to keep the section off: the switch (`appServersSwitch.ts`), its row in
     Developer (`AppServersRow.tsx`), its line in the settings search, the `dev.appServers*` words and the `mcp.app.later`
     note;
   - checks each entry again with `mcp_servers.rs`'s own checks at the moment it is handed on, since an agent with file
-    tools could have edited `servers.json`, and reads the secrets from the keychain only then;
+    tools could have edited `servers.json`, and reads the secrets from the keychain only then. It also checks that
+    `~/.manut`, `~/.manut/mcp` and the file are closed to others, since slice a closes a folder only when it writes (a
+    person who never saves again keeps a folder as it was). Slice a already refuses a folder or file that another account
+    owns, whenever it reads;
   - adds the servers a project has of its own (its `.mcp.json`) to what a name must be new to: slice a reads no project,
     so its name check does not know them.

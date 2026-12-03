@@ -293,7 +293,8 @@ impl Vault for SystemVault {
 }
 
 /// What each command needs of this computer, given in so the tests need none of it: the person's home, the keychain, the names
-/// the agents' own lists hold, whether a program can be run, the clock, and whether this build keeps the list at all.
+/// the agents' own lists hold, whether a program can be run, whether a folder or file is the account's own, the clock, and
+/// whether this build keeps the list at all.
 pub struct Context {
     pub home: PathBuf,
     pub vault: Box<dyn Vault + Send + Sync>,
@@ -301,6 +302,9 @@ pub struct Context {
     pub agents: Box<dyn Fn() -> Vec<(String, String)> + Send + Sync>,
     /// Whether a program (an absolute path or a bare name) can be run here.
     pub runnable: Box<dyn Fn(&str) -> bool + Send + Sync>,
+    /// Whether the account the app runs as owns a folder or file. A test cannot make a folder that another account owns, so it
+    /// says so here.
+    pub mine: Box<dyn Fn(&std::fs::Metadata) -> bool + Send + Sync>,
     pub now: Box<dyn Fn() -> u64 + Send + Sync>,
     pub available: bool,
 }
@@ -314,6 +318,7 @@ impl Context {
             vault: Box::new(SystemVault),
             agents: Box::new(move || agent_names(&agents_home, &|k| std::env::var(k).ok())),
             runnable: Box::new(runnable_here),
+            mine: Box::new(is_mine),
             now: Box::new(crate::lane::now_secs),
             available: cfg!(target_os = "macos"),
         }
@@ -341,8 +346,15 @@ fn runnable_here(program: &str) -> bool {
     if Path::new(program).is_absolute() {
         return crate::accounts::is_program_file(Path::new(program));
     }
-    let dirs = crate::accounts::search_dirs(&|k| std::env::var(k).ok(), os);
+    let dirs = absolute_only(crate::accounts::search_dirs(&|k| std::env::var(k).ok(), os));
     crate::accounts::resolve(program, &dirs, crate::accounts::is_program_file, os).is_some()
+}
+
+/// The search folders that are absolute. A `PATH` entry such as `.` is read against whichever folder the app was started in, so a
+/// program found through it would be a relative path in disguise, and a relative path is refused: a lane's files must never stand
+/// in for a program (`docs/mcp-servers.md`, "How each agent gets them").
+fn absolute_only(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    dirs.into_iter().filter(|d| d.is_absolute()).collect()
 }
 
 // ---- the checks -------------------------------------------------------------------------------------------------------
@@ -427,6 +439,9 @@ pub fn check_address(address: &str) -> Checked {
     };
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
+    if !host_brackets_ok(authority) {
+        return Err(no("address", "bad"));
+    }
     match crate::api_link::checked_url(&format!("{scheme}://{authority}/v1/x")) {
         Ok(()) => {}
         Err("plain http off this computer") => return Err(no("address", "plain_http")),
@@ -437,6 +452,18 @@ pub fn check_address(address: &str) -> Checked {
         return Err(no("address", "bad"));
     }
     Ok(())
+}
+
+/// Whether an authority (`host`, `host:port`, `[v6]` or `[v6]:port`) uses square brackets only as an IPv6 address does: a pair around
+/// the whole host. `api_link::checked_url`, which the rest of the address goes through, lets a bracket pass anywhere in a host, so
+/// `https://example].com` would be kept as an address no client can reach.
+fn host_brackets_ok(authority: &str) -> bool {
+    match authority.strip_prefix('[') {
+        Some(rest) => rest
+            .split_once(']')
+            .is_some_and(|(v6, after)| !v6.contains('[') && (after.is_empty() || after.strip_prefix(':').is_some_and(|port| !port.contains(['[', ']'])))),
+        None => !authority.contains(['[', ']']),
+    }
 }
 
 /// An environment variable's name: letters, digits and `_`, not starting with a digit.
@@ -452,8 +479,8 @@ fn header_name_ok(name: &str) -> bool {
     name.len() <= MAX_SECRET_NAME && chars.next().is_some_and(|c| c.is_ascii_alphanumeric()) && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-/// The names of a server's secrets: for a program, valid environment variable names; for an address, valid header names, or
-/// exactly the one [`BEARER`]; none twice (headers are one name whatever their case).
+/// The names of a server's secrets: for a program, valid environment variable names; for an address, valid header names other than
+/// [`BEARER`], or exactly the one [`BEARER`]; none twice (headers are one name whatever their case).
 pub fn check_secret_names(kind: Kind, bearer: bool, names: &[String]) -> Checked {
     if names.len() > MAX_SECRETS {
         return Err(no("secrets", "too_many"));
@@ -467,6 +494,11 @@ pub fn check_secret_names(kind: Kind, bearer: bool, names: &[String]) -> Checked
                 let row = (i + 1).to_string();
                 if !(if env { env_name_ok(name) } else { header_name_ok(name) }) {
                     return Err(no("secrets", if env { "env_name" } else { "header_name" }).with(row));
+                }
+                // A header named like the one secret of a bearer token would share its keychain account (`<server>/bearer`), so a
+                // change from headers to a token that did not complete could leave the token as the header's value.
+                if !env && name.eq_ignore_ascii_case(BEARER) {
+                    return Err(no("secrets", "header_reserved").with(row));
                 }
                 let same = |other: &String| if env { other == name } else { other.eq_ignore_ascii_case(name) };
                 if names[..i].iter().any(same) {
@@ -511,23 +543,41 @@ fn file(home: &Path) -> PathBuf {
     dir(home).join("servers.json")
 }
 
-fn is_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+/// Whether the account the app runs as owns what `meta` describes. A folder or file that another account owns is one that
+/// account can change, so a list found in it is not the person's own.
+#[cfg(unix)]
+fn is_mine(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    meta.uid() == unsafe { libc::geteuid() }
 }
 
-/// The list as saved: none when there is no file yet, and `None` when the file cannot be trusted (a link, in a folder that is
-/// a link, too big, not this version's format, an entry that fails [`entry_ok`], two entries of one name).
-fn load(home: &Path) -> Option<Vec<Entry>> {
-    if is_link(&home.join(".manut")) || is_link(&dir(home)) {
-        return None;
+#[cfg(not(unix))]
+fn is_mine(_meta: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// The list as saved: none when there is no file yet, and `None` when the file cannot be trusted (a link, or in a folder that is
+/// a link or that another account owns, too big, not this version's format, an entry that fails [`entry_ok`], two entries of
+/// one name).
+fn load(cx: &Context) -> Option<Vec<Entry>> {
+    // The two folders the list sits in must be real folders of this account's. One that is not there yet only means that nothing
+    // was saved.
+    for folder in [cx.home.join(".manut"), dir(&cx.home)] {
+        match std::fs::symlink_metadata(&folder) {
+            Ok(m) if m.file_type().is_symlink() || !m.is_dir() || !(cx.mine)(&m) => return None,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
     }
-    let path = file(home);
+    let path = file(&cx.home);
     let meta = match std::fs::symlink_metadata(&path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
         Err(_) => return None,
     };
-    if !meta.is_file() || meta.len() > FILE_MAX {
+    if !meta.is_file() || !(cx.mine)(&meta) || meta.len() > FILE_MAX {
         return None;
     }
     let parsed: Stored = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
@@ -540,17 +590,51 @@ fn load(home: &Path) -> Option<Vec<Entry>> {
 
 static TEMP: AtomicU64 = AtomicU64::new(0);
 
-/// Writes the list whole: a new file made for this account only (0600) in a folder of the app's own (0700), put in place by a
-/// rename, so a crash leaves the old file or the new and never half of one. Never through a link.
-fn store(home: &Path, servers: &[Entry]) -> Result<(), String> {
-    crate::lane::own_dir(&home.join(".manut"))?;
-    let folder = dir(home);
-    crate::lane::own_dir(&folder)?;
+/// The bytes of the file for this list. `save` asks for them before it changes anything, so a list too big to be read again is
+/// refused there, and never written and then found unreadable, which would stop every later change.
+fn encode(servers: &[Entry]) -> Result<Vec<u8>, String> {
     let mut body = serde_json::to_vec_pretty(&Stored { version: VERSION, servers: servers.to_vec() }).map_err(|e| e.to_string())?;
     body.push(b'\n');
+    Ok(body)
+}
+
+/// Makes a folder that already existed this account's alone: one that is a link or that another account owns is refused, and one
+/// that others can open has that access taken away. `own_dir` sets 0700 only on a folder it makes, and the list is read back as
+/// the person's own, so a folder that others can write in would let them replace it. Access is only taken away, never given: a
+/// folder the person made read-only stays so.
+#[cfg(unix)]
+fn private(cx: &Context, folder: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::symlink_metadata(folder).map_err(|e| e.to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() || !(cx.mine)(&meta) {
+        return Err("not this account's own folder".to_string());
+    }
+    let mode = meta.permissions().mode() & 0o7777;
+    if mode & 0o077 != 0 {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode & !0o077)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn private(_cx: &Context, _folder: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// Writes the list whole: a new file made for this account only (0600) in a folder of the app's own (0700), put in place by a
+/// rename, so a crash leaves the old file or the new and never half of one. Never through a link.
+fn store(cx: &Context, servers: &[Entry]) -> Result<(), String> {
+    let root = cx.home.join(".manut");
+    crate::lane::own_dir(&root)?;
+    let folder = dir(&cx.home);
+    crate::lane::own_dir(&folder)?;
+    // Both folders are the list's way in: one that another account can write in would let it put its own folder, or its own file, in place.
+    private(cx, &root)?;
+    private(cx, &folder)?;
+    let body = encode(servers)?;
     let temp = folder.join(format!("servers.json.{}-{}.tmp", std::process::id(), TEMP.fetch_add(1, Ordering::Relaxed)));
     crate::lane::write_new(&temp, &body).map_err(|e| e.to_string())?;
-    std::fs::rename(&temp, file(home)).map_err(|e| {
+    std::fs::rename(&temp, file(&cx.home)).map_err(|e| {
         let _ = std::fs::remove_file(&temp);
         e.to_string()
     })
@@ -571,7 +655,7 @@ pub fn list(cx: &Context) -> Listing {
     if !cx.available {
         return Listing { available: false, readable: true, keychain: true, servers: Vec::new() };
     }
-    let Some(entries) = load(&cx.home) else { return Listing { available: true, readable: false, keychain: true, servers: Vec::new() } };
+    let Some(entries) = load(cx) else { return Listing { available: true, readable: false, keychain: true, servers: Vec::new() } };
     let mut keychain = true;
     let servers = entries
         .into_iter()
@@ -604,7 +688,7 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         return Err(no("form", "unavailable"));
     }
     let _one_at_a_time = WRITE.lock_or_recover();
-    let mut servers = load(&cx.home).ok_or_else(|| no("form", "file_unreadable"))?;
+    let mut servers = load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
 
     check_name(&draft.name)?;
     let at = servers.iter().position(|e| e.name == draft.name);
@@ -669,6 +753,32 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         }
     }
 
+    // The list as it would be kept, checked before anything is changed: one too big to be read again (`FILE_MAX`) is refused here,
+    // and not written and then found unreadable, which would stop every later change. Each field is within its own limit, so
+    // only many large entries together can reach it.
+    let now = (cx.now)();
+    let entry = Entry {
+        name: draft.name.clone(),
+        kind: draft.kind,
+        program: if draft.kind == Kind::Program { draft.program.clone() } else { String::new() },
+        args: if draft.kind == Kind::Program { draft.args.clone() } else { Vec::new() },
+        address: if draft.kind == Kind::Address { draft.address.clone() } else { String::new() },
+        bearer: draft.bearer,
+        secrets: names.clone(),
+        on: old.as_ref().map_or(true, |o| o.on),
+        added: old.as_ref().map_or(now, |o| o.added),
+        changed: now.max(old.as_ref().map_or(0, |o| o.added)),
+    };
+    match at {
+        Some(i) => servers[i] = entry,
+        None => servers.push(entry),
+    }
+    match encode(&servers) {
+        Ok(body) if body.len() as u64 <= FILE_MAX => {}
+        Ok(_) => return Err(no("form", "too_big")),
+        Err(_) => return Err(no("form", "file")),
+    }
+
     // The keychain first, then the file, so the list never names a secret that was not kept. A failure part of the way takes
     // back the items this call made that nothing else names: every one for a server being added, and for one being changed
     // only those of a secret the saved entry did not have. A value that replaced another cannot be put back, since no value is
@@ -704,24 +814,7 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         }
     }
 
-    let now = (cx.now)();
-    let entry = Entry {
-        name: draft.name.clone(),
-        kind: draft.kind,
-        program: if draft.kind == Kind::Program { draft.program.clone() } else { String::new() },
-        args: if draft.kind == Kind::Program { draft.args.clone() } else { Vec::new() },
-        address: if draft.kind == Kind::Address { draft.address.clone() } else { String::new() },
-        bearer: draft.bearer,
-        secrets: names,
-        on: old.as_ref().map_or(true, |o| o.on),
-        added: old.as_ref().map_or(now, |o| o.added),
-        changed: now.max(old.as_ref().map_or(0, |o| o.added)),
-    };
-    match at {
-        Some(i) => servers[i] = entry,
-        None => servers.push(entry),
-    }
-    if store(&cx.home, &servers).is_err() {
+    if store(cx, &servers).is_err() {
         undo(&fresh);
         return Err(no("form", "file"));
     }
@@ -734,12 +827,12 @@ pub fn switch(cx: &Context, name: &str, on: bool) -> Checked<Listing> {
         return Err(no("form", "unavailable"));
     }
     let _one_at_a_time = WRITE.lock_or_recover();
-    let mut servers = load(&cx.home).ok_or_else(|| no("form", "file_unreadable"))?;
+    let mut servers = load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
     let entry = servers.iter_mut().find(|e| e.name == name).ok_or_else(|| no("form", "not_listed"))?;
     if entry.on != on {
         entry.on = on;
         entry.changed = (cx.now)().max(entry.added);
-        store(&cx.home, &servers).map_err(|_| no("form", "file"))?;
+        store(cx, &servers).map_err(|_| no("form", "file"))?;
     }
     Ok(list(cx))
 }
@@ -751,13 +844,13 @@ pub fn remove(cx: &Context, name: &str) -> Checked<Listing> {
         return Err(no("form", "unavailable"));
     }
     let _one_at_a_time = WRITE.lock_or_recover();
-    let mut servers = load(&cx.home).ok_or_else(|| no("form", "file_unreadable"))?;
+    let mut servers = load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
     let entry = servers.iter().find(|e| e.name == name).cloned().ok_or_else(|| no("form", "not_listed"))?;
     for secret in &entry.secrets {
         cx.vault.clear(&account(&entry.name, secret)).map_err(keychain_refusal)?;
     }
     servers.retain(|e| e.name != name);
-    store(&cx.home, &servers).map_err(|_| no("form", "file"))?;
+    store(cx, &servers).map_err(|_| no("form", "file"))?;
     Ok(list(cx))
 }
 
@@ -842,6 +935,7 @@ mod tests {
             vault: Box::new(keychain.clone()),
             agents: Box::new(|| vec![("claude".into(), "github".into()), ("codex".into(), "railway".into())]),
             runnable: Box::new(|p| p == "npx" || p == "/usr/local/bin/shop-mcp"),
+            mine: Box::new(is_mine),
             now: Box::new(move || clock.fetch_add(1, Ordering::Relaxed)),
             available: true,
         };
@@ -870,6 +964,7 @@ mod tests {
         (e.field, e.why, e.with)
     }
 
+    #[cfg(unix)]
     fn mode(p: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
@@ -961,10 +1056,23 @@ mod tests {
             "https://mcp.shop.example/a\nb",
             "https://mcp.shop.example#x",
             "https://-bad.example/mcp",
+            "https://example].com/mcp",
+            "https://[::1/mcp",
+            "https://[::1]x/mcp",
         ] {
             assert_eq!(check_address(bad), Err(no("address", "bad")), "{bad:?}");
         }
         assert_eq!(check_address(&format!("https://mcp.shop.example/{}", "a".repeat(MAX_ADDRESS))), Err(no("address", "bad")));
+    }
+
+    #[test]
+    fn a_square_bracket_in_an_address_is_only_an_ipv6_address_around_the_whole_host() {
+        for ok in ["example.com", "example.com:8443", "[::1]", "[::1]:8080", "[2001:db8::1]:443"] {
+            assert!(host_brackets_ok(ok), "{ok}");
+        }
+        for bad in ["example].com", "exa[mple.com", "[::1", "[::1]x", "[::1]:80]", "a[b]c", "[a[b]]", "]["] {
+            assert!(!host_brackets_ok(bad), "{bad}");
+        }
     }
 
     #[test]
@@ -980,6 +1088,11 @@ mod tests {
         // a header is one name whatever its case, an environment variable is not
         assert_eq!(check_secret_names(Kind::Address, false, &names(&["X-Key", "x-key"])), Err(no("secrets", "duplicate").with("2")));
         assert_eq!(check_secret_names(Kind::Program, false, &names(&["Key", "KEY"])), Ok(()));
+        // BEARER names a bearer token's one secret, so a header may not take it: the two would share a keychain account
+        assert_eq!(check_secret_names(Kind::Address, false, &names(&["bearer"])), Err(no("secrets", "header_reserved").with("1")));
+        assert_eq!(check_secret_names(Kind::Address, false, &names(&["X-Key", "Bearer"])), Err(no("secrets", "header_reserved").with("2")));
+        // an environment variable of that name is of a program, which has no bearer token, so it is not in the way
+        assert_eq!(check_secret_names(Kind::Program, false, &names(&["bearer"])), Ok(()));
         assert_eq!(check_secret_names(Kind::Address, true, &names(&[BEARER])), Ok(()));
         assert_eq!(check_secret_names(Kind::Address, true, &names(&[BEARER, "X"])), Err(no("secrets", "bearer_count")));
         assert_eq!(check_secret_names(Kind::Address, true, &names(&["token"])), Err(no("secrets", "bearer_count")));
@@ -1029,8 +1142,11 @@ mod tests {
         }
         assert!(on_disk(&f).contains("\"SHOP_KEY\""), "the secret's name is kept");
         // mode 0600 in a 0700 folder, and no temporary file left
-        assert_eq!(mode(&file(&f.home)), 0o600);
-        assert_eq!(mode(&dir(&f.home)), 0o700);
+        #[cfg(unix)]
+        {
+            assert_eq!(mode(&file(&f.home)), 0o600);
+            assert_eq!(mode(&dir(&f.home)), 0o700);
+        }
         let left: Vec<_> = std::fs::read_dir(dir(&f.home)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left, vec!["servers.json"]);
     }
@@ -1110,14 +1226,31 @@ mod tests {
     #[test]
     fn changing_how_an_address_signs_in_keeps_nothing_across_the_change() {
         let f = fixture("bearer-flip");
-        save(&f.cx, &address("shop-api", vec![secret("bearer", "header-value")], false)).unwrap();
-        // the header named `bearer` is not the bearer token: with no value there is nothing to keep
+        save(&f.cx, &address("shop-api", vec![secret("X-Key", "header-value")], false)).unwrap();
+        // a header's value is not the bearer token: with no value there is nothing to keep
         assert_eq!(refused(save(&f.cx, &change(address("shop-api", vec![secret("", "")], true)))), ("secrets", "value_missing", Some("1".into())));
         save(&f.cx, &change(address("shop-api", vec![secret("", TOKEN)], true))).unwrap();
         assert_eq!(f.keychain.value("shop-api/bearer").as_deref(), Some(TOKEN));
         // back to headers: the token leaves the keychain with its secret
         save(&f.cx, &change(address("shop-api", vec![secret("X-Key", KEY)], false))).unwrap();
         assert_eq!(f.keychain.accounts(), vec!["shop-api/X-Key"]);
+    }
+
+    #[test]
+    fn a_header_cannot_take_the_name_of_the_bearer_token_so_the_two_never_share_a_vault_item() {
+        let f = fixture("bearer-name");
+        // `bearer` is the token's one secret, and so its account (`shop-api/bearer`): a header of that name, in any case, is refused
+        // where it stands, with nothing made in the vault and no list written
+        for name in ["bearer", "Bearer", "BEARER"] {
+            assert_eq!(refused(save(&f.cx, &address("shop-api", vec![secret("X-Key", KEY), secret(name, KEY_2)], false))), ("secrets", "header_reserved", Some("2".into())));
+        }
+        assert!(f.keychain.accounts().is_empty());
+        assert!(!file(&f.home).exists());
+        // the token itself is still saved under that name, and a program's variable of that name is not a header
+        save(&f.cx, &address("shop-api", vec![secret("", TOKEN)], true)).unwrap();
+        assert_eq!(f.keychain.accounts(), vec!["shop-api/bearer"]);
+        save(&f.cx, &program("shop-db", vec![secret("bearer", KEY)])).unwrap();
+        assert_eq!(f.keychain.accounts(), vec!["shop-api/bearer", "shop-db/bearer"]);
     }
 
     #[test]
@@ -1176,6 +1309,7 @@ mod tests {
         assert!(f.keychain.accounts().is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_server_that_cannot_be_written_leaves_no_vault_item_behind() {
         use std::os::unix::fs::PermissionsExt;
@@ -1191,6 +1325,7 @@ mod tests {
         std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_change_that_cannot_be_written_takes_back_only_the_items_it_made() {
         use std::os::unix::fs::PermissionsExt;
@@ -1372,6 +1507,132 @@ mod tests {
     }
 
     #[test]
+    fn a_list_too_big_to_be_read_again_is_refused_before_anything_is_changed() {
+        let f = fixture("too-big");
+        // each field is within its own limit, and together the entries pass the file's: a quarter of a MiB of arguments each
+        let big = |name: &str| Draft { args: vec!["a".repeat(MAX_ARG); MAX_ARGS], ..program(name, vec![]) };
+        let mut kept = 0;
+        loop {
+            match save(&f.cx, &big(&format!("big-{kept}"))) {
+                Ok(_) => kept += 1,
+                Err(e) => {
+                    assert_eq!((e.field, e.why), ("form", "too_big"));
+                    break;
+                }
+            }
+            assert!(kept < 8, "the size limit of the file was never reached");
+        }
+        assert!(kept >= 2, "a list of a few large servers still fits");
+        let before = on_disk(&f);
+        // a refused save changed nothing: not the file, not the list, and made no item in the vault
+        let with_secret = Draft { secrets: vec![secret("K", KEY)], ..big("one-more") };
+        assert_eq!(refused(save(&f.cx, &with_secret)), ("form", "too_big", None));
+        assert_eq!(on_disk(&f), before);
+        assert!(f.keychain.accounts().is_empty());
+        let shown = list(&f.cx);
+        assert!(shown.readable);
+        assert_eq!(shown.servers.len(), kept);
+        // and the list can still be changed: a small server fits in what is left, or is refused alone and the file stays whole
+        let small = save(&f.cx, &program("small", vec![]));
+        assert!(small.is_ok() || refused(small) == ("form", "too_big", None));
+        assert!(list(&f.cx).readable);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_found_open_to_others_is_closed_when_the_list_is_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture("open-folder");
+        std::fs::create_dir_all(dir(&f.home)).unwrap();
+        // both folders of the way in, as an older tool or a person's own mkdir may have left them
+        std::fs::set_permissions(f.home.join(".manut"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o777)).unwrap();
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        assert_eq!(mode(&f.home.join(".manut")), 0o700);
+        assert_eq!(mode(&dir(&f.home)), 0o700);
+        assert_eq!(mode(&file(&f.home)), 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_has_access_taken_away_and_never_given() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture("access");
+        std::fs::create_dir_all(dir(&f.home)).unwrap();
+        std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o750)).unwrap();
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        assert_eq!(mode(&dir(&f.home)), 0o700, "the group's access is taken away and the owner's is kept");
+        // a folder nobody can write in is not given write access: the save is refused and the folder is as it was
+        std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let before = on_disk(&f);
+        if std::fs::File::create(dir(&f.home).join("probe")).is_err() {
+            assert_eq!(refused(save(&f.cx, &program("fresh", vec![]))), ("form", "file", None));
+            assert_eq!(mode(&dir(&f.home)), 0o500);
+            assert_eq!(on_disk(&f), before);
+        }
+        std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_list_in_a_folder_or_a_file_that_another_account_owns_is_not_read_or_changed() {
+        let mut f = fixture("not-mine");
+        save(&f.cx, &program("shop-db", vec![secret("K", KEY)])).unwrap();
+        let before = on_disk(&f);
+        // everything now belongs to someone else, who could have written what is in it: the list is unreadable and nothing changes
+        f.cx.mine = Box::new(|_| false);
+        assert!(!list(&f.cx).readable);
+        assert_eq!(refused(save(&f.cx, &program("fresh", vec![secret("K", KEY_2)]))), ("form", "file_unreadable", None));
+        assert_eq!(refused(switch(&f.cx, "shop-db", false)), ("form", "file_unreadable", None));
+        assert_eq!(refused(remove(&f.cx, "shop-db")), ("form", "file_unreadable", None));
+        assert_eq!(on_disk(&f), before);
+        assert_eq!(f.keychain.accounts(), vec!["shop-db/K"]);
+        // the account's own again, it is read as it was
+        f.cx.mine = Box::new(is_mine);
+        assert_eq!(list(&f.cx).servers.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_yet_is_nobodys_and_one_that_is_there_is_checked() {
+        let mut f = fixture("not-there-yet");
+        f.cx.mine = Box::new(|_| false);
+        assert!(list(&f.cx).readable, "nothing was saved, so there is nothing of another account's to distrust");
+        std::fs::create_dir_all(dir(&f.home)).unwrap();
+        assert!(!list(&f.cx).readable, "a folder that is there and is not this account's is not trusted");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_that_finds_a_folder_owned_by_another_account_is_refused_and_leaves_no_vault_item() {
+        let mut f = fixture("not-mine-write");
+        std::fs::create_dir_all(dir(&f.home)).unwrap();
+        // The folders are this account's for the two questions the save's reading asks (one of each folder), and another's for the
+        // first the write asks: so the refusal is the write's, and the vault item the save made for the server must be taken back.
+        let asked = AtomicU64::new(0);
+        f.cx.mine = Box::new(move |m| asked.fetch_add(1, Ordering::Relaxed) < 2 && is_mine(m));
+        assert_eq!(refused(save(&f.cx, &program("shop-db", vec![secret("K", KEY)]))), ("form", "file", None));
+        assert!(f.keychain.accounts().is_empty(), "the item made for a server that was not written was taken back");
+        assert!(!file(&f.home).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_account_owns_what_it_made_and_not_what_root_made() {
+        use std::os::unix::fs::MetadataExt;
+        let f = fixture("owner");
+        let made_here = std::fs::metadata(&f.home).unwrap();
+        let roots = std::fs::metadata("/").unwrap();
+        assert!(is_mine(&made_here));
+        // `/` is root's, and this account's only when the tests run as root
+        assert_eq!(is_mine(&roots), roots.uid() == made_here.uid());
+    }
+
+    #[test]
+    fn a_search_folder_that_is_not_absolute_is_not_searched() {
+        let dirs = vec![PathBuf::from("/usr/bin"), PathBuf::from("."), PathBuf::from("bin"), PathBuf::from(""), PathBuf::from("/opt/homebrew/bin")];
+        assert_eq!(absolute_only(dirs), vec![PathBuf::from("/usr/bin"), PathBuf::from("/opt/homebrew/bin")]);
+    }
+
+    #[test]
     fn a_file_that_cannot_be_trusted_is_never_overwritten_and_nothing_can_change_it() {
         let f = fixture("unreadable");
         save(&f.cx, &program("shop-db", vec![secret("K", KEY)])).unwrap();
@@ -1400,6 +1661,7 @@ mod tests {
         assert!(list(&f.cx).readable);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_that_is_a_link_or_sits_in_a_folder_that_is_a_link_is_not_read_or_written() {
         use std::os::unix::fs::symlink;
@@ -1470,6 +1732,7 @@ mod tests {
         assert_eq!(serde_json::to_value(no("form", "file")).unwrap(), serde_json::json!({"field": "form", "why": "file"}));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_is_run_if_it_is_an_absolute_path_to_one_or_a_name_the_search_finds() {
         use std::os::unix::fs::PermissionsExt;

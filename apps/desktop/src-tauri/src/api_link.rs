@@ -510,10 +510,19 @@ pub(crate) mod mac {
     }
 
     pub fn clear_in(keychain: &SecKeychain, service: &str, account: &str) -> Result<(), &'static str> {
+        use core_foundation::base::TCFType;
         match keychain.find_generic_password(service, account) {
             Ok((_, item)) => {
-                item.delete();
-                Ok(())
+                // `SecKeychainItem::delete` throws the status of the delete away, so a delete that failed would read as one that
+                // worked, and a caller would forget an item that is still in the keychain (a server's secret, after Remove). The
+                // call is made here instead and its status read. An item that went in the meantime is as good as deleted.
+                // SAFETY: `item` is a live keychain item reference that this function owns, and the call only reads it.
+                let status = unsafe { security_framework_sys::keychain_item::SecKeychainItemDelete(item.as_concrete_TypeRef()) };
+                if status == 0 || status == NOT_FOUND {
+                    Ok(())
+                } else {
+                    Err("keychain")
+                }
             }
             Err(e) if e.code() == NOT_FOUND => Ok(()),
             Err(_) => Err("keychain"),

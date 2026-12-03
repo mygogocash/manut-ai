@@ -193,10 +193,13 @@ describe("the rows", () => {
     expect(html.indexOf('data-testid="app-servers-line"')).toBeLessThan(html.indexOf('data-testid="app-servers-list"'));
   });
 
-  it("holds the switch, Edit and Remove while a command is under way", () => {
+  it("holds the switch, Edit, Remove and Add while a command is under way", () => {
     const html = draw({ busy: true });
     expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="app-edit-shop-db"/);
     expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="app-remove-shop-db"/);
+    // Add would open a new form while a save is still being answered, and that save's answer would then close it
+    expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="app-add"/);
+    expect(draw()).not.toMatch(/<button[^>]*disabled[^>]*data-testid="app-add"/);
   });
 });
 
@@ -269,11 +272,15 @@ describe("the form to add a server", () => {
     expect(rows.map((r) => r.includes('aria-invalid="true"'))).toEqual([false, true, false]);
   });
 
-  it("says it is saving, and holds Save, while the shell is asked", () => {
+  it("says it is saving, and holds Save and Cancel, while the shell is asked", () => {
     const html = draw({ form: adding({ name: "x" }), busy: true });
     expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="app-f-save"/);
+    // Cancel would close the form on a save whose answer has not come, and a refusal of that save would have no form to show on
+    expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="app-f-cancel"/);
     expect(words(html)).toContain(t("mcp.app.saving"));
-    expect(draw({ form: adding() })).toContain(`>${t("mcp.app.save")}<`);
+    const idle = draw({ form: adding() });
+    expect(idle).toContain(`>${t("mcp.app.save")}<`);
+    expect(idle).not.toMatch(/<button[^>]*disabled[^>]*data-testid="app-f-cancel"/);
   });
 
   it("offers Cancel", () => {

@@ -9,7 +9,8 @@
 //      form is changed (a change of what the server is takes the refusal of the other kind's field with it), and one of the whole form stays.
 //   6. Edit holds a kept value as Kept and leaves it when its field is empty; a typed value replaces it; Cancel changes nothing.
 //   7. The switch turns a server off for every agent; Remove asks once, and a refusal leaves the server and says why.
-//   8. It reads in Chinese from its dictionary, and nothing overflows sideways at the 900px minimum width.
+//   8. While a command is under way Save, Cancel, Add, Edit, Remove and the switch are held, and freed when it is answered (`hold`).
+//   9. It reads in Chinese from its dictionary, and nothing overflows sideways at the 900px minimum width.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -59,6 +60,13 @@ const saves = async (page: Page) => (await calls(page)).filter((c) => c.op === "
 const standInList = (page: Page) => page.evaluate(() => (window as unknown as { __manutAppServers?: { list: unknown } }).__manutAppServers?.list ?? null);
 const refuseNext = (page: Page, refusal: { field: string; why: string; with?: string }) =>
   page.evaluate((r) => void ((window as unknown as { __manutAppServers: { refuse?: unknown } }).__manutAppServers.refuse = r), refusal);
+/** The stand-in does not answer the next save, switch or removal until `release`: made as a promise in the page, so a release that comes first is not lost. */
+const holdNext = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { __manutAppServers: { hold?: Promise<void> }; __releaseAppServers?: () => void };
+    w.__manutAppServers.hold = new Promise<void>((resolve) => (w.__releaseAppServers = resolve));
+  });
+const release = (page: Page) => page.evaluate(() => (window as unknown as { __releaseAppServers?: () => void }).__releaseAppServers?.());
 
 /** The app as a returning person has it, with the stand-in shell and, when asked, the switch on and a list already kept. */
 async function start(page: Page, opts: { on?: boolean; servers?: unknown; lang?: string } = {}): Promise<void> {
@@ -310,7 +318,7 @@ test("the switch turns a server off for every agent, and Remove asks once; a ref
   // a switch the shell refuses stays as it was, and says why above the list
   await refuseNext(page, { field: "form", why: "keychain" });
   await sw.click();
-  await expect(page.getByTestId("app-servers-line")).toHaveText("The keychain did not answer, so nothing was changed. Try again.");
+  await expect(page.getByTestId("app-servers-line")).toHaveText("The keychain did not answer. The list was not changed, but some secret values may have been. Try again.");
   await expect(sw).toHaveAttribute("aria-checked", "false");
   // Remove asks once, under its row; Cancel leaves the server, and nothing was sent
   await page.getByTestId("app-remove-shop-db").click();
@@ -336,6 +344,33 @@ test("the switch turns a server off for every agent, and Remove asks once; a ref
   await page.getByTestId("app-remove-shop-api").click();
   await page.getByTestId("app-remove-yes").click();
   await expect(page.getByTestId("app-servers-none")).toBeVisible();
+});
+
+test("holds Save, Cancel, Add, Edit, Remove and the switch while a command is under way, and frees them when it is answered", async ({ page }) => {
+  await start(page, { on: true, servers: list(SHOP_DB) });
+  await openSettings(page, "mcp");
+  // a save the stand-in has not answered: nothing that would change what the page is showing can be pressed
+  await page.getByTestId("app-edit-shop-db").click();
+  const form = page.getByTestId("app-form");
+  await holdNext(page);
+  await form.getByTestId("app-f-save").click();
+  await expect(form.getByTestId("app-f-save")).toBeDisabled();
+  await expect(form.getByTestId("app-f-save")).toHaveAttribute("aria-busy", "true");
+  await expect(form.getByTestId("app-f-cancel")).toBeDisabled();
+  await expect(page.getByTestId("app-edit-shop-db")).toBeDisabled();
+  await expect(page.getByTestId("app-remove-shop-db")).toBeDisabled();
+  await expect(page.getByTestId("app-switch-shop-db")).toBeDisabled();
+  await release(page);
+  await expect(page.getByTestId("app-form")).toHaveCount(0);
+  await expect(page.getByTestId("app-edit-shop-db")).toBeEnabled();
+  // a removal not answered yet: Add would open a form that the answer then finds
+  await page.getByTestId("app-remove-shop-db").click();
+  await holdNext(page);
+  await page.getByTestId("app-remove-yes").click();
+  await expect(page.getByTestId("app-add")).toBeDisabled();
+  await release(page);
+  await expect(page.getByTestId("app-servers-none")).toBeVisible();
+  await expect(page.getByTestId("app-add")).toBeEnabled();
 });
 
 test("says what the shell says of a list it cannot keep or read, and offers nothing to add", async ({ page }) => {

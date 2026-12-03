@@ -8,7 +8,7 @@
 //
 // In the browser specs, `window.__manutAppServersMock` stands in for the shell, as the other pages' do: the list is `window.__manutAppServers.list`,
 // every call the page made is in `calls` (with the draft as it was sent, so a spec can see that a value went in a save and nowhere else), and a
-// spec makes the next save, switch or removal refuse by setting `refuse`.
+// spec makes the next save, switch or removal refuse by setting `refuse`, or wait by setting `hold` to a promise it settles later.
 import { inTauri } from "../../lib/tauri";
 
 export type ServerKind = "program" | "address";
@@ -179,6 +179,8 @@ interface MockState {
   calls: MockCall[];
   /** The next save, switch or removal is refused with this, once. */
   refuse?: Refusal;
+  /** The next save, switch or removal waits until this settles, once, so a spec can look at the page while a command is under way. */
+  hold?: Promise<void>;
 }
 
 export interface MockGlobals {
@@ -197,6 +199,11 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     m.refuse = undefined;
     return r ? { ok: false, refusal: r } : null;
   };
+  const held = async (): Promise<void> => {
+    const h = m.hold;
+    m.hold = undefined;
+    if (h) await h;
+  };
   return {
     async list() {
       m.calls.push({ op: "list" });
@@ -204,11 +211,17 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     },
     async save(draft) {
       m.calls.push({ op: "save", draft: structuredClone(draft) });
+      await held();
       const no = refused();
       if (no) return no;
       const at = m.list.servers.findIndex((s) => s.name === draft.name);
       if (draft.adding && at >= 0) return refuse("name", "listed");
       if (!draft.adding && at < 0) return refuse("form", "not_listed");
+      // a header cannot take the name of the bearer token's one secret, as the shell's `check_secret_names` has it
+      if (draft.kind === "address" && !draft.bearer) {
+        const reserved = draft.secrets.findIndex((s) => s.name.toLowerCase() === "bearer");
+        if (reserved >= 0) return refuse("secrets", "header_reserved", String(reserved + 1));
+      }
       const old = at >= 0 ? m.list.servers[at]! : null;
       const names = draft.bearer ? ["bearer"] : draft.secrets.map((s) => s.name);
       const keptBefore = old && old.bearer === draft.bearer ? old.secrets.filter((s) => s.kept).map((s) => s.name) : [];
@@ -234,6 +247,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     },
     async switch(name, on) {
       m.calls.push({ op: "switch", name, on });
+      await held();
       const no = refused();
       if (no) return no;
       const s = m.list.servers.find((x) => x.name === name);
@@ -243,6 +257,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     },
     async remove(name) {
       m.calls.push({ op: "remove", name });
+      await held();
       const no = refused();
       if (no) return no;
       if (!m.list.servers.some((x) => x.name === name)) return refuse("form", "not_listed");

@@ -181,6 +181,7 @@ describe("the words of a refusal", () => {
     expect(refusalWords({ field: "name", why: "agent", with: "claude" })).toContain(agentLabel("claude", null));
     expect(refusalWords({ field: "secrets", why: "env_name", with: "3" })).toContain("3");
     expect(refusalWords({ field: "args", why: "bad", with: "2" })).toContain("2");
+    expect(refusalWords({ field: "secrets", why: "header_reserved", with: "2" })).toContain("Row 2");
   });
 
   it("says the plain did-not-work for a code it has no words for, and for one that should name an agent or a row and does not", () => {
@@ -189,6 +190,18 @@ describe("the words of a refusal", () => {
     expect(refusalWords({ field: "name", why: "nothing_like_it" })).toBe(plain);
     expect(refusalWords({ field: "name", why: "agent" })).toBe(plain);
     expect(refusalWords({ field: "secrets", why: "duplicate" })).toBe(plain);
+    expect(refusalWords({ field: "secrets", why: "header_reserved" })).toBe(plain);
+  });
+
+  it("does not promise that nothing changed when a save failed part of the way", () => {
+    // `save` in mcp_servers.rs puts values in the keychain before the file is written, and a value that replaced another cannot be put back,
+    // so what is true after a keychain or file failure is that the list is as it was and that some secret values may not be
+    for (const key of ["mcp.app.why.form.keychain", "mcp.app.why.form.file"] as const) {
+      expect(DICT.en[key], key).toContain("some secret values may have been");
+      expect(DICT.en[key], key).not.toMatch(/nothing was changed/i);
+    }
+    // the refusals that come before anything is touched still say so
+    expect(DICT.en["mcp.app.why.form.file_unreadable"]).toContain("nothing was changed");
   });
 
   it("never repeats anything but what the shell names: a refusal is a field, a code and the name of an agent or a row", () => {
@@ -207,6 +220,7 @@ describe("the words of a refusal", () => {
   it("names the row a refusal is about, counting from zero, and none when it names no row", () => {
     expect(refusalRow({ field: "secrets", why: "duplicate", with: "2" })).toBe(1);
     expect(refusalRow({ field: "secrets", why: "bearer_value", with: "1" })).toBe(0);
+    expect(refusalRow({ field: "secrets", why: "header_reserved", with: "2" })).toBe(1);
     expect(refusalRow({ field: "secrets", why: "too_many" })).toBeNull();
     expect(refusalRow({ field: "name", why: "agent", with: "2" })).toBeNull();
     expect(refusalRow({ field: "secrets", why: "duplicate", with: "0" })).toBeNull();

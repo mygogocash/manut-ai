@@ -2594,7 +2594,7 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   browser says there is nothing to read.
 
 The app's own list (3 Dec 2026; design in `docs/mcp-servers.md`, shell in `src-tauri/src/mcp_servers.rs`, page in
-`src/settings/mcp/AppServers.tsx`). A server is added once on Settings › MCP and Skills, for every agent: `~/.manut/mcp/servers.json`
+`src/settings/mcp/AppServers.tsx`). A server is added once on Settings › MCP and Skills, to be handed to the agents: `~/.manut/mcp/servers.json`
 (0600, in a 0700 folder) holds the list and the macOS keychain (service `xyz.manut.desktop.mcp`) every secret value, which the page
 never gets back, only that one is kept. Slice a keeps and shows the list, and its section is hidden behind an off-by-default
 switch in Settings › Under the hood › Developer, since no agent is handed a server yet. Slice b, after item 261, hands the servers

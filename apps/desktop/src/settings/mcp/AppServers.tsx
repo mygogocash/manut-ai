@@ -313,7 +313,7 @@ function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: App
         <button type="submit" className="st-btn dark" disabled={p.busy} aria-busy={p.busy || undefined} data-testid="app-f-save">
           {p.busy ? t("mcp.app.saving") : t("mcp.app.save")}
         </button>
-        <button type="button" className="st-btn" onClick={p.onCancel} data-testid="app-f-cancel">
+        <button type="button" className="st-btn" disabled={p.busy} onClick={p.onCancel} data-testid="app-f-cancel">
           {t("mcp.app.cancel")}
         </button>
       </div>
@@ -373,7 +373,7 @@ function Body(p: AppServersViewProps) {
         <Form f={p.form} refusal={p.refusal} p={p} />
       ) : (
         <div className="as-foot">
-          <button type="button" className="st-btn" onClick={p.onAdd} data-testid="app-add">
+          <button type="button" className="st-btn" disabled={p.busy} onClick={p.onAdd} data-testid="app-add">
             <Icon name="plus" />
             {t("mcp.app.add")}
           </button>

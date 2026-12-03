@@ -143,8 +143,8 @@ describe("the browser stand-in", () => {
 
   it("changes how an address signs in with nothing kept across the change, and a bearer token is the one secret named bearer", async () => {
     const { shell } = fresh();
-    await shell.save(draft({ name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", secrets: [{ name: "bearer", value: "header" }] }));
-    // the header named bearer was not the bearer token: with no value there is nothing to keep
+    await shell.save(draft({ name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", secrets: [{ name: "X-Key", value: "header" }] }));
+    // a header's value was not the bearer token: with no value there is nothing to keep
     expect(await shell.save(draft({ adding: false, name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", bearer: true, secrets: [{ name: "", value: "" }] }))).toEqual({
       ok: false,
       refusal: { field: "secrets", why: "value_missing", with: "1" },
@@ -153,11 +153,46 @@ describe("the browser stand-in", () => {
     expect(ok.ok && ok.list.servers[0]).toMatchObject({ bearer: true, secrets: [{ name: "bearer", kept: true }] });
   });
 
+  it("refuses a header named bearer, in any case, with its row: that name is the bearer token's one secret", async () => {
+    const { g, shell } = fresh();
+    const address = { name: "shop-api", kind: "address" as const, program: "", args: [], address: "https://mcp.shop.example/mcp" };
+    for (const name of ["bearer", "Bearer"]) {
+      expect(await shell.save(draft({ ...address, secrets: [{ name: "X-Key", value: "v" }, { name, value: "w" }] }))).toEqual({ ok: false, refusal: { field: "secrets", why: "header_reserved", with: "2" } });
+    }
+    expect(g.__manutAppServers!.list.servers).toEqual([]);
+    // the token itself is saved under that name, and a program's variable of that name is not a header
+    const token = await shell.save(draft({ ...address, bearer: true, secrets: [{ name: "", value: "tok.en" }] }));
+    expect(token.ok && token.list.servers[0]!.secrets).toEqual([{ name: "bearer", kept: true }]);
+    const variable = await shell.save(draft({ name: "shop-db", secrets: [{ name: "bearer", value: "v" }] }));
+    expect(variable.ok).toBe(true);
+  });
+
   it("refuses the next call with what a spec set, once", async () => {
     const { g, shell } = fresh();
     g.__manutAppServers!.refuse = { field: "name", why: "agent", with: "claude" };
     expect(await shell.save(draft())).toEqual({ ok: false, refusal: { field: "name", why: "agent", with: "claude" } });
     expect((await shell.save(draft())).ok).toBe(true);
+  });
+
+  it("makes the next call wait for what a spec set, once, and does the call when it settles", async () => {
+    const { g, shell } = fresh();
+    let release = () => {};
+    g.__manutAppServers!.hold = new Promise<void>((resolve) => (release = resolve));
+    let answered = false;
+    const pending = shell.save(draft()).then((o) => {
+      answered = true;
+      return o;
+    });
+    // the call is noted at once, and the list is not changed until it is answered
+    await Promise.resolve();
+    expect(g.__manutAppServers!.calls.map((c) => c.op)).toEqual(["save"]);
+    expect(answered).toBe(false);
+    expect(g.__manutAppServers!.list.servers).toEqual([]);
+    release();
+    expect((await pending).ok).toBe(true);
+    expect(g.__manutAppServers!.hold).toBeUndefined();
+    // a second call is not held
+    expect((await shell.switch("shop-db", false)).ok).toBe(true);
   });
 
   it("never answers with a value, however many a save carried", async () => {
