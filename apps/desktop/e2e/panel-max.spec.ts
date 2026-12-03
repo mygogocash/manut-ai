@@ -23,7 +23,6 @@ import {
   rects,
   settled,
   slideStarted,
-  watchSpot,
 } from "./panel-max";
 import { chatOpen, openChat } from "./start";
 
@@ -180,9 +179,13 @@ test("with Stop on another key, Esc still restores a maximised panel and the key
 // The restore-slide double-click attack (first press on the row's free space as the slide starts, the row slides
 // away before the second) aimed below the header's controls, so the second press lands on the chat header's bare
 // background, never a control: still maximises, 10 of 10. Only a round whose first press landed while the slide ran,
-// within the row's aim window of the spot last showing the row (watchSpot), counts: a loaded runner can deliver it
-// later, and a press on the bare header the row left long before is not aimed at the row (sampled again). The chosen trade-off, next test: a press that lands on a header control (the panel
-// button) after the row left is the control's, and that double-click does not toggle.
+// within the row's aim window of the spot last showing the row (freeRowPoint's watch), counts: a loaded runner can deliver
+// it later, and a press on the bare header the row left long before is not aimed at the row (sampled again). The window
+// counts from the frame the point was read at (freeRowPoint's `seen`), and the read starts the watch in the same round
+// trip: with a second call in between, a loaded runner's round trips outlasted the window itself, and a press 200ms after
+// the row left read as 90ms aimed (item 245). Fewer round trips between the read and the press also keep more rounds
+// inside the window, so the 40 rounds last. The chosen trade-off, next test: a press that lands on a header control (the
+// panel button) after the row left is the control's, and that double-click does not toggle.
 // The panel's own drag handle is a control too: a 6px strip on its left edge that rides the sliding column and comes to
 // rest at the panel's edge. A loaded runner reads the row's free space late, so the spot it aims at is where the handle
 // comes to rest, and a press can land on it (CI run 46929000141, rounds 9 and 1: both presses on panel-resizer). That
@@ -197,12 +200,12 @@ test("restore-slide double-click whose second press lands on bare header backgro
   let maxed = 0;
   for (let i = 0; maxed < 10 && i < 40; i++) {
     await maxForRound(page);
+    // what the round's setup pressed is not this round's
+    await presses(page);
     await page.keyboard.press("Escape");
     await slideStarted(page);
-    const p = await freeRowPoint(page);
+    const p = await freeRowPoint(page, { watch: true, y });
     expect(p.inRow, `round ${i}: first press on the tab row`).toBe(true);
-    await presses(page);
-    await watchSpot(page, p.x, y);
     await page.mouse.dblclick(p.x, y, { delay: 45 });
     const hits = await presses(page);
     await page.waitForTimeout(400);
@@ -245,7 +248,7 @@ test("trade-off: where the panel button slid over the row's old free space, the 
 
 // Where the second press lands on a header control the slide brought under the pointer (the panel button), the control
 // wins and the pair does not toggle (the chosen trade-off, above); every other round whose first press landed while
-// the slide ran, within the row's aim window (watchSpot), maximises, 10 of 10. A loaded runner can deliver the first
+// the slide ran, within the row's aim window (freeRowPoint's watch), maximises, 10 of 10. A loaded runner can deliver the first
 // press after the slide ended, or long after the row left the spot, on a tab or the bare header: that is a settled
 // press, the tab's or nobody's, not a double click aimed at the row during the slide, and is sampled again. Some rounds land on the button at this point, so the 10 qualifying rounds take up
 // to 60.
@@ -257,13 +260,13 @@ test("a person's double-click on the tab row during the restore slide still maxi
   let maxed = 0;
   for (let i = 0; maxed < 10 && i < 60; i++) {
     await maxForRound(page);
+    // what the round's setup pressed is not this round's
+    await presses(page);
     await page.keyboard.press("Escape");
     await slideStarted(page);
     // the free row space under the pointer at the first press; the row slides away before the second
-    const p = await freeRowPoint(page);
+    const p = await freeRowPoint(page, { watch: true });
     expect(p.inRow, `round ${i}: first press on the tab row`).toBe(true);
-    await presses(page);
-    await watchSpot(page, p.x, p.y);
     await page.mouse.dblclick(p.x, p.y, { delay: 45 });
     const hits = await presses(page);
     await page.waitForTimeout(400);

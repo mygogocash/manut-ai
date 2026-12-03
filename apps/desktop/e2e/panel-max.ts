@@ -64,16 +64,52 @@ export async function expectMaxed(page: Page) {
     })
     .toEqual([true, true, 0]);
 }
-/** The free point of the tab row right of its last tab, read now (also mid-slide). */
-export const freeRowPoint = (page: Page) =>
-  page.getByTestId("panel-tabs").evaluate((e) => {
+/** The free point of the tab row right of its last tab, read now (also mid-slide). `seen` is when the row showed it, on
+ *  the page's clock (Event.timeStamp's): a read between two frames sees the last frame's slide position, and
+ *  document.timeline.currentTime is that frame's time, so it stays true however late the runner hands this result back.
+ *
+ *  `watch` also watches the point, from that same read, for the press the caller sends next (a press at `y`, the row's
+ *  middle when left out): every frame until that press, it notes whether the point still shows the row's free space,
+ *  and the press's `aim` (see recordPresses) is how long after the last frame that did it landed. A press that lands on
+ *  what slid in there is the row's only within the row's aim window (PanelTabs.tsx AIM_MS, 200ms) of that frame. A
+ *  loaded runner draws frames ~100ms apart and hands the press over late, so a round whose press came later than that
+ *  is not a press aimed at the row (read with a margin, AIMED_MS). The window counts from `seen`, and the watch starts
+ *  in this call: each round trip between the read and the press ate into it. Started by a second call, as it was, the
+ *  trip back and the second call could outlast the window itself on a loaded runner, and a press 200ms after the row
+ *  left read as 90ms aimed (item 245). */
+export const freeRowPoint = (page: Page, opts: { watch?: boolean; y?: number } = {}) =>
+  page.getByTestId("panel-tabs").evaluate((e, opts) => {
     const b = e.getBoundingClientRect();
     const right = Math.max(...[...e.querySelectorAll(".pn-tab")].map((t) => t.getBoundingClientRect().right));
     const x = right + 12;
     const y = b.y + b.height / 2;
     const hit = document.elementFromPoint(x, y);
-    return { x, y, inRow: !!hit?.closest('[data-testid="panel-tabs"]'), moving: document.getAnimations().some((a) => a instanceof CSSTransition) };
-  });
+    const seen = Number(document.timeline.currentTime);
+    if (opts.watch) {
+      const pressY = opts.y ?? y;
+      const w = window as unknown as { __spot?: { free: number } };
+      const spot = { free: seen };
+      w.__spot = spot;
+      const free = () => {
+        const there = document.elementFromPoint(x, pressY);
+        return !!there?.closest('[data-testid="panel-tabs"]') && !there.closest("button");
+      };
+      const tick = () => {
+        if (w.__spot !== spot) return;
+        if (free()) spot.free = performance.now();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      window.addEventListener("pointerdown", () => w.__spot === spot && setTimeout(() => (w.__spot = undefined)), { capture: true, once: true });
+    }
+    return {
+      x,
+      y,
+      inRow: !!hit?.closest('[data-testid="panel-tabs"]'),
+      moving: document.getAnimations().some((a) => a instanceof CSSTransition),
+      seen,
+    };
+  }, opts);
 export const isMaxed = async (page: Page) => /\bpanel-max\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "");
 
 /** Each slide round starts the same way, whatever the last one's press hit (a control is the person's: the model
@@ -114,7 +150,7 @@ export const recordPresses = (page: Page) =>
           ...where(t),
           // the maximise / restore slide (app.css .panel-maxing) is the window grid's columns easing
           sliding: document.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "grid-template-columns"),
-          // how long before this press the watched spot last showed the tab row's free space (watchSpot)
+          // how long before this press the watched spot last showed the tab row's free space (freeRowPoint's watch)
           aim: w.__spot ? e.timeStamp - w.__spot.free : null,
           at: performance.now(),
         });
@@ -133,30 +169,6 @@ export const recordPresses = (page: Page) =>
 export type Spot = { model: boolean; places: boolean; button: boolean };
 export type Press = Spot & { id: string | null; row: boolean; control: boolean; sliding: boolean; aim: number | null; at: number; up?: Spot };
 export const presses = (page: Page) => page.evaluate(() => (window as unknown as { __presses: Press[] }).__presses.splice(0));
-/** Watches (x, y), free tab-row space now, every frame until the next press: a press that lands on what slid in
- *  there is the row's only within the row's aim window (PanelTabs.tsx AIM_MS, 200ms) of the last frame that showed
- *  the row's free space at that spot. A loaded runner draws frames ~100ms apart and hands the press over late, so a
- *  round whose press came later than that is not a press aimed at the row (Press.aim, read with a margin). */
-export const watchSpot = (page: Page, x: number, y: number) =>
-  page.evaluate(
-    ([x, y]) => {
-      const w = window as unknown as { __spot?: { free: number } };
-      const spot = { free: performance.now() };
-      w.__spot = spot;
-      const free = () => {
-        const hit = document.elementFromPoint(x, y);
-        return !!hit?.closest('[data-testid="panel-tabs"]') && !hit.closest("button");
-      };
-      const tick = () => {
-        if (w.__spot !== spot) return;
-        if (free()) spot.free = performance.now();
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-      window.addEventListener("pointerdown", () => w.__spot === spot && setTimeout(() => (w.__spot = undefined)), { capture: true, once: true });
-    },
-    [x, y] as const,
-  );
 /** Within the row's 200ms aim window, less a margin for frame timing. */
 export const AIMED_MS = 150;
 /** After Esc: the restore slide has started moving the tab row (a loaded runner starts it late, never before the
