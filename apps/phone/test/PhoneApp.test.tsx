@@ -1,0 +1,153 @@
+// The app's one screen (src/PhoneApp.tsx): the web app's Your Mac pages, the pairing screen with "Try without a Mac" when
+// no Mac is paired, Practice mode and back, a build with no API that is practice only, Face ID closed and asked again,
+// and the iPad's one column.
+import type { PhoneSocket } from "@manut/machine-client";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import machinesCss from "../../web/src/app/mac/machines.css?raw";
+import { PRACTICE_DIGITS } from "../../web/src/app/mac/practice";
+import { memoryKeychain, type KeptDocument } from "../src/keychain";
+import phoneCss from "../src/phone.css?raw";
+import { PhoneApp } from "../src/PhoneApp";
+import { phoneSetup, VaultWatch } from "../src/setup";
+import { phoneStrings, phoneWords as w } from "../src/strings";
+
+const s = phoneStrings();
+const m = s.mac;
+
+/** A socket that never opens: the live pages wait on it, and nothing leaves the test. */
+const dialled: string[] = [];
+const neverOpens = (url: string): PhoneSocket => {
+  dialled.push(url);
+  return { send: () => undefined, close: () => undefined, onmessage: null, onclose: null };
+};
+
+const ONE_MAC: KeptDocument = {
+  v: 1,
+  machines: [
+    {
+      host: "A".repeat(43),
+      device: "0F8FAD5B-D9CB-469F-A165-70867728950E",
+      token: "A".repeat(43),
+      k: "11".repeat(32),
+      credential: "AQEBAQEBAQEBAQEBAQEBAQ",
+      rpId: "dev.manut.xyz",
+      pairedAt: 1_764_700_000_000,
+    },
+  ],
+  spent: [],
+};
+
+function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<typeof memoryKeychain> } = {}) {
+  const watch = new VaultWatch();
+  const keychain = options.keychain ?? memoryKeychain();
+  const setup = phoneSetup({
+    apiOrigin: "apiOrigin" in options ? options.apiOrigin : "https://dev.manut.xyz",
+    label: m.passkeyName,
+    reason: w.unlockReason,
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)",
+    watch,
+    keychain,
+    connect: neverOpens,
+  });
+  const view = render(<PhoneApp s={s} words={w} setup={setup} watch={watch} />);
+  return { keychain, view };
+}
+
+beforeEach(() => {
+  dialled.length = 0;
+  // The relay's switch is the API's health answer; the test answers it here, so nothing is fetched.
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ relay: "on" }), { status: 200, headers: { "content-type": "application/json" } }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("the app's screen", () => {
+  it("opens on the pairing screen with Try without a Mac when no Mac is paired", async () => {
+    const { view } = show();
+    expect(await screen.findByRole("heading", { name: m.scanTitle })).toBeTruthy();
+    // jsdom has no code reader either, so the pages say so, in the app's words.
+    expect(await screen.findByText(m.noScanner)).toBeTruthy();
+    const offer = await screen.findByTestId("phone-try");
+    expect(within(offer).getByRole("heading", { name: w.tryWithoutMac })).toBeTruthy();
+    expect(view.container.querySelector("main.col.phone")).toBeTruthy();
+    expect(view.container.querySelector(".r[data-t]")).toBeTruthy();
+    expect(dialled).toEqual([]);
+  });
+
+  it("goes into Practice mode and back, with the pretend Mac's whole pairing on the way", async () => {
+    show();
+    fireEvent.click(within(await screen.findByTestId("phone-try")).getByRole("button", { name: w.tryWithoutMac }));
+    expect(await screen.findByText(m.practice)).toBeTruthy();
+    expect(screen.queryByTestId("phone-try")).toBeNull();
+    fireEvent.change(await screen.findByLabelText(m.pasteLabel), { target: { value: "practice" } });
+    fireEvent.click(screen.getByRole("button", { name: m.pair }));
+    expect(await screen.findByRole("img", { name: m.digitsSpoken(PRACTICE_DIGITS) })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: m.practiceTypeDigits }));
+    fireEvent.click(await screen.findByRole("button", { name: m.makePasskey }));
+    expect(await screen.findByRole("heading", { name: m.states.needs_you }, { timeout: 5_000 })).toBeTruthy();
+    // Answer is all the app does, so Practice shows no Work control either.
+    expect(screen.queryByRole("button", { name: m.newThread })).toBeNull();
+    fireEvent.click(screen.getByTestId("phone-leave-practice"));
+    expect(await screen.findByTestId("phone-try")).toBeTruthy();
+    expect(screen.queryByText(m.practice)).toBeNull();
+    expect(dialled).toEqual([]);
+  }, 15_000);
+
+  it("does not offer practice once a Mac is paired", async () => {
+    const { keychain } = show({ keychain: memoryKeychain(JSON.stringify(ONE_MAC)) });
+    await vi.waitFor(() => expect(keychain.reads).toBeGreaterThan(0));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByTestId("phone-try")).toBeNull();
+    expect(screen.queryByRole("heading", { name: m.scanTitle })).toBeNull();
+  });
+
+  it("is practice only when built with no API, with nothing to leave it for", async () => {
+    const { keychain } = show({ apiOrigin: undefined });
+    expect(await screen.findByTestId("phone-practice-only")).toBeTruthy();
+    expect(await screen.findByText(m.practice)).toBeTruthy();
+    expect(screen.queryByTestId("phone-leave-practice")).toBeNull();
+    expect(keychain.reads).toBe(0);
+  });
+
+  it("says the Macs stay locked when Face ID was closed, and asks again on Unlock", async () => {
+    const keychain = memoryKeychain(JSON.stringify(ONE_MAC));
+    keychain.refuse = "cancelled";
+    show({ keychain });
+    const locked = await screen.findByTestId("phone-locked");
+    expect(within(locked).getByRole("alert").textContent).toBe(w.vaultCancelled);
+    expect(keychain.reads).toBe(1);
+    fireEvent.click(within(locked).getByRole("button", { name: w.unlock }));
+    // The pages read the vault again (the list, then the chosen Mac); on a phone only the first read asks for Face ID.
+    await vi.waitFor(() => expect(keychain.reads).toBeGreaterThan(1));
+    await vi.waitFor(() => expect(screen.queryByTestId("phone-locked")).toBeNull());
+    expect(screen.queryByTestId("phone-try")).toBeNull();
+  });
+
+  it("says to unlock the phone first when it was locked", async () => {
+    const keychain = memoryKeychain(JSON.stringify(ONE_MAC));
+    keychain.refuse = "locked";
+    show({ keychain });
+    expect(within(await screen.findByTestId("phone-locked")).getByRole("alert").textContent).toBe(w.vaultLocked);
+  });
+
+  it("speaks of this phone and the app where the web app speaks of a browser, a tab or a reload", () => {
+    for (const key of ["revokeDevice", "revokeBody", "revokeEverywhere", "revokeEverywhereBody", "notSeen", "loadFailed", "noScanner", "forgetBody", "practice"] as const) {
+      expect(m[key]).not.toMatch(/browser|this tab|reload/i);
+    }
+    expect(m.revokeEverywhereAsked(2, 1)).toBe("Asked 2 machines to remove this phone. 1 machine was not connected and still lists it.");
+    expect(m.failed.no_passkeys).toMatch(/Safari/);
+  });
+});
+
+describe("the iPad", () => {
+  it("keeps the phone's one column where the web app puts the Macs beside a Mac's page", () => {
+    // The web app's two columns, from 800 pixels up, which an iPad is.
+    expect(machinesCss).toMatch(/@media\(min-width:800px\)\{\.machines-layout\{display:grid/);
+    expect(phoneCss).toContain(".phone .machines-layout{display:flex;flex-direction:column");
+    expect(phoneCss).toContain(".phone .machines-list{position:static");
+  });
+});

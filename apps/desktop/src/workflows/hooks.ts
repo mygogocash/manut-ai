@@ -12,6 +12,11 @@
 //
 // A delivery carries the address, the sender's id for it, its event and when the API took it, and nothing of its own words:
 // the run it starts sends exactly the steps the person allowed (runner.ts `deliver`).
+//
+// Item 109c: a new secret for an address is kept beside the secret before it until the Mac finishes the rotation, by
+// confirming the new one (the person holds it) or reverting it (nobody does). What is left to finish is kept beside the
+// bindings (`manut.workflows.hookSettles`), by address and version only, so a quit before the relay acknowledged it leaves
+// nothing half done: it is sent again after the restart.
 import { readStorage } from "../lib/storage";
 
 /** The events a workflow's file may name as its `webhook`, as the API's addresses take them (apps/api/src/hooks.ts). */
@@ -201,7 +206,8 @@ export type HookAnswer = "kept" | "hooks_off" | "hook_limit" | "hook_taken" | "h
 /** The road to the relay the card asks through (remote/host.ts): keep an address with its secret, or let one go. */
 export interface HookRoad {
   /** `ask` is this keep's version (item 109b, `newHookAsk`): a caller that will confirm the secret makes it, so it can
-   *  name its own keep and no other; one is made when none is given. */
+   *  name its own keep and no other; one is made when none is given. A keep that names its version is finished by its
+   *  caller's `confirm` or `revert`, or by the Mac itself when its answer is lost (item 109c, remote/host.ts). */
   keep(id: string, kind: HookKind, secret: string, ask?: string): Promise<HookAnswer>;
   drop(id: string): void;
   /** Item 109b: the person was shown the new secret the relay just kept for address `id` (or pasted it, for Stripe), so the
@@ -210,6 +216,94 @@ export interface HookRoad {
    *  version of the caller's own `keep`, and does nothing unless that keep answered `kept` in time and is still the last
    *  of `id` to have answered so (CodeRabbit on #161): a later keep's secret is one this caller never showed. */
   confirm(id: string, ask: string): void;
+  /** Item 109c: nobody was shown the new secret the relay kept for address `id` under `ask` (the page that asked closed
+   *  first), so the server goes back to the secret before it as the address's only one, which GitHub still signs with.
+   *  Named and guarded as `confirm` is, and done at most once for a keep, whichever of the two comes first. */
+  revert(id: string, ask: string): void;
+}
+
+/** Item 109c: how a new secret's rotation is finished at the server: `confirm`, the person holds it (a page showed it, or
+ *  they pasted it from Stripe), so the secret before it stops working; `revert`, nobody does, so the address goes back to
+ *  the secret before. */
+export type HookSettleBy = "confirm" | "revert";
+
+/** Item 109c: one keep whose rotation the relay has not said is finished: its version, its address's kind, and how it is
+ *  to be finished, absent while that is not known yet (its answer is awaited, or its page has not shown it). */
+export interface HookSettle {
+  ask: string;
+  kind: HookKind;
+  by?: HookSettleBy;
+}
+
+/** By address id, in the order they were kept. */
+export type HookSettles = Record<string, HookSettle[]>;
+
+/** At most this many keeps of one address waiting to be finished; past it the oldest goes. A person gives an address a new
+ *  secret a few times a day at most, and each keep kept in time makes those before it moot. */
+export const HOOK_SETTLES_MAX = 8;
+
+const SETTLES_KEY = "manut.workflows.hookSettles";
+
+const isSettleBy = (v: unknown): v is HookSettleBy => v === "confirm" || v === "revert";
+
+/** The saved keeps waiting to be finished; anything that is not exactly one is left out. */
+export function parseHookSettles(text: string | null): HookSettles {
+  const out: HookSettles = {};
+  let v: unknown;
+  try {
+    v = text ? JSON.parse(text) : {};
+  } catch {
+    return out;
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [id, list] of Object.entries(v as Record<string, unknown>)) {
+    if (!HOOK_ID.test(id) || !Array.isArray(list)) continue;
+    const settles: HookSettle[] = [];
+    for (const s of list as unknown[]) {
+      if (!s || typeof s !== "object") continue;
+      const o = s as Record<string, unknown>;
+      if (typeof o.ask !== "string" || !HOOK_ASK.test(o.ask) || (o.kind !== "github" && o.kind !== "stripe")) continue;
+      if (o.by !== undefined && !isSettleBy(o.by)) continue;
+      settles.push({ ask: o.ask, kind: o.kind, ...(o.by !== undefined ? { by: o.by } : {}) });
+    }
+    if (settles.length > 0) out[id] = settles.slice(-HOOK_SETTLES_MAX);
+    if (Object.keys(out).length >= HOOKS_MAX) break;
+  }
+  return out;
+}
+
+/** Item 109c: where the keeps waiting to be finished are kept (remote/host.ts reads them once as it is made, and writes
+ *  them at every change). */
+export interface HookSettleStore {
+  read(): HookSettles;
+  write(settles: HookSettles): void;
+}
+
+/** In memory, for the tests and for a Mac with no app storage: nothing outlives the app. */
+export function memoryHookSettleStore(start: HookSettles = {}): HookSettleStore {
+  let held = structuredClone(start);
+  return {
+    read: () => structuredClone(held),
+    write: (settles) => {
+      held = structuredClone(settles);
+    },
+  };
+}
+
+/** In the app's own storage, beside the bindings. Storage that refuses a write keeps what it had, and after a restart the
+ *  relay is sent only what it kept, as the bindings are. */
+export function localHookSettleStore(): HookSettleStore {
+  return {
+    read: () => parseHookSettles(readStorage(SETTLES_KEY)),
+    write: (settles) => {
+      try {
+        if (Object.keys(settles).length === 0) localStorage.removeItem(SETTLES_KEY);
+        else localStorage.setItem(SETTLES_KEY, JSON.stringify(settles));
+      } catch {
+        /* no storage */
+      }
+    },
+  };
 }
 
 /** What the Mac's relay link asks of the workflows (remote/host.ts): which addresses it keeps, a delivery to start, and the

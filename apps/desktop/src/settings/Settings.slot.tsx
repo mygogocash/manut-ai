@@ -34,6 +34,7 @@ import { ShopSettings } from "../onboarding/ShopSettings";
 import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
+import { SignInGroup } from "./SignInPanel";
 import { setSuggestOn, useSuggestOn } from "../lib/suggest";
 import { modLabel, setAfterSend, setFollowUp, useAfterSend, usePickedFollowUp, type AfterSend, type FollowUp } from "../chat/box/keys";
 import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
@@ -807,6 +808,9 @@ function GeneralPage() {
     <div className="st-page">
       {/* The first-run setup again, on Your shop: the only place the person and the shop are changed. */}
       <ShopSettings shop={s.ui.shop} onSetUp={s.openFirstRun} />
+      {/* Practice or Connected in an owner's words, and signing in: the same EmailSignIn as the first run's Welcome and
+          Developer's (item 231, SignInPanel.tsx), above the account it opens and below the shop it is for. */}
+      <SignInGroup />
       {/* The account, and deleting it (item 124, App Review 5.1.1(v)): where the "You" row leads, so it is easy to find. */}
       <AccountRows />
       <div className="st-gh">{t("set.appearance")}</div>

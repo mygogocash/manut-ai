@@ -12,22 +12,25 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** One floor per advisory. `floor` is the first patched version, as the advisory states it, and `holds` says what keeps the
- *  lockfile above it, so a failure names the thing to put back. */
+/** One floor per advisory, over each lockfile that brings the package. `floor` is the first patched version, as the
+ *  advisory states it, and `holds` says what keeps a lockfile above it, so a failure names the thing to put back. */
 const FLOORS = [
   {
-    lockfile: "pnpm-lock.yaml",
+    lockfiles: ["pnpm-lock.yaml"],
     name: "ws",
     floor: "8.23.0",
     advisory: "GHSA-37g9-w4hg-h9qr (Dependabot alert 9)",
     holds: "pnpm-workspace.yaml's override holds it up while miniflare asks for the vulnerable version: put the override back",
   },
   {
-    lockfile: "apps/desktop/src-tauri/Cargo.lock",
+    // The iPhone app's lockfile lists Tauri's Linux stack as well, though no iOS build compiles it: a lockfile lists
+    // every platform's crates, and Dependabot reads every lockfile in the repository.
+    lockfiles: ["apps/desktop/src-tauri/Cargo.lock", "apps/phone/src-tauri/Cargo.lock"],
     name: "glib",
     floor: "0.20.0",
     advisory: "GHSA-wrw7-89jp-8q8g (Dependabot alert 2)",
-    holds: "Tauri's Linux stack brings it, and tauri 2.13 or later is the first to ask for a fixed one: update tauri and its plugins together",
+    holds: "Tauri's Linux stack brings it, and tauri 2.13 or later is the first to ask for a fixed one: update tauri and its " +
+      "plugins together (in the iPhone app, tauri, tauri-build and tauri-plugin, which its Keychain plugin builds with)",
   },
 ];
 
@@ -54,19 +57,26 @@ function isBelow(version, floor) {
   return pre.length > 0;
 }
 
+/** The versions of `name` in one lockfile's text that sort below `floor`, or null when the lockfile lists no `name`. */
+function belowFloor(file, text, name, floor) {
+  const versions = versionsIn(file, text, name);
+  return versions.length === 0 ? null : versions.filter((version) => isBelow(version, floor));
+}
+
 describe("the lockfiles' floors", () => {
-  for (const { lockfile, name, floor, advisory, holds } of FLOORS) {
-    it(`${lockfile} holds no ${name} below ${floor}, which ${advisory} calls vulnerable`, () => {
-      const versions = versionsIn(lockfile, readFileSync(join(root, lockfile), "utf8"), name);
-      assert.notEqual(
-        versions.length,
-        0,
-        `${name} is no longer in ${lockfile}: nothing brings it, so delete its floor from lockfile-floors.test.mjs, and any ` +
-          "override that held it up.",
-      );
-      const low = versions.filter((version) => isBelow(version, floor));
-      assert.deepEqual(low, [], `${lockfile} holds ${name} ${low.join(", ")}, below ${floor}. ${holds}.`);
-    });
+  for (const { lockfiles, name, floor, advisory, holds } of FLOORS) {
+    for (const lockfile of lockfiles) {
+      it(`${lockfile} holds no ${name} below ${floor}, which ${advisory} calls vulnerable`, () => {
+        const low = belowFloor(lockfile, readFileSync(join(root, lockfile), "utf8"), name, floor);
+        assert.notEqual(
+          low,
+          null,
+          `${name} is no longer in ${lockfile}: nothing brings it there, so take that lockfile off the floor in ` +
+            "lockfile-floors.test.mjs (and the floor itself when no lockfile is left), and any override that held it up.",
+        );
+        assert.deepEqual(low, [], `${lockfile} holds ${name} ${low.join(", ")}, below ${floor}. ${holds}.`);
+      });
+    }
   }
 });
 
@@ -102,6 +112,15 @@ describe("the lockfile readers", () => {
       '[[package]]\nname = "glib"\nversion = "0.22.11"',
     ].join("\n\n");
     assert.deepEqual(versionsIn("Cargo.lock", cargo, "glib"), ["0.18.5", "0.22.11"]);
+  });
+
+  it("fail the iPhone app's lockfile with glib 0.18.5 put back, the version Tauri 2.12 left in it", () => {
+    const file = "apps/phone/src-tauri/Cargo.lock";
+    const today = readFileSync(join(root, file), "utf8");
+    const glib = /^(name = "glib"\r?\nversion = ")[^"]+"/m;
+    assert.match(today, glib, `${file} lists no glib to put 0.18.5 in place of`);
+    const before = today.replace(glib, (_, head) => `${head}0.18.5"`);
+    assert.deepEqual(belowFloor(file, before, "glib", "0.20.0"), ["0.18.5"]);
   });
 
   it("put a version below its floor by major, minor and patch, and a pre-release of the floor below it too", () => {
