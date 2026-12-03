@@ -19,9 +19,9 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | --- | --- | --- |
 | Lanes: a band with New lane, a row per lane with its title, "Kit, Careful" and a status tag | Part (this branch): the Kit panel opens with a Lanes band with a quiet New lane link (drawn even while the project has no lane), a row for each coding session that runs as a chat, with its title, "Kit · Claude Code", its branch and a state tag. Terminals stay in their folder groups below. Under the lanes, Kit's folders kept: a lane's folder that outlived its session, with Show folder and Remove. A lane is started from the + menu's Chat with Kit (item 66), or from New lane in the band, which opens that menu (item 68; see [Starting a lane](#starting-a-lane)). No effort word. The board keeps the band over an open lane; since item 167a the side menu lists every project's lanes instead while the code mode is open, each with one state mark and the open one marked, and ⌥⌘↑ and ⌥⌘↓ open the previous and next (see [Lanes in the side menu](#lanes-in-the-side-menu-item-167a)) | `code/Lanes.tsx`, `code/KeptLanes.tsx`, `code/KitPanel.tsx`, `sessions/SessionsSection.tsx` (`ChatWay`), `sidebar/MenuLanes.tsx` |
 | The lane's own branch (`kit/promptpay-qr`): "Kit works on a separate branch. Nothing is live." | Has (this branch): a chat session gets a branch of its own as it starts, named from its first message and made from the branch the developer's folder is on, checked out in a folder of its own (a git worktree under `~/.manut/lanes`), where its agent works. Several lanes work at once, none touching another's files or the developer's folder, whose branch, index, stash and HEAD never change because of a lane. The row and the composer's foot show the branch. Nothing is pushed or merged but through the asks of [Source control](#source-control). See [Where a lane works](#where-a-lane-works) | `code/laneBranch.ts`, `src-tauri/src/lane.rs`, `sessions/sessions.ts` (`startLane`) |
-| "Checked: 14 tests passed" | Has (this branch): read from the test run's output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test and Python's `unittest`). A run that cannot be read is Not confirmed, never Checked | `code/testRun.ts`, `code/lane.ts` |
+| "Checked: 14 tests passed" | Part (this branch): the lane's tag says Checked and the line under the row says "14 tests passed.", where the board has one tag; both are read from the test run's output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test and Python's `unittest`). A run that cannot be read is Not confirmed, never Checked | `code/testRun.ts`, `code/lane.ts` |
 | Revert this turn | Has: Rewind, on the line under the box beside the branch, puts back the files and the chat of a kept turn; the newest is picked first. Claude Code and Codex only. The agent's own Edit on the last message still takes back the chat only, and then the lane says the files stay as they are | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs`, `code/lane.ts` |
-| Open pull request | Has (item 75): Put up for review under a lane's row and (item 167e) as the one dark button in the lane's top bar pushes the lane's branch and opens its pull request through `gh` or `glab`, after one ask that names the repository, branch, base, title and body exactly as sent, settled once; an open one then offers Merge, asked with its method and exact message. A lane whose branch has an open pull request shows "Pull request #12 (Open)" quietly under its title, and pressing it opens Tasks on that repository with the request selected (item 76, [Pinned, snoozed, settled and archived](#pinned-snoozed-settled-and-archived)). The top bar holds the lane's branch and its state as the board's tags, and names the request's checks and review beside Merge (see [The lane's top bar](#the-lanes-top-bar)). See [Source control](#source-control) | `code/LaneStep.tsx`, `code/Review.tsx`, `code/reviewAsk.ts`, `src-tauri/src/review.rs`, `tasks/pulls.ts`, `code/Lanes.tsx` |
+| Open pull request | Has (item 75): Put up for review under a lane's row and (item 167e) as the one dark button in the lane's top bar pushes the lane's branch and opens its pull request through `gh` or `glab`, after one ask that names the repository, branch, base, title and body exactly as sent, settled once; an open one then offers Merge, asked with its method and exact message. A lane whose branch has an open pull request shows "Pull request #12 (Open)" quietly under its title, and pressing it opens Tasks on that repository with the request selected (item 76, [Pinned, snoozed, settled and archived](#pinned-snoozed-settled-and-archived)). The top bar holds the lane's branch and its state as the board's tags, and says the request's checks, as a count ("2 failing", "1 running", "Checks passed", "No checks"), and its review beside Merge (see [The lane's top bar](#the-lanes-top-bar)). See [Source control](#source-control) | `code/LaneStep.tsx`, `code/Review.tsx`, `code/reviewAsk.ts`, `src-tauri/src/review.rs`, `tasks/pulls.ts`, `code/Lanes.tsx` |
 | The request, "Edited 3 files and ran 14 tests", Kit's note, the changed files with their counts | Part: the session's timeline shows each step and a file edit's diff, and (this branch) the pane beside a lane lists the changed files with their counts. No line that counts the files and the tests together | `chat/activity/Work.tsx` (`DiffView`), `code/LanePane.tsx` |
 | Tell Kit what to change, add a file, the Code chip | Has: the session's composer (item 80, the same box as Buddy's), in two rows as the canvas draws it: the text, then a + for Add context (Files; Folder, named in the message by its path and never copied; Actions and skills, the agent's `/` menu, also over text already typed), the agent, the model with its effort, the approval level, the microphone and voice mode (item 81, the Mac app: speak the message, or talk with Kit and hear the answer, the asks still on their cards; `docs/voice.md`) and Send. No Mention: a coding agent knows no team | `sessions/SessionView.tsx`, `chat/box/`, `chat/parts/Attach.tsx`, `chat/parts/Composer.tsx`, `voice/` |
 | "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
@@ -69,7 +69,7 @@ run by this helper.
 | Checked, and Tests failed ("1 of 14 tests failed", the test and the wrong value) | Has (this branch): "14 tests passed" and "1 of 14 tests failed. Nothing is live.", with the failing tests named. The wrong value is in the terminal; the lane does not keep a test's output | `code/lane.ts`, `code/Lanes.tsx` |
 | Reverted, and Bring it back | Has (this branch): after Rewind the chat says "Rewound to before “Thai date format”. 3 files are back as they were.", and the lane says Reverted with the time, that the files are back, and Bring it back, while the shell still keeps the files from before the rewind (until the next turn starts). Bring it back opens a panel under the row: how many files go back, the files changed by hand since the rewind (kept unless unticked), and that the chat stays where the rewind left it. After it the lane reads by its tests again with "You brought the files back at 10:02. The chat stays where the rewind left it." After the agent's own Edit, which takes back only the chat, the lane says the files stay as they are and offers nothing. See [Bring it back](#bring-it-back-after-a-rewind) | `code/BringBack.tsx`, `code/lane.ts`, `code/Lanes.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
 | Test output, passing and failing | Part (this branch): the terminal and the step show the output. The lane reads its result (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test, `unittest`) and keeps none of the output; the Tests view beside the lane shows what it read: the count, the failing tests' names, when the run finished and its command. The wrong value is in the terminal | `code/testRun.ts`, `code/lane.ts`, `code/LanePane.tsx` |
-| Artifacts: Building, Private preview, Needs you, Live, Rolled back, Failed | Lacks: the Artifacts page is empty. Going live reaches customers (Owner) | `pages/ArtifactsPage.tsx` |
+| Artifacts: Building, Private preview, Needs you, Live, Rolled back, Failed | Part: the Artifacts page (item 83, switched off, `docs/turning-on.md`) shares an HTML or Markdown file, and since item 84 a bundle of the person's skills, as a link anyone with it can open, each publish and each removal asked first, and lists the links with Open, Copy link and Remove; its states are about the sharing (off, Practice, signed out, reading, failed, ready), and none of the board's six is drawn. Going live reaches customers (Owner) | `pages/ArtifactsPage.tsx`, `pages/artifacts.ts` |
 
 ## StatesCodeDev: for developers
 
@@ -131,7 +131,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | --- | --- | --- |
 | Open an existing project: from GitHub or a folder on this Mac; Kit reads it first and changes nothing | Part: a folder can be added and sessions start in it, and plan mode reads without changing. From GitHub lacks (Owner: a real GitHub account) | `sessions/folders.ts` |
 | The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the note "main changed while Kit worked. 1 file needs both changes." sits on the row of each lane whose own base moved, with the files, read in the lane's own folder. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
-| A check failed after the pull request: "Pull request 12: lint failed. Tests passed." | Part: Tasks reads a pull request's checks through `gh`; the lane does not show them (Owner: a real GitHub account to try it) | `tasks/TasksPage.tsx` |
+| A check failed after the pull request: "Pull request 12: lint failed. Tests passed." | Part: Tasks reads a pull request's checks through `gh`, and the lane's top bar says them beside Merge (item 167e) as a count ("2 failing", "1 running", "Checks passed", "No checks"), not each check by name as the board does (Owner: a real GitHub account to try it) | `tasks/TasksPage.tsx`, `tasks/board.ts` (`checksWord`), `code/LaneStep.tsx` |
 | Rewind: pick a turn; the files and the chat go back together | Has (this branch): see [Rewind to before a turn](#rewind-to-before-a-turn) | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
 
 ### Your own AI plan
@@ -141,7 +141,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
-| Your own MCP servers and skills, wherever the agent runs | Has (item 72): see [MCP servers and skills](#mcp-servers-and-skills); an added Claude Code account does not get the servers added with `claude mcp add` | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`), `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
+| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
 
@@ -715,8 +715,8 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own
   step, and what the app read can be a minute old. The app reads it only for the account a new session runs as (the Accounts
-  watcher's copy, `signedOut.ts`): Claude Code and Codex by the CLI's own status command, Grok by the
-  bridge's state, as Settings › Providers › Accounts words it. No agent is run to find out. For every other agent, and in a
+  watcher's copy, `signedOut.ts`): Claude Code and Codex by the CLI's own status command, Grok by whether the
+  account's own folder holds its `auth.json` (a stat, never opened), as Settings › Providers › Accounts words it. No agent is run to find out. For every other agent, and in a
   browser, the app cannot tell and shows nothing new. Since item 74 the desktop app's shell keeps the accounts list, so
   Practice and Connected read Claude Code's and Codex's sign-in too.
 - **Not signed in, said after.** Where it could not tell, the row is offered as usual. The chat starts and says what the agent answers: an ACP agent's "is not signed in. Run … in a terminal and
@@ -2542,10 +2542,10 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   local-scope MCP servers; checked on this Mac with Claude Code 2.1.332, `claude mcp list` in a `git worktree add` folder and
   a throwaway `CLAUDE_CONFIG_DIR`); the copies are for what it does not (an untracked `.mcp.json`), for Codex, and for Windows,
   where it keeps local settings with the worktree.
-- **An added account** (`accounts.rs`, `share` and `prepare`). Before a session of Claude Code or Codex starts as an added
+- **An added account** (`accounts.rs`, `share` and `prepare`). Before a session of Claude Code, Codex or Grok starts as an added
   account, the account's home gets links to the person's own home (the home folder set on Settings › Providers, else the
   CLI's default) for an allow-list of configuration: Codex's `AGENTS.md`, `AGENTS.override.md`, `skills`, `prompts`,
-  `plugins`; Claude Code's `skills`,
+  `plugins`; Grok's `AGENTS.md`, `skills`, `commands`, `personas` (item 101d); Claude Code's `skills`,
   `commands`, `agents`, `output-styles`, `rules`, `workflows`, `plugins`, `CLAUDE.md`. An entry the account has of its own
   stays its own, a link elsewhere is left alone, and nothing is written in the person's home. Claude Code's `settings.json` is
   a copy without `env` and the keys its settings reference lists under Authentication and providers (`apiKeyHelper`,
@@ -2564,10 +2564,39 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   earlier version's link is replaced by the copy; the copy keeps no comments; a key pasted into an MCP server's `command`
   or `args` is not recognised. Never shared: `auth.json`, `auth.lock`,
   `.credentials.json`, `.claude.json`. On macOS Claude Code keeps an account's sign-in in the keychain under its config folder,
-  so the shared files carry none. Left as before: Claude Code's servers added with `claude mcp add` (user scope, and a folder's
-  local scope) live in its `.claude.json` beside the account's own details, and Claude Code rewrites that file while it runs,
-  so no part of it is split off; Grok and oh-my-pi accounts (pi has none since item 170); and every added account on Windows, where a link needs
-  rights a person rarely has.
+  so the shared files carry none. Claude Code's servers added with `claude mcp add` (user scope, and a folder's local scope)
+  live in its `.claude.json` beside the account's own details, and Claude Code rewrites that file while it runs, so no part of
+  it is linked, copied or split off. Since item 261 they are handed over for one session at a time instead
+  (`mcp_file.rs`, `accounts::session_mcp`): a chat, a lane's chat, Buddy's chat or a terminal session that the app starts as an
+  added account (its `CLAUDE_CONFIG_DIR` is exactly a folder under `~/.manut/accounts/claude/`; never "This computer" and never
+  the home set on Settings › Providers) reads the person's own `.claude.json`, where their own Claude Code keeps it (that home,
+  else the app's `CLAUDE_CONFIG_DIR`, else `~/.claude.json`), for its `mcpServers` (user scope) and the
+  `projects["<repository root>"].mcpServers` of the session's folder (local scope, the root as `acp_mcp::repository_root`
+  finds it, which item 72 checked for linked worktrees; a local server replaces a user one of the same name). A name the
+  account's own `.claude.json` already has, in its user scope or the folder's local scope, stays the account's own and is left
+  out. The rest are written, whole and as the person wrote them (no `${VAR}` filled in here), as `{"mcpServers": {...}}` to
+  `~/.manut/mcp-config/<mark>.json`: mode 0600, in a folder of 0700 that the app makes or sets right, never a link, never
+  inside the project, never a shared temporary folder, at most 100 servers and 1 MiB, and only on macOS and Linux. The path
+  goes on the command line as a value of the one `--mcp-config` option (a further value of the one computer use adds, else
+  the option is added just before the person's own arguments, all of which are option-shaped), because `claude --help` (2.1.335)
+  gives it as `<configs...>`, "JSON files or strings, space-separated", and Claude Code's documentation says nothing of what a
+  second `--mcp-config` does. The servers themselves never go on the command line, where `ps` shows them, nor into a log,
+  an event or the page; `--strict-mcp-config` is never passed, so the session keeps every server it would load; the account's
+  `.claude.json` is never written. The file is removed when the session ends (the `Exit` its sink sees), when a start is
+  refused after it was made, and by a sweep of the app's own files over a day old that the app does not hold (a terminal
+  session the helper kept past the app, or a crash); the sweep runs only when a later file is made, so no longest time a file
+  stays is promised. What the documentation does not say, so the design does not depend on it:
+  where a server given with `--mcp-config` ranks against a same-named one of another scope (hence the left-out names), how a
+  `${VAR}` in such a file is read, and whether a running session reads the file again (a session older than a day may then
+  find it gone). Limits: a server that signs in with OAuth asks again in each added account, since no credential is carried
+  over; the project's `.mcp.json` and plugins' servers are not part of it (a chat reads no `.mcp.json` since item 89, a
+  terminal asks Claude Code's own trust question, and the account already shares the plugins); a chat's title run is
+  `--strict-mcp-config` on purpose and gets none. Tests: `mcp_file::tests`, `accounts::tests` (`an_added_account...`,
+  `the_persons...`), `agent_chat::live::tests::an_added_claude_accounts_chat_and_buddy_are_handed_the_persons_servers_in_a_private_file`
+  and `sessions::tests::an_added_claude_accounts_terminal_is_handed_the_persons_servers_in_a_private_file`; no message was
+  sent to a real agent. Left as before: Grok's MCP servers in an added Grok account (its `config.toml` is never shared: row
+  264); oh-my-pi's accounts (it has none, and pi's went with item 170); and every added account on Windows, where a link needs
+  rights a person rarely has and a private file has no mode.
 - **An ACP agent** (`acp_mcp.rs`). Each ACP agent reads its own MCP configuration itself. It is now also handed, at
   `session/new`, `session/load` and `session/resume`, the project's `.mcp.json` servers that Claude Code would connect in
   that folder: the folder trusted in Claude Code's own `.claude.json` (`projects["<root>"].hasTrustDialogAccepted`, the
@@ -2613,19 +2642,81 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   Code or Codex themselves are not handed on: their secrets were given to those agents. Shapes from the protocol's Session
   Setup page: stdio `{name, command, args, env: [{name, value}]}` always, HTTP and SSE (`{type, name, url, headers}`) only to
   an agent whose `mcpCapabilities` takes them. The values go only into that line to the agent, never an event or a log.
-- **Settings › MCP and Skills** (`src/settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/agent_config.rs`). For Claude Code
-  and Codex: each MCP server and skill by name, where it comes from (yours in every project, yours in this project, the
+- **Settings › MCP and Skills** (`src/settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/agent_config.rs`). For Claude Code,
+  Codex, Gemini CLI and Grok: each MCP server and skill by name, where it comes from (yours in every project, yours in this project, the
   project's file, a plugin), and whether it is on, turned off or waits for a yes; with a project folder chosen, that project's
   too. Read from the agents' own files, never by running them (`claude mcp list` starts every server to check it and prints
   each command): Claude Code's `.claude.json`, the project's `.mcp.json`, the plugins its user settings turn on (their
   `.mcp.json`, `plugin.json` and `skills/`, found through its `installed_plugins.json`), its `skills/` and the project's;
   Codex's `config.toml` (`enabled = false` is off) and the project's `.codex/config.toml` (waits until Codex trusts the
   project), its `skills/` (Codex lists it as a skill root in `codex debug prompt-input`), `~/.agents/skills` and the project's.
+  Codex's plugins (item 261) are read the way Codex reads them, from `<codex home>/plugins/cache/<market>/<name>/<version>/`:
+  a plugin counts when `config.toml` has a `[plugins."name@market"]` table that is not `enabled = false` (a cache folder with
+  no table is not loaded); the version is `local` when there is one, else the highest (by semantic-version precedence, the
+  `semver` crate's, when both names parse as versions, so `1.0.0-rc.10` is over `1.0.0-rc.2` and `1.0.0+b` over `1.0.0`; else by
+  text, so `1.9` is over `1.10` and `2.0.0` over `1.5`; never by file time; a mix of both kinds with no greatest by that rule gets
+  a fixed answer, `newest_version`); a version, plugin or marketplace folder that is a link leading out of the cache is not read,
+  nor is a manifest that is a link to a file outside its plugin; the manifest is `.codex-plugin/plugin.json`, else
+  `.claude-plugin/plugin.json`, else `.cursor-plugin/plugin.json`, and a plugin with none is not loaded. Its servers are the manifest's `mcpServers` when that
+  is an object (the plugin's `.mcp.json` is then not read), the file a `./` path names when it is a string (inside the plugin,
+  or nothing), else the plugin's own `.mcp.json` (bare or inside `mcpServers`). Its skills are in `skills/` or in the folder the
+  manifest's `skills` string names (a `./` path inside the plugin), down to six folders, skipping dot-folders, and a `SKILL.md`
+  with no `description` is not listed, as Codex does not list it. Each rule was checked by running the installed Codex
+  (0.173.0) on a throwaway home with made-up plugins whose servers are not programs, so none could start (`codex mcp list
+  --json`, `codex debug prompt-input`); `real_codex_agrees_on_plugins` in `agent_config.rs` repeats that check (ignored by
+  default, `MANUT_CODEX_BIN` names the binary). Codex's public documentation could not be fetched while this was built, so the
+  rules rest on that program's own behaviour.
+  Gemini CLI's (item 261, 0.65.0) are read as its own documentation and shipped code read them, and as the installed program
+  listed them: `~/.gemini/settings.json` (`$GEMINI_CLI_HOME/.gemini` when set) and the chosen project's
+  `.gemini/settings.json` (never read for the home folder itself), JSON with comments, their `mcpServers` merged by name with
+  the project's winning. A server is off when `mcp.excluded` names it (names compared trimmed and in lower case), when
+  `mcp.allowed` exists and does not name it (the person's lists and a trusted project's are used together, as the program
+  does: every allow-list there is must name a server, so a project's list narrows the person's and never widens it, and any
+  exclusion list that names it takes it out), or when `mcp-server-enablement.json` has `enabled: false` under its lower-case
+  name (a file that is not a JSON object, is not a regular file or is over 1 MiB turns every server off, and a key written in
+  capitals matches nothing, as in the program). A folder is trusted only when `trustedFolders.json` says so (the longest path
+  that covers it wins: `TRUST_FOLDER`, `TRUST_PARENT`, `DO_NOT_TRUST`; no rule is not trusted) unless
+  `security.folderTrust.enabled` is false. In a folder it does not trust Gemini starts no server, the person's own included, and
+  does not use the folder's own skills, so those show as waiting for a yes (a server turned off stays off). Its skills are the
+  direct subfolders of `~/.gemini/skills`, `~/.agents/skills` and the project's `.gemini/skills` and `.agents/skills` whose
+  `SKILL.md` has both `name:` and `description:` (the project's over the person's, `.agents` over `.gemini`), off when
+  `skills.disabled` names one or `skills.enabled` is false. Its extensions' servers and skills, its built-in skills and what an
+  administrator's system-wide settings add or turn off are not listed, and the page says so. `gemini mcp list` and `gemini skills list` start MCP discovery, so they were run only on a
+  throwaway home with made-up servers that are not programs, a cleared environment and the network denied by `sandbox-exec`;
+  `real_gemini_agrees` repeats that (ignored by default, `MANUT_GEMINI_BIN` names the binary).
+  Grok's (item 261, 1.0.102) come from its own user guide (`~/.grok/docs/user-guide/07-mcp-servers.md` and `08-skills.md`) and
+  from `grok inspect --json` and `grok mcp list --json` on the same kind of throwaway home: `[mcp_servers.<name>]` in
+  `~/.grok/config.toml` (`$GROK_HOME`) and in each `.grok/config.toml` from the repository's root down to the chosen folder (a
+  deeper file replaces a shallower one by name, and a project's replaces the person's), off when the table says `enabled = false`
+  or the person's `disabled_mcp_servers` names it. A repository is trusted only when `~/.grok/trusted_folders.toml` has
+  `trusted = true` for its root (an entry for any other folder does not count); until then its servers are listed but wait and
+  its skills are not used. Skills are at any depth, dot-folders included, under `.grok/skills` and `.agents/skills` in the home
+  and in each folder of that chain (a `SKILL.md` with no description or name still counts, named by its folder), off when
+  `[skills] disabled` names one. Grok also reads plugins, Claude Code's and Cursor's folders and `[skills] paths`: not listed,
+  and the page says so. `real_grok_agrees` repeats the check. A skill of these two agents carries no folder name, because
+  sharing skills by a link reads Claude Code's and Codex's folders only (`ownSkills` skips every other agent).
+  Not listed, because this Mac could not confirm the format: OpenCode 2.4.2 (one binary, no documentation or schema beside it;
+  its `debug config` tried to start or join a background service on the fixed port 127.0.0.1:49374 that every home shares, so it
+  cannot be tried on a throwaway home without starting or joining that service, `mcp list` was not run for the same reason, and
+  inside the sandbox the service would not start),
+  Cursor (`cursor-agent` 2026.12.01: `mcp list` connects to every server; a project's servers wait for an approval kept as a
+  hash of their definition in `~/.cursor/projects/<folder>/mcp-approvals.json`, and a disabled one in `mcp-disabled.json`, both
+  Cursor's own, so a changed server would look approved here when Cursor would ask again; no command or document lists its
+  skills) and oh-my-pi (omp 19.4.1: one binary and its shell completions, no `mcp` command, and `skill` manages a registry; neither
+  names where servers or skills are read from). pi, OmO, DSH and oh-my-hermes are not on this Mac.
   Names only reach the page: never a command, argument, environment value, header or address. Whether a server connected is
   what Claude Code's last chat said in its first line (`mcp_servers`, kept as a name and one of a few status words, in memory
-  until the app closes); Codex's is not known. Plugin skills are one row per plugin. The page changes nothing and names the
-  commands that do (`claude mcp add`, `codex mcp remove`, the skills folders), says where else the settings reach, and in a
-  browser says there is nothing to read.
+  until the app closes); the others' is not known. Plugin skills are one row per plugin. The page changes nothing and names the
+  commands that do (`claude mcp add`, `codex mcp remove`, `gemini mcp disable`, `grok mcp enable`, the skills folders, and,
+  where a plugin's server or skill is listed, `claude plugin install` and `codex plugin add` with their removing twins), says
+  where else the settings reach, and in a browser says there is nothing to read.
+
+The app's own list (3 Dec 2026; design in `docs/mcp-servers.md`, shell in `src-tauri/src/mcp_servers.rs`, page in
+`src/settings/mcp/AppServers.tsx`). A server is added once on Settings › MCP and Skills, to be handed to the agents: `~/.manut/mcp/servers.json`
+(0600, in a 0700 folder) holds the list and the macOS keychain (service `xyz.manut.desktop.mcp`) every secret value, which the page
+never gets back, only that one is kept. Slice a keeps and shows the list, and its section is hidden behind an off-by-default
+switch in Settings › Under the hood › Developer, since no agent is handed a server yet. Slice b, after item 261, hands the servers
+that are on to Claude Code, Codex and ACP agents when a session starts, and takes the switch out.
 
 ### What a project's own files cannot do
 
@@ -3339,7 +3430,7 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
 `carry.test.ts`, `threadContext.test.ts` and `sessions/continueWith.test.ts` hold the rules; `e2e/thread-context.spec.ts` walks
 all three on the mock host, by mouse and by keyboard, with pictures in light and dark at 1280 and 900 (`MANUT_SHOTS`).
 
-## Left for later (no owner needed)
+## Left for later
 
 - From item 91 (Workflows): the allowance lives in the app's web storage on this computer, which a program of the person's can
   reach as it can any of their files; the dial must ask before any agent writes under `~/.manut` or the app's own storage (named
@@ -3351,12 +3442,11 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):
   today a step is a message and the agent's own asks are the only questions. Not tried with a real agent: no message was sent to
   one for this item.
-- From item 72 (MCP servers and skills): Claude Code's own MCP servers (user and local scope, in its `.claude.json`) in an
-  added Claude Code account, which would need a safe way to write a file Claude Code rewrites while it runs; added accounts of
-  Grok and oh-my-pi (pi accounts are not offered since item 170), and every added account on Windows; the lists of the agents
-  other than Claude Code and Codex on Settings › MCP and Skills (each reads its own files in its own format, to be checked
-  against its documentation); Codex's
-  plugins' servers and skills on that page, and whether Codex connected a server; project files of the other agents
+- From item 72 (MCP servers and skills): Grok's MCP servers in an added Grok account (row 264; its added accounts exist since item 101d),
+  oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of OpenCode,
+  Cursor and oh-my-pi on Settings › MCP and Skills (Gemini CLI's and Grok's are there since item 261; each of these reads its own
+  files in its own format, which a Mac that has the program must confirm first: see the Settings bullet above for what was
+  looked at); whether Codex, Gemini or Grok connected a server; project files of the other agents
   (Gemini's `.gemini/`, OpenCode's) in a lane; a skill that is a link, or a nested repository, in the developer's folder,
   which a lane leaves behind.
 - The dial for a session in its own terminal: the shell starting the agent with the permission mode and allowed
@@ -3422,7 +3512,7 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   reaches past its folder; oh-my-pi's own edit, which names its file inside its patch; and an ACP agent's search or
   move.
 - Kit asking for a secret, kept in this Mac's keychain without Kit seeing it: a keychain item per project, written from
-  a password field and handed only to the commands that need it. That is Rust, and real secrets need the owner.
+  a password field and handed only to the commands that need it. That is Rust, and it waits on the owner: where a developer's secrets live (row 293).
 
 ## Open in an editor (item 107)
 

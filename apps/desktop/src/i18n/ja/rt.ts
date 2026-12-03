@@ -23,7 +23,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.notYet": "まだできません。接続モードは今のところ、承認への返答、チームが知っていることとルーティンの管理、接続とメンバーの管理だけです。ほかの変更は今後のバージョンで対応します。",
   "rt.offline": "オフライン：Manut AI API に接続できません。",
   "rt.unavailable": "Manut AI API が今は応答していません。",
-  "rt.signedOut": "サインアウトしました。設定 › 開発者 でサインインしてください。",
+  "rt.signedOut": "サインアウトしました。設定 › 一般 でサインインしてください。",
   "rt.connectToAnswer": "返答するには接続してください",
   "rt.notFound": "このお店にはもうありません。",
   "rt.untitled": "無題のタスク",

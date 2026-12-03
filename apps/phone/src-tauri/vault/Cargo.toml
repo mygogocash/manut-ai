@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-manut-vault"
+version = "0.1.0"
+description = "What the iPhone app keeps and what it must not (item 240): the paired Macs in one Keychain item behind Face ID, and a cover over the screen whenever the app leaves the foreground."
+edition = "2021"
+publish = false
+# Tauri's plugin build links the Swift package under this name.
+links = "tauri-plugin-manut-vault"
+
+[lib]
+name = "tauri_plugin_manut_vault"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

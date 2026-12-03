@@ -2,7 +2,6 @@ import type { dev as en } from "../en/dev";
 
 export const dev: Record<keyof typeof en, string> = {
   "dev.runtime": "运行时",
-  "dev.runtimeHint": "练习模式在应用内运行演示团队，从不显示真实店铺数据。连接模式从 Manut AI API 读取一家店的工作，并回复等你处理的请求，除此之外不做任何修改。",
   "dev.practice": "练习",
   "dev.connected": "连接",
   "dev.origin": "API 地址",
@@ -16,6 +15,8 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.restart": "重启以应用",
   "dev.secondWindow": "在独立界面中打开泳道和终端",
   "dev.secondWindowHint": "在这台 Mac 上完成检查之前保持关闭。打开后，泳道的更多菜单和标题栏、命令面板以及终端菜单会提供“在独立界面中打开”，并可在键盘设置中为它指定按键。",
+  "dev.appServers": "Manut AI 自己的 MCP 服务器",
+  "dev.appServersHint": "默认关闭。打开后，设置 › MCP 和技能中会出现一个列表，可以添加、修改、开关和删除服务器。目前还没有智能体会获得它们，所以除非要试用这个列表，否则请保持关闭。",
   "dev.restartHint": "应用在启动时选择运行时。重启会停止应用中正在运行的终端和编程会话。",
   "dev.signInTitle": "登录",
   "dev.signInHint": "在应用能自己向 Apple 请求之前，请粘贴身份 token 和生成它时使用的 nonce。",
@@ -63,7 +64,7 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.mail.ended": "这个验证码已失效。请重新发送一个。",
   "dev.mail.wait": "发给这个邮箱的验证码太多了。请 {time} 后再试。",
   "dev.mail.badAddress": "请输入邮箱地址，例如 name@example.com。",
-  "dev.mail.fail.not_configured": "邮箱登录还没有开启。目前请使用上面的练习模式，或在下面使用 Apple 登录。",
+  "dev.mail.fail.not_configured": "邮箱登录还没有开启。目前请在「设置 › 开发者」中选择「练习」。",
   "dev.mail.fail.invalid_request": "API 没有接受这个邮箱或验证码。请检查后再试。",
   "dev.mail.min.one": "1 分钟",
   "dev.mail.min.many": "{n} 分钟",

@@ -942,7 +942,7 @@ pub(crate) fn own_dir(dir: &Path) -> Result<(), String> {
 
 /// Writes `bytes` to the new file `path`, readable by this account only. A file or link already at `path` is never written
 /// through: the call fails instead.
-fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut o = fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]

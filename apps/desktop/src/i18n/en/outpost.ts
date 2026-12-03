@@ -25,7 +25,7 @@ export const outpost = {
   "outpost.windowTitle": "Manut AI: this Mac's browser",
   "outpost.err.ownerOnly": "Only the shop's owner can add this Mac.",
   "outpost.err.tooMany": "Your shop already has 20 outposts. Ask your operator to remove one.",
-  "outpost.err.signedOut": "Signed out. Sign in under Settings › Developer.",
+  "outpost.err.signedOut": "Signed out. Sign in under Settings › General.",
   "outpost.err.offline": "Offline: the Manut AI API cannot be reached.",
   "outpost.err.keychain": "This Mac's key could not be kept in the keychain, so it is not set up. Try again.",
   "outpost.err.failed": "That did not work. Try again.",

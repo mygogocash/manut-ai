@@ -1,5 +1,5 @@
 // Home: the page the menu's New row and the brand mark open, and the place the app starts. It is the design canvas's
-// Main.dc.html: the ask box with its three modes and the mode's suggestions, a few of the asks waiting on the person,
+// Main.dc.html: the ask box with its modes (Chat and Make) and the mode's suggestions, a few of the asks waiting on the person,
 // and the members working now. Its rules are in home.ts; this file draws them.
 //
 // Home shows only what the store already holds. Left out until the runtime has them: the budget pill (no money data),
