@@ -3793,7 +3793,8 @@ sentence, since it is no line of the layout.
 
 **Auto save (item 255).** A checkbox beside Save, off until the person turns it on: one choice for every file of every
 lane, kept on this computer (`manut.files.autosave`, as the Diff's layout is, and held in memory for the run where storage
-can keep nothing or cannot be written, so the person can still turn it off there). On, a draft that has stayed as it is for a second is saved once (`code/autoSave.ts`). It is the editor's
+can keep nothing or cannot be written, so the person can still turn it off there; turning it off then tries to remove the
+stored choice, so an older yes does not return at the next start unless storage refuses the removal too). On, a draft that has stayed as it is for a second is saved once (`code/autoSave.ts`). It is the editor's
 ordinary Save with the hash of the version the editor holds, never an Overwrite, so a file that changed on disk is left as
 it is: the banner appears as for a Save of the person's own, and auto save pauses ("Auto save is paused because the last
 save did not go through. Save once yourself and it starts again.") after any save that did not go through (a conflict, an

@@ -314,4 +314,32 @@ describe("the choice to have auto save", () => {
     stored.set("manut.files.autosave", "1");
     expect(autoSaveOn()).toBe(true);
   });
+  it("takes the stored yes away when turning it off cannot be written, so it does not come back at the next start", () => {
+    // a full storage: it keeps what it has and takes no write, but a removal needs no room
+    const stored = new Map<string, string>([["manut.files.autosave", "1"]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: (k: string) => { stored.delete(k); } });
+    expect(autoSaveOn()).toBe(true);
+    setAutoSave(false);
+    expect(stored.has("manut.files.autosave")).toBe(false);
+    expect(autoSaveOn()).toBe(false);
+    // the next start holds nothing in memory and reads storage as it is: off
+    forgetAutoSave();
+    expect(autoSaveOn()).toBe(false);
+    // turning it on needs the write, so it holds for this run only and storage is left as it is
+    setAutoSave(true);
+    expect(autoSaveOn()).toBe(true);
+    expect(stored.has("manut.files.autosave")).toBe(false);
+    forgetAutoSave();
+    expect(autoSaveOn()).toBe(false);
+  });
+  it("lets the older yes outlive the run only where the removal is refused as well, and still lets the person turn it off for the run", () => {
+    const stored = new Map<string, string>([["manut.files.autosave", "1"]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => { throw new Error("blocked"); } });
+    setAutoSave(false);
+    expect(autoSaveOn()).toBe(false);
+    expect(stored.get("manut.files.autosave")).toBe("1");
+    // the app closes and starts again: nothing held, storage still says yes
+    forgetAutoSave();
+    expect(autoSaveOn()).toBe(true);
+  });
 });

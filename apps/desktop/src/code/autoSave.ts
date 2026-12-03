@@ -28,14 +28,26 @@ export function autoSaveOn(): boolean {
   }
 }
 
+/** Takes the stored choice away, so storage says what it said at the first start (nothing, which reads as off). Whether it did. */
+function forgetStored(): boolean {
+  try {
+    localStorage.removeItem(AUTO_SAVE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function setAutoSave(on: boolean): void {
   held = on;
   try {
     localStorage.setItem(AUTO_SAVE_KEY, on ? "1" : "0");
     stale = false;
   } catch {
-    /* no storage, or full: the choice holds for this run only, and what storage still says is no longer read */
-    stale = true;
+    // No storage, or a full one that cannot take the write: the choice holds for this run, and what storage still says is no longer read.
+    // Turning it off is worth one more try, since a removal needs no room: with the key gone an older "yes" cannot come back at the next
+    // start and write files the person has since said no to. Only where that fails too does the older "yes" outlive the run.
+    stale = on || !forgetStored();
   }
   listeners.emit();
 }
