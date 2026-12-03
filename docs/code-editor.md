@@ -1827,7 +1827,10 @@ another's files or the developer's folder.
 - **An existing branch (item 147).** From a branch and Make again check out the selected local branch itself: commits made
   in the lane land on that branch. A branch already checked out in the developer's folder or any other worktree gets a new
   branch named with the lane's usual prefix and first-message words, made from the selected tip; the lane says which branch
-  it uses and why. A remote branch gets a same-named local branch tracking it. An existing local branch is never reset or
+  it uses and why. A remote branch gets a same-named local branch tracking it, made without its upstream and given it once
+  the lane is made (`lane.rs` `follow`, item 235): a try git refuses has its branch taken back by its ref alone, which would
+  leave an upstream behind for a later branch of that name, and a lane whose upstream cannot be set is taken back as one whose
+  checkout failed. An existing local branch is never reset or
   repointed: if it differs from the selected remote or tracks another ref, the start refuses with `branch_exists`. A busy
   local branch can instead be copied from the selected remote tip. Branch names are checked with git's
   `check-ref-format --branch`, with leading `-` and revision shorthand refused. New records use version 2 to accept these
@@ -3369,7 +3372,9 @@ again when git names another top folder. It adds the lane's folder with nothing 
 project once more, with one git process started in it: that process must name the project's real path as its top folder, and the
 lane's folder must name the git folder that process names (git writes the real path of the git folder it used into the lane's
 folder, so a link swapped back already is seen too; and one read leaves no moment between two looks for a link to come and go,
-which CodeRabbit found on #280). That git folder must also be the repository the lane's record names, which is read by the
+which CodeRabbit found on #280). That process names a main worktree's git folder by its real path (`--absolute-git-dir`), so a
+project whose `.git` is a link to a git folder kept elsewhere gets its lanes, as one whose `.git` is a file naming one always
+did (`project_git_dir`). That git folder must also be the repository the lane's record names, which is read by the
 project's path before git runs: a link there only for that read, gone again before git made the lane, would leave a lane its
 project could neither list nor remove. Otherwise the folder and its branch are taken back from the repository git made them in,
 nothing of that repository is checked out or run in it, and the run is kept as skipped: "Its project folder was replaced by a
@@ -3385,7 +3390,10 @@ with `show-ref --exists`): a ref git cannot read fails `branch -D` and answers `
 still there (CodeRabbit on #280). A branch is taken back only while it is still at the commit the lane left it on, which git
 checks under its own lock of the ref (`update-ref -d` given that commit), and only while no worktree uses it as git's own
 `branch -D` counts that: checked out, or partway through a rebase or a bisect of it, which leaves that worktree detached
-(`take_back_branch`, `in_use`). One another git moved meanwhile, or uses, stays, as a branch git will not delete does. A
+(`take_back_branch`, `in_use`). The list of worktrees is read again after the rebase's and bisect's files, and only a list
+that is the same both times, and whole (shorter than the most output the app keeps), says no worktree uses it: a rebase that
+ends in between gives its worktree the branch back before its files go. One another git moved meanwhile, or uses, stays, as a
+branch git will not delete does. A
 helper's lane takes its branch back the same way, though it drops its record either way (item 102f). And a folder git refuses as already there, put in the lane's place by another process in the
 moment before git ran, is neither taken as the lane nor taken back, even on the lane's branch: git's own last line says so
 (`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters. A folder in

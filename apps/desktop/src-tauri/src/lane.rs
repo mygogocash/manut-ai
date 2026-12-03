@@ -222,22 +222,27 @@ fn without_verbatim(s: &str) -> Option<String> {
 }
 
 /// Item 235: the git folder of the project at `checked` (a real path, as its run checked it), read by one git process: the top
-/// folder it names must be `checked` as written, and the git folder is made whole from that same answer, never by reading the
-/// path again. A process starts in the folder the path leads to as it starts, and names that folder's real path as its top,
-/// so a link in the project's place gives another top and no answer. The project is read only this once after git made the
-/// lane's folder: two reads of the path, one to check it and one for its git folder, could each find another folder, and a
-/// link swapped back in between would lead the second to the repository the lane was really made in and pass it (CodeRabbit
-/// on #280). None when git cannot say. A `.git` that is itself a link gives a path that is not real, so its project's workflow
-/// lanes are refused, which only ever errs on the side of no lane.
+/// folder it names must be `checked` as written, and the git folder is taken from that same answer, never by reading the path
+/// again. A process starts in the folder the path leads to as it starts, and names that folder's real path as its top, so a
+/// link in the project's place gives another top and no answer. The project is read only this once after git made the lane's
+/// folder: two reads of the path, one to check it and one for its git folder, could each find another folder, and a link
+/// swapped back in between would lead the second to the repository the lane was really made in and pass it (CodeRabbit on
+/// #280). None when git cannot say.
+///
+/// git names a linked worktree's common git folder whole and real. A main worktree's it names as it found it, `.git` beside
+/// the files, which is also that worktree's own git folder, so the real path of that one (`--absolute-git-dir`, from the same
+/// answer) is taken instead. A `.git` that is a link is then named by where it leads, as the lane's own folder names it and as
+/// a `.git` file's folder always was, so such a project gets its workflow lanes (git 2.54; CodeRabbit on #280). The link is
+/// the project's own content, which whoever can change it could use to change the repository itself.
 fn project_git_dir(git: &Git, checked: &str) -> Option<PathBuf> {
-    let ran = git.run(Path::new(checked), &["rev-parse", "--show-toplevel", "--git-common-dir"]).ok().filter(|r| r.code == Some(0))?;
+    let ran = git.run(Path::new(checked), &["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"]).ok().filter(|r| r.code == Some(0))?;
     let mut lines = ran.out.lines().map(str::trim);
-    let (top, common) = (lines.next()?, lines.next()?);
-    if top.is_empty() || common.is_empty() || Path::new(top) != Path::new(checked) {
+    let (top, own, common) = (lines.next()?, lines.next()?, lines.next()?);
+    if top.is_empty() || own.is_empty() || common.is_empty() || Path::new(top) != Path::new(checked) {
         return None;
     }
     let common = Path::new(common);
-    Some(if common.is_absolute() { common.to_path_buf() } else { Path::new(checked).join(common) })
+    Some(if common.is_absolute() { common.to_path_buf() } else { PathBuf::from(own) })
 }
 
 /// Item 235: the record at `rec_path` made to name `repo`, the git folder its lane's folder was really made in, when that folder
@@ -1416,7 +1421,8 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         let mut add = if reuse && tracking.is_none() {
             vec!["worktree", "add", "--", &wt_s, name]
         } else {
-            vec!["worktree", "add", if reuse { "--track" } else { "--no-track" }, "-b", name, "--", &wt_s, if reuse { tracking.unwrap() } else { &at }]
+            // a branch made to follow a remote branch is made without its upstream, which it gets once its lane is made ([`follow`])
+            vec!["worktree", "add", "--no-track", "-b", name, "--", &wt_s, if reuse { tracking.unwrap() } else { &at }]
         };
         if empty_first {
             add.insert(2, "--no-checkout");
@@ -1478,6 +1484,19 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
                 if let Err(e) = check_out_lane(&git, &wt, start).map(|error| sparse_error = error) {
                     // the folder git said it made, its branch and its record were made a moment ago and hold nothing of
                     // anyone's ([`undo_make`])
+                    if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before, made) {
+                        let _ = fs::remove_file(&rec_path);
+                    }
+                    return Err(e);
+                }
+            }
+            // Item 235: a branch made to follow a remote branch gets its upstream only now that its lane is made. With the
+            // branch (`--track`) it would be written into the repository's config before git looks at the lane's folder, and a
+            // try git refuses has its branch taken back by its ref alone ([`take_back_branch`]), which leaves the branch's config
+            // for any later branch of that name to follow (CodeRabbit on #280). When it cannot be set, the lane goes as one
+            // whose checkout failed does
+            if let Some(upstream) = tracking.filter(|_| reuse) {
+                if let Err(e) = follow(&git, &wt, name, upstream) {
                     if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before, made) {
                         let _ = fs::remove_file(&rec_path);
                     }
@@ -1577,6 +1596,21 @@ fn clear_copied_sparse_folders(git: &Git, wt: &Path) -> Result<(), String> {
     }
 }
 
+/// Item 235: gives the lane's new branch `name` the upstream `upstream`, the remote branch it was made from
+/// (`refs/remotes/<remote>/<branch>`), once its lane is made. These are the settings `git worktree add --track` writes with the
+/// branch: `branch.<name>.remote` and `.merge`, and `.rebase` as `branch.autoSetupRebase` says (seen with git 2.54). git runs
+/// in the lane's folder, so they go to the repository the lane is in. Err is git's own line, without the advice git adds
+/// after it.
+fn follow(git: &Git, wt: &Path, name: &str, upstream: &str) -> Result<(), String> {
+    let to = format!("--set-upstream-to={upstream}");
+    let ran = git.run(wt, &["-c", "advice.setUpstreamFailure=false", "branch", "--quiet", &to, "--", name])?;
+    if ran.code == Some(0) {
+        Ok(())
+    } else {
+        Err(tasks::error_line(&ran.err))
+    }
+}
+
 /// Whether git's last line in `err` refuses a lane's folder `wt` or its branch `name` as already there, in the words of `git
 /// worktree add -b` (run with `LC_ALL=C`; seen with git 2.54): `fatal: '<wt>' already exists`, said once git has made the
 /// branch, or `fatal: a branch named '<name>' already exists`, said before anything is made. Only these exact lines count,
@@ -1641,13 +1675,31 @@ pub(crate) fn take_back_branch(git: &Git, cwd: &Path, name: &str, at: &str) -> b
 /// Whether a worktree of the repository `cwd` is in uses the branch `ref_name` (`refs/heads/<name>`) as git's own `branch -D`
 /// counts it, refusing to delete it (git's `branch.c`): checked out, as git lists its worktrees, or used by a rebase or a
 /// bisect there ([`used_mid_rebase_or_bisect`]), which leaves that worktree detached, so the list does not show it (CodeRabbit
-/// on #280). None when git cannot list its worktrees or a file that says so cannot be read.
+/// on #280). None when git cannot list its worktrees whole or a file that says so cannot be read.
+///
+/// The list is read again after those files, and only a list as it was says no. A rebase or a bisect that ends while they are
+/// read gives its worktree the branch back before it takes its files away (`rebase --abort`, `bisect reset`; git 2.54), so
+/// neither read alone would see it; a list that changed in between says nothing either way, and the branch stays (CodeRabbit
+/// on #280).
 fn in_use(git: &Git, cwd: &Path, ref_name: &str) -> Option<bool> {
-    let ran = git.run(cwd, &["worktree", "list", "--porcelain"]).ok().filter(|r| r.code == Some(0))?;
-    if ran.out.lines().any(|l| l.strip_prefix("branch ") == Some(ref_name)) {
+    let listed = worktrees_listed(git, cwd)?;
+    if listed.lines().any(|l| l.strip_prefix("branch ") == Some(ref_name)) {
         return Some(true);
     }
-    used_mid_rebase_or_bisect(&git.common_dir(cwd)?, ref_name)
+    #[cfg(test)]
+    between::at("listed", cwd);
+    if used_mid_rebase_or_bisect(&git.common_dir(cwd)?, ref_name)? {
+        return Some(true);
+    }
+    (worktrees_listed(git, cwd)? == listed).then_some(false)
+}
+
+/// git's list of the worktrees of the repository `cwd` is in (`worktree list --porcelain`), only when git wrote all of it:
+/// output as long as the most of it the app keeps (`tasks::MAX_OUT`) may have been cut there, before the line of a worktree
+/// with the branch, so it says nothing, as `lane_source.rs` `checked_out` reads the same list (CodeRabbit on #280).
+fn worktrees_listed(git: &Git, cwd: &Path) -> Option<String> {
+    let ran = git.run(cwd, &["worktree", "list", "--porcelain"]).ok()?;
+    (ran.code == Some(0) && (ran.out.len() as u64) < tasks::MAX_OUT).then_some(ran.out)
 }
 
 /// Whether a worktree of the repository whose common git folder is `common` is partway through a rebase or a bisect that uses
@@ -2962,8 +3014,9 @@ pub(crate) mod tests {
     /// the commit the lane started from, which git checks as it deletes the ref, and while no worktree uses it as git's own
     /// `branch -D` counts that. A branch another git moves at that moment stays, as does one it checks out, rebases (in another
     /// worktree or the project's own folder, which a rebase leaves detached), moves at a rebase's end (`--update-refs`), or
-    /// started a bisect from, the worktree detached; and so does the lane's record, which keeps the branch in sight. With
-    /// nothing in between, the branch and the record go.
+    /// started a bisect from, the worktree detached; and so does the lane's record, which keeps the branch in sight. So does
+    /// one whose rebase ends between the list of worktrees and the read of the rebase's files: git gives the worktree its
+    /// branch back first, and the list read again shows it. With nothing in between, the branch and the record go.
     #[test]
     fn a_branch_is_taken_back_only_while_it_is_where_the_lane_left_it_and_no_worktree_has_it() {
         let Some((home, d)) = repo("take-back") else { return };
@@ -2981,6 +3034,7 @@ pub(crate) mod tests {
             ("rebases it in the project", Some(at.clone())),
             ("rebases what it is on", Some(at.clone())),
             ("bisects from it", Some(at.clone())),
+            ("ends a rebase of it as it is looked at", Some(at.clone())),
         ];
         for (doing, left) in cases {
             let (dd, ee, tt) = (d.clone(), elsewhere.clone(), theirs.clone());
@@ -2999,7 +3053,7 @@ pub(crate) mod tests {
                             sh(&dd, &["worktree", "add", "-q", &e, "kit/nightly"]);
                         }
                         // a rebase stopped by its `--exec`, which leaves the worktree detached
-                        "rebases it" => {
+                        "rebases it" | "ends a rebase of it as it is looked at" => {
                             sh(&dd, &["worktree", "add", "-q", &e, "kit/nightly"]);
                             sh_stopped(&ee, &["rebase", "--exec", "false", "--root"]);
                         }
@@ -3019,6 +3073,11 @@ pub(crate) mod tests {
                         }
                         _ => {}
                     }
+                }
+                // after the list of worktrees, which shows that one detached, and before the rebase's files are read: the
+                // abort gives it the branch back, then takes the files away
+                "listed" if doing == "ends a rebase of it as it is looked at" => {
+                    sh(&ee, &["rebase", "--abort"]);
                 }
                 _ => {}
             })));
@@ -3054,6 +3113,81 @@ pub(crate) mod tests {
                 fs::remove_file(&record).unwrap();
             }
         }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): git's list of worktrees counts only whole. Output as long as the most the app keeps may
+    /// have been cut there, before the line of a worktree with the branch, so it says nothing either way and the branch stays,
+    /// as for a list git could not give. A stand-in git writes that much for the list and has the real git do the rest.
+    #[cfg(unix)]
+    #[test]
+    fn a_worktree_list_as_long_as_the_most_output_kept_says_nothing_about_a_branch() {
+        let Some((home, d)) = repo("cut-list") else { return };
+        let mut git = Git::new(&home).unwrap();
+        assert_eq!(in_use(&git, &d, "refs/heads/main"), Some(true), "the project has main checked out");
+        let exe = home.join("git-stand-in");
+        let body = format!(
+            "#!/bin/sh\ncase \"$*\" in *'worktree list --porcelain'*) head -c {} /dev/zero | tr '\\0' x; exit 0;; esac\nexec '{}' \"$@\"\n",
+            tasks::MAX_OUT,
+            git.exe.display()
+        );
+        crate::test_programs::write_program(&exe, body, 0o700);
+        git.exe = exe;
+        assert_eq!(in_use(&git, &d, "refs/heads/main"), None);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): a lane on a remote branch gets its upstream only once it is made. A folder that appears
+    /// in its place as git makes it is refused after git made the branch, which is taken back by its ref alone; had the branch
+    /// been made with its upstream (`--track`), that would stay in the repository's config for any later branch of the name to
+    /// follow. Nothing of the try stays, and the next lane on that remote branch follows it.
+    #[test]
+    fn a_remote_branchs_lane_that_git_refuses_leaves_no_upstream_behind() {
+        let Some((home, d)) = repo("refused-upstream") else { return };
+        with_origin(&home, &d);
+        sh(&d, &["push", "-q", "origin", "main:feature"]);
+        let start = Start { source: Some(crate::lane_source::Source::Branch { branch: "feature".into(), remote: "origin".into() }), ..Start::default() };
+        between::set(Some(Box::new(|step, wt| {
+            if step == "branch-read" {
+                fs::create_dir_all(wt).unwrap();
+                fs::write(wt.join("theirs.txt"), "theirs\n").unwrap();
+            }
+        })));
+        let got = make_with(&home, &d, &names(&["kit/remote"]), &start);
+        between::set(None);
+        assert_eq!(got.map(|m| m.branch), Err("taken".to_string()));
+        assert_eq!(sh(&d, &["branch", "--list", "feature"]), "", "the refused try's branch stayed");
+        sh_stopped(&d, &["config", "--get-regexp", r"^branch\.feature\."]);
+        let made = make_with(&home, &d, &names(&["kit/remote"]), &start).unwrap();
+        assert_eq!(made.branch, "feature");
+        assert_eq!(sh(Path::new(&made.worktree), &["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/feature");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): a lane on a remote branch whose upstream cannot be set once git has made it (here the
+    /// remote branch's ref is gone by then) goes as one whose checkout failed: its folder, branch and record are taken back,
+    /// no upstream is left, and the answer is git's own line, not the advice git adds after it.
+    #[test]
+    fn a_remote_branchs_lane_whose_upstream_cannot_be_set_is_taken_back() {
+        let Some((home, d)) = repo("no-upstream") else { return };
+        with_origin(&home, &d);
+        sh(&d, &["push", "-q", "origin", "main:feature"]);
+        let start = Start { source: Some(crate::lane_source::Source::Branch { branch: "feature".into(), remote: "origin".into() }), ..Start::default() };
+        let dd = d.clone();
+        between::set(Some(Box::new(move |step, _| {
+            if step == "added" {
+                sh(&dd, &["update-ref", "-d", "refs/remotes/origin/feature"]);
+            }
+        })));
+        let got = make_with(&home, &d, &names(&["kit/remote"]), &start);
+        between::set(None);
+        let e = got.map(|m| m.branch).unwrap_err();
+        assert!(e.contains("refs/remotes/origin/feature"), "{e}");
+        assert_eq!(sh(&d, &["branch", "--list", "feature"]), "");
+        sh_stopped(&d, &["config", "--get-regexp", r"^branch\.feature\."]);
+        assert!(!home.join(".manut/lanes/web-app/remote").exists(), "the lane's folder stayed");
+        assert!(records(&home).is_empty(), "the lane's record stayed");
+        assert_eq!(sh(&d, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1);
         let _ = fs::remove_dir_all(home);
     }
 
@@ -3401,6 +3535,25 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(wt.join("apps/web/b.txt")).unwrap(), "two\n", "the lane holds part of the tree");
         assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
         assert_eq!(sh(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): a project whose `.git` is a link to a git folder kept elsewhere gets its workflow's lane,
+    /// as one whose `.git` is a file naming such a folder does: git names that folder by where the link leads, in the same
+    /// answer as the top folder, and so does the lane's own folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflows_lane_is_made_for_a_project_whose_git_folder_is_a_link_to_one_kept_elsewhere() {
+        let Some((home, d)) = repo("git-link") else { return };
+        let kept = home.join("kept").join("web-app.git");
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::rename(d.join(".git"), &kept).unwrap();
+        std::os::unix::fs::symlink(&kept, d.join(".git")).unwrap();
+        let start = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        let made = make_with(&home, &d, &names(&["kit/nightly"]), &start).unwrap();
+        let wt = PathBuf::from(made.worktree);
+        assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(Path::new(&sh(&wt, &["rev-parse", "--git-common-dir"])).canonicalize().unwrap(), kept.canonicalize().unwrap());
         let _ = fs::remove_dir_all(home);
     }
 
