@@ -26,7 +26,7 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | Tell Kit what to change, add a file, the Code chip | Has: the session's composer (item 80, the same box as Buddy's), in two rows as the canvas draws it: the text, then a + for Add context (Files; Folder, named in the message by its path and never copied; Actions and skills, the agent's `/` menu, also over text already typed), the agent, the model with its effort, the approval level, the microphone and voice mode (item 81, the Mac app: speak the message, or talk with Kit and hear the answer, the asks still on their cards; `docs/voice.md`) and Send. No Mention: a coding agent knows no team | `sessions/SessionView.tsx`, `chat/box/`, `chat/parts/Attach.tsx`, `chat/parts/Composer.tsx`, `voice/` |
 | "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
 | Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read. Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; none of the run's output, which the lane never kept. Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
-| The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only | |
+| The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only. Designed in item 251, to be built by rows 251a to 251f: see [The owner's view of Kit's work](#the-owners-view-of-kits-work-item-251) | |
 
 ## The Lanes Board (item 162)
 
@@ -3674,3 +3674,137 @@ CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2
 
 The helper's broader Rust gate is `cargo test --locked -- --test-threads=2` with those same environment variables.
 The Playwright spec is left for CI after the lead commits; no local browser or app window is needed for the commands above.
+
+## The owner's view of Kit's work (item 251)
+
+The design for row 251 of `docs/plan.md` (issue #225), from item 220's coverage audit (`docs/desktop-coverage.md:348`), written 3 Dec
+2026. It is a design only: nothing here is built yet, and the rows at the end are the order to build it in, one slice each. The
+canvas says it twice: "A shop owner sees a note and a button; a developer sees the lanes, the diff, the tests and the terminal" (the
+top of this file), and the Code board's last line, "A shop owner sees only the note on the left. A developer gets the diff, the
+preview and the tests.", which the desktop does not draw until there is an owner's view (`docs/decisions/archive.md:541`). A path
+that starts with `src/` is the desktop's, under `apps/desktop/`.
+
+### How the app knows today
+
+Nothing in the app tells an owner from a developer. What it knows instead:
+
+- **The runtime and a shop's roles.** Practice or Connected is chosen on this Mac (Settings › Developer, `docs/runtime-adapter.md:32`).
+  On Connected each shop is opened with a session whose role the API gives, `owner` or `helper` (`docs/runtime-adapter.md:420-421`,
+  `:571-574`; `helpedShop`, `src/lib/shops.ts:30`), and approval-core has those two roles and no other
+  (`packages/approval-core/src/types.ts:25`; `mayDecide`, `roles.ts:16`). They say who decides a shop's messages, replies, money,
+  posts, payments and records.
+- **Kit is in no shop.** The API has no job for Kit (`apps/api/src/routine-setup.ts:294`), so Connected's team lists no Kit and Home
+  offers no Code mode there (`src/pages/home.ts:63-67`); Practice's team lists Kit as a scripted member. A lane runs on this Mac, in
+  the person's own folder, on their own coding agent's sign-in (`startLane`, `src/sessions/sessions.ts:392`; `src-tauri/src/lane.rs`),
+  and no shop sees it. The People page leaves "Use Code" out for that reason: Code runs on the person's own computer whatever their
+  role (`docs/people.md:262-264`).
+- **Every ask a lane makes is the person's.** Each ask this Mac settles for itself is decided as approval-core's `owner`: a pull
+  request or a merge (`src/code/reviewAsk.ts:8-9`, `:46`, a `public_post` decided by `this-mac`), a kept lane's agent's asks
+  (`src/sessions/daemonLaneAsks.ts:37`), and helper lanes (`src/jobs/helperAsks.ts:8`: "On this Mac the person is the owner of their
+  own lanes.").
+- **Settings keeps the developer's pages apart.** The everyday pages come first and the developer's are under one entry, Under the
+  hood, so that an owner who is not technical never meets them unasked (`src/settings/pages.ts:30-35`). Code's first-visit choices
+  are one of them (`:55`, item 167j).
+- **The code editor has one view.** The Code page, a lane's chat with the pane beside it (Diff, Preview, Tests and Files), its
+  header's branch, request and one button, and the terminal are all the developer's (line 29 above). The pane can be hidden on this
+  Mac (`manut.lane.pane`, `src/code/paneState.ts:6-11`), which is a layout and not a role. A paired phone already sees less: a lane's
+  messages, its step and its asks, and no diff (`docs/remote-access.md:14`, `:39`), at a level this Mac gave that device
+  (`packages/remote-channel/src/levels.ts`).
+
+### Who is an owner and who is a developer
+
+- **The owner of Kit's work is the person at this Mac.** Kit's lanes run on their computer, in their folders and on their coding
+  plan, and they settle every ask a lane makes as approval-core's `owner`, as today. Nothing sets this and nothing takes it away: a
+  shop's helper owns the lanes on their own Mac, and a shop's owner gains nothing on someone else's.
+- **A developer is an owner who chose to see the code.** It is a view, not a role: it changes what is drawn, never what may be done or
+  who decides; it is never sent to the API; and approval-core gets no third role beside its two (CLAUDE.md, and `docs/people.md:19-22`
+  on why a second rule beside `mayDecide` is refused). The developer's view is the owner's with the code added.
+
+A shop's role would be the wrong source: it says who decides the shop's asks, from the session the API verified
+(`docs/people.md:51-66`), and Kit's work never reaches a shop. Nor can the Mac guess it: every lane runs on a signed-in coding agent,
+so having one says nothing of who reads code.
+
+### Where it is set, and by whom
+
+- **One choice, the person's own, on this Mac:** "Show the code", off for the owner's view and on for the developer's, kept in local
+  storage as `manut.code.view` (`owner` or `developer`) beside Code's other choices (`src/code/codeVisitState.ts:15-16`). Each Mac
+  account has its own, and two people who share one account share it. No runtime, shop, role or page writes it.
+- **Where:** a row in Settings › Under the hood › Code, with the first visit's three choices (`CodePreferences`,
+  `src/code/FirstVisit.tsx:84`), which Settings' search finds (item 167i); and a fourth card on Code's first visit, "What do you want
+  to see of Kit's work?", answered with Kit's note and its one button, or the code too.
+- **The default, decided once.** The first read that finds no choice writes one, at once, from what this Mac already keeps: the
+  developer's view for a person who has used Code (a coding session in `manut.sessions.recent`, a project's level in
+  `manut.kit.projects`, or a project or an agent chosen on the first visit), so nothing changes under anyone who works there today,
+  and the owner's view for everyone else. It reads only this Mac's own storage, so it never waits on the sessions the shell lists, and
+  a lane started later never turns an owner into a developer. (Open question 1.)
+
+### What each sees
+
+| | Owner's view | Developer's view |
+| --- | --- | --- |
+| A lane's header | The title, Kit's state in words with the lane's one mark (item 167b), and the one button with its request's state in plain words | As today, adding the folder and the agent, the request's link, the branch tag, the request's number, Fork, Open in a window, and the pane and terminal toggles |
+| A lane's body | The chat alone, the canvas's "note on the left": the person's request; each finished turn as one line of what it did ("Edited 3 files and ran 14 tests", row 250) that does not open into its steps; Kit's note, the turn's last answer; and every ask as its card, whole | The chat with each step's commands, file diffs and thinking, and the pane beside it: Diff, Preview, Tests and Files |
+| Telling Kit what to change | The box, Add files, the microphone and Send; Kit's dial said as its level's words; Rewind, the way back | As today: also the agent, the model and its effort, and the agent's own modes beside the dial |
+| The Code page | "What should Kit build?" (item 167g's box) over the project's lanes as rows of work, each with its title, its one mark in words and its request's state; Kit's dial, with "Going live always asks, at every level" | As today: the Lanes band or Board with branches, ports and commits, the kept folders, New project, the terminals, Tasks, the phone simulators and the coding plans |
+
+The same in both views: the side menu's lanes and the palette (a title and one mark, items 167a to 167c), Needs you, the
+notifications, Settings, and a paired phone, which shows no diff and has no button (`docs/ios-design.md:35`).
+
+**Never hidden: an ask.** A card names the exact action it settles (a command's whole line; a pull request's repository, branch, base,
+title and body; a merge's method and message) in both views, since an approval that names less is no approval. The owner's view may
+put one plain line above a card, and never shortens it.
+
+### The one button
+
+- **The same step, from the same function.** The owner's button is `nextStep`'s (`src/code/LaneStep.tsx:58-64`): Put up for review
+  while the branch has no open pull request, then Merge once its request is open and not a draft. A press goes through `pressStep` and
+  item 75's flow (`src/code/Review.tsx`): the ask opens in approval-core as a `public_post`, is decided once as `owner`, and only a
+  settled Yes reaches the shell's `review_settle` (`src/code/reviewAsk.ts:34-54`). No new ask, kind, role or host call: the owner's
+  view is a second face on the one path, never a second path.
+- **In an owner's words:** "Send for review" and "Use this change", with the request's state beside the button in plain words and
+  without its number or stack chip. One line over the ask's card says who will see it: everyone who can see the repository, and for a
+  merge, that the change joins the base branch and that a site built from that branch shows it to customers after that. It promises
+  nothing the app does not know.
+- **Never more than the developer's, sometimes less.** The owner's view offers Merge only for a request whose checks passed (or that
+  has none), that conflicts with nothing and that has no changes asked of it; otherwise its line says what it waits for ("Waiting for
+  its checks", "1 check failed. Ask Kit to fix it."), while the developer's view still offers Merge. This guards someone who cannot
+  read the diff; it is not a permission, since the same person can show the code. (Open question 2.)
+- **A switch changes no ask.** The step's flow belongs to the lane (`LaneTop`, keyed by the lane, `src/sessions/SessionView.tsx:304`)
+  and is drawn in both views, so an open step or a waiting ask stays as it is when the view changes. Only leaving the lane takes a
+  waiting ask back, as today.
+
+### When the same person is both
+
+That is every developer: their view holds Kit's note in its chat, the one button in its header and the same cards, which they settle
+as approval-core's `owner`, as anyone on this Mac does. One person never sees two buttons for one step and never answers an ask twice.
+A developer who wants to see what an owner sees turns "Show the code" off.
+
+### Left out
+
+- Kit as a member of a shop's team on Connected, and Kit's work on another person's computer: a lane lives on this Mac, and another
+  person sees it only through a device paired with it, at the level this Mac gave (items 78 and 108).
+- A view for each project or each lane: one choice per Mac until someone needs more.
+- Kit's secrets, a preview with the shop's own data, and going live from a lane: row 293's, each the owner's.
+
+### Open questions for the owner
+
+1. **The default.** Recommended: the owner's view for a person who never chose, and the developer's for anyone who used Code before
+   this change, decided once. The other way, the developer's view until someone chooses, changes nothing for anyone, but leaves the
+   owner's view to those who find it under the hood, which an owner who is not technical never opens.
+2. **Merge from the owner's view.** Should an owner who does not read code be offered Merge at all? Recommended: yes, for a green
+   request only (above): its checks and any review are what an owner can trust in place of the diff, and the merge still asks with its
+   method and message. The other way: Send for review only, and a developer merges.
+3. **Asking Kit from Home on Connected.** Connected's team has no Kit, so Home has no "Ask Kit to build something" there. Should it
+   start a lane on this Mac instead, in the project and with the agent chosen on Code's first visit, on the person's own coding plan
+   and never the shop's AI budget? Recommended: yes, offered only while that project and a signed-in agent are there (251f).
+
+### Rows
+
+| Order | Work | Waits on | Model |
+| --- | --- | --- | --- |
+| next | 251a. The choice of view (`docs/code-editor.md`, "The owner's view of Kit's work"): a new `src/code/codeView.ts` keeps `manut.code.view` (`owner` or `developer`) on this Mac, its default decided once at the first read from this Mac's own storage, read through one hook; the row "Show the code" in Settings › Under the hood › Code and a fourth card on Code's first visit (`VISIT_STEPS`), in the four dictionaries. Nothing else reads it yet. Tests: the default for each fact and decided once (a session started after the first read changes nothing), storage that throws, the row, the card's order, resume and Skip all, Settings' search finding the row, `e2e/code-first-visit.spec.ts` | 251 | Sonnet |
+| next | 251b. A lane in the owner's view, its header and body: `LaneSplit` draws the chat alone, with no pane and no `PaneEdge`; the header keeps the title, Kit's state and the one button, and drops the folder, the agent, the request's link, the branch tag, Fork, Open in a window and the pane and terminal toggles; `LaneTop` is drawn in both views; the lane's own window (`src/windows/LaneView.tsx`, `PaneView.tsx`) follows the same choice; in the developer's view the board's last line goes under the pane's chips with a link to the setting (`docs/decisions/archive.md:541`). Tests: both views drawn from props, a switch while an ask waits leaving its approval-core record waiting, the window, a browser spec of both views in dark and light | 251a | Sonnet |
+| next | 251c. Kit's note: in the owner's view a lane's finished turn is one line that does not open (no commands, file diffs, thinking or todo list drawn), saying what it did as row 250's line does once built and as today's "Worked for 2m 41s · 6 steps" until then; the turn's last answer is Kit's note; every ask is its card, whole; the box keeps Add files, the microphone, Send and Rewind, says Kit's dial as its level's words, and drops the agent, the model, the effort and the agent's own modes. Tests: a turn with steps, a diff and an ask drawn in both views, the ask's card the same in both, a failed turn, the box's chips in each view | 251b | Sonnet |
+| next | 251d. The owner's one button: in the owner's view the top bar's button is `nextStep`'s, pressed through `pressStep` and settled by `answerReviewAsk` as today, in an owner's words ("Send for review", "Use this change"), with the request's state in plain words without its number or stack chip, and one line over the ask's card saying who will see it; Merge only where a new pure `ownerStep` finds the request green (checks passed or none, no conflict, no changes asked), its line saying otherwise what it waits for. Tests: `ownerStep` for every request state, and that it never offers a button `nextStep` did not; the ask's card the same in both views; a press to a settle with the app's stand-in shell; each guard removed once to see its test fail; `e2e/lane-next-step.spec.ts` in both views | 251b; the owner's word on Merge (open question 2) | Opus |
+| next | 251e. Kit's work on the Code page in the owner's view: item 167g's "What should Kit build?" over the project's lanes as rows of work (the title, the one mark in words, the request's state), then Kit's dial with "Going live always asks, at every level"; the Board, the kept folders, New project, branches, ports and commits, the terminals, Tasks, the phone simulators and the coding plans not drawn; a row opens its lane through `openLane`. Tests: `KitPanel` and `CodePage` in both views from a stand-in store, an asking lane opened with its card unanswered (as `laneBoard.test.tsx` does), the Code page's specs in both views | 251a | Sonnet |
+| next | 251f. Asking Kit from Home on Connected (open question 3): Home's Code mode offered while this Mac has the project and a signed-in agent chosen on Code's first visit, its words starting a lane through `startNextLane` (`src/code/NextStep.tsx:85`) in that project with that agent, and the lane opened in the person's view; Practice's Kit unchanged. Tests: `offeredModes` and `askRoute` with and without the project and the agent, one lane started with exactly the box's words, nothing sent to the API | 251a; the owner's yes (open question 3) | Sonnet |
