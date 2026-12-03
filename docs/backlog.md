@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 38, waiting on another item 10, waiting on the owner 34, later 14, parked 4.
+In flight 5, ready to build 41, waiting on another item 16, waiting on the owner 40, later 14, parked 4.
 
-## In flight (8)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,14 +16,11 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 | 212 | `feat/core-measures` | Measures before the session core moves (item 207, `docs/session-core-rust.md`): counters kept on this computer only and shown in Report a problem, for how often main's ... | Sonnet |
-| 230 | `feat/owner-link-code` | The owner's link code in the app (`docs/several-shops.md:113`, `docs/turning-on.md:170-172`): a signed-in owner asks for the code (`POST /v1/shops/owner-code`, built in ... | Sonnet |
-| 232 | `feat/cloud-consent` | A shop's consent to cloud work on the desktop (`docs/turning-on.md:173`, `docs/pilot-api.md:3001-3002`): Settings › Shop reads `GET /v1/consent/cloud` and changes it ... | Opus |
-| 234 | `fix/ask-holes` | The asking rules' remaining holes (`docs/code-editor.md:469`, `:542`, `:982`, `:990`, `:2146`, `:2568`, `:2630`, `:3381`): everyday reads (cat, ls, git's, gh's ... | Opus |
 | 235 | `fix/workflow-holes` | Workflows' two safety holes (`docs/code-editor.md:3304-3306`): the workflow allowance kept where only the app writes it (the shell's own file or the keychain), not in ... | Opus |
 | 242 | `feat/live-activity` | The Live Activity on the Dynamic Island (the owner, 3 Dec: live by push, status only): a Swift widget extension (ActivityKit) with the compact, minimal and expanded ... | Opus |
-| 245 | `fix/panel-max-flake` | `e2e/panel-max.spec.ts`'s "restore-slide double-click whose second press lands on bare header background maximises 10 of 10" failed twice on 203's push run (46929000141 ... | Sonnet |
+| 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 
-## Ready to build (38)
+## Ready to build (41)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -31,6 +28,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- |
 | 205a | What 205 left in masking (`docs/decisions/205-mask-in-rust.md`): key blocks with `\r\n` line ends, which both the package and the core show unmasked today (with the ... | Opus |
 | 215 | approval-core's rules in Rust, with one case file (item 207): a script exports `packages/approval-core`'s contract suite (`test/store-contract.ts`) and model check ... | Opus |
+| 234b | The asking rules' remaining holes, second slice (item 234's first slice put the everyday reads on option allow-lists; docs/decisions/234-ask-holes.md): a push read by ... | Opus |
 | 237 | The design canvas against this list: the lead, or a helper given the canvas, reads each board and adds as rows what it draws that no document promises, with this ... | Opus |
 | 238a | Answer Buddy's first-week questions on Connected (`docs/connected-writes.md`, 1): `GET /v1/routines` lists the questions not answered yet, and `POST ... | Sonnet |
 | 238b | Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision ... | Opus |
@@ -42,16 +40,14 @@ Everything each depends on is done, and nothing waits on the owner.
 | 248 | The rest of the chat box (rows 80 and 95): Home's ask box drawn as the chat's box, Buddy's choices kept past a restart, and one prompt history across chats ... | Sonnet |
 | 249 | The pane's Diff for every session, and the ways into it: a session in the developer's own folder read with git, a file's several changes totalled and not only the newest ... | Sonnet |
 | 250 | Test results as the canvas draws them (`docs/code-editor.md:25`, `:71`, `:157`, `:1316`, `:1359`, `:3348-3349`): the last run's output kept (masked, bounded) with the ... | Sonnet |
-| 251 | The owner's view of Kit's work (`docs/code-editor.md:29`): an owner sees Kit's note and its one button, a developer the diff, the preview and the tests; first a short ... | Opus |
 | 252 | A lane's row as the canvas draws it (`docs/code-editor.md:20`, `:27`, `:134`, `:141`, `:3351`): the dial's level beside the agent; Ask Kit to fix it, with its effort ... | Sonnet |
 | 253 | Main moving under a lane, the rest (`docs/code-editor.md:1326`, `:3360-3364`): the note for a lane whose folder has left its branch (a branch argument in Rust); the ... | Sonnet |
 | 254 | Review, the rest (`docs/paradev-parity.md:158`, `docs/code-editor.md:1258`): lines selected on a request's own diff sent as a note to a lane, making one when there is ... | Sonnet |
 | 255 | The editor's tree and saving (`docs/paradev-parity.md:169`, `:174`): a tree of folders with git's added, modified and untracked marks; a file compared with its saved ... | Sonnet |
 | 256 | Kept lane folders, the rest (`docs/code-editor.md:3339-3345`, `docs/paradev-parity.md:91`): a lane's folder removed from its own row while the session is listed, and ... | Sonnet |
 | 258 | Starting and arranging sessions (`docs/code-editor.md:132`; `docs/paradev-parity.md:86-87`, `:127`): a coding chat with no project, in a scratch folder with git; an ... | Sonnet |
-| 259 | Waiting issue lanes resumed after an app restart (`docs/code-editor.md:2264`): the queue kept, or rebuilt at start, so a lane that waited for its turn is not lost. Size S | Sonnet |
+| 259b | A Resume that fails partway keeps a lane's held place (`docs/decisions/259-lane-queue.md`, the row that begins "Not in this item"): a lane the terminal helper kept loses ... | Sonnet |
 | 260 | Sign-in marks, meters and versions for every agent (`docs/code-editor.md:143`, `:680`, `:918`, `:3352`; `docs/paradev-parity.md:135`, `:138`): "Not signed in" on the + ... | Sonnet |
-| 261 | MCP servers and Skills for every agent (row 72, "still open"; `docs/code-editor.md:3318`): the page reads Claude Code and Codex only ... | Sonnet |
 | 262 | Titles and words by a model, the rest of row 96: commit messages, and agents other than Claude Code for titles and pull request words (`src-tauri/src/title_run.rs`). ... | Sonnet |
 | 268 | Kept lanes for oh-my-pi, the ACP agents and custom agents (`docs/terminal-daemon.md:810-813`): a replay of how each is made proved first, then each kept in the helper as ... | Opus |
 | 269 | The lane preview, the rest (`docs/code-editor.md:3368-3374`): the shell's hook telling the frame from the window, so the window loads only the app's own pages and the ... | Opus |
@@ -62,13 +58,17 @@ Everything each depends on is done, and nothing waits on the owner.
 | 275 | The outpost's smaller slices (`docs/browser-control.md`, "Next slices" 4): a live row for a step while it runs, then sign-in forms inside frames, typed only on the ... | Opus |
 | 276 | Customize › Connections' left pane (`docs/browser-control.md`, "Next slices" 3): the shop's AI models and renaming a sign-in's site now; the shop's channels when LINE ... | Sonnet |
 | 277 | Another machine's phone simulators on the desktop client, and a machine's status naming its tools, Xcode and Android (`docs/multi-machine.md:1607` ... | Sonnet |
-| 278 | Three machine features with no design (`docs/t3code-parity.md:40`, `:73`, `:79`): switching threads on a bad connection, machines kept for a role, and opening a project ... | Opus |
+| 278a | A held journal and the smaller catch-up, on the machine (`docs/multi-machine.md`, part 13): `left` holds a dropped device's chats for 15 minutes, numbered and sent ... | Opus |
+| 278b | The chat in front, on the machine (part 13): every event only for the chat a channel's newest `open` or `catchup` named, `state` for its other chats, every event still ... | Opus |
+| 278d | A slow answer keeps the session (`session.ts`, part 13): a request's wait starts again at each frame from the machine, up to 2 minutes in all; 20 seconds with no frame ... | Sonnet |
+| 278e | A machine's role, set at the machine (part 14): "What this machine is for" in Settings (Anything, These projects only at most 20, Only when picked by name), kept as ... | Sonnet |
+| 278h | A remote lane's files, read from afar (part 15): `files_list` (Work) and `file_read` (Work, the session's passkey), naming a chat and a path its lane listed, read by the ... | Opus |
+| 278k | Open on that machine, in an editor there (part 15): `editor_open` with Work and Terminal and a passkey each time, naming a chat or a listed project and an editor id the ... | Opus |
 | 280 | An editor chosen for one project (`docs/backlog-notes.md:23-24`, `docs/t3code-parity.md:125`): Settings › Developer › Editor holds one choice for all projects ... | Sonnet |
 | 281 | The look's leftovers (`docs/design-audit.md:15`, `:82`, `:94`, `:146`; `docs/motion.md:75`): the 196 font sizes of 10 to 11.5px in 31 stylesheets, and the eleven under ... | Sonnet |
 | 282 | Lane review, Viewed and project-command words in ko, ja and zh (`docs/code-editor.md:1534`; rows 145, 146, 167h): the English copies left in those dictionaries ... | Sonnet |
-| 296 | A release rehearsal before the next desktop release, for Tauri 2.13 (item 204, #177's "Needs the lead"): its bundler adds a pacman target to `"all"` and fetches a ... | Sonnet |
 
-## Waiting on another item (10)
+## Waiting on another item (16)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -78,12 +78,18 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238c | The Automations page on Connected (2): New draws Customize's routine form (`RoutineFormView`, `routine.create`), `automations.remove` finds the row's routine as ... | 238b | Sonnet |
 | 238f | Stop a job, the desktop (4): `jobs.stop` in `MissionOps`, Stop on the job view while it runs at a shop the person owns, `chat.interrupt` on a task's thread the same and ... | 238e | Sonnet |
 | 238g | Steer is "Do it again" with a note (5): `POST /v1/jobs/redo` with exactly `{ taskId, note }` runs the job again as a new attempt of its member on the same task, the note ... | 238e | Opus |
+| 251b | A lane in the owner's view, its header and body: `LaneSplit` draws the chat alone, with no pane and no `PaneEdge`; the header keeps the title, Kit's state and the one ... | 251a | Sonnet |
+| 251c | Kit's note: in the owner's view a lane's finished turn is one line that does not open (no commands, file diffs, thinking or todo list drawn), saying what it did as row ... | 251b | Sonnet |
+| 251e | Kit's work on the Code page in the owner's view: item 167g's "What should Kit build?" over the project's lanes as rows of work (the title, the one mark in words, the ... | 251a | Sonnet |
 | 257 | What comes into a new lane's folder (`docs/code-editor.md:3319-3320`, `:3334`): the developer's uncommitted changes, or an ask first; other agents' project files ... | 233 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
+| 278c | Switching from kept chats, in the shared client (part 13): up to 8 chats a machine in memory with their cursors, shown at once "As of" a time with their asks waiting for ... | 278a | Sonnet |
+| 278f | Picking by role, in both clients (part 14): `pickMachine` leaves out a machine kept for other projects or for picking by name and puts first one kept for this project ... | 278e | Sonnet |
+| 278i | Saving from afar (part 15): `file_save` with Work and Terminal and the session's passkey, whole UTF-8 text up to 256 KiB with the opened hash, through ... | 278h | Opus |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 
-## Waiting on the owner (34)
+## Waiting on the owner (40)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -104,11 +110,17 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238i | Buddy's model for each shop (7): `GET /v1/chat/model` and `POST /v1/chat/model` with exactly `{ model }`, a model the gateway prices; the chat calls the shop's model ... | the owner's yes to dearer models |
 | 238j | Pictures and PDFs to Buddy (3): first a short design of the gateway carrying the provider's image and document blocks and holding their worst cost against the cap before ... | 238d; the owner's yes |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `xyz.manut.ios` with Push Notifications and Associated ... | the owner |
-| 246 | An agent asking to share a file (row 83, "Open"; `src/runtime/artifactAsks.ts:9-10` already states the rule): a tool a coding chat can call that opens the same ... | the `artifactLinks` switch to try it |
+| 251a | The choice of view (`docs/code-editor.md`, "The owner's view of Kit's work"): a new `src/code/codeView.ts` keeps `manut.code.view` (`owner` or `developer`) on this Mac ... | 251; the owner's word on the default view (open question 1) |
+| 251d | The owner's one button: in the owner's view the top bar's button is `nextStep`'s, pressed through `pressStep` and settled by `answerReviewAsk` as today, in an owner's ... | 251h; the owner's word on Merge (open question 2), 251b, 251g |
+| 251f | Asking Kit from Home on Connected (open question 3): Home's Make mode offered on Connected while this Mac has the project and a signed-in agent chosen on Code's first ... | 251a; the owner's yes (open question 3) |
+| 251g | What the host has said of one request, kept as said (`docs/code-editor.md`, "The owner's view of Kit's work", "The one button"): a read-only read of one request by ... | 251; the owner's word on Merge (open question 2) |
+| 251h | The shell applies the owner's rule to a merge asked from the owner's view (`docs/code-editor.md`, "The one button", "The shell asks the same question again") ... | 251; the owner's word on Merge (open question 2) |
 | 263 | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | 293 for the variables |
 | 265 | The second window answers everything main's card does (`docs/second-window.md:255-256`, `:352`): an agent's question (today refused with no effect), Allow for the ... | 191 to try it |
 | 266 | A TERMINALS terminal shown in the second window (`docs/second-window.md:660-664`, "a later item"): a placeholder in main instead of a terminal whose keys are refused ... | 191 to try it |
 | 267 | The terminal daemon reconnecting in the same run (`docs/terminal-daemon.md:831`): after its connection to the helper dies, the app reconnects and replays instead of ... | 153j to turn it on |
+| 278g | Changing a role from afar (part 14, question 10): `set_role` with Work and Manage and a passkey each time naming the new role, added to `REQUEST_TABLE` with its ... | and the owner's yes to question 10, 278e |
+| 278j | The browser page's editor (part 15, question 11): CodeMirror 6 in `apps/web`, pinned as 165's is, for 278i's saves, with the same banner and words | and the owner's yes to question 11, 278i |
 | 283 | The real checks of Manut AI on more than one machine (items 108a to 108n, all switched off): an hour of the app hidden with the relay steady ... | the owner |
 | 284 | Computer use on a real Mac: the owner's hands-on steps 1 to 18 (`docs/computer-use.md:355-408`), the suggested keys, and which agents get it beyond Claude Code chats ... | the owner |
 | 285 | Manut AI's threads MCP server with a real MCP program (items 103a to 103d, off): the switch on, one program listed, a read and a message card answered. | the owner |
