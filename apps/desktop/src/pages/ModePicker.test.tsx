@@ -8,7 +8,7 @@ import { ModeMenu, ModePicker } from "./ModePicker";
 
 describe("Home's mode picker", () => {
   it("names the brand and the mode in use, closed until pressed", () => {
-    const html = renderToString(createElement(ModePicker, { mode: "chat", modes: ["chat", "team", "code"], onMode: () => {} }));
+    const html = renderToString(createElement(ModePicker, { mode: "chat", modes: ["chat", "make"], onMode: () => {} }));
     expect(html).toContain("Manut AI");
     expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Chat</);
     expect(html).toContain('aria-expanded="false"');
@@ -16,11 +16,15 @@ describe("Home's mode picker", () => {
   });
 
   it("offers only the modes it is given, with what each does, and ticks the one in use", () => {
-    const html = renderToString(createElement(ModeMenu, { mode: "team", modes: ["chat", "team"], onPick: () => {} }));
-    expect(html).not.toContain("home-mode-code");
-    expect(html).toContain("Give the team a job");
-    expect(html).toContain("Ask Buddy something");
-    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="home-mode-team"/);
-    expect(html).toMatch(/aria-checked="false"[^>]*data-testid="home-mode-chat"/);
+    const both = renderToString(createElement(ModeMenu, { mode: "make", modes: ["chat", "make"], onPick: () => {} }));
+    expect(both).toContain("Ask Buddy, or give the team a job");
+    expect(both).toContain("Ask Kit to make something");
+    expect(both).toMatch(/aria-checked="true"[^>]*data-testid="home-mode-make"/);
+    expect(both).toMatch(/aria-checked="false"[^>]*data-testid="home-mode-chat"/);
+    // No Kit on the team: Chat alone, and no Team or Code left from the canvas's three.
+    const chatOnly = renderToString(createElement(ModeMenu, { mode: "chat", modes: ["chat"], onPick: () => {} }));
+    expect(chatOnly).not.toContain("home-mode-make");
+    expect(chatOnly).toMatch(/aria-checked="true"[^>]*data-testid="home-mode-chat"/);
+    for (const gone of ["home-mode-team", "home-mode-code", ">Team<", ">Code<"]) expect(both + chatOnly).not.toContain(gone);
   });
 });

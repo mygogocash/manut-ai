@@ -1,6 +1,7 @@
 // Home's rules, kept apart from its markup so they can be tested without a page, as menu.ts and team.ts are. Home is
-// the design canvas's Main.dc.html: the ask box with its three modes, a few of the asks waiting on the person, and who
-// is working now. Everything here reads what the store already holds, so nothing on Home is a made-up number.
+// the design canvas's Main.dc.html: the ask box with its modes (two since the owner's word of 3 Dec 2026, where the
+// canvas draws three), a few of the asks waiting on the person, and who is working now. Everything here reads what the
+// store already holds, so nothing on Home is a made-up number.
 import { t, type Key } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { askText, type Actions, type ApprovalItem, type Ask, type Chat, type ClarifyItem } from "../state/store";
@@ -8,13 +9,15 @@ import { riskOf } from "../chat/cards/risk";
 import { maskCommand, revealHidden, showCommand } from "../lib/secrets";
 import { asksOf, memberStatus } from "./team";
 
-export type HomeMode = "chat" | "team" | "code";
+export type HomeMode = "chat" | "make";
 
-/** The ask box's modes, in the canvas's order. */
-export const HOME_MODES: readonly HomeMode[] = ["chat", "team", "code"];
+/** The ask box's modes. The canvas draws three, Chat, Team and Code; the owner asked on 3 Dec 2026 for Chat and Team to
+ *  be one mode, Chat, and for Code to be called Make. */
+export const HOME_MODES: readonly HomeMode[] = ["chat", "make"];
 
-/** The canvas opens Home on Team (Main.dc.html: `s.mode || 'team'`), and so does the app, each time Home opens. */
-export const FIRST_MODE: HomeMode = "team";
+/** Home opens on Chat, each time it opens. The canvas opens on Team (Main.dc.html: `s.mode || 'team'`), and Chat is
+ *  where Team's asks go now. */
+export const FIRST_MODE: HomeMode = "chat";
 
 /** What a mode says on Home: its button, the word beside the brand in the lockup, the box's placeholder, the
  *  suggestions' title (which also names the box) and the four suggestions. */
@@ -26,7 +29,10 @@ export interface ModeWords {
   chips: readonly Key[];
 }
 
-/** The canvas's words for each mode (the `sets` in Main.dc.html's logic; canvas.json only places the board). */
+/** The words for each mode, from the canvas's (the `sets` in Main.dc.html's logic; canvas.json only places the board).
+ *  Chat's are its Chat and Team made one: the box asks for a question or a job, and its four suggestions are three of
+ *  Team's jobs and one of Chat's questions, since both now go to the same place. Make's are its Code words, with "make"
+ *  where they said "build". */
 export const MODE_WORDS: Record<HomeMode, ModeWords> = {
   chat: {
     label: "home.mode.chat",
@@ -35,23 +41,16 @@ export const MODE_WORDS: Record<HomeMode, ModeWords> = {
     title: "home.sugg.chat",
     chips: ["home.chip.chat1", "home.chip.chat2", "home.chip.chat3", "home.chip.chat4"],
   },
-  team: {
-    label: "home.mode.team",
-    word: "home.word.team",
-    placeholder: "home.ph.team",
-    title: "home.sugg.team",
-    chips: ["home.chip.team1", "home.chip.team2", "home.chip.team3", "home.chip.team4"],
-  },
-  code: {
-    label: "home.mode.code",
-    word: "home.word.code",
-    placeholder: "home.ph.code",
-    title: "home.sugg.code",
-    chips: ["home.chip.code1", "home.chip.code2", "home.chip.code3", "home.chip.code4"],
+  make: {
+    label: "home.mode.make",
+    word: "home.word.make",
+    placeholder: "home.ph.make",
+    title: "home.sugg.make",
+    chips: ["home.chip.make1", "home.chip.make2", "home.chip.make3", "home.chip.make4"],
   },
 };
 
-/** The member Code talks to. The runtime marks no member as the engineer, so Kit is found by the name that the
+/** The member Make talks to. The runtime marks no member as the engineer, so Kit is found by the name that the
  *  canvas's team and the runtime's own team both use. */
 const KIT = "kit";
 
@@ -60,10 +59,10 @@ export function kitOf(listed: readonly string[]): string | null {
   return listed.includes(KIT) ? KIT : null;
 }
 
-/** The modes Home offers. Code is a conversation with Kit, so it is left out while the team has no Kit, as the app
+/** The modes Home offers. Make is a conversation with Kit, so it is left out while the team has no Kit, as the app
  *  leaves out anything the runtime cannot do; the Code row of the menu still leads to the terminals. */
 export function offeredModes(kit: string | null): HomeMode[] {
-  return HOME_MODES.filter((m) => m !== "code" || kit !== null);
+  return HOME_MODES.filter((m) => m !== "make" || kit !== null);
 }
 
 /** Where an ask goes: a new thread under a member, or that member's main chat. */
@@ -72,15 +71,15 @@ export interface AskRoute {
   bot: string;
 }
 
-/** Where each mode sends an ask. Chat starts a new thread with Buddy, a conversation of its own. Team goes to Buddy's
- *  main chat, the one place where Buddy hands work to the team and opens a thread for a job. Code starts a new thread
- *  with Kit: the app holds a coding conversation as a member's thread since threads replaced chat-mode coding
- *  sessions (src/sessions/entry.ts), and a terminal session takes no first prompt. Null while there is nobody to take
- *  the ask. `home` is the member homeBot names (Buddy). */
+/** Where each mode sends an ask. Chat goes to Buddy's main chat, the one place where Buddy both answers and hands work
+ *  to the team, opening a thread for a job: a question and a job reach the same place, which is what lets Chat and
+ *  Team be one mode. (The canvas's Chat started a new thread with Buddy instead, where Buddy could answer but not hand
+ *  work on.) Make starts a new thread with Kit: the app holds a coding conversation as a member's thread since threads
+ *  replaced chat-mode coding sessions (src/sessions/entry.ts), and a terminal session takes no first prompt. Null while
+ *  there is nobody to take the ask. `home` is the member homeBot names (Buddy). */
 export function askRoute(mode: HomeMode, home: string | null, kit: string | null): AskRoute | null {
-  if (mode === "code") return kit ? { to: "thread", bot: kit } : null;
-  if (!home) return null;
-  return mode === "chat" ? { to: "thread", bot: home } : { to: "main", bot: home };
+  if (mode === "make") return kit ? { to: "thread", bot: kit } : null;
+  return home ? { to: "main", bot: home } : null;
 }
 
 /** Where a send from Home went: the member's main chat, or the thread it started. */

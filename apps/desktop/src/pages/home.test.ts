@@ -1,4 +1,4 @@
-// Home's rules, apart from its markup: the design canvas's three modes and their words, where an ask goes from each,
+// Home's rules, apart from its markup: the ask box's two modes and their words, where an ask goes from each,
 // which waiting asks Home may approve itself, the few asks it lists, and who is working now. The last tests send asks
 // on the demo runtime, the way the ask box does.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -45,65 +45,67 @@ const ask = (bot: string, item: ApprovalItem | ClarifyItem): Ask => ({ bot, item
 describe("the ask box's modes", () => {
   afterEach(() => setLang("en"));
 
-  it("are Chat, Team and Code, in the canvas's order, and Home opens on Team as the canvas does", () => {
-    expect(HOME_MODES).toEqual(["chat", "team", "code"]);
-    expect(FIRST_MODE).toBe("team");
+  it("are Chat and Make, and Home opens on Chat (the owner, 3 Dec 2026: the canvas's Chat and Team as one, Code as Make)", () => {
+    expect(HOME_MODES).toEqual(["chat", "make"]);
+    expect(FIRST_MODE).toBe("chat");
   });
 
-  it("each say the canvas's words: the mode word, the placeholder, the suggestions' title and four suggestions", () => {
+  it("each say their words: the mode word, the placeholder, the suggestions' title and four suggestions", () => {
     setLang("en");
     const words = (m: (typeof HOME_MODES)[number]) => {
       const w = MODE_WORDS[m];
       return { label: t(w.label), word: t(w.word), placeholder: t(w.placeholder), title: t(w.title), chips: w.chips.map((k) => t(k)) };
     };
+    // Chat asks for a question or a job, and suggests three of the canvas's Team jobs and one of its Chat questions.
     expect(words("chat")).toEqual({
       label: "Chat",
       word: "chat",
-      placeholder: "Ask anything, in Thai or English",
-      title: "Ask Buddy something",
-      chips: ["Write a reply to a customer", "Explain yesterday’s sales", "Translate a message", "Plan the 12.12 sale"],
+      placeholder: "Ask anything or give the team a job, in Thai or English",
+      title: "Ask Buddy, or give the team a job",
+      chips: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post", "Set a routine"],
     });
-    expect(words("team")).toEqual({
-      label: "Team",
-      word: "team",
-      placeholder: "What should the team work on next?",
-      title: "Give the team a job",
-      chips: ["Reply to waiting customers", "Draft a 12.12 post", "Send today’s sales summary", "Set a routine"],
-    });
-    expect(words("code")).toEqual({
-      label: "Code",
-      word: "code",
-      placeholder: "What should Kit build?",
-      title: "Ask Kit to build something",
+    // Make is the canvas's Code, saying "make" where it said "build"; its suggestions are Code's.
+    expect(words("make")).toEqual({
+      label: "Make",
+      word: "make",
+      placeholder: "What should Kit make?",
+      title: "Ask Kit to make something",
       chips: ["Build a pre-order page", "Fix the stock sync", "Make a booking form", "Add PromptPay to checkout"],
     });
   });
 
-  it("offer Code only while the team has Kit, whom it talks to", () => {
+  it("have their own words in every language, never English left in", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      for (const m of HOME_MODES) {
+        const w = MODE_WORDS[m];
+        for (const k of [w.label, w.word, w.placeholder, w.title]) expect(t(k), `${lang} ${k}`).not.toMatch(/^[A-Za-z ,?.]+$/);
+      }
+    }
+  });
+
+  it("offer Make only while the team has Kit, whom it talks to", () => {
     expect(kitOf(["buddy", "nam", "pim", "ton", "kit"])).toBe("kit");
     expect(kitOf(["buddy", "nam"])).toBeNull();
-    expect(offeredModes("kit")).toEqual(["chat", "team", "code"]);
-    expect(offeredModes(null)).toEqual(["chat", "team"]);
+    expect(offeredModes("kit")).toEqual(["chat", "make"]);
+    expect(offeredModes(null)).toEqual(["chat"]);
   });
 });
 
 describe("where an ask goes", () => {
-  it("Chat starts a new thread with Buddy", () => {
-    expect(askRoute("chat", "buddy", "kit")).toEqual({ to: "thread", bot: "buddy" });
+  it("Chat goes to Buddy's main chat, where Buddy answers a question or hands a job to the team", () => {
+    expect(askRoute("chat", "buddy", "kit")).toEqual({ to: "main", bot: "buddy" });
+    expect(askRoute("chat", "buddy", null)).toEqual({ to: "main", bot: "buddy" });
   });
 
-  it("Team goes to Buddy's main chat, where Buddy hands the work to the team", () => {
-    expect(askRoute("team", "buddy", "kit")).toEqual({ to: "main", bot: "buddy" });
-  });
-
-  it("Code starts a new thread with Kit", () => {
-    expect(askRoute("code", "buddy", "kit")).toEqual({ to: "thread", bot: "kit" });
+  it("Make starts a new thread with Kit", () => {
+    expect(askRoute("make", "buddy", "kit")).toEqual({ to: "thread", bot: "kit" });
   });
 
   it("goes nowhere while there is nobody to take it", () => {
     expect(askRoute("chat", null, "kit")).toBeNull();
-    expect(askRoute("team", null, null)).toBeNull();
-    expect(askRoute("code", "buddy", null)).toBeNull();
+    expect(askRoute("chat", null, null)).toBeNull();
+    expect(askRoute("make", "buddy", null)).toBeNull();
   });
 });
 
@@ -279,61 +281,53 @@ describe("sending from the ask box, on the demo runtime", () => {
     vi.useRealTimers();
   });
 
-  it("Chat opens a new thread with Buddy and sends the words there", async () => {
-    vi.useFakeTimers();
-    const store = await demoStore();
-    expect(await sendAsk(store.actions, { to: "thread", bot: "buddy" }, "Translate a message")).toMatchObject({ to: "thread", bot: "buddy" });
-    const s = store.getState();
-    expect(s.selectedBot).toBe("buddy");
-    expect(s.ui.view).toBe("chat");
-    expect(s.ui.thread).not.toBeNull();
-    const items = s.chats[threadKey("buddy", s.ui.thread!)].items;
-    expect(items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Translate a message"]);
-    // Buddy's main chat got nothing
-    expect(s.chats.buddy.items.some((i) => i.kind === "user" && i.text === "Translate a message")).toBe(false);
-  });
-
-  it("Team sends the words to Buddy's main chat", async () => {
+  it("Chat sends a question or a job to Buddy's main chat, and starts no thread of its own", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("history");
-    expect(await sendAsk(store.actions, { to: "main", bot: "buddy" }, "Reply to waiting customers")).toEqual({ to: "main", bot: "buddy" });
+    const threadsBefore = store.getState().threads.buddy?.length ?? 0;
+    const chat = askRoute("chat", "buddy", "kit")!;
+    expect(await sendAsk(store.actions, chat, "Explain yesterday’s sales")).toEqual({ to: "main", bot: "buddy" });
+    expect(await sendAsk(store.actions, chat, "Reply to waiting customers")).toEqual({ to: "main", bot: "buddy" });
     const s = store.getState();
     expect(s.ui).toMatchObject({ view: "chat", thread: null });
     expect(s.selectedBot).toBe("buddy");
-    expect(s.chats.buddy.items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toContain("Reply to waiting customers");
+    const said = s.chats.buddy.items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text);
+    expect(said).toEqual(expect.arrayContaining(["Explain yesterday’s sales", "Reply to waiting customers"]));
+    // A thread for the job is Buddy's to open, not Home's: sending made none.
+    expect(s.threads.buddy?.length ?? 0).toBe(threadsBefore);
   });
 
-  it("Code opens a new thread with Kit and sends the words there", async () => {
+  it("Make opens a new thread with Kit and sends the words there", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
-    expect(await sendAsk(store.actions, { to: "thread", bot: "kit" }, "Build a pre-order page")).toMatchObject({ to: "thread", bot: "kit" });
+    expect(await sendAsk(store.actions, askRoute("make", "buddy", "kit")!, "Build a pre-order page")).toMatchObject({ to: "thread", bot: "kit" });
     const s = store.getState();
     expect(s.selectedBot).toBe("kit");
     expect(s.ui.thread).not.toBeNull();
     expect(s.chats[threadKey("kit", s.ui.thread!)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
   });
 
-  it("Cmd+Enter (stay): Chat makes the thread and sends there without opening it; Home stays open", async () => {
+  it("Cmd+Enter (stay): Make makes Kit's thread and sends there without opening it; Home stays open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");
-    const sent = await sendAsk(store.actions, { to: "thread", bot: "buddy" }, "Translate a message", true);
-    expect(sent).toMatchObject({ to: "thread", bot: "buddy", thread: expect.any(String) });
+    const sent = await sendAsk(store.actions, askRoute("make", "buddy", "kit")!, "Build a pre-order page", true);
+    expect(sent).toMatchObject({ to: "thread", bot: "kit", thread: expect.any(String) });
     const s = store.getState();
     expect(s.ui.view).toBe("home");
     expect(s.ui.thread).toBeNull();
     const thread = (sent as { thread: string }).thread;
-    expect(s.threads.buddy.some((r) => r.thread === thread)).toBe(true);
-    expect(s.chats[threadKey("buddy", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Translate a message"]);
+    expect(s.threads.kit.some((r) => r.thread === thread)).toBe(true);
+    expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
   });
 
-  it("Cmd+Enter (stay): Team sends to Buddy's main chat once, and Home stays open", async () => {
+  it("Cmd+Enter (stay): Chat sends to Buddy's main chat once, and Home stays open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");
     const before = store.getState().selectedBot;
-    expect(await sendAsk(store.actions, { to: "main", bot: "buddy" }, "Reply to waiting customers", true)).toEqual({ to: "main", bot: "buddy" });
+    expect(await sendAsk(store.actions, askRoute("chat", "buddy", "kit")!, "Reply to waiting customers", true)).toEqual({ to: "main", bot: "buddy" });
     const s = store.getState();
     expect(s.ui.view).toBe("home");
     expect(s.selectedBot).toBe(before);

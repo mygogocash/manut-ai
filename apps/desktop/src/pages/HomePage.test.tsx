@@ -47,8 +47,8 @@ function draw(over: Partial<HomeViewProps> = {}) {
   setLang("en");
   return renderToString(
     <HomeView
-      mode="team"
-      modes={["chat", "team", "code"]}
+      mode="chat"
+      modes={["chat", "make"]}
       text=""
       canSend={false}
       onMode={noop}
@@ -66,18 +66,18 @@ function draw(over: Partial<HomeViewProps> = {}) {
 }
 
 describe("Home's ask box", () => {
-  it("is the canvas's: the brand with the mode's word, the box with its placeholder, the three modes and Send", () => {
+  it("is the canvas's: the brand with the mode's word, the box with its placeholder, the mode in use and Send", () => {
     const html = draw();
     const text = words(html);
     expect(html).toContain('data-testid="page-home"');
     expect(html).toMatch(/<h1[^>]*>Home<\/h1>/);
-    expect(text).toContain("Manut AI team");
-    expect(html).toMatch(/<input[^>]*placeholder="What should the team work on next\?"[^>]*data-testid="home-ask"/);
-    // the box is named for what it does
-    expect(html).toMatch(/<label[^>]*for="home-ask"[^>]*>Give the team a job<\/label>/);
+    expect(text).toContain("Manut AI chat");
+    expect(html).toMatch(/<input[^>]*placeholder="Ask anything or give the team a job, in Thai or English"[^>]*data-testid="home-ask"/);
+    // the box is named for what it does: a question or a job, since Chat is the canvas's Chat and Team made one
+    expect(html).toMatch(/<label[^>]*for="home-ask"[^>]*>Ask Buddy, or give the team a job<\/label>/);
     // the mode at the top left, as ChatGPT names its model there: the brand and the mode in use, a menu behind it
-    expect(html).toMatch(/aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-label="Mode: Team. Change the mode"[^>]*data-testid="home-mode-pick"/);
-    expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Team</);
+    expect(html).toMatch(/aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-label="Mode: Chat. Change the mode"[^>]*data-testid="home-mode-pick"/);
+    expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Chat</);
     // the title stays for screen readers
     expect(html).toMatch(/<h1[^>]*class="vh"[^>]*>Home<\/h1>/);
     expect(html).toMatch(/<button type="submit"[^>]*aria-label="Send"[^>]*disabled=""[^>]*data-testid="home-send"/);
@@ -91,17 +91,15 @@ describe("Home's ask box", () => {
   });
 
   it("says each mode's words and suggests the mode's four jobs", () => {
-    const team = words(draw({ mode: "team" }));
-    expect(team).toContain("Give the team a job");
-    expect(team).toMatch(/Reply to waiting customers Draft a 12.12 post Send today’s sales summary Set a routine/);
     const chat = draw({ mode: "chat" });
-    expect(words(chat)).toContain("Manut AI chat");
-    expect(chat).toContain('placeholder="Ask anything, in Thai or English"');
-    expect(words(chat)).toMatch(/Write a reply to a customer Explain yesterday’s sales Translate a message Plan the 12.12 sale/);
-    const code = draw({ mode: "code" });
-    expect(code).toContain('placeholder="What should Kit build?"');
-    expect(words(code)).toMatch(/Ask Kit to build something Build a pre-order page Fix the stock sync Make a booking form Add PromptPay to checkout/);
-    expect(count(code, 'data-testid="home-chip"')).toBe(4);
+    expect(words(chat)).toContain("Ask Buddy, or give the team a job");
+    expect(words(chat)).toMatch(/Reply to waiting customers Explain yesterday’s sales Draft a 12.12 post Set a routine/);
+    expect(count(chat, 'data-testid="home-chip"')).toBe(4);
+    const make = draw({ mode: "make" });
+    expect(words(make)).toContain("Manut AI make");
+    expect(make).toContain('placeholder="What should Kit make?"');
+    expect(words(make)).toMatch(/Ask Kit to make something Build a pre-order page Fix the stock sync Make a booking form Add PromptPay to checkout/);
+    expect(count(make, 'data-testid="home-chip"')).toBe(4);
   });
 
   it("after a send that stayed on Home, one quiet line under the box says where it went, with Open (item 95)", () => {
@@ -126,8 +124,8 @@ describe("Home's ask box", () => {
   });
 
   it("offers only the modes it is given, and lets Send go once there is someone to send to and words to send", () => {
-    const html = draw({ modes: ["chat", "team"] });
-    expect(html).not.toContain('data-testid="home-mode-code"');
+    const html = draw({ modes: ["chat"] });
+    expect(html).not.toContain('data-testid="home-mode-make"');
     expect(draw({ canSend: true, text: "Hello" })).toMatch(/<button type="submit"[^>]*aria-label="Send"(?![^>]*disabled)[^>]*data-testid="home-send"/);
     expect(draw({ text: "Reply to waiting customers" })).toContain('value="Reply to waiting customers"');
   });
