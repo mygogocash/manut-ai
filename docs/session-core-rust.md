@@ -460,10 +460,11 @@ What row 212 built for the steps:
 
 1. Quit the app and start the build. Keep the Mac on power and awake for the whole run (`caffeinate -i` in front of the long
    command does it for that command).
-2. In Settings, Providers, Claude Code, set **Program path** to the full path of `apps/desktop/scripts/standin-claude.sh`
-   (it is executable). Under **Environment variables** add `STANDIN_CLAUDE_NOTE` with the value
-   `/tmp/manut-standin-claude.log` so the note is where a shell can read it. Providers should now name the version
-   `2.1.319 (Claude Code stand-in for Manut AI item 212)` (**to verify**).
+2. In Settings, Providers, Claude Code, first write down what **Program path** and **Environment variables** hold now (an
+   empty path reads "Found on its own", which is the usual), because they are put back after the steps. Then set **Program
+   path** to the full path of `apps/desktop/scripts/standin-claude.sh` (it is executable). Under **Environment variables** add
+   `STANDIN_CLAUDE_NOTE` with the value `/tmp/manut-standin-claude.log` so the note is where a shell can read it. Providers
+   should now name the version `2.1.319 (Claude Code stand-in for Manut AI item 212)` (**to verify**).
 3. Make an empty folder (`mkdir /tmp/standin-shop`) and start a Claude Code chat in it. Leave Kit's dial for that project as
    a new project has it: the stand-in's ask waits for a person only while the dial leaves that ask to them. The stand-in
    never writes in the folder.
@@ -473,14 +474,20 @@ What row 212 built for the steps:
 5. Before each step, `rm -f /tmp/manut-standin-claude.log`. After it, `cat` the file: each line says the time, the agent's
    process id (`pid=`) and one thing the agent saw: `started in`, `took message N`, `sent standin-ask-...`, `answered
    standin-ask-... allow` (or `deny`), `held a message while waiting on ...`, `filling N messages`, `ended turn N`,
-   `an answer came when no ask waited` (the app answered twice), `input closed`.
+   `an answer came when no ask waited` (the app answered twice), `input closed`. The chat holds a message sent during a turn
+   and sends it when the turn ends (`sessions/steerQueue.ts`), so `held a message while waiting` is written only for a message
+   that reaches the agent during its ask, which is a held message's **Steer**; a held message that is sent after the turn is
+   `took message N`.
 
 **1. A reload mid-turn.** Today a reload stops the agent (`sessions/host.ts` `reset`), so the "before" column will say so; the
 point is that the same steps say what the move changed.
 
 1. Send `one` in the chat. The card "Allow Write to change note.txt?" shows and the agent waits. Note the agent's process id
    (the last `started in` line of the note) and its start time (`ps -o lstart= -p <pid>`).
-2. Send `two` and `three` while the ask waits (the note says `held a message`).
+2. Send `two` and `three` while the ask waits. The chat holds them (a bubble with a ↵ mark before it) and sends one as each
+   turn ends (`sessions/steerQueue.ts`), so the stand-in is sent neither yet and the note has no line for them. (A held
+   message's **Steer** would hand it to the running turn, and the note would then say `held a message`; leave that for another
+   run.)
 3. In Settings, Report a problem, press **Read again** and note "main's page loaded again N times" and "main's content
    process ended N times" for this launch.
 4. Reload the page the way a person can: in Settings, Developer, pick the other **Runtime** and press **Restart to apply**
@@ -525,14 +532,17 @@ list, continuing chats' first events", in milliseconds.
   was left (**to verify**). Otherwise the list's number is the time until a person opened Code, and means nothing.
 
 **4. A phone with the window hidden.** With the stand-in phone, over the local door, with the window hidden for 1, 15 and 60
-minutes. Allow settles an ask, so three asks have to be waiting one after another: the stand-in agent holds a message sent while
-an ask waits and asks again when it has its turn. The stand-in phone signs Allow only for an ask of the stand-in agent (its id
+minutes. Allow settles an ask, so three asks have to be waiting one after another: the chat holds a message sent while an ask
+waits and sends it when that turn ends, one for each turn (`sessions/steerQueue.ts`), and the stand-in agent asks again when it
+takes it. That send is the page's, so with the window hidden it goes when the page's timers next run; a visit that finds no ask
+yet says so in its Allow cell. The stand-in phone signs Allow only for an ask of the stand-in agent (its id
 begins `standin-ask-`) and opens the first chat that waits for a person, so **leave no other work waiting on this Mac**: any other
 open ask is left alone, and the table says so in that visit's Allow cell, but the visit then times that other chat.
 
 1. In Settings, Sharing and access, turn on **Reach this Mac from your phone** (it needs the app connected to the shop first,
    in Settings, Developer) and then **Reach this machine over the local network** ("Agree and turn on").
-2. In the stand-in chat send `one`, `two` and `three`: the first asks, the others are held and ask in turn, one for each Allow.
+2. In the stand-in chat send `one`, and then `two` and `three` while its ask waits: the chat holds those two, and sends one as
+   each turn ends, so each Allow is followed by the next ask, one for each visit.
 3. Press **Pair a phone** and **Copy link**, and within two minutes, in a terminal in this repository:
 
    ```sh
@@ -547,6 +557,12 @@ open ask is left alone, and the table says so in that visit's Allow cell, but th
 4. Afterwards the note should hold three `answered ... allow` lines (each Allow reached the agent), then **Unpair** the
    desktop the run left, in Settings, Sharing and access. Run check 5.2 of `docs/second-window-checks.md` beside it: how often a
    hidden page's timers run is what the numbers here depend on.
+
+**Put Claude Code back.** When steps 1 to 4 are done, and before the week of use, return Settings, Providers, Claude Code to
+what you wrote down before the first step: set **Program path** back (empty, "Found on its own", if it was), remove
+`STANDIN_CLAUDE_NOTE` and anything else you added under **Environment variables**, and check that Providers names Claude Code's
+own version again. Until then every Claude Code chat starts the stand-in, which answers with a recorded run and writes nothing.
+Do the same after each later run of the steps on another build.
 
 **5. A week of use.** Once a day for a week, read the Measures lines in Report a problem and write the "All N launches counted"
 and the asks line in the last table. If the page loaded again or the content process ended almost never, section 5's first risk
