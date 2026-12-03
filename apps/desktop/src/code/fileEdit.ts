@@ -1,5 +1,6 @@
 // A held editor keeps unsaved words in memory across Files, Quick open and pane switches, never in localStorage.
 import { changes } from "../lib/changes";
+import { maskSecrets } from "../lib/secrets";
 import { readFile, readSaved, relativeFile, type FilesHost, type FileView } from "./fileRead";
 
 export const MAX_EDIT_BYTES = 256 * 1024;
@@ -55,8 +56,11 @@ export class FileEditorFlow {
     try {
       const result = readSaved(await this.host.laneFileSave(this.dir, this.state.file.path, text, expected));
       if (result.status === "conflict") { this.put({ conflict: result.hash }); return; }
-      // Parse the saved view again: words that now need masking cannot be reopened as a raw editor.
-      const file = readFile({ ...this.state.file, content: text, hash: result.hash });
+      // The saved words are the person's own and never came from the shell, so the page masks them itself for the view, as
+      // the shell would mask the file read again (item 205), and gives the view no hash when that hid something: words
+      // that now need masking cannot be reopened as a raw editor.
+      const shown = maskSecrets(text);
+      const file = readFile({ ...this.state.file, content: shown, hash: shown === text ? result.hash : undefined });
       this.put({ file, hash: result.hash, baseline: text, conflict: null, saved: true });
       this.updated(file);
     } catch (e) { this.put({ error: errorCode(e) }); }
