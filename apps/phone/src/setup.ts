@@ -1,11 +1,13 @@
 // What the app runs on (item 240): the live backend for a real Mac, and Practice mode's pretend Mac. Both are the shared
 // client the web app's Your Mac pages use (`@manut/machine-client`), with the app's own parts in place of the
-// browser's: the Keychain vault (keychain.ts), the passkey seam until item 243 (passkeys.ts), no push until item 241,
-// and the Watch and Answer floor under every session (answerOnly.ts).
-import { browserConnect, healthOf, liveBackend, phoneName, type MacBackend, type PhoneConnect } from "@manut/machine-client";
+// browser's: the Keychain vault (keychain.ts), the passkey seam until item 243 (passkeys.ts), Apple's notifications and
+// the Live Activity from the push plugin (nativePush.ts, items 241 and 242), and the Watch and Answer floor under every
+// session (answerOnly.ts).
+import { browserConnect, healthOf, liveBackend, phoneName, type MacBackend, type NativePush, type PhoneConnect } from "@manut/machine-client";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
 import { answerOnly } from "./answerOnly";
 import { keychainVault, nativeKeychain, type KeychainItem, type VaultRefusal } from "./keychain";
+import { nativePush } from "./nativePush";
 import { noPasskeysYet } from "./passkeys";
 
 /** The API the app was built for (`VITE_API_ORIGIN`), when it is one the app's content policy lets it reach: https,
@@ -77,16 +79,18 @@ export function phoneSetup(options: {
   reason: string;
   userAgent: string;
   watch: VaultWatch;
-  /** The Keychain item and the relay's socket: the plugin and the web view's own, except in tests. */
+  /** The Keychain item, the relay's socket and push: the plugins and the web view's own, except in tests. */
   keychain?: KeychainItem;
   connect?: PhoneConnect;
+  push?: NativePush;
 }): PhoneSetup {
   const origin = apiOriginOf(options.apiOrigin);
   const watch = options.watch;
   const practice = () => {
     const pretend = practiceBackend({ relay: "on" });
-    // Practice shows what the app does. The app has no notifications until item 241, so the pretend Mac's switch for them
-    // is left out, as the live backend leaves out the real one; the pages show the switch only where there is a push.
+    // Practice shows what the app does, with a pretend Mac that no push can reach: its switch for the browser's
+    // notifications, which the app's web view does not have, is left out, and the app's own (`nativePush`) belongs to a
+    // real Mac only.
     const { push: _push, pushKey: _pushKey, ...asTheAppIs } = pretend;
     return { backend: answerOnly(asTheAppIs), practice: pretend };
   };
@@ -105,6 +109,10 @@ export function phoneSetup(options: {
     // the app's own origin yet, so here it reads as unknown until item 243 (apps/phone/README.md); before then no phone
     // can pair, so nothing waits on it.
     relay: async () => (await healthOf(origin)).relay,
+    // Whether the relay pushes to the app (item 241), from the same answer; the switch is offered only then. Until item
+    // 243 lets the app read that answer it reads as off, so the plugin's switch waits with the relay's.
+    apns: async () => (await healthOf(origin)).apns,
+    nativePush: options.push ?? nativePush(),
     name: appName(options.userAgent),
     label: options.label,
   });
