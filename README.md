@@ -35,8 +35,8 @@
 
 - **A chat that runs your shop.** Talk to Buddy and your AI team. They answer customers, draft replies, chase payments and remember what matters.
 - **They ask before anything big.** Sending, spending or publishing lands in *Needs you* first. No surprise posts, no surprise bills.
-- **A code editor that drives your agents.** Claude Code, Codex, Gemini CLI, Grok, OpenCode, Qwen Code, pi and friends, signed in with your own accounts, each job in its own lane, nothing live until you approve.
-- **Built for Thai shop owners.** LINE, PromptPay and Thai baht are home turf, not plugins.
+- **A code editor that drives your agents.** Claude Code, Codex, Gemini CLI, Grok, OpenCode, Qwen Code and friends, signed in with your own accounts, each job in its own lane, nothing live until you approve. An agent that cannot ask before it runs a tool (pi, OmO) is listed and never started.
+- **Built for Thai shop owners.** Money is whole satang and shows as baht, and the operator console draws PromptPay QR codes. Messages to owners on LINE are built and switched off for now, and Thai words for the app are on the list.
 
 <p align="center">
   <picture>
@@ -137,6 +137,6 @@ The longer reads: [`docs/code-editor.md`](docs/code-editor.md), [`docs/remote-ac
 
 Manut AI stands on good open-source shoulders: GoSpark (our own), Oh My Hermes, Orca, T3 Code, Paradev, dtinth/promptpay-qr, Lobe Icons and more. Every one, with what we took and its licence, is in [`CREDITS.md`](CREDITS.md). Item 151's pull review adapts Paradev's repair prompt shape and caps at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`. Item 159's stacked requests lift Paradev's `pull-request-stack` module and its tests at the same commit. Item 110's phone simulators port T3 Code's `extractPng` and `androidShellWord` at `1194aa4d`. Item 240's Keychain plugin follows the layout of Tauri's own `tauri-plugin-dialog` 2.9.0 (Apache-2.0 or MIT), with no code copied.
 
-There's no licence file yet; that one is the owner's call. The code we borrowed keeps its own licence.
+Manut AI's own code is MIT-licensed ([`LICENSE`](LICENSE), the owner's call of 27 Nov 2026). The code we borrowed keeps its own licence, which `CREDITS.md` names.
 
 <p align="center"><sub>Made in Thailand by GoGoCash and a lot of agents.</sub></p>

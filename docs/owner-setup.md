@@ -6,11 +6,11 @@ goes straight from the password manager into the command or page named here.
 
 | # | What | Time | Then the lead |
 | --- | --- | --- | --- |
-| 1 | Two new Claude seats signed in | 5 min | puts helpers on them at once |
-| 2 | The update-signing key into the protected `release` environment | 3 min | deletes the repository copies |
-| 3 | Push and Associated Domains on GoSpark's App ID (the iPhone app ships as GoSpark's next version) | 3 min | wires passkeys and push into item 240 |
-| 4 | The Anthropic key for real Buddy answers in dev | 5 min | deploys dev with Buddy on |
-| 5 | A token for automatic promotion | 3 min | turns on automatic promotion (200) |
+| 1 | Done 3 Dec: sub5 and sub6 signed in; helpers run on them | none | - |
+| 2 | Done 3 Dec: a new update-signing key in `release` (the old copy stayed on the old Mac); repository copies deleted | 1 min left: save `~/manut-ai-updater-key`'s two files to your password manager | deletes the folder when you say "saved" |
+| 3 | Done 3 Dec: Push and Associated Domains on GoSpark's App ID `co.gogocash.gogocode` | none | wires passkeys and push into item 240 |
+| 4 | Done 3 Dec: the Anthropic key in dev; dev deployed with Buddy on | none | tells you when the desktop can show a real answer (230 to 232) |
+| 5 | Done 3 Dec: `PROMOTE_TOKEN` in `promote` | none | promotion runs by itself once #270 is on `main` |
 | 6 | Done 3 Dec: the CodeQL dismissal requests, approved on your "ok to all" | none | nothing: the alerts are dismissed |
 | 7 | Merge the release pull request from alpha into `main` | 1 min | watches CodeQL close the fixed alerts |
 | 8 | Later: APNs key; the Mac app's Apple signing; the nightly key pair | 15 min | finishes 241, 242 and 181 |

@@ -12,7 +12,7 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
   failed). No accent for the person to pick (the colour picker left Settings in item 85i). The owner lifted this on 27
   Nov 2026 (item 99b): the brand's look stays the default and everyone's first look, and a person may make a theme of
   their own or import one from VS Code, held to the same 4.5 to 1 for text (`apps/desktop/src/theme/themes.ts`).
-- **Type:** sizes only from the scale, nothing under 12px. Weight 600 is the only emphasis: no capitals, no
+- **Type:** sizes only from the scale, nothing under 12px (held in Settings since item 85h; 196 declarations of 10 to 11.5px remain in other stylesheets, which row 281 covers, and eleven under 10px, which no row names). Weight 600 is the only emphasis: no capitals, no
   letter-spacing. Anything read at length is serif.
 - **Rhythm:** rows 44px, buttons 34px, fields 40px, 16 to 24px between groups, text never wider than 696px. Space is
   left empty rather than filled.
