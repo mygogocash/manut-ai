@@ -491,18 +491,30 @@ const MOCHA_FAILURE = /^ {2}(\d+)\) (\S.*)$/;
 const MOCHA_TITLE_LINES = 8;
 
 /** The title of the failure that begins at line `at` (its text after the number is `first`): what ends in a colon, which may
- *  be the first line or the last of a few, each further in than the one before. Joined as the other runners' names are. */
-function mochaTitle(lines: string[], at: number, first: string): { title: string; end: number } | null {
+ *  be the first line or the last of a few, each further in than the one before. Joined as the other runners' names are.
+ *
+ *  `key` is the prefix pnpm put on the lines of the package the failure is of (`prefixOf`; "" when the command's lines have none): a
+ *  title goes on over that package's next lines, and a line another package printed in between (`pnpm --stream` mixes them) is
+ *  neither a part of it nor the end of it. `end` is the line that has the title's last part, where its message begins, and `used`
+ *  are the lines after `at` that the title is made of: another package's lines can stand among them, and the caller must read
+ *  those as that package's own, so it does not move past them. */
+function mochaTitle(lines: string[], at: number, first: string, key: string): { title: string; end: number; used: number[] } | null {
   const parts = [first.trim()];
-  for (let k = at; k - at <= MOCHA_TITLE_LINES; k++) {
+  const used: number[] = [];
+  let end = at;
+  for (let n = 0; n <= MOCHA_TITLE_LINES; n++) {
     const last = parts[parts.length - 1];
     if (last.endsWith(":")) {
       parts[parts.length - 1] = last.slice(0, -1).trimEnd();
-      return { title: parts.join(" > "), end: k };
+      return { title: parts.join(" > "), end, used };
     }
-    const next = k + 1 < lines.length ? unprefixed(lines[k + 1]) : "";
+    let k = end + 1;
+    while (k < lines.length && prefixOf(lines[k]) !== key) k++;
+    const next = k < lines.length ? unprefixed(lines[k]) : "";
     if (!next.startsWith("     ")) return null;
     parts.push(next.trim());
+    used.push(k);
+    end = k;
   }
   return null;
 }
@@ -528,7 +540,11 @@ function mocha(lines: string[]): Found {
     if (block) parts.push(part({ ran: block.passing + block.failing > 0, passed: block.passing, failed: block.failing, total: block.passing + block.pending + block.failing, broke: block.failing > 0, at: block.at }));
     blocks.delete(key);
   };
+  // the lines that a failure's title went on over, which are no line to read again (another package's lines can stand among them, and
+  // those are read as the other package's own, so the loop cannot jump over a title as it would over a run of its own lines)
+  const inTitle = new Set<number>();
   for (let i = 0; i < lines.length; i++) {
+    if (inTitle.has(i)) continue;
     const key = prefixOf(lines[i]);
     const line = unprefixed(lines[i]);
     const passing = MOCHA_PASSING.exec(line);
@@ -547,12 +563,12 @@ function mocha(lines: string[]): Found {
     }
     const failure = MOCHA_FAILURE.exec(line);
     if (failure && num(failure[1]) === block.next) {
-      const title = mochaTitle(lines, i, failure[2]);
+      const title = mochaTitle(lines, i, failure[2], key);
       if (title) {
         names.push(nameOf(title.title));
         // the error follows the title, up to its stack: mocha indents only its first line, so a diff may stand at the margin
         keep(wrong, nameOf(title.title), messageFrom(lines, title.end + 1, /^ {2}\d+\) /, key));
-        i = title.end;
+        for (const k of title.used) inTitle.add(k);
       }
       block.next++;
     }
@@ -755,20 +771,25 @@ function unittest(lines: string[]): Found {
 // of the output, is a run that was cut off (its process ended under a wrapper that went on and exited well), which is never a pass
 // either. The `(Run Finished)` header that comes before the table says nothing of the verdict: Cypress prints it with a call of its own
 // and the table in another after it, so the output can stop between them, and a row this reader cannot read is a verdict it cannot name,
-// which a spec's own `2 passing` cannot stand for (a spec that could not run prints no epilogue at all). Read from Cypress's source
-// (packages/server/lib/util/print-run.ts), not from a run of it.
+// which a spec's own `2 passing` cannot stand for (a spec that could not run prints no epilogue at all). The header is the mark of a
+// Cypress run too, for a tail that began after the banner (the output is read from its last 64 KiB): it opens a run that has no banner,
+// so a header that no row follows is a run that did not finish as much as a banner that none follows, and the specs' `2 passing` that
+// the tail kept do not stand for it. Read from Cypress's source (packages/server/lib/util/print-run.ts), not from a run of it.
 const CY_TIME = "\\d+ms|(?:\\d+:)?\\d{2}:\\d{2}";
 const CY_COUNTS = `\\s+(?:${CY_TIME})\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s*$`;
 const CY_FOOTER = new RegExp(`^\\s*[✔√✖×]\\s+(All specs passed!|\\d+ of \\d+ failed \\(\\d+%\\))${CY_COUNTS}`);
 const CY_CANCELED = new RegExp(`^\\s*-\\s+(The run was canceled)${CY_COUNTS}`);
 // the banner that begins a run, under a rule of `=` (print-run.ts prints it with `terminal.header`, as `  (Run Starting)`)
 const CY_STARTING = /^\s*\(Run Starting\)\s*$/;
+// the header that comes before a run's table, printed the same way as `  (Run Finished)`
+const CY_FINISHED = /^\s*\(Run Finished\)\s*$/;
 
 function cypress(lines: string[]): Found {
   const parts: Part[] = [];
   const n = (s: string): number => (s === "-" ? 0 : num(s));
   // Each package's run is followed on its own: where it began (the mocha lines from there to its table are its specs, not a run of
-  // mocha's) and whether its banner is still open, with no verdict row after it. One command's lines have no prefix and are one package.
+  // mocha's) and whether it is still open, with no verdict row after its banner or its header. One command's lines have no prefix and
+  // are one package.
   const runs = new Map<string, { from: number; open: boolean }>();
   const runOf = (line: string) => {
     const key = prefixOf(line);
@@ -785,6 +806,12 @@ function cypress(lines: string[]): Found {
       // a banner while the run before it of the same package never printed its verdict row: that run was cut off
       if (run.open) cutOff = true;
       Object.assign(run, { from: i, open: true });
+      continue;
+    }
+    if (CY_FINISHED.test(line)) {
+      // The header is a run awaiting its verdict, whether the tail kept the banner or not: it opens a run that none did, from where the
+      // last one ended (or the output's start), and leaves one that a banner opened as it was.
+      runOf(lines[i]).open = true;
       continue;
     }
     const m = CY_FOOTER.exec(line) ?? CY_CANCELED.exec(line);
@@ -807,6 +834,7 @@ function cypress(lines: string[]): Found {
   // A run that was cut off counts no test of its own: the specs it printed before it were cut off are mocha's lines, which stay what
   // they say (a failing spec is a failure; a passing one is no pass of a run that did not finish). That holds for a run whose
   // `(Run Finished)` header came and whose row did not, or could not be read, as much as for one with no header: neither has a verdict.
+  // And it holds for a header whose banner the tail lost, which has no banner to be the run's mark.
   if (cutOff) parts.push(part({ ran: true, passed: 0, failed: 0, total: 0, fault: true }));
   // The specs' own epilogues are mocha's lines, read by the mocha reader (`readTestOutput` reads them for a command that names
   // Cypress, too): the names of the failing tests and what was wrong with them come from there.
@@ -836,16 +864,19 @@ function ava(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
   const wrong = new Map<string, string[]>();
-  let block: Record<string, number> | null = null;
-  const close = () => {
-    if (block) {
-      const failed = (block.failed ?? 0) + (block.hooks ?? 0);
-      const faults = block.faults ?? 0;
-      const passed = block.passed ?? 0;
-      // ava counts the tests that passed only when none failed, so a failed run has no total to show
-      parts.push(part({ ran: passed + failed > 0 || faults > 0, passed: failed + faults > 0 ? null : passed, failed: failed > 0 || faults === 0 ? failed : null, total: failed + faults > 0 ? null : passed + (block.other ?? 0), broke: failed + faults > 0 }));
-    }
-    block = null;
+  // The footer each package is in the middle of, by the prefix pnpm puts on its lines (`prefixOf`): `pnpm -r --stream` mixes the lines of
+  // packages that run at once, so a line of another package ends no footer of this one's, and only a line of its own, or the end of the
+  // output, does. One command's lines have no prefix and are one package.
+  const blocks = new Map<string, Record<string, number>>();
+  const close = (key: string) => {
+    const block = blocks.get(key);
+    if (!block) return;
+    blocks.delete(key);
+    const failed = (block.failed ?? 0) + (block.hooks ?? 0);
+    const faults = block.faults ?? 0;
+    const passed = block.passed ?? 0;
+    // ava counts the tests that passed only when none failed, so a failed run has no total to show
+    parts.push(part({ ran: passed + failed > 0 || faults > 0, passed: failed + faults > 0 ? null : passed, failed: failed > 0 || faults === 0 ? failed : null, total: failed + faults > 0 ? null : passed + (block.other ?? 0), broke: failed + faults > 0 }));
   };
   // the full account of a failure: a title, a place `tests/a.js:10`, numbered lines of code, then what was wrong. A list and not a map: two
   // accounts with one title (the same test in two files) must be seen as two
@@ -862,12 +893,15 @@ function ava(lines: string[]): Found {
       told.push([nameOf(plain(i - 2)), messageFrom(lines, at, /^\s*›/)]);
     }
     const m = AVA_LINE.exec(line);
+    const key = prefixOf(lines[i]);
     if (m) {
       const kind = AVA_KINDS.find(([re]) => re.test(m[2]))?.[1] ?? "other";
-      (block ??= {})[kind] = (block[kind] ?? 0) + num(m[1]);
-    } else if (line.trim() !== "") close();
+      const block = blocks.get(key) ?? {};
+      blocks.set(key, block);
+      block[kind] = (block[kind] ?? 0) + num(m[1]);
+    } else if (line.trim() !== "") close(key);
   }
-  close();
+  for (const key of [...blocks.keys()]) close(key);
   // The title in an account is the test's title; the name on the `✘` line is that title, followed by the error's message when the test
   // threw one. So a name can be the mark of an account whose title is the name or begins it, and it gets that account's lines only when
   // exactly one is. A test `checkout` that threw "rejects empty carts" has the name of another test titled `checkout rejects empty
@@ -1033,19 +1067,21 @@ function withoutCypressSpecs(read: Map<Runner, Found>, lines: string[]): void {
   read.set("mocha", { ...mo, parts: mo.parts.filter((p) => !inside(p)) });
 }
 
-// the line that begins a nextest run, and the status line of one of its tests (`PASS [   0.006s] (1/2) binary name`)
+// the line that begins a nextest run, and the status line of one of its tests (`PASS [   0.006s] (1/2) binary name`), which is also the
+// `START [         ] (1/2) binary name` that `--no-capture` prints as a test begins, with a blank where the duration will be
 const NEXTEST_STARTING = /^\s*Starting \d+ tests? across \d+ binar/;
-const NEXTEST_STATUS = /^\s*[A-Z][A-Z0-9-]*(?: \d+(?:\/\d+)?)? \[\s*\d+(?:\.\d+)?s\] \(\s*\d+\/\d+\)/;
+const NEXTEST_STATUS = /^\s*[A-Z][A-Z0-9-]*(?: \d+(?:\/\d+)?)? \[(?:\s*\d+(?:\.\d+)?s| +)\] \(\s*\d+\/\d+\)/;
 
 /** Nextest runs each test as a process of its own and prints what the process printed under the test's status line, among it the
  *  test binary's `running 1 test` and its `test result: FAILED. 0 passed; 1 failed; ...`: indented by default, and at the margin
  *  with `--no-output-indent` (or `--no-capture`, where it comes live), which is where cargo test's reader looks, so a run's tests
- *  would be counted again as a run of cargo's. `read` is lightened of the cargo summaries that stand inside a nextest run, from its
- *  `Starting` line (its first status line when the tail cut that off) to its Summary, and no other: a `cargo test --doc` before the
+ *  would be counted again as a run of cargo's. Cargo's reading in `read` is made again from the lines outside a nextest run (each
+ *  line within one is read as blank), a run being from its `Starting` line (its first status line when the tail cut that off) to its
+ *  Summary: the summaries inside are no run of cargo's, and neither are the `test x ... FAILED` lines that name the tests nextest has
+ *  named already, which a second reader would make a name of two runners and so of none of the lines. A `cargo test --doc` before the
  *  run or after it is a run of its own. The status lines printed again after the Summary do not begin a run. */
 function withoutNextestOutput(read: Map<Runner, Found>, lines: string[]): void {
-  const cargoRead = read.get("cargo");
-  if (!cargoRead?.parts.length) return;
+  if (!read.get("cargo")?.parts.length) return;
   let inside = false;
   let summarized = false;
   const within = lines.map((line) => {
@@ -1058,7 +1094,7 @@ function withoutNextestOutput(read: Map<Runner, Found>, lines: string[]): void {
     } else if (!inside && !summarized && NEXTEST_STATUS.test(line)) inside = true;
     return inside;
   });
-  read.set("cargo", { ...cargoRead, parts: cargoRead.parts.filter((p) => p.at === undefined || !within[p.at]) });
+  if (within.some(Boolean)) read.set("cargo", cargo(lines.map((line, i) => (within[i] ? "" : line))));
 }
 
 // ---- an output as one reading -------------------------------------------------------------------------------------
@@ -1095,8 +1131,12 @@ export function readTestOutput(output: string | undefined, opts: { ok?: boolean;
     // a count is known only when every run that failed gave one
     const sum = (f: (p: Part) => number | null): number | null => live.reduce<number | null>((n, p) => (n === null || f(p) === null ? null : n + (f(p) as number)), 0);
     const names = unique(all.flatMap((f) => f.names)).slice(0, MAX_NAMES);
+    // What was wrong is quoted under a name only when one reader reported it: two runners that each failed a test of one title (a vitest
+    // run and a mocha run of a workspace, both with a `checkout`) are one entry here, and neither's assertion is an account of both.
+    // The counts and the name are right all the same.
     const wrong = names.flatMap((name): Wrong[] => {
-      const lines = all.map((f) => f.wrong.get(name)).find((l) => l !== undefined);
+      const reporters = all.filter((f) => f.names.includes(name));
+      const lines = reporters.length === 1 ? reporters[0].wrong.get(name) : undefined;
       return lines ? [{ name, lines }] : [];
     });
     return { kind: "failed", failed: sum((p) => p.failed), total: sum((p) => p.total), names, ...(wrong.length ? { wrong } : {}) };

@@ -15,7 +15,8 @@
 //!   is never offered: OpenCode saves it as a permanent project rule, which is not manut's "for this session".
 //!   A Stop while a card is open answers `cancelled` and expires the card. A request that offers several `allow_once`
 //!   answers is a question (Cursor asks its own questions this way): it becomes a question card whose choices are those
-//!   answers, and skipping it picks the request's `reject_once`.
+//!   answers, and skipping it picks the request's `reject_once`. A call whose request was refused (a Deny, a skipped question,
+//!   or a request answered `cancelled`) ends declined, whatever the agent reports after: a step that never ran.
 //! - A row with [`AcpAgent::asks_in`] (Cursor, Antigravity, Grok) is held to the session modes in which its agent asks before
 //!   acting: when the agent reports any other mode (Antigravity's `accept-edits` or `auto`, set as its default in its own
 //!   settings, or a switch of its own), manut sets the row's first mode back before any message is sent, stops a running
@@ -1033,10 +1034,11 @@ impl Acp {
         emit(st, ev("turn.end", f));
     }
 
-    /// Answer permission request `rpc_id` `cancelled`, as ACP has a client answer one the turn's cancel or a refusal to ask took
-    /// away. A request answered so was never allowed, so its call never ran as far as manut can say, as for a Deny: `call` is
-    /// remembered, and a command's end that comes after it, whenever and however the agent reports it (an agent can call it
-    /// `completed` between the Stop and its answer to the prompt), is a failed step that is no test run and no pull request.
+    /// Answer permission request `rpc_id` `cancelled`, which is what manut tells an agent about a request that a Stop or a refusal
+    /// to ask took away (OpenCode's recorded stop shows the answer taken). A request answered so was never allowed, so its call never
+    /// ran as far as manut can say, as for a Deny: `call` is remembered, and a command's end that comes after it, whenever and
+    /// however the agent reports it (OpenCode's recorded stop reports it `failed` between the Stop and its answer to the prompt, and
+    /// another agent could say `completed`), is a failed step that is no test run and no pull request.
     fn cancel_request(&mut self, st: &mut Step, rpc_id: Value, call: &str) {
         out(st, json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
         if !call.is_empty() {
@@ -1738,6 +1740,12 @@ impl Adapter for Acp {
                     }
                 };
                 let a = self.pending.remove(&request_id).unwrap();
+                // a skipped question is a refusal of the call it names, as a Deny is, whether the request had a reject option to pick or
+                // got `cancelled`: nothing allowed that call, so its end after it is told it never ran (a question asked for a command
+                // call is no recorded agent's, but the adapter takes the request whichever call names it)
+                if said.is_empty() && !a.call.is_empty() {
+                    self.denied.insert(a.call.clone());
+                }
                 let outcome = match option {
                     Some(id) => json!({"outcome": "selected", "optionId": id}),
                     None => json!({"outcome": "cancelled"}),
@@ -2327,6 +2335,40 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}}))).events);
         let end = of(&events, "tool.end")[0];
         assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(false), true, true));
+    }
+
+    /// A request that offers several answers is a question card, whichever call it names, and skipping it picks the request's own
+    /// reject option (or answers `cancelled` when it has none): that is a refusal of the call, as a Deny is, so a command call it
+    /// names ends declined whatever the agent reports after it. An answer the person picked is no refusal: the call ends as the agent
+    /// says it did.
+    #[test]
+    fn a_command_call_whose_question_card_was_skipped_ends_declined_whatever_the_agent_reports_after() {
+        let ask = |reject: bool| {
+            let mut options = vec![json!({"optionId": "a", "kind": "allow_once", "name": "Run it"}), json!({"optionId": "b", "kind": "allow_once", "name": "Run it with --dry-run"})];
+            if reject {
+                options.push(json!({"optionId": "skip", "kind": "reject_once", "name": "Skip"}));
+            }
+            json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute", "rawInput": {"command": "pnpm test"}}, "options": options}}).to_string()
+        };
+        let printed = "      Tests  14 passed (14)\n";
+        let done = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}});
+        // [the request offers a reject option, what the person answered, the outcome manut sends, whether the end is declined]
+        let cases = [
+            (true, json!({"q1": null}), json!({"outcome": "selected", "optionId": "skip"}), true),
+            (false, json!(""), json!({"outcome": "cancelled"}), true),
+            (true, json!("Run it"), json!({"outcome": "selected", "optionId": "a"}), false),
+        ];
+        for (reject, answer, sent, never_ran) in cases {
+            let mut a = opencode_turn();
+            let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+            let st = a.on_line(&ask(reject));
+            assert_eq!((of(&st.events, "clarify.request").len(), of(&st.events, "approval.request").len()), (1, 0), "{answer}");
+            let st = a.on_input(Input::Clarify { request_id: "acp-41".into(), answer: answer.clone() }).unwrap();
+            assert_eq!(written(&st)[0]["result"]["outcome"], sent, "{answer}");
+            events.extend(a.on_line(&opencode_update(done.clone())).events);
+            let end = of(&events, "tool.end")[0];
+            assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(!never_ran), never_ran, never_ran), "{answer}");
+        }
     }
 
     #[test]
