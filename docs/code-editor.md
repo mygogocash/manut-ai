@@ -3763,8 +3763,8 @@ put one plain line above a card, and never shortens it.
   view is a second face on the one path, never a second path.
 - **In an owner's words:** "Send for review" and "Use this change", with the request's state beside the button in plain words and
   without its number or stack chip. One line over the ask's card says who will see it: everyone who can see the repository, and for a
-  merge, that the change joins the base branch and that a site built from that branch shows it to customers after that. It promises
-  nothing the app does not know.
+  merge, that the change joins the base branch and may be deployed from there. It says nothing of customers or of a site: the app
+  cannot know whether anything is built from that branch or when it ships, and it promises nothing it does not know.
 - **Never more than the developer's, sometimes less.** The owner's view offers Merge only for a request whose checks passed (or that
   has none), that conflicts with nothing and that has no changes asked of it; otherwise its line says what it waits for ("Waiting for
   its checks", "1 check failed. Ask Kit to fix it."), while the developer's view still offers Merge. This guards someone who cannot
