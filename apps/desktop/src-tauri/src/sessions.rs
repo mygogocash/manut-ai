@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 
 use crate::acp_agents::{self, AcpEntry};
@@ -1180,7 +1180,9 @@ impl Sessions {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("not a folder: {}", cwd.display()));
         }
-        let pair = native_pty_system().openpty(clamp_size(cols, rows)).map_err(|e| e.to_string())?;
+        // Opened again where macOS asks for that, and refused with the system's own error number where it cannot be made
+        // (item 295, `pty_open.rs`): the helper's start does the same.
+        let pair = crate::pty_open::open(clamp_size(cols, rows)).map_err(|e| format!("openpty: {e}"))?;
         // the App Store edition's sandbox refuses a terminal its controlling terminal: said plainly (app_store.rs)
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| crate::app_store::spawn_refusal(crate::app_store::APP_STORE, e.to_string()))?;
         drop(pair.slave); // only the child holds the terminal side, so its exit ends our reads

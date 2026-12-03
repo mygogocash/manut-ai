@@ -68,6 +68,7 @@ mod local_socket;
 mod remote_keys;
 #[cfg(all(test, unix))]
 mod pty_bench;
+mod pty_open;
 mod running;
 mod session_files;
 mod sessions;
