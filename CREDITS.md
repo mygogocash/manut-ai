@@ -352,5 +352,10 @@ and the template functions of its vendored `go.podman.io/common/pkg/report`; Ope
 `v1.13.11`, `6658f545`), the argument definitions of `internal/command/arguments` (`plan.go`, `validate.go`, `show.go`,
 `view.go`, `extended.go`, `common.go`); Docker Compose (Apache-2.0, `docker/compose` at `v5.7.1`, `fb1fd129`),
 `pkg/remote/git.go` and `oci.go`, for when an `include` is fetched; and helm (Apache-2.0, `helm/helm` at `v4.3.2`,
-`8346aaa5`), `LocateChart` in `pkg/action/install.go`, for when a chart is looked up. gh's `-w` comes from
-`gh help reference` in gh 2.103.3, and OpenCode 2.x's Code Mode and automations from the OpenCode 2.4.2 build installed here.
+`8346aaa5`), `LocateChart` in `pkg/action/install.go`, for when a chart is looked up; and git-annex (AGPL-3.0, release
+10.20261113 from Hackage, its tarball's SHA-256 starting `af4add02`, since its own repository serves no smart clone), the
+settings it reads (`Types/GitConfig.hs`), the filter `git annex init` writes (`Config/Smudge.hs`, `Annex/Init.hs`), its
+external backends' program (`Backend/External.hs`) and a hook remote's keys (`Remote/Hook.hs`). gh's `-w` comes from
+`gh help reference` in gh 2.103.3, OpenCode 2.x's Code Mode and automations from the OpenCode 2.4.2 build installed here,
+and Claude Code 2.1.336's Grep and Glob, oh-my-pi 19.4.1's tools and Grok Build 1.0.102's arguments and tool names from the
+builds installed here, by their own schemas, strings and `--help`.

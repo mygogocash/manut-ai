@@ -2244,8 +2244,16 @@ reads, that a repository's config can aim, and whether any automatic run of the 
 - `core.hooksPath` and `core.fsmonitor`: overridden by `-c` on every run, as before.
 - `credential.*`, `http.*`, `url.*`, `ssh.*`, `core.sshCommand` and the rest of item 114's families: refused, as before.
 - Other filters a person sets up: git-crypt and git-annex write their filters into the repository's own config, which is
-  refused (`filter.<driver>.*`). Not confirmed: git-annex's own repository settings (`annex.*`), since git-annex is not
-  installed here either; a git-annex filter in the person's global config would read them, as git-lfs reads `lfs.*`.
+  refused (`filter.<driver>.*`). git-annex's own settings (item 234b): a git-annex filter in the person's global config
+  reads the repository's `annex.*` and `remote.<name>.annex-*` keys as git-lfs reads `lfs.*`, and many name a program
+  (`annex.freezecontent-command`, a hook remote's `annex.<hook>-<action>-hook`, a remote's `annex-start-command` or
+  `annex-externaltype`), options of one that can run another (`annex.youtube-dl-options`, a remote's `annex-ssh-options`),
+  an address (`annex.url`, a remote's `annexurl` or `annex-rsyncurl`) or what it trusts (`annex.security.*`). Read in
+  git-annex 10.20261113's own source (`Types/GitConfig.hs`), since it is not installed here. Every one of them in the
+  repository's own scopes now stops automatic work, as every `lfs.*` key does, so one a later git-annex adds counts too;
+  an annex repository loses nothing by it, since `git annex init` already wrote its filter there. Not read: an external
+  backend that `.gitattributes` names (`annex.backend=X…`), which runs only the `git-annex-backend-X…` the person
+  installed.
 
 **Submodules** (item 90). A git that goes into a submodule reads that submodule's own config (`.git/modules/<name>/config`,
 nested ones too) and attributes, which none of the above reached, so a folder someone sent with a submodule whose config names a
