@@ -11,7 +11,7 @@ goes straight from the password manager into the command or page named here.
 | 3 | The iPhone app's App ID and App Store Connect record; the Team ID | 10 min | wires passkeys and push into item 240 |
 | 4 | The Anthropic key for real Buddy answers in dev | 5 min | deploys dev with Buddy on |
 | 5 | A token for automatic promotion | 3 min | turns on automatic promotion (200) |
-| 6 | Approve the CodeQL dismissal requests | 2 min | nothing: the alerts close |
+| 6 | Done 3 Dec: the CodeQL dismissal requests, approved on your "ok to all" | none | nothing: the alerts are dismissed |
 | 7 | Merge the release pull request from alpha into `main` | 1 min | watches CodeQL close the fixed alerts |
 | 8 | Later: APNs key; the Mac app's Apple signing; the nightly key pair | 15 min | finishes 241, 242 and 181 |
 
@@ -86,11 +86,11 @@ needed.
 To hold a release once promotion is automatic, turn its pull request back into a draft (the workflow leaves drafts
 alone; turning auto-merge off would be armed again by the next green alpha), and mark it ready to let it go.
 
-## 6. CodeQL dismissal requests
+## 6. CodeQL dismissal requests: done
 
-github.com/mygogocash/manut-ai/security/code-scanning: the repository delegates dismissals, so each false positive
-waits for your approval. Open each alert with a dismissal request and approve. Ten are filed (3 Dec), each with its
-reason from `docs/decisions/202-codeql-product.md` or 203's:
+Approved on 3 Dec at 00:10 UTC on your "ok to all": the lead approved the ten requests through GitHub's API from your
+account (`docs/decisions/2026-12-03-owner-answers.md`). Nothing left here. They were, with their reasons from
+`docs/decisions/202-codeql-product.md` or 203's:
 
 | Alert | Reason | Why, in short |
 | --- | --- | --- |
@@ -106,9 +106,9 @@ and changed the code of #43, #44 and #45; 203 fixed the test-side ones.
 
 ## 7. The release into `main`
 
-The other lead session opens one pull request from `alpha` into `main` once the security fixes (202, 204) are in
-alpha, checks its `CI result`, adds that check to `main`'s rules and marks the pull request ready; it says when. Merge
-it with **Create a merge commit**, never Squash (a squash loses alpha's history and the next release replays
+The other lead session opened the release pull request, #270, from `release/2026-12-03` (alpha at 4ebec672, with the
+security fixes 202 and 204 in it; alpha keeps moving for the next release). It checks its `CI result`, adds that
+check to `main`'s rules and marks the pull request ready; it says when. Merge it with **Create a merge commit**, never Squash (a squash loses alpha's history and the next release replays
 everything). CodeQL then scans `main` and closes the fixed alerts. Once item 200 is live, this step happens by itself.
 What it carries is listed in its description (every merge into alpha since the last release); two notes for it: 110b
 wants the web deployed before this desktop release reaches people, and Tauri 2.13 (204) gets a release rehearsal
