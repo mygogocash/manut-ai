@@ -242,6 +242,58 @@ What this does not cover yet:
 - The words: Stripe's page names "Manut AI subscription", and the thank-you page is in English. The Thai words are the
   owner's.
 
+## Threads started by a webhook (on in dev)
+
+**Dev is on since 3 Dec 2026.** The owner decided on 3 Dec 2026 (item 192: the lead asked "turn on webhooks?", and the owner
+answered "Yes, dev first") to turn threads started by a webhook (item 109) on in dev only. `env.dev` of
+`apps/api/wrangler.jsonc` now sets `HOOKS_ENABLED` to `"1"`, beside `RELAY_ENABLED`, which dev has set since 27 Nov 2026 (item
+78d). The line reaches dev when the lead deploys it after item 192 merges.
+
+- The API reads exactly `"1"` as on for both, never `"on"` or `"true"` (`hooksEnabled` in `apps/api/src/hooks.ts`), and an
+  address answers only while both are on, since a delivery reaches a Mac only through the relay.
+  `apps/api/scripts/one-origin-contract.mjs` (check 6) pins dev's two values, and that no other environment sets
+  `HOOKS_ENABLED`.
+- Once dev is deployed, `https://dev.manut.xyz/v1/health` says `"hooks": "on"` and dev's relay keeps webhook addresses. A
+  person still makes each address, on a Mac, from an allowed workflow's card: none exists until then, and a delivery to one
+  nobody made is answered 401, as a wrong signature is.
+- The server seals each address's secret with the vault's key, `CRED_KEY`, as it seals a shop's LINE secrets, so dev needs
+  that secret for an address to be kept. Without it the card says "The server could not keep the address." The repository
+  cannot show whether dev holds it: `npx wrangler secret list --env dev --format pretty` from `apps/api` lists the names and
+  never the values.
+- Staging and production wait on the owner. They set no `HOOKS_ENABLED`, so there the route answers what a path that does not
+  exist answers and the relay keeps no webhook address. Each needs the owner's yes, its relay on first (`RELAY_ENABLED`),
+  `HOOKS_ENABLED` in its own block, check 6 changed in the same pull request, and a deploy the owner approves. Which payment
+  service the shops use is a separate question that only a payment event needs (Stripe is built; payments stay parked, item
+  189).
+
+**To try it**, once dev is deployed and the health answer above says `hooks` is on. It needs a Mac with the desktop app and a
+GitHub repository whose settings you can change.
+
+1. In the desktop's Settings › Developer, choose Connected, type the API origin `https://dev.manut.xyz`, press Save and then
+   Restart to apply. The Mac reaches the relay on the API it is connected to, and in Practice nothing connects. Then in Sharing
+   and access turn on Reach this Mac from your phone and accept the consent sheet.
+2. Make a workflow whose file names its webhook, `"webhook": "github.pull_request.opened"` (`docs/code-editor.md`,
+   "Workflows"), and Allow it on its card in Settings › Workflows. An address can be made only once the workflow may run.
+3. Press Make a webhook address on the card. It shows the Address, `https://dev.manut.xyz/v1/inbound/hook/` followed by 43
+   characters, and a Secret, shown once, and it says Ready once the server keeps the address. If it says "This app's server
+   does not take webhooks yet.", dev was deployed without the switch, or its relay is off.
+4. On GitHub, in the repository's Settings › Webhooks, press Add webhook: paste the address and the secret, choose
+   `application/json`, pick only Pull requests, and add it.
+
+Check, a test delivery. GitHub sends a ping to the address when the webhook is added, signed with the secret. The webhook's
+Recent Deliveries on GitHub lists it answered 200, which says the address and the secret are right, and starts nothing: the API
+answers a signed ping, and every event but a pull request opening, with 200 and drops it. A 401 means the secret pasted is not
+the card's: press New secret on the card and paste the new one into GitHub. Then open a pull request in that repository. The
+workflow's run starts on the Mac, in a lane of its own at the most careful setting, and every public, costly or irreversible
+step asks first, as any workflow's run does. While the Mac is asleep, the app is closed or it is offline, the delivery waits at
+the API for up to 24 hours and the run starts when the relay link comes back. Redeliver on a delivery the API already took
+changes nothing: a repeat is answered 200 and starts nothing.
+
+A workflow that names `"stripe.payment_intent.succeeded"` is set up the same way, except that the card shows only the address:
+in Stripe's test mode, add an endpoint with it for `payment_intent.succeeded` and paste the signing secret Stripe shows, which
+starts with `whsec_`, into the card. The API refuses an event Stripe made more than three days and an hour ago. GitHub is the
+one to try first, since no payment service is chosen yet.
+
 ## Built, and off until the owner says
 
 **The security review of 24 Nov 2026, now fixed:** a review of the API surface added that day found ways a stranger
@@ -271,7 +323,7 @@ waits on the review any more: each waits only for what its row below needs from 
 | Owner messages on LINE: a card for each reply waiting for the owner, and a morning brief at 08:00, from Manut AI's own LINE account (item 188, PRD story US3.2) | Owner messages on LINE on the Switches page (`ownerLine`; var `OWNER_LINE` is its default, and no environment sets it); Manut AI's account set with `POST /v1/admin/pilot/owner-line/account`, which seals its channel secret and access token in the vault; its webhook, `https://<API host>/v1/inbound/owner-line`, entered in the LINE Developers console. The brief's cron trigger (one an environment) is deployed either way and sends nothing while the flag is off | The owner's go; a LINE Official Account for Manut AI with a Messaging API channel; and its plan, since every card and brief is a push counted against Manut AI's monthly quota (the free plan stops at 300, `docs/connectors.md`). Answers to link codes are replies, which are free. The Thai words for the card, the brief and the answers to codes, which are in English now | `docs/pilot-api.md`, "Owner messages on LINE" |
 | Reaching your Mac from your phone: the relay, and its push "Your Mac needs you" (items 78 and 78d) | var `RELAY_ENABLED` set to `"1"`; for the push, secrets `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_PUBLIC_KEY`, made as `docs/remote-access.md` says (one key pair an environment, never in a file) | On in dev since 27 Nov 2026, the owner's choice. Staging and production: a yes for each, the consent notice's words naming the business that runs the relay, and the relay's cost (inside the Workers Paid plan for ten Macs, about $1 above it for a thousand) | `docs/remote-access.md`, `docs/relay-protocol-v1.md` |
 | Push to the iPhone app: "Your Mac needs you" through Apple's push service, for the store app (items 240 and 241) | var `APNS_ENABLED` set to `"1"`, beside `RELAY_ENABLED`; secrets `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID`; var `APNS_TOPIC`, the app's bundle id (`xyz.manut.ios`, in dev's vars already). The public health answer then says `apns: "on"`, and the app offers its switch | Off everywhere. The owner's one step: an APNs key from the business's Apple Developer account, put in as three secrets ("The APNs key for the iPhone app", below); then a yes for each environment that sends. Real pushes need the deployed Worker (a Worker on this Mac cannot reach Apple) and item 240's app on an iPhone | `docs/remote-access.md`, "What building 241 added"; `docs/decisions/241-iphone-push.md` |
-| Threads started by a webhook (item 109): an address on an allowed workflow's card that starts it when a pull request opens on GitHub or a payment succeeds on Stripe | var `HOOKS_ENABLED` set to `"1"`, beside `RELAY_ENABLED`; and the check in `apps/api/scripts/one-origin-contract.mjs` that fails a config setting it, changed for that environment | Off everywhere, dev included. A yes for each environment; the relay on there; which payment service the shops use, if a payment should start a workflow (Stripe is built; payments stay parked, item 189) | `docs/remote-access.md`, "Threads started by a webhook"; `docs/relay-protocol-v1.md` |
+| Threads started by a webhook (item 109): an address on an allowed workflow's card that starts it when a pull request opens on GitHub or a payment succeeds on Stripe | var `HOOKS_ENABLED` set to `"1"`, beside `RELAY_ENABLED`: in dev's vars since 3 Dec 2026, unset in staging and production; and the check in `apps/api/scripts/one-origin-contract.mjs` (check 6), which pins each environment's value and is changed with it | On in dev since 3 Dec 2026, the owner's decision (item 192, "Yes, dev first"); dev also needs the vault's key `CRED_KEY` for an address to be kept. Staging and production: a yes for each environment; the relay on there; which payment service the shops use, if a payment should start a workflow (Stripe is built; payments stay parked, item 189). Steps for dev: "Threads started by a webhook (on in dev)", above | `docs/remote-access.md`, "Threads started by a webhook"; `docs/relay-protocol-v1.md`; `docs/decisions/192-hooks-dev.md` |
 | The live feed: a connected desktop shows a change at a shop within seconds instead of at its next one-minute read | `PUT /v1/admin/flags` with `shopFeed` (the console's operator key); var `SHOP_FEED` is its default, and no environment sets it | The owner's go, and a desktop build from `feat/live-feed` or later, whose CSP lets the page reach Manut AI's own API hosts and which opens each socket with a one-use ticket, so no session reaches Cloudflare's request logs. Running apps take it up within an hour, or at their next start. What it costs is below | `docs/pilot-api.md`, "The shop's live feed"; `docs/runtime-adapter.md`, "The live feed" |
 | Artifact links: an HTML or Markdown page published as a link anyone with it can open (the API, the desktop's Artifacts page and Settings › Artifacts, item 83) | `PUT /v1/admin/flags` with `artifactLinks` (var `ARTIFACT_LINKS` is its default, and no environment sets it); var `ARTIFACT_ORIGIN`, the links' own web address; and on each Mac, Settings › Artifacts › Allow publishing public artifact links, off by default | A sign-in turned on (a link belongs to a shop's account: email or Apple, rows above); a domain of its own for other people's pages, routed to this Worker as a custom domain, never `manut.xyz` or a host under it (`docs/pilot-api.md`, "The artifact origin"); the words of use for public content, which every person agrees to before their first link; and how a link is taken down on a complaint (today only the shop's owner can remove one, or the operator can switch every link off at once). What it costs is below | `docs/pilot-api.md`, "Artifact links" |
 | Skill links: a bundle of the person's own coding agent skills published as a link, and skills installed from a link (the API, the Artifacts page, Settings › Artifacts and Settings › MCP and Skills, item 84) | `PUT /v1/admin/flags` with `skillLinks` as well as `artifactLinks` (var `SKILL_LINKS` is its default, and no environment sets it), the same `ARTIFACT_ORIGIN`; and on each Mac, Settings › Artifacts › Allow sharing skills by link, off by default and apart from the pages' switch | Everything artifact links need, above; whether skills may be shared at all, since a skill tells a coding agent what to do and can hold scripts (the operator can allow pages and not skills); words of use that say a shared skill is the sharer's responsibility (the desktop already refuses, at publish and at install, a skill a coding agent would act on without asking: tools allowed in advance, hooks, a command run as it loads, any setting not on its harmless list, item 113); and how a link with a harmful skill is taken down on a complaint. It costs what a page link costs, below: a bundle is one record of at most 128 KiB, and installing reads the link's JSON once | `docs/pilot-api.md`, "Skill links" |
