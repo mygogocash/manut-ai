@@ -30,12 +30,12 @@ keeps them:
 | --- | --- | --- |
 | Open source; you bring your own AI subscriptions | has: MIT, the `LICENSE` file at the root (the owner, 27 Nov 2026), and the person's own CLI sign-ins, no model key of ours | 111a |
 | Desktop app | has (Mac, 0.1.1) | |
-| A web app against your own instances | part: `apps/web` is the shop owner's pages and the phone app, not a front end to a Mac | 108 |
+| A web app against your own instances | part: `apps/web` is the shop owner's pages and the phone app, whose Your Mac tab (Your machines since item 108d) works with each machine the person paired, as the server mode row below says; it is not a web front end to a Mac by its address | 108 |
 | iOS and Android apps | part: an installable web app; the phone's Your Mac tab is item 78c | 111 |
 | macOS | has (Apple silicon and Intel, unsigned until the Apple secrets) | |
 | Linux | has, never run in a release (item 111b): the release workflow builds an AppImage and a .deb into the draft, unsigned, and the updater uses the AppImage (`docs/releasing.md`) | 111 |
 | Windows, Windows ARM | part: the release workflow builds the NSIS installer into the same draft (item 111c), unsigned until the owner buys a code-signing certificate, so SmartScreen warns, and no release has run it yet; no ARM build | 111 |
-| Stable and nightly channels | has, waiting on the owner's nightly key (items 111d and 141c): Settings › General › Updates picks Stable or Nightly, kept on this Mac; the nightly builds the early-access branch each night it changed into a feed signed with a key of its own, so a stable build offers Stable only and says where the nightly build is (`docs/releasing.md`) | 111 |
+| Stable and nightly channels | has, waiting on the owner's nightly key (items 111d and 141c): Settings › General › Updates picks Stable or Nightly, kept on this Mac; the nightly builds the early-access branch each night it changed into a feed signed with a key of its own (a schedule still runs `main`'s copy of the workflow, which reads `pilot/week-1` until the first release pull request carries alpha's file to `main`), so a stable build offers Stable only and says where the nightly build is (`docs/releasing.md`) | 111 |
 | Imports your threads and projects on first launch | has (item 101e): the first launch after the setup offers the folders Claude Code and Codex worked in that are still on this Mac, with their conversations counted; the picked ones join the Code page and their conversations show in History, where they continue. History's Bring over… offers it again. Read-only; Codex's compressed sessions are read like plain ones, and one that cannot be unpacked is skipped and counted (106b) | 101 |
 | Thread switching on a bad connection | no (only the phone link's catch-up) | 108 |
 

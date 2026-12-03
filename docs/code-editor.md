@@ -141,7 +141,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
-| Your own MCP servers and skills, wherever the agent runs | Part (item 72): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Claude Code account does not get the servers added with `claude mcp add`, and the Settings page lists Claude Code's and Codex's only | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`), `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
+| Your own MCP servers and skills, wherever the agent runs | Part (item 72): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Claude Code account does not get the servers added with `claude mcp add`, an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's and Codex's only | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`), `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
 
 ### Watching it run
 

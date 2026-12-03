@@ -85,7 +85,7 @@ states below; item 236 settled each one, as the note at the end of each says (th
   draft, 111b and 111c; a nightly channel exists, 111d), `:56` and `:58` (several agents, 102), `:60` (the threads MCP
   server, 103), `:68-72`, `:74-78` and `:80-81` (other machines, 108a to 108n and 78f-2: a server mode, a machine
 for a thread, the Tailscale road, a terminal from a machine, Update all, permissions for each connection, moving a
-project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `:79` are still true. Settled in `9561b619`; `:79` is part, not still true, since item 107 opens a folder or a file in an editor on this Mac.
+project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is still true, and `:79` is now only partly true, because item 107 opens a folder or a file in an editor on this Mac. Settled in `9561b619`.
 - `docs/plan.md:109` (row 33) says the first run's connected path asks for an email and its code; the first run has no
   sign-in (`src/onboarding/Onboarding.tsx:8-9`, the Welcome's "Signing in comes later"), `docs/sign-in-options.md:65-67`
   agrees with the code, and the email screen is drawn only by `src/settings/DeveloperPage.tsx`. Words for the lead in `94df6d7f` (`docs/decisions/236-docs-to-code.md`); the plan row is the lead's to edit.

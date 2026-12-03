@@ -138,7 +138,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | Each agent's minimum version, with the line that upgrades it | part: Settings › Providers shows each agent's version; no minimums | |
 | A provider for Claude Code through environment variables (Bedrock, Vertex, OpenRouter) | has: Settings › Providers' environment variables for each agent, never sent back to the page | |
 | An agent's command or a chat kept as a draft until the person sends | has: nothing runs until the first message | |
-| A prompt template for tasks, for each agent | no | 161 |
+| A prompt template for tasks, for each agent | has (item 161): Settings › Providers keeps one for each agent (`apps/desktop/src/settings/providers/IssueTemplate.tsx`), on this Mac only, masked and up to 16,384 characters, with the slots {title}, {number}, {link} and {body} and a default; Start lanes in Tasks fills it from each issue (`apps/desktop/src/tasks/message.ts`) | 161 |
 
 ## Review and pull requests
 
