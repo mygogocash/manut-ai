@@ -53,7 +53,7 @@ async function setup(agent = "codex", failSends: string[] = [], interruptEnds = 
   await ss.start(id, "first");
   const key = ss.chatKey(id)!;
   const chat = () => store.getState().chats[key]!;
-  const row = (text: string) => chat().items.find((i) => i.kind === "user" && i.text === text) as { id: string; held?: boolean; wait?: string } | undefined;
+  const row = (text: string) => chat().items.find((i) => i.kind === "user" && i.text === text) as { id: string; held?: boolean; wait?: string; posted?: boolean } | undefined;
   const tick = () => new Promise((r) => setTimeout(r, 5));
   return { ss, id, key, chat, row, inputs, end: (outcome = "done") => sink({ event: "turn.end", outcome }), emit: (e: ChatEvent) => sink(e), tick, store };
 }
