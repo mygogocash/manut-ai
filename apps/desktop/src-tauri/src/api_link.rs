@@ -140,8 +140,9 @@ fn checked_port(port: &str) -> Result<(), &'static str> {
     }
 }
 
-/// A bearer token as the API mints them: base64url or hex, nothing a header or a config string would have to escape.
-fn checked_bearer(token: &str) -> Result<(), &'static str> {
+/// A bearer token as the API mints them: base64url or hex, nothing a header or a config string would have to escape. An MCP
+/// address's bearer token (`mcp_servers.rs`) is held to the same shape: it is the same `Authorization: Bearer` header.
+pub(crate) fn checked_bearer(token: &str) -> Result<(), &'static str> {
     if token.is_empty() || token.len() > MAX_BEARER {
         return Err("not a token");
     }
@@ -479,7 +480,22 @@ pub(crate) mod mac {
     /// One of this app's items by its account: `session`, `outpost` (outpost/item.rs) or `shop-cache-key`
     /// (shop_cache_key.rs). What it holds comes back in a buffer that is wiped when dropped.
     pub fn read_item(keychain: &SecKeychain, account: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
-        match keychain.find_generic_password(KEYCHAIN_SERVICE, account) {
+        read_in(keychain, KEYCHAIN_SERVICE, account)
+    }
+
+    pub fn write_item(keychain: &SecKeychain, account: &str, value: &str) -> Result<(), &'static str> {
+        write_in(keychain, KEYCHAIN_SERVICE, account, value)
+    }
+
+    pub fn clear_item(keychain: &SecKeychain, account: &str) -> Result<(), &'static str> {
+        clear_in(keychain, KEYCHAIN_SERVICE, account)
+    }
+
+    /// The three above for an item of another service, so a feature that keeps its own items (the MCP servers' secrets,
+    /// `mcp_servers.rs`, service `xyz.manut.desktop.mcp`) uses this one reading and writing and not a copy of it. The items
+    /// above are this with the API's service.
+    pub fn read_in(keychain: &SecKeychain, service: &str, account: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
+        match keychain.find_generic_password(service, account) {
             Ok((password, _item)) => {
                 let bytes = Zeroizing::new(password.to_vec());
                 std::str::from_utf8(&bytes).map(|text| Some(Zeroizing::new(text.to_owned()))).map_err(|_| "keychain")
@@ -489,12 +505,12 @@ pub(crate) mod mac {
         }
     }
 
-    pub fn write_item(keychain: &SecKeychain, account: &str, value: &str) -> Result<(), &'static str> {
-        keychain.set_generic_password(KEYCHAIN_SERVICE, account, value.as_bytes()).map_err(|_| "keychain")
+    pub fn write_in(keychain: &SecKeychain, service: &str, account: &str, value: &str) -> Result<(), &'static str> {
+        keychain.set_generic_password(service, account, value.as_bytes()).map_err(|_| "keychain")
     }
 
-    pub fn clear_item(keychain: &SecKeychain, account: &str) -> Result<(), &'static str> {
-        match keychain.find_generic_password(KEYCHAIN_SERVICE, account) {
+    pub fn clear_in(keychain: &SecKeychain, service: &str, account: &str) -> Result<(), &'static str> {
+        match keychain.find_generic_password(service, account) {
             Ok((_, item)) => {
                 item.delete();
                 Ok(())

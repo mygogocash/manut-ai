@@ -1,0 +1,1521 @@
+//! Manut AI's own MCP servers, slice a (`docs/mcp-servers.md`, decisions in `docs/decisions/2026-12-03-mcp-servers.md`): the one
+//! list of servers the person adds on Settings › MCP and Skills, kept in `~/.manut/mcp/servers.json` (0600, in a 0700 folder),
+//! with every secret value in the macOS keychain (service `xyz.manut.desktop.mcp`, account `<server>/<secret>`) and never in the
+//! file, the page, a log, an error or a test's output.
+//!
+//! Slice a only keeps and shows the list. No agent is handed a server yet (slice b), and nothing here reads a secret value back
+//! out of the keychain: a value goes in from the page once, and the page only ever learns that one is kept. A program the list
+//! names is never started here either.
+//!
+//! The four commands the page has (`lib.rs`: `mcp_servers_list`, `_save`, `_switch`, `_remove`) answer the whole list again, so
+//! the page draws from one truth. A refusal is a [`Refusal`]: the part of the form it is about, a short code the page has words
+//! for in every language, and what it names (an agent, or the number of a secret's row), never text the person typed, since a
+//! person can type a key into the wrong field and an error must not carry it back.
+//!
+//! The checks are the shell's, not the page's: the page may show them early, but only these decide.
+//!
+//! - **The name**: letters, digits, `-` and `_`, starting with a letter or digit, at most 40 characters. New to the list and
+//!   to every agent's own list on this Mac (`agent_config.rs`, item 72's readers), where two names count as one when they
+//!   differ only by case, `-`, `_` or any other character (`my-db`, `My_DB` and `my.db` are one name), since an agent names a
+//!   server's tools after it and a derived name (an environment variable, a tool name) could not tell them apart. The name of
+//!   item 103's own server (`manut-threads`) is kept too.
+//! - **A program**: an absolute path to a program that can be run, or a bare name found on `PATH` and the install folders a
+//!   Dock-started app does not see (`accounts::search_dirs`), never a relative path: a lane's own files must not stand in for a
+//!   program (`docs/mcp-servers.md`, "How each agent gets them").
+//! - **Arguments**: a list of lines, none empty and none with a control character.
+//! - **An address**: `https://`, or `http://` only to this Mac itself (`api_link::checked_url`'s host rules).
+//! - **Secrets**: for a program, environment variables; for an address, headers or one bearer token. Their names are valid
+//!   names of that kind, their values hold no line break or other control character, and a bearer token is the shape of an
+//!   `Authorization: Bearer` token (`api_link::checked_bearer`).
+//!
+//! A file that is a link, too big, not this version's format or holding an entry that fails the syntax checks is unreadable,
+//! and unreadable means nothing writes it: an older app must not lose what a newer one wrote, and an entry a person or a
+//! program put there by hand must not be dropped by the next save, nor handed on unchecked.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
+
+use crate::lock::LockOrRecover;
+
+/// The keychain service of every secret this list keeps.
+pub const SERVICE: &str = "xyz.manut.desktop.mcp";
+/// The one secret of an address that signs in with a bearer token.
+pub const BEARER: &str = "bearer";
+
+const VERSION: u64 = 1;
+const FILE_MAX: u64 = 1 << 20;
+pub const MAX_SERVERS: usize = 50;
+pub const MAX_NAME: usize = 40;
+const MAX_PROGRAM: usize = 1024;
+const MAX_ARGS: usize = 64;
+const MAX_ARG: usize = 4096;
+const MAX_ADDRESS: usize = 2048;
+const MAX_SECRETS: usize = 16;
+const MAX_SECRET_NAME: usize = 64;
+const MAX_VALUE: usize = 8 * 1024;
+
+/// Names the list does not take, whatever an agent has: the app's own server (`threads_mcp`, item 103) is the one a person
+/// copies to Claude Code, so a second server of that name would leave an agent to pick between two.
+const RESERVED: [&str; 1] = [crate::threads_mcp::SERVER];
+
+/// One writer at a time: a save reads the file, changes the keychain and writes the file again, and two of them must not
+/// interleave. A lock that outlives a panic (`lock.rs`): the file is whole after any single write.
+static WRITE: Mutex<()> = Mutex::new(());
+
+// ---- the list as it is kept -------------------------------------------------------------------------------------------
+
+/// What a server is: a program on this Mac, or an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Program,
+    Address,
+}
+
+/// One server as `servers.json` holds it. Names of secrets only, never a value. An entry with a field this version does not
+/// know makes the file unreadable (see the module's note), so a value put there by hand is never quietly rewritten or lost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub name: String,
+    pub kind: Kind,
+    /// A program's program, by an absolute path or a bare name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// A program's arguments, one each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// An address's address.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub address: String,
+    /// An address that signs in with one bearer token (its one secret is named [`BEARER`]) and not with headers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bearer: bool,
+    /// The names of its secrets: environment variables for a program, headers for an address.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
+    /// On for every agent, or off.
+    pub on: bool,
+    /// When it was added and last changed, in seconds since 1970.
+    pub added: u64,
+    pub changed: u64,
+}
+
+/// The whole of `servers.json`.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    version: u64,
+    servers: Vec<Entry>,
+}
+
+// ---- what the page sends and what it gets -----------------------------------------------------------------------------
+
+/// One secret as the page sends it: its name and its value, which goes straight to the keychain. An empty value keeps the one
+/// that is kept. The value is wiped when this is dropped and never printed.
+#[derive(Deserialize)]
+pub struct SecretIn {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
+}
+
+impl Drop for SecretIn {
+    fn drop(&mut self) {
+        self.value.zeroize();
+    }
+}
+
+impl std::fmt::Debug for SecretIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretIn").field("name", &self.name).field("value", &"<hidden>").finish()
+    }
+}
+
+/// A server to add or change, as the form wrote it. `adding` says which, so a name typed into Add that is already on the list
+/// is refused and an Edit of that name is not.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+    pub adding: bool,
+    pub name: String,
+    pub kind: Kind,
+    #[serde(default)]
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub bearer: bool,
+    #[serde(default)]
+    pub secrets: Vec<SecretIn>,
+}
+
+/// A secret as the page is told of it: its name, and whether the keychain holds a value. Never the value.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ShownSecret {
+    pub name: String,
+    pub kept: bool,
+}
+
+/// One server as the page is told of it. The program, its arguments and the address are the person's own words, for their Edit
+/// form: the page does not draw them in a row, and the form says to keep keys out of them.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Shown {
+    pub name: String,
+    pub kind: Kind,
+    pub program: String,
+    pub args: Vec<String>,
+    pub address: String,
+    pub bearer: bool,
+    pub secrets: Vec<ShownSecret>,
+    pub on: bool,
+    pub added: u64,
+    pub changed: u64,
+}
+
+/// The whole list as the page sees it.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    /// This build keeps the list: the Mac app, whose keychain it uses. Elsewhere the page says so and offers nothing.
+    pub available: bool,
+    /// The file could be read. When it could not, no command changes it.
+    pub readable: bool,
+    /// The keychain answered every time it was asked, so a secret shown as not kept is one that is not.
+    pub keychain: bool,
+    pub servers: Vec<Shown>,
+}
+
+/// Why a command did nothing: `field` is the part of the form it is about (`name`, `kind`, `program`, `args`, `address`,
+/// `secrets`, or `form` for the whole), `why` a short code the page has words for, and `with` what the code names: the agent
+/// that already has a name, or the 1-based number of the row the code is about. Never text the person typed.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Refusal {
+    pub field: &'static str,
+    pub why: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
+}
+
+impl Refusal {
+    fn new(field: &'static str, why: &'static str) -> Refusal {
+        Refusal { field, why, with: None }
+    }
+
+    fn with(self, with: impl Into<String>) -> Refusal {
+        Refusal { with: Some(with.into()), ..self }
+    }
+
+    /// The command could not run at all (no home folder, or the thread it ran on failed): nothing was changed.
+    pub fn failed() -> Refusal {
+        Refusal::new("form", "failed")
+    }
+}
+
+type Checked<T = ()> = Result<T, Refusal>;
+
+/// The draft as the page sent it. One that does not read is refused with no word of what was in it: serde's own message names
+/// the value that did not fit, and a person can type a key into the wrong box.
+pub fn read_draft(raw: serde_json::Value) -> Checked<Draft> {
+    serde_json::from_value(raw).map_err(|_| Refusal::new("form", "bad_request"))
+}
+
+// ---- the keychain, and everything else this module asks of the computer -------------------------------------------------
+
+/// The keychain, as far as this list needs it: whether an item is there, put a value in (replacing one), take an item out. No
+/// method reads a value back. An answer is `keychain` (it did not answer) or `unavailable` (this system has none).
+pub trait Vault {
+    fn kept(&self, account: &str) -> Result<bool, &'static str>;
+    fn put(&self, account: &str, value: &str) -> Result<(), &'static str>;
+    /// Removing an item that is not there is not an error.
+    fn clear(&self, account: &str) -> Result<(), &'static str>;
+}
+
+/// The login keychain, opened afresh for each call as the other commands do (`api_link.rs`).
+pub struct SystemVault;
+
+#[cfg(target_os = "macos")]
+pub(crate) mod mac {
+    use super::SERVICE;
+    use security_framework::os::macos::keychain::SecKeychain;
+
+    pub fn kept(keychain: &SecKeychain, account: &str) -> Result<bool, &'static str> {
+        crate::api_link::mac::read_in(keychain, SERVICE, account).map(|held| held.is_some())
+    }
+
+    pub fn put(keychain: &SecKeychain, account: &str, value: &str) -> Result<(), &'static str> {
+        crate::api_link::mac::write_in(keychain, SERVICE, account, value)
+    }
+
+    pub fn clear(keychain: &SecKeychain, account: &str) -> Result<(), &'static str> {
+        crate::api_link::mac::clear_in(keychain, SERVICE, account)
+    }
+}
+
+impl Vault for SystemVault {
+    fn kept(&self, account: &str) -> Result<bool, &'static str> {
+        #[cfg(target_os = "macos")]
+        return mac::kept(&crate::api_link::mac::default_keychain().map_err(|_| "keychain")?, account);
+        #[cfg(not(target_os = "macos"))]
+        return {
+            let _ = account;
+            Err("unavailable")
+        };
+    }
+
+    fn put(&self, account: &str, value: &str) -> Result<(), &'static str> {
+        #[cfg(target_os = "macos")]
+        return mac::put(&crate::api_link::mac::default_keychain().map_err(|_| "keychain")?, account, value);
+        #[cfg(not(target_os = "macos"))]
+        return {
+            let _ = (account, value);
+            Err("unavailable")
+        };
+    }
+
+    fn clear(&self, account: &str) -> Result<(), &'static str> {
+        #[cfg(target_os = "macos")]
+        return mac::clear(&crate::api_link::mac::default_keychain().map_err(|_| "keychain")?, account);
+        #[cfg(not(target_os = "macos"))]
+        return {
+            let _ = account;
+            Err("unavailable")
+        };
+    }
+}
+
+/// What each command needs of this computer, given in so the tests need none of it: the person's home, the keychain, the names
+/// the agents' own lists hold, whether a program can be run, the clock, and whether this build keeps the list at all.
+pub struct Context {
+    pub home: PathBuf,
+    pub vault: Box<dyn Vault + Send + Sync>,
+    /// Every server name an agent's own list has on this Mac, with the agent (`claude`, `codex`): item 72's readers.
+    pub agents: Box<dyn Fn() -> Vec<(String, String)> + Send + Sync>,
+    /// Whether a program (an absolute path or a bare name) can be run here.
+    pub runnable: Box<dyn Fn(&str) -> bool + Send + Sync>,
+    pub now: Box<dyn Fn() -> u64 + Send + Sync>,
+    pub available: bool,
+}
+
+impl Context {
+    /// This computer, for the person whose home is `home`.
+    pub fn system(home: PathBuf) -> Context {
+        let agents_home = home.clone();
+        Context {
+            home,
+            vault: Box::new(SystemVault),
+            agents: Box::new(move || agent_names(&agents_home, &|k| std::env::var(k).ok())),
+            runnable: Box::new(runnable_here),
+            now: Box::new(crate::lane::now_secs),
+            available: cfg!(target_os = "macos"),
+        }
+    }
+}
+
+/// Every server name the agents' own lists hold for the person's home, with its agent's key. The readers are
+/// `agent_config.rs`'s, so an agent they learn to read is checked here with no change. `env` is given in so a test can read a
+/// made-up home alone: with this Mac's own environment, a variable that moves an agent's folder would send the test to the
+/// person's real configuration. A server that only a project has (its `.mcp.json`) is not read: no project is known here.
+fn agent_names(home: &Path, env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    crate::agent_config::read(home, None, env)
+        .into_iter()
+        .flat_map(|agent| {
+            let who = agent.agent;
+            agent.servers.into_iter().map(move |s| (who.to_string(), s.name))
+        })
+        .collect()
+}
+
+/// A program is run if it is an absolute path to one, or a name found on `PATH` or in the install folders a Dock-started app
+/// does not have (`accounts::search_dirs`, which the CLI finder uses too).
+fn runnable_here(program: &str) -> bool {
+    let os = crate::platform::Os::current();
+    if Path::new(program).is_absolute() {
+        return crate::accounts::is_program_file(Path::new(program));
+    }
+    let dirs = crate::accounts::search_dirs(&|k| std::env::var(k).ok(), os);
+    crate::accounts::resolve(program, &dirs, crate::accounts::is_program_file, os).is_some()
+}
+
+// ---- the checks -------------------------------------------------------------------------------------------------------
+
+fn no(field: &'static str, why: &'static str) -> Refusal {
+    Refusal::new(field, why)
+}
+
+/// A name as the check compares it: case ignored, and every character that is not a letter or a digit read as `_`.
+fn alike_form(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect()
+}
+
+fn alike(a: &str, b: &str) -> bool {
+    alike_form(a) == alike_form(b)
+}
+
+/// The shape of a name: letters, digits, `-` and `_`, starting with a letter or a digit, at most [`MAX_NAME`] characters.
+pub fn check_name(name: &str) -> Checked {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else { return Err(no("name", "empty")) };
+    if !first.is_ascii_alphanumeric() || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+        return Err(no("name", "chars"));
+    }
+    if name.len() > MAX_NAME {
+        return Err(no("name", "long"));
+    }
+    Ok(())
+}
+
+/// A program's spelling: an absolute path, or a bare name of letters, digits, `.`, `_`, `+` and `-` that starts with a letter or
+/// a digit. A path that is not absolute (`./x`, `../x`, `bin/x`, `~/x`) is a relative one, which is never taken.
+pub fn check_program_syntax(program: &str) -> Checked {
+    if program.is_empty() {
+        return Err(no("program", "empty"));
+    }
+    if program.len() > MAX_PROGRAM || program.chars().any(char::is_control) {
+        return Err(no("program", "bad"));
+    }
+    if Path::new(program).is_absolute() {
+        return Ok(());
+    }
+    if program.contains('/') || program.contains('\\') || program.starts_with('~') {
+        return Err(no("program", "relative"));
+    }
+    let mut chars = program.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
+    if !first_ok || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-')) {
+        return Err(no("program", "bad"));
+    }
+    Ok(())
+}
+
+pub fn check_args(args: &[String]) -> Checked {
+    if args.len() > MAX_ARGS {
+        return Err(no("args", "too_many"));
+    }
+    for (i, arg) in args.iter().enumerate() {
+        if arg.is_empty() || arg.len() > MAX_ARG || arg.chars().any(char::is_control) {
+            return Err(no("args", "bad").with((i + 1).to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// An address: `https://`, or `http://` only to this Mac itself, with a host the API's own check takes
+/// (`api_link::checked_url`, asked of the address with a stand-in path as `checked_link_url` does), and after the host nothing
+/// but a path and a query of plain URL characters. No fragment, no user name, no space.
+pub fn check_address(address: &str) -> Checked {
+    if address.is_empty() {
+        return Err(no("address", "empty"));
+    }
+    if address.len() > MAX_ADDRESS {
+        return Err(no("address", "bad"));
+    }
+    let (scheme, rest) = if let Some(rest) = address.strip_prefix("https://") {
+        ("https", rest)
+    } else if let Some(rest) = address.strip_prefix("http://") {
+        ("http", rest)
+    } else {
+        return Err(no("address", "scheme"));
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    match crate::api_link::checked_url(&format!("{scheme}://{authority}/v1/x")) {
+        Ok(()) => {}
+        Err("plain http off this computer") => return Err(no("address", "plain_http")),
+        Err(_) => return Err(no("address", "bad")),
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~' | ':' | '/' | '?' | '&' | '=' | '%' | '+' | ',' | ';' | '@' | '!' | '$' | '\'' | '(' | ')' | '*');
+    if !(tail.is_empty() || tail.starts_with('/') || tail.starts_with('?')) || !tail.chars().all(plain) {
+        return Err(no("address", "bad"));
+    }
+    Ok(())
+}
+
+/// An environment variable's name: letters, digits and `_`, not starting with a digit.
+fn env_name_ok(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= MAX_SECRET_NAME && chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A header's name: letters, digits, `-` and `_` (a part of what HTTP's token allows, which no keychain account or config key
+/// needs more of), starting with a letter or a digit.
+fn header_name_ok(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= MAX_SECRET_NAME && chars.next().is_some_and(|c| c.is_ascii_alphanumeric()) && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// The names of a server's secrets: for a program, valid environment variable names; for an address, valid header names, or
+/// exactly the one [`BEARER`]; none twice (headers are one name whatever their case).
+pub fn check_secret_names(kind: Kind, bearer: bool, names: &[String]) -> Checked {
+    if names.len() > MAX_SECRETS {
+        return Err(no("secrets", "too_many"));
+    }
+    match (kind, bearer) {
+        (Kind::Program, true) => Err(no("secrets", "bearer_program")),
+        (Kind::Address, true) => (names.len() == 1 && names[0] == BEARER).then_some(()).ok_or_else(|| no("secrets", "bearer_count")),
+        (Kind::Program, false) | (Kind::Address, false) => {
+            let env = kind == Kind::Program;
+            for (i, name) in names.iter().enumerate() {
+                let row = (i + 1).to_string();
+                if !(if env { env_name_ok(name) } else { header_name_ok(name) }) {
+                    return Err(no("secrets", if env { "env_name" } else { "header_name" }).with(row));
+                }
+                let same = |other: &String| if env { other == name } else { other.eq_ignore_ascii_case(name) };
+                if names[..i].iter().any(same) {
+                    return Err(no("secrets", "duplicate").with(row));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// A secret value that is given (not empty): not too long, no control character, no space at either end, and by kind: a bearer
+/// token is the shape of one, a header's value is plain ASCII. The `why` is the code of a refusal on `secrets`.
+fn check_value(kind: Kind, bearer: bool, value: &str) -> Result<(), &'static str> {
+    if value.len() > MAX_VALUE || value.chars().any(char::is_control) || value.trim() != value {
+        return Err("value_bad");
+    }
+    match (kind, bearer) {
+        (Kind::Address, true) => crate::api_link::checked_bearer(value).map_err(|_| "bearer_value"),
+        (Kind::Address, false) if !value.is_ascii() => Err("value_bad"),
+        _ => Ok(()),
+    }
+}
+
+/// The checks an entry passes wherever it is read from, with nothing asked of this computer: what a file must hold to be
+/// read, and what is checked again when a saved entry is changed.
+fn entry_ok(e: &Entry) -> bool {
+    let what = match e.kind {
+        Kind::Program => check_program_syntax(&e.program).and_then(|()| check_args(&e.args)).is_ok() && e.address.is_empty() && !e.bearer,
+        Kind::Address => check_address(&e.address).is_ok() && e.program.is_empty() && e.args.is_empty(),
+    };
+    what && check_name(&e.name).is_ok() && check_secret_names(e.kind, e.bearer, &e.secrets).is_ok() && e.added <= e.changed
+}
+
+// ---- the file ---------------------------------------------------------------------------------------------------------
+
+fn dir(home: &Path) -> PathBuf {
+    home.join(".manut").join("mcp")
+}
+
+fn file(home: &Path) -> PathBuf {
+    dir(home).join("servers.json")
+}
+
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// The list as saved: none when there is no file yet, and `None` when the file cannot be trusted (a link, in a folder that is
+/// a link, too big, not this version's format, an entry that fails [`entry_ok`], two entries of one name).
+fn load(home: &Path) -> Option<Vec<Entry>> {
+    if is_link(&home.join(".manut")) || is_link(&dir(home)) {
+        return None;
+    }
+    let path = file(home);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    if !meta.is_file() || meta.len() > FILE_MAX {
+        return None;
+    }
+    let parsed: Stored = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    let fine = parsed.version == VERSION
+        && parsed.servers.len() <= MAX_SERVERS
+        && parsed.servers.iter().all(entry_ok)
+        && parsed.servers.iter().enumerate().all(|(i, e)| parsed.servers[..i].iter().all(|other| !alike(&other.name, &e.name)));
+    fine.then_some(parsed.servers)
+}
+
+static TEMP: AtomicU64 = AtomicU64::new(0);
+
+/// Writes the list whole: a new file made for this account only (0600) in a folder of the app's own (0700), put in place by a
+/// rename, so a crash leaves the old file or the new and never half of one. Never through a link.
+fn store(home: &Path, servers: &[Entry]) -> Result<(), String> {
+    crate::lane::own_dir(&home.join(".manut"))?;
+    let folder = dir(home);
+    crate::lane::own_dir(&folder)?;
+    let mut body = serde_json::to_vec_pretty(&Stored { version: VERSION, servers: servers.to_vec() }).map_err(|e| e.to_string())?;
+    body.push(b'\n');
+    let temp = folder.join(format!("servers.json.{}-{}.tmp", std::process::id(), TEMP.fetch_add(1, Ordering::Relaxed)));
+    crate::lane::write_new(&temp, &body).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, file(home)).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        e.to_string()
+    })
+}
+
+fn account(server: &str, secret: &str) -> String {
+    format!("{server}/{secret}")
+}
+
+fn keychain_refusal(why: &'static str) -> Refusal {
+    Refusal::new("form", if why == "unavailable" { "unavailable" } else { "keychain" })
+}
+
+// ---- the commands -----------------------------------------------------------------------------------------------------
+
+/// The list as the page sees it, each secret with whether the keychain holds its value.
+pub fn list(cx: &Context) -> Listing {
+    if !cx.available {
+        return Listing { available: false, readable: true, keychain: true, servers: Vec::new() };
+    }
+    let Some(entries) = load(&cx.home) else { return Listing { available: true, readable: false, keychain: true, servers: Vec::new() } };
+    let mut keychain = true;
+    let servers = entries
+        .into_iter()
+        .map(|e| {
+            let secrets = e
+                .secrets
+                .iter()
+                .map(|name| match cx.vault.kept(&account(&e.name, name)) {
+                    Ok(kept) => ShownSecret { name: name.clone(), kept },
+                    Err(_) => {
+                        keychain = false;
+                        ShownSecret { name: name.clone(), kept: false }
+                    }
+                })
+                .collect();
+            Shown { name: e.name, kind: e.kind, program: e.program, args: e.args, address: e.address, bearer: e.bearer, secrets, on: e.on, added: e.added, changed: e.changed }
+        })
+        .collect();
+    Listing { available: true, readable: true, keychain, servers }
+}
+
+/// Adds a server, or changes one (`draft.adding`). Everything is checked before anything is written. Then the secret values
+/// given go to the keychain, the secrets the entry no longer names leave it, and the file is written last, so a refusal leaves
+/// the list as it was; a server that could not be written leaves no item of its own in the keychain.
+///
+/// A name cannot be changed (it keys the keychain items and every agent's tool names), nor what a server is (a program or an
+/// address): remove it and add it again.
+pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
+    if !cx.available {
+        return Err(no("form", "unavailable"));
+    }
+    let _one_at_a_time = WRITE.lock_or_recover();
+    let mut servers = load(&cx.home).ok_or_else(|| no("form", "file_unreadable"))?;
+
+    check_name(&draft.name)?;
+    let at = servers.iter().position(|e| e.name == draft.name);
+    let old: Option<Entry> = at.map(|i| servers[i].clone());
+    if draft.adding {
+        if at.is_some() || servers.iter().any(|e| alike(&e.name, &draft.name)) {
+            return Err(no("name", "listed"));
+        }
+        if servers.len() >= MAX_SERVERS {
+            return Err(no("form", "too_many"));
+        }
+        if RESERVED.iter().any(|r| alike(r, &draft.name)) {
+            return Err(no("name", "reserved"));
+        }
+        if let Some((agent, _)) = (cx.agents)().into_iter().find(|(_, name)| alike(name, &draft.name)) {
+            return Err(no("name", "agent").with(agent));
+        }
+    } else if old.is_none() {
+        return Err(no("form", "not_listed"));
+    }
+    if old.as_ref().is_some_and(|o| o.kind != draft.kind) {
+        return Err(no("kind", "fixed"));
+    }
+
+    match draft.kind {
+        Kind::Program => {
+            check_program_syntax(&draft.program)?;
+            if !(cx.runnable)(&draft.program) {
+                return Err(no("program", "not_found"));
+            }
+            check_args(&draft.args)?;
+        }
+        Kind::Address => check_address(&draft.address)?,
+    }
+
+    // The secrets' names: a bearer token is the one secret [`BEARER`] whatever the row said.
+    let names: Vec<String> = if draft.bearer {
+        if draft.secrets.len() != 1 && draft.kind == Kind::Address {
+            return Err(no("secrets", "bearer_count"));
+        }
+        vec![BEARER.to_string()]
+    } else {
+        draft.secrets.iter().map(|s| s.name.clone()).collect()
+    };
+    check_secret_names(draft.kind, draft.bearer, &names)?;
+
+    // A value left empty keeps the one that is kept, if one is: a secret that was not on the entry, or that signed in another
+    // way (a header before, a bearer token now), has none to keep and so needs a value.
+    let kept_names: &[String] = match &old {
+        Some(o) if o.bearer == draft.bearer => &o.secrets,
+        _ => &[],
+    };
+    for (i, secret) in draft.secrets.iter().enumerate() {
+        let row = (i + 1).to_string();
+        if secret.value.is_empty() {
+            let kept = kept_names.contains(&names[i]) && cx.vault.kept(&account(&draft.name, &names[i])).map_err(keychain_refusal)?;
+            if !kept {
+                return Err(no("secrets", "value_missing").with(row));
+            }
+        } else if let Err(why) = check_value(draft.kind, draft.bearer, &secret.value) {
+            return Err(no("secrets", why).with(row));
+        }
+    }
+
+    // The keychain first, then the file, so the list never names a secret that was not kept. A failure part of the way takes
+    // back the items this call made that nothing else names: every one for a server being added, and for one being changed
+    // only those of a secret the saved entry did not have. A value that replaced another cannot be put back, since no value is
+    // ever read out of the keychain, and stays: the entry still names that secret and the page shows it as kept.
+    //
+    // The items of secrets the entry no longer names go before the file is written, not after. If that failed after the
+    // write, the item would be left with nothing naming it and no later Remove or Save would ever reach it; this way a
+    // failure leaves the entry naming a secret whose item is gone, which the page shows as not kept and a retry mends.
+    let had = |secret: &str| old.as_ref().is_some_and(|o| o.secrets.iter().any(|n| n == secret));
+    let mut fresh: Vec<String> = Vec::new();
+    let undo = |fresh: &[String]| {
+        for item in fresh {
+            let _ = cx.vault.clear(item);
+        }
+    };
+    for (i, secret) in draft.secrets.iter().enumerate() {
+        if secret.value.is_empty() {
+            continue;
+        }
+        let item = account(&draft.name, &names[i]);
+        if let Err(why) = cx.vault.put(&item, &secret.value) {
+            undo(&fresh);
+            return Err(keychain_refusal(why));
+        }
+        if !had(&names[i]) {
+            fresh.push(item);
+        }
+    }
+    for gone in old.iter().flat_map(|o| o.secrets.iter()).filter(|n| !names.contains(n)) {
+        if let Err(why) = cx.vault.clear(&account(&draft.name, gone)) {
+            undo(&fresh);
+            return Err(keychain_refusal(why));
+        }
+    }
+
+    let now = (cx.now)();
+    let entry = Entry {
+        name: draft.name.clone(),
+        kind: draft.kind,
+        program: if draft.kind == Kind::Program { draft.program.clone() } else { String::new() },
+        args: if draft.kind == Kind::Program { draft.args.clone() } else { Vec::new() },
+        address: if draft.kind == Kind::Address { draft.address.clone() } else { String::new() },
+        bearer: draft.bearer,
+        secrets: names,
+        on: old.as_ref().map_or(true, |o| o.on),
+        added: old.as_ref().map_or(now, |o| o.added),
+        changed: now.max(old.as_ref().map_or(0, |o| o.added)),
+    };
+    match at {
+        Some(i) => servers[i] = entry,
+        None => servers.push(entry),
+    }
+    if store(&cx.home, &servers).is_err() {
+        undo(&fresh);
+        return Err(no("form", "file"));
+    }
+    Ok(list(cx))
+}
+
+/// Switches server `name` on or off for every agent. The keychain is not asked.
+pub fn switch(cx: &Context, name: &str, on: bool) -> Checked<Listing> {
+    if !cx.available {
+        return Err(no("form", "unavailable"));
+    }
+    let _one_at_a_time = WRITE.lock_or_recover();
+    let mut servers = load(&cx.home).ok_or_else(|| no("form", "file_unreadable"))?;
+    let entry = servers.iter_mut().find(|e| e.name == name).ok_or_else(|| no("form", "not_listed"))?;
+    if entry.on != on {
+        entry.on = on;
+        entry.changed = (cx.now)().max(entry.added);
+        store(&cx.home, &servers).map_err(|_| no("form", "file"))?;
+    }
+    Ok(list(cx))
+}
+
+/// Removes server `name` and every keychain item of its secrets. The items go first, so a keychain that fails leaves the server
+/// on the list to be removed again, and no item is left that nothing names.
+pub fn remove(cx: &Context, name: &str) -> Checked<Listing> {
+    if !cx.available {
+        return Err(no("form", "unavailable"));
+    }
+    let _one_at_a_time = WRITE.lock_or_recover();
+    let mut servers = load(&cx.home).ok_or_else(|| no("form", "file_unreadable"))?;
+    let entry = servers.iter().find(|e| e.name == name).cloned().ok_or_else(|| no("form", "not_listed"))?;
+    for secret in &entry.secrets {
+        cx.vault.clear(&account(&entry.name, secret)).map_err(keychain_refusal)?;
+    }
+    servers.retain(|e| e.name != name);
+    store(&cx.home, &servers).map_err(|_| no("form", "file"))?;
+    Ok(list(cx))
+}
+
+// ---- tests ------------------------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    // Made-up values: one of them turning up in a file, an answer or a message fails a test on the value itself.
+    //
+    // A test is named for "the keychain" only when it uses the real one (the `keychain` module at the end). `cargo test --
+    // --skip keychain` leaves out every test whose name holds that word, and the others here use a vault of memory and must
+    // run everywhere, so they say "vault".
+    const KEY: &str = "sk-made-up-key-0001";
+    const KEY_2: &str = "sk-made-up-key-0002";
+    const TOKEN: &str = "mup_made-up-token.0003";
+
+    /// A keychain of memory: what is kept by account, and calls that can be made to fail.
+    #[derive(Default)]
+    struct Memory {
+        items: Mutex<HashMap<String, String>>,
+        /// How many puts succeed before every later one fails; none means they all succeed.
+        puts_left: Mutex<Option<usize>>,
+        fail_clear: Mutex<bool>,
+        fail_kept: Mutex<bool>,
+    }
+
+    impl Vault for Arc<Memory> {
+        fn kept(&self, account: &str) -> Result<bool, &'static str> {
+            if *self.fail_kept.lock().unwrap() {
+                return Err("keychain");
+            }
+            Ok(self.items.lock().unwrap().contains_key(account))
+        }
+        fn put(&self, account: &str, value: &str) -> Result<(), &'static str> {
+            let mut left = self.puts_left.lock().unwrap();
+            match *left {
+                Some(0) => return Err("keychain"),
+                Some(n) => *left = Some(n - 1),
+                None => {}
+            }
+            self.items.lock().unwrap().insert(account.to_string(), value.to_string());
+            Ok(())
+        }
+        fn clear(&self, account: &str) -> Result<(), &'static str> {
+            if *self.fail_clear.lock().unwrap() {
+                return Err("keychain");
+            }
+            self.items.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    impl Memory {
+        fn accounts(&self) -> Vec<String> {
+            let mut a: Vec<String> = self.items.lock().unwrap().keys().cloned().collect();
+            a.sort();
+            a
+        }
+        fn value(&self, account: &str) -> Option<String> {
+            self.items.lock().unwrap().get(account).cloned()
+        }
+    }
+
+    struct Fixture {
+        cx: Context,
+        keychain: Arc<Memory>,
+        home: PathBuf,
+    }
+
+    /// A made-up Mac: an empty home, a keychain of memory, Claude Code already holding a server `github`, Codex one `railway`,
+    /// the programs `npx` and `/usr/local/bin/shop-mcp` runnable, and a clock that moves a second each time it is read.
+    fn fixture(name: &str) -> Fixture {
+        let home = crate::lane::tests::tmp(&format!("mcpsrv-{name}"));
+        let keychain = Arc::new(Memory::default());
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let cx = Context {
+            home: home.clone(),
+            vault: Box::new(keychain.clone()),
+            agents: Box::new(|| vec![("claude".into(), "github".into()), ("codex".into(), "railway".into())]),
+            runnable: Box::new(|p| p == "npx" || p == "/usr/local/bin/shop-mcp"),
+            now: Box::new(move || clock.fetch_add(1, Ordering::Relaxed)),
+            available: true,
+        };
+        Fixture { cx, keychain, home }
+    }
+
+    fn secret(name: &str, value: &str) -> SecretIn {
+        SecretIn { name: name.into(), value: value.into() }
+    }
+
+    fn program(name: &str, secrets: Vec<SecretIn>) -> Draft {
+        Draft { adding: true, name: name.into(), kind: Kind::Program, program: "npx".into(), args: vec!["-y".into(), "shop-mcp".into()], address: String::new(), bearer: false, secrets }
+    }
+
+    fn address(name: &str, secrets: Vec<SecretIn>, bearer: bool) -> Draft {
+        Draft { adding: true, name: name.into(), kind: Kind::Address, program: String::new(), args: vec![], address: "https://mcp.shop.example/mcp".into(), bearer, secrets }
+    }
+
+    fn change(mut d: Draft) -> Draft {
+        d.adding = false;
+        d
+    }
+
+    fn refused<T: std::fmt::Debug>(r: Checked<T>) -> (&'static str, &'static str, Option<String>) {
+        let e = r.expect_err("a refusal");
+        (e.field, e.why, e.with)
+    }
+
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    fn on_disk(f: &Fixture) -> String {
+        std::fs::read_to_string(file(&f.home)).unwrap()
+    }
+
+    // ---- the checks, one by one ---------------------------------------------------------------------------------------
+
+    #[test]
+    fn a_name_is_letters_digits_hyphen_and_underscore_starting_with_a_letter_or_digit_up_to_forty() {
+        for ok in ["a", "shop-db", "Shop_DB_2", "9lives", &"x".repeat(MAX_NAME)] {
+            assert_eq!(check_name(ok), Ok(()), "{ok}");
+        }
+        for (bad, why) in [("", "empty"), ("my server", "chars"), ("my.server", "chars"), ("-lead", "chars"), ("_lead", "chars"), ("café", "chars"), ("a/b", "chars"), ("a\n", "chars")] {
+            assert_eq!(check_name(bad), Err(no("name", why)), "{bad:?}");
+        }
+        assert_eq!(check_name(&"x".repeat(MAX_NAME + 1)), Err(no("name", "long")));
+    }
+
+    #[test]
+    fn two_names_that_differ_only_by_case_or_punctuation_are_one() {
+        assert!(alike("my-db", "My_DB"));
+        assert!(alike("my-db", "my.db"));
+        assert!(alike("github", "GitHub"));
+        assert!(!alike("my-db", "my-db2"));
+        assert!(!alike("ab", "a_b"));
+    }
+
+    #[test]
+    fn a_program_is_an_absolute_path_or_a_bare_name_and_never_a_relative_path() {
+        for ok in ["/usr/local/bin/shop-mcp", "/Applications/My App.app/Contents/MacOS/x", "npx", "uvx", "python3.12", "my-mcp_server+x"] {
+            assert_eq!(check_program_syntax(ok), Ok(()), "{ok}");
+        }
+        for relative in ["./server", "../server", "bin/server", "node_modules/.bin/server", "~/bin/server", "~", "a\\b"] {
+            assert_eq!(check_program_syntax(relative), Err(no("program", "relative")), "{relative}");
+        }
+        assert_eq!(check_program_syntax(""), Err(no("program", "empty")));
+        for bad in ["-x", ".hidden", "a b", "a;b", "a$b", "a\nb", &"x".repeat(MAX_PROGRAM + 1)] {
+            assert_eq!(check_program_syntax(bad), Err(no("program", "bad")), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn arguments_are_lines_with_no_empty_one_and_no_control_character() {
+        assert_eq!(check_args(&[]), Ok(()));
+        assert_eq!(check_args(&["-y".into(), "--root=/a b".into(), "{\"k\":1}".into()]), Ok(()));
+        assert_eq!(check_args(&["ok".into(), "".into()]), Err(no("args", "bad").with("2")));
+        assert_eq!(check_args(&["a\nb".into()]), Err(no("args", "bad").with("1")));
+        assert_eq!(check_args(&["a\u{0}".into()]), Err(no("args", "bad").with("1")));
+        assert_eq!(check_args(&vec!["x".to_string(); MAX_ARGS + 1]), Err(no("args", "too_many")));
+        assert_eq!(check_args(&["x".repeat(MAX_ARG + 1)]), Err(no("args", "bad").with("1")));
+    }
+
+    #[test]
+    fn an_address_is_https_or_http_to_this_mac_only() {
+        for ok in [
+            "https://mcp.shop.example",
+            "https://mcp.shop.example/mcp",
+            "https://mcp.shop.example:8443/sse?x=1&y=2",
+            "https://MCP.shop.example/mcp",
+            "http://localhost:3000/mcp",
+            "http://127.0.0.1:8080/mcp",
+            "http://[::1]:8080/mcp",
+            "http://LOCALHOST/mcp",
+        ] {
+            assert_eq!(check_address(ok), Ok(()), "{ok}");
+        }
+        assert_eq!(check_address(""), Err(no("address", "empty")));
+        for scheme in ["ftp://x.example/mcp", "file:///etc/passwd", "mcp.shop.example", "HTTPS://x.example/mcp", "//x.example/mcp"] {
+            assert_eq!(check_address(scheme), Err(no("address", "scheme")), "{scheme}");
+        }
+        for plain in ["http://mcp.shop.example/mcp", "http://localhost.evil.example/mcp", "http://192.168.1.5/mcp", "http://127.0.0.1.evil.example/mcp"] {
+            assert_eq!(check_address(plain), Err(no("address", "plain_http")), "{plain}");
+        }
+        for bad in [
+            "https://user:pw@mcp.shop.example/mcp",
+            "https://mcp.shop.example@evil.example/mcp",
+            "https:///mcp",
+            "https://:80/mcp",
+            "https://mcp.shop.example:0/mcp",
+            "https://mcp.shop.example:99999/mcp",
+            "https://mcp.shop.example/mcp#frag",
+            "https://mcp.shop.example/a b",
+            "https://mcp.shop.example/a\"b",
+            "https://mcp.shop.example/a{b}",
+            "https://mcp.shop.example/a\nb",
+            "https://mcp.shop.example#x",
+            "https://-bad.example/mcp",
+        ] {
+            assert_eq!(check_address(bad), Err(no("address", "bad")), "{bad:?}");
+        }
+        assert_eq!(check_address(&format!("https://mcp.shop.example/{}", "a".repeat(MAX_ADDRESS))), Err(no("address", "bad")));
+    }
+
+    #[test]
+    fn secret_names_are_environment_variables_for_a_program_headers_or_one_bearer_token_for_an_address() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(check_secret_names(Kind::Program, false, &names(&["SHOP_KEY", "_x", "Key2"])), Ok(()));
+        assert_eq!(check_secret_names(Kind::Program, false, &names(&["OK", "2BAD"])), Err(no("secrets", "env_name").with("2")));
+        assert_eq!(check_secret_names(Kind::Program, false, &names(&["A-B"])), Err(no("secrets", "env_name").with("1")));
+        assert_eq!(check_secret_names(Kind::Program, false, &names(&["A", "B", "A"])), Err(no("secrets", "duplicate").with("3")));
+        assert_eq!(check_secret_names(Kind::Address, false, &names(&["X-Api-Key", "Authorization", "x_org"])), Ok(()));
+        assert_eq!(check_secret_names(Kind::Address, false, &names(&["X Api"])), Err(no("secrets", "header_name").with("1")));
+        assert_eq!(check_secret_names(Kind::Address, false, &names(&["X-Key:", "ok"])), Err(no("secrets", "header_name").with("1")));
+        // a header is one name whatever its case, an environment variable is not
+        assert_eq!(check_secret_names(Kind::Address, false, &names(&["X-Key", "x-key"])), Err(no("secrets", "duplicate").with("2")));
+        assert_eq!(check_secret_names(Kind::Program, false, &names(&["Key", "KEY"])), Ok(()));
+        assert_eq!(check_secret_names(Kind::Address, true, &names(&[BEARER])), Ok(()));
+        assert_eq!(check_secret_names(Kind::Address, true, &names(&[BEARER, "X"])), Err(no("secrets", "bearer_count")));
+        assert_eq!(check_secret_names(Kind::Address, true, &names(&["token"])), Err(no("secrets", "bearer_count")));
+        assert_eq!(check_secret_names(Kind::Program, true, &names(&[BEARER])), Err(no("secrets", "bearer_program")));
+        assert_eq!(check_secret_names(Kind::Program, false, &vec!["A".to_string(); MAX_SECRETS + 1]), Err(no("secrets", "too_many")));
+    }
+
+    #[test]
+    fn a_secret_value_has_no_control_character_or_space_at_its_ends_and_a_bearer_token_is_the_shape_of_one() {
+        assert_eq!(check_value(Kind::Program, false, "p@ss w0rd/é"), Ok(()));
+        assert_eq!(check_value(Kind::Address, false, "Basic dXNlcjpwdw=="), Ok(()));
+        assert_eq!(check_value(Kind::Address, true, "eyJhbGciOi.payload_x-y~z+/=="), Ok(()));
+        for bad in ["a\nb", "a\r", "a\u{0}b", "\tx", " x", "x ", &"x".repeat(MAX_VALUE + 1)] {
+            assert_eq!(check_value(Kind::Program, false, bad), Err("value_bad"), "{bad:?}");
+        }
+        assert_eq!(check_value(Kind::Address, false, "ร้านมะลิ"), Err("value_bad"));
+        // a space inside a token is not at its ends, so it is the token's own shape that refuses it
+        assert_eq!(check_value(Kind::Address, true, "has space"), Err("bearer_value"));
+        assert_eq!(check_value(Kind::Address, true, "quote\"inside"), Err("bearer_value"));
+        assert_eq!(check_value(Kind::Address, true, "semi;colon"), Err("bearer_value"));
+    }
+
+    // ---- the list, the file and the keychain --------------------------------------------------------------------------
+
+    #[test]
+    fn an_empty_list_is_listed_with_no_file_made() {
+        let f = fixture("empty");
+        assert_eq!(list(&f.cx), Listing { available: true, readable: true, keychain: true, servers: vec![] });
+        assert!(!file(&f.home).exists(), "reading the list made no file");
+    }
+
+    #[test]
+    fn a_program_is_added_with_its_secret_in_the_vault_and_never_in_the_file_or_the_answer() {
+        let f = fixture("add-program");
+        let shown = save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", KEY)])).unwrap();
+        assert_eq!(shown.servers.len(), 1);
+        let s = &shown.servers[0];
+        assert_eq!((s.name.as_str(), s.kind, s.program.as_str(), s.on), ("shop-db", Kind::Program, "npx", true));
+        assert_eq!(s.args, vec!["-y", "shop-mcp"]);
+        assert_eq!(s.secrets, vec![ShownSecret { name: "SHOP_KEY".into(), kept: true }]);
+        assert_eq!((s.added, s.changed), (1_000, 1_000));
+        // the value is the keychain's under the service's account, and nowhere else
+        assert_eq!(f.keychain.accounts(), vec!["shop-db/SHOP_KEY"]);
+        assert_eq!(f.keychain.value("shop-db/SHOP_KEY").as_deref(), Some(KEY));
+        for text in [on_disk(&f), serde_json::to_string(&shown).unwrap(), format!("{shown:?}")] {
+            assert!(!text.contains(KEY), "the value is in {text}");
+        }
+        assert!(on_disk(&f).contains("\"SHOP_KEY\""), "the secret's name is kept");
+        // mode 0600 in a 0700 folder, and no temporary file left
+        assert_eq!(mode(&file(&f.home)), 0o600);
+        assert_eq!(mode(&dir(&f.home)), 0o700);
+        let left: Vec<_> = std::fs::read_dir(dir(&f.home)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left, vec!["servers.json"]);
+    }
+
+    #[test]
+    fn an_address_is_added_with_headers_or_with_one_bearer_token() {
+        let f = fixture("add-address");
+        save(&f.cx, &address("shop-api", vec![secret("X-Api-Key", KEY), secret("X-Org", "org-1")], false)).unwrap();
+        let shown = save(&f.cx, &address("shop-oauth", vec![secret("ignored-name", TOKEN)], true)).unwrap();
+        assert_eq!(f.keychain.accounts(), vec!["shop-api/X-Api-Key", "shop-api/X-Org", "shop-oauth/bearer"]);
+        assert_eq!(f.keychain.value("shop-oauth/bearer").as_deref(), Some(TOKEN));
+        let oauth = &shown.servers[1];
+        assert_eq!((oauth.kind, oauth.bearer, oauth.address.as_str()), (Kind::Address, true, "https://mcp.shop.example/mcp"));
+        assert_eq!(oauth.secrets, vec![ShownSecret { name: BEARER.into(), kept: true }]);
+        assert_eq!((oauth.program.as_str(), oauth.args.len()), ("", 0));
+        for text in [on_disk(&f), serde_json::to_string(&shown).unwrap()] {
+            for value in [KEY, TOKEN, "org-1"] {
+                assert!(!text.contains(value), "{value} is in {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_server_with_no_secrets_needs_no_vault() {
+        let mut f = fixture("no-secrets");
+        f.cx.vault = Box::new(NoVault);
+        let shown = save(&f.cx, &program("plain", vec![])).unwrap();
+        assert!(shown.keychain && shown.servers[0].secrets.is_empty());
+        switch(&f.cx, "plain", false).unwrap();
+        remove(&f.cx, "plain").unwrap();
+    }
+
+    /// A keychain that answers every call as the one this system lacks.
+    struct NoVault;
+    impl Vault for NoVault {
+        fn kept(&self, _: &str) -> Result<bool, &'static str> {
+            Err("unavailable")
+        }
+        fn put(&self, _: &str, _: &str) -> Result<(), &'static str> {
+            Err("unavailable")
+        }
+        fn clear(&self, _: &str) -> Result<(), &'static str> {
+            Err("unavailable")
+        }
+    }
+
+    #[test]
+    fn a_new_secret_needs_a_value_and_an_empty_one_keeps_only_a_value_that_is_kept() {
+        let f = fixture("needs-value");
+        assert_eq!(refused(save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", "")]))), ("secrets", "value_missing", Some("1".into())));
+        save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", KEY)])).unwrap();
+        // the same secret, no value: the kept one stays, and a second secret with no value is refused where it stands
+        let two = change(program("shop-db", vec![secret("SHOP_KEY", ""), secret("OTHER", "")]));
+        assert_eq!(refused(save(&f.cx, &two)), ("secrets", "value_missing", Some("2".into())));
+        assert_eq!(f.keychain.value("shop-db/SHOP_KEY").as_deref(), Some(KEY));
+        save(&f.cx, &change(program("shop-db", vec![secret("SHOP_KEY", "")]))).unwrap();
+        assert_eq!(f.keychain.value("shop-db/SHOP_KEY").as_deref(), Some(KEY), "an empty value keeps the kept one");
+        // a secret the keychain lost (someone removed it in Keychain Access) has nothing to keep
+        f.keychain.items.lock().unwrap().clear();
+        assert_eq!(refused(save(&f.cx, &change(program("shop-db", vec![secret("SHOP_KEY", "")])))), ("secrets", "value_missing", Some("1".into())));
+        let shown = list(&f.cx);
+        assert_eq!(shown.servers[0].secrets, vec![ShownSecret { name: "SHOP_KEY".into(), kept: false }]);
+    }
+
+    #[test]
+    fn a_changed_value_replaces_the_kept_one_and_a_secret_left_out_leaves_the_vault() {
+        let f = fixture("replace");
+        save(&f.cx, &program("shop-db", vec![secret("A", KEY), secret("B", "b-1")])).unwrap();
+        // A gets a new value, B is dropped, C is new
+        let shown = save(&f.cx, &change(program("shop-db", vec![secret("A", KEY_2), secret("C", "c-1")]))).unwrap();
+        assert_eq!(f.keychain.accounts(), vec!["shop-db/A", "shop-db/C"]);
+        assert_eq!(f.keychain.value("shop-db/A").as_deref(), Some(KEY_2));
+        assert_eq!(shown.servers[0].secrets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["A", "C"]);
+        assert!(!on_disk(&f).contains(KEY_2));
+    }
+
+    #[test]
+    fn changing_how_an_address_signs_in_keeps_nothing_across_the_change() {
+        let f = fixture("bearer-flip");
+        save(&f.cx, &address("shop-api", vec![secret("bearer", "header-value")], false)).unwrap();
+        // the header named `bearer` is not the bearer token: with no value there is nothing to keep
+        assert_eq!(refused(save(&f.cx, &change(address("shop-api", vec![secret("", "")], true)))), ("secrets", "value_missing", Some("1".into())));
+        save(&f.cx, &change(address("shop-api", vec![secret("", TOKEN)], true))).unwrap();
+        assert_eq!(f.keychain.value("shop-api/bearer").as_deref(), Some(TOKEN));
+        // back to headers: the token leaves the keychain with its secret
+        save(&f.cx, &change(address("shop-api", vec![secret("X-Key", KEY)], false))).unwrap();
+        assert_eq!(f.keychain.accounts(), vec!["shop-api/X-Key"]);
+    }
+
+    #[test]
+    fn a_change_keeps_the_added_time_and_the_switch_and_moves_the_changed_time() {
+        let f = fixture("times");
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        switch(&f.cx, "shop-db", false).unwrap();
+        let mut again = change(program("shop-db", vec![]));
+        again.args = vec!["--other".into()];
+        let shown = save(&f.cx, &again).unwrap();
+        let s = &shown.servers[0];
+        assert_eq!(s.args, vec!["--other"]);
+        assert_eq!((s.added, s.on), (1_000, false));
+        assert!(s.changed > s.added);
+    }
+
+    #[test]
+    fn the_switch_turns_a_server_on_or_off_without_asking_the_vault() {
+        let f = fixture("switch");
+        save(&f.cx, &program("shop-db", vec![secret("K", KEY)])).unwrap();
+        *f.keychain.fail_kept.lock().unwrap() = true;
+        *f.keychain.puts_left.lock().unwrap() = Some(0);
+        *f.keychain.fail_clear.lock().unwrap() = true;
+        let off = switch(&f.cx, "shop-db", false).unwrap();
+        assert!(!off.servers[0].on);
+        // the list says the keychain did not answer, and shows no secret as kept
+        assert!(!off.keychain);
+        assert!(!off.servers[0].secrets[0].kept);
+        assert!(on_disk(&f).contains("\"on\": false"));
+        assert!(switch(&f.cx, "shop-db", true).unwrap().servers[0].on);
+        assert_eq!(refused(switch(&f.cx, "nobody", true)), ("form", "not_listed", None));
+    }
+
+    #[test]
+    fn removing_a_server_removes_every_vault_item_of_its_secrets_and_only_those() {
+        let f = fixture("remove");
+        save(&f.cx, &program("shop-db", vec![secret("A", KEY), secret("B", "b-1")])).unwrap();
+        save(&f.cx, &program("shop-two", vec![secret("A", KEY_2)])).unwrap();
+        // an item of the API's own service, or of another server with a name that starts the same, is not touched
+        f.keychain.items.lock().unwrap().insert("shop-db2/A".into(), "x".into());
+        let shown = remove(&f.cx, "shop-db").unwrap();
+        assert_eq!(shown.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["shop-two"]);
+        assert_eq!(f.keychain.accounts(), vec!["shop-db2/A", "shop-two/A"]);
+        assert_eq!(refused(remove(&f.cx, "shop-db")), ("form", "not_listed", None));
+    }
+
+    #[test]
+    fn a_vault_that_fails_while_removing_leaves_the_server_to_be_removed_again() {
+        let f = fixture("remove-fails");
+        save(&f.cx, &program("shop-db", vec![secret("A", KEY)])).unwrap();
+        *f.keychain.fail_clear.lock().unwrap() = true;
+        assert_eq!(refused(remove(&f.cx, "shop-db")), ("form", "keychain", None));
+        assert_eq!(list(&f.cx).servers.len(), 1, "the server is still listed");
+        *f.keychain.fail_clear.lock().unwrap() = false;
+        remove(&f.cx, "shop-db").unwrap();
+        assert!(f.keychain.accounts().is_empty());
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_written_leaves_no_vault_item_behind() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture("write-fails");
+        // a folder nobody can write into: the file cannot be made
+        std::fs::create_dir_all(dir(&f.home)).unwrap();
+        std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let can_write = std::fs::File::create(dir(&f.home).join("probe")).is_ok();
+        if !can_write {
+            assert_eq!(refused(save(&f.cx, &program("shop-db", vec![secret("A", KEY)]))), ("form", "file", None));
+            assert!(f.keychain.accounts().is_empty(), "the item made for a server that was not written was taken back");
+        }
+        std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_written_takes_back_only_the_items_it_made() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture("write-fails-change");
+        save(&f.cx, &program("shop-db", vec![secret("A", KEY)])).unwrap();
+        std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o500)).unwrap();
+        if std::fs::File::create(dir(&f.home).join("probe")).is_err() {
+            // A is given a new value, which replaces the old and cannot be put back, and B is new
+            let two = change(program("shop-db", vec![secret("A", KEY_2), secret("B", "b-1")]));
+            assert_eq!(refused(save(&f.cx, &two)), ("form", "file", None));
+            assert_eq!(f.keychain.accounts(), vec!["shop-db/A"], "the item made for B was taken back and A's was not");
+        }
+        std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_vault_that_fails_while_saving_changes_nothing_and_leaves_no_item() {
+        let f = fixture("put-fails");
+        *f.keychain.puts_left.lock().unwrap() = Some(0);
+        assert_eq!(refused(save(&f.cx, &program("shop-db", vec![secret("A", KEY)]))), ("form", "keychain", None));
+        assert!(!file(&f.home).exists(), "no list was written");
+        assert!(f.keychain.accounts().is_empty());
+        // and one that cannot say whether a value is kept stops a save that wanted to keep it
+        *f.keychain.puts_left.lock().unwrap() = None;
+        save(&f.cx, &program("shop-db", vec![secret("A", KEY)])).unwrap();
+        *f.keychain.fail_kept.lock().unwrap() = true;
+        assert_eq!(refused(save(&f.cx, &change(program("shop-db", vec![secret("A", "")])))), ("form", "keychain", None));
+    }
+
+    #[test]
+    fn a_vault_that_fails_part_way_through_an_add_takes_back_what_it_made() {
+        let f = fixture("put-fails-late");
+        *f.keychain.puts_left.lock().unwrap() = Some(1);
+        let two = program("shop-db", vec![secret("A", KEY), secret("B", KEY_2)]);
+        assert_eq!(refused(save(&f.cx, &two)), ("form", "keychain", None));
+        assert!(f.keychain.accounts().is_empty(), "the first item was taken back with the rest");
+        assert!(!file(&f.home).exists());
+    }
+
+    #[test]
+    fn a_vault_that_fails_part_way_through_a_change_leaves_the_list_and_takes_back_only_new_items() {
+        let f = fixture("put-fails-change");
+        save(&f.cx, &program("shop-db", vec![secret("A", KEY)])).unwrap();
+        let before = on_disk(&f);
+        // A is given a new value (it replaces the old), then the new secret B cannot be kept
+        *f.keychain.puts_left.lock().unwrap() = Some(1);
+        let two = change(program("shop-db", vec![secret("A", KEY_2), secret("B", "b-1")]));
+        assert_eq!(refused(save(&f.cx, &two)), ("form", "keychain", None));
+        assert_eq!(on_disk(&f), before, "the list is as it was");
+        assert_eq!(f.keychain.accounts(), vec!["shop-db/A"], "no item of B");
+        assert_eq!(f.keychain.value("shop-db/A").as_deref(), Some(KEY_2), "a value that replaced another is not put back");
+    }
+
+    #[test]
+    fn a_vault_that_fails_to_clear_a_dropped_secret_changes_nothing_and_a_retry_mends_it() {
+        let f = fixture("drop-fails");
+        save(&f.cx, &program("shop-db", vec![secret("A", KEY), secret("B", KEY_2)])).unwrap();
+        *f.keychain.fail_clear.lock().unwrap() = true;
+        let only_a = change(program("shop-db", vec![secret("A", "")]));
+        assert_eq!(refused(save(&f.cx, &only_a)), ("form", "keychain", None));
+        assert_eq!(list(&f.cx).servers[0].secrets.len(), 2, "the entry still names B");
+        *f.keychain.fail_clear.lock().unwrap() = false;
+        let shown = save(&f.cx, &only_a).unwrap();
+        assert_eq!(shown.servers[0].secrets, vec![ShownSecret { name: "A".into(), kept: true }]);
+        assert_eq!(f.keychain.accounts(), vec!["shop-db/A"], "B's item went with its secret");
+    }
+
+    #[test]
+    fn a_draft_that_does_not_read_is_refused_without_repeating_a_word_of_it() {
+        // a key sent where a switch belongs, a number where a value belongs, a key where a kind belongs, a key alone
+        for raw in [
+            serde_json::json!({"adding": KEY, "name": "a", "kind": "program"}),
+            serde_json::json!({"adding": true, "name": "a", "kind": "program", "secrets": [{"name": "K", "value": 12345}]}),
+            serde_json::json!({"adding": true, "name": "a", "kind": KEY}),
+            serde_json::json!(KEY),
+        ] {
+            let e = read_draft(raw).expect_err("refused");
+            assert_eq!((e.field, e.why, e.with.as_deref()), ("form", "bad_request", None));
+            let text = format!("{}{e:?}", serde_json::to_string(&e).unwrap());
+            assert!(!text.contains(KEY) && !text.contains("12345"), "{text}");
+        }
+        let ok = read_draft(serde_json::json!({"adding": true, "name": "a", "kind": "address", "address": "https://x.example/mcp"})).unwrap();
+        assert_eq!((ok.name.as_str(), ok.kind, ok.secrets.len()), ("a", Kind::Address, 0));
+    }
+
+    #[test]
+    fn a_name_the_list_an_agent_or_the_app_already_has_is_refused_and_the_agent_is_named() {
+        let f = fixture("names");
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        for (name, expect) in [
+            ("shop-db", ("name", "listed", None)),
+            ("Shop_DB", ("name", "listed", None)),
+            ("github", ("name", "agent", Some("claude".to_string()))),
+            ("GitHub", ("name", "agent", Some("claude".to_string()))),
+            ("railway", ("name", "agent", Some("codex".to_string()))),
+            ("manut-threads", ("name", "reserved", None)),
+            ("Manut_Threads", ("name", "reserved", None)),
+            ("", ("name", "empty", None)),
+        ] {
+            assert_eq!(refused(save(&f.cx, &program(name, vec![]))), expect, "{name}");
+        }
+        assert_eq!(list(&f.cx).servers.len(), 1);
+        // a server already on the list is changed with no new look at the agents' names: its name is not new
+        let mut now_taken = fixture("names-later");
+        now_taken.cx.agents = Box::new(|| vec![("claude".into(), "shop-db".into())]);
+        save(&now_taken.cx, &program("shop-db", vec![])).expect_err("a name an agent has is refused when it is added");
+        now_taken.cx.agents = Box::new(Vec::new);
+        save(&now_taken.cx, &program("shop-db", vec![])).unwrap();
+        now_taken.cx.agents = Box::new(|| vec![("claude".into(), "shop-db".into())]);
+        save(&now_taken.cx, &change(program("shop-db", vec![]))).unwrap();
+    }
+
+    #[test]
+    fn the_agents_names_are_the_ones_agent_config_reads_from_their_own_files() {
+        let home = crate::lane::tests::tmp("mcpsrv-agent-files");
+        std::fs::write(home.join(".claude.json"), serde_json::json!({"mcpServers": {"github": {"command": "gh-mcp", "env": {"K": KEY}}}}).to_string()).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        std::fs::write(home.join(".codex/config.toml"), format!("[mcp_servers.railway]\ncommand = \"railway\"\nenv = {{ TOKEN = \"{KEY}\" }}\n")).unwrap();
+        let mut names = agent_names(&home, &|_| None);
+        names.sort();
+        assert_eq!(names, vec![("claude".to_string(), "github".to_string()), ("codex".to_string(), "railway".to_string())]);
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_run_or_is_a_relative_path_is_refused_and_so_are_bad_arguments() {
+        let f = fixture("program-refused");
+        let with = |p: &str| {
+            let mut d = program("shop-db", vec![]);
+            d.program = p.into();
+            d
+        };
+        assert_eq!(refused(save(&f.cx, &with("not-installed"))), ("program", "not_found", None));
+        assert_eq!(refused(save(&f.cx, &with("/usr/local/bin/missing"))), ("program", "not_found", None));
+        assert_eq!(refused(save(&f.cx, &with("./server"))), ("program", "relative", None));
+        assert_eq!(refused(save(&f.cx, &with("lane/server.js"))), ("program", "relative", None));
+        assert_eq!(refused(save(&f.cx, &with(""))), ("program", "empty", None));
+        let mut bad_args = program("shop-db", vec![]);
+        bad_args.args = vec!["ok".into(), "two\nlines".into()];
+        assert_eq!(refused(save(&f.cx, &bad_args)), ("args", "bad", Some("2".into())));
+        assert!(!file(&f.home).exists());
+        save(&f.cx, &with("/usr/local/bin/shop-mcp")).unwrap();
+    }
+
+    #[test]
+    fn a_secret_that_is_the_wrong_kind_is_refused_where_it_stands_and_the_answer_never_repeats_what_was_typed() {
+        let f = fixture("secret-refused");
+        // a key typed into a name's place comes back as the number of its row, not as itself
+        let wrong = program("shop-db", vec![secret("OK_NAME", KEY), secret(KEY, KEY_2)]);
+        let e = save(&f.cx, &wrong).expect_err("refused");
+        assert_eq!((e.field, e.why, e.with.as_deref()), ("secrets", "env_name", Some("2")));
+        let text = format!("{}{e:?}", serde_json::to_string(&e).unwrap());
+        assert!(!text.contains(KEY) && !text.contains(KEY_2), "{text}");
+        assert_eq!(refused(save(&f.cx, &program("a", vec![secret("A", "line\nbreak")]))), ("secrets", "value_bad", Some("1".into())));
+        assert_eq!(refused(save(&f.cx, &address("b", vec![secret("X-Key", "ร้าน")], false))), ("secrets", "value_bad", Some("1".into())));
+        assert_eq!(refused(save(&f.cx, &address("c", vec![secret("", "semi;colon")], true))), ("secrets", "bearer_value", Some("1".into())));
+        assert_eq!(refused(save(&f.cx, &address("c", vec![], true))), ("secrets", "bearer_count", None));
+        let mut bearer_program = program("d", vec![secret("A", KEY)]);
+        bearer_program.bearer = true;
+        assert_eq!(refused(save(&f.cx, &bearer_program)), ("secrets", "bearer_program", None));
+        assert!(f.keychain.accounts().is_empty(), "nothing was kept by a refused save");
+        assert!(!file(&f.home).exists());
+    }
+
+    #[test]
+    fn what_a_server_is_cannot_change_and_a_missing_server_cannot_be_changed() {
+        let f = fixture("fixed");
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        assert_eq!(refused(save(&f.cx, &change(address("shop-db", vec![], false)))), ("kind", "fixed", None));
+        assert_eq!(refused(save(&f.cx, &change(program("nobody", vec![])))), ("form", "not_listed", None));
+    }
+
+    #[test]
+    fn the_list_has_at_most_fifty_servers() {
+        let f = fixture("full");
+        for i in 0..MAX_SERVERS {
+            save(&f.cx, &program(&format!("server-{i}"), vec![])).unwrap();
+        }
+        assert_eq!(refused(save(&f.cx, &program("one-more", vec![]))), ("form", "too_many", None));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_trusted_is_never_overwritten_and_nothing_can_change_it() {
+        let f = fixture("unreadable");
+        save(&f.cx, &program("shop-db", vec![secret("K", KEY)])).unwrap();
+        let good = on_disk(&f);
+        let path = file(&f.home);
+        let entry = |extra: &str| format!(r#"{{"version":1,"servers":[{{"name":"x","kind":"program","program":"npx","on":true,"added":1,"changed":1{extra}}}]}}"#);
+        for (what, text) in [
+            ("not json", "{ nope".to_string()),
+            ("a newer version", r#"{"version":2,"servers":[]}"#.to_string()),
+            ("a value put in by hand", entry(r#","env":{"K":"made-up"}"#)),
+            ("a relative program", entry("").replace("\"npx\"", "\"./run\"")),
+            ("a name that breaks the rule", entry("").replace("\"x\"", "\"a b\"")),
+            ("an address off this Mac over http", entry("").replace("\"program\":\"npx\"", "\"kind\":\"address\",\"address\":\"http://evil.example/mcp\"").replace("\"kind\":\"program\",", "")),
+            ("two entries of one name", format!(r#"{{"version":1,"servers":[{0},{0}]}}"#, r#"{"name":"x","kind":"program","program":"npx","on":true,"added":1,"changed":1}"#)),
+            ("changed before added", entry("").replace("\"changed\":1", "\"changed\":0")),
+        ] {
+            std::fs::write(&path, &text).unwrap();
+            let shown = list(&f.cx);
+            assert!(shown.available && !shown.readable && shown.servers.is_empty(), "{what}");
+            for r in [save(&f.cx, &program("fresh", vec![])), switch(&f.cx, "x", false), remove(&f.cx, "x")] {
+                assert_eq!(refused(r), ("form", "file_unreadable", None), "{what}");
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{what}: the file was not touched");
+        }
+        std::fs::write(&path, &good).unwrap();
+        assert!(list(&f.cx).readable);
+    }
+
+    #[test]
+    fn a_file_that_is_a_link_or_sits_in_a_folder_that_is_a_link_is_not_read_or_written() {
+        use std::os::unix::fs::symlink;
+        let f = fixture("links");
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        let real = f.home.join("elsewhere.json");
+        std::fs::rename(file(&f.home), &real).unwrap();
+        symlink(&real, file(&f.home)).unwrap();
+        assert!(!list(&f.cx).readable);
+        assert_eq!(refused(save(&f.cx, &program("fresh", vec![]))), ("form", "file_unreadable", None));
+        std::fs::remove_file(file(&f.home)).unwrap();
+        // the folder itself a link
+        let moved = f.home.join("moved-mcp");
+        std::fs::rename(dir(&f.home), &moved).unwrap();
+        symlink(&moved, dir(&f.home)).unwrap();
+        assert!(!list(&f.cx).readable);
+        assert_eq!(refused(save(&f.cx, &program("fresh", vec![]))), ("form", "file_unreadable", None));
+    }
+
+    #[test]
+    fn two_saves_at_once_each_keep_their_server() {
+        let f = Arc::new(fixture("concurrent"));
+        let joins: Vec<_> = (0..8)
+            .map(|i| {
+                let f = Arc::clone(&f);
+                std::thread::spawn(move || save(&f.cx, &program(&format!("server-{i}"), vec![secret("K", KEY)])).map(|_| ()))
+            })
+            .collect();
+        for j in joins {
+            j.join().unwrap().unwrap();
+        }
+        assert_eq!(list(&f.cx).servers.len(), 8);
+        assert_eq!(f.keychain.accounts().len(), 8);
+    }
+
+    #[test]
+    fn a_build_with_no_vault_keeps_no_list_and_says_so() {
+        let mut f = fixture("unavailable");
+        f.cx.available = false;
+        assert_eq!(list(&f.cx), Listing { available: false, readable: true, keychain: true, servers: vec![] });
+        assert_eq!(refused(save(&f.cx, &program("a", vec![]))), ("form", "unavailable", None));
+        assert_eq!(refused(switch(&f.cx, "a", true)), ("form", "unavailable", None));
+        assert_eq!(refused(remove(&f.cx, "a")), ("form", "unavailable", None));
+        assert!(!file(&f.home).exists());
+    }
+
+    #[test]
+    fn what_the_page_sends_is_read_as_the_form_writes_it_and_a_debug_print_hides_the_values() {
+        let draft: Draft = serde_json::from_str(&format!(
+            r#"{{"adding":true,"name":"shop-db","kind":"program","program":"npx","args":["-y"],"address":"","bearer":false,"secrets":[{{"name":"SHOP_KEY","value":"{KEY}"}}]}}"#
+        ))
+        .unwrap();
+        assert_eq!((draft.name.as_str(), draft.kind, draft.secrets.len()), ("shop-db", Kind::Program, 1));
+        let printed = format!("{draft:?}");
+        assert!(!printed.contains(KEY) && printed.contains("<hidden>") && printed.contains("SHOP_KEY"), "{printed}");
+        // the answer's shape, which `src/settings/mcp/appServers.ts` reads
+        let f = fixture("shape");
+        let shown = save(&f.cx, &program("shop-db", vec![secret("K", KEY)])).unwrap();
+        assert_eq!(
+            serde_json::to_value(&shown).unwrap(),
+            serde_json::json!({
+                "available": true, "readable": true, "keychain": true,
+                "servers": [{"name": "shop-db", "kind": "program", "program": "npx", "args": ["-y", "shop-mcp"], "address": "", "bearer": false,
+                    "secrets": [{"name": "K", "kept": true}], "on": true, "added": 1000, "changed": 1000}]
+            })
+        );
+        assert_eq!(serde_json::to_value(no("name", "agent").with("claude")).unwrap(), serde_json::json!({"field": "name", "why": "agent", "with": "claude"}));
+        assert_eq!(serde_json::to_value(no("form", "file")).unwrap(), serde_json::json!({"field": "form", "why": "file"}));
+    }
+
+    #[test]
+    fn a_program_is_run_if_it_is_an_absolute_path_to_one_or_a_name_the_search_finds() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::lane::tests::tmp("mcpsrv-runnable");
+        let exe = home.join("shop-mcp");
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let plain = home.join("plain.txt");
+        std::fs::write(&plain, "x").unwrap();
+        assert!(runnable_here(exe.to_str().unwrap()));
+        assert!(!runnable_here(plain.to_str().unwrap()), "a file that is not a program");
+        assert!(!runnable_here(home.join("missing").to_str().unwrap()));
+        assert!(!runnable_here("a-program-nobody-has-installed-zzq"));
+        assert!(runnable_here("sh"), "a bare name found on the search path");
+    }
+
+    /// The real keychain, in a scratch keychain of the test's own that is deleted when it ends (api_link.rs's
+    /// `scratch_keychain`): the service and the account of an item, apart from the API's own items, and what each call does.
+    /// Named `keychain` so `cargo test -- --skip keychain` leaves these to CI, as the other keychain tests are left.
+    #[cfg(target_os = "macos")]
+    mod keychain {
+        use super::super::mac;
+        use crate::api_link::mac as api;
+        use crate::api_link::scratch_keychain::scratch;
+
+        #[test]
+        fn keeps_each_secret_under_its_own_service_and_account_apart_from_the_apis_items() {
+            let s = scratch("mcp-servers");
+            assert_eq!(mac::kept(&s.keychain, "shop-db/SHOP_KEY"), Ok(false));
+            mac::put(&s.keychain, "shop-db/SHOP_KEY", "made-up-value-1").unwrap();
+            assert_eq!(mac::kept(&s.keychain, "shop-db/SHOP_KEY"), Ok(true));
+            // the item is under the MCP service: the API's service has none of that account, and its own session item is another
+            assert!(api::read_item(&s.keychain, "shop-db/SHOP_KEY").unwrap().is_none());
+            assert_eq!(api::read_in(&s.keychain, super::super::SERVICE, "shop-db/SHOP_KEY").unwrap().as_deref().map(String::as_str), Some("made-up-value-1"));
+            api::write_item(&s.keychain, "session", "the session").unwrap();
+            assert_eq!(mac::kept(&s.keychain, "session"), Ok(false));
+            // a new value replaces the old, and clearing takes one item and nothing else
+            mac::put(&s.keychain, "shop-db/SHOP_KEY", "made-up-value-2").unwrap();
+            mac::put(&s.keychain, "shop-db/OTHER", "made-up-value-3").unwrap();
+            assert_eq!(api::read_in(&s.keychain, super::super::SERVICE, "shop-db/SHOP_KEY").unwrap().as_deref().map(String::as_str), Some("made-up-value-2"));
+            mac::clear(&s.keychain, "shop-db/SHOP_KEY").unwrap();
+            assert_eq!(mac::kept(&s.keychain, "shop-db/SHOP_KEY"), Ok(false));
+            assert_eq!(mac::kept(&s.keychain, "shop-db/OTHER"), Ok(true));
+            assert_eq!(api::read_item(&s.keychain, "session").unwrap().as_deref().map(String::as_str), Some("the session"));
+            // clearing what is not there is not an error
+            mac::clear(&s.keychain, "shop-db/SHOP_KEY").unwrap();
+        }
+    }
+}
