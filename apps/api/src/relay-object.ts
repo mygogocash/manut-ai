@@ -47,7 +47,8 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// address's object asks here once a day whether the Mac still keeps it, saying whether its card should ask for a secret;
 /// the Mac hears which of its addresses' should (`unreadable`), and `confirm`s a new secret its page showed, which the
 /// relay acknowledges (`confirmed`). Each `hook` may name a version (`ask`), which every answer to it names too (item
-/// 109b).
+/// 109b). The Mac `revert`s a new secret no page showed, which the relay acknowledges (`reverted`), and each of the two is
+/// acknowledged only once the address's object gave an answer no try again would change (item 109c).
 
 type Presence = "available" | "paused" | "sleeping" | "off";
 
@@ -90,7 +91,7 @@ type Usage = { day: string; stored: number; unflushed: number };
 /// so the Mac hears of it only from the claim's own answer, and its senders try again once that has come. An address
 /// whose object says its card should ask for a secret is `unreadable` (item 109b): its seal opens under no configured
 /// key, so every delivery to it is refused, or its secret is a new one nobody may hold. The mark stays until the object
-/// says otherwise or confirms the Mac's new secret (`confirmHook`), not at a new secret's claim: an answer that came after
+/// says otherwise or confirms the Mac's new secret (`settleHook`), not at a new secret's claim: an answer that came after
 /// the Mac stopped waiting showed the person nothing.
 type Hooks = Record<string, { kind: HookKind; claiming?: true; unreadable?: true }>;
 /// One delivery held for the Mac: which address, the sender's id for it, its event, and when the API took it (seconds).
@@ -177,6 +178,17 @@ function liveShape(value: unknown): boolean {
   return value === undefined || value === null || typeof value === "string";
 }
 
+/// The answers of an address's object to the Mac's `confirm` or `revert` that no try again would change (item 109c): it
+/// was done (200), or there was nothing it could do (400; 404 or 409 for a confirm, hook-object.ts `confirm`; 409 for a
+/// revert, whose object answers 200 when it holds no claim). Only these are acknowledged, so the Mac stops sending it. Any
+/// other answer is not: a 503 for a new secret whose seal does not open now, which a key put back opens, or a 404 from an
+/// object still running code from before `revert`, which says nothing of the address. The Mac sends it again later, and
+/// the object meanwhile takes the secret before.
+const SETTLED: Record<"confirm" | "revert", ReadonlySet<number>> = {
+  confirm: new Set([200, 400, 404, 409]),
+  revert: new Set([200, 400, 409]),
+};
+
 function attachmentOf(ws: WebSocket): Attachment {
   return ws.deserializeAttachment() as Attachment;
 }
@@ -203,8 +215,9 @@ export class RelayObject extends DurableObject {
   /// (threat model RT-1) and the byte budget alone let one send tens a second. A Mac sends `hook` only when its person
   /// makes an address, gives one a new secret or pastes Stripe's (apps/desktop/src/remote/host.ts), a handful a day, so
   /// thirty lets a person make all twenty addresses in one hour and try some again, and holds a host id that loops to
-  /// one claim every two minutes. Each `confirm` that reaches an address's object counts too (item 109b): the Mac sends
-  /// one after each new secret its page showed, and again at a `ready` only until the relay says it was taken.
+  /// one claim every two minutes. Each `confirm` that reaches an address's object counts too (item 109b), and each
+  /// `revert` (item 109c): the Mac sends one after each new secret, and again at a `ready` and on a timer that waits a
+  /// minute and then twice as long each time, up to an hour, only until the relay says it was taken.
   static hooksPerHour = 30;
   /// The most `activity` messages one Mac may have sent on in a clock hour (item 242). The Mac sends one when its counts
   /// change, at most every 15 seconds, and again every ten minutes while work goes on (apps/desktop/src/remote/live.ts),
@@ -556,7 +569,9 @@ export class RelayObject extends DurableObject {
       case "unhook":
         return this.inHookTurn(() => this.dropHook(ws, message));
       case "confirm":
-        return this.inHookTurn(() => this.confirmHook(ws, message));
+        return this.inHookTurn(() => this.settleHook(ws, message, "confirm"));
+      case "revert":
+        return this.inHookTurn(() => this.settleHook(ws, message, "revert"));
       case "taken":
         return this.takeDelivery(ws, message);
       default:
@@ -951,41 +966,47 @@ export class RelayObject extends DurableObject {
     await this.releaseHooks([id]);
   }
 
-  /// Item 109b: the Mac's page showed the new secret its `hook` `ask` gave address `id`, so the address's object settles it
-  /// and no longer takes the one before it (hook-object.ts `confirm`). Run as a turn of its own, after the `hook` it
-  /// confirms, so it never confirms a newer secret; and the object settles only the secret of that very `ask`, so a
-  /// confirm sent again after a newer `hook` settles nothing. Once the object answered, the Mac hears `confirmed` with the
-  /// id and the ask, and stops sending it; it sends it again at each `ready` until then. On a 200 the address's card no
-  /// longer asks for a secret: the one the Mac confirmed is sealed under the current key, so it opens. An id this Mac does
-  /// not keep, or keeps only as claiming, has nothing to confirm, and the Mac hears so. Counted against `hooksPerHour`, as
-  /// a `hook` is, since each one that reaches an object costs a call there.
-  private async confirmHook(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+  /// Items 109b and 109c: the Mac settles the new secret its `hook` `ask` gave address `id`. A `confirm` says its page showed
+  /// it (or the person pasted it from Stripe), so the address's object settles it and no longer takes the one before it; a
+  /// `revert` says no page did, so the object goes back to the one before (hook-object.ts `confirm`, `revert`). Run as a turn
+  /// of its own, after the `hook` it settles, so it never settles a newer secret; and the object settles only the secret of
+  /// that very `ask`, so one sent again after a newer `hook` settles nothing. Once the object gave an answer no try again
+  /// would change (`SETTLED`), the Mac hears `confirmed` or `reverted` with the id and the ask, and stops sending it; until
+  /// then it sends it again at each `ready` and on a timer (item 109c, remote/host.ts). On a confirm's 200 the address's card
+  /// no longer asks for a secret: the one the Mac confirmed opens. A revert leaves the mark as it is: the object tells the
+  /// relay at its next delivery or daily check should that change. An id this Mac does not keep, or keeps only as
+  /// claiming, has nothing to settle, and the Mac hears so. Counted against `hooksPerHour`, as a `hook` is, since each one
+  /// that reaches an object costs a call there.
+  private async settleHook(ws: WebSocket, message: Record<string, unknown>, how: "confirm" | "revert"): Promise<void> {
     const { id, ask } = message;
     if (typeof id !== "string" || !HOOK_ID.test(id) || typeof ask !== "string" || !HOOK_ASK.test(ask)) {
       return ws.close(CLOSE.badRequest, "bad_request");
     }
+    const done = { t: how === "confirm" ? "confirmed" : "reverted", v: 1, id, ask };
     if (!hooksEnabled(this.relayEnv)) return;
     const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
     const kept = Object.hasOwn(hooks, id) ? hooks[id] : undefined;
-    if (kept === undefined || kept.claiming) return this.tellHost({ t: "confirmed", v: 1, id, ask });
-    // Past the hour's allowance the confirm waits for the Mac's next `ready`: the object keeps taking the secret before.
+    if (kept === undefined || kept.claiming) return this.tellHost(done);
+    // Past the hour's allowance it is not passed on, nor acknowledged, so the Mac sends it again later: the object keeps
+    // taking the secret before meanwhile.
     if (!(await this.spendInHour("hookAsks", RelayObject.hooksPerHour))) return;
     const host = await this.hostId();
     const stub = this.hookStub(id);
     if (host === null || stub === null) return;
     let status = 0;
     try {
-      status = (await this.askHook(stub, new Request("https://hook/confirm", {
+      status = (await this.askHook(stub, new Request(`https://hook/${how}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ host, ask }),
       }))).status;
     } catch {
-      // Not answered: the Mac sends it again at its next `ready`, and the object meanwhile drops the secret before at the
-      // first delivery signed with the new one.
+      // Not answered: the Mac sends it again later, and the object meanwhile drops the secret before at the first delivery
+      // signed with the new one.
       return;
     }
-    if (status === 200) {
+    if (!SETTLED[how].has(status)) return;
+    if (how === "confirm" && status === 200) {
       const now = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
       const entry = Object.hasOwn(now, id) ? now[id] : undefined;
       if (entry?.unreadable) {
@@ -994,7 +1015,7 @@ export class RelayObject extends DurableObject {
         this.tellHost({ t: "unreadable", v: 1, ids: unreadableOf(now) });
       }
     }
-    this.tellHost({ t: "confirmed", v: 1, id, ask });
+    this.tellHost(done);
   }
 
   /// Item 109b: an address's object asks, at its daily check, whether this Mac still keeps it, and says whether its card

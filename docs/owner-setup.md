@@ -12,7 +12,7 @@ goes straight from the password manager into the command or page named here.
 | 4 | Done 3 Dec: the Anthropic key in dev; dev deployed with Buddy on | none | tells you when the desktop can show a real answer (230 to 232) |
 | 5 | Done 3 Dec: `PROMOTE_TOKEN` in `promote` | none | promotion runs by itself once #270 is on `main` |
 | 6 | Done 3 Dec: the CodeQL dismissal requests, approved on your "ok to all" | none | nothing: the alerts are dismissed |
-| 7 | Merge the release pull request from alpha into `main` | 1 min | watches CodeQL close the fixed alerts |
+| 7 | Done 3 Dec: release #270 merged into `main` (89bcc2f5, as a squash; the lead merged `main` back into alpha) | none | watches CodeQL close the fixed alerts; later releases merge by themselves |
 | 8 | Later: APNs key; the Mac app's Apple signing; the nightly key pair | 15 min | finishes 241, 242 and 181 |
 
 ## 1. Two new Claude seats

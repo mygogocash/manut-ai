@@ -17,10 +17,9 @@
 // `AccountRows` keep the state and act.
 import { useEffect, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
-import { runtimeKind, startedRuntime } from "../runtime";
 import { sessionFor } from "../runtime/http";
 import type { AccountDeletion, AppleEnd, ShopName } from "../runtime/http/session";
-import { restartApp, saveRuntimeChoice, useSignIn } from "../runtime/link";
+import { restartApp, saveRuntimeChoice, startedOrigin, useSignIn } from "../runtime/link";
 import { readRuntimeSetting } from "../runtime/setting";
 import { useStore } from "../state/store";
 import { Row } from "./DevRow";
@@ -294,8 +293,7 @@ let deletedThisRun: Extract<DeleteStep, { kind: "done" }> | null = null;
 
 /** Whose account the running app holds: none in Practice, the started origin's session when Connected. */
 function useAccountStatus(): { status: AccountStatus; origin: string | null } {
-  const setting = startedRuntime();
-  const origin = setting.mode === "connected" && runtimeKind(setting) === "http" ? setting.origin : null;
+  const origin = startedOrigin();
   const signIn = useSignIn(origin);
   if (deletedThisRun) return { status: "deleted", origin };
   if (!origin) return { status: "practice", origin };

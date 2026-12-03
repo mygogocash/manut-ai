@@ -1113,6 +1113,31 @@ for one goes on trying the daemon every 20 ms for five seconds (`Backend::reach`
 base commit 28 of 30 passed (the two races above); with this item's changes 30 of 30 passed. Decisions, receipts and
 mutation checks are in `decisions/153l-daemon-startup.md`.
 
+### What 295 changed
+
+Three tests failed on CI's macOS runner on 2 Dec 2026 and passed on a re-run. Two were the tests' own (the local door's
+closed-port check made one connect of 300 ms where its sibling waits for another test's forked program to let go of the
+listener it holds a copy of; an empty daemon's SIGTERM check allowed three seconds and now allows thirty, still far
+under the sixty at which a daemon that ignored the signal would idle out). The third was the product's.
+
+**A terminal that macOS will not open at once.** The tombstones test's first open was refused at `openpty` and its message
+named no number. With the number kept it read `openpty: Unknown error: -6 (os error -6)` every time under the same load,
+with a few dozen of the process's 256 descriptors in use. -6 is XNU's `EREDRIVEOPEN`, a number the kernel uses inside
+itself to say that an open must be done again after it raced another for the same terminal; under many opens and closes
+at once it reaches a program instead. The next open went through every time it was tried. So `pty_open::open` makes the
+open again, up to four tries in all, and both ways of starting a terminal use it: the helper's (`os.rs`) and the app's own
+local start (`sessions.rs`). It matters to a person as much as to a test: a refused open makes the app's client mark its
+connection to the helper dead (`client.rs`), and a shell, an editor or a local terminal opened on the Mac at the same moment
+can race the helper's open. Any other error is given at once, since a limit of descriptors or of terminals is still there on
+the next try and a longer wait would only hide it.
+
+A refused start now says why: `openpty: Too many open files (os error 24)`, the step and the system's own words for the
+number, which are the same text for everyone (a launch plan's words, which can be what a person typed, are still never
+kept). portable-pty puts the number inside the text of `openpty`'s error and under filedescriptor's error for a failed dup,
+where a plain downcast found none, so `pty_open::os_error` reads it from both. Nothing points to a limit of descriptors or of
+terminals: the whole library suite held at most 149 descriptors here and some 60 terminals above the Mac's own, against
+limits of 256 and 511. That is not proved for CI's run, which printed no number; the next refusal there will.
+
 ## Safety rules
 
 Each is pinned by a test that fails when the rule is broken, and each test is checked by removing the guard it names (the

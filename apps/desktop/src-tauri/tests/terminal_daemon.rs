@@ -1339,7 +1339,11 @@ fn no_app_or_session_exits_after_sixty_seconds_and_sigterm_cleans_the_socket() {
         unsafe { libc::kill(daemon.child.id() as i32, libc::SIGTERM) },
         0
     );
-    assert!(daemon.ended(3));
+    // An empty daemon ends within a pass of its 25 ms wake, so this limit is only for a loaded machine: it failed once at
+    // three seconds on CI's macOS runner (an earlier head of item 207, 2 Dec 2026), as the 153h lane test's six seconds
+    // did before 153l gave it thirty. A daemon that ignored SIGTERM would still fail it: it idles out only at sixty
+    // seconds, so what ends it earlier than that is the signal.
+    assert!(daemon.ended(30), "an empty daemon did not end within thirty seconds of SIGTERM");
     assert!(!temp.0.join("daemon.sock").exists());
 }
 

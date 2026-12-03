@@ -721,7 +721,7 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   at its next delivery, at its daily check, or when the operator's re-seal walk reaches it (`POST
   /v1/admin/hooks/reseal`, item 109a); with no key it keeps no address. A new secret's address keeps the one before it
   the same way until the Mac confirms that it holds the new one, or a delivery signed with the new one comes (item
-  109b).
+  109b), or the Mac reverts the new one, which no page showed, and the one before is its only secret again (item 109c).
 - **Asks.** No new ask path, no Allow from a webhook, no answer to an ask. A run waits at its first ask until the person
   answers on the Mac, or on a paired phone with Face ID, as every workflow's run does.
 - **Off by default.** The route answers only while `RELAY_ENABLED` and `HOOKS_ENABLED` are both exactly `"1"`; otherwise
@@ -734,13 +734,16 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 - The Worker (`index.ts`): `POST /v1/inbound/hook/<id>`, counted by `HOOK_INBOUND_LIMITER` per source group before
   anything is read, a body of at most 256 KB, handed to the address's object with only the headers its checks read.
 - `HookObject` (`hook-object.ts`), one for each address, named `hook:<id>`: `claim` (the Mac's host id, the kind and
-  the secret, sealed, and the one before a new secret until the Mac confirms it, item 109b; written only by that Mac's
-  relay object), `indexedAt`, `seen:<delivery id>` for 4 days, at most 10,000 of them, `seenCount`, `takenInHour` (at
-  most 100) and `sealTold` (item 109b). It checks the signature, the freshness and the event, and passes on the
-  delivery's id, event and time. An address its Mac no longer keeps is forgotten there and then. Its alarm forgets old
-  ids 128 at a time, no oftener than hourly, and comes at least daily while it holds a claim, to seal the secret again
-  after a key rotation; that daily check then asks its Mac's relay object whether it still keeps the address, telling
-  it whether the seal opens, and forgets the address if not (item 109b). It adds its id to the index below before it
+  the secret, sealed, and the one before a new secret until the Mac confirms or reverts it, items 109b and 109c;
+  written only by that Mac's relay object), `indexedAt`, `seen:<delivery id>` for 4 days, at most 10,000 of them,
+  `seenCount`, `takenInHour` (at most 100) and `sealTold` (item 109b). It checks the signature, the freshness and the
+  event, with the secret now or the one before it while that is kept (with the one before alone when the secret now
+  does not open, a vault rolled back, item 109c), and passes on the delivery's id, event and time. An address its Mac
+  no longer keeps is forgotten there and then. Its alarm forgets old ids 128 at a time, no oftener than hourly, and
+  comes at least daily while it holds a claim, to seal the secret again after a key rotation; that daily check then asks
+  its Mac's relay object whether it still keeps the address, telling it whether its card should ask for a secret (the
+  secret its sender is known to hold does not open: the secret itself, or while a new one is not yet confirmed, the one
+  before it, item 109c), and forgets the address if not (item 109b). It adds its id to the index below before it
   writes its first claim, not at a new secret (every first claim waits on that one index, item 109a), again at the daily
   check, so one the index lost is back within a day, and takes it out when it forgets the claim, or when the walk
   reaches it holding none; its writes there go one at a time, in the order asked (item 109b). A claim during which the
@@ -752,7 +755,9 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 - `RelayObject` (`relay-object.ts`): the Mac's `hook` (keeps the id and kind under `hooks`, never the secret, then claims
   the address's object for this Mac, and undoes the first when the claim fails, so a delivery that comes while the claim
   is out finds its address kept), `unhook`, `confirm` (passed on to the address's object with the version of the `hook`
-  it confirms, then answered `confirmed`, item 109b) and `taken`, each `hook`, `unhook` and `confirm` in turn; an
+  it confirms, then answered `confirmed`, item 109b), `revert` (passed on the same way, then answered `reverted`, item
+  109c; each answered only once the object's answer settles it, never after a 503 or no answer) and `taken`, each
+  `hook`, `unhook`, `confirm` and `revert` in turn; an
   address's daily question whether it is still kept (410 when not, the relay's own answer, so a 404 from code that does
   not know the question lets nothing go, item 109b), with its word on whether its card should ask for a secret, which the
   relay keeps as `unreadable` and tells the Mac (item 109b);
@@ -760,21 +765,29 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   for up to 24 hours, 10 for each address; `delivery` to the Mac while its socket is up, and every held one after each
   `ready`, which lists the addresses it keeps. A new address is marked `claiming` until its claim answers (item 109a):
   `ready` leaves it out, a delivery for it is refused, so the sender is answered 503 and tries again, and the answer
-  goes to the Mac's socket as it is then. A Mac may send 30 `hook` messages a clock hour, a `confirm` that reaches an
-  address's object counting as one (`hookAsks`; past that `hook_failed`, and a `confirm` goes unanswered, item 109b),
+  goes to the Mac's socket as it is then. A Mac may send 30 `hook` messages a clock hour, a `confirm` or `revert` that
+  reaches an address's object counting as one (`hookAsks`; past that `hook_failed`, and a `confirm` or `revert` goes
+  unanswered, items 109b and 109c),
   and an address's object that does not answer a claim or a release within 30 seconds, twice the Mac's
   own wait, is taken as having failed (item 109a). Forgetting a Mac after 30 days lets its addresses go.
 - The Mac: `remote/link.ts` carries the messages, `remote/host.ts` keeps the relay's addresses in step with the
   workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone, and one the relay
   answers kept joins its list at once, item 109a, or is `unhook`ed at once if the workflows no longer keep it, item
   109b). It holds the relay's list of addresses whose card should ask for a secret, names each `hook` with a version of
-  its own and takes only the answer naming it (or naming none, as a relay from before item 109b answers), confirms only
-  the version its caller's own `hook` named, and only while that is the last kept for the address, and sends a
-  `confirm` again at each `ready` until the relay says `confirmed` (item 109b). `workflows/hooks.ts` keeps which address
-  starts which workflow and the ids seen, and hands a delivery to the runner, which confirms a Stripe secret once the
-  relay kept it (item 109b). Settings › Workflows shows it on each card, which confirms a new GitHub secret, under the
-  version it was kept with, once it has shown it, and asks for a secret again for an address the server cannot open
-  (item 109b).
+  its own and takes only the answer naming it (or naming none, as a relay from before item 109b answers), and confirms
+  or reverts only the version its caller's own `hook` named, and only while that is the last kept for the address
+  (items 109b, 109c). It keeps each new secret's keep, by address and version and never the secret, in the app's
+  storage (`manut.workflows.hookSettles`) until the relay says it is finished (item 109c): a keep whose answer is lost
+  (no answer in time, the link gone, `hook_failed`), or that an earlier life of the app left undecided, is reverted for
+  GitHub, since nobody was shown it, and confirmed for Stripe, whose secret the person pasted; one the relay refused
+  leaves nothing to finish. What the relay has not acknowledged is sent again at each `ready`, before the address's next
+  `hook`, and on one timer while the link stays up: after a minute, then twice as long each time up to an hour, starting
+  over at each `ready`, so a Mac back after a long time away sends one of each, not one for every wait it missed.
+  `workflows/hooks.ts` keeps which address starts which workflow and the ids seen, and hands a delivery to the runner,
+  which confirms a Stripe secret once the relay kept it (item 109b). Settings › Workflows shows it on each card, which
+  confirms a new GitHub secret, under the version it was kept with, once it has shown it (from an effect, after React
+  commits it to the screen, once for each keep, item 109c), reverts one it was handed but never showed, and asks for a
+  secret again for an address the server cannot open (item 109b).
 
 **What remains.** Whoever controls the API's code and its vault key (the relay operator, or someone with the Cloudflare
 account) can open every address's secret, though its storage alone shows none, so they could start a workflow that has
@@ -794,18 +807,27 @@ within 30 seconds is a failed one, though the object may still be working on it:
 go, and a claim the release overtakes is not written after it (item 109b); should the release not arrive at all, the
 object forgets the claim at its first delivery or daily check, as above. A new secret whose answer is lost or late
 after the object kept it leaves the Mac saying the change failed, so the card never shows it, and the object goes on
-taking the secret before it, which GitHub still signs with, until the Mac confirms a newer one or a delivery signed
-with the new one comes (item 109b): the card's Ready stays true. So it does when the person opened another page before
-the answer came, since only a page that showed the secret confirms it; and a late answer is never taken as a later New
-secret's, since each names the version of its own `hook`. Should the Mac's `confirm` be lost, the Mac sends it again at
-each `ready` and before the next new secret for that address, until the relay says `confirmed`, but only while the app
-runs: an app quit before then leaves the old secret taken until the first delivery signed with the new one, with no end
-date (row 109c). So does a `confirm` past the hour's allowance of `hook` messages, which the relay leaves unanswered:
-the Mac sends it again at its next `ready` or new secret for the address, not on a timer while the link stays up (row
-109c too). Should a later new secret's answer be lost too before then, the address keeps the last secret the Mac
-confirmed beside the newest, not the one the card showed in between, so its deliveries are refused until the person
-makes a new secret again. An address whose seal no configured key opened, given a new secret whose answer came late,
-goes on asking for a secret until a page shows one and confirms it, since its deliveries are still refused. An
+taking the secret before it, which GitHub still signs with (item 109b): the card's Ready stays true. The Mac then
+reverts the new one, which nobody was shown, so the address goes back to the secret before as its only one (item
+109c). So it does when the person opened another page before the answer came, or before the page showed the secret,
+since only a page that showed it confirms it. A Stripe secret whose answer is lost is confirmed instead, since the person
+pasted it from Stripe. A late answer is never taken as a later New secret's, since each names the version of its own
+`hook`. A `confirm` or `revert` the relay has not acknowledged (lost on the way, past the hour's allowance of `hook`
+messages, or answered 503 by the object) is kept in the app's storage and sent again at each `ready`, before the next
+new secret for that address, and on the Mac's timer while the link stays up, after a minute, then twice as long each
+time up to once an hour; an app quit only waits for the next start (item 109c). Until it arrives the object takes
+deliveries signed with either secret, and the first signed with the new one settles it; a Mac that never comes back
+leaves both taken until the address is let go. Should a later new secret's answer be lost too before a confirm reached
+the object, the address keeps the last secret the object settled (beside the newest until the Mac reverts that), not the
+one the card showed in between, so its deliveries are refused until the person makes a new secret again. An address
+whose seal no configured key opened, given a new secret whose answer came late, goes on asking for a secret until a
+page shows one and confirms it, since its deliveries are still refused; so does one whose secret before stops opening
+while a new one is not yet confirmed, since its sender signs with the one before (item 109c). A vault rolled back past
+the key a new secret was sealed under still takes deliveries signed with the secret before, settles nothing with them,
+and answers the rest 503 until a key opens the new one; its confirm is answered 503 too, and the Mac sends it again
+until then (item 109c). Code rolled back to before item 109b reads only an address's secret now, so while it runs a
+sender still signing with the secret before an unconfirmed new one is refused, and its walk counts no secret before:
+`docs/pilot-api.md` says how a key rotation is finished after such a rollback (item 109c). An
 address takes at most 100
 deliveries in a clock hour and remembers at most 10,000 ids: a burst is refused for the rest of its hour, and Stripe's
 own retries bring it in over the next hours, while GitHub's deliveries past 100 in an hour wait for Redeliver. A

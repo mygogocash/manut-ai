@@ -29,7 +29,9 @@
 // was shown a new secret the relay kept, so the server stops taking the one before it, and the relay answers
 // `confirmed` once it has done what it can with that; and the relay says which addresses' cards should ask for a
 // secret: in `ready` (`unreadable`, only when there is one) and in an `unreadable` message of its own whenever that
-// changes, the whole list each time.
+// changes, the whole list each time. Since item 109c the Mac sends `revert` for a new secret nobody was shown, so the
+// server goes back to the one before it, which the relay answers `reverted`; and the relay acknowledges either only once
+// the server gave an answer no try again changes, so the Mac sends it again until then (remote/host.ts).
 //
 // Nothing here touches the DOM, the store or the shell, so the API's tests run it against the real relay object in
 // workerd, and the desktop's tests against a fake socket.
@@ -106,6 +108,9 @@ export interface LinkEvents {
   /** Item 109b: the relay has done what it can with the Mac's `confirm` of address `id` at version `ask`: it need not be
    *  sent again. */
   onConfirmed?(id: string, ask: string): void;
+  /** Item 109c: the relay has done what it can with the Mac's `revert` of address `id` at version `ask`: it need not be sent
+   *  again. */
+  onReverted?(id: string, ask: string): void;
   /** Item 109b: the addresses whose secret the server can no longer open, so they turn every delivery away until they are
    *  given one again: at each `ready` (empty when it names none) and whenever the relay says the list changed. */
   onUnreadable?(ids: readonly string[]): void;
@@ -311,11 +316,19 @@ export class RelayLink {
   }
 
   /** Item 109b: the person was shown the new secret the relay kept for address `id` at version `ask`, so the server stops
-   *  taking the one before it. Unsent while the socket is down: the host sends it again at the next `ready` until the
-   *  relay says `confirmed` (remote/host.ts). Says whether it was sent. */
+   *  taking the one before it. Unsent while the socket is down: the host sends it again at the next `ready`, and on its
+   *  timer (item 109c), until the relay says `confirmed` (remote/host.ts). Says whether it was sent. */
   confirmHook(id: string, ask: string): boolean {
     if (!this.#ready || !HOOK_ID.test(id) || !HOOK_ASK.test(ask)) return false;
     this.#sendJson({ t: "confirm", v: 1, id, ask });
+    return true;
+  }
+
+  /** Item 109c: nobody was shown the new secret the relay kept for address `id` at version `ask`, so the server goes back to
+   *  the secret before it. Sent again as `confirm` is, until the relay says `reverted`. Says whether it was sent. */
+  revertHook(id: string, ask: string): boolean {
+    if (!this.#ready || !HOOK_ID.test(id) || !HOOK_ASK.test(ask)) return false;
+    this.#sendJson({ t: "revert", v: 1, id, ask });
     return true;
   }
 
@@ -494,6 +507,8 @@ export class RelayLink {
       this.#events.onHookAnswer?.(message.id, message.code as HookAnswer, askOf(message.ask));
     } else if (message.t === "confirmed" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
       this.#events.onConfirmed?.(message.id, message.ask as string);
+    } else if (message.t === "reverted" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
+      this.#events.onReverted?.(message.id, message.ask as string);
     }
     // `error` (`device_limit`, `push_address`, `push_token`, `push_limit`) and anything newer are not acted on: the Mac
     // keeps at most seven phones and a door, checks an address or a token before it sends one, and pushes far less often
