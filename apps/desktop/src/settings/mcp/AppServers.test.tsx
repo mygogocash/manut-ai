@@ -33,6 +33,7 @@ const PROGRAM: AppServer = {
   on: true,
   added: 1000,
   changed: 1001,
+  digest: "a1".repeat(32),
 };
 const HEADERS: AppServer = {
   name: "shop-api",
@@ -45,6 +46,7 @@ const HEADERS: AppServer = {
   on: false,
   added: 1000,
   changed: 1002,
+  digest: "b2".repeat(32),
 };
 const BEARER: AppServer = { ...HEADERS, name: "shop-token", address: "https://mcp.other.example/mcp", secrets: [{ name: "bearer", kept: true }], bearer: true, on: true };
 
@@ -175,8 +177,9 @@ describe("the rows", () => {
   });
 
   // The shell holds back a server whose values were not sealed to it (CodeRabbit's review of #321): changed outside the app, saved by an earlier
-  // version, or holding `${`. The row says so in place of the agents that would get it, and that line wins over a missing value's.
-  it("says why a server held back until it is saved again goes to no agent", () => {
+  // version, or holding `${`; and one whose program runs from a folder an agent works in (its second review). The row says so in place of the
+  // agents that would get it, and that line wins over a missing value's.
+  it("says why a held-back server goes to no agent", () => {
     const row = (html: string, name: string) => {
       const from = html.indexOf(`data-testid="app-server-${name}"`);
       const next = html.indexOf('data-testid="app-server-', from + 1);
@@ -186,6 +189,7 @@ describe("the rows", () => {
       ["changed", "changed outside the app, so no agent gets it"],
       ["earlier", "saved by an earlier version of the app, so no agent gets it"],
       ["reference", "hold ${, which an agent would fill in"],
+      ["agent_folder", "runs from a folder an agent works in"],
     ] as const) {
       const html = draw({ state: { kind: "list", list: { ...LIST, servers: [{ ...PROGRAM, withheld }, BEARER] } } });
       const held = row(html, "shop-db");
@@ -214,6 +218,14 @@ describe("the rows", () => {
     expect(html).toContain('data-testid="app-servers-line"');
     expect(words(html)).toContain(t("mcp.app.why.form.keychain"));
     expect(html.indexOf('data-testid="app-servers-line"')).toBeLessThan(html.indexOf('data-testid="app-servers-list"'));
+  });
+
+  // A save from a form loaded before another window saved the server: the form is closed and the list read again (AppServers), and the line
+  // above it says why nothing was saved.
+  it("says above the list that a server changed in another window, with no form open", () => {
+    const html = draw({ line: { field: "form", why: "list_changed" } });
+    expect(words(html)).toContain("changed in another window of the app after you opened it, so nothing was saved");
+    expect(html).not.toContain('data-testid="app-form"');
   });
 
   it("holds the switch, Edit, Remove and Add while a command is under way", () => {

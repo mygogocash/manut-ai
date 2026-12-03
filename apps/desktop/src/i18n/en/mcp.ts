@@ -59,7 +59,8 @@ export const mcp = {
   "mcp.app.secrets": "Secret values: {names}",
   "mcp.app.bearerName": "a bearer token",
   "mcp.app.missing": "No value is kept for {names}, so no agent gets it. Choose Edit to add one.",
-  // why no agent gets a server until it is saved again (`Shown::withheld` in src-tauri/src/mcp_servers.rs)
+  // why no agent gets a server (`Shown::withheld` in src-tauri/src/mcp_servers.rs)
+  "mcp.app.withheld.agent_folder": "It runs from a folder an agent works in (a project, a lane or your home folder), where that agent could change what runs, so no agent gets it. Keep the server's files in a folder no agent works in, then choose Edit and save their new place.",
   "mcp.app.withheld.changed": "Its program, arguments or address were changed outside the app, so no agent gets it. Choose Edit, check them and save.",
   "mcp.app.withheld.earlier": "It was saved by an earlier version of the app, so no agent gets it. Choose Edit, type its secret values again and save.",
   "mcp.app.withheld.reference": "Its program or arguments hold ${, which an agent would fill in from its own variables, so no agent gets it. Choose Edit and take it out.",
@@ -143,6 +144,7 @@ export const mcp = {
   "mcp.app.why.form.too_many": "The list is full. Remove a server before adding another.",
   "mcp.app.why.form.too_big": "This list is too large to keep. Remove a server, or shorten the arguments of one.",
   "mcp.app.why.form.not_listed": "That server is no longer in the list. Open this page again.",
+  "mcp.app.why.form.list_changed": "This server was changed in another window of the app after you opened it, so nothing was saved. The list now shows it as it is: choose Edit to make your change again.",
   "mcp.app.why.form.keychain": "The keychain did not answer. The list was not changed, but some secret values may have been. Try again.",
   "mcp.app.why.form.file": "The list's file could not be written. The list was not changed, but some secret values may have been. Try again.",
   "mcp.app.why.form.failed": "That did not work, and nothing was changed. Try again.",

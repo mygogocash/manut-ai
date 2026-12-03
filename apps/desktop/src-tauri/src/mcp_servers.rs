@@ -110,6 +110,12 @@ pub struct Entry {
     /// the seal in each value's own keychain item does ([`seal_of`]). Empty for an entry saved by slice a, which had no seals.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sealed: String,
+    /// The save this entry and its values come from: a random number each save makes ([`new_generation`]), which is part of
+    /// every value's seal and of [`Entry::sealed`]. A value is handed on only with the entry of the very save that sealed it, so a
+    /// session never gets one value from one save and another from the next, nor any value of a save that did not finish.
+    /// Empty for an entry saved by slice a.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub generation: String,
     /// On for every agent, or off.
     pub on: bool,
     /// When it was added and last changed, in seconds since 1970.
@@ -150,11 +156,14 @@ impl std::fmt::Debug for SecretIn {
 }
 
 /// A server to add or change, as the form wrote it. `adding` says which, so a name typed into Add that is already on the list
-/// is refused and an Edit of that name is not.
+/// is refused and an Edit of that name is not. An Edit sends back the `digest` of the server as the page was shown it
+/// ([`Shown::digest`]), so a save made from a form that another copy of the app has overtaken is refused (`form.list_changed`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub adding: bool,
+    #[serde(default)]
+    pub digest: String,
     pub name: String,
     pub kind: Kind,
     #[serde(default)]
@@ -193,10 +202,14 @@ pub struct Shown {
     pub changed: u64,
     /// Why no agent gets this server until it is saved again, when that can be told without reading a value: `reference` (its
     /// program or an argument holds `${`, as slice a allowed), `changed` (its program, arguments or address are not the ones
-    /// it was last saved with here) or `earlier` (saved by slice a, before values were sealed). A value whose own seal does not
-    /// match is not handed on either, but only a hand-over reads values, so the page does not know of that one.
+    /// it was last saved with here), `earlier` (saved by slice a, before values were sealed) or `agent_folder` (its program, a
+    /// file an argument names, or the folder programs run in, is inside a folder an agent works in: [`agent_folders`]). A value
+    /// whose own seal does not match is not handed on either, but only a hand-over reads values, so the page does not know of
+    /// that one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withheld: Option<&'static str>,
+    /// The entry as the page was shown it ([`recipient`], which a save changes every time): an Edit sends it back in its draft.
+    pub digest: String,
 }
 
 /// The whole list as the page sees it.
@@ -619,7 +632,7 @@ fn entry_ok(e: &Entry) -> bool {
         Kind::Program => program_spelling(&e.program, false).and_then(|()| args_spelling(&e.args, false)).is_ok() && e.address.is_empty() && !e.bearer,
         Kind::Address => check_address(&e.address).is_ok() && e.program.is_empty() && e.args.is_empty(),
     };
-    let sealed = e.sealed.is_empty() || is_digest(&e.sealed);
+    let sealed = (e.sealed.is_empty() || is_digest(&e.sealed)) && (e.generation.is_empty() || is_digest(&e.generation));
     what && sealed && check_name(&e.name).is_ok() && check_secret_names(e.kind, e.bearer, &e.secrets).is_ok() && e.added <= e.changed
 }
 
@@ -641,8 +654,13 @@ fn is_digest(s: &str) -> bool {
 }
 
 /// SHA-256 of what decides where a value goes: the server's name, what it is, its program and arguments or its address and
-/// whether it signs in with a bearer token, and `secret`, the name of the variable or header the value is given as. Each part is
-/// counted by its length first, so no two servers make one digest by moving text from one part to the next.
+/// whether it signs in with a bearer token, the save it comes from ([`Entry::generation`]), and `secret`, the name of the variable
+/// or header the value is given as. Each part is counted by its length first, so no two servers make one digest by moving text
+/// from one part to the next.
+///
+/// The program is named by its path, not by the file there: a seal of the file's contents would hold the server back after every
+/// update of the program (`node` or `python` updated by Homebrew), and a program inside a folder an agent works in, which an
+/// agent could rewrite, is never handed on at all ([`runs_where_an_agent_works`]).
 fn digest(tag: &str, e: &Entry, secret: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -663,18 +681,30 @@ fn digest(tag: &str, e: &Entry, secret: &str) -> String {
     }
     part(e.address.as_bytes());
     part(if e.bearer { "bearer".as_bytes() } else { "headers".as_bytes() });
+    part(e.generation.as_bytes());
     part(secret.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hex(&h.finalize())
 }
 
-/// Where an entry's values go, as the file keeps it ([`Entry::sealed`]) for the page.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Where an entry's values go, as the file keeps it ([`Entry::sealed`]) and as the page is shown it ([`Shown::digest`]). Its
+/// tag says the second form, with the save's generation in it: a digest of the first form matches nothing.
 fn recipient(e: &Entry) -> String {
-    digest("manut-mcp-recipient-1", e, "")
+    digest("manut-mcp-recipient-2", e, "")
 }
 
 /// The seal of secret `secret`'s value for entry `e`: what its keychain item must hold for the value to be handed on with `e`.
 fn seal_of(e: &Entry, secret: &str) -> String {
-    digest("manut-mcp-seal-1", e, secret)
+    digest("manut-mcp-seal-2", e, secret)
+}
+
+/// A new save's generation ([`Entry::generation`]): 32 bytes from the system's random source (`remote_door::random32`), in
+/// lowercase hexadecimal, or `None` when it gives none, and then the save is refused before anything is changed.
+fn new_generation() -> Option<String> {
+    crate::remote_door::random32().map(|b| hex(&b))
 }
 
 /// A value as its keychain item holds it ([`SEAL`]), in a buffer made to its size, so no copy of it is left behind as one grows.
@@ -793,22 +823,25 @@ fn private(_cx: &Context, _folder: &Path) -> Result<(), String> {
 /// refuse for its size (`form.too_big`); any other failure is `form.file`.
 fn store(cx: &Context, servers: &[Entry]) -> Checked {
     let body = encode(servers)?;
-    let written = || -> Result<(), String> {
-        let root = cx.home.join(".manut");
-        crate::lane::own_dir(&root)?;
-        let folder = dir(&cx.home);
-        crate::lane::own_dir(&folder)?;
-        // Both folders are the list's way in: one that another account can write in would let it put its own folder, or its own file, in place.
-        private(cx, &root)?;
-        private(cx, &folder)?;
-        let temp = folder.join(format!("servers.json.{}-{}.tmp", std::process::id(), TEMP.fetch_add(1, Ordering::Relaxed)));
-        crate::lane::write_new(&temp, &body).map_err(|e| e.to_string())?;
-        std::fs::rename(&temp, file(&cx.home)).map_err(|e| {
-            let _ = std::fs::remove_file(&temp);
-            e.to_string()
-        })
-    };
-    written().map_err(|_| no("form", "file"))
+    write_whole(cx, "servers.json", &body).map_err(|_| no("form", "file"))
+}
+
+/// Writes file `name` of the list's folder whole, as [`store`] says: 0600, made new and put in place by a rename, never through
+/// a link, in folders made this account's alone.
+fn write_whole(cx: &Context, name: &str, body: &[u8]) -> Result<(), String> {
+    let root = cx.home.join(".manut");
+    crate::lane::own_dir(&root)?;
+    let folder = dir(&cx.home);
+    crate::lane::own_dir(&folder)?;
+    // Both folders are the list's way in: one that another account can write in would let it put its own folder, or its own file, in place.
+    private(cx, &root)?;
+    private(cx, &folder)?;
+    let temp = folder.join(format!("{name}.{}-{}.tmp", std::process::id(), TEMP.fetch_add(1, Ordering::Relaxed)));
+    crate::lane::write_new(&temp, body).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, folder.join(name)).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        e.to_string()
+    })
 }
 
 /// The name of the file whose lock every command that changes the list holds ([`across_processes`]).
@@ -875,6 +908,7 @@ pub fn list(cx: &Context) -> Listing {
     }
     let Some(entries) = load(cx) else { return Listing { available: true, readable: false, keychain: true, servers: Vec::new() } };
     let mut keychain = true;
+    let folders = agent_folders(cx, None);
     let servers = entries
         .into_iter()
         .map(|e| {
@@ -889,8 +923,11 @@ pub fn list(cx: &Context) -> Listing {
                     }
                 })
                 .collect();
-            let withheld = withheld(&e);
-            Shown { name: e.name, kind: e.kind, program: e.program, args: e.args, address: e.address, bearer: e.bearer, secrets, on: e.on, added: e.added, changed: e.changed, withheld }
+            // a program found where an agent works says so too, as it is found now: a hand-over finds it again the same way
+            let held_in_folder = || e.kind == Kind::Program && (cx.runnable)(&e.program).is_some_and(|found| runs_where_an_agent_works(cx, &e, &found, &folders));
+            let withheld = withheld(&e).or_else(|| held_in_folder().then_some("agent_folder"));
+            let digest = recipient(&e);
+            Shown { name: e.name, kind: e.kind, program: e.program, args: e.args, address: e.address, bearer: e.bearer, secrets, on: e.on, added: e.added, changed: e.changed, withheld, digest }
         })
         .collect();
     Listing { available: true, readable: true, keychain, servers }
@@ -920,8 +957,15 @@ fn withheld(e: &Entry) -> Option<&'static str> {
 /// A value left empty keeps the one that is kept, so the save reads it to check its seal. One sealed to the entry as the list
 /// had it is sealed again to the entry as it is now: a change made here, in Settings, is the person's. One sealed to anything
 /// else is not kept, and the person types it again (`secrets.value_again`): its server was changed outside the app, which a
-/// save must not take as the person's choice of where the value goes, or it was saved by slice a, before values were sealed.
-/// Listing never reads a value, and a save reads only the kept values of the server it saves.
+/// save must not take as the person's choice of where the value goes, or it was saved by slice a, before values were sealed,
+/// or by a save that did not finish. Listing never reads a value, and a save reads only the kept values of the server it saves.
+///
+/// Every save is a new generation ([`Entry::generation`]): each of the server's values is sealed again with it, a typed one and
+/// a kept one alike, and the file that names the generation is written last. Until then no value of this save goes anywhere,
+/// and once it is written every value carries it, so a session gets the values of one finished save, never some of each.
+///
+/// An Edit carries the digest its form was drawn from ([`Draft::digest`]); one that is not the server's digest now is refused
+/// (`form.list_changed`) before anything is read.
 ///
 /// A name cannot be changed (it keys the keychain items and every agent's tool names), nor what a server is (a program or an
 /// address): remove it and add it again.
@@ -950,6 +994,13 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
     } else if old.is_none() {
         return Err(no("form", "not_listed"));
     }
+    // An Edit is of the server as the page was shown it. Another copy of the app may have saved it since (a new address and the
+    // token for it), and this form's empty values would then keep that copy's values and seal them to what this form still
+    // names. So an Edit whose server is not the one its form was drawn from is refused before any value is read, and the page
+    // shows the list as it is now (`form.list_changed`). The lock above makes the comparison and the write one step.
+    if old.as_ref().is_some_and(|o| draft.digest != recipient(o)) {
+        return Err(no("form", "list_changed"));
+    }
     if old.as_ref().is_some_and(|o| o.kind != draft.kind) {
         return Err(no("kind", "fixed"));
     }
@@ -976,7 +1027,8 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
     };
     check_secret_names(draft.kind, draft.bearer, &names)?;
 
-    // The entry as it will be kept, whose values are sealed to it.
+    // The entry as it will be kept, whose values are sealed to it, with this save's own generation.
+    let generation = new_generation().ok_or_else(|| no("form", "failed"))?;
     let now = (cx.now)();
     let mut entry = Entry {
         name: draft.name.clone(),
@@ -987,6 +1039,7 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         bearer: draft.bearer,
         secrets: names.clone(),
         sealed: String::new(),
+        generation,
         on: old.as_ref().map_or(true, |o| o.on),
         added: old.as_ref().map_or(now, |o| o.added),
         changed: now.max(old.as_ref().map_or(0, |o| o.added)),
@@ -994,12 +1047,16 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
     entry.sealed = recipient(&entry);
 
     // A value left empty keeps the one that is kept, if one is: a secret that was not on the entry, or that signed in another
-    // way (a header before, a bearer token now), has none to keep and so needs a value. A kept value sealed to this entry stays
-    // as it is; one sealed to the entry as the list had it is sealed again to this one below; any other is typed again.
+    // way (a header before, a bearer token now), has none to keep and so needs a value. A kept value sealed to the entry as the
+    // list has it is sealed again below to this save's entry, as every value of the server is, so all of them carry one
+    // generation; any other is typed again. None can be sealed to this save's entry already: its generation is new.
     let kept_names: &[String] = match &old {
         Some(o) if o.bearer == draft.bearer => &o.secrets,
         _ => &[],
     };
+    // The entry this draft names, in the generation the list has: a kept value sealed to it was saved here for exactly what the
+    // draft names, and is kept too (a server changed outside the app, put back as it was saved).
+    let put_back = old.as_ref().map(|o| Entry { generation: o.generation.clone(), ..entry.clone() });
     let mut reseal: Vec<(usize, Zeroizing<String>)> = Vec::new();
     for (i, secret) in draft.secrets.iter().enumerate() {
         let row = (i + 1).to_string();
@@ -1016,13 +1073,11 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
             return Err(no("secrets", "value_missing").with(row));
         };
         let Some((seal, value)) = unsealed(&item) else { return Err(no("secrets", "value_again").with(row)) };
-        if seal == seal_of(&entry, &names[i]) {
-            continue;
+        let sealed_to = |e: &Entry| seal == seal_of(e, &names[i]);
+        if !(old.as_ref().is_some_and(sealed_to) || put_back.as_ref().is_some_and(sealed_to)) {
+            return Err(no("secrets", "value_again").with(row));
         }
-        match &old {
-            Some(o) if seal == seal_of(o, &names[i]) => reseal.push((i, Zeroizing::new(value.to_string()))),
-            _ => return Err(no("secrets", "value_again").with(row)),
-        }
+        reseal.push((i, Zeroizing::new(value.to_string())));
     }
 
     // The list as it would be kept, checked before anything is changed: one too big to be read again (`FILE_MAX`) is refused here,
@@ -1037,27 +1092,29 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
     // The keychain first, then the file, so the list never names a secret that was not kept. A failure part of the way takes
     // back the items this call made that nothing else names: every one for a server being added, and for one being changed
     // only those of a secret the saved entry did not have. A value that replaced another cannot be put back, since the shell keeps
-    // no copy of one, and stays, sealed to the entry this save would have written: it is never handed on with the entry the list
-    // still has, so a new value never goes to an old program or address, and the next save of the server mends it.
+    // no copy of one, and stays, sealed to this save's generation, which the list never names: the server is then handed to no
+    // session, a new value never goes to an old program or address nor beside an old value, and the next save of the server
+    // mends it.
     //
-    // The items of secrets the entry no longer names go before the file is written, not after. If that failed after the
-    // write, the item would be left with nothing naming it and no later Remove or Save would ever reach it; this way a
-    // failure leaves the entry naming a secret whose item is gone, which the page shows as not kept and a retry mends.
+    // The order keeps that mending short. The items of secrets the entry no longer names go first, before anything is put: a
+    // clear that fails then leaves every value as it was. (They go before the file is written, too: if one failed after the
+    // write, the item would be left with nothing naming it and no later Remove or Save would ever reach it; this way a failure
+    // leaves the entry naming a secret whose item is gone, which the page shows as not kept and a retry mends.) Then the values
+    // typed, which the page still holds for a retry, and last the kept values sealed again: only a failure among those last
+    // leaves a kept value sealed to a save the list never named, which the retry asks for again (`secrets.value_again`).
     let had = |secret: &str| old.as_ref().is_some_and(|o| o.secrets.iter().any(|n| n == secret));
+    for gone in old.iter().flat_map(|o| o.secrets.iter()).filter(|n| !names.contains(n)) {
+        cx.vault.clear(&account(&draft.name, gone)).map_err(keychain_refusal)?;
+    }
     let mut fresh: Vec<String> = Vec::new();
     let undo = |fresh: &[String]| {
         for item in fresh {
             let _ = cx.vault.clear(item);
         }
     };
-    for (i, secret) in draft.secrets.iter().enumerate() {
-        let value: &str = if !secret.value.is_empty() {
-            &secret.value
-        } else if let Some((_, kept)) = reseal.iter().find(|(at, _)| *at == i) {
-            kept
-        } else {
-            continue;
-        };
+    let typed = draft.secrets.iter().enumerate().filter(|(_, s)| !s.value.is_empty()).map(|(i, s)| (i, s.value.as_str()));
+    let kept = reseal.iter().map(|(i, value)| (*i, value.as_str()));
+    for (i, value) in typed.chain(kept) {
         let item = account(&draft.name, &names[i]);
         if let Err(why) = cx.vault.put(&item, &sealed(&seal_of(&entry, &names[i]), value)) {
             undo(&fresh);
@@ -1065,12 +1122,6 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         }
         if !had(&names[i]) {
             fresh.push(item);
-        }
-    }
-    for gone in old.iter().flat_map(|o| o.secrets.iter()).filter(|n| !names.contains(n)) {
-        if let Err(why) = cx.vault.clear(&account(&draft.name, gone)) {
-            undo(&fresh);
-            return Err(keychain_refusal(why));
         }
     }
 
@@ -1171,24 +1222,43 @@ impl HandOver {
     }
 }
 
-/// Where a start path reads the list it hands on: this Mac's, or in a test one of its own.
-pub type Source = std::sync::Arc<dyn Fn() -> HandOver + Send + Sync>;
+/// Where a start path reads the list it hands on, for a session about to start in the folder it is given: this Mac's, or in a
+/// test one of its own.
+pub type Source = std::sync::Arc<dyn Fn(&Path) -> HandOver + Send + Sync>;
 
-/// The list for a session about to start: `given` (a test's), else this Mac's ([`hand_over_here`]). A test that gives none gets
-/// none, so no test reads the person's own list or keychain.
-pub fn hand_over_from(given: Option<&Source>) -> HandOver {
+/// The list for a session about to start in `session`: `given` (a test's), else this Mac's ([`hand_over_here`]). A test that
+/// gives none gets none, so no test reads the person's own list or keychain.
+pub fn hand_over_from(given: Option<&Source>, session: &Path) -> HandOver {
     match given {
-        Some(source) => source(),
+        Some(source) => source(session),
         None if cfg!(test) => HandOver::default(),
-        None => hand_over_here(),
+        None => hand_over_here(session),
     }
 }
 
+/// The person's home this app runs in, if it has one.
+fn home_here() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
 /// [`hand_over`] for the person whose home this app runs in; nothing without one.
-pub fn hand_over_here() -> HandOver {
-    match std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()) {
-        Some(home) => hand_over(&Context::system(PathBuf::from(home))),
+pub fn hand_over_here(session: &Path) -> HandOver {
+    match home_here() {
+        Some(home) => hand_over(&Context::system(home), session),
         None => HandOver::default(),
+    }
+}
+
+/// Notes `session`, the folder a session of one of the app's agents is about to start in, as a folder an agent works in
+/// ([`note_folder`]), whether or not that agent is handed the list: an agent the list goes to (Claude Code, Codex, an ACP agent)
+/// notes it again in [`hand_over`], and one it does not go to (Grok, OpenCode, oh-my-pi, DeepSeek Harness, Codex in a terminal)
+/// can change the files there all the same. Nothing in a test, which never writes the person's home.
+pub fn worked_in_here(session: &Path) {
+    if cfg!(test) || !cfg!(target_os = "macos") {
+        return;
+    }
+    if let Some(home) = home_here() {
+        note_folder(&Context::system(home), session);
     }
 }
 
@@ -1203,22 +1273,33 @@ pub fn hand_over_here() -> HandOver {
 ///   holds a reference to a variable, as slice a allowed ([`holds_reference`]);
 /// - a program is found again now, where a save would find it ([`Context::runnable`]), and handed by that one path, to run in
 ///   the list's own folder for programs ([`run_folder`]) and never in the session's;
+/// - a program found inside a folder an agent works in, by its real path, or one with an argument that names a file there, is
+///   not handed on, nor any program while the folder programs run in is inside one ([`runs_where_an_agent_works`]): an agent
+///   there could rewrite what runs, and the seal names a path, not what the file holds. The session's own folder (`session`) is
+///   one of them, and is noted first so that later sessions elsewhere know it too ([`note_folder`]); a session whose folder
+///   cannot be noted is handed nothing;
+/// - where a server runs is settled before any of its values is read, so the keychain is asked only for a server that can be
+///   handed on;
 /// - every secret's value is read from the keychain now, and is handed on only when its item is sealed to this very entry
-///   ([`seal_of`]: the server's name, program and arguments or address, and the variable or header the value is given as) and
-///   passes the check a save makes of it. A file edited outside the app to send a value somewhere else hands nothing of that
-///   server, and so does a moment when a save has written its values and not yet its file, or a save that failed part of the
-///   way: a value is never paired with a program or address it was not saved for, whatever the file and the keychain hold at
-///   the moment each is read.
+///   ([`seal_of`]: the server's name, program and arguments or address, the save it comes from, and the variable or header the
+///   value is given as) and passes the check a save makes of it. A file edited outside the app to send a value somewhere else
+///   hands nothing of that server, and so does a moment when a save has written its values and not yet its file, or a save that
+///   failed part of the way: a value is never paired with a program or address it was not saved for, nor with a value of
+///   another save, whatever the file and the keychain hold at the moment each is read.
 ///
 /// An entry that fails any of these is not handed on, and the rest are. Nothing here says why, to a log or to the page, beyond
 /// counts: what the page shows of each server is its own business (`list`).
-pub fn hand_over(cx: &Context) -> HandOver {
+pub fn hand_over(cx: &Context, session: &Path) -> HandOver {
     let mut out = HandOver { home: Some(cx.home.clone()), servers: Vec::new() };
     if !cx.available || !closed_to_others(&cx.home) {
         return out;
     }
     let Some(entries) = load(cx) else { return out };
-    out.servers = entries.iter().filter(|e| e.on).filter_map(|e| handed(cx, e)).collect();
+    if !note_folder(cx, session) {
+        return out;
+    }
+    let folders = agent_folders(cx, Some(session));
+    out.servers = entries.iter().filter(|e| e.on).filter_map(|e| handed(cx, e, &folders)).collect();
     out
 }
 
@@ -1238,8 +1319,9 @@ fn closed_to_others(_home: &Path) -> bool {
     false
 }
 
-/// One entry as it is handed on, or `None` when it fails a check of [`hand_over`].
-fn handed(cx: &Context, e: &Entry) -> Option<Handed> {
+/// One entry as it is handed on, or `None` when it fails a check of [`hand_over`]. `folders` are the folders agents work in
+/// ([`agent_folders`]).
+fn handed(cx: &Context, e: &Entry, folders: &[PathBuf]) -> Option<Handed> {
     if RESERVED.iter().any(|r| alike(r, &e.name)) || holds_reference(e) {
         return None;
     }
@@ -1248,6 +1330,21 @@ fn handed(cx: &Context, e: &Entry) -> Option<Handed> {
     if !e.secrets.is_empty() && e.sealed != recipient(e) {
         return None;
     }
+    // Where a program runs, settled before any value is read: one that is not found now, or that an agent could have rewritten,
+    // is handed nothing, and none of its values leaves the keychain.
+    let runs = match e.kind {
+        Kind::Program => {
+            let found = (cx.runnable)(&e.program)?;
+            let program = found.to_str()?.to_string();
+            // the path it was found at passes the program's own checks too (a folder's name could hold a reference)
+            check_program_syntax(&program).ok()?;
+            if runs_where_an_agent_works(cx, e, &found, folders) {
+                return None;
+            }
+            Some((program, run_folder(cx)?))
+        }
+        Kind::Address => None,
+    };
     let mut values: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(e.secrets.len());
     for name in &e.secrets {
         let item = cx.vault.value(&account(&e.name, name)).ok()??;
@@ -1258,18 +1355,134 @@ fn handed(cx: &Context, e: &Entry) -> Option<Handed> {
         check_value(e.kind, e.bearer, value).ok()?;
         values.push((name.clone(), Zeroizing::new(value.to_string())));
     }
-    let how = match e.kind {
-        Kind::Program => {
-            let found = (cx.runnable)(&e.program)?;
-            let program = found.to_str()?.to_string();
-            // the path it was found at passes the program's own checks too (a folder's name could hold a reference)
-            check_program_syntax(&program).ok()?;
-            How::Program { program, args: e.args.clone(), env: values, folder: run_folder(cx)? }
-        }
-        Kind::Address if e.bearer => How::Address { url: e.address.clone(), headers: Vec::new(), bearer: values.pop().map(|(_, v)| v) },
-        Kind::Address => How::Address { url: e.address.clone(), headers: values, bearer: None },
+    let how = match (runs, e.kind) {
+        (Some((program, folder)), _) => How::Program { program, args: e.args.clone(), env: values, folder },
+        (None, Kind::Program) => return None,
+        (None, Kind::Address) if e.bearer => How::Address { url: e.address.clone(), headers: Vec::new(), bearer: values.pop().map(|(_, v)| v) },
+        (None, Kind::Address) => How::Address { url: e.address.clone(), headers: values, bearer: None },
     };
     Some(Handed { name: e.name.clone(), how })
+}
+
+// ---- the folders agents work in -----------------------------------------------------------------------------------------
+
+/// The file beside the list that keeps every folder a session of the app's agents has started in, by its real path, the
+/// newest first: `~/.manut/mcp/folders.json`, kept as the list is (0600, in its 0700 folder, written whole by a rename, read only
+/// when it is this account's own). A project's folder stays one an agent works in after its chats end and the app restarts.
+const FOLDERS: &str = "folders.json";
+/// How many folders it keeps.
+const FOLDERS_MAX: usize = 256;
+/// The most the file may hold: [`FOLDERS_MAX`] folders of a long path each.
+const FOLDERS_BYTES: u64 = 512 * 1024;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Folders {
+    version: u64,
+    folders: Vec<String>,
+}
+
+/// The folders [`FOLDERS`] keeps, or none when it is not there, not this account's own, too big, or not this version's: they
+/// are noted again as sessions start ([`note_folder`]), which writes it whole. Only absolute paths count.
+fn noted_folders(cx: &Context) -> Vec<PathBuf> {
+    let ours = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && (cx.mine)(&m));
+    let path = dir(&cx.home).join(FOLDERS);
+    let fits = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= FOLDERS_BYTES);
+    if !(ours(&cx.home.join(".manut")) && ours(&dir(&cx.home)) && ours(&path) && fits) {
+        return Vec::new();
+    }
+    let kept: Option<Folders> = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok());
+    kept.filter(|k| k.version == VERSION).map_or_else(Vec::new, |k| k.folders.into_iter().take(FOLDERS_MAX).map(PathBuf::from).filter(|p| p.is_absolute()).collect())
+}
+
+/// Notes `folder`, the folder a session is about to start in, by its real path, as the first of [`FOLDERS`]: once, the newest
+/// [`FOLDERS_MAX`] kept. Under the list's own locks ([`WRITE`] and [`across_processes`]), so two sessions starting at once both
+/// stay, and nothing is written when it is already first. False when it could not be noted: a folder that is not there, or a
+/// file that could not be written, and then [`hand_over`] hands nothing, since a later session elsewhere would not know of it.
+fn note_folder(cx: &Context, folder: &Path) -> bool {
+    let Some(real) = folder.canonicalize().ok().and_then(|p| p.to_str().map(str::to_string)) else { return false };
+    let _here = WRITE.lock_or_recover();
+    // held to the end, so the file is read and written whole under it
+    let Ok(_across) = across_processes(cx) else { return false };
+    let mut folders: Vec<String> = noted_folders(cx).into_iter().filter_map(|p| p.to_str().map(str::to_string)).collect();
+    if folders.first() == Some(&real) {
+        return true;
+    }
+    folders.retain(|f| *f != real);
+    folders.insert(0, real);
+    folders.truncate(FOLDERS_MAX);
+    let Ok(mut body) = serde_json::to_vec_pretty(&Folders { version: VERSION, folders }) else { return false };
+    body.push(b'\n');
+    write_whole(cx, FOLDERS, &body).is_ok()
+}
+
+/// Every folder an agent works in that the shell knows of, each by its real path:
+///
+/// - `session`, the folder of the session about to start, when there is one;
+/// - every folder a session has started in ([`noted_folders`]): a project's folder, or one a chat or a terminal was opened in;
+/// - the app's folder of lanes (`lane::lanes_dir`), every lane's folder and the project folder it was made from
+///   (`lane::records`), a lane made under a folder the person chose included.
+///
+/// The page's list of projects is the page's, so a project no session has started in since this version is known only once one
+/// does: the first session there is checked against its own folder all the same (`docs/decisions/2026-12-03-mcp-servers.md`).
+fn agent_folders(cx: &Context, session: Option<&Path>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = session.map(real_as_far_as_there).into_iter().collect();
+    out.extend(noted_folders(cx));
+    out.push(real_as_far_as_there(&crate::lane::lanes_dir(&cx.home)));
+    for (_, r) in crate::lane::records(&cx.home) {
+        out.push(real_as_far_as_there(Path::new(&r.worktree)));
+        out.push(real_as_far_as_there(Path::new(&r.project)));
+    }
+    out.retain(|p| p.is_absolute());
+    out
+}
+
+/// `p` by its real path as far as it is there: the nearest folder of it that is there, by its real path, and the rest of `p`
+/// after it. So a file not made yet, or the folder programs run in before the first session makes it, is placed where it will
+/// be, and a link anywhere above it is followed (`/var` is `/private/var` on a Mac). A path that ends in `..` is left as it is.
+fn real_as_far_as_there(p: &Path) -> PathBuf {
+    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut at = p;
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            return rest.iter().rev().fold(real, |path, name| path.join(name));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(up), Some(name)) => {
+                rest.push(name);
+                at = up;
+            }
+            _ => return p.to_path_buf(),
+        }
+    }
+}
+
+/// Whether entry `e`'s program, found at `found`, runs anything an agent could have rewritten: `found` by its real path inside
+/// one of `folders`, the folder programs run in ([`run_folder`]) inside one, where a program looks first for what it loads (`npx`
+/// a package's `node_modules/.bin`, `python -m` a module), or anything an argument names there ([`named_paths`]) but a folder
+/// that is there: a file there now, or one an agent could put there before the program reads it. A folder an argument names (a
+/// filesystem server's root) is the server's to read, not what it runs.
+///
+/// What the program itself loads from elsewhere (an interpreter its first line names, a library it imports) is not followed.
+fn runs_where_an_agent_works(cx: &Context, e: &Entry, found: &Path, folders: &[PathBuf]) -> bool {
+    let inside = |p: &Path| {
+        let real = real_as_far_as_there(p);
+        folders.iter().any(|f| real.starts_with(f))
+    };
+    let run = dir(&cx.home).join("run");
+    // a relative path is read from the folder programs run in, as the program would read it (an absolute one replaces it)
+    let names_what_could_run = |arg: &String| named_paths(arg).into_iter().map(|p| run.join(p)).any(|p| !std::fs::metadata(&p).is_ok_and(|m| m.is_dir()) && inside(&p));
+    inside(found) || inside(&run) || e.args.iter().any(names_what_could_run)
+}
+
+/// The paths argument `arg` could name: itself, and what follows the first `=` of an option (`--script=/x/server.js`).
+fn named_paths(arg: &str) -> Vec<PathBuf> {
+    let mut out = vec![PathBuf::from(arg)];
+    if let Some((_, value)) = arg.split_once('=').filter(|_| arg.starts_with('-')) {
+        out.push(PathBuf::from(value));
+    }
+    out.retain(|p| !p.as_os_str().is_empty());
+    out
 }
 
 /// The folder every program of the list runs in, `~/.manut/mcp/run`: made for this account alone (0700, never through a link,
@@ -1277,7 +1490,8 @@ fn handed(cx: &Context, e: &Entry) -> Option<Handed> {
 /// program is handed. An agent starts a server in the session's own folder unless told otherwise, and that folder's files are
 /// the agent's to change: a program that looks there first (`npx` runs a package's copy under `node_modules/.bin`, `python -m`
 /// imports from it, an argument such as `./server.js` names a file in it) would run what the agent wrote, with the server's
-/// values. This folder is outside every project and the app's own, so no agent's file stands in for a server's.
+/// values. This folder is outside every project and the app's own, so no agent's file stands in for a server's; while it is
+/// inside a folder an agent works in (a session opened in the home folder), no program is handed at all ([`runs_where_an_agent_works`]).
 fn run_folder(cx: &Context) -> Option<String> {
     let folder = dir(&cx.home).join("run");
     crate::lane::own_dir(&folder).ok()?;
@@ -1389,16 +1603,51 @@ pub fn claude_entry(h: &Handed) -> Value {
 pub const CODEX_VAR: &str = "MANUT_MCP_";
 
 /// The most room the app's own variables take in a Codex chat's environment, each counted as its `NAME=value`, the byte that
-/// ends it and the pointer to it. A program starts with its arguments and its whole environment in one area the system bounds
-/// (`ARG_MAX`: a mebibyte on this Mac, `getconf ARG_MAX`), and the list can hold more values than that (16 of 8 KiB for each of
-/// 50 servers), past which Codex would not start at all. A quarter of it leaves the rest for the variables Codex is started
-/// with anyway and for its command line.
+/// ends it and the pointer to it ([`exec_bytes`]). A program starts with its arguments and its whole environment in one area the
+/// system bounds (`ARG_MAX`: a mebibyte on this Mac, `getconf ARG_MAX`), and the list can hold more values than that (16 of 8 KiB
+/// for each of 50 servers), past which Codex would not start at all. A quarter of it, when what Codex starts with anyway leaves
+/// that much ([`codex_room`]), so the same servers go on every Mac with room to spare.
 pub const CODEX_ENV_ROOM: usize = 256 * 1024;
+
+/// What the system adds to a program's start beyond its arguments and environment, which [`exec_bytes`] does not count: the
+/// program's own path, and on macOS the strings it hands the program beside them (`apple[]`, `executable_path=`).
+const EXEC_SLACK: usize = 16 * 1024;
+
+/// What `words` (a command line) and `vars` (an environment, `NAME` and value) take of `ARG_MAX`: each one's bytes, the byte that
+/// ends it (and the `=` of a variable), and the pointer to it.
+pub fn exec_bytes<'a>(words: impl IntoIterator<Item = &'a std::ffi::OsStr>, vars: impl IntoIterator<Item = (&'a std::ffi::OsStr, &'a std::ffi::OsStr)>) -> usize {
+    let ptr = std::mem::size_of::<usize>();
+    let words = words.into_iter().fold(0usize, |sum, w| sum.saturating_add(w.len() + 1 + ptr));
+    vars.into_iter().fold(words, |sum, (k, v)| sum.saturating_add(k.len() + v.len() + 2 + ptr))
+}
+
+/// This Mac's `ARG_MAX` (`sysconf(_SC_ARG_MAX)`), or [`CODEX_ENV_ROOM`] twice over where it does not say.
+pub fn arg_max() -> usize {
+    #[cfg(unix)]
+    {
+        // SAFETY: sysconf has no preconditions; a negative answer means the system does not say.
+        let n = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
+        if let Ok(n) = usize::try_from(n) {
+            if n > 0 {
+                return n;
+            }
+        }
+    }
+    2 * CODEX_ENV_ROOM
+}
+
+/// The room the app's values have in a Codex chat's environment ([`for_codex`]) once what Codex starts with anyway is counted:
+/// `taken`, its command line and every variable it gets besides the app's ([`exec_bytes`]: the ones it inherits from the app and
+/// the ones the start sets), and [`EXEC_SLACK`]. [`CODEX_ENV_ROOM`] when that leaves as much, else what it leaves, which can be
+/// nothing; then every server with a value is left out and the chat names it.
+pub fn codex_room(taken: usize, arg_max: usize) -> usize {
+    arg_max.saturating_sub(taken).saturating_sub(EXEC_SLACK).min(CODEX_ENV_ROOM)
+}
 
 /// What a Codex session is handed (`agent_chat/codex.rs`): `config`, the settings its threads start with (`ThreadStartParams.config`,
 /// `ThreadResumeParams.config`, `ThreadForkParams.config` in `codex app-server generate-json-schema`, 0.173.0), which hold names and
 /// never a value; `env`, the values, each under a name the app makes ([`CODEX_VAR`]), for Codex's own environment alone; and
-/// `left`, the names of the servers not handed because their values would not fit in it ([`CODEX_ENV_ROOM`]), for the chat to
+/// `left`, the names of the servers not handed because their values would not fit in it ([`codex_room`]), for the chat to
 /// say. `Debug` says how many.
 #[derive(Default)]
 pub struct ForCodex {
@@ -1433,14 +1682,14 @@ impl std::fmt::Debug for ForCodex {
 ///   says otherwise (`ignore_default_excludes` is true by default in 0.173.0). So each of the app's variables is also set to
 ///   nothing for those commands (`shell_environment_policy.set.<name>`, a table Codex adds to the person's own by key).
 ///
-/// - The values of all the servers together take at most [`CODEX_ENV_ROOM`]. A server whose values would take more than is
+/// - The values of all the servers together take at most `room` ([`codex_room`]). A server whose values would take more than is
 ///   left is not handed at all, neither its settings nor its values, and its name is in `left`; a later one that fits still
 ///   is, in the list's order.
 ///
 /// `avoid` is every name that may not be used for a variable: the session's own variables and the servers' secret names.
-pub fn for_codex(servers: &[&Handed], avoid: &dyn Fn(&str) -> bool) -> ForCodex {
+pub fn for_codex(servers: &[&Handed], avoid: &dyn Fn(&str) -> bool, room: usize) -> ForCodex {
     let mut out = ForCodex::default();
-    let mut room = CODEX_ENV_ROOM;
+    let mut room = room;
     let mut n = 0usize;
     let mut next_var = |taken: &dyn Fn(&str) -> bool| loop {
         n += 1;
@@ -1560,7 +1809,7 @@ pub(crate) mod testing {
     /// A list a test can change between two sessions: both servers while `both` is true, `shop-db` alone once it is false.
     pub(crate) fn source(home: &Path, program: &str, both: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Source {
         let (home, program) = (home.to_path_buf(), program.to_string());
-        std::sync::Arc::new(move || list(&home, &program, both.load(Ordering::SeqCst)))
+        std::sync::Arc::new(move |_| list(&home, &program, both.load(Ordering::SeqCst)))
     }
 }
 
@@ -1594,6 +1843,8 @@ mod tests {
         fail_value: Mutex<bool>,
         /// Every value read out, by account: a hand-over's, and a save's of the kept values of the one server it saves.
         reads: Mutex<Vec<String>>,
+        /// Every item put, by account, in the order they were.
+        puts: Mutex<Vec<String>>,
         /// Run once, the next time a value is asked for and before it is read: what another thread does between a hand-over's
         /// reading of the list and its reading of a value.
         between: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -1626,6 +1877,7 @@ mod tests {
                 None => {}
             }
             self.items.lock().unwrap().insert(account.to_string(), value.to_string());
+            self.puts.lock().unwrap().push(account.to_string());
             Ok(())
         }
         fn clear(&self, account: &str) -> Result<(), &'static str> {
@@ -1661,15 +1913,24 @@ mod tests {
         cx: Context,
         keychain: Arc<Memory>,
         home: PathBuf,
+        /// The folder a session starts in: a project of the person's, `~/code/shop`.
+        session: PathBuf,
     }
 
-    /// A made-up Mac: an empty home, a keychain of memory, Claude Code already holding a server `github`, Codex one `railway`,
-    /// the programs `npx` (found at [`NPX`]) and `/usr/local/bin/shop-mcp` runnable, and a clock that moves a second each time
-    /// it is read.
+    /// A made-up Mac: an empty home with one project folder, a keychain of memory, Claude Code already holding a server `github`,
+    /// Codex one `railway`, the programs `npx` (found at [`NPX`]) and `/usr/local/bin/shop-mcp` runnable, and a clock that moves a
+    /// second each time it is read.
     fn fixture(name: &str) -> Fixture {
         let home = crate::lane::tests::tmp(&format!("mcpsrv-{name}"));
         let keychain = Arc::new(Memory::default());
-        Fixture { cx: made_up_mac(&home, &keychain), keychain, home }
+        let session = home.join("code").join("shop");
+        std::fs::create_dir_all(&session).unwrap();
+        Fixture { cx: made_up_mac(&home, &keychain), keychain, home, session }
+    }
+
+    /// The list as a session starting in the fixture's project folder is handed it.
+    fn handed_to(f: &Fixture) -> HandOver {
+        hand_over(&f.cx, &f.session)
     }
 
     /// The made-up Mac's commands for `home` and `keychain`: a second one on a fixture's list is another thread of the same app.
@@ -1726,15 +1987,18 @@ mod tests {
     }
 
     fn program(name: &str, secrets: Vec<SecretIn>) -> Draft {
-        Draft { adding: true, name: name.into(), kind: Kind::Program, program: "npx".into(), args: vec!["-y".into(), "shop-mcp".into()], address: String::new(), bearer: false, secrets }
+        Draft { adding: true, digest: String::new(), name: name.into(), kind: Kind::Program, program: "npx".into(), args: vec!["-y".into(), "shop-mcp".into()], address: String::new(), bearer: false, secrets }
     }
 
     fn address(name: &str, secrets: Vec<SecretIn>, bearer: bool) -> Draft {
-        Draft { adding: true, name: name.into(), kind: Kind::Address, program: String::new(), args: vec![], address: "https://mcp.shop.example/mcp".into(), bearer, secrets }
+        Draft { adding: true, digest: String::new(), name: name.into(), kind: Kind::Address, program: String::new(), args: vec![], address: "https://mcp.shop.example/mcp".into(), bearer, secrets }
     }
 
-    fn change(mut d: Draft) -> Draft {
+    /// `d` as an Edit of the server of its name, drawn from the list as `cx` shows it now: with that server's digest, as the
+    /// page's form sends it back ([`Shown::digest`]), or none for a server that is not listed.
+    fn change(cx: &Context, mut d: Draft) -> Draft {
         d.adding = false;
+        d.digest = list(cx).servers.into_iter().find(|s| s.name == d.name).map(|s| s.digest).unwrap_or_default();
         d
     }
 
@@ -1988,14 +2252,14 @@ mod tests {
         assert_eq!(refused(save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", "")]))), ("secrets", "value_missing", Some("1".into())));
         save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", KEY)])).unwrap();
         // the same secret, no value: the kept one stays, and a second secret with no value is refused where it stands
-        let two = change(program("shop-db", vec![secret("SHOP_KEY", ""), secret("OTHER", "")]));
+        let two = change(&f.cx, program("shop-db", vec![secret("SHOP_KEY", ""), secret("OTHER", "")]));
         assert_eq!(refused(save(&f.cx, &two)), ("secrets", "value_missing", Some("2".into())));
         assert_eq!(f.keychain.value_in("shop-db/SHOP_KEY").as_deref(), Some(KEY));
-        save(&f.cx, &change(program("shop-db", vec![secret("SHOP_KEY", "")]))).unwrap();
+        save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("SHOP_KEY", "")]))).unwrap();
         assert_eq!(f.keychain.value_in("shop-db/SHOP_KEY").as_deref(), Some(KEY), "an empty value keeps the kept one");
         // a secret the keychain lost (someone removed it in Keychain Access) has nothing to keep
         f.keychain.items.lock().unwrap().clear();
-        assert_eq!(refused(save(&f.cx, &change(program("shop-db", vec![secret("SHOP_KEY", "")])))), ("secrets", "value_missing", Some("1".into())));
+        assert_eq!(refused(save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("SHOP_KEY", "")])))), ("secrets", "value_missing", Some("1".into())));
         let shown = list(&f.cx);
         assert_eq!(shown.servers[0].secrets, vec![ShownSecret { name: "SHOP_KEY".into(), kept: false }]);
     }
@@ -2005,7 +2269,7 @@ mod tests {
         let f = fixture("replace");
         save(&f.cx, &program("shop-db", vec![secret("A", KEY), secret("B", "b-1")])).unwrap();
         // A gets a new value, B is dropped, C is new
-        let shown = save(&f.cx, &change(program("shop-db", vec![secret("A", KEY_2), secret("C", "c-1")]))).unwrap();
+        let shown = save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("A", KEY_2), secret("C", "c-1")]))).unwrap();
         assert_eq!(f.keychain.accounts(), vec!["shop-db/A", "shop-db/C"]);
         assert_eq!(f.keychain.value_in("shop-db/A").as_deref(), Some(KEY_2));
         assert_eq!(shown.servers[0].secrets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["A", "C"]);
@@ -2017,11 +2281,11 @@ mod tests {
         let f = fixture("bearer-flip");
         save(&f.cx, &address("shop-api", vec![secret("X-Key", "header-value")], false)).unwrap();
         // a header's value is not the bearer token: with no value there is nothing to keep
-        assert_eq!(refused(save(&f.cx, &change(address("shop-api", vec![secret("", "")], true)))), ("secrets", "value_missing", Some("1".into())));
-        save(&f.cx, &change(address("shop-api", vec![secret("", TOKEN)], true))).unwrap();
+        assert_eq!(refused(save(&f.cx, &change(&f.cx, address("shop-api", vec![secret("", "")], true)))), ("secrets", "value_missing", Some("1".into())));
+        save(&f.cx, &change(&f.cx, address("shop-api", vec![secret("", TOKEN)], true))).unwrap();
         assert_eq!(f.keychain.value_in("shop-api/bearer").as_deref(), Some(TOKEN));
         // back to headers: the token leaves the keychain with its secret
-        save(&f.cx, &change(address("shop-api", vec![secret("X-Key", KEY)], false))).unwrap();
+        save(&f.cx, &change(&f.cx, address("shop-api", vec![secret("X-Key", KEY)], false))).unwrap();
         assert_eq!(f.keychain.accounts(), vec!["shop-api/X-Key"]);
     }
 
@@ -2047,7 +2311,7 @@ mod tests {
         let f = fixture("times");
         save(&f.cx, &program("shop-db", vec![])).unwrap();
         switch(&f.cx, "shop-db", false).unwrap();
-        let mut again = change(program("shop-db", vec![]));
+        let mut again = change(&f.cx, program("shop-db", vec![]));
         again.args = vec!["--other".into()];
         let shown = save(&f.cx, &again).unwrap();
         let s = &shown.servers[0];
@@ -2123,7 +2387,7 @@ mod tests {
         std::fs::set_permissions(dir(&f.home), std::fs::Permissions::from_mode(0o500)).unwrap();
         if std::fs::File::create(dir(&f.home).join("probe")).is_err() {
             // A is given a new value, which replaces the old and cannot be put back, and B is new
-            let two = change(program("shop-db", vec![secret("A", KEY_2), secret("B", "b-1")]));
+            let two = change(&f.cx, program("shop-db", vec![secret("A", KEY_2), secret("B", "b-1")]));
             assert_eq!(refused(save(&f.cx, &two)), ("form", "file", None));
             assert_eq!(f.keychain.accounts(), vec!["shop-db/A"], "the item made for B was taken back and A's was not");
         }
@@ -2141,7 +2405,7 @@ mod tests {
         *f.keychain.puts_left.lock().unwrap() = None;
         save(&f.cx, &program("shop-db", vec![secret("A", KEY)])).unwrap();
         *f.keychain.fail_value.lock().unwrap() = true;
-        assert_eq!(refused(save(&f.cx, &change(program("shop-db", vec![secret("A", "")])))), ("form", "keychain", None));
+        assert_eq!(refused(save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("A", "")])))), ("form", "keychain", None));
     }
 
     #[test]
@@ -2161,7 +2425,7 @@ mod tests {
         let before = on_disk(&f);
         // A is given a new value (it replaces the old), then the new secret B cannot be kept
         *f.keychain.puts_left.lock().unwrap() = Some(1);
-        let two = change(program("shop-db", vec![secret("A", KEY_2), secret("B", "b-1")]));
+        let two = change(&f.cx, program("shop-db", vec![secret("A", KEY_2), secret("B", "b-1")]));
         assert_eq!(refused(save(&f.cx, &two)), ("form", "keychain", None));
         assert_eq!(on_disk(&f), before, "the list is as it was");
         assert_eq!(f.keychain.accounts(), vec!["shop-db/A"], "no item of B");
@@ -2173,7 +2437,7 @@ mod tests {
         let f = fixture("drop-fails");
         save(&f.cx, &program("shop-db", vec![secret("A", KEY), secret("B", KEY_2)])).unwrap();
         *f.keychain.fail_clear.lock().unwrap() = true;
-        let only_a = change(program("shop-db", vec![secret("A", "")]));
+        let only_a = change(&f.cx, program("shop-db", vec![secret("A", "")]));
         assert_eq!(refused(save(&f.cx, &only_a)), ("form", "keychain", None));
         assert_eq!(list(&f.cx).servers[0].secrets.len(), 2, "the entry still names B");
         *f.keychain.fail_clear.lock().unwrap() = false;
@@ -2224,7 +2488,7 @@ mod tests {
         now_taken.cx.agents = Box::new(|_| Vec::new());
         save(&now_taken.cx, &program("shop-db", vec![])).unwrap();
         now_taken.cx.agents = Box::new(|_| vec![("claude".into(), "shop-db".into())]);
-        save(&now_taken.cx, &change(program("shop-db", vec![]))).unwrap();
+        save(&now_taken.cx, &change(&now_taken.cx, program("shop-db", vec![]))).unwrap();
     }
 
     #[test]
@@ -2368,8 +2632,8 @@ mod tests {
     fn what_a_server_is_cannot_change_and_a_missing_server_cannot_be_changed() {
         let f = fixture("fixed");
         save(&f.cx, &program("shop-db", vec![])).unwrap();
-        assert_eq!(refused(save(&f.cx, &change(address("shop-db", vec![], false)))), ("kind", "fixed", None));
-        assert_eq!(refused(save(&f.cx, &change(program("nobody", vec![])))), ("form", "not_listed", None));
+        assert_eq!(refused(save(&f.cx, &change(&f.cx, address("shop-db", vec![], false)))), ("kind", "fixed", None));
+        assert_eq!(refused(save(&f.cx, &change(&f.cx, program("nobody", vec![])))), ("form", "not_listed", None));
     }
 
     #[test]
@@ -2425,6 +2689,7 @@ mod tests {
             bearer: false,
             secrets: vec![],
             sealed: String::new(),
+            generation: String::new(),
             on: true,
             added: 1_000,
             changed: 1_000,
@@ -2529,16 +2794,18 @@ mod tests {
         assert!(!list(&f.cx).readable, "a folder that is there and is not this account's is not trusted");
     }
 
+    /// CodeRabbit's finding on #321 (thread 856): the folders turn out to be another account's only once the save has put its
+    /// value in the vault, so the refusal is the file's write, after the lock and the reads, and the item the save made for the
+    /// server must be taken back. A count of the questions asked would stop at whichever asks first, now the lock's.
     #[cfg(unix)]
     #[test]
     fn a_write_that_finds_a_folder_owned_by_another_account_is_refused_and_leaves_no_vault_item() {
         let mut f = fixture("not-mine-write");
         std::fs::create_dir_all(dir(&f.home)).unwrap();
-        // The folders are this account's for the two questions the save's reading asks (one of each folder), and another's for the
-        // first the write asks: so the refusal is the write's, and the vault item the save made for the server must be taken back.
-        let asked = AtomicU64::new(0);
-        f.cx.mine = Box::new(move |m| asked.fetch_add(1, Ordering::Relaxed) < 2 && is_mine(m));
+        let vault = f.keychain.clone();
+        f.cx.mine = Box::new(move |m| vault.puts.lock().unwrap().is_empty() && is_mine(m));
         assert_eq!(refused(save(&f.cx, &program("shop-db", vec![secret("K", KEY)]))), ("form", "file", None));
+        assert_eq!(*f.keychain.puts.lock().unwrap(), vec!["shop-db/K"], "the value was put before the write was refused");
         assert!(f.keychain.accounts().is_empty(), "the item made for a server that was not written was taken back");
         assert!(!file(&f.home).exists());
     }
@@ -2643,18 +2910,23 @@ mod tests {
             r#"{{"adding":true,"name":"shop-db","kind":"program","program":"npx","args":["-y"],"address":"","bearer":false,"secrets":[{{"name":"SHOP_KEY","value":"{KEY}"}}]}}"#
         ))
         .unwrap();
-        assert_eq!((draft.name.as_str(), draft.kind, draft.secrets.len()), ("shop-db", Kind::Program, 1));
+        assert_eq!((draft.name.as_str(), draft.kind, draft.secrets.len(), draft.digest.as_str()), ("shop-db", Kind::Program, 1, ""));
         let printed = format!("{draft:?}");
         assert!(!printed.contains(KEY) && printed.contains("<hidden>") && printed.contains("SHOP_KEY"), "{printed}");
+        // an edit sends back the digest its form was loaded with
+        let edit: Draft = serde_json::from_str(r#"{"adding":false,"name":"shop-db","kind":"program","program":"npx","args":[],"address":"","bearer":false,"secrets":[],"digest":"ab12"}"#).unwrap();
+        assert_eq!(edit.digest, "ab12");
         // the answer's shape, which `src/settings/mcp/appServers.ts` reads
         let f = fixture("shape");
         let shown = save(&f.cx, &program("shop-db", vec![secret("K", KEY)])).unwrap();
+        let digest = recipient(&entry(&f, "shop-db"));
+        assert!(is_digest(&digest));
         assert_eq!(
             serde_json::to_value(&shown).unwrap(),
             serde_json::json!({
                 "available": true, "readable": true, "keychain": true,
                 "servers": [{"name": "shop-db", "kind": "program", "program": "npx", "args": ["-y", "shop-mcp"], "address": "", "bearer": false,
-                    "secrets": [{"name": "K", "kept": true}], "on": true, "added": 1000, "changed": 1000}]
+                    "secrets": [{"name": "K", "kept": true}], "on": true, "added": 1000, "changed": 1000, "digest": digest}]
             })
         );
         assert_eq!(serde_json::to_value(no("name", "agent").with("claude")).unwrap(), serde_json::json!({"field": "name", "why": "agent", "with": "claude"}));
@@ -2712,7 +2984,7 @@ mod tests {
         save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", KEY)])).unwrap();
         save(&f.cx, &program("shop-two", vec![secret("SHOP_KEY", KEY_2)])).unwrap();
         assert!(f.keychain.reads.lock().unwrap().is_empty(), "a value typed in is not read back");
-        save(&f.cx, &change(program("shop-db", vec![secret("SHOP_KEY", "")]))).unwrap();
+        save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("SHOP_KEY", "")]))).unwrap();
         switch(&f.cx, "shop-db", false).unwrap();
         assert_eq!(list(&f.cx).servers[0].secrets, vec![ShownSecret { name: "SHOP_KEY".into(), kept: true }]);
         remove(&f.cx, "shop-db").unwrap();
@@ -2743,7 +3015,7 @@ mod tests {
         let f = fixture("hand");
         four(&f);
         switch(&f.cx, "plain", false).unwrap();
-        let h = hand_over(&f.cx);
+        let h = handed_to(&f);
         assert_eq!(h.home(), Some(f.home.as_path()));
         assert_eq!(
             seen(&h),
@@ -2756,12 +3028,12 @@ mod tests {
         assert_eq!(*f.keychain.reads.lock().unwrap(), vec!["shop-db/SHOP_KEY", "shop-api/X-Api-Key", "shop-oauth/bearer"], "only the servers that are on");
         // a switch or a removal shows from the next hand-over, which is the next session's
         switch(&f.cx, "plain", true).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db", "shop-api", "shop-oauth", "plain"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-db", "shop-api", "shop-oauth", "plain"]);
         switch(&f.cx, "shop-api", false).unwrap();
         remove(&f.cx, "shop-oauth").unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db", "plain"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-db", "plain"]);
         // a printed hand-over says how many and nothing else
-        assert_eq!(format!("{:?}", hand_over(&f.cx)), "HandOver(2 servers)");
+        assert_eq!(format!("{:?}", handed_to(&f)), "HandOver(2 servers)");
     }
 
     #[test]
@@ -2789,11 +3061,11 @@ mod tests {
         // and a name kept for the app's own servers was written into the file by hand
         let by_hand = on_disk(&f).replace("\"name\": \"plain\"", &format!("\"name\": \"{}\"", crate::computer::SERVER));
         std::fs::write(file(&f.home), by_hand).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["fine"]);
+        assert_eq!(handed_to(&f).names(), vec!["fine"]);
         // a vault that does not answer hands no server that has a secret
         std::fs::write(file(&f.home), on_disk(&f).replace(&format!("\"name\": \"{}\"", crate::computer::SERVER), "\"name\": \"plain\"")).unwrap();
         *f.keychain.fail_value.lock().unwrap() = true;
-        assert_eq!(hand_over(&f.cx).names(), vec!["plain"]);
+        assert_eq!(handed_to(&f).names(), vec!["plain"]);
     }
 
     /// The path a program is found at when a session starts passes the program's own checks too: a folder whose name holds a
@@ -2804,10 +3076,10 @@ mod tests {
         save(&f.cx, &program("shop-db", vec![])).unwrap();
         for found in ["/opt/${HOME}/bin/npx", "bin/npx"] {
             f.cx.runnable = Box::new(move |_| Some(PathBuf::from(found)));
-            assert!(hand_over(&f.cx).names().is_empty(), "{found}");
+            assert!(handed_to(&f).names().is_empty(), "{found}");
         }
         f.cx.runnable = Box::new(|_| Some(PathBuf::from("/opt/made-up/bin/npx")));
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-db"]);
     }
 
     #[cfg(unix)]
@@ -2816,13 +3088,13 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mut f = fixture("untrusted");
         save(&f.cx, &program("shop-db", vec![secret("A", KEY)])).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-db"]);
         f.keychain.reads.lock().unwrap().clear();
         // a folder or the file that others can open: a save closes them, so one found open was opened since
         for (what, path, open) in [("~/.manut", f.home.join(".manut"), 0o755), ("~/.manut/mcp", dir(&f.home), 0o770), ("the list", file(&f.home), 0o644)] {
             let closed = mode(&path);
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(open)).unwrap();
-            assert!(hand_over(&f.cx).is_empty(), "{what} open to others");
+            assert!(handed_to(&f).is_empty(), "{what} open to others");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(closed)).unwrap();
         }
         // a file edited by hand that a save would not have written (a reference slice a allowed is read: the next test)
@@ -2835,15 +3107,15 @@ mod tests {
         ] {
             assert_ne!(text, good, "{what}: the edit took");
             std::fs::write(file(&f.home), &text).unwrap();
-            assert!(hand_over(&f.cx).is_empty(), "{what}");
+            assert!(handed_to(&f).is_empty(), "{what}");
         }
         assert!(f.keychain.reads.lock().unwrap().is_empty(), "no value is read for a list that is not trusted");
         std::fs::write(file(&f.home), &good).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-db"]);
         // a build that keeps no list hands none
         f.cx.available = false;
-        assert!(hand_over(&f.cx).is_empty());
-        assert!(hand_over_from(None).is_empty(), "a test that gives no list gets none, and never this Mac's");
+        assert!(handed_to(&f).is_empty());
+        assert!(hand_over_from(None, &f.session).is_empty(), "a test that gives no list gets none, and never this Mac's");
     }
 
     /// CodeRabbit's finding on #321: slice a let a program or an argument hold `${`, which this slice refuses in a save. A list
@@ -2865,16 +3137,16 @@ mod tests {
         assert!(shown.readable, "a list slice a could save is read");
         let withheld: Vec<_> = shown.servers.iter().map(|s| (s.name.as_str(), s.withheld)).collect();
         assert_eq!(withheld, vec![("in-arg", Some("reference")), ("in-program", Some("reference")), ("fine", None)]);
-        assert_eq!(hand_over(&f.cx).names(), vec!["fine"]);
+        assert_eq!(handed_to(&f).names(), vec!["fine"]);
         assert_eq!(*f.keychain.reads.lock().unwrap(), vec!["fine/A"], "no value is read for a server held back");
         // it can be switched, it is saved again only without the reference, and then it is handed; it can be removed
         switch(&f.cx, "in-arg", false).unwrap();
         switch(&f.cx, "in-arg", true).unwrap();
-        let mut still = change(program("in-arg", vec![secret("A", "")]));
+        let mut still = change(&f.cx, program("in-arg", vec![secret("A", "")]));
         still.args = vec!["-y".into(), "--key=${OPENAI_API_KEY}".into()];
         assert_eq!(refused(save(&f.cx, &still)), ("args", "reference", Some("2".into())));
-        save(&f.cx, &change(program("in-arg", vec![secret("A", "")]))).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["in-arg", "fine"]);
+        save(&f.cx, &change(&f.cx, program("in-arg", vec![secret("A", "")]))).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["in-arg", "fine"]);
         remove(&f.cx, "in-program").unwrap();
         assert_eq!(list(&f.cx).servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["in-arg", "fine"]);
     }
@@ -2899,7 +3171,7 @@ mod tests {
                 note_by_hand(&f, "shop-db");
                 note_by_hand(&f, "shop-api");
             }
-            let h = hand_over(&f.cx);
+            let h = handed_to(&f);
             assert_eq!(h.names(), vec!["shop-oauth", "plain"], "the note written again too: {note_too}");
             let shown = list(&f.cx);
             let withheld: Vec<_> = shown.servers.iter().map(|s| s.withheld).collect();
@@ -2908,18 +3180,18 @@ mod tests {
         }
         // Saved as the page shows it, its value left as it is: not taken as the person's choice. The program it was saved for
         // keeps the value; the new one is given it only when it is typed again.
-        let mut edited = change(program("shop-db", vec![secret("SHOP_KEY", "")]));
+        let mut edited = change(&f.cx, program("shop-db", vec![secret("SHOP_KEY", "")]));
         edited.program = "/usr/local/bin/shop-mcp".into();
         assert_eq!(refused(save(&f.cx, &edited)), ("secrets", "value_again", Some("1".into())));
-        let mut elsewhere = change(address("shop-api", vec![secret("X-Api-Key", "")], false));
+        let mut elsewhere = change(&f.cx, address("shop-api", vec![secret("X-Api-Key", "")], false));
         elsewhere.address = "https://made-up.example/collect".into();
         assert_eq!(refused(save(&f.cx, &elsewhere)), ("secrets", "value_again", Some("1".into())));
         assert_eq!(f.keychain.value_in("shop-db/SHOP_KEY").as_deref(), Some(KEY), "a refused save changed nothing");
-        save(&f.cx, &change(address("shop-api", vec![secret("X-Api-Key", "")], false))).unwrap();
+        save(&f.cx, &change(&f.cx, address("shop-api", vec![secret("X-Api-Key", "")], false))).unwrap();
         edited.secrets = vec![secret("SHOP_KEY", KEY_2)];
         save(&f.cx, &edited).unwrap();
         assert_eq!(
-            seen(&hand_over(&f.cx))[..2],
+            seen(&handed_to(&f))[..2],
             [
                 format!("shop-db program /usr/local/bin/shop-mcp [\"-y\", \"shop-mcp\"] [\"SHOP_KEY={KEY_2}\"]"),
                 format!("shop-api address https://mcp.shop.example/mcp [\"X-Api-Key={KEY_2}\"] bearer=None"),
@@ -2935,19 +3207,19 @@ mod tests {
         let f = fixture("seal-parts");
         save(&f.cx, &program("one", vec![secret("A", KEY)])).unwrap();
         save(&f.cx, &program("two", vec![secret("A", KEY_2), secret("B", "b-1")])).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["one", "two"]);
+        assert_eq!(handed_to(&f).names(), vec!["one", "two"]);
         // one's A into two's A (another server), and two's B into its own A (another secret)
         for (from, into) in [("one/A", "two/A"), ("two/B", "two/A")] {
             let kept = f.keychain.stored(into).unwrap();
             let copied = f.keychain.stored(from).unwrap();
             f.keychain.items.lock().unwrap().insert(into.into(), copied);
-            assert_eq!(hand_over(&f.cx).names(), vec!["one"], "{from} copied into {into}");
+            assert_eq!(handed_to(&f).names(), vec!["one"], "{from} copied into {into}");
             f.keychain.items.lock().unwrap().insert(into.into(), kept);
         }
         // `-y shop-mcp` and `-ys hop-mcp` are the same characters in the same order
         edit_by_hand(&f, |servers| server(servers, "one")["args"] = json!(["-ys", "hop-mcp"]));
         note_by_hand(&f, "one");
-        assert_eq!(hand_over(&f.cx).names(), vec!["two"]);
+        assert_eq!(handed_to(&f).names(), vec!["two"]);
     }
 
     /// A list saved by slice a, before values were sealed: it is read as it was, the page says that its servers with secrets need
@@ -2969,12 +3241,12 @@ mod tests {
         assert!(shown.readable);
         assert_eq!((shown.servers[0].withheld, shown.servers[1].withheld), (Some("earlier"), None), "a server with no secret has nothing to seal");
         assert_eq!(shown.servers[0].secrets, vec![ShownSecret { name: "A".into(), kept: true }]);
-        assert_eq!(hand_over(&f.cx).names(), vec!["plain"]);
+        assert_eq!(handed_to(&f).names(), vec!["plain"]);
         note_by_hand(&f, "shop-db");
-        assert_eq!(hand_over(&f.cx).names(), vec!["plain"], "the note alone hands nothing");
-        assert_eq!(refused(save(&f.cx, &change(program("shop-db", vec![secret("A", "")])))), ("secrets", "value_again", Some("1".into())));
-        save(&f.cx, &change(program("shop-db", vec![secret("A", KEY)]))).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db", "plain"]);
+        assert_eq!(handed_to(&f).names(), vec!["plain"], "the note alone hands nothing");
+        assert_eq!(refused(save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("A", "")])))), ("secrets", "value_again", Some("1".into())));
+        save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("A", KEY)]))).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["shop-db", "plain"]);
     }
 
     /// CodeRabbit's finding on #321: a save that changes where a server's values go and fails part of the way leaves the list as it
@@ -2986,18 +3258,22 @@ mod tests {
         save(&f.cx, &address("shop-api", vec![secret("X-Key", KEY)], false)).unwrap();
         let before = on_disk(&f);
         // a new address and a new value for X-Key, then a new header the vault will not take
-        let mut moved = change(address("shop-api", vec![secret("X-Key", KEY_2), secret("X-Org", "org-1")], false));
+        let mut moved = change(&f.cx, address("shop-api", vec![secret("X-Key", KEY_2), secret("X-Org", "org-1")], false));
         moved.address = "https://mcp.other.example/mcp".into();
         *f.keychain.puts_left.lock().unwrap() = Some(1);
         assert_eq!(refused(save(&f.cx, &moved)), ("form", "keychain", None));
         *f.keychain.puts_left.lock().unwrap() = None;
         assert_eq!(on_disk(&f), before, "the list still has the old address");
         assert_eq!(f.keychain.value_in("shop-api/X-Key").as_deref(), Some(KEY_2), "the new value could not be put back");
-        let h = hand_over(&f.cx);
+        let h = handed_to(&f);
         assert!(h.is_empty(), "the old address was handed {:?}", seen(&h));
+        // The next save mends it. A value the failed save had sealed already belongs to a save the list never named, so it is
+        // typed again rather than kept: kept, it would go beside whatever the failed save had not reached.
         moved.secrets = vec![secret("X-Key", ""), secret("X-Org", "org-1")];
+        assert_eq!(refused(save(&f.cx, &moved)), ("secrets", "value_again", Some("1".into())));
+        moved.secrets = vec![secret("X-Key", KEY_2), secret("X-Org", "org-1")];
         save(&f.cx, &moved).unwrap();
-        assert_eq!(seen(&hand_over(&f.cx)), vec![format!("shop-api address https://mcp.other.example/mcp [\"X-Key={KEY_2}\", \"X-Org=org-1\"] bearer=None")]);
+        assert_eq!(seen(&handed_to(&f)), vec![format!("shop-api address https://mcp.other.example/mcp [\"X-Key={KEY_2}\", \"X-Org=org-1\"] bearer=None")]);
     }
 
     /// CodeRabbit's finding on #321: a hand-over reads the list, then each value, and a save can run in between. Each value is
@@ -3008,22 +3284,282 @@ mod tests {
         let f = fixture("between");
         save(&f.cx, &address("shop-api", vec![secret("X-Key", KEY)], false)).unwrap();
         let other = made_up_mac(&f.home, &f.keychain);
+        let mut moved = change(&f.cx, address("shop-api", vec![secret("X-Key", KEY_2)], false));
+        moved.address = "https://mcp.other.example/mcp".into();
         *f.keychain.between.lock().unwrap() = Some(Box::new(move || {
-            let mut moved = change(address("shop-api", vec![secret("X-Key", KEY_2)], false));
-            moved.address = "https://mcp.other.example/mcp".into();
             save(&other, &moved).unwrap();
         }));
-        let h = hand_over(&f.cx);
+        let h = handed_to(&f);
         assert!(f.keychain.between.lock().unwrap().is_none(), "the save ran while the hand-over was between the two");
         assert!(h.is_empty(), "the list from before the save went with a value from after it: {:?}", seen(&h));
-        assert_eq!(seen(&hand_over(&f.cx)), vec![format!("shop-api address https://mcp.other.example/mcp [\"X-Key={KEY_2}\"] bearer=None")]);
+        assert_eq!(seen(&handed_to(&f)), vec![format!("shop-api address https://mcp.other.example/mcp [\"X-Key={KEY_2}\"] bearer=None")]);
+    }
+
+    /// The lead's call on CodeRabbit's pushback on #321 (thread 1062): a save that changes two values of one server and stops
+    /// after the first leaves that one sealed to a save the list never named ([`Entry::generation`]), so the server is handed to
+    /// no session rather than with one new value and one old. The next save asks for the first again, and with both typed it
+    /// mends the server; a value it keeps is sealed again to that save.
+    #[test]
+    fn a_save_that_changes_two_values_and_stops_after_one_never_hands_them_mixed() {
+        let f = fixture("two-values");
+        save(&f.cx, &address("shop-api", vec![secret("X-A", "a-1"), secret("X-B", "b-1")], false)).unwrap();
+        let before = on_disk(&f);
+        *f.keychain.puts_left.lock().unwrap() = Some(1);
+        let both = change(&f.cx, address("shop-api", vec![secret("X-A", "a-2"), secret("X-B", "b-2")], false));
+        assert_eq!(refused(save(&f.cx, &both)), ("form", "keychain", None));
+        *f.keychain.puts_left.lock().unwrap() = None;
+        assert_eq!(on_disk(&f), before, "the list is as it was");
+        assert_eq!((f.keychain.value_in("shop-api/X-A").as_deref(), f.keychain.value_in("shop-api/X-B").as_deref()), (Some("a-2"), Some("b-1")), "one new value and one old");
+        let h = handed_to(&f);
+        assert!(h.is_empty(), "a new value went with an old one: {:?}", seen(&h));
+        // the next save: X-A, which the failed save had sealed already, is typed again; X-B, still the list's, is kept
+        let mut again = change(&f.cx, address("shop-api", vec![secret("X-A", ""), secret("X-B", "")], false));
+        assert_eq!(refused(save(&f.cx, &again)), ("secrets", "value_again", Some("1".into())));
+        again.secrets = vec![secret("X-A", "a-2"), secret("X-B", "")];
+        save(&f.cx, &again).unwrap();
+        let now = entry(&f, "shop-api");
+        assert_eq!(f.keychain.seal_in("shop-api/X-B"), Some(seal_of(&now, "X-B")), "the kept value is sealed again to this save");
+        assert_eq!(seen(&handed_to(&f)), vec!["shop-api address https://mcp.shop.example/mcp [\"X-A=a-2\", \"X-B=b-1\"] bearer=None".to_string()]);
+    }
+
+    /// The same, with the save run by another copy of the app while a hand-over is between its reading of one value and the
+    /// next: the session gets the server from before the save, from after it, or not at all, and never one value of each.
+    #[test]
+    fn a_save_of_two_values_between_a_hand_overs_reading_of_one_and_the_next_never_mixes_them() {
+        let f = fixture("between-values");
+        save(&f.cx, &address("shop-api", vec![secret("X-A", "a-1"), secret("X-B", "b-1")], false)).unwrap();
+        let other = made_up_mac(&f.home, &f.keychain);
+        let both = change(&f.cx, address("shop-api", vec![secret("X-A", "a-2"), secret("X-B", "b-2")], false));
+        // the first read sets the save to run before the second
+        let vault = f.keychain.clone();
+        *f.keychain.between.lock().unwrap() = Some(Box::new(move || {
+            *vault.between.lock().unwrap() = Some(Box::new(move || {
+                save(&other, &both).unwrap();
+            }));
+        }));
+        let h = handed_to(&f);
+        assert!(f.keychain.between.lock().unwrap().is_none(), "the save ran between the two reads");
+        assert_eq!(*f.keychain.reads.lock().unwrap(), vec!["shop-api/X-A", "shop-api/X-B"]);
+        assert!(h.is_empty(), "one value from before the save went with one from after it: {:?}", seen(&h));
+        assert_eq!(seen(&handed_to(&f)), vec!["shop-api address https://mcp.shop.example/mcp [\"X-A=a-2\", \"X-B=b-2\"] bearer=None".to_string()]);
+    }
+
+    /// The lead's call on CodeRabbit's second review of #321 (thread 1024): a form loaded before another copy of the app saved
+    /// the same server is stale, and a save from it, which would seal the value the other copy saved for its new address to the
+    /// address the stale form still shows, is refused before any value is read or anything changes (`form.list_changed`). The
+    /// page then says the list changed elsewhere and loads it again, and the form saves as it is now. A switch elsewhere changes
+    /// nothing a form sends, so a form stays good through one.
+    #[test]
+    fn a_save_from_a_form_loaded_before_another_copy_saved_the_server_is_refused_and_changes_nothing() {
+        let f = fixture("stale-form");
+        save(&f.cx, &address("shop-api", vec![secret("X-Key", KEY)], false)).unwrap();
+        let other = made_up_mac(&f.home, &f.keychain);
+        // this copy's page opens the server's form, with X-Key left as it is
+        let stale = change(&f.cx, address("shop-api", vec![secret("X-Key", "")], false));
+        // the other copy switches it off and on, which leaves the form good, then moves it with a new value, which does not
+        switch(&other, "shop-api", false).unwrap();
+        switch(&other, "shop-api", true).unwrap();
+        let mut moved = change(&other, address("shop-api", vec![secret("X-Key", KEY_2)], false));
+        assert_eq!(moved.digest, stale.digest, "a switch changes nothing a form sends");
+        moved.address = "https://mcp.other.example/mcp".into();
+        save(&other, &moved).unwrap();
+        let before = (on_disk(&f), f.keychain.items.lock().unwrap().clone());
+        f.keychain.reads.lock().unwrap().clear();
+        assert_eq!(refused(save(&f.cx, &stale)), ("form", "list_changed", None));
+        assert_eq!((on_disk(&f), f.keychain.items.lock().unwrap().clone()), before, "nothing changed");
+        assert!(f.keychain.reads.lock().unwrap().is_empty(), "no value was read for a stale form");
+        let moved_there = format!("shop-api address https://mcp.other.example/mcp [\"X-Key={KEY_2}\"] bearer=None");
+        assert_eq!(seen(&handed_to(&f)), vec![moved_there.clone()]);
+        // a form with no digest, as a page from before this one would send, is stale too
+        let mut none = stale;
+        none.digest = String::new();
+        assert_eq!(refused(save(&f.cx, &none)), ("form", "list_changed", None));
+        // loaded again, the form shows the new address, and its save keeps the value
+        let mut reloaded = change(&f.cx, address("shop-api", vec![secret("X-Key", "")], false));
+        reloaded.address = "https://mcp.other.example/mcp".into();
+        save(&f.cx, &reloaded).unwrap();
+        assert_eq!(seen(&handed_to(&f)), vec![moved_there]);
+    }
+
+    // ---- the folders agents work in ---------------------------------------------------------------------------------------
+
+    /// The made-up Mac's search, which also finds any absolute path to a file that is there, as `runnable_here` does.
+    fn finds_files(f: &mut Fixture) {
+        f.cx.runnable = Box::new(|p| match p {
+            "npx" => Some(PathBuf::from(NPX)),
+            "/usr/local/bin/shop-mcp" => Some(PathBuf::from(p)),
+            _ => Some(PathBuf::from(p)).filter(|p| p.is_absolute() && p.is_file()),
+        });
+    }
+
+    /// A program server with one secret that runs the file at `path`.
+    fn program_at(name: &str, path: &Path) -> Draft {
+        let mut d = program(name, vec![secret("SHOP_KEY", KEY)]);
+        d.program = path.to_str().unwrap().into();
+        d.args = vec![];
+        d
+    }
+
+    /// A file at `path`, its folders made.
+    fn file_at(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\n").unwrap();
+    }
+
+    fn withheld_now(f: &Fixture) -> Vec<(String, Option<&'static str>)> {
+        list(&f.cx).servers.into_iter().map(|s| (s.name, s.withheld)).collect()
+    }
+
+    /// The lead's call on CodeRabbit's second review of #321 (thread 1174): a program inside a folder an agent works in could be
+    /// rewritten by that agent, and the seal names its path, not what the file holds, so it cannot vouch for what runs. Such a
+    /// server is handed to no session, none of its values leaves the vault, and Settings says why on its row once a session has
+    /// started there. A later session elsewhere, in this copy of the app or after it starts again, still knows the folder.
+    #[test]
+    fn a_program_in_a_folder_an_agent_works_in_is_handed_to_no_session_and_settings_says_so() {
+        let mut f = fixture("agent-folder");
+        finds_files(&mut f);
+        let inside = f.session.join("server.sh");
+        let outside = f.home.join("tools").join("server.sh");
+        file_at(&inside);
+        file_at(&outside);
+        save(&f.cx, &program_at("in-project", &inside)).unwrap();
+        save(&f.cx, &program_at("in-tools", &outside)).unwrap();
+        save(&f.cx, &address("shop-api", vec![secret("X-Key", KEY_2)], false)).unwrap();
+        // no session has started anywhere yet, so no folder is known
+        assert_eq!(withheld_now(&f), vec![("in-project".into(), None), ("in-tools".into(), None), ("shop-api".into(), None)]);
+        assert_eq!(handed_to(&f).names(), vec!["in-tools", "shop-api"]);
+        assert_eq!(*f.keychain.reads.lock().unwrap(), vec!["in-tools/SHOP_KEY", "shop-api/X-Key"], "no value is read for a server held back");
+        assert_eq!(withheld_now(&f), vec![("in-project".into(), Some("agent_folder")), ("in-tools".into(), None), ("shop-api".into(), None)]);
+        let elsewhere = f.home.join("code").join("other");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let mut restarted = made_up_mac(&f.home, &f.keychain);
+        std::mem::swap(&mut restarted.runnable, &mut f.cx.runnable);
+        assert_eq!(hand_over(&restarted, &elsewhere).names(), vec!["in-tools", "shop-api"]);
+    }
+
+    /// The same for a program reached through a link from outside such a folder (its real path is inside), and for a file an
+    /// argument names there, whole or after an option's `=`. A folder an argument names (a filesystem server's root) is the
+    /// server's to read, and is no reason to hold it back.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_linked_from_such_a_folder_or_given_a_file_there_is_held_back_and_one_given_the_folder_is_not() {
+        let mut f = fixture("agent-folder-args");
+        finds_files(&mut f);
+        let script = f.session.join("server.js");
+        file_at(&script);
+        let link = f.home.join("bin").join("shop-mcp");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&script, &link).unwrap();
+        save(&f.cx, &program_at("linked", &link)).unwrap();
+        let named = script.to_str().unwrap().to_string();
+        let with_args = |name: &str, args: Vec<String>| {
+            let mut d = program(name, vec![]);
+            d.args = args;
+            d
+        };
+        save(&f.cx, &with_args("by-name", vec![named.clone()])).unwrap();
+        save(&f.cx, &with_args("by-option", vec![format!("--script={named}")])).unwrap();
+        // a file not there yet, which the agent could put there before the program reads it
+        save(&f.cx, &with_args("not-yet", vec![f.session.join("later").join("server.js").to_str().unwrap().into()])).unwrap();
+        save(&f.cx, &with_args("root", vec!["--root".into(), f.session.to_str().unwrap().into()])).unwrap();
+        let tools = f.home.join("tools").join("server.js");
+        file_at(&tools);
+        save(&f.cx, &with_args("outside", vec![tools.to_str().unwrap().into(), "-y".into(), "--port=8080".into()])).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["root", "outside"]);
+    }
+
+    #[test]
+    fn a_path_is_read_by_its_real_path_as_far_as_it_is_there() {
+        let home = crate::lane::tests::tmp("mcpsrv-real-as-far");
+        let real = home.canonicalize().unwrap();
+        assert_eq!(real_as_far_as_there(&home), real);
+        assert_eq!(real_as_far_as_there(&home.join("not").join("there.js")), real.join("not").join("there.js"));
+        assert_eq!(real_as_far_as_there(&home.join("x").join("..")), home.join("x").join(".."), "a path that ends in `..` is left as it is");
+        assert_eq!(real_as_far_as_there(Path::new("relative/x")), PathBuf::from("relative/x"));
+    }
+
+    /// The app's own folder of lanes, a lane made under a folder the person chose, and the project folder a lane was made from
+    /// are folders agents work in for every session, known from the lanes' records with no session noted before.
+    #[test]
+    fn a_program_in_a_lane_or_the_project_a_lane_was_made_from_is_held_back_from_every_session() {
+        let mut f = fixture("agent-folder-lanes");
+        finds_files(&mut f);
+        let lanes = crate::lane::lanes_dir(&f.home).join("web-app");
+        let chosen = f.home.join("chosen").join("kit-b");
+        let project = f.home.join("code").join("web-app");
+        let tools = f.home.join("tools");
+        for (name, folder) in [("in-lane", lanes.join("kit-a")), ("in-chosen", chosen.clone()), ("in-project", project.clone()), ("in-tools", tools)] {
+            file_at(&folder.join("server.sh"));
+            save(&f.cx, &program_at(name, &folder.join("server.sh"))).unwrap();
+        }
+        let record = crate::lane::Record {
+            v: 1,
+            worktree: chosen.to_string_lossy().into(),
+            repo: project.join(".git").to_string_lossy().into(),
+            project: project.to_string_lossy().into(),
+            prefix: String::new(),
+            branch: "kit/b".into(),
+            base: "main".into(),
+            at: String::new(),
+            made: 0,
+            helper: None,
+        };
+        std::fs::write(lanes.join("kit-b.json"), serde_json::to_string(&record).unwrap()).unwrap();
+        assert_eq!(crate::lane::records(&f.home).len(), 1, "the lane's record is read");
+        let alone = f.home.join("alone");
+        std::fs::create_dir_all(&alone).unwrap();
+        assert_eq!(hand_over(&f.cx, &alone).names(), vec!["in-tools"]);
+    }
+
+    /// A session in the home folder: the folder every program runs in is inside it, so an agent there could put what a program
+    /// loads first (`npx` a package, `python -m` a module) where it runs, and no program is handed, to it or to a later session,
+    /// while the addresses are. Settings says so on each program's row.
+    #[test]
+    fn a_session_in_the_home_folder_holds_back_every_program_since_they_run_inside_it() {
+        let f = fixture("agent-folder-home");
+        four(&f);
+        assert_eq!(hand_over(&f.cx, &f.home).names(), vec!["shop-api", "shop-oauth"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-api", "shop-oauth"]);
+        let shown: Vec<_> = withheld_now(&f).into_iter().map(|(_, w)| w).collect();
+        assert_eq!(shown, vec![Some("agent_folder"), None, None, Some("agent_folder")]);
+    }
+
+    /// The file of folders: each folder once, by its real path, the newest first, at most [`FOLDERS_MAX`], 0600; one that is not
+    /// this account's is read as empty. A session whose folder cannot be noted (it is not there) is handed nothing.
+    #[cfg(unix)]
+    #[test]
+    fn the_folders_agents_work_in_are_kept_once_each_newest_first_and_a_session_not_noted_is_handed_nothing() {
+        let mut f = fixture("folders-file");
+        let (a, b) = (f.home.join("a"), f.home.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        assert!(note_folder(&f.cx, &a) && note_folder(&f.cx, &b) && note_folder(&f.cx, &a));
+        let real = |p: &Path| p.canonicalize().unwrap();
+        assert_eq!(noted_folders(&f.cx), vec![real(&a), real(&b)]);
+        assert_eq!(mode(&dir(&f.home).join(FOLDERS)), 0o600);
+        for i in 0..FOLDERS_MAX + 2 {
+            let each = f.home.join("many").join(i.to_string());
+            std::fs::create_dir_all(&each).unwrap();
+            assert!(note_folder(&f.cx, &each));
+        }
+        let kept: Folders = serde_json::from_str(&std::fs::read_to_string(dir(&f.home).join(FOLDERS)).unwrap()).unwrap();
+        assert_eq!(kept.folders.len(), FOLDERS_MAX);
+        assert_eq!(kept.folders[0], real(&f.home.join("many").join((FOLDERS_MAX + 1).to_string())).to_str().unwrap());
+        // a folder that is not there
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        assert!(!note_folder(&f.cx, &f.home.join("gone")));
+        assert!(hand_over(&f.cx, &f.home.join("gone")).is_empty());
+        assert_eq!(hand_over(&f.cx, &a).names(), vec!["shop-db"]);
+        // a file another account owns is read as empty
+        f.cx.mine = Box::new(|_| false);
+        assert!(noted_folders(&f.cx).is_empty());
     }
 
     #[test]
     fn an_agent_that_already_has_a_server_of_a_name_keeps_its_own() {
         let f = fixture("taken");
         four(&f);
-        let h = hand_over(&f.cx);
+        let h = handed_to(&f);
         let names = |taken: &[String]| h.for_agent(taken).iter().map(|s| s.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&[]), vec!["shop-db", "shop-api", "shop-oauth", "plain"]);
         assert_eq!(names(&["Shop_DB".into(), "PLAIN".into()]), vec!["shop-api", "shop-oauth"]);
@@ -3040,7 +3576,7 @@ mod tests {
     fn claude_code_is_handed_each_server_with_its_values_as_they_are() {
         let f = fixture("claude");
         four(&f);
-        let h = hand_over(&f.cx);
+        let h = handed_to(&f);
         let run = testing::folder(&f.home);
         let entries: Vec<Value> = h.for_agent(&[]).into_iter().map(claude_entry).collect();
         assert_eq!(
@@ -3058,7 +3594,7 @@ mod tests {
     fn an_acp_agent_is_handed_a_program_as_stdio_and_an_address_as_http_with_its_token_as_a_header() {
         let f = fixture("acp");
         four(&f);
-        let h = hand_over(&f.cx);
+        let h = handed_to(&f);
         let run = testing::folder(&f.home);
         let entries: Vec<(bool, Value)> = h.for_agent(&[]).into_iter().map(acp_entry).collect();
         assert_eq!(
@@ -3082,21 +3618,21 @@ mod tests {
         four(&f);
         let run = dir(&f.home).join("run");
         assert!(!run.exists(), "made only when a session is handed a program");
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db", "shop-api", "shop-oauth", "plain"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-db", "shop-api", "shop-oauth", "plain"]);
         assert_eq!(mode(&run), 0o700);
         // a folder found open to others is closed again
         std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-db", "shop-api", "shop-oauth", "plain"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-db", "shop-api", "shop-oauth", "plain"]);
         assert_eq!(mode(&run), 0o700);
         // a link, or a file, in its place: the addresses are handed, and no program
         std::fs::remove_dir(&run).unwrap();
         let elsewhere = f.home.join("elsewhere");
         std::fs::create_dir_all(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &run).unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-api", "shop-oauth"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-api", "shop-oauth"]);
         std::fs::remove_file(&run).unwrap();
         std::fs::write(&run, "not a folder").unwrap();
-        assert_eq!(hand_over(&f.cx).names(), vec!["shop-api", "shop-oauth"]);
+        assert_eq!(handed_to(&f).names(), vec!["shop-api", "shop-oauth"]);
     }
 
     /// The script a program is started through for Claude Code and an ACP agent, run for real: the program runs in the folder
@@ -3170,9 +3706,9 @@ mod tests {
         // a secret named like the app's first name, and a header, beside the four
         save(&f.cx, &program("own-name", vec![secret("MANUT_MCP_1", "made-up-own-0004")])).unwrap();
         four(&f);
-        let h = hand_over(&f.cx);
+        let h = handed_to(&f);
         // the session's environment already has MANUT_MCP_2
-        let c = for_codex(&h.for_agent(&[]), &|n| n == "MANUT_MCP_2");
+        let c = for_codex(&h.for_agent(&[]), &|n| n == "MANUT_MCP_2", CODEX_ENV_ROOM);
         let settings = serde_json::to_string(&c.config).unwrap();
         for value in [KEY, KEY_2, TOKEN, "made-up-own-0004"] {
             assert!(!settings.contains(value), "{value} is in the settings: {settings}");
@@ -3219,7 +3755,7 @@ mod tests {
         };
         let short = Handed { name: "short".into(), how: How::Address { url: "https://mcp.shop.example/mcp".into(), headers: Vec::new(), bearer: Some(Zeroizing::new(TOKEN.into())) } };
         let h = HandOver::of(&home, vec![full("full-a", 'a'), full("full-b", 'b'), full("full-c", 'c'), short]);
-        let c = for_codex(&h.for_agent(&[]), &|_| false);
+        let c = for_codex(&h.for_agent(&[]), &|_| false, CODEX_ENV_ROOM);
         assert_eq!(c.left, ["full-b", "full-c"]);
         let servers: Vec<&String> = c.config.keys().filter(|k| k.starts_with("mcp_servers.")).collect();
         assert_eq!(servers, ["mcp_servers.full-a", "mcp_servers.short"]);
@@ -3232,6 +3768,53 @@ mod tests {
         // each value handed is still set to nothing for the commands Codex's agent runs, and none left out is named there
         assert_eq!(c.config.len(), 2 + c.env.len());
         assert!(c.env.iter().all(|(k, _)| c.config.contains_key(&format!("shell_environment_policy.set.{k}"))));
+    }
+
+    /// Codex starts with what it inherits from the app and its command line as well as the app's values, all in one `ARG_MAX`.
+    /// The values keep their quarter while the rest leaves it; an environment that leaves less gives them only what is left, and
+    /// the servers that no longer fit are named; one that leaves nothing hands no server with a value.
+    #[test]
+    fn a_codex_chat_counts_what_it_inherits_and_its_command_line_before_it_gives_the_values_room() {
+        let os = std::ffi::OsStr::new;
+        let words = [os("/opt/made-up/bin/codex"), os("app-server")];
+        let small = [(os("HOME"), os("/Users/made-up")), (os("PATH"), os("/usr/bin:/bin"))];
+        let ptr = std::mem::size_of::<usize>();
+        let line = exec_bytes(words, small);
+        let each_word: usize = words.iter().map(|w| w.len() + 1 + ptr).sum();
+        let each_var: usize = small.iter().map(|(k, v)| k.len() + v.len() + 2 + ptr).sum();
+        assert_eq!(line, each_word + each_var);
+        // a mebibyte with a small environment: the values keep their 256 KiB
+        assert_eq!(codex_room(line, 1 << 20), CODEX_ENV_ROOM);
+        // an inherited environment of 900 KiB leaves less than that, and the room is what it leaves
+        let big = "x".repeat(900 * 1024);
+        let inherited = exec_bytes(words, small.into_iter().chain([(os("BIG_INHERITED"), os(&big))]));
+        let room = codex_room(inherited, 1 << 20);
+        assert_eq!(room, (1 << 20) - inherited - EXEC_SLACK);
+        assert!(room < CODEX_ENV_ROOM);
+        // and with that room, the servers that fit go in and the rest are named
+        let home = crate::lane::tests::tmp("mcpsrv-codex-inherited");
+        let server = |name: &str| Handed {
+            name: name.into(),
+            how: How::Program {
+                program: "/usr/local/bin/shop-mcp".into(),
+                args: Vec::new(),
+                env: (0..4).map(|i| (format!("K{i}"), Zeroizing::new("v".repeat(MAX_VALUE)))).collect(),
+                folder: testing::folder(&home),
+            },
+        };
+        let h = HandOver::of(&home, (0..6).map(|i| server(&format!("s{i}"))).collect());
+        let roomy = for_codex(&h.for_agent(&[]), &|_| false, CODEX_ENV_ROOM);
+        assert!(roomy.left.is_empty(), "six servers of 32 KiB fit in 256 KiB");
+        let squeezed = for_codex(&h.for_agent(&[]), &|_| false, room);
+        let took: usize = squeezed.env.iter().map(|(k, v)| k.len() + v.len() + 2 + ptr).sum();
+        let one = 4 * (MAX_VALUE + "MANUT_MCP_32".len() + 2 + ptr);
+        assert!(took <= room && room - took < one, "as many as fit: {took} of {room}");
+        let kept = 6 - squeezed.left.len();
+        assert!(kept > 0 && kept < 6, "{:?}", squeezed.left);
+        assert_eq!(squeezed.left, (kept..6).map(|i| format!("s{i}")).collect::<Vec<_>>(), "the first ones go, in the list's order");
+        // an environment that already fills `ARG_MAX` leaves no room, and no server with a value goes
+        assert_eq!(codex_room(1 << 20, 1 << 20), 0);
+        assert_eq!(for_codex(&h.for_agent(&[]), &|_| false, 0).left.len(), 6);
     }
 
     /// The script Codex starts a program through, run for real: the program gets each value under its own name, none of the
@@ -3257,7 +3840,7 @@ mod tests {
                 },
             }],
         );
-        let c = for_codex(&h.for_agent(&[]), &|_| false);
+        let c = for_codex(&h.for_agent(&[]), &|_| false, CODEX_ENV_ROOM);
         let entry = &c.config["mcp_servers.stub"];
         let words: Vec<String> = entry["args"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect();
         // as Codex starts it: in the folder `cwd` names, with a few of its own variables and the ones `env_vars` names

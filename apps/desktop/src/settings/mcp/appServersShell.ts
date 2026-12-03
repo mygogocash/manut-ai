@@ -36,14 +36,19 @@ export interface AppServer {
   /** When it was added and last changed, in seconds since 1970. */
   added: number;
   changed: number;
-  /** Why no agent gets it until it is saved again, when the shell can tell from the list alone (`mcp_servers::Shown::withheld`). */
+  /** Why no agent gets it, when the shell can tell from the list alone (`mcp_servers::Shown::withheld`). */
   withheld?: Withheld;
+  /** What the server is now, as the shell last saved it (`mcp_servers::Shown::digest`): an Edit form sends it back with its save, and the
+   *  shell refuses a save from a form loaded before another copy of the app changed the server (`form.list_changed`). Not a secret. */
+  digest: string;
 }
 
 /** `reference`: its program or an argument holds `${`, as slice a allowed. `changed`: its program, arguments or address are not the ones its
- *  values were saved for here, so it was changed outside the app. `earlier`: saved by slice a, before each value was sealed to its server. */
-export type Withheld = "reference" | "changed" | "earlier";
-const WITHHELD: readonly Withheld[] = ["reference", "changed", "earlier"];
+ *  values were saved for here, so it was changed outside the app. `earlier`: saved by slice a, before each value was sealed to its server.
+ *  `agent_folder`: its program, a file an argument names, or the folder programs run in is inside a folder an agent works in (a project a
+ *  session started in, a lane), where that agent could rewrite what runs; it is handed on again once it is moved out. */
+export type Withheld = "reference" | "changed" | "earlier" | "agent_folder";
+const WITHHELD: readonly Withheld[] = ["reference", "changed", "earlier", "agent_folder"];
 
 /** The whole list (`mcp_servers::Listing`). */
 export interface AppServersList {
@@ -65,6 +70,8 @@ export interface AppSecretIn {
 /** A server to add or change (`mcp_servers::Draft`). `adding` says which. */
 export interface AppDraft {
   adding: boolean;
+  /** For a change, the server's `digest` as the form was loaded with it; empty for an addition. */
+  digest: string;
   name: string;
   kind: ServerKind;
   program: string;
@@ -126,8 +133,9 @@ function readServer(raw: unknown): AppServer | null {
     on: r.on === true,
     added: count(r.added),
     changed: count(r.changed),
-    // one of the three codes the page has words for, or none
+    // one of the codes the page has words for, or none
     ...withheldOf(r.withheld),
+    digest: typeof r.digest === "string" && /^[0-9a-f]{64}$/.test(r.digest) ? r.digest : "",
   };
 }
 
@@ -206,11 +214,15 @@ export interface MockGlobals {
 }
 
 /** A shell of the page's own, keeping the list in `g.__manutAppServers`. It does what the real one does with the list (an empty value keeps a
- *  kept one, a new secret needs a value, a name is new) and keeps no value at all, so nothing it answers could carry one. */
+ *  kept one, a new secret needs a value, a name is new, a form loaded before the server last changed is stale) and keeps no value at all, so
+ *  nothing it answers could carry one. A server a spec lists without a `digest` has the empty one. */
 export function mockAppServersShell(g: MockGlobals): AppServersShell {
   const m: MockState = (g.__manutAppServers ??= { list: { available: true, readable: true, keychain: true, servers: [] }, calls: [] });
   const refuse = (field: RefusalField, why: string, named?: string): Outcome => ({ ok: false, refusal: { field, why, ...(named ? { with: named } : {}) } });
-  const answer = (): Outcome => ({ ok: true, list: structuredClone(m.list) });
+  const digestOf = (s: AppServer): string => (typeof s.digest === "string" ? s.digest : "");
+  const answer = (): Outcome => ({ ok: true, list: structuredClone({ ...m.list, servers: m.list.servers.map((s) => ({ ...s, digest: digestOf(s) })) }) });
+  // each save gives the server a new digest, as the shell's new save generation does
+  let saves = 0;
   const refused = (): Outcome | null => {
     const r = m.refuse;
     m.refuse = undefined;
@@ -234,6 +246,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       const at = m.list.servers.findIndex((s) => s.name === draft.name);
       if (draft.adding && at >= 0) return refuse("name", "listed");
       if (!draft.adding && at < 0) return refuse("form", "not_listed");
+      if (!draft.adding && draft.digest !== digestOf(m.list.servers[at]!)) return refuse("form", "list_changed");
       // a header cannot take the name of the bearer token's one secret, as the shell's `check_secret_names` has it
       if (draft.kind === "address" && !draft.bearer) {
         const reserved = draft.secrets.findIndex((s) => s.name.toLowerCase() === "bearer");
@@ -262,6 +275,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
         on: old ? old.on : true,
         added: old ? old.added : now,
         changed: now,
+        digest: (++saves).toString(16).padStart(64, "0"),
       };
       if (at >= 0) m.list.servers[at] = next;
       else m.list.servers.push(next);

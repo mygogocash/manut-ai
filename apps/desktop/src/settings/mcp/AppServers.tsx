@@ -475,7 +475,18 @@ export function AppServers({ project }: { project: string }) {
         setLine(null);
         void run(
           () => shell.save(toDraft(form), project),
-          setRefusal,
+          (r) => {
+            if (r.field !== "form" || r.why !== "list_changed") {
+              setRefusal(r);
+              return;
+            }
+            // The form was opened before another window of the app changed this server, and the shell kept nothing of it. The form
+            // closes, the page says why, and the list is read again, so the person opens the server as it is now.
+            setForm(null);
+            setRefusal(null);
+            setLine(r);
+            void run(() => shell.list(), setLine, () => undefined);
+          },
           () => {
             setForm(null);
             setRefusal(null);

@@ -116,6 +116,7 @@ export const ss = {
   "ss.mcpLaneFiles": "Not started in this lane: {names}. It runs files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder.",
   // Manut AI's own servers a chat was not handed because there was no room for them as its agent started (agent_chat/live.rs, `left_note`)
   "ss.mcpAppLeft": "Not handed to this chat: {names}. Its agent had no room left for them when it started. Turn off servers you do not need in Settings › MCP and Skills.",
+  "ss.mcpAppUnwritten": "Not handed to this chat: {names}. The app could not get them ready for it, which it never does for a chat in your home folder. Open the chat in a project folder to use them.",
   "ss.notes.read": "Read this project's {names}.",
   "ss.notes.left": "Left out: {items}.",
   "ss.notes.more": "{n} more",

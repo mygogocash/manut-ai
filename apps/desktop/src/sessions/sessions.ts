@@ -114,6 +114,7 @@ const SERVERS_NOTES = new Map<string, Key>([
   ["mcp_differs", "ss.mcpDiffers"],
   ["mcp_lane_files", "ss.mcpLaneFiles"],
   ["mcp_app_left", "ss.mcpAppLeft"],
+  ["mcp_app_unwritten", "ss.mcpAppUnwritten"],
 ]);
 
 /** `pulls`: the Tasks host a chat's own pull request is read through (item 100, code/chatPull.ts); none reads nothing. `clock`: the
@@ -797,7 +798,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         }
         // a lane's MCP server whose entry is not the one the person approved was not started (acp_mcp.rs, item 89): its names
         // and one that would run the lane's own files, which the lane's agent can change (acp_mcp.rs, item 114); and Manut AI's
-        // own servers the chat had no room for (`left_note` in agent_chat/live.rs)
+        // own servers the chat had no room for (`left_note` in agent_chat/live.rs), or whose file could not be written (`unwritten_note`)
         const serversWord = typeof ev.kind === "string" ? SERVERS_NOTES.get(ev.kind) : undefined;
         if (serversWord && Array.isArray(ev.names)) {
           const key = keys.get(id);

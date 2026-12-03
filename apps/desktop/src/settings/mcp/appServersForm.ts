@@ -14,6 +14,8 @@ export interface SecretRow {
 export interface FormState {
   /** Adding a server, or changing one. */
   adding: boolean;
+  /** For a change, what the server was when the form opened (`AppServer.digest`), sent back with the save; empty for an addition. */
+  digest: string;
   name: string;
   kind: ServerKind;
   program: string;
@@ -28,15 +30,16 @@ export interface FormState {
   kept: { names: readonly string[]; bearer: boolean };
 }
 
-export const emptyForm = (): FormState => ({ adding: true, name: "", kind: "program", program: "", args: "", address: "", bearer: false, secrets: [], kept: { names: [], bearer: false } });
+export const emptyForm = (): FormState => ({ adding: true, digest: "", name: "", kind: "program", program: "", args: "", address: "", bearer: false, secrets: [], kept: { names: [], bearer: false } });
 
 /** The form for changing `s`: everything it holds but the values of its secrets, which the page never has. A server held back because it was
  *  changed outside the app or saved by an earlier version has no value the shell will keep (its seal is not this entry's), so none shows as kept
- *  and the person types each again. */
+ *  and the person types each again. One held back for where its program is (`agent_folder`) keeps its values. */
 export function formFrom(s: AppServer): FormState {
   const sealed = s.withheld !== "changed" && s.withheld !== "earlier";
   return {
     adding: false,
+    digest: s.digest,
     name: s.name,
     kind: s.kind,
     program: s.program,
@@ -72,6 +75,7 @@ export function toDraft(f: FormState): AppDraft {
   const bearer = !program && f.bearer;
   return {
     adding: f.adding,
+    digest: f.adding ? "" : f.digest,
     name: f.name.trim(),
     kind: f.kind,
     program: program ? f.program.trim() : "",
@@ -141,6 +145,7 @@ export const REFUSAL_CODES = [
   ["form", "too_many"],
   ["form", "too_big"],
   ["form", "not_listed"],
+  ["form", "list_changed"],
   ["form", "keychain"],
   ["form", "file"],
   ["form", "failed"],

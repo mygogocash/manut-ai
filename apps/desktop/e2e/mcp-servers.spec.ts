@@ -58,7 +58,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<v
 
 type Call = {
   op: string;
-  draft?: { adding: boolean; name: string; kind: string; program: string; args: string[]; address: string; bearer: boolean; secrets: { name: string; value: string }[] };
+  draft?: { adding: boolean; digest: string; name: string; kind: string; program: string; args: string[]; address: string; bearer: boolean; secrets: { name: string; value: string }[] };
   project?: string;
   name?: string;
   on?: boolean;
@@ -165,7 +165,7 @@ test("adds a program with a secret: the value goes to the shell in one save, in 
   await expect(row).toContainText("Secret values: SHOP_KEY");
   await expect(page.getByTestId("app-switch-shop-db")).toHaveAttribute("aria-checked", "true");
   // the shell got the value once, with the arguments a line each, and nothing it sent back holds it
-  expect(await saves(page)).toEqual([{ adding: true, name: "shop-db", kind: "program", program: "npx", args: ["-y", "shop-mcp"], address: "", bearer: false, secrets: [{ name: "SHOP_KEY", value: SECRET }] }]);
+  expect(await saves(page)).toEqual([{ adding: true, digest: "", name: "shop-db", kind: "program", program: "npx", args: ["-y", "shop-mcp"], address: "", bearer: false, secrets: [{ name: "SHOP_KEY", value: SECRET }] }]);
   expect(JSON.stringify(await standInList(page))).not.toContain(SECRET);
   expect(await page.content()).not.toContain(SECRET);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain(SECRET);
@@ -197,7 +197,7 @@ test("adds an address with one bearer token, and its row shows the host alone, n
   await expect(page.getByTestId("app-servers")).not.toContainText(IN_THE_PATH);
   await expect(page.getByTestId("app-servers")).not.toContainText("api_key");
   expect(await saves(page)).toEqual([
-    { adding: true, name: "shop-api", kind: "address", program: "", args: [], address: `https://mcp.shop.example:8443/mcp?api_key=${IN_THE_PATH}`, bearer: true, secrets: [{ name: "bearer", value: TOKEN }] },
+    { adding: true, digest: "", name: "shop-api", kind: "address", program: "", args: [], address: `https://mcp.shop.example:8443/mcp?api_key=${IN_THE_PATH}`, bearer: true, secrets: [{ name: "bearer", value: TOKEN }] },
   ]);
   expect(await page.content()).not.toContain(TOKEN);
 });
@@ -304,7 +304,11 @@ test("Edit holds a kept value as Kept and leaves it when its field is empty, a t
   await form.getByTestId("app-f-args").fill("-y\nshop-mcp\n--read-only");
   await form.getByTestId("app-f-save").click();
   await expect(page.getByTestId("app-form")).toHaveCount(0);
-  expect(await saves(page)).toEqual([{ adding: false, name: "shop-db", kind: "program", program: "npx", args: ["-y", "shop-mcp", "--read-only"], address: "", bearer: false, secrets: [{ name: "SHOP_KEY", value: "" }] }]);
+  // the server came with no digest from the stand-in, so the form sends back the empty one it was loaded with
+  expect(await saves(page)).toEqual([{ adding: false, digest: "", name: "shop-db", kind: "program", program: "npx", args: ["-y", "shop-mcp", "--read-only"], address: "", bearer: false, secrets: [{ name: "SHOP_KEY", value: "" }] }]);
+  // the save gave it a digest, which the next form sends back
+  const saved = (await standInList(page)) as { servers: { digest: string }[] };
+  expect(saved.servers[0]!.digest).toMatch(/^[0-9a-f]{64}$/);
   // still kept, and a typed value replaces it: the tag goes while one is typed
   await page.getByTestId("app-edit-shop-db").click();
   await expect(form.getByTestId("app-secret-kept-0")).toBeVisible();
@@ -313,6 +317,7 @@ test("Edit holds a kept value as Kept and leaves it when its field is empty, a t
   await form.getByTestId("app-f-save").click();
   await expect(page.getByTestId("app-form")).toHaveCount(0);
   expect((await saves(page))[1]!.secrets).toEqual([{ name: "SHOP_KEY", value: REPLACEMENT }]);
+  expect((await saves(page))[1]!.digest).toBe(saved.servers[0]!.digest);
   expect(JSON.stringify(await standInList(page))).not.toContain(REPLACEMENT);
   expect(await page.content()).not.toContain(REPLACEMENT);
   // a server that has no value kept for a secret says so on its row, and the form asks for one
@@ -320,6 +325,37 @@ test("Edit holds a kept value as Kept and leaves it when its field is empty, a t
   await form.getByTestId("app-f-add-secret").click();
   await form.getByTestId("app-secret-name-1").fill("NEW_KEY");
   await expect(form.getByTestId("app-secret-kept-1")).toHaveCount(0);
+});
+
+// The lead's call on CodeRabbit's second review of #321: a form loaded before another window of the app saved the same server would seal the
+// value that window saved for its new address to the address the form still shows. The shell refuses that save; the page closes the form, says
+// why above the list, and reads the list again, so the next Edit opens the server as it is now and saves.
+test("a save from a form loaded before another window saved the server is refused, and the page shows the list as it is now", async ({ page }) => {
+  await start(page, { servers: list(SHOP_API) });
+  await openSettings(page, "mcp");
+  await page.getByTestId("app-edit-shop-api").click();
+  const form = page.getByTestId("app-form");
+  await form.getByTestId("app-f-address").fill("https://mcp.shop.example/v2");
+  // meanwhile another window moves the server and saves it, which gives it a new digest
+  await page.evaluate(() => {
+    const s = (window as unknown as { __manutAppServers: { list: { servers: { address: string; digest: string }[] } } }).__manutAppServers.list.servers[0]!;
+    s.address = "https://mcp.elsewhere.example/mcp";
+    s.digest = "e".repeat(64);
+  });
+  await form.getByTestId("app-f-save").click();
+  await expect(page.getByTestId("app-form")).toHaveCount(0);
+  await expect(page.getByTestId("app-servers-line")).toHaveText(
+    "This server was changed in another window of the app after you opened it, so nothing was saved. The list now shows it as it is: choose Edit to make your change again.",
+  );
+  await expect(page.getByTestId("app-server-shop-api")).toContainText("mcp.elsewhere.example");
+  expect((await calls(page)).map((c) => c.op)).toEqual(["list", "save", "list"]);
+  // opened again, the form holds the server as it is now, and its save goes through
+  await page.getByTestId("app-edit-shop-api").click();
+  await expect(form.getByTestId("app-f-address")).toHaveValue("https://mcp.elsewhere.example/mcp");
+  await form.getByTestId("app-f-save").click();
+  await expect(page.getByTestId("app-form")).toHaveCount(0);
+  expect((await saves(page)).map((d) => d.digest)).toEqual(["", "e".repeat(64)]);
+  await expect(page.getByTestId("app-servers-line")).toHaveCount(0);
 });
 
 test("each row says which agents get it, the switch turns a server off for every agent, and Remove asks once; a refusal leaves the server and says why", async ({ page }) => {

@@ -6,6 +6,7 @@
 use super::*;
 use super::subagents::{START_DEADLINE, exit_turn_end, exit_why, no_chat_mode, protocol_lines, refused_chat_mode};
 use super::codex::Codex;
+use std::ffi::OsStr;
 use zeroize::Zeroizing;
 
 // ---------------------------------------------------------------------------------------------
@@ -247,14 +248,15 @@ where
 /// list that is on (`app`, slice b), and, for a chat that starts as an added account, the person's own Claude Code servers
 /// (item 261). The file is named on `argv`, and it goes when the chat ends, which the sink that comes back sees, or with that
 /// sink when the start is refused after this. With no server to hand over, `argv` and the sink come back as they were. Never
-/// `--strict-mcp-config`: the chat keeps every server it would load. Also the names of the app's servers the file had no room
-/// for, which the chat says ([`left_note`]).
+/// `--strict-mcp-config`: the chat keeps every server it would load. Also the notes the chat says of the app's servers it was
+/// not handed: those the file had no room for ([`left_note`]), and those of a file that could not be written ([`unwritten_note`]);
+/// the first comes back as names, for a Codex chat's to join it.
 #[allow(clippy::too_many_arguments)]
-fn with_servers<F>(agent_id: &str, cwd: &Path, account_env: &[(String, String)], env: &[(String, String)], app: &crate::mcp_servers::HandOver, through_cmd: bool, argv: &mut Vec<OsString>, mut sink: F) -> (impl FnMut(ChatOut) + Send + 'static, Vec<String>)
+fn with_servers<F>(agent_id: &str, cwd: &Path, account_env: &[(String, String)], env: &[(String, String)], app: &crate::mcp_servers::HandOver, through_cmd: bool, argv: &mut Vec<OsString>, mut sink: F) -> (impl FnMut(ChatOut) + Send + 'static, Vec<String>, Option<Value>)
 where
     F: FnMut(ChatOut) + Send + 'static,
 {
-    let (mut file, left) = crate::accounts::session_mcp(agent_id, cwd, account_env, env, app);
+    let crate::accounts::SessionMcp { mut file, left, unwritten } = crate::accounts::session_mcp(agent_id, cwd, account_env, env, app);
     if let Some(f) = file.as_mut() {
         f.join(argv, through_cmd);
     }
@@ -264,7 +266,7 @@ where
         }
         sink(out)
     };
-    (sink, left)
+    (sink, left, unwritten_note(&unwritten))
 }
 
 /// The chat's one line naming the app's own servers it was not handed for lack of room: in Claude Code's file
@@ -272,6 +274,26 @@ where
 /// never a value. `None` when every one was handed.
 fn left_note(left: &[String]) -> Option<Value> {
     (!left.is_empty()).then(|| json!({"kind": "mcp_app_left", "names": left}))
+}
+
+/// The chat's one line naming the app's own servers it was not handed because Claude Code's file for them could not be written
+/// ([`crate::accounts::SessionMcp::unwritten`]): names alone, never a value or a path. `None` when there were none.
+fn unwritten_note(unwritten: &[String]) -> Option<Value> {
+    (!unwritten.is_empty()).then(|| json!({"kind": "mcp_app_unwritten", "names": unwritten}))
+}
+
+/// The room a Codex chat's environment has for the app's values within `arg_max` ([`crate::mcp_servers::codex_room`]), with what
+/// Codex starts with anyway counted as [`command_for`] will start it: its command line `words`, the app's own environment
+/// `inherited` less every name the start sets, `PATH` as `path_env`, and the session's variables `env`.
+fn codex_room(words: &[OsString], path_env: &OsStr, env: &[(String, String)], inherited: &[(OsString, OsString)], arg_max: usize) -> usize {
+    let set = |k: &OsStr| k == "PATH" || env.iter().any(|(n, _)| OsStr::new(n) == k);
+    let vars = inherited
+        .iter()
+        .filter(|(k, _)| !set(k))
+        .map(|(k, v)| (k.as_os_str(), v.as_os_str()))
+        .chain([(OsStr::new("PATH"), path_env)])
+        .chain(env.iter().map(|(k, v)| (OsStr::new(k), OsStr::new(v))));
+    crate::mcp_servers::codex_room(crate::mcp_servers::exec_bytes(words.iter().map(OsString::as_os_str), vars), arg_max)
 }
 
 /// The names a session of `agent_id` about to start in `cwd` with the variables `env` already has servers under
@@ -435,6 +457,9 @@ impl ChatSessions {
         // 157): a looser mode must never follow a conversation into a new folder. Asking `start_mode` for none gives the careful
         // mode the same way a chat started without one gets it (item 89), so the fork has no path of its own to a looser mode.
         let mode = start_mode(agent_id, if fork { None } else { mode })?;
+        // The chat's folder is one its agent can change files in, whichever agent it is: noted beside the app's MCP list, whose
+        // programs are never handed on from such a folder (`mcp_servers::agent_folders`).
+        crate::mcp_servers::worked_in_here(cwd);
         // an agent the person added on Settings › Agents and confirmed on its card: read and checked again now
         if agent(agent_id).is_none() {
             if let Some(c) = crate::custom_agents::lookup(agent_id) {
@@ -480,12 +505,20 @@ impl ChatSessions {
         // The app's own MCP servers that are on (mcp_servers.rs, slice b), each checked again and its values read now, for an
         // agent that is handed them; a name the agent already has a server under keeps its own. Claude Code gets them in its
         // file (below). Codex gets them in its threads' settings by name alone, and their values only in its own environment,
-        // each under a variable the app names (`mcp_servers::for_codex`), as many as Codex can still be started with; the
-        // chat names the ones left out (`left_note`).
-        let app = self.app_servers_for(agent_id);
+        // each under a variable the app names (`mcp_servers::for_codex`), as many as Codex can still be started with once its
+        // command line and every other variable it starts with are counted (`codex_room`); the chat names the ones left out
+        // (`left_note`). The program and the person's own arguments are read first for that.
+        let app = self.app_servers_for(agent_id, cwd);
+        let (mut argv, path_env) = crate::sessions::launch_with(agent_id, mine)?;
+        let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
+        // the person's own arguments (Settings › Providers): checked here, and added last of all below
+        let extra = crate::providers::extra_args(agent_id, mine, through_cmd)?;
         let codex_servers = if agent_id == "codex" && !app.is_empty() {
             let used = |n: &str| env.iter().any(|(k, _)| k == n);
-            crate::mcp_servers::for_codex(&app.for_agent(&taken_names("codex", &app, cwd, &env)), &used)
+            let words: Vec<OsString> = argv.iter().cloned().chain(args.iter().map(OsString::from)).chain(extra.iter().cloned()).collect();
+            let inherited: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+            let room = codex_room(&words, &path_env, &env, &inherited, crate::mcp_servers::arg_max());
+            crate::mcp_servers::for_codex(&app.for_agent(&taken_names("codex", &app, cwd, &env)), &used, room)
         } else {
             crate::mcp_servers::ForCodex::default()
         };
@@ -501,8 +534,6 @@ impl ChatSessions {
             (None, Some(m)) if agent_id == "codex" => Box::new(Codex::new(&cwd.to_string_lossy(), thread).forking(fork).starting_in(m).with_servers(codex_servers.config.clone())) as Box<dyn Adapter>,
             _ => adapter_for(agent_id, &cwd.to_string_lossy(), thread).ok_or("no chat adapter")?,
         };
-        let (mut argv, path_env) = crate::sessions::launch_with(agent_id, mine)?;
-        let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
         let program = argv.clone();
         if let Some(path) = unrecognized_program(agent_id) {
             adapter = Unrecognized::wrap(adapter, agent_id, &path);
@@ -529,8 +560,6 @@ impl ChatSessions {
         if let Some(dir) = files.filter(|_| agent_id == "claude") {
             argv.extend(add_dir_args(&argv[0], dir));
         }
-        // the person's own arguments (Settings › Providers): checked here, and added last of all below
-        let extra = crate::providers::extra_args(agent_id, mine, through_cmd)?;
         // The project's own instructions (item 93, crate::project_notes): the switches that keep a project's files from
         // acting also keep Claude Code and OpenCode from reading them, so the app reads them as plain text and hands them
         // over as text appended to the system prompt, in a file of its own that goes when the chat ends (or now, when the
@@ -606,10 +635,11 @@ impl ChatSessions {
         // person added to their own Claude Code (item 261), which live in a file Claude Code rewrites while it runs, which no
         // account shares. They go in a file of the app's own for this chat, named on the command line, which goes when the
         // chat ends, or with the sink when the start is refused below.
-        let (sink, mut left) = with_servers(agent_id, cwd, account_env, &env, &app, through_cmd, &mut argv, sink);
+        let (sink, mut left, unwritten) = with_servers(agent_id, cwd, account_env, &env, &app, through_cmd, &mut argv, sink);
         left.extend(codex_servers.left.iter().cloned());
-        // what the chat says once it runs: the project's files its agent was told, and the app's servers it had no room for
-        let said: Vec<Value> = note.into_iter().chain(left_note(&left)).collect();
+        // what the chat says once it runs: the project's files its agent was told, the app's servers it had no room for, and
+        // those whose file could not be written
+        let said: Vec<Value> = note.into_iter().chain(left_note(&left)).chain(unwritten).collect();
         // The person's arguments go after every one the app adds, computer use's included: an option of theirs that
         // wants a value and was given none then has nothing of the app's to take for it.
         argv.extend(extra);
@@ -658,13 +688,13 @@ impl ChatSessions {
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from)
     }
 
-    /// The app's own MCP servers that are on, read and checked now ([`crate::mcp_servers::hand_over_from`]), for a chat of
-    /// `agent_id` that is handed them: Claude Code, Codex, and an ACP agent of the generic list (`acp_agents.rs`); a custom
-    /// agent's start asks for them itself. Any other agent (Grok, OpenCode, oh-my-pi, DeepSeek Harness) is handed none, and
-    /// nothing of the list or the keychain is read for it.
-    fn app_servers_for(&self, agent_id: &str) -> crate::mcp_servers::HandOver {
+    /// The app's own MCP servers that are on, read and checked now ([`crate::mcp_servers::hand_over_from`]) for a chat about to
+    /// start in `cwd`, of `agent_id` that is handed them: Claude Code, Codex, and an ACP agent of the generic list
+    /// (`acp_agents.rs`); a custom agent's start asks for them itself. Any other agent (Grok, OpenCode, oh-my-pi, DeepSeek
+    /// Harness) is handed none, and nothing of the list or the keychain is read for it.
+    fn app_servers_for(&self, agent_id: &str, cwd: &Path) -> crate::mcp_servers::HandOver {
         if matches!(agent_id, "claude" | "codex") || crate::acp_agents::entry(agent_id).is_some() {
-            crate::mcp_servers::hand_over_from(self.app_servers.as_ref())
+            crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd)
         } else {
             crate::mcp_servers::HandOver::default()
         }
@@ -713,7 +743,7 @@ impl ChatSessions {
         // a coding chat is (item 261). Its folder is Buddy's own, where there is normally no local scope, so the person's are
         // their user-scope servers. Buddy's chat has no line for a note of the shell's, so one the file had no room for is
         // left out without one (`docs/decisions/2026-12-03-mcp-servers.md`).
-        let (sink, _left) = with_servers("claude", cwd, account_env, &env, &self.app_servers_for("claude"), through_cmd, &mut argv, sink);
+        let (sink, _left, _unwritten) = with_servers("claude", cwd, account_env, &env, &self.app_servers_for("claude", cwd), through_cmd, &mut argv, sink);
         let started = self.spawn(argv, cwd, Some(path_env), &env, adapter, sink);
         self.bind_computer(computer.as_deref(), &started);
         started
@@ -735,7 +765,7 @@ impl ChatSessions {
             Some(_) => return Err("not a conversation id".into()),
             None => None,
         };
-        let mcp = crate::acp_mcp::for_session(cwd).with_app(&crate::mcp_servers::hand_over_from(self.app_servers.as_ref()), &[]);
+        let mcp = crate::acp_mcp::for_session(cwd).with_app(&crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd), &[]);
         let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(mcp));
         let (argv, path_env) = crate::custom_agents::launch_here(c, dirs)?;
         self.spawn(argv, cwd, Some(path_env), account_env, adapter, sink)
@@ -2045,16 +2075,17 @@ mod tests {
         let counted = read.clone();
         let home = std::env::temp_dir();
         let mut c = ChatSessions::default();
-        c.app_servers = Some(Arc::new(move || {
+        let list_home = home.clone();
+        c.app_servers = Some(Arc::new(move |_: &Path| {
             counted.fetch_add(1, Ordering::SeqCst);
-            crate::mcp_servers::testing::list(&home, "/usr/local/bin/shop-mcp", true)
+            crate::mcp_servers::testing::list(&list_home, "/usr/local/bin/shop-mcp", true)
         }));
         for agent in ["claude", "codex", "gemini", "qwen", "kimi", "copilot", "cline", "cursor-agent", "agy"] {
-            assert_eq!(c.app_servers_for(agent).names(), ["shop-db", "shop-api"], "{agent}");
+            assert_eq!(c.app_servers_for(agent, &home).names(), ["shop-db", "shop-api"], "{agent}");
         }
         let handed = read.load(Ordering::SeqCst);
         for agent in ["grok", "opencode", "omp", "omo", "pi", "dsh", "kiro", "not-an-agent"] {
-            assert!(c.app_servers_for(agent).is_empty(), "{agent}");
+            assert!(c.app_servers_for(agent, &home).is_empty(), "{agent}");
         }
         assert_eq!(read.load(Ordering::SeqCst), handed, "the list was read for an agent that is handed none of it");
     }
@@ -2085,7 +2116,13 @@ mod tests {
         std::fs::write(&prompt, "Buddy").unwrap();
         let both = Arc::new(AtomicBool::new(true));
         let mut c = ChatSessions::default();
-        c.app_servers = Some(source(&home, "/usr/local/bin/shop-mcp", both.clone()));
+        // the list is read for the folder the chat starts in, which the hand-over checks programs against and notes
+        let folders = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let (given, inner) = (folders.clone(), source(&home, "/usr/local/bin/shop-mcp", both.clone()));
+        c.app_servers = Some(Arc::new(move |folder: &Path| {
+            given.lock().unwrap().push(folder.to_path_buf());
+            inner(folder)
+        }));
         let start = |c: &ChatSessions, buddy: bool| -> (u32, Vec<String>, Value) {
             let _ = std::fs::remove_file(&seen);
             let _ = std::fs::remove_file(&copy);
@@ -2120,6 +2157,8 @@ mod tests {
             assert_eq!(written["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["shop-db"], "buddy {buddy}");
             c.close(id);
         }
+        let read_for = folders.lock().unwrap().clone();
+        assert_eq!(read_for, vec![project.clone(); 4], "each chat's list was read for its own folder");
         c.close_all();
         let left = || std::fs::read_dir(crate::mcp_file::folder(&home)).map(|d| d.count()).unwrap_or(0);
         assert!(wait_for(|| left() == 0, 10), "a chat's file outlived it");
@@ -2222,7 +2261,7 @@ mod tests {
         crate::test_programs::write_program(&claude, "#!/bin/sh\ncat > /dev/null\n", 0o755);
         let mut c = ChatSessions::default();
         let home = dir.clone();
-        c.app_servers = Some(Arc::new(move || {
+        c.app_servers = Some(Arc::new(move |_: &Path| {
             let run = crate::mcp_servers::testing::folder(&home);
             let full = |name: &str| Handed {
                 name: name.into(),
@@ -2261,6 +2300,70 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "16", "Codex started with the values of the one that fit");
         c.close_all();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Claude Code chat opened in a folder that holds the app's own (the person's home) gets no file of the app's servers,
+    /// since their values would sit inside its project (`mcp_file.rs`). It still starts, and says once, by name, which of the
+    /// app's servers it was not handed, with no path and no value.
+    #[cfg(unix)]
+    #[test]
+    fn a_claude_chat_whose_servers_file_is_refused_names_the_servers_it_was_not_handed() {
+        use crate::mcp_servers::testing::{list, TOKEN, VALUE};
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-app-servers-unwritten-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let home = base.canonicalize().unwrap();
+        let claude = home.join("fake-claude");
+        crate::test_programs::write_program(&claude, "#!/bin/sh\ncat > /dev/null\n", 0o755);
+        let mut c = ChatSessions::default();
+        let list_home = home.clone();
+        c.app_servers = Some(Arc::new(move |_: &Path| list(&list_home, "/usr/local/bin/shop-mcp", true)));
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        let seen = notes.clone();
+        let keep = move |out: ChatOut| {
+            if let ChatOut::Event(e) = out {
+                if e["event"] == "session.note" {
+                    seen.lock().unwrap().push(e);
+                }
+            }
+        };
+        let mine = Stored { path: claude.to_string_lossy().into_owned(), ..Stored::default() };
+        // the chat's folder is the home the list was read from, which holds the app's own folder
+        c.start_agent_mine("claude", &home, None, &[], None, false, &mine, keep).unwrap();
+        assert!(wait_for(|| !notes.lock().unwrap().is_empty(), 10), "no note");
+        let said = notes.lock().unwrap().clone();
+        assert_eq!(said, [json!({"event": "session.note", "kind": "mcp_app_unwritten", "names": ["shop-db", "shop-api"]})]);
+        let text = serde_json::to_string(&said).unwrap();
+        for word in [VALUE, TOKEN, home.to_str().unwrap()] {
+            assert!(!text.contains(word), "the note holds {word}");
+        }
+        c.close_all();
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Codex starts with the app's environment, which it inherits, its own variables and its command line, all in one `ARG_MAX`
+    /// with the app's values: the room the values get counts every one of them, `PATH` as the start sets it and each name the
+    /// start sets once.
+    #[test]
+    fn a_codex_chats_room_counts_what_it_inherits_what_the_start_sets_and_its_command_line() {
+        let os = |s: &str| OsString::from(s);
+        let words = [os("/opt/made-up/bin/codex"), os("app-server")];
+        let env = vec![("CODEX_HOME".to_string(), "/Users/made-up/.codex".to_string())];
+        let small = vec![(os("HOME"), os("/Users/made-up")), (os("PATH"), os("/a/very/long/path/the/start/replaces"))];
+        // a mebibyte (this Mac's `ARG_MAX`) and a small environment: the values keep their quarter
+        let mib = 1 << 20;
+        assert_eq!(codex_room(&words, OsStr::new("/usr/bin"), &env, &small, mib), crate::mcp_servers::CODEX_ENV_ROOM);
+        // a large inherited environment takes from it, counted once with what the start sets and the command line: the
+        // inherited `PATH` and `CODEX_HOME` are the start's own here
+        let big = vec![(os("HOME"), os("/Users/made-up")), (os("BIG"), OsString::from("x".repeat(900 * 1024))), (os("CODEX_HOME"), os("/the/apps/own/one")), (os("PATH"), os("/x"))];
+        let room = codex_room(&words, OsStr::new("/usr/bin"), &env, &big, mib);
+        let rest = crate::mcp_servers::exec_bytes(
+            words.iter().map(OsString::as_os_str),
+            [(OsStr::new("HOME"), OsStr::new("/Users/made-up")), (OsStr::new("BIG"), big[1].1.as_os_str()), (OsStr::new("PATH"), OsStr::new("/usr/bin")), (OsStr::new("CODEX_HOME"), OsStr::new("/Users/made-up/.codex"))],
+        );
+        assert_eq!(room, crate::mcp_servers::codex_room(rest, mib));
+        assert!(room < crate::mcp_servers::CODEX_ENV_ROOM && room > 0, "{room}");
     }
 
     /// Slice b, an ACP agent of the generic list (Gemini CLI, a stand-in): its `session/new` hands it the app's servers that

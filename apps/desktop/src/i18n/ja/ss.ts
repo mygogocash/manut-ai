@@ -116,6 +116,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.mcpLaneFiles": "このレーンでは起動しませんでした: {names}。レーン自身のフォルダにあるファイルを実行するためで、そのファイルはレーンのエージェントが変更できます。プロジェクトフォルダのチャットでは起動します。",
   // Manut AI's own servers a chat was not handed because there was no room for them as its agent started (agent_chat/live.rs, `left_note`)
   "ss.mcpAppLeft": "このチャットには渡していません: {names}。エージェントの起動時に、これらを入れる余地がありませんでした。不要なサーバーは 設定 › MCP とスキル でオフにしてください。",
+  "ss.mcpAppUnwritten": "このチャットには渡していません: {names}。アプリがこのチャット用に準備できませんでした（ホームフォルダのチャットには準備しません）。使うには、プロジェクトのフォルダでチャットを開いてください。",
   "ss.notes.read": "このプロジェクトの {names} を読みました。",
   "ss.notes.left": "読まなかったファイル: {items}。",
   "ss.notes.more": "ほか {n} 件",
