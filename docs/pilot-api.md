@@ -1313,8 +1313,8 @@ webhook address on one page of the index of addresses that hold a claim (`hook-i
 vault's current key, and answers `{ addresses, resealed, current, unreadable, remaining, next }`: how many addresses on
 the page hold a claim or did not answer, and of their secrets how many it sealed again, how many already were under the
 current key, how many neither configured key opens, and how many still need the previous key. The last four count
-secrets, not addresses: an address given a new secret keeps the one before it, sealed, until its Mac confirms the new
-one (item 109b), and both must open once the previous key goes. An address that did not answer counts in `remaining`,
+secrets, not addresses: an address given a new secret keeps the one before it, sealed, until its Mac confirms or
+reverts the new one (items 109b, 109c), and both must open once the previous key goes. An address that did not answer counts in `remaining`,
 so a page is never read as done by mistake; one sealed under a key neither setting holds counts in `unreadable` only,
 since no key that is set opens it. `next` is the id to go on after, or null after the last page. The walk deletes
 nothing from the index (item 109b): an address that holds no claim any more takes itself out when the walk reaches it,
@@ -1339,7 +1339,22 @@ that is set, and nothing else. To rotate:
 4. Only when every shop answers `remaining` 0 in both and one whole walk of the addresses answers `remaining` 0 on
    every page, delete `CRED_KEY_PREVIOUS`. A secret listed in `unreadable` was sealed under a key neither setting holds:
    its owner gives it again. A webhook address counted in `unreadable` answers its deliveries 503 until its Mac gives it
-   a new secret; its Mac hears so (`unreadable`, item 109b), and its card asks for one.
+   a new secret; its Mac hears so (`unreadable`, item 109b), and its card asks for one. So does an address whose new
+   secret is not yet confirmed while the secret before it, which its sender signs with, no longer opens (item 109c).
+
+**After code is rolled back past item 109b** (item 109c). Code from before item 109b reads only an address's secret now:
+it checks no delivery with the secret before a new one, never seals that one again, counts it in no walk, and writes no
+`hooks.resealed`. So while it runs, a sender still signing with the secret before an unconfirmed new secret is refused
+401 (GitHub's delivery is lost unless Redeliver is pressed within a day of the pull request; Stripe tries again for three
+days), and its walk can answer `remaining` 0 on every page while secrets before are still sealed under the previous key.
+The Mac finishes each rotation as soon as the relay answers it (a confirm once a page showed the secret, or a revert of
+one nobody was shown), and again at its next start, so few addresses hold a secret before at any time. The rule: never
+delete `CRED_KEY_PREVIOUS` on a walk that such code
+answered. Every page a walk from item 109b on answers writes `hooks.resealed` to the audit log of `platform:hooks`
+(`GET /v1/admin/audit?tenant=platform:hooks`), so a whole walk whose pages did not each write one was not that walk:
+put item 109b's code or later back, and walk again from `{}` until every page answers `remaining` 0, before step 4. A
+secret before that its key no longer opens all the same makes its address's card ask for a secret (item 109c), so the
+mistake shows as a card that asks, not as Ready over deliveries refused.
 
 ### `POST /v1/admin/outposts`
 

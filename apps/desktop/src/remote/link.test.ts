@@ -74,6 +74,7 @@ async function setup(probe: "on" | "off" | "unknown" = "on") {
       onDelivery: (d) => events.push(`delivery ${d.hook} ${d.id} ${d.event} ${d.at}`),
       onHookAnswer: (id, answer, ask) => events.push(`answer ${id} ${answer}${ask === null ? "" : ` ${ask}`}`),
       onConfirmed: (id, ask) => events.push(`confirmed ${id} ${ask}`),
+      onReverted: (id, ask) => events.push(`reverted ${id} ${ask}`),
       onUnreadable: (ids) => events.push(`unreadable ${ids.join(",")}`),
     },
   });
@@ -347,7 +348,25 @@ describe("the relay link", () => {
     t.link.dropHook("A".repeat(42) + "w");
     t.link.taken("A".repeat(42) + "w", "evt_1");
     expect(t.link.confirmHook("A".repeat(42) + "w", "Q".repeat(21) + "w")).toBe(false);
+    expect(t.link.revertHook("A".repeat(42) + "w", "Q".repeat(21) + "w")).toBe(false);
     expect(t.last().sent.length).toBe(before);
+  });
+
+  it("reverts a new secret nobody was shown, and hears the relay's word that it is done (item 109c)", async () => {
+    const ID = "A".repeat(42) + "w";
+    const ASK = "Q".repeat(21) + "w";
+    const t = await setup();
+    t.link.start();
+    await t.handshake([], [ID]);
+    expect(t.link.revertHook(ID, ASK)).toBe(true);
+    expect(t.link.revertHook("short", ASK)).toBe(false);
+    expect(t.link.revertHook(ID, "not a version")).toBe(false);
+    expect(t.last().texts().filter((m) => m.t === "revert")).toEqual([{ t: "revert", v: 1, id: ID, ask: ASK }]);
+    // only a word naming an address and a version the Mac could have made is heard, and it is not taken for a confirm's
+    t.last().receive({ t: "reverted", v: 1, id: ID, ask: ASK });
+    t.last().receive({ t: "reverted", v: 1, id: ID, ask: "not a version" });
+    t.last().receive({ t: "reverted", v: 1, id: "short", ask: ASK });
+    expect(t.events.filter((e) => e.startsWith("reverted") || e.startsWith("confirmed"))).toEqual([`reverted ${ID} ${ASK}`]);
   });
 
   it("hears which addresses' secrets the server cannot open, at ready and whenever that changes, and confirms a new secret (item 109b)", async () => {

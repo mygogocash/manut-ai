@@ -36,7 +36,7 @@ import { accountHost } from "../settings/accounts/native";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { ACCOUNT_CLI, accountFor } from "../sessions/sessionPure";
 import type { ProjectIdentity } from "./work";
-import { appHookDesk } from "../workflows/hooks";
+import { appHookDesk, localHookSettleStore } from "../workflows/hooks";
 
 const REMOTE_KEY = "manut.remote";
 /** The version of the consent sheet's words. Raise it whenever their promise changes. */
@@ -269,6 +269,8 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       pushes: localPushStore(),
       // Webhook addresses (item 109): a delivery the relay held starts its workflow only through the workflows' own checks.
       hooks: appHookDesk,
+      // Item 109c: the new secrets whose rotation the relay has not said is finished, kept across a quit.
+      settles: localHookSettleStore(),
     });
     let wasOn = false;
     made.subscribe((value) => {
