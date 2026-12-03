@@ -7,7 +7,8 @@
 //! (`--config -`), so the bearer token and the body are never on a command line another program could read; `-q`
 //! keeps the person's own `.curlrc` out of it, and `SSLKEYLOGFILE` is taken out of curl's environment so no TLS key is
 //! written anywhere. Whatever the page asks, only an https origin, or plain http on this computer (where
-//! `wrangler dev` serves the API), and only paths under `/v1/` are reached, and redirects are never followed. curl is
+//! `wrangler dev` serves the API), and only paths under `/v1/` are reached, a PUT only to the shop's consent
+//! (`PUT_PATHS`), and redirects are never followed. curl is
 //! run by its full system path where there is one, so a `curl` earlier on PATH never sees a token.
 //!
 //! The keychain. One generic password item (service `xyz.manut.desktop.api`, account `session`) that these three
@@ -246,13 +247,33 @@ fn curl_program() -> PathBuf {
     PathBuf::from("curl")
 }
 
+/// The only paths the page may send a PUT to: the shop's consent to cloud work, which its owner gives and withdraws in
+/// Settings and which the API takes only as a PUT (docs/pilot-api.md, "What an owner session reaches"). Every other
+/// request the page makes is a GET, a POST or a DELETE, so a PUT anywhere else is refused as any other method is: the
+/// page gains this one route and nothing more.
+const PUT_PATHS: [&str; 1] = ["/v1/consent/cloud"];
+
+/// The path of an address `checked_url` passed, with its query: everything from the first `/` after the host.
+fn api_path(url: &str) -> &str {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+    rest.find('/').map_or("", |slash| &rest[slash..])
+}
+
+/// Whether the shell makes a request with `method` to `url` for the page. A PUT is made only to a path of `PUT_PATHS`,
+/// written exactly, so one with a query or a trailing slash is refused too.
+fn checked_method(url: &str, method: &str) -> Result<(), &'static str> {
+    match method {
+        "GET" | "POST" | "DELETE" => Ok(()),
+        "PUT" if PUT_PATHS.contains(&api_path(url)) => Ok(()),
+        _ => Err("method"),
+    }
+}
+
 /// One request to the API for the page. Refused before anything runs unless the address, method, token and body
 /// all pass the checks above.
 pub fn request(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>) -> Result<ApiAnswer, LinkError> {
     checked_url(url).map_err(LinkError::Failed)?;
-    if !matches!(method, "GET" | "POST" | "DELETE") {
-        return Err(LinkError::Failed("method"));
-    }
+    checked_method(url, method).map_err(LinkError::Failed)?;
     if let Some(token) = bearer {
         checked_bearer(token).map_err(LinkError::Failed)?;
     }
@@ -631,6 +652,39 @@ mod tests {
         assert!(seen.contains("\r\nContent-Type: application/json\r\n"), "{seen}");
         assert!(!seen.contains("Authorization:"), "{seen}");
         assert!(seen.ends_with(&format!("\r\n\r\n{body}")), "{seen}");
+    }
+
+    #[test]
+    fn puts_the_shops_consent_exactly_as_the_page_wrote_it_and_no_other_path() {
+        let (origin, server) = serve_once(200, r#"{"cloudWork":false,"updatedAt":"2026-12-03T10:00:00.000Z"}"#);
+        let body = r#"{"enabled":false}"#;
+        let answer = request(&format!("{origin}/v1/consent/cloud"), "PUT", Some("mos1.tok-abc123"), Some(body)).unwrap();
+        assert_eq!(answer.status, 200);
+        let seen = server.join().unwrap();
+        assert!(seen.starts_with("PUT /v1/consent/cloud HTTP/1.1\r\n"), "{seen}");
+        assert!(seen.contains("\r\nAuthorization: Bearer mos1.tok-abc123\r\n"), "{seen}");
+        assert!(seen.contains("\r\nContent-Type: application/json\r\n"), "{seen}");
+        assert!(seen.ends_with(&format!("\r\n\r\n{body}")), "{seen}");
+        // Anywhere else, with a query or a trailing slash, the PUT is refused before anything runs (port 9 never answers,
+        // so a request that ran would say offline instead).
+        for url in [
+            "http://127.0.0.1:9/v1/schedules",
+            "http://127.0.0.1:9/v1/consent/cloud?tenant=shop-b",
+            "http://127.0.0.1:9/v1/consent/cloud/",
+            "http://127.0.0.1:9/v1/consent",
+            "http://127.0.0.1:9/v1/admin/flags",
+        ] {
+            assert_eq!(request(url, "PUT", None, Some(body)), Err(LinkError::Failed("method")), "{url}");
+        }
+        // Only the plain road takes it: the sealed one reads secrets, and consent is none.
+        assert!(matches!(
+            request_sealed("http://127.0.0.1:9/v1/consent/cloud", "PUT", None, Some(body)),
+            Err(LinkError::Failed("method"))
+        ));
+        // And no other method reaches the consent's path.
+        for method in ["PATCH", "put", "HEAD", "OPTIONS"] {
+            assert_eq!(request("http://127.0.0.1:9/v1/consent/cloud", method, None, Some(body)), Err(LinkError::Failed("method")), "{method}");
+        }
     }
 
     #[test]
