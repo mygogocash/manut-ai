@@ -61,15 +61,15 @@
   "devDependencies": {
     "@playwright/test": "^1",
     "@tauri-apps/cli": "^2",
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "@types/qrcode": "1.5.6",
-    "@types/react": "^19.3.2",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19",
     "@typescript/typescript6": "6.0.2",
     "@vitejs/plugin-react": "^6.3.0",
     "fast-check": "4.11.0",
     "typescript": "7.0.2",
     "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
