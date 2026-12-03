@@ -35,6 +35,7 @@ import { EditorSetting } from "./EditorSetting";
 import { getHost } from "../sessions/host";
 import { Toggle } from "../pages/kit";
 import { setSecondWindowOn, useSecondWindowOn } from "../windows/secondWindowSetting";
+import { AppServersRow } from "./mcp/AppServersRow";
 
 type Mode = RuntimeSetting["mode"];
 
@@ -67,8 +68,11 @@ export interface DeveloperViewProps {
   make?: ReactNode;
   /** Settings › Developer › Editor (EditorSetting.tsx), drawn in a group of its own; none when absent */
   editor?: ReactNode;
-  /** the second window's switch (`SecondWindowRow`, item 163n), drawn last in a group of its own; none when absent */
+  /** the second window's switch (`SecondWindowRow`, item 163n), drawn in a group of its own; none when absent */
   secondWindow?: ReactNode;
+  /** the switch that shows Manut AI's own MCP servers on Settings › MCP and Skills (`AppServersRow`, slice a of docs/mcp-servers.md), drawn last in a
+   *  group of its own; none when absent */
+  appServers?: ReactNode;
 }
 
 /** What the top row says under "Not signed in", for either way in: that the API ended the session, that a sign-out could
@@ -210,6 +214,14 @@ export function DeveloperView(p: DeveloperViewProps) {
           </div>
         </>
       )}
+      {p.appServers && (
+        <>
+          <div className="st-gh">{t("dev.appServers")}</div>
+          <div className="st-grp" data-testid="dev-app-servers-group">
+            {p.appServers}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -277,6 +289,7 @@ export function DeveloperPage() {
       email={<EmailSignIn key={origin ?? "practice"} origin={origin} held={signingIn} />}
       editor={<EditorSetting host={getHost()} />}
       secondWindow={<SecondWindowRow />}
+      appServers={<AppServersRow />}
       make={offer ? <MakeShop key={origin ?? "practice"} practice={offer === "practice"} onMade={() => setMade(true)} /> : undefined}
       onMode={pick}
       onOriginText={setOriginText}
