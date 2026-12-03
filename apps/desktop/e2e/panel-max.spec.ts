@@ -183,6 +183,11 @@ test("with Stop on another key, Esc still restores a maximised panel and the key
 // within the row's aim window of the spot last showing the row (watchSpot), counts: a loaded runner can deliver it
 // later, and a press on the bare header the row left long before is not aimed at the row (sampled again). The chosen trade-off, next test: a press that lands on a header control (the panel
 // button) after the row left is the control's, and that double-click does not toggle.
+// The panel's own drag handle is a control too: a 6px strip on its left edge that rides the sliding column and comes to
+// rest at the panel's edge. A loaded runner reads the row's free space late, so the spot it aims at is where the handle
+// comes to rest, and a press can land on it (CI run 46929000141, rounds 9 and 1: both presses on panel-resizer). That
+// press is the handle's, as the header controls' are: the pair must not have toggled, and the round is sampled again.
+// The case is about presses during the slide, so it does not wait for the slide to end (item 245).
 test("restore-slide double-click whose second press lands on bare header background maximises 10 of 10", async ({ page }) => {
   test.setTimeout(300_000); // up to 40 slide rounds on a slow runner
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -200,9 +205,13 @@ test("restore-slide double-click whose second press lands on bare header backgro
     await watchSpot(page, p.x, y);
     await page.mouse.dblclick(p.x, y, { delay: 45 });
     const hits = await presses(page);
+    await page.waitForTimeout(400);
+    if (hits.some((h) => h.id === "panel-resizer")) {
+      expect(await isMaxed(page), `round ${i}: a press on the panel's handle ${JSON.stringify(hits)} is the handle's, no toggle`).toBe(false);
+      continue;
+    }
     // the first press may already find the row gone, the second the row still there: never a control
     expect(hits.map((h) => h.control), `round ${i}: ${JSON.stringify(hits)}`).toEqual([false, false]);
-    await page.waitForTimeout(400);
     if (!hits[0].sliding || hits[0].aim === null || hits[0].aim > AIMED_MS) continue;
     expect(await isMaxed(page), `round ${i}: double-click during the slide maximised ${JSON.stringify(hits)}`).toBe(true);
     maxed++;
