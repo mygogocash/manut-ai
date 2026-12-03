@@ -1,5 +1,5 @@
-// What the app runs on (src/setup.ts): the API it may reach, the name it pairs by, the live backend only with an API,
-// and Practice mode as the app is, with no notifications switch until item 241.
+// What the app runs on (src/setup.ts): the API it may reach, the name it pairs by, the live backend only with an API and
+// with the app's own push (items 241 and 242), and Practice mode as the app is, with no notifications switch.
 import { DESKTOP_NAME } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
 import { memoryKeychain } from "../src/keychain";
@@ -53,14 +53,19 @@ describe("the app's setup", () => {
     expect(setup.practice().practice).toBeTruthy();
   });
 
-  it("has a live backend with one, with no notifications, as Practice mode has none", () => {
-    const setup = phoneSetup({ ...options, apiOrigin: "https://dev.manut.xyz", watch: new VaultWatch(), keychain: memoryKeychain() });
+  it("has a live backend with one, pushed to through the app's own plugin, and Practice mode with no notifications", () => {
+    const push = { current: async () => null, register: async () => ({ ok: false, why: "failed" }) as const, unregister: async () => undefined };
+    const setup = phoneSetup({ ...options, apiOrigin: "https://dev.manut.xyz", watch: new VaultWatch(), keychain: memoryKeychain(), push });
     expect(setup.live).not.toBeNull();
+    // The app's web view has no Web Push: the switch is the plugin's, offered while the relay pushes to the app.
     expect(setup.live?.push).toBeUndefined();
     expect(setup.live?.pushKey).toBeUndefined();
+    expect(setup.live?.nativePush).toBe(push);
+    expect(typeof setup.live?.apns).toBe("function");
     const { backend, practice } = setup.practice();
     expect(backend.push).toBeUndefined();
     expect(backend.pushKey).toBeUndefined();
+    expect(backend.nativePush).toBeUndefined();
     // The pretend Mac's own digits button still works through the practice it came from.
     expect(typeof practice.typeDigits).toBe("function");
   });

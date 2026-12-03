@@ -286,6 +286,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutLanes?: MockLane[];
   /** e2e: the shell's answers for a lane's folder (`lane_diff`, `lane_review`, `lane_remote`), by worktree, `*` for any lane (item 146) */
   __manutLaneFolder?: Record<string, StagedFolder>;
+  /** e2e: what the page asked of the developer's own folder (`folder_diff`, `folder_review`), in order, with when the session began (item 249) */
+  __manutFolderReads?: { op: "diff" | "review"; dir: string; since: number }[];
   /** e2e: this computer's memory in bytes, as the shell reads `hw.memsize` (item 102h); unset = 8 GB, the smallest Mac; null = it
    *  could not be read */
   __manutMemory?: number | null;
@@ -1504,6 +1506,18 @@ export class MockHost implements SessionHost, BuddyHost {
   }
   async laneReview(worktree: string) {
     const staged = this.stagedFolder(worktree);
+    return staged?.review ? readLaneReview(staged.review) : null;
+  }
+  /** The developer's own folder (item 249): staged by the folder itself, never by `*`, which stands for lanes only, so a spec that stages
+   *  every lane's folder does not also stage the answers of a session that has no lane. `since` is recorded for a spec to read back. */
+  async folderDiff(dir: string, since: number) {
+    (this.g.__manutFolderReads ??= []).push({ op: "diff", dir, since });
+    const staged = this.g.__manutLaneFolder?.[dir];
+    return staged?.diff ? readLaneFolder(staged.diff) : null;
+  }
+  async folderReview(dir: string, since: number) {
+    (this.g.__manutFolderReads ??= []).push({ op: "review", dir, since });
+    const staged = this.g.__manutLaneFolder?.[dir];
     return staged?.review ? readLaneReview(staged.review) : null;
   }
   async laneRemote(worktree: string) {

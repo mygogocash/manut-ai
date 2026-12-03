@@ -6,7 +6,7 @@ import type { DiffFile, PlanItem } from "../../lib/protocol";
 import { maskSecrets } from "../../lib/secrets";
 import { t, type Key } from "../../i18n";
 import { ChevronRight } from "../../ui";
-import { pairRows, rowsOf, type DiffLayout, type DiffRow } from "./diffLayout";
+import { openLines, pairRows, rowsOf, type DiffLayout, type DiffRow } from "./diffLayout";
 import "./work.css";
 
 const NOTE: Record<NonNullable<DiffFile["note"]>, Key> = { binary: "diff.binary", too_large: "diff.tooLarge", left_out: "diff.leftOut" };
@@ -17,20 +17,41 @@ export type { DiffLayout };
 const lineText = (text: string): string => maskSecrets(text) || " ";
 const markOf = (kind: DiffRow["kind"]): string => (kind === "add" ? "+" : kind === "del" ? "−" : "");
 
-/** A line number in a gutter, left out of what is selected and read out, since the line's own words are the content. */
-const Num = ({ n }: { n: number | undefined }) => (
-  <span className="dv-n" aria-hidden="true">
-    {n ?? ""}
-  </span>
-);
+/** What opens a numbered line in the person's editor (item 249): the editor's name for the button's words, and what pressing it does for
+ *  one file at one line. The pane supplies it only while an editor is installed here. */
+export interface DiffOpen {
+  name: string;
+  go: (file: DiffFile, line: number) => void;
+}
+
+/** The press on one line's number: its words and what it does. */
+interface Press {
+  label: string;
+  go: () => void;
+}
+
+/** A line number in a gutter, left out of what is selected and read out, since the line's own words are the content. Where the pane can
+ *  open the file (`press`), the number is the button that does it, named for the file and the line, and a gutter with no number has none. */
+const Num = ({ n, press }: { n: number | undefined; press?: Press | null }) =>
+  press && n !== undefined ? (
+    <button type="button" className="dv-n dv-open" title={press.label} aria-label={press.label} onClick={press.go} data-testid="lane-diff-open-line">
+      {n}
+    </button>
+  ) : (
+    <span className="dv-n" aria-hidden="true">
+      {n ?? ""}
+    </span>
+  );
 
 /** One numbered line of the unified layout. The data attributes name the line for a note on selected lines (diffNote.ts reads
- *  them back); a number is left out where no hunk header placed the line. */
-function NumberedLine({ r }: { r: DiffRow }) {
+ *  them back); a number is left out where no hunk header placed the line. A removed line has no number in the file as it is now, so
+ *  its old number is what opens the file (at the line its text stood at); every other line opens from its new number. */
+function NumberedLine({ r, press }: { r: DiffRow; press?: Press | null }) {
+  const removed = r.kind === "del";
   return (
     <div className={`dv-l ${r.kind} n`} data-kind={r.kind} data-row={r.index} data-old={r.old} data-new={r.new}>
-      <Num n={r.old} />
-      <Num n={r.new} />
+      <Num n={r.old} press={removed ? press : null} />
+      <Num n={r.new} press={removed ? null : press} />
       <span className="dv-m" aria-hidden="true">
         {markOf(r.kind)}
       </span>
@@ -41,11 +62,13 @@ function NumberedLine({ r }: { r: DiffRow }) {
 
 /** One cell of the split layout: `side` is the file the cell is of, and only that file's number is drawn. A line of context is
  *  a cell on both sides, with both numbers in its attributes. An empty cell is the other side of a line only one file has. */
-function SplitCell({ r, side }: { r: DiffRow | undefined; side: "old" | "new" }) {
+function SplitCell({ r, side, press }: { r: DiffRow | undefined; side: "old" | "new"; press?: Press | null }) {
   if (!r) return <div className="dv-l n s empty" aria-hidden="true" />;
+  // the one cell of a row that opens the file: a removed line's own (the left), else the right, where the file as it is now is
+  const opens = (r.kind === "del") === (side === "old");
   return (
     <div className={`dv-l ${r.kind} n s`} data-kind={r.kind} data-row={r.index} data-side={side} data-old={r.old} data-new={r.new}>
-      <Num n={side === "old" ? r.old : r.new} />
+      <Num n={side === "old" ? r.old : r.new} press={opens ? press : null} />
       <span className="dv-m" aria-hidden="true">
         {markOf(r.kind)}
       </span>
@@ -57,8 +80,16 @@ function SplitCell({ r, side }: { r: DiffRow | undefined; side: "old" | "new" })
 /** The lines of the numbered layouts. In the split layout a press on one side marks the body, so the other side is left out of
  *  what the drag selects (work.css): a selection of lines is of one file, never the two sides' words mixed. Memoising keeps the lines
  *  from being rebuilt when only a pane header's Viewed mark changes. */
-const NumberedBody = memo(function NumberedBody({ f, layout }: { f: DiffFile; layout: DiffLayout }) {
+const NumberedBody = memo(function NumberedBody({ f, layout, open }: { f: DiffFile; layout: DiffLayout; open?: DiffOpen }) {
   const rows = rowsOf(f.lines);
+  // a deleted file is no longer there to open, and a line no hunk header placed has no number to open at
+  const at = open && f.kind !== "delete" ? openLines(rows) : null;
+  const pressOf = (r: DiffRow): Press | null => {
+    const line = at?.[r.index];
+    if (!open || line === undefined) return null;
+    const label = t("lane.pane.diff.openLine", { path: f.path, line, editor: open.name });
+    return { label, go: () => open.go(f, line) };
+  };
   if (layout === "unified") {
     return (
       <>
@@ -68,7 +99,7 @@ const NumberedBody = memo(function NumberedBody({ f, layout }: { f: DiffFile; la
               ⋯
             </div>
           ) : (
-            <NumberedLine key={r.index} r={r} />
+            <NumberedLine key={r.index} r={r} press={pressOf(r)} />
           ),
         )}
       </>
@@ -83,8 +114,8 @@ const NumberedBody = memo(function NumberedBody({ f, layout }: { f: DiffFile; la
           </div>
         ) : (
           <div key={i} className="dv-sr">
-            <SplitCell r={p.left} side="old" />
-            <SplitCell r={p.right} side="new" />
+            <SplitCell r={p.left} side="old" press={p.left ? pressOf(p.left) : null} />
+            <SplitCell r={p.right} side="new" press={p.right ? pressOf(p.right) : null} />
           </div>
         ),
       )}
@@ -96,6 +127,9 @@ const NumberedBody = memo(function NumberedBody({ f, layout }: { f: DiffFile; la
 export interface DiffFileControls {
   header: (file: DiffFile) => ReactNode;
   collapsed: (file: DiffFile) => boolean;
+  /** Where the pane can open a file in the person's editor, each numbered line's number is the button that does it (item 249). Keep it
+   *  the same object between renders: the lines are memoised on it. */
+  open?: DiffOpen;
 }
 
 /** One file's change: path and counts, then its lines in mono, capped in height with their own scroll. `numbered` draws the line
@@ -126,7 +160,7 @@ function DiffFileView({ f, testId, layout, numbered, controls }: { f: DiffFile; 
       {!controls?.collapsed(f) && (
         <div className="dv-body" data-testid={`${testId}-body`} {...(split ? { "data-split": "", onMouseDown: pick } : {})}>
           {numbered ? (
-            <NumberedBody f={f} layout={layout} />
+            <NumberedBody f={f} layout={layout} open={controls?.open} />
           ) : (
             f.lines.map((l, i) => {
               const k = l.startsWith("@@") ? "hunk" : l[0] === "+" ? "add" : l[0] === "-" ? "del" : "ctx";

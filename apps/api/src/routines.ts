@@ -10,6 +10,12 @@
 /// `not_found`. A helper's session is refused, because the team's routines are the owner's. Making, pausing, resuming
 /// or removing a routine needs neither a switch nor consent: nothing runs then. Each run reads both again.
 ///
+/// The same session also answers the questions Buddy asks in the first week (item 238a, docs/connected-writes.md, 1): its
+/// read of the routines lists the ones not answered yet, and `POST /v1/questions/answer` is the operator's own relay
+/// (`answerQuestion`) made by the owner, whose words become the owner's own fact at once, as `POST /v1/memory/remember`
+/// makes them from the same session. It asks for no approval: it sends, posts, pays and deletes nothing, and it settles once
+/// by the question's own rule (a question is answered once).
+///
 /// A run, start to end (`runRoutineOccurrence`):
 ///
 /// 1. The switches (`officeRoutines`, `officeCloud`) and the owner's consent, unless the run is already too late.
@@ -28,10 +34,10 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { workGate, type JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
-import { callerOf, ownerActor, type PeopleEnv } from "./people";
+import { callerOf, hasExactly, ownerActor, type PeopleEnv } from "./people";
 import { operatorIdentity } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
-import type { ClaimAnswer, Question, RoutineRun, StoredRoutine, Team } from "./routine-store";
+import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
 import { ROUTINE_ID } from "./routine-store";
 import {
   buildRoutine,
@@ -73,12 +79,14 @@ const enc = encodeURIComponent;
 function isRoutinesPath(path: string): boolean {
   return path === "/v1/admin/routines" || path.startsWith("/v1/admin/routines/") || path.startsWith("/v1/admin/team/") ||
     path === "/v1/admin/templates" || path === "/v1/admin/questions" || path.startsWith("/v1/admin/questions/") ||
-    path === "/v1/routines" || path.startsWith("/v1/routines/") || path.startsWith("/v1/team/");
+    path === "/v1/routines" || path.startsWith("/v1/routines/") || path.startsWith("/v1/team/") ||
+    path === "/v1/questions/answer";
 }
 
-/// A session's routes: its own routines, and its own team.
+/// A session's routes: its own routines, its own team, and the answer to one of its own first-week questions.
 const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /v1/routines/pause",
-  "POST /v1/routines/resume", "POST /v1/routines/remove", "POST /v1/team/pause", "POST /v1/team/resume"]);
+  "POST /v1/routines/resume", "POST /v1/routines/remove", "POST /v1/team/pause", "POST /v1/team/resume",
+  "POST /v1/questions/answer"]);
 
 /// Entry point from the Worker, after the ingress gates and the admin gate. Answers null for any other path.
 export async function routinesRoute(request: Request, url: URL, env: RoutineEnv, ctx: ExecutionContext):
@@ -106,7 +114,7 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   const shop = await readShop(env, tenant);
   if (shop === undefined) return json({ error: "shop_unavailable" }, 503);
   if (shop === null) return json({ error: "not_found" }, 404);
-  if (!body) return listRoutines(env, tenant);
+  if (!body) return listRoutines(env, tenant, true);
   // The log names the owner's linked account when an owner session made the change, as the owner's decisions do
   // (docs/several-shops.md), and the shop's own session otherwise.
   return change(route, env, tenant, body, ownerActor(caller));
@@ -158,14 +166,31 @@ async function change(route: string, env: RoutineEnv, tenant: string, body: Reco
     case "POST /v1/team/pause":
     case "POST /v1/team/resume":
       return pauseTeam(env, tenant, route.endsWith("pause"), actor);
+    case "POST /v1/questions/answer":
+      // Exactly `{ questionId, text }`: the owner's route takes no more than it reads, as the owner's memory routes do, so
+      // a client's claim never even looks as if it were read. Everything else is the operator's own relay, below.
+      return hasExactly(body, ["questionId", "text"]) ? answerQuestion(env, tenant, body, actor)
+        : json({ error: "invalid_request" }, 400);
   }
   return json({ error: "not_found" }, 404);
 }
 
-async function listRoutines(env: RoutineEnv, tenant: string): Promise<Response> {
+/// The shop's routines and team. For the shop's own session (`withQuestions`) the read also lists what Buddy has still to
+/// ask the owner, so the app asks for nothing more each minute: the operator's read keeps the answer it always had, since
+/// the console reads the questions with their answers from its own route (`GET /v1/admin/questions`).
+async function listRoutines(env: RoutineEnv, tenant: string, withQuestions = false): Promise<Response> {
   const state = await readRoutines(env, tenant);
   if (!state) return json({ error: "routines_unavailable" }, 503);
-  return json(routinesView(tenant, state, Date.now()));
+  const view = routinesView(tenant, state, Date.now());
+  return json(withQuestions ? { ...view, questions: unansweredQuestions(state) } : view);
+}
+
+/// The first-week questions the owner has not answered, in the order the template gave them: each one's id and its words,
+/// and nothing of an answered one. What an answer became is the team's fact, which the owner reads in Customize › Memory
+/// and which Forget can remove, so a question stays answered (and is never asked again) whether or not its fact is still
+/// there.
+function unansweredQuestions(state: RoutineState): { id: string; text: string }[] {
+  return state.questions.filter((question) => question.factId === undefined).map(({ id, text }) => ({ id, text }));
 }
 
 const NEW_ROUTINE_FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member"];
@@ -235,7 +260,7 @@ async function pauseTeam(env: RoutineEnv, tenant: string, paused: boolean, actor
 }
 
 // ---------------------------------------------------------------------------
-// Shop templates and their first-week questions (the operator's)
+// Shop templates and their first-week questions (the operator's; the owner's session answers a question too)
 // ---------------------------------------------------------------------------
 
 /// A template as the console's new-shop form offers it: its own words, from `@manut/shop-templates`.
@@ -292,9 +317,11 @@ async function listQuestions(env: RoutineEnv, tenant: string): Promise<Response>
     questions: state.questions.map((question) => questionView(question, facts)) });
 }
 
-/// `POST /v1/admin/questions/answer` with `{ tenant, questionId, text }`: the owner's answer, relayed by the operator,
-/// becomes the owner's own fact through memory's `remember`. The text should stand on its own ("Free delivery on orders
-/// over ฿1,000"), as any fact the team is told to remember. Once only: a later change is a correction on the fact.
+/// `POST /v1/admin/questions/answer` with `{ tenant, questionId, text }`, and the owner's own `POST /v1/questions/answer`
+/// with `{ questionId, text }` (the shop is the session's): the owner's answer, relayed by the operator or given by the
+/// owner, becomes the owner's own fact through memory's `remember`. The text should stand on its own ("Free delivery on
+/// orders over ฿1,000"), as any fact the team is told to remember. Once only: a later change is a correction on the fact.
+/// The log names who answered (`actor`): the operator's Access identity, or the owner's linked account by its id.
 async function answerQuestion(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor):
   Promise<Response> {
   if (!Object.keys(body).every((key) => key === "questionId" || key === "text") || typeof body.questionId !== "string") {
