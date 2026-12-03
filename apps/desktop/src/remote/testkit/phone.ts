@@ -257,8 +257,14 @@ export class TestPhone {
     const socket = await this.#connect(hostId);
     const inbox = new Inbox(socket);
     socket.send(own ?? JSON.stringify({ t: "hello", v: 1, device, token }));
-    const ready = json(await inbox.next(ms));
-    if (ready?.t !== "ready") throw new Error(`relay said ${JSON.stringify(ready)} ${JSON.stringify(inbox.closed)}`);
+    try {
+      const ready = json(await inbox.next(ms));
+      if (ready?.t !== "ready") throw new Error(`relay said ${JSON.stringify(ready)} ${JSON.stringify(inbox.closed)}`);
+    } catch (error) {
+      // a socket that never became a session has no one else to close it: the caller is given no handle to it
+      socket.close(1000, "closed");
+      throw error;
+    }
     return { socket, inbox };
   }
 
@@ -323,13 +329,19 @@ export class TestPhone {
   async connect(ms?: number): Promise<PhoneSession> {
     if (!this.hostId || !this.deviceId || !this.#token || !this.#secret) throw new Error("not paired");
     const { socket, inbox } = await this.#dial(this.hostId, this.deviceId, this.#token, ms);
-    const { hello, phone } = await startSession({ hostId: this.hostId, deviceId: this.deviceId, secret: this.#secret });
-    socket.send(hello);
-    const welcome = await inbox.next(ms);
-    if (!(welcome instanceof Uint8Array)) throw new Error("no welcome");
-    const { finish, channel } = await phone.receiveWelcome(welcome);
-    socket.send(finish);
-    return new PhoneSession(socket, inbox, channel);
+    try {
+      const { hello, phone } = await startSession({ hostId: this.hostId, deviceId: this.deviceId, secret: this.#secret });
+      socket.send(hello);
+      const welcome = await inbox.next(ms);
+      if (!(welcome instanceof Uint8Array)) throw new Error("no welcome");
+      const { finish, channel } = await phone.receiveWelcome(welcome);
+      socket.send(finish);
+      return new PhoneSession(socket, inbox, channel);
+    } catch (error) {
+      // as in `#dial`: a session that did not open leaves the socket to no one, so it is shut here before the error goes on
+      socket.close(1000, "closed");
+      throw error;
+    }
   }
 
   /** Allow once, both steps, with Face ID as the authenticator gives it. `tamper` changes the answer before it is sent. `ms` is

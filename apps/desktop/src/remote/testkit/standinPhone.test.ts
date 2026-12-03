@@ -260,6 +260,21 @@ const silentAfter =
     return outer;
   };
 
+/** `silentAfter`, and how many times the phone shut the socket it was given: a visit that gives up on a Mac must not leave one open. */
+function silentAndCounted(heard: number) {
+  let shut = 0;
+  const wrap = (inner: PhoneSocket): PhoneSocket => {
+    const outer = silentAfter(heard)(inner);
+    const close = outer.close.bind(outer);
+    outer.close = (code, reason) => {
+      shut++;
+      close(code, reason);
+    };
+    return outer;
+  };
+  return { wrap, shut: () => shut };
+}
+
 describe("the wait for a session to open", () => {
   it("gives the door's ready and the Mac's welcome the wait it is told, and not the five seconds it gives itself", async () => {
     // first the Mac says nothing at all, then it says ready and no more
@@ -295,6 +310,49 @@ describe("the wait for a session to open", () => {
       ["catchup", null, "not tried: no session"],
       ["allow", null, "not tried: no session"],
     ]);
+  });
+
+  // A session that never opened is nobody's to close but the phone's own: the visit gets no handle to it, so a socket left open
+  // here stays open for as long as the run does, and each timed-out visit of a sweep leaves one on the Mac's side (CodeRabbit on #284).
+  it("shuts the socket it opened when the door never says ready, and when the Mac never welcomes it, and says what went wrong", async () => {
+    for (const [heard, why] of [[0, "no message"], [1, "no message"]] as const) {
+      const watched = silentAndCounted(heard);
+      const { phone, use } = await rig(watched.wrap);
+      use("local");
+      await expect(phone.connect(60)).rejects.toThrow(why);
+      expect(watched.shut(), `after ${heard} thing heard`).toBe(1);
+    }
+  });
+
+  it("shuts the socket of a door that turns its hello away, and rethrows what it said", async () => {
+    const { phone, use } = await rig((inner) => {
+      // the door's own answer to the hello is replaced by something that is not `ready`
+      const outer: PhoneSocket = { send: (data) => inner.send(data), close: (code, reason) => (shut++, inner.close(code, reason)), onmessage: null, onclose: null };
+      inner.onmessage = () => outer.onmessage?.({ data: JSON.stringify({ t: "refused" }) });
+      inner.onclose = (event) => outer.onclose?.(event);
+      return outer;
+    });
+    let shut = 0;
+    use("local");
+    await expect(phone.connect(60)).rejects.toThrow('relay said {"t":"refused"}');
+    expect(shut).toBe(1);
+  });
+
+  it("leaves no socket open after a sweep of visits that all got no answer", async () => {
+    const watched = silentAndCounted(1);
+    const { phone, use } = await rig(watched.wrap);
+    use("local");
+    const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing, answerMs: 40 }).sweep([1, 15, 60]);
+    expect(rows.filter((r) => r.move === "connect").map((r) => r.note)).toEqual(Array(3).fill("no answer in 40 ms"));
+    expect(watched.shut()).toBe(3);
+  });
+
+  it("shuts nothing of a session that opened: a visit closes its own, once", async () => {
+    const watched = silentAndCounted(Infinity);
+    const { phone, use } = await rig(watched.wrap);
+    use("local");
+    await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing }).visit(1);
+    expect(watched.shut()).toBe(1);
   });
 });
 
