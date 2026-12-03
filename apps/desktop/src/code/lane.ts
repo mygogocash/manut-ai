@@ -5,8 +5,9 @@
 // said (testRun.ts), the end of that output and the command that ran it, whether a file changed after it, and when the last
 // turn ended (item 167b, for the line of a lane the person has not looked at). The rest of a state is what the app already
 // knows, and the functions here take it as facts, as thread/status.ts does for a thread: a turn running, the asks that wait,
-// how the session ended. A test's output is read when its step ends, and what is kept of it is its end with any key in it
-// hidden and each line cut (`keptOutput`), since it can hold anything a test prints; the Tests view beside the lane
+// how the session ended. A test's output can hold anything a test prints, so when its step ends it is masked as a whole first
+// (`masked`) and then read and kept: the names of the failing tests and the lines that say what was wrong are found in the masked
+// text, and what is kept of the output is its end with each line cut (`keptOutput`). The Tests view beside the lane
 // (LanePane.tsx) shows it, so the wrong value a failing test printed can be read where it was printed. The command is kept
 // for the same view, with any key in it hidden first.
 import type { Key } from "../i18n";
@@ -45,23 +46,21 @@ type LaneEvent = { event: string; [k: string]: unknown };
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const changed = (lane: LaneRecord): LaneRecord => (lane.changed ? lane : { ...lane, changed: true });
 
-/** A reading as the lane keeps it: its names, and what each said was wrong, without any key a test's own name or message may hold. */
-const kept = (read: TestRead): TestRead =>
-  read.kind === "failed"
-    ? { ...read, names: read.names.map(maskSecrets), ...(read.wrong ? { wrong: read.wrong.map((w) => ({ name: maskSecrets(w.name), lines: w.lines.map(maskSecrets) })) } : {}) }
-    : read;
+/** A step's output as the lane takes everything from it: without its colours and carriage returns, and with any key in it hidden by
+ *  the app's one masker. It is masked as a whole, before anything is read or cut, because a key is not always inside one line: a
+ *  private key is lines of base64 that no one of them shows to be a key, the masker joins a token broken over a few lines, and a cut
+ *  can leave the front of a key too short for the masker to know. What the reader finds in it (a failing test's name, the lines that
+ *  say what was wrong) and what is kept of its end are taken from this text, so none of them can hold a key the masker knows. */
+const masked = (output: string): string => maskSecrets(stripAnsi(output).replace(/\r\n?/g, "\n").trimEnd());
 
 /** The most of a run's output a lane keeps, and the longest line of it. What a run says is at its end, so the end is kept. */
 export const OUTPUT_KEEP = 12_000;
 const OUTPUT_LINE_MAX = 400;
 
-/** What a lane keeps of a test run's output, for the Tests view: without its colours, with any key in it hidden by the app's one
- *  masker and only then cut (so a cut can never leave the front of a key too short for the masker to know), each line cut short, and
- *  no more than its last `OUTPUT_KEEP` characters, from the start of a line. Empty when the step handed on none. */
-export function keptOutput(output: string | undefined): string {
-  if (typeof output !== "string" || output.trim() === "") return "";
-  const masked = maskSecrets(stripAnsi(output).replace(/\r\n?/g, "\n").trimEnd());
-  const whole = masked
+/** The end of `text` (already masked) as the lane keeps it: each line cut short, and no more than its last `OUTPUT_KEEP`
+ *  characters, from the start of a line, with a mark where the front was cut. */
+function endOf(text: string): string {
+  const whole = text
     .split("\n")
     .map((l) => (l.length > OUTPUT_LINE_MAX ? `${l.slice(0, OUTPUT_LINE_MAX - 1)}…` : l))
     .join("\n");
@@ -69,6 +68,14 @@ export function keptOutput(output: string | undefined): string {
   const tail = whole.slice(-OUTPUT_KEEP);
   const at = tail.indexOf("\n");
   return `…\n${at >= 0 ? tail.slice(at + 1) : tail}`;
+}
+
+/** What a lane keeps of a test run's output, for the Tests view: without its colours, with any key in it hidden by the app's one
+ *  masker and only then cut (so a cut can never leave the front of a key too short for the masker to know), each line cut short, and
+ *  no more than its last `OUTPUT_KEEP` characters, from the start of a line. Empty when the step handed on none. */
+export function keptOutput(output: string | undefined): string {
+  if (typeof output !== "string" || output.trim() === "") return "";
+  return endOf(masked(output));
 }
 
 /** The longest command a lane keeps, as the running list cuts one (running/model.ts) and the shell cuts a step's start. */
@@ -119,10 +126,11 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       if (!ownRun(command, where)) return began === undefined ? lane : { ...lane, steps };
       // the person said no, so the command never ran: it is no test run, and an earlier result stands
       if (ev.declined === true) return { ...lane, steps };
-      const output = typeof ev.output === "string" ? ev.output : undefined;
+      // masked once, as a whole, and read and kept from that (`masked`): the reading's names and wrong lines hold no key either
+      const output = typeof ev.output === "string" ? masked(ev.output) : undefined;
       const read = readTestOutput(output, { ok: typeof ev.ok === "boolean" ? ev.ok : undefined, runner: runnerOf(command) });
-      const shown = keptOutput(output);
-      return { ...lane, steps, run: { read: kept(read), at: now, command: keptCommand(command), ...(shown ? { output: shown } : {}) }, changed: false };
+      const shown = output ? endOf(output) : "";
+      return { ...lane, steps, run: { read, at: now, command: keptCommand(command), ...(shown ? { output: shown } : {}) }, changed: false };
     }
     case "turn.start":
       return lane.revertedAt === undefined && lane.backAt === undefined ? lane : { ...lane, revertedAt: undefined, revertedFiles: undefined, backAt: undefined };

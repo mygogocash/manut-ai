@@ -763,6 +763,11 @@ describe("a test run's output", () => {
       expect(read("ava-fail")).toEqual({ kind: "failed", failed: 1, total: null, names: [name], wrong: [{ name, lines: ["Difference (- actual, + expected):", "- '59.00'", "+ '590.00'"] }] });
     });
 
+    it("reads a failure's account through pnpm's package prefix on each line, as it reads it without", () => {
+      const prefixed = fixture("ava-fail").split("\n").map((l) => `apps/web test: ${l}`).join("\n");
+      expect(readTestOutput(prefixed)).toEqual(read("ava-fail"));
+    });
+
     it("reads a run of skipped tests alone as no test run, a failed lifecycle function as a failure, and a pass with an uncaught exception as no pass", () => {
       expect(readTestOutput("\n  1 test skipped\n", { runner: "ava" })).toEqual({ kind: "unknown", why: "no_tests" });
       expect(readTestOutput("\n  1 lifecycle function failed\n  3 tests skipped\n", { runner: "ava" })).toMatchObject({ kind: "failed", failed: 1, total: null });
@@ -879,6 +884,57 @@ describe("a test run's output", () => {
       expect(readTestOutput(epilogue, { runner: "cypress" })).toEqual({ kind: "unknown", why: "no_summary" });
     });
 
+    // A whole run as Cypress prints it: the banner under a rule of `=`, the header of the spec, its epilogue, then the table.
+    const CY_BANNER = text(
+      "",
+      "=".repeat(100),
+      "",
+      "  (Run Starting)",
+      "",
+      CY_RULE,
+      "  │ Cypress:        16.5.0                                                                         │",
+      CY_RULE.replace("┌", "└").replace("┐", "┘"),
+      "",
+      "",
+      "─".repeat(100),
+      "",
+      "  Running:  promptpay.cy.js                                                                 (1 of 1)",
+      "",
+      "",
+    );
+    const cyRun = (epilogue: string, table: string): string => `${CY_BANNER}${epilogue}${table}`;
+    const cyEpilogue = (n: number): string => text("  promptpay", ...Array.from({ length: n }, (_, i) => `    ✓ test ${i + 1} (1ms)`), "", "", `  ${n} passing (3s)`, "");
+    const cyPassed = (n: number): string => cyTable(`    ✔  All specs passed!                        00:02        ${n}        ${n}        -        -        -  `);
+
+    it("counts a run once when it is whole, banner and all", () => {
+      expect(readTestOutput(cyRun(cyEpilogue(2), cyPassed(2)))).toEqual({ kind: "passed", passed: 2 });
+      expect(readTestOutput(cyRun(cyEpilogue(2), cyPassed(2)), { runner: "cypress" })).toEqual({ kind: "passed", passed: 2 });
+      // two runs one after the other, each with its own banner and table, count each of their tests once
+      expect(readTestOutput(`${cyRun(cyEpilogue(2), cyPassed(2))}${cyRun(cyEpilogue(3), cyPassed(3))}`)).toEqual({ kind: "passed", passed: 5 });
+    });
+
+    it("counts a mocha run of its own before the banner, which the table does not, so that it failing fails the command", () => {
+      // `mocha && cypress run` would stop at the first failure, but `mocha; cypress run`, or a script that runs both, would not
+      const name = "promptpay > locks the amount into the QR";
+      const run = readTestOutput(`${MOCHA_FAIL}${cyRun(cyEpilogue(2), cyPassed(2))}`);
+      expect(run).toMatchObject({ kind: "failed", failed: 2, total: 6 });
+      expect(run.kind === "failed" ? run.names : []).toContain(name);
+      // the same two runs the other way round
+      expect(readTestOutput(`${cyRun(cyEpilogue(2), cyPassed(2))}${MOCHA_FAIL}`)).toMatchObject({ kind: "failed", failed: 2, total: 6 });
+    });
+
+    it("adds up a mocha run that passed beside a Cypress run, whichever came first, and a mocha run between two of Cypress's", () => {
+      expect(readTestOutput(`${MOCHA_PASS}${cyRun(cyEpilogue(2), cyPassed(2))}`)).toEqual({ kind: "passed", passed: 7 });
+      expect(readTestOutput(`${cyRun(cyEpilogue(2), cyPassed(2))}${MOCHA_PASS}`)).toEqual({ kind: "passed", passed: 7 });
+      expect(readTestOutput(`${cyRun(cyEpilogue(2), cyPassed(2))}${MOCHA_PASS}${cyRun(cyEpilogue(3), cyPassed(3))}`)).toEqual({ kind: "passed", passed: 10 });
+    });
+
+    it("still fails a Cypress run whose own spec failed, with the spec's test named, beside a mocha run that passed", () => {
+      const name = "promptpay > locks the amount into the QR";
+      // 5 mocha tests and Cypress's 2, one of which failed
+      expect(readTestOutput(`${MOCHA_PASS}${cyRun(CY_EPILOGUE_FAIL, CY_TABLE_FAIL)}`)).toMatchObject({ kind: "failed", failed: 1, total: 7, names: [name] });
+    });
+
     it("reads a spec that could not run as a failed run with no count, and a canceled run as nothing", () => {
       expect(readTestOutput(cyTable("    ✖  1 of 1 failed (100%)                     00:01        -        -        -        -        -  "), { runner: "cypress" })).toEqual({ kind: "failed", failed: null, total: null, names: [] });
       expect(readTestOutput(cyTable("    -  The run was canceled                     00:01        -        -        -        -        -  "), { runner: "cypress" })).toEqual({ kind: "unknown", why: "no_summary" });
@@ -909,6 +965,39 @@ describe("a test run's output", () => {
 
     it("takes the E lines of pytest's details for the test its short summary names, without the diff's `?` lines", () => {
       expect(first(read("pytest-fail"))).toEqual(["AssertionError: assert '59.00' == '590.00'", "- 590.00", "+ 59.00"]);
+    });
+
+    it("gives a method the lines under its own class's heading, and a name two files share none, not the other test's", () => {
+      // a real run (pytest 8.4.2): `TestPromptPay.test_locks` and `TestCheckout.test_locks` fail, and so does `test_same` in each of two files,
+      // which pytest heads alike
+      const r = read("pytest-same-names-fail");
+      expect(r).toMatchObject({ kind: "failed", failed: 4, total: 5 });
+      const linesOf = (name: string): string[] | undefined => (r.kind === "failed" ? r.wrong?.find((w) => w.name === name)?.lines : undefined);
+      expect(linesOf("test_a.py::TestPromptPay::test_locks")).toEqual(["AssertionError: assert '59.00' == '590.00'", "- 590.00", "+ 59.00"]);
+      expect(linesOf("test_a.py::TestCheckout::test_locks")).toEqual(["assert [1, 2] == [1, 3]", "At index 1 diff: 2 != 3", "Use -v to get more diff"]);
+      expect(linesOf("test_a.py::test_same")).toBeUndefined();
+      expect(linesOf("test_b.py::test_same")).toBeUndefined();
+    });
+
+    it("gives a function in one file the lines under its heading though a method elsewhere has the same name", () => {
+      const out = text(
+        "=================================== FAILURES ===================================",
+        "___________________________ TestCheckout.test_locks ____________________________",
+        "E       assert 1 == 2",
+        "__________________________________ test_locks __________________________________",
+        "E       assert 'a' == 'b'",
+        "=========================== short test summary info ============================",
+        "FAILED test_a.py::TestCheckout::test_locks - assert 1 == 2",
+        "FAILED test_b.py::test_locks - assert 'a' == 'b'",
+        "========================= 2 failed in 0.02s ==========================",
+        "",
+      );
+      const r = readTestOutput(out);
+      expect(r).toMatchObject({ kind: "failed", failed: 2 });
+      expect(r.kind === "failed" ? r.wrong : []).toEqual([
+        { name: "test_a.py::TestCheckout::test_locks", lines: ["assert 1 == 2"] },
+        { name: "test_b.py::test_locks", lines: ["assert 'a' == 'b'"] },
+      ]);
     });
 
     it("takes what Go logged, under the test's `--- FAIL:` line without -v and above it with -v", () => {

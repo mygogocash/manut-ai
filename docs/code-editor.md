@@ -1354,9 +1354,11 @@ the last finished run, and of no other (item 250): the counts; the failing tests
 the runner said what was wrong (`wrong`: at most 6 lines of 200 characters, copied as the runner printed them from the start
 of its message to the first line of a stack, a rule, the run's totals or the next test's heading, and never worked out from
 them); the command that ran it; and the end of its output (`keptOutput`: without colours, with any key hidden by the app's
-masker, each line then cut at 400 characters, and no more than the last 12,000 characters). The masker comes first and the
-cut after it, so a cut cannot leave the front of a key too short for the masker to know, and the command is kept as one line
-the same way, cut at 160 characters. Nothing of it reaches the chat, whose step keeps only when it ended and whether it worked,
+masker, each line then cut at 400 characters, and no more than the last 12,000 characters). The whole output is masked first,
+and everything the lane takes from it is taken from the masked text: the names and the lines that say what was wrong as well as
+the end it keeps. A private key is lines of base64 that no one of them shows to be a key, so lines masked one at a time, after
+they were found, would show its body; and a cut can leave the front of a key too short for the masker to know. The command is
+kept as one line the same way, masked and then cut at 160 characters. Nothing of it reaches the chat, whose step keeps only when it ended and whether it worked,
 and none is written to disk: after a restart the lane starts again. The masker knows the shapes of keys, not a password that a
 test printed in words, so the kept output can show one; that is why the Tests view calls it "the end of what the run printed"
 and keeps it behind a fold. A run is read as passed only when its output says tests ran, says none failed, and its command did
@@ -1372,9 +1374,20 @@ counts before its failures, and a real run of forty short failures printed 13.9 
 DeepSeek Harness hands on none, so its test runs are Not confirmed, as is an ACP agent's step that ends with no command or
 output. A step the person refused says `declined`, and is no test run, so an earlier result stands: Claude Code says it from
 the words the shell sends back for a Deny, Codex from its own `declined` status, oh-my-pi from its own words for a denied call
-(`Tool call denied by user: bash`, as recorded), and an ACP agent only when the person pressed Deny on that very call. A
-command the agent stopped (`Command aborted`) was not refused: it ends as a failed step with that line as its output. An ACP
-command whose reported exit code is not 0 (OpenCode's `metadata.exit`, Antigravity's `exit_code`) ends as a failed step too.
+(`Tool call denied by user: bash`, as recorded), and an ACP agent only when the person pressed Deny on that very call, whatever
+status the agent then reports: a call it calls `completed` after the Deny is its word against the answer it was sent, and the
+step ends as failed and no test run, so it cannot replace an earlier result. A command the agent stopped (`Command aborted`)
+was not refused: it ends as a failed step with that line as its output. An ACP command whose reported exit code is not 0
+(OpenCode's `metadata.exit`, Antigravity's `exit_code`) ends as a failed step too. An ACP update carries only the fields that
+changed, so the update that ends a call may say only its status: the end carries the newest output and the newest exit code
+that any update of the call said.
+
+What reaches the page in `output` is raw, as a command printed it, as Claude Code's and Codex's always was; the larger tail
+changes how much. The page's chat keeps only when a step ended and whether it worked, the lane keeps the masked, cut end in
+memory (above), and the one other reader, the pull request linker (`chatPull.ts`), looks in it for an address and keeps none of
+it. Nothing writes it to disk or sends it off the Mac. The same `command` and `output` make pi, oh-my-pi, OmO and the ACP
+agents eligible for that linker, as Claude Code and Codex always were: a pull request such a chat opens with `gh pr create` is
+linked to it when its address is printed.
 
 A lane's branch and its own folder are made by the shell (`lane_worktree`, `src-tauri/src/lane.rs`) as the session starts and
 before the agent runs: `git worktree add --no-track -b kit/<words> <folder> <commit>` from the commit the developer's folder
@@ -1410,7 +1423,7 @@ and `show-config` run no test.
 | mocha | the end of the spec reporter (dot, min, progress and list share it): `N passing (time)`, then `N pending` and `N failing` when there are some; each failure's title from the list after them, on one line or on several, joined with `>` | no `passing` line with its time (a line of the others alone is no summary), none passing and none failing, only pending, a run whose command ended in an error |
 | Playwright Test | the summary the list, line and dot reporters end with: one line for each kind (`failed`, `interrupted`, `flaky`, `skipped`, `did not run`, `passed (time)`) and the place of each failed test under its line, without the project's name or the file's. A flaky test passed on its retry and counts as passed, as Playwright's own exit status counts it | a test that did not run or was interrupted, an error outside any test, no summary at all (a spec file with a syntax error, "No tests found"), a line that only looks like one (`passed` with no time, `failed` with no test under it) |
 | `unittest` | `Ran N tests`, then `OK` or `FAILED (failures=, errors=, skipped=, expected failures=, unexpected successes=)`; each `FAIL:` or `ERROR:` header under a line of `=` names a test. A test that raised or could not be imported counts as failed, an unexpected success is a failure (as unittest's own verdict makes it), a skipped test or an expected failure is neither passed nor failed | `Ran 0 tests` with `OK` (Python before 3.12) or `NO TESTS RAN`, every test skipped, a `Ran` line with no verdict after it |
-| Cypress | the table that ends `cypress run`: its last row totals every spec, `✔  All specs passed!` or `✖  1 of 2 failed (50%)`, then the time and the counts under Tests, Passing, Failing, Pending and Skipped (a dash for none). A failing test is named, and what was wrong quoted, from a spec's own epilogue, which is mocha's and is not counted a second time (`INCLUDES`) | `The run was canceled`, a table whose tests were all pending, the row of one spec in its box, no table at all; a spec that could not run is a failed run with no count |
+| Cypress | the table that ends `cypress run`: its last row totals every spec, `✔  All specs passed!` or `✖  1 of 2 failed (50%)`, then the time and the counts under Tests, Passing, Failing, Pending and Skipped (a dash for none). A failing test is named, and what was wrong quoted, from a spec's own epilogue, which is mocha's: the mocha counts between a run's `(Run Starting)` banner and its table are the table's own and are not counted a second time, while a mocha run before the banner or after the table is a run of its own, and counts | `The run was canceled`, a table whose tests were all pending, the row of one spec in its box, no table at all; a spec that could not run is a failed run with no count |
 | ava | the lines that end a run, one for each kind of outcome, indented two spaces: `2 tests passed` (or, when any failed, `1 test failed` and `1 lifecycle function failed`), `1 known failure`, `1 test skipped`, `1 test todo`, and last what makes a pass a failure. A failed test is named from its `✘ [fail]: title` line, and what was wrong quoted from the account that follows its rule. ava counts the tests that passed only when none failed, so a failed run has no total | an unhandled rejection, an uncaught exception, a test left pending by a timeout or a failure in a file that was not rerun, beside tests that passed; tests all skipped; a count that is not at two spaces |
 | `deno test` | the one line that ends a run, `ok \| 2 passed \| 0 failed \| 1 ignored (1ms)` or `FAILED \| 1 passed \| 1 failed (13ms)`; a test with steps counts the tests and not its steps. A failed test is named under `FAILURES` (a failed step after its test, `test > step`) and what was wrong quoted from under `ERRORS` | every test filtered out or ignored, no summary line (no test module found, a run that did not compile); a `FAILED` line with no failed test is a failure with no count |
 | `cargo nextest` | `Summary [   0.009s] 2 tests run: 1 passed, 1 failed, 1 skipped`, where `exec failed` and `timed out` count as failed and a flaky test that passed on its retry counts as passed, as nextest's own exit status counts it. A failing test is named from its `FAIL [...]` line, and its panic quoted from under `stderr` | no test chosen (`0 tests run`), a run cut short with nothing failed (`1/3 tests run`: interrupted, so whatever passed is no pass of the whole), the output of `cargo test`, which cargo's reader reads and nextest's does not |
@@ -1419,7 +1432,9 @@ For each failing test it names, a reader also keeps the lines in which the runne
 readers), as the runner printed them, without their indent: at most 6 lines of 200 characters, from the start of the message to
 the first line that ends it (the first of a stack, a rule, a numbered line of source, a note, the run's totals or the next
 failure's heading), the empty lines skipped. Where a runner prints no message in the place the reader looks, the test is named
-with nothing under it: nothing is worked out or guessed.
+with nothing under it: nothing is worked out or guessed. pytest heads a method's details with its class (`TestCheckout.test_locks`)
+and a function's with its name alone, so a test is matched to its details by the whole of that, and a name that two tests could be
+(the same function in two files, which pytest heads alike) is given none rather than the other test's.
 
 pnpm's package prefix (`apps/web test: `) is taken off each line of these seven first, so the runs of a workspace add up.
 Mocha prints its counts before its list of failures. The shell's 8 KiB used to push them out of a long list and leave the run
@@ -1433,7 +1448,9 @@ Python 3.12.16's unittest, ava 8.6.0, deno 2.9.8 and cargo-nextest 0.9.152 print
 expects "590.00" and gets "59.00"), run in a scratch folder that reads as `/work/shop` in the files and saved as they came;
 `mocha-many-failures.txt` is a mocha run of forty short failures, which the Rust test
 `a_mocha_runs_counts_survive_the_tail_though_they_come_before_its_failures` sends whole through the shell's own path for a
-command's end. Python 3.12's `NO TESTS RAN` is `python312-no-tests.txt`, as 3.12.16 printed it. Playwright Test 1.65.1 and
+command's end. `pytest-same-names-fail.txt` is pytest 8.4.2 on a project in which one method name stands in two classes and
+one function name in two files, for the match of details to tests. Python 3.12's `NO TESTS RAN` is
+`python312-no-tests.txt`, as 3.12.16 printed it. Playwright Test 1.65.1 and
 Python 3.9.6's unittest were run on this Mac for the strings in `testRun.test.ts`, and Playwright's source was read for the
 order and the words of its summary. Jest and Go are not installed here, so their
 files are written from each runner's documented default output. Cypress was not run, since its Electron download is large and it

@@ -123,6 +123,12 @@ interface Part {
   broke: boolean;
   /** The output reports errors beside the counts (vitest's unhandled errors): not a pass. */
   fault: boolean;
+  /** Where in the output the summary stands (a line number), set only by the readers whose lines another runner repeats: mocha's
+   *  and Cypress's. `readTestOutput` uses it to tell the mocha lines inside a Cypress run from a mocha run of its own. */
+  at?: number;
+  /** For a Cypress summary, the line where the run it closes began: its `(Run Starting)` banner, else the line after the summary
+   *  before it, else the first line (a banner the tail cut off). */
+  from?: number;
 }
 
 interface Found {
@@ -299,13 +305,14 @@ const PYTEST_E = /^E\s+(\S.*)$/;
 function pytest(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
-  const blocks = new Map<string, string[]>();
+  // one for each heading, in order: two tests of one name in two files have the same heading, so it is no key
+  const blocks: { title: string; lines: string[] }[] = [];
   let block: string[] | null = null;
   for (const line of lines) {
     const header = PYTEST_HEADER.exec(line);
     if (header) {
       block = [];
-      blocks.set(header[1], block);
+      blocks.push({ title: header[1], lines: block });
       continue;
     }
     if (block) {
@@ -334,12 +341,21 @@ function pytest(lines: string[]): Found {
     if (failed + passed + others === 0) continue;
     parts.push(part({ ran: failed + passed > 0, passed, failed, total: failed + passed + others, broke: failed > 0 }));
   }
-  // the short summary names `file.py::Class::test_x` after the details, whose header says `Class.test_x` or `test_x`
+  // The short summary names `file.py::Class::test_x` after the details, whose heading says `Class.test_x` (`test_x` for a function, and
+  // `ERROR at setup of Class.test_x` for a fixture that raised). A name is given the lines under a heading only when it is the one test
+  // that heading can be of: with the same name in two files, or in two classes' methods of one name, lines of the other test would be
+  // worse than none.
   const wrong = new Map<string, string[]>();
-  for (const name of names) {
-    const at = name.lastIndexOf("::");
-    const last = at >= 0 ? name.slice(at + 2) : name;
-    for (const [title, message] of blocks) if (title === last || title.endsWith(`.${last}`) || title.endsWith(` ${last}`)) keep(wrong, name, message);
+  const pathOf = (name: string): string => {
+    const at = name.indexOf("::");
+    return at >= 0 ? name.slice(at + 2).split("::").join(".") : name;
+  };
+  const distinct = [...new Set(names)];
+  for (const name of distinct) {
+    const path = pathOf(name);
+    if (distinct.some((other) => other !== name && pathOf(other) === path)) continue;
+    const headed = blocks.filter((b) => b.title === path || b.title.endsWith(` ${path}`));
+    if (headed.length === 1) keep(wrong, name, headed[0].lines);
   }
   return found(parts, names, wrong);
 }
@@ -461,11 +477,11 @@ function mocha(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
   const wrong = new Map<string, string[]>();
-  let block: { passing: number; pending: number; failing: number } | null = null;
+  let block: { passing: number; pending: number; failing: number; at: number } | null = null;
   // the number of the next failure the list names, once a line has said there are some: 0 until then, and no failure is numbered 0
   let next = 0;
   const close = () => {
-    if (block) parts.push(part({ ran: block.passing + block.failing > 0, passed: block.passing, failed: block.failing, total: block.passing + block.pending + block.failing, broke: block.failing > 0 }));
+    if (block) parts.push(part({ ran: block.passing + block.failing > 0, passed: block.passing, failed: block.failing, total: block.passing + block.pending + block.failing, broke: block.failing > 0, at: block.at }));
     block = null;
     next = 0;
   };
@@ -474,7 +490,7 @@ function mocha(lines: string[]): Found {
     const passing = MOCHA_PASSING.exec(line);
     if (passing) {
       close();
-      block = { passing: num(passing[1]), pending: 0, failing: 0 };
+      block = { passing: num(passing[1]), pending: 0, failing: 0, at: i };
       continue;
     }
     if (!block) continue;
@@ -657,17 +673,27 @@ function unittest(lines: string[]): Found {
 // failing tests are named as mocha's are. Read from Cypress's source (packages/server/lib/util/print-run.ts), not from a run of it.
 const CY_TIME = "\\d+ms|(?:\\d+:)?\\d{2}:\\d{2}";
 const CY_FOOTER = new RegExp(`^\\s*[✔√✖×]\\s+(All specs passed!|\\d+ of \\d+ failed \\(\\d+%\\))\\s+(?:${CY_TIME})\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s*$`);
+// the banner that begins a run, under a rule of `=` (print-run.ts prints it with `terminal.header`, as `  (Run Starting)`)
+const CY_STARTING = /^\s*\(Run Starting\)\s*$/;
 
 function cypress(lines: string[]): Found {
   const parts: Part[] = [];
   const n = (s: string): number => (s === "-" ? 0 : num(s));
-  for (const raw of lines) {
-    const m = CY_FOOTER.exec(unprefixed(raw));
+  // where the run the next table closes began; the mocha lines from here to the table are that run's specs, not a run of their own
+  let from = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = unprefixed(lines[i]);
+    if (CY_STARTING.test(line)) {
+      from = i;
+      continue;
+    }
+    const m = CY_FOOTER.exec(line);
     if (!m) continue;
     const [tests, passed, failed] = [n(m[2]), n(m[3]), n(m[4])];
     const specsFailed = !m[1].startsWith("All");
     // a spec that could not run is a failed spec with no test of its own to count
-    parts.push(part({ ran: passed + failed > 0 || specsFailed, passed, failed: failed > 0 || !specsFailed ? failed : null, total: tests > 0 ? tests : null, broke: specsFailed || failed > 0 }));
+    parts.push(part({ ran: passed + failed > 0 || specsFailed, passed, failed: failed > 0 || !specsFailed ? failed : null, total: tests > 0 ? tests : null, broke: specsFailed || failed > 0, at: i, from }));
+    from = i + 1;
   }
   if (!parts.length) return nothing;
   const named = mocha(lines);
@@ -707,14 +733,16 @@ function ava(lines: string[]): Found {
   };
   // the full account of a failure: a title, a place `tests/a.js:10`, numbered lines of code, then what was wrong
   const told = new Map<string, string[]>();
+  // under `pnpm -r`, the lines around the place carry the package's prefix as the place's own does
+  const plain = (k: number): string => unprefixed(lines[k]);
   for (let i = 0; i < lines.length; i++) {
-    const line = unprefixed(lines[i]);
+    const line = plain(i);
     const name = AVA_NAME.exec(line);
     if (name) names.push(nameOf(name[1]));
-    if (/^ {2}\S+:\d+$/.test(line) && i >= 2 && lines[i - 1].trim() === "" && /^ {2}\S/.test(lines[i - 2])) {
+    if (/^ {2}\S+:\d+$/.test(line) && i >= 2 && plain(i - 1).trim() === "" && /^ {2}\S/.test(plain(i - 2))) {
       let at = i + 1;
-      while (at < lines.length && (lines[at].trim() === "" || /^\s+\d+: /.test(lines[at]))) at++;
-      keep(told, nameOf(lines[i - 2]), messageFrom(lines, at, /^\s*›/));
+      while (at < lines.length && (plain(at).trim() === "" || /^\s+\d+: /.test(plain(at)))) at++;
+      keep(told, nameOf(plain(i - 2)), messageFrom(lines, at, /^\s*›/));
     }
     const m = AVA_LINE.exec(line);
     if (m) {
@@ -816,10 +844,24 @@ function nextest(lines: string[]): Found {
 }
 
 const PARSERS: Record<Runner, (lines: string[]) => Found> = { vitest, jest, node, pytest, go, cargo, mocha, playwright, unittest, cypress, ava, deno, nextest };
-// Runners whose output carries another runner's lines: Cypress prints mocha's counts for each spec. When the first has its summary,
-// the second's lines are the same tests counted again. (Nextest prints each failing test's `test result:` too, but indented, where
-// cargo test's reader looks at the start of a line only.)
-const INCLUDES: [Runner, Runner][] = [["cypress", "mocha"]];
+
+/** Cypress prints mocha's counts for each spec, between its `(Run Starting)` banner and the table that totals them, so a mocha
+ *  reading of the whole output counts those tests a second time. `read` is lightened of the mocha parts that stand inside a
+ *  Cypress run and no other: a mocha run before the banner or after the table (`cypress run && mocha`, or `mocha; cypress run`,
+ *  whose last status is Cypress's) is a run of its own, and a failure in it is a failure of the output. (Nextest prints each
+ *  failing test's `test result:` too, but indented, where cargo test's reader looks at the start of a line only, so it needs no
+ *  such care.) */
+function withoutCypressSpecs(read: Map<Runner, Found>): void {
+  const cy = read.get("cypress");
+  const mo = read.get("mocha");
+  if (!cy?.parts.length || !mo) return;
+  const inside = (p: Part): boolean => {
+    const at = p.at;
+    if (at === undefined) return false;
+    return cy.parts.some((c) => c.from !== undefined && c.at !== undefined && at >= c.from && at < c.at);
+  };
+  read.set("mocha", { ...mo, parts: mo.parts.filter((p) => !inside(p)) });
+}
 
 // ---- an output as one reading -------------------------------------------------------------------------------------
 
@@ -834,7 +876,7 @@ export function readTestOutput(output: string | undefined, opts: { ok?: boolean;
   const lines = text.split("\n").filter((l) => l.length <= LINE_MAX);
   const runners = opts.runner ? [opts.runner] : (Object.keys(PARSERS) as Runner[]);
   const read = new Map(runners.map((r) => [r, PARSERS[r](lines)] as const));
-  for (const [outer, inner] of INCLUDES) if (read.get(outer)?.parts.length) read.delete(inner);
+  withoutCypressSpecs(read);
   const all = [...read.values()];
   const parts = all.flatMap((f) => f.parts);
   if (!parts.length) return { kind: "unknown", why: "no_summary" };

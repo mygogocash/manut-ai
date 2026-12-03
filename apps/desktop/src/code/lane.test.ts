@@ -244,6 +244,32 @@ describe("what a lane learns from its events", () => {
     expect(JSON.stringify(lane)).not.toContain("sk-FAKE0000000000000000TEST");
     expect(failedNames(lane).names[0]).toContain("••••");
   });
+
+  it("keeps a private key that a failing test printed over several lines out of the lines that say what was wrong", () => {
+    // made-up: the body of a key is lines of base64 that no one of them shows to be a key, only the whole block with its BEGIN and END
+    // lines does, so the output is masked as a whole before the lines that say what was wrong are taken from it
+    const body = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj", "MBfPpvQ0D3x0sZ9Bz8w1Hn4KkqkQw3mJc0Y2t5Lx9Zr1pXo7VdEw8uYtGfRaN2sbQ", "ZzYyXxWwVvUuTtSsRrQqPpOoNnMmLlKkJjIiHhGgFfEeDdCcBbAa0123456789ab"];
+    const output = [
+      " FAIL  a.test.ts > loads the signing key",
+      "AssertionError: expected '-----BEGIN PRIVATE KEY-----",
+      ...body,
+      "-----END PRIVATE KEY-----' to be undefined",
+      "",
+      " ❯ a.test.ts:3:5",
+      "",
+      "      Tests  1 failed (1)",
+      "",
+    ].join("\n");
+    const lane = feed(ran("vitest run", false, output));
+    const record = JSON.stringify(lane);
+    for (const line of body) expect(record).not.toContain(line.slice(0, 24));
+    expect(record).not.toContain("BEGIN PRIVATE KEY");
+    const read = lane.run?.read;
+    expect(read).toMatchObject({ kind: "failed", names: ["loads the signing key"] });
+    expect(read?.kind === "failed" ? read.wrong : null).toEqual([{ name: "loads the signing key", lines: ["AssertionError: expected '••••' to be undefined"] }]);
+    // and it is not the whole run that went unread: its count and its name are as they would be without the key
+    expect(read).toMatchObject({ failed: 1, total: 1 });
+  });
 });
 
 describe("the state the owner reads", () => {
