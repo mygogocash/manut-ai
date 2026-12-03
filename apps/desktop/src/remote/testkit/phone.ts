@@ -152,6 +152,13 @@ function json(data: unknown): Record<string, unknown> | null {
   }
 }
 
+/** The explicit revocation signal used by the relay and local door. A generic authentication refusal is ambiguous. */
+export class DeviceRevoked extends Error {}
+
+function revoked(close: Inbox["closed"]): boolean {
+  return close?.code === 4403 && close.reason === "revoked";
+}
+
 /** One open session of the test phone. */
 export class PhoneSession {
   readonly socket: PhoneSocket;
@@ -168,17 +175,26 @@ export class PhoneSession {
     this.channel = channel;
   }
 
+  get revoked(): boolean {
+    return revoked(this.inbox.closed);
+  }
+
   /** Sends any message, as a phone could. */
   async sendRaw(message: Record<string, unknown> | Uint8Array): Promise<void> {
     const bytes = message instanceof Uint8Array ? message : enc(JSON.stringify(message));
     for (const frame of await this.channel.seal(bytes)) this.socket.send(frame);
   }
 
-  /** The next message the Mac sent on this session, opened. */
+  /** The next message the Mac sent on this session, opened. `ms` is the whole wait for it: a message that comes in several chunks
+   *  (the channel gives nothing until the last one) or a frame that is not binary sends the loop round again, and a wait that began
+   *  again at each would outlast the limit for as long as they came, which is what `request`'s one deadline is there to stop. */
   async receive(ms = 5_000): Promise<Record<string, unknown> | null> {
+    const deadline = performance.now() + ms;
     for (;;) {
-      const data = await this.inbox.next(ms);
+      const data = await this.inbox.next(Math.max(0, deadline - performance.now()));
       if (data === null) return null;
+      // A queued frame can bypass the inbox timer, even when no time remains.
+      if (performance.now() >= deadline) throw new Error("no message");
       if (!(data instanceof Uint8Array)) continue;
       const opened = await this.channel.open(data);
       if (opened === null) continue;
@@ -186,13 +202,17 @@ export class PhoneSession {
     }
   }
 
-  /** One request, and the Mac's answer to it; unasked events that arrive first are kept for `pushed`. */
+  /** One request, and the Mac's answer to it; unasked events that arrive first are kept for `pushed`. `ms` is the whole wait for
+   *  the answer: the Mac pushes events to an open session while a request waits, and a wait that began again at each of them would
+   *  outlast the limit for as long as they came. */
   async request(message: Record<string, unknown>, ms = 5_000): Promise<Record<string, unknown>> {
     const id = this.#nextId++;
     await this.sendRaw({ ...message, id });
+    const deadline = performance.now() + ms;
     for (;;) {
-      const reply = await this.receive(ms);
+      const reply = await this.receive(Math.max(0, deadline - performance.now()));
       if (reply === null) throw new Error("closed");
+      if (performance.now() >= deadline) throw new Error("no message");
       if (reply.id === id) return reply;
       if (reply.t === "road") this.roads.push(reply);
       else this.#pushed.push(reply);
@@ -248,20 +268,31 @@ export class TestPhone {
     this.#hello = params.hello ?? null;
   }
 
-  /** Dials the relay as `device` with `token` and waits for `ready`. */
-  async #dial(hostId: string, device: string, token: string): Promise<{ socket: PhoneSocket; inbox: Inbox }> {
+  /** Dials the relay as `device` with `token` and waits for `ready`, `ms` at most (five seconds when it is not given). */
+  async #dial(hostId: string, device: string, token: string, ms?: number): Promise<{ socket: PhoneSocket; inbox: Inbox }> {
     const own = this.#hello ? await this.#hello({ hostId, device, token }) : null;
     const socket = await this.#connect(hostId);
     const inbox = new Inbox(socket);
     socket.send(own ?? JSON.stringify({ t: "hello", v: 1, device, token }));
-    const ready = json(await inbox.next());
-    if (ready?.t !== "ready") throw new Error(`relay said ${JSON.stringify(ready)} ${JSON.stringify(inbox.closed)}`);
+    try {
+      const ready = json(await inbox.next(ms));
+      if (ready?.t !== "ready") {
+        if (revoked(inbox.closed)) throw new DeviceRevoked("device revoked");
+        throw new Error(`relay said ${JSON.stringify(ready)} ${JSON.stringify(inbox.closed)}`);
+      }
+    } catch (error) {
+      // a socket that never became a session has no one else to close it: the caller is given no handle to it
+      socket.close(1000, "closed");
+      throw error;
+    }
     return { socket, inbox };
   }
 
   /** Scans the link, pairs, and shows its four digits to `typeCode` (the person typing them at the Mac). Resolves with
-   *  how it ended: `paired`, or the Mac's or the relay's refusal. */
-  async pair(link: string, typeCode: (code: string) => Promise<unknown>, options: { rp: RelyingParty; before?: (offer: PairingOffer) => void }): Promise<string> {
+   *  how it ended: `paired`, or the Mac's or the relay's refusal. `grantWaitMs` is how long to wait, once `typeCode` has
+   *  returned, for the Mac's grant: a test's Mac gives it at once, but a person types the digits and presses Pair first
+   *  (item 212's stand-in phone, run against a built app). */
+  async pair(link: string, typeCode: (code: string) => Promise<unknown>, options: { rp: RelyingParty; before?: (offer: PairingOffer) => void; grantWaitMs?: number }): Promise<string> {
     const offer = readPairingLink(link);
     options.before?.(offer);
     const hostId = offer.hostId;
@@ -280,7 +311,7 @@ export class TestPhone {
     // The grant, then the passkey request.
     let grantBytes: Uint8Array | null = null;
     for (;;) {
-      const data = await inbox.next();
+      const data = await inbox.next(options.grantWaitMs);
       if (!(data instanceof Uint8Array)) return "no grant";
       const opened = await channel.open(data);
       if (opened !== null) {
@@ -312,26 +343,40 @@ export class TestPhone {
     return typeof outcome?.reason === "string" ? outcome.reason : "closed";
   }
 
-  /** Opens a session with K, through the relay. */
-  async connect(): Promise<PhoneSession> {
+  /** Opens a session with K, through the relay. `ms` is how long the door may take to say `ready` and the Mac to welcome the
+   *  phone, each, five seconds when it is not given: the stand-in phone of item 212 gives a window that has been hidden far
+   *  longer than a test does, since how long it takes is what that phone is there to measure. */
+  async connect(ms?: number): Promise<PhoneSession> {
     if (!this.hostId || !this.deviceId || !this.#token || !this.#secret) throw new Error("not paired");
-    const { socket, inbox } = await this.#dial(this.hostId, this.deviceId, this.#token);
-    const { hello, phone } = await startSession({ hostId: this.hostId, deviceId: this.deviceId, secret: this.#secret });
-    socket.send(hello);
-    const welcome = await inbox.next();
-    if (!(welcome instanceof Uint8Array)) throw new Error("no welcome");
-    const { finish, channel } = await phone.receiveWelcome(welcome);
-    socket.send(finish);
-    return new PhoneSession(socket, inbox, channel);
+    const { socket, inbox } = await this.#dial(this.hostId, this.deviceId, this.#token, ms);
+    try {
+      const { hello, phone } = await startSession({ hostId: this.hostId, deviceId: this.deviceId, secret: this.#secret });
+      socket.send(hello);
+      const welcome = await inbox.next(ms);
+      if (!(welcome instanceof Uint8Array)) {
+        if (revoked(inbox.closed)) throw new DeviceRevoked("device revoked");
+        throw new Error("no welcome");
+      }
+      const { finish, channel } = await phone.receiveWelcome(welcome);
+      socket.send(finish);
+      return new PhoneSession(socket, inbox, channel);
+    } catch (error) {
+      // as in `#dial`: a session that did not open leaves the socket to no one, so it is shut here before the error goes on
+      socket.close(1000, "closed");
+      throw error;
+    }
   }
 
-  /** Allow once, both steps, with Face ID as the authenticator gives it. `tamper` changes the answer before it is sent. */
+  /** Allow once, both steps, with Face ID as the authenticator gives it. `tamper` changes the answer before it is sent. `ms` is
+   *  how long each step may wait for the Mac (the session's own default when it is not given): the stand-in phone of item 212
+   *  gives a hidden window far longer than a test does, since how long it takes is what it is there to measure. */
   async allow(
     session: PhoneSession,
     params: { chat: string; ask: string; revision: number },
     tamper: (answer: Record<string, unknown>, challenge: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>> = (a) => a,
+    ms?: number,
   ): Promise<Record<string, unknown>> {
-    const challenge = await session.request({ t: "allow", ...params });
+    const challenge = await session.request({ t: "allow", ...params }, ms);
     if (challenge.t !== "challenge") return challenge;
     if (!this.deviceId || !this.rp) throw new Error("not paired");
     const signed = await decisionChallenge(fromBase64Url(String(challenge.nonce)), {
@@ -348,7 +393,7 @@ export class TestPhone {
       authenticatorData: toBase64Url(passkey.authenticatorData),
       signature: toBase64Url(passkey.signature),
     };
-    return session.request({ t: "allow", ...params, option: "once", answer: await tamper(answer, challenge) });
+    return session.request({ t: "allow", ...params, option: "once", answer: await tamper(answer, challenge) }, ms);
   }
 
   /** Answers a question, both steps, with Face ID as the authenticator gives it: the challenge is bound to the exact

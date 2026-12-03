@@ -8,7 +8,7 @@
 // `takeSettled` hands them the ask's own detail only when approval-core settled it with a yes, and only once: an ask declined,
 // withdrawn, expired, still waiting or already used publishes nothing. So there is no other way to a public link from this app.
 // An agent that asks to share a file is shown this same ask, with the file's text in it, and nothing is published until the
-// person says yes to that.
+// person says yes to that (item 246, src/jobs/shareChats.ts).
 //
 // On this Mac the person is the owner of the shop whose links they manage: the runtime refuses a shop they only help at before
 // anything is asked.

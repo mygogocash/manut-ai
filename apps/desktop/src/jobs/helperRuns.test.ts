@@ -5,7 +5,7 @@
 // ask stays pending after its lead's next turn ends, whatever that turn says; every helper `chat_start` carries the asking mode, also
 // when the lead runs in Accept edits; an agent whose own settings skip asks is refused and the round goes on; with an ask pending for
 // 30 minutes of the clock no note goes and no stop fires; at 90 steps exactly one stop and one final message go out.
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetLanes } from "../code/laneStore";
 import { resetKitProjects } from "../code/project";
 import { resetKitAsks } from "../code/kitAsks";
@@ -14,8 +14,10 @@ import { askFrom, createStore, selectAsks, type BridgeLike, type HelpersAskItem 
 import { createSessions, type SessionClock } from "../sessions/sessions";
 import { ASK_MODE } from "../sessions/controls";
 import { NO_RULES } from "../sessions/sessionErrors";
+import { KEPT_GONE, KEPT_UNREACHABLE } from "../sessions/term/daemon";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
-import { parseResume } from "../app/resume";
+import { MAX_QUEUED_TOTAL, onResumeFlush, parseResume } from "../app/resume";
+import { snapshot } from "../app/resumeBoot";
 import { resetHelpersAsks } from "./helperAsks";
 import { readHelperBrief } from "./helperBrief";
 import type { HelperBack } from "./helperRuns";
@@ -152,6 +154,450 @@ describe("issues share the helper scheduler", () => {
   });
 });
 
+// Item 259 (docs/code-editor.md, "Tasks: issues into lanes"): the queue of issue lanes that wait for a place survives an app restart. Each
+// test runs two worlds, a sessions store over a stand-in host each: the first one's snapshot is written as the page writes it, read back as
+// the next page load reads it, and put into the second one. Nothing of the first reaches the second but that text, as with a real restart.
+describe("waiting issue lanes after an app restart (item 259)", () => {
+  type World = Awaited<ReturnType<typeof setup>>;
+  const issue = (t: World, agent: string, n: number) =>
+    startTaskLane(t.ss, agent, DEV, { item: { number: n, title: `Issue ${n}`, url: `https://github.com/shop/till/issues/${n}` }, body: `Body ${n}` }, DEFAULT_ISSUE_TEMPLATE);
+  /** What the lane of issue `n` is sent as its first message. */
+  const message = (n: number) => `https://github.com/shop/till/issues/${n}\n\n#${n} Issue ${n}\n\nBody ${n}\n\nWork on this issue.`;
+  const restart = async (before: World, over: Parameters<typeof setup>[0] = {}, manual = false) => {
+    const stored = JSON.stringify(snapshot(before.store.getState(), before.ss));
+    const after = await setup(over);
+    const put = () => after.ss.restore(parseResume(stored)!.sessions, manual);
+    put();
+    await settle();
+    return { ...after, put };
+  };
+  /** Every first message a world's agents were sent, with the lane it went to. */
+  const sent = (t: World) => t.inputs.flatMap((i) => (i.input.kind === "send" ? [`${i.session}: ${i.input.text}`] : []));
+  /** The lanes a world started from nothing, in the order it started them: a continued conversation is not one. */
+  const fresh = (t: World) => t.starts.filter((s) => !s.resume);
+
+  it("five issues on a Mac that runs two: after a restart the three that waited still wait, in their order, and start as places free", async () => {
+    const t = await setup();
+    const ids = [1, 2, 3, 4, 5].map((n) => issue(t, "codex", n));
+    await settle();
+    expect(fresh(t).map((s) => s.session)).toEqual([ids[0], ids[1]]);
+    // the two that run have named their conversations, as a real agent does
+    t.emit(ids[0], { event: "session.info", agent_session: "c-1" });
+    t.emit(ids[1], { event: "session.info", agent_session: "c-2" });
+    expect(ids.map((id) => t.ss.taskLaneWaiting(id))).toEqual([false, false, true, true, true]);
+
+    const after = await restart(t);
+    // a chat lane that ran comes back paused for the person's Resume, so nothing runs and two places are free: the first two of the queue
+    // start, not the last two, and the two that ran are not started by the queue
+    expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+    expect(after.starts).toHaveLength(2);
+    expect(ids.map((id) => after.ss.taskLaneWaiting(id))).toEqual([false, false, false, false, true]);
+    expect(ids.slice(0, 2).map((id) => after.ss.getState().list.find((r) => r.id === id))).toEqual([expect.objectContaining({ status: "exited", paused: true }), expect.objectContaining({ status: "exited", paused: true })]);
+    expect(sent(after)).toEqual([`${ids[2]}: ${message(3)}`, `${ids[3]}: ${message(4)}`]);
+    // a place frees: the last one of the queue starts, with its own message and its name
+    await after.turn(ids[2], "Done");
+    expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3], ids[4]]);
+    expect(after.ss.taskLaneWaiting(ids[4])).toBe(false);
+    expect(after.ss.getState().list.find((r) => r.id === ids[4])?.title).toBe("#5 Issue 5");
+    // the person's Resume on one that ran continues its conversation and sends its issue no second time: each issue was sent once across
+    // both runs of the app
+    await after.ss.resume(ids[0]);
+    expect(after.starts.filter((s) => s.resume).map((s) => [s.session, s.resume])).toEqual([[ids[0], "c-1"]]);
+    expect([...sent(t), ...sent(after)]).toEqual(ids.map((id, i) => `${id}: ${message(i + 1)}`));
+  });
+
+  it("the order is the queue's, not the list's: a row the person dragged in the list changes nothing", async () => {
+    const t = await setup();
+    const ids = [1, 2, 3, 4, 5].map((n) => issue(t, "codex", n));
+    await settle();
+    t.ss.moveRow(ids[2], ids[4], true);
+    const after = await restart(t);
+    expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+  });
+
+  it("a lane that started before the restart is not queued again, with a conversation to continue or without one", async () => {
+    const t = await setup();
+    const ids = [1, 2, 3].map((n) => issue(t, "codex", n));
+    await settle();
+    t.emit(ids[0], { event: "session.info", agent_session: "c-1" });
+    // both started lanes still hold their places, as their first turn has not ended: the snapshot must not call them waiting
+    expect(t.ss.savedTaskLane(ids[0])).toBeNull();
+    expect(t.ss.savedTaskLane(ids[1])).toBeNull();
+    expect(t.ss.savedTaskLane(ids[2])).toEqual({ first: message(3), title: "#3 Issue 3", place: 0 });
+    const after = await restart(t);
+    // only the waiting one starts, once; the two that started come back paused for the person's Resume, with or without a conversation
+    expect(after.starts.map((s) => s.session)).toEqual([ids[2]]);
+    expect(ids.slice(0, 2).map((id) => after.ss.getState().list.find((r) => r.id === id))).toEqual([expect.objectContaining({ status: "exited", paused: true }), expect.objectContaining({ status: "exited", paused: true })]);
+    expect(ids.slice(0, 2).map((id) => after.ss.getState().list.find((r) => r.id === id)?.agentSession)).toEqual(["c-1", undefined]);
+    expect(sent(after)).toEqual([`${ids[2]}: ${message(3)}`]);
+    // a second restore in the same page load puts nothing back twice
+    after.put();
+    await settle();
+    expect(after.starts.map((s) => s.session)).toEqual([ids[2]]);
+    expect(sent(after)).toEqual([`${ids[2]}: ${message(3)}`]);
+  });
+
+  it("a lane whose agent is still starting when the app closes is not called waiting, but the lane admitted behind it, which never began, is", async () => {
+    let open!: () => void;
+    const t = await setup({ gate: new Promise<void>((resolve) => (open = resolve)) });
+    const ids = [1, 2, 3].map((n) => issue(t, "codex", n));
+    await settle();
+    // lanes are made one after another: the first has its agent starting, the second holds a place and has not begun, the third waits
+    expect(ids.map((id) => t.ss.getState().list.find((r) => r.id === id)?.status)).toEqual(["starting", "draft", "draft"]);
+    expect(t.ss.savedTaskLane(ids[0])).toBeNull();
+    expect(t.ss.savedTaskLane(ids[1])).toEqual({ first: message(2), title: "#2 Issue 2", place: 0 });
+    expect(t.ss.savedTaskLane(ids[2])).toEqual({ first: message(3), title: "#3 Issue 3", place: 1 });
+    const after = await restart(t);
+    // the first comes back paused for the person's Resume; the other two never started an agent, so they start now, in their order, once each
+    expect(after.starts.map((s) => s.session)).toEqual([ids[1], ids[2]]);
+    expect(sent(after)).toEqual([`${ids[1]}: ${message(2)}`, `${ids[2]}: ${message(3)}`]);
+    expect(after.ss.getState().list.find((r) => r.id === ids[0])).toMatchObject({ status: "exited", paused: true });
+    open();
+    await settle();
+  });
+
+  it("a lane whose start was refused before the restart stays failed: the restart does not try it again", async () => {
+    const t = await setup({ refuse: ["codex"] });
+    const ids = [1, 2].map((n) => issue(t, "codex", n));
+    await settle();
+    expect(ids.map((id) => t.ss.getState().list.find((r) => r.id === id)?.status)).toEqual(["failed", "failed"]);
+    const after = await restart(t);
+    expect(after.starts).toEqual([]);
+    expect(sent(after)).toEqual([]);
+    expect(ids.map((id) => after.ss.getState().list.find((r) => r.id === id)?.status)).toEqual(["failed", "failed"]);
+  });
+
+  it("a waiting lane the person closed before the restart stays closed, and the others keep their order", async () => {
+    const t = await setup();
+    const ids = [1, 2, 3, 4, 5].map((n) => issue(t, "codex", n));
+    await settle();
+    t.ss.close(ids[3]);
+    const after = await restart(t);
+    expect(after.ss.getState().list.some((r) => r.id === ids[3])).toBe(false);
+    expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[4]]);
+    expect(sent(after)).toEqual([`${ids[2]}: ${message(3)}`, `${ids[4]}: ${message(5)}`]);
+  });
+
+  it("closing a restored lane that still waits cancels its start, as it did before the restart", async () => {
+    const t = await setup();
+    const ids = [1, 2, 3, 4, 5, 6].map((n) => issue(t, "codex", n));
+    await settle();
+    const after = await restart(t);
+    expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+    after.ss.close(ids[4]);
+    await after.turn(ids[2], "Done");
+    expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3], ids[5]]);
+  });
+
+  it("every lane the restart starts is in its agent's Ask mode", async () => {
+    const t = await setup();
+    const ids = ["codex", "claude", "codex", "claude"].map((agent, i) => issue(t, agent, i + 1));
+    await settle();
+    const after = await restart(t);
+    expect(fresh(after).map((s) => [s.session, s.agent, s.mode])).toEqual([[ids[2], "codex", "ask"], [ids[3], "claude", "default"]]);
+  });
+
+  it("after a restart the remote updater made, nothing starts by itself: the waiting lanes come back as the drafts they were", async () => {
+    const t = await setup();
+    const ids = [1, 2, 3, 4].map((n) => issue(t, "codex", n));
+    await settle();
+    const after = await restart(t, {}, true);
+    expect(after.starts).toEqual([]);
+    expect(sent(after)).toEqual([]);
+    expect(ids.map((id) => after.ss.taskLaneWaiting(id))).toEqual([false, false, false, false]);
+    expect(after.ss.getState().list.filter((r) => r.status === "draft").map((r) => r.id).sort()).toEqual([ids[2], ids[3]]);
+  });
+
+  describe("lanes the terminal helper kept running through the restart", () => {
+    const running = { idle: false, replay: [{ event: "turn.start" }] } satisfies KeptLane;
+    const status = (w: World, id: string) => w.ss.getState().list.find((r) => r.id === id)?.status;
+    /** Five issues on a Mac that runs two: the first two run in their first turn, which the helper keeps; the other three wait. */
+    const queueFive = async () => {
+      const t = await setup();
+      const ids = [1, 2, 3, 4, 5].map((n) => issue(t, "codex", n));
+      await settle();
+      for (const id of ids.slice(0, 2)) {
+        t.emit(id, { event: "session.kept", adopted: false });
+        t.emit(id, { event: "turn.start" });
+      }
+      return { t, ids };
+    };
+
+    it("hold the places they held: the waiting lanes start only as those turns end, in their order, and no issue is sent twice", async () => {
+      const { t, ids } = await queueFive();
+      // the snapshot says which lanes hold a place in their first turn and which the helper keeps: the two that run, not the three that wait
+      expect(ids.map((id) => t.ss.savedPlaceHeld(id))).toEqual([true, true, false, false, false]);
+      const after = await restart(t, { daemon: true, kept: { [ids[0]]: running, [ids[1]]: running } });
+      // the helper hands both back, working in their turns, and nothing of the queue starts beside them
+      expect([...after.adopted].sort()).toEqual([ids[0], ids[1]]);
+      expect([status(after, ids[0]), status(after, ids[1])]).toEqual(["running", "running"]);
+      expect(after.starts).toEqual([]);
+      expect(ids.map((id) => after.ss.taskLaneWaiting(id))).toEqual([false, false, true, true, true]);
+      // a turn ends: its place goes to the first of the queue, and only to it
+      await after.turn(ids[0], "Done");
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+      await after.turn(ids[1], "Done");
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+      expect(after.ss.taskLaneWaiting(ids[4])).toBe(true);
+      expect(sent(after)).toEqual([`${ids[2]}: ${message(3)}`, `${ids[3]}: ${message(4)}`]);
+    });
+
+    it("a lane the helper no longer has gives its place back at once and comes back paused for the person's Resume", async () => {
+      const { t, ids } = await queueFive();
+      const after = await restart(t, { daemon: true, kept: {} });
+      expect(after.adopted).toEqual([]);
+      expect(ids.slice(0, 2).map((id) => after.ss.getState().list.find((r) => r.id === id))).toEqual([expect.objectContaining({ status: "exited", paused: true }), expect.objectContaining({ status: "exited", paused: true })]);
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+    });
+
+    it("a lane the helper says is idle has no turn left to end, so its place is back, while the one still working keeps its own", async () => {
+      const { t, ids } = await queueFive();
+      const after = await restart(t, { daemon: true, kept: { [ids[0]]: { idle: true }, [ids[1]]: running } });
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+      await after.turn(ids[1], "Done");
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+    });
+
+    it("a lane whose history the helper lost still has its idleness told: an idle one gives its place back, a working one keeps it until its turn ends", async () => {
+      const { t, ids } = await queueFive();
+      const after = await restart(t, { daemon: true, kept: { [ids[0]]: { historyMissing: true, idle: true }, [ids[1]]: { historyMissing: true, idle: false } } });
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+      await after.turn(ids[1], "Done");
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+    });
+
+    it("a turn the helper replays as finished gives its place back too", async () => {
+      const { t, ids } = await queueFive();
+      const ended = { idle: false, replay: [{ event: "turn.start" }, { event: "turn.end", outcome: "done" }] } satisfies KeptLane;
+      const after = await restart(t, { daemon: true, kept: { [ids[0]]: ended, [ids[1]]: running } });
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+    });
+
+    // A helper that is off, cannot be reached or fails partway proves nothing of the agents it keeps (item 153h keeps the same rule for a
+    // Resume): they may still be working, so their places stay held, and the person can close a row or have a Resume ask the helper again.
+    describe("when the helper cannot be asked", () => {
+      const row = (w: World, id: string) => w.ss.getState().list.find((r) => r.id === id);
+      const paused = expect.objectContaining({ status: "exited", paused: true, daemonKept: true });
+
+      it("with the helper off the lanes it kept keep their places, and closing one gives its place to the first waiting lane", async () => {
+        const { t, ids } = await queueFive();
+        const after = await restart(t, { daemon: false });
+        // nothing is taken up, and nothing waiting starts beside agents that may be working: both places stay held
+        expect(after.adopted).toEqual([]);
+        expect(after.starts).toEqual([]);
+        expect(ids.slice(0, 2).map((id) => row(after, id))).toEqual([paused, paused]);
+        expect(ids.map((id) => after.ss.taskLaneWaiting(id))).toEqual([false, false, true, true, true]);
+        // the held places are saved again, so a second restart holds them too
+        expect(ids.map((id) => after.ss.savedPlaceHeld(id))).toEqual([true, true, false, false, false]);
+        // the person closes one row: its place goes to the first of the queue, and only to it
+        after.ss.close(ids[0]);
+        await settle();
+        expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+        after.ss.close(ids[1]);
+        await settle();
+        expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+      });
+
+      it.each([
+        ["cannot be reached", KEPT_UNREACHABLE],
+        ["fails partway through a list or an attach", "terminal helper unavailable"],
+      ])("a helper that %s leaves the places held: the rows wait paused with their flag, and nothing waiting starts beside them", async (_why, adoptFails) => {
+        const { t, ids } = await queueFive();
+        const after = await restart(t, { daemon: true, adoptFails, kept: { [ids[0]]: running, [ids[1]]: running } });
+        expect(after.adopted).toEqual([]);
+        expect(after.starts).toEqual([]);
+        expect(ids.slice(0, 2).map((id) => row(after, id))).toEqual([paused, paused]);
+        expect(ids.map((id) => after.ss.taskLaneWaiting(id))).toEqual([false, false, true, true, true]);
+      });
+
+      it("a Resume that reaches the helper again takes the lane up, and its place goes when the helper says it is idle or its turn ends", async () => {
+        const { t, ids } = await queueFive();
+        const over: WorldOver = { daemon: true, adoptFails: KEPT_UNREACHABLE, kept: { [ids[0]]: { idle: true }, [ids[1]]: running } };
+        const after = await restart(t, over);
+        expect(after.starts).toEqual([]);
+        // the helper can be asked again: the first lane comes back idle, so its place goes to the first waiting lane; the second is working
+        over.adoptFails = undefined;
+        await after.ss.resume(ids[0]);
+        await settle();
+        expect(after.adopted).toEqual([ids[0]]);
+        expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+        await after.ss.resume(ids[1]);
+        await settle();
+        expect(after.adopted).toEqual([ids[0], ids[1]]);
+        expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+        await after.turn(ids[1], "Done");
+        expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+      });
+
+      it("a lane the person's Resume took up before the helper was asked keeps its place until its turn ends", async () => {
+        const { t, ids } = await queueFive();
+        const stored = JSON.stringify(snapshot(t.store.getState(), t.ss));
+        const after = await setup({ daemon: true, kept: { [ids[0]]: running, [ids[1]]: running } });
+        after.ss.restore(parseResume(stored)!.sessions, false);
+        // the Resume comes at once, before the restore has asked the helper for the others
+        await after.ss.resume(ids[0]);
+        await settle();
+        expect([...after.adopted].sort()).toEqual([ids[0], ids[1]]);
+        expect(after.starts).toEqual([]);
+        await after.turn(ids[0], "Done");
+        expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+      });
+
+      it("Stop on a lane whose history the helper lost gives its place back once the close succeeds, and keeps it while the close is refused", async () => {
+        const { t, ids } = await queueFive();
+        const over: WorldOver = { daemon: true, closeFails: true, kept: { [ids[0]]: { historyMissing: true, idle: false }, [ids[1]]: running } };
+        const after = await restart(t, over);
+        expect(after.starts).toEqual([]);
+        // the close is refused: the process may still be working, so its place stays held
+        expect(await after.ss.stopHistory(ids[0])).toBe(false);
+        await settle();
+        expect(after.starts).toEqual([]);
+        // the close goes through: the place is free and goes to the first of the queue, though the exit of that process is never forwarded
+        over.closeFails = false;
+        expect(await after.ss.stopHistory(ids[0])).toBe(true);
+        await settle();
+        expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
+        expect(after.closed).toEqual([ids[0]]);
+      });
+
+      // A start of a kept lane that fails partway is no word that its agent ended, so the row keeps the helper's flag and the lane keeps its
+      // place. The row is failed, not paused, because the person's Resume clears the pause before it asks the helper. The restart after it
+      // has to hold the place again (item 259b).
+      describe("a start that fails partway (item 259b)", () => {
+        const partway = "terminal helper unavailable";
+        const failed = expect.objectContaining({ status: "failed", daemonKept: true });
+        /** Five issues, two kept lanes in their first turn. The helper is off for the first restart, so both come back paused with their
+         *  places held, and is back but fails partway for the person's Resume of the first. */
+        const failedResume = async () => {
+          const { t, ids } = await queueFive();
+          const over: WorldOver = { daemon: false };
+          const first = await restart(t, over);
+          expect(ids.slice(0, 2).map((id) => row(first, id))).toEqual([paused, paused]);
+          over.daemon = true;
+          over.adoptFails = partway;
+          await first.ss.resume(ids[0]);
+          await settle();
+          return { ids, first };
+        };
+
+        it("a Resume leaves its row failed with its flag and keeps its place, and the next restart holds that place again", async () => {
+          const { ids, first } = await failedResume();
+          expect(row(first, ids[0])).toMatchObject({ status: "failed", daemonKept: true, error: partway });
+          expect(row(first, ids[0])?.paused).toBeUndefined();
+          // nothing starts beside the agent, and the snapshot still says both lanes hold a place
+          expect(first.starts).toEqual([]);
+          expect(ids.map((id) => first.ss.taskLaneWaiting(id))).toEqual([false, false, true, true, true]);
+          expect(ids.map((id) => first.ss.savedPlaceHeld(id))).toEqual([true, true, false, false, false]);
+          // after the next restart both places are held, so no waiting lane starts beside an agent the helper may still run
+          const second = await restart(first, { daemon: false });
+          expect(row(second, ids[0])).toEqual(failed);
+          expect(row(second, ids[1])).toEqual(paused);
+          expect(second.starts).toEqual([]);
+          expect(ids.map((id) => second.ss.taskLaneWaiting(id))).toEqual([false, false, true, true, true]);
+          expect(ids.map((id) => second.ss.savedPlaceHeld(id))).toEqual([true, true, false, false, false]);
+          // closing the failed row gives its place to the first waiting lane, and only to it
+          second.ss.close(ids[0]);
+          await settle();
+          expect(fresh(second).map((s) => s.session)).toEqual([ids[2]]);
+        });
+
+        it("the person's Restart of that failed row asks the helper again, and the place goes when the lane it hands back ends its turn", async () => {
+          const { ids, first } = await failedResume();
+          const over: WorldOver = { daemon: false };
+          const second = await restart(first, over);
+          expect(row(second, ids[0])).toEqual(failed);
+          // the helper answers this time: the lane is working, so Restart takes it up and its place stays held until its turn ends
+          over.kept = { [ids[0]]: running };
+          await second.ss.restart(ids[0]);
+          await settle();
+          expect(second.adopted).toEqual([ids[0]]);
+          expect(row(second, ids[0])).toMatchObject({ status: "running", daemonKept: true });
+          expect(second.starts).toEqual([]);
+          await second.turn(ids[0], "Done");
+          expect(fresh(second).map((s) => s.session)).toEqual([ids[2]]);
+        });
+
+        it("a Restart that finds the helper keeps no lane of it starts the conversation again, and the place goes back", async () => {
+          const { ids, first } = await failedResume();
+          const over: WorldOver = { daemon: false };
+          const second = await restart(first, over);
+          expect(second.starts).toEqual([]);
+          // the helper is asked and keeps nothing, so the shell starts the lane's agent as it starts any other: its first event is not the
+          // helper's `session.kept`, which is how the app learns no lane is kept, and with it the agent it held a place for is gone
+          over.kept = {};
+          await second.ss.restart(ids[0]);
+          second.emit(ids[0], { event: "session.info", agent_session: "c-1" });
+          await settle();
+          expect(row(second, ids[0])).toMatchObject({ status: "running" });
+          expect(row(second, ids[0])?.daemonKept).toBeUndefined();
+          expect(second.starts.map((s) => s.session)).toEqual([ids[0], ids[2]]);
+          expect(second.ss.savedPlaceHeld(ids[0])).toBe(false);
+          // the second lane still holds its own
+          expect(second.ss.savedPlaceHeld(ids[1])).toBe(true);
+        });
+      });
+    });
+
+    it("a kept lane whose first turn had ended holds no place, as it held none before: a later turn of its own does not count", async () => {
+      const { t, ids } = await queueFive();
+      // the first lane's turn ends and its place goes on to the third; the second still holds its own
+      await t.turn(ids[0], "Done");
+      expect(ids.map((id) => t.ss.savedPlaceHeld(id))).toEqual([false, true, false, false, false]);
+      // after the restart both kept lanes are working, but only the second holds a place, so one is free for the first waiting lane
+      const after = await restart(t, { daemon: true, kept: { [ids[0]]: running, [ids[1]]: running } });
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[3]]);
+      expect(after.ss.taskLaneWaiting(ids[4])).toBe(true);
+    });
+  });
+
+  describe("what the snapshot is written for", () => {
+    afterEach(() => onResumeFlush(null));
+
+    it("the waits the snapshot keeps come to at most one budget: the lanes past it come back as plain drafts, and what is kept stays in order", async () => {
+      const t = await setup();
+      // five description slots make each message about 19,940 characters, and each name is 80 more: a dozen messages alone come to just
+      // under the budget, and with their names a dozen are more than the snapshot keeps
+      const template = "{link}\n{body}\n{body}\n{body}\n{body}\n{body}";
+      const ids = Array.from({ length: 14 }, (_, i) => startTaskLane(t.ss, "codex", DEV, { item: { number: 100 + i, title: "T".repeat(150), url: `https://github.com/shop/till/issues/${100 + i}` }, body: "b".repeat(3_980) }, template));
+      await settle();
+      const waits = ids.slice(2).map((id) => t.ss.savedTaskLane(id));
+      const messages = waits[0]!.first.length;
+      const kept = Math.floor(MAX_QUEUED_TOTAL / (messages + waits[0]!.title.length));
+      // the names are what takes the dozenth lane over the budget
+      expect(Math.floor(MAX_QUEUED_TOTAL / messages)).toBe(kept + 1);
+      expect(kept).toBeLessThan(waits.length);
+      expect(waits.map((w) => w?.place ?? null)).toEqual(waits.map((_, i) => (i < kept ? i : null)));
+      const after = await restart(t);
+      // the queue's first two start; the lane past the budget is the draft it was, and never starts by itself
+      expect(fresh(after).map((s) => s.session)).toEqual([ids[2], ids[3]]);
+      const last = ids[ids.length - 1];
+      expect(after.ss.getState().list.find((r) => r.id === last)?.status).toBe("draft");
+      expect(after.ss.taskLaneWaiting(last)).toBe(false);
+    });
+
+    it("is written before a queued lane's agent exists, with that lane no longer waiting, and again when a waiting lane is closed", async () => {
+      const t = await setup();
+      let ids: string[] = [];
+      const writes: { agents: number; waiting: boolean[]; listed: boolean[] }[] = [];
+      onResumeFlush(() => writes.push({ agents: t.starts.length, waiting: ids.map((id) => t.ss.savedTaskLane(id) !== null), listed: ids.map((id) => t.ss.getState().list.some((r) => r.id === id)) }));
+      ids = [1, 2, 3].map((n) => issue(t, "codex", n));
+      await settle();
+      // the first lane's turn came, then the second's, each before any agent of its own: a crash after either cannot start it twice
+      expect(writes).toEqual([
+        { agents: 0, waiting: [false, true, true], listed: [true, true, true] },
+        { agents: 1, waiting: [false, false, true], listed: [true, true, true] },
+      ]);
+      // the third waits, and closing it writes the snapshot again with it gone: a crash after that cannot bring it back
+      t.ss.close(ids[2]);
+      expect(writes[2]).toEqual({ agents: 2, waiting: [false, false, false], listed: [true, true, false] });
+      expect(writes).toHaveLength(3);
+      // a lane that is not waiting writes nothing when it closes
+      t.ss.close(ids[0]);
+      expect(writes).toHaveLength(3);
+    });
+  });
+});
+
 const block = (o: Record<string, unknown>) => `\`\`\`manut-helpers\n${JSON.stringify(o)}\n\`\`\``;
 const ask = (blocks: Record<string, unknown>[]) => ["Splitting this.", "", ...blocks.map(block)].join("\n\n");
 const THREE = ask([
@@ -165,9 +611,32 @@ interface Start {
   cwd: string;
   mode: string | undefined;
   session: string;
+  /** the conversation a restart continues; none for a lane's first start */
+  resume: string | undefined;
 }
 
-async function setup(over: { memory?: number | null; refuse?: string[] } = {}) {
+/** What the terminal helper holds for a session it kept through a restart: whether its turn had ended, and what it replays. */
+interface KeptLane {
+  idle?: boolean;
+  replay?: ChatEvent[];
+  /** The helper has no record of the lane's events: it says whether the lane is idle, replays nothing and never says it is live. */
+  historyMissing?: boolean;
+}
+
+/** What a world is told to do: `adoptFails` is what the helper answers to a request for a lane it may keep, instead of handing it back (the
+ *  shell's own words for a helper that cannot be reached, or any other failure of a list or an attach); `closeFails` refuses a close of an
+ *  agent. A test may change either after the world is made. */
+interface WorldOver {
+  memory?: number | null;
+  refuse?: string[];
+  gate?: Promise<void>;
+  daemon?: boolean;
+  kept?: Record<string, KeptLane>;
+  adoptFails?: string;
+  closeFails?: boolean;
+}
+
+async function setup(over: WorldOver = {}) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   resetKitProjects();
   resetKitAsks();
@@ -176,6 +645,8 @@ async function setup(over: { memory?: number | null; refuse?: string[] } = {}) {
   const sinks = new Map<string, (e: ChatEvent) => void>();
   const byHost = new Map<number, string>();
   const starts: Start[] = [];
+  /** The sessions whose agent the terminal helper handed back to this world, in order: not a start, the agent was running already. */
+  const adopted: string[] = [];
   const inputs: { session: string; input: ChatInput }[] = [];
   const closed: string[] = [];
   const helperCalls: { lead: string; job: string }[] = [];
@@ -201,10 +672,34 @@ async function setup(over: { memory?: number | null; refuse?: string[] } = {}) {
     home: async () => "/w",
     pickFolder: async () => null,
     branch: async (cwd: string) => (cwd === DEV ? "main" : "kit/x"),
-    chatStart: async (agent: string, cwd: string, on: (e: ChatEvent) => void, _r?: string, _acc?: string, session?: string, _s?: boolean, mode?: string) => {
+    daemonEnabled: async () => over.daemon === true,
+    chatStart: async (agent: string, cwd: string, on: (e: ChatEvent) => void, resume?: string, _acc?: string, session?: string, _s?: boolean, mode?: string, _fork?: boolean, adoptOnly?: boolean, kept?: boolean) => {
+      // a start of a session the helper may keep asks the helper first, whether the app only takes a lane up (adoptOnly, at boot) or the
+      // person's Resume asks (kept)
+      if (adoptOnly || kept) {
+        if (over.adoptFails) throw new Error(over.adoptFails);
+        // as the shell hands a lane back: the helper's own lane for this session, or none; it says it keeps it, then replays what happened
+        const lane = over.kept?.[session ?? ""];
+        if (lane) {
+          const id = ++next;
+          byHost.set(id, session ?? "");
+          sinks.set(session ?? "", on);
+          adopted.push(session ?? "");
+          on({ event: "session.kept", history_missing: lane.historyMissing === true, idle: lane.idle === true, adopted: true });
+          if (!lane.historyMissing) {
+            for (const event of lane.replay ?? []) on({ ...event, replay: true });
+            on({ event: "session.live" });
+          }
+          return id;
+        }
+        // none: a boot that only takes lanes up is told so, and a Resume starts the conversation again as the shell does
+        if (adoptOnly) throw new Error(KEPT_GONE);
+      }
       // as the shell refuses an agent whose own settings would skip asks (items 101a and 101b)
       if (over.refuse?.includes(agent)) throw new Error(NO_RULES);
-      starts.push({ agent, cwd, mode, session: session ?? "" });
+      // an agent that has not answered yet: its lane is starting, which is when an app can close under it
+      if (over.gate) await over.gate;
+      starts.push({ agent, cwd, mode, session: session ?? "", resume });
       const id = ++next;
       byHost.set(id, session ?? "");
       sinks.set(session ?? "", on);
@@ -214,6 +709,7 @@ async function setup(over: { memory?: number | null; refuse?: string[] } = {}) {
       inputs.push({ session: byHost.get(id) ?? "", input });
     },
     chatClose: async (id: number) => {
+      if (over.closeFails) throw new Error("close refused");
       closed.push(byHost.get(id) ?? "");
     },
     removeFiles: async () => {},
@@ -263,6 +759,7 @@ async function setup(over: { memory?: number | null; refuse?: string[] } = {}) {
     ss,
     store,
     starts,
+    adopted,
     inputs,
     closed,
     helperCalls,

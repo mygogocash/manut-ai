@@ -15,6 +15,7 @@ import { watchPageErrors } from "../report/errors";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { LoadFailed } from "../pages/MenuPage";
 import { maskSecrets } from "../lib/secrets";
+import { watchFirstPaint } from "../measures/start";
 
 let started = false;
 
@@ -54,6 +55,8 @@ export function startMain(): void {
   startMotionDriver();
   // a hidden window holds its loops still (item 136)
   startHiddenMark();
+  // item 212: how long this start takes, told to the shell as numbers and kept on this computer only (src/measures/)
+  watchFirstPaint();
   // No gate in front of the app: Oh My Hermes waited here for its bridge process (and offered to install Hermes).
   // Manut AI's runtime is reached through `src/runtime`, and the default one lives in this page, so there is nothing
   // to wait for. A runtime that can be away says so through the store's `conn` state, which the chat already shows.

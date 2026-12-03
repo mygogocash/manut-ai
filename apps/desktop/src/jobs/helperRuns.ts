@@ -504,6 +504,24 @@ export function createHelperRuns(deps: RunDeps) {
       void pump();
     },
     taskQueued: (id: string): boolean => queue.some((entry) => entry.kind === "task" && entry.id === id),
+    /** The issue lanes of the queue in the order they are admitted, the ones that already hold a place first (item 259): what a restart
+     *  needs to put the waiting ones back in the same order. */
+    taskOrder: (): string[] => queue.flatMap((entry) => (entry.kind === "task" ? [entry.id] : [])),
+    /** Whether issue lane `id` holds a place now: reserved by the queue, or held again through `holdPlace`. */
+    holdsPlace: (id: string): boolean => tasks.has(id),
+    /** An issue lane the terminal helper kept running through a restart, still in its first turn (item 259), holds the place it held before
+     *  the app closed, so the issues that waited behind it do not start over this Mac's limit. Its turn ending, its exit, its close or
+     *  `placeReturned` give the place back, as they do for any issue lane. */
+    holdPlace(id: string): void {
+      if (tasks.has(id)) return;
+      queue.unshift({ kind: "task", id, start: async () => true });
+      tasks.add(id);
+      emit();
+    },
+    /** The helper no longer has the lane, or says it is idle: nothing will end its first turn, so its place is back (item 259). */
+    placeReturned(id: string): void {
+      if (tasks.has(id)) releaseTask(id);
+    },
     /** The same reservations and waiting entries admission uses, including helpers whose draft does not exist yet. */
     load: (): { working: number; waiting: number } => ({ working: running(), waiting: queue.reduce((n, entry) => n + (entry.kind === "helpers" ? deps.rounds(entry.lead).waiting.length : tasks.has(entry.id) ? 0 : 1), 0) }),
     taskCounts(n: number): { now: number; waiting: number } {

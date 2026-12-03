@@ -3,8 +3,10 @@
 Manut AI for the iPhone and the iPad (item 240, `docs/ios-design.md`): Tauri 2's iOS target hosting the web app's Your
 Mac pages (`apps/web/src/app/mac`) and the phone channel as they are, imported from where they live rather than
 copied. What the app adds is small: its frame and Practice mode's door (`src/PhoneApp.tsx`), the paired Macs kept in
-the iOS Keychain behind Face ID (`src-tauri/vault`, `src/keychain.ts`), and its floor of Watch and Answer under every
-session (`src/answerOnly.ts`). It is one project for the iPhone and the iPad now and for Android later (item 244), so
+the iOS Keychain behind Face ID (`src-tauri/vault`, `src/keychain.ts`), Apple's notifications and the Live Activity on
+the Lock Screen and in the Dynamic Island (`src-tauri/push`, `src/nativePush.ts`, the widget extension
+`src-tauri/gen/apple/ManutActivity`; items 241 and 242), and its floor of Watch and Answer under every session
+(`src/answerOnly.ts`). It is one project for the iPhone and the iPad now and for Android later (item 244), so
 it is named for the device's role, not one platform.
 
 ## What is where
@@ -15,13 +17,17 @@ it is named for the device's role, not one platform.
 | `src/PhoneApp.tsx`, `src/phone.css` | The app's one screen: the pages in the web app's frame, "Try without a Mac", Leave practice, Unlock after Face ID was closed, the iPad's one column |
 | `src/setup.ts` | The API the build may reach, the name the app pairs by, the live backend and Practice mode's pretend Mac |
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
+| `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
 | `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
-| `src/tour.ts` | The Simulator tour's taps (a build made with `VITE_PHONE_TOUR=1` only) |
+| `src/tour.ts` | The Simulator tour's taps and its Live Activity stops (a build made with `VITE_PHONE_TOUR=1` only) |
 | `spike/` | Item 240's spikes: Web Crypto, the secure context, the channel's handshake and Practice mode in the iOS web view |
 | `src-tauri/` | The Tauri shell: `tauri.conf.json` (the content policy, iOS 17), `capabilities/default.json`, and `gen/apple`, the Xcode project, with its `Info.plist`, entitlements and icon set |
 | `src-tauri/vault/` | The Keychain plugin: the crate (`src`, `build.rs`, `permissions`), its Swift plugin (`ios`) and the Keychain logic as a Swift package of its own (`core`), tested on any Mac |
+| `src-tauri/push/` | The push plugin (items 241 and 242), laid out as the vault is: Apple's registration and ActivityKit's tokens in its Swift plugin (`ios`), and PushCore (`core`), the activity's content, words and token forms, which the widget extension links too |
+| `src-tauri/gen/apple/ManutActivity/` | The Live Activity's widget extension (`co.gogocash.gogocode.liveactivity`): its Lock Screen and Dynamic Island layouts |
+| `src-tauri/gen/apple/LiveWords/` | The activity's words in the app's four languages, written from the dictionaries by `test/liveWords.test.ts` (`UPDATE_LIVE_WORDS=1`) |
 | `scripts/ios-sim.mjs` | Builds for the Simulator, runs the app, the spikes or the tour there, and keeps screenshots |
 | `scripts/app-icon.mjs` | Draws the icon set opaque, as the App Store requires, after `tauri icon` |
 
@@ -31,6 +37,7 @@ it is named for the device's role, not one platform.
 pnpm --filter @manut/phone test                              # vitest, in jsdom
 pnpm --filter @manut/phone typecheck
 (cd apps/phone/src-tauri/vault/core && swift test)          # the Keychain logic, against a stand-in Keychain
+(cd apps/phone/src-tauri/push/core && swift test)           # the Live Activity's content, words and token forms
 node apps/phone/scripts/ios-sim.mjs --tour                   # build, run in the iPhone Simulator, screenshot each stop
 node apps/phone/scripts/ios-sim.mjs --tour --no-build --device "iPad Air 11-inch (M4)"
 node apps/phone/scripts/ios-sim.mjs --spike                  # the spikes, in the Simulator's web view
@@ -40,6 +47,11 @@ The script builds a debug app for the Simulator only (`pnpm tauri ios build --de
 needs Xcode and Rust's `aarch64-apple-ios-sim` target. Set `CARGO_TARGET_DIR` to keep the build's folder where you want
 it. `VITE_API_ORIGIN` names the API a build reaches (https on manut.xyz or a name under it); without one the app shows
 Practice mode only, and the tour builds for the dev API. Nothing here signs the app or installs it on a phone.
+
+The tour ends with the Live Activity: no ActivityKit push reaches a Simulator, so it asks the push plugin for the app's
+own activity (`preview`, compiled for the Simulator alone), and the script shows it from the Settings app's screen,
+compact and then expanded. After changing `gen/apple/project.yml`, run `xcodegen generate` in `gen/apple` with an empty
+`Externals` and `assets` folder there if a build has not made them.
 
 The app shares GoSpark's bundle ID (`co.gogocash.gogocode`). On a Simulator that already had another app under that ID,
 the build installed over it never put its window on screen (3 Dec 2026): uninstall it first
@@ -63,7 +75,9 @@ since the page answers its taps either way.
 - **A real iPhone.** Face ID, the item's access control and the cover in the app switcher, on a device.
 - **Opening the app by a pairing link**, which also needs associated domains.
 
-Push through the relay is item 241 and the Live Activity item 242.
+- **Push on a real iPhone (items 241 and 242).** The APNs key (`docs/owner-setup.md`, step 8) and the relay's switch;
+  then the device token, the activity's tokens and the activity itself, which no Simulator can receive. The widget
+  extension needs no capability of its own, and automatic signing registers its identifier.
 
 ## CI
 
