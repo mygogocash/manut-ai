@@ -174,6 +174,36 @@ describe("asking the questions", () => {
     expect(api.to("GET", "/v1/routines").map((c) => c.bearer).sort()).toEqual([OWNER_A, OWNER_C].sort());
   });
 
+  it("tells each waiting question again in its shop's name when a second shop joins, and again without it when the person is back to one, once each", async () => {
+    const { shops, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    await settle();
+    expect(asking(events).map((e) => e.question)).toEqual(["What do you sell, in a few words?", "When are you open?", "Do you ship, and what does it cost?"]);
+    // the person joins Baan Suk while the three wait: a card that said nothing of its shop would sit beside cards that do
+    shops.list = [SHOP_A, SHOP_C];
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await settled();
+    expect(asking(events).slice(3).map((e) => [e.request_id, e.question])).toEqual([
+      [Q1, "For Baan Mali: What do you sell, in a few words?"],
+      [Q2, "For Baan Mali: When are you open?"],
+      [Q3, "For Baan Mali: Do you ship, and what does it cost?"],
+    ]);
+    // a read that finds nothing changed tells nothing again
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await settled();
+    expect(asking(events)).toHaveLength(6);
+    // Baan Suk goes: the words are what they were, and no card is closed for it
+    shops.list = [SHOP_A];
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await settled();
+    expect(asking(events).slice(6).map((e) => [e.request_id, e.question])).toEqual([
+      [Q1, "What do you sell, in a few words?"],
+      [Q2, "When are you open?"],
+      [Q3, "Do you ship, and what does it cost?"],
+    ]);
+    expect(closed(events)).toEqual([]);
+  });
+
   it("asks nothing it cannot read: an id the API would not take back, or a question with no words", async () => {
     const odd = [
       { id: "Q 1", text: "An id with a space?" },
@@ -542,6 +572,21 @@ describe("in the app's own store", () => {
     expect(store.getState().lastError).toBe("The team already knows exactly this.");
     expect(card(Q1)?.answer).toBeUndefined();
     expect(open()).toHaveLength(3);
+  });
+
+  it("changes the words of the cards still waiting when a second shop makes their shop's name show, and leaves an answered card as it was", async () => {
+    const { shops, store, card, open } = await inStore();
+    await store.actions.respondClarify(Q1, "We sell candles.", "buddy");
+    await settled();
+    shops.list = [SHOP_A, SHOP_C];
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await settled();
+    expect(card(Q2)?.question).toBe("For Baan Mali: When are you open?");
+    expect(card(Q3)?.question).toBe("For Baan Mali: Do you ship, and what does it cost?");
+    expect(card(Q1)).toMatchObject({ question: "What do you sell, in a few words?", answer: "We sell candles." });
+    // the same cards, not new ones, and the same two still waiting
+    expect(store.getState().chats.buddy?.items.filter((i) => i.kind === "clarify")).toHaveLength(3);
+    expect(open().map((a) => a[2])).toEqual([Q2, Q3]);
   });
 
   it("closes a card whose question was answered elsewhere, as answered elsewhere", async () => {

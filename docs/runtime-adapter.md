@@ -1011,8 +1011,11 @@ the team's fact (item 238a, 3 Dec 2026; the design is `docs/connected-writes.md`
   shops' `q1` never share an id, an answer always goes to the shop its card came from, and no ask's id (which ends in `@` and a
   revision) can be taken for one. It has no choices and no deadline. Every shop the person owns asks, whichever one the switcher shows,
   as the asks do. `clarify.request` has no shop field, so a person in more than one shop reads whose question it is in the question's
-  own words ("For Baan Mali: When are you open?"), and a person in one shop is not told. The cards are sent when `chat.open` answers (the
-  store keeps the card it already holds), and told once when a later read lists a new question.
+  own words ("For Baan Mali: When are you open?"), and a person in one shop is not told. The words follow the number of shops: when a
+  read finds a second shop, or only one left, each question still waiting is told again in its new words and the store's open card takes
+  them (`reducer.ts`: a `clarify.request` that comes again changes the words of a card still open, never of one answered or over, nor of
+  an interview), so no card names a shop beside cards that do not. The cards are sent when `chat.open` answers (the store keeps the card
+  it already holds, in the words it was last told), and told once when a later read lists a new question.
 - **Answering.** `clarify.respond` with `answer` is `POST /v1/questions/answer` with exactly `{ questionId, text }`, the words
   trimmed, and the owner session of the shop the card's id names, never the one the switcher shows by then: no shop, tenant or role.
   It asks for no approval, since the answer is the owner's own fact as what the Memory page remembers is, and it sends, posts, pays

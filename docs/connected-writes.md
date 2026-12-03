@@ -101,7 +101,9 @@ and faces, and Buddy's model, are settings an owner may never touch.
   (`docs/runtime-adapter.md`, "Buddy's first-week questions"), and the routes are in `docs/pilot-api.md`. Where the build differs
   from what is written above, each choice is a row in `docs/decisions/238a-connected-questions.md`:
   - `clarify.request` has no shop field, so a person in more than one shop reads whose question it is in the question's own words
-    ("For Baan Mali: ..."), not in a new field of the protocol, the reducer and the card, which other rows are changing.
+    ("For Baan Mali: ..."), not in a new field of the protocol, the reducer and the card, which other rows are changing. The words
+    follow the number of shops: a question still waiting is told again when a second shop joins or only one is left, and its open card
+    takes the new words, so no card names a shop beside cards that do not.
   - `already_answered` is said "Already answered." in the refusal, and the card closes as answered elsewhere (`prompt.expired`,
     `resolved`), the words the card already has for an ask decided elsewhere.
   - `full` says where to Forget a fact ("Forget one in Customize › Memory and routines first"), since the card is in Buddy's chat

@@ -11,7 +11,9 @@
 //   `question:` and the question's own id. Two shops' `q1` never share an id, an answer always goes to the shop its card came from,
 //   and no ask's id (approvals.ts, which ends in `@` and a revision) can be taken for one.
 // - `clarify.request` carries no shop, so a person in more than one shop reads whose question it is in the question's own words
-//   (`rt.question.forShop`). A person in one shop is not told what shop it is.
+//   (`rt.question.forShop`). A person in one shop is not told what shop it is. The words follow the person's shops: when a read finds
+//   the number has gone from one to several, or back, each question still waiting is told again in its new words and the store's open
+//   card takes them (host.ts `tellQuestions`, reducer.ts), so a card never names a shop beside cards that do not.
 // - A question has no deadline, so its card carries none, and a question is asked again whenever the chat opens until the API stops
 //   listing it. It is never kept for offline use (cache.ts).
 import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";

@@ -532,6 +532,9 @@ export class HttpHost {
           : { tasks: [], approvals: [], schedules: [], attention: [], attentionOff: true, unreadable: was.unreadable, readAt: was.readAt, shops: [] };
         this.snapshot = now;
         this.emitLeft(was, now);
+        // The shop left may have been the second of two: the questions of the one that remains no longer name it. The read that follows
+        // is compared with this snapshot, and so would find nothing changed.
+        this.tellQuestions(was, now);
         const ticket = this.disk?.ticket();
         if (this.cache.kind !== "showing") this.keep(now, ticket);
       }
@@ -997,9 +1000,8 @@ export class HttpHost {
       const sig = before.get(ask.request_id);
       if (sig === undefined || (ask.shop && sig !== askSig(ask))) this.emit(ask);
     }
-    // Buddy's questions: a new one is asked once (the store keeps the card it already holds), and one that went is closed below.
-    const asked = new Set(pendingQuestions(was).map((q) => q.request_id));
-    for (const question of pendingQuestions(now)) if (!asked.has(question.request_id)) this.emit(question);
+    // Buddy's questions: a new one is asked once and one that went is closed below.
+    this.tellQuestions(was, now);
     this.emitLeft(was, now);
     if (shopsSig(was) !== shopsSig(now)) this.emit({ event: "shops.update", bot: TEAM });
     const had = new Set(was.tasks.map((task) => task.id));
@@ -1010,6 +1012,14 @@ export class HttpHost {
     for (const row of attentionRows(now)) if (!seen.has(row.id)) this.emit({ event: "message", bot: TEAM, id: row.id, text: row.text });
     if (scheduleSig(was) !== scheduleSig(now)) this.emit({ event: "routines.update", bot: TEAM });
     if (teamSig(was) !== teamSig(now)) this.emit({ event: "bots.update", bot: TEAM });
+  }
+
+  /** The questions `now` asks that `was` did not, or asked in other words: a new one is told once, and one that reads otherwise now (the
+   *  person has a second shop, so it names its shop, or is down to one, so it no longer does) is told again, which the store's open
+   *  card takes (reducer.ts), so no card names a shop beside cards that do not. One that went is not told here but closed (`emitLeft`). */
+  private tellQuestions(was: ShopSnapshot, now: ShopSnapshot): void {
+    const asked = new Map(pendingQuestions(was).map((q) => [q.request_id, q.question]));
+    for (const question of pendingQuestions(now)) if (asked.get(question.request_id) !== question.question) this.emit(question);
   }
 
   /** The latest read when it is fresh enough, else a new one. While the API cannot be reached the kept read answers at
