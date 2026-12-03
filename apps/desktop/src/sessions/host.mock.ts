@@ -206,6 +206,10 @@ export interface LaneStart {
    *  first, as the automatic pull does, and answers `config:<setting>` instead of making anything when it names a program or
    *  another address. A lane the person starts themselves never sets it. */
   unattended?: boolean;
+  /** Item 235: a workflow's lane, the project's real path as its run checked it. The shell makes the lane only from that very
+   *  folder, and looks again once git has made the lane's folder: a folder swapped for a link meanwhile makes no lane, and the
+   *  answer is `swapped`. Every other lane leaves it out. */
+  checked?: string;
 }
 
 /** A lane's working folder the mock shell made: its record, as lane.rs writes one. */
@@ -323,6 +327,8 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: how many of a folder's own agent settings files come along into a lane (`config`) and how many stay (`stayed`) */
   __manutConfig?: Record<string, number>;
   __manutStayed?: Record<string, number>;
+  /** e2e (item 235): project folders a test swapped for a link after a workflow's run checked them: no workflow lane is made there */
+  __manutSwapped?: string[];
   /** e2e: what the shell reads for Settings › MCP and Skills; without it, a browser has nothing to read */
   __manutAgentConfig?: unknown;
   /** e2e: what git says of each folder for the main branch moving (src/code/moved.ts; none = the canvas's project, a
@@ -1116,6 +1122,8 @@ export class MockHost implements SessionHost, BuddyHost {
     const selected = source?.kind === "branch" ? source.branch : source?.kind === "pull" ? `manut/${source.source === "github" ? "pr" : "mr"}-${source.number}` : undefined;
     const current = folders[cwd];
     if (!current) throw new Error("not_a_repository");
+    // a workflow's lane only from the very folder its run checked, as that folder still is (item 235)
+    if (start?.checked && (cwd !== start.checked || this.g.__manutSwapped?.includes(cwd))) throw new Error("swapped");
     const taken = (this.g.__manutMockTaken ??= []);
     // As lane_source.rs does (item 147): a chosen branch no folder holds is the lane's own branch, and the lane is made from the
     // developer's, as ever; one a folder holds gets a branch of the usual name, made from it.

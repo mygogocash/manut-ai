@@ -44,8 +44,9 @@ export const fileWhyWords = (why: WorkflowWhy, detail?: string): string => t(`wf
 /** Why a workflow cannot run yet (item 91): never allowed, or its file changed since it was. */
 export const standingWords = (s: Exclude<Standing, "allowed">): string => t(`wf.stand.${s}` as Key);
 
-/** Why a run did not start: Run now's own reasons, else the reason its skipped run keeps. */
-export const refusedWords = (r: RunRefusal): string => (r === "off" || r === "running" || r === "unreadable" ? t(`wf.refused.${r}` as Key) : t(`wf.why.${r}` as Key));
+/** Why a run did not start: Run now's own reasons (and Allow's, item 235), else the reason its skipped run keeps. */
+export const refusedWords = (r: RunRefusal): string =>
+  r === "off" || r === "running" || r === "unreadable" || r === "unkept" ? t(`wf.refused.${r}` as Key) : t(`wf.why.${r}` as Key);
 
 /** What starts a workflow by webhook (item 109): "Starts when a pull request opens on GitHub." */
 export const hookStartsWords = (event: HookEvent): string => t(`wf.hook.starts.${hookKind(event)}` as Key);

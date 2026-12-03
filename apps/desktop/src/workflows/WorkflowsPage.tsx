@@ -8,6 +8,10 @@
 // until then Run now cannot be pressed and the card says why. The press allows the text the card drew (its digest), never the
 // file as it may be by the time the press lands.
 //
+// Item 235: the shell keeps what was allowed (allow.ts). The page kept it in its web storage before, and drops what it finds
+// there unread, so above the list it says once, until the person presses OK, why the workflows they allowed before are not
+// allowed yet. It names none of them: anything in the page could have written that record.
+//
 // Item 109: a workflow whose file names a `webhook` says what starts it under Steps and project, and once it is allowed its card
 // offers a webhook address (hooks.ts): GitHub's with a secret made here and shown once, Stripe's with the secret Stripe makes,
 // pasted in. The address rides the relay link of Settings › Sharing and access, so the card says when that is off, or when
@@ -60,6 +64,9 @@ export interface WorkflowsViewProps {
   refused: Record<string, RunRefusal>;
   /** what the person allowed, by file */
   allowed: Allowances;
+  /** item 235: say, until the person presses OK, why the workflows they allowed before wait to be allowed again */
+  askAgain: boolean;
+  onAskedAgain: () => void;
   agents: AgentInfo[] | null;
   now: number;
   onOn: (on: boolean) => void;
@@ -347,6 +354,14 @@ export function WorkflowsView(p: WorkflowsViewProps) {
       </p>
 
       <div className="st-gh">{t("wf.list")}</div>
+      {p.askAgain && (
+        <div className="wf-again" role="status" data-testid="workflows-ask-again">
+          <span>{t("wf.again")}</span>
+          <button type="button" className="st-btn" onClick={p.onAskedAgain} data-testid="workflows-ask-again-ok">
+            {t("wf.again.ok")}
+          </button>
+        </div>
+      )}
       {readable.length === 0 && bad.length === 0 && (
         <p className="st-note" data-testid="workflows-none">
           {t("wf.none")}
@@ -522,6 +537,8 @@ export function WorkflowsPage() {
       waiting={waiting}
       refused={wf.refused}
       allowed={wf.allowed}
+      askAgain={wf.askAgain}
+      onAskedAgain={() => getWorkflows().askedAgain()}
       agents={ss.agents}
       now={now}
       onOn={(on) => getWorkflows().setOn(on)}
@@ -547,7 +564,7 @@ export function WorkflowsPage() {
       onOpenLane={(session) => getStore().actions.openSession(session)}
       onStopAfter={(file) => getWorkflows().stopAfterStep(file)}
       onAllow={(file, digest) => void getWorkflows().allow(file, digest)}
-      onDisallow={(file) => getWorkflows().disallow(file)}
+      onDisallow={(file) => void getWorkflows().disallow(file)}
       hooks={wf.hooks}
       relayHooks={relayHooks}
       origin={origin}

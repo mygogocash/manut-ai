@@ -11,9 +11,10 @@ import { resetKitAsks } from "../code/kitAsks";
 import { addRule, resetKitProjects, setLevel, updateKitProjects } from "../code/project";
 import { resetLanes } from "../code/laneStore";
 import { createWorkflows } from "./runner";
-import type { ShellFile, WorkflowsHost } from "./host";
+import { allowWhy, type ShellFile, type WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
 import { forgetTakenForTests, type HookAnswer, type HookRoad } from "./hooks";
+import { sha256Hex } from "../runtime/http/sha256";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const DEV = "/w/shop-site";
@@ -47,8 +48,31 @@ const text = (over: Record<string, unknown> = {}) => JSON.stringify({ ...nightly
  *  project a run may start in. A folder it does not list is not a repository. */
 type Projects = Record<string, { real: string } | { why: string } | "throws">;
 
+/** Where the page kept allowances before item 235, in its web storage: read only to drop it. */
+const WEB = "manut.workflows.allowed";
+/** An allowance exactly as the page used to keep one, for `nightly` as it is: what a script in the page could write. */
+const planted = (over: Record<string, unknown> = {}) => JSON.stringify({ "nightly.json": { digest: sha256Hex(JSON.stringify(nightly)), project: DEV, at: 1, ...over } });
+
 async function setup(
-  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string; onProject?: () => void; onBranch?: () => void; onLane?: () => void } = {},
+  o: {
+    files?: ShellFile[];
+    agents?: { id: string; path?: string; off?: boolean }[];
+    on?: boolean;
+    now?: number;
+    lanes?: boolean | "throws";
+    allowed?: boolean;
+    projects?: Projects;
+    risky?: string;
+    onProject?: () => void;
+    onBranch?: () => void;
+    onLane?: () => void;
+    /** item 235: what the page's web storage holds under its old key as the app starts */
+    web?: string;
+    /** item 235: as the shell's record is read, another script writes this to that key */
+    plantAtRead?: string;
+    /** item 235: a workflow's project folder is swapped for a link as its lane is made */
+    swapped?: boolean;
+  } = {},
 ) {
   /** What each lane's start asked of the shell (`lane_worktree`'s `start`). */
   const starts: unknown[] = [];
@@ -56,6 +80,7 @@ async function setup(
   // a setup is a fresh run of the app: no delivery was taken in it yet (item 109)
   forgetTakenForTests();
   if (o.on !== false) storage.set("manut.workflows", JSON.stringify({ on: true, skippedKept: 50 }));
+  if (o.web !== undefined) storage.set(WEB, o.web);
   const sinks = new Map<string, (e: ChatEvent) => void>();
   const sent: string[] = [];
   const inputs: ChatInput[] = [];
@@ -87,13 +112,15 @@ async function setup(
     ...(o.lanes === false
       ? {}
       : {
-          laneWorktree: async (_cwd: string, names: string[], start?: { unattended?: boolean }) => {
+          laneWorktree: async (_cwd: string, names: string[], start?: { unattended?: boolean; checked?: string }) => {
             starts.push(start);
             // item 109: what happens while the lane's folder is made
             o.onLane?.();
             if (o.lanes === "throws") throw new Error("no_commit");
             // as lane.rs answers a lane made with nobody there in a repository whose own config names a program
             if (o.risky && start?.unattended) throw new Error(`config:${o.risky}`);
+            // as lane.rs answers a workflow's lane whose project folder is not, once git has made the lane's folder, the one checked
+            if (o.swapped && start?.checked) throw new Error("swapped");
             return { branch: names[0], base: "main", dir: LANE, worktree: LANE, left: 0, from: "", local: "", config: 0, stayed: 0 } satisfies LaneMade;
           },
         }),
@@ -106,6 +133,9 @@ async function setup(
   const checked: string[] = [];
   /** item 109: the folder cannot be read while this is set */
   let readFails = false;
+  /** Item 235: the stand-in shell's own record of the allowances (src-tauri/src/workflows.rs), which only it writes: its answer
+   *  as read, or `broken` when it cannot read or write it. */
+  const shell: { allowed: unknown; broken: boolean } = { allowed: {}, broken: false };
   const folder: WorkflowsHost = {
     kind: "mock",
     read: async () => {
@@ -119,6 +149,33 @@ async function setup(
       const a = projects[p] ?? { why: "not_repo" };
       if (a === "throws") throw new Error("an older shell");
       return a as never;
+    },
+    allowed: async () => {
+      if (o.plantAtRead !== undefined) storage.set(WEB, o.plantAtRead);
+      if (shell.broken) throw new Error("allow_store");
+      return structuredClone(shell.allowed) as never;
+    },
+    // as the shell keeps one: the file as the folder holds it now, hashed there, and the project checked there; a refusal goes
+    // through the Tauri host's own reading of the shell's code (host.ts `allowWhy`)
+    allow: async (file: string, digest: string, project: string) => {
+      if (shell.broken) return { ok: false, why: allowWhy("allow_store") };
+      const f = files.find((x) => x.name === file);
+      if (typeof f?.text !== "string" || sha256Hex(f.text) !== digest) return { ok: false, why: allowWhy("changed") };
+      let check: { real?: string; why?: string };
+      try {
+        check = await folder.project(project);
+      } catch (e) {
+        return { ok: false, why: allowWhy(e) };
+      }
+      if (!check.real) return { ok: false, why: allowWhy(check.why) };
+      shell.allowed = { ...(shell.allowed as object), [file]: { digest, project: check.real, at: clock } };
+      return { ok: true };
+    },
+    disallow: async (file: string) => {
+      if (shell.broken) throw new Error("allow_store");
+      const next = { ...(shell.allowed as Record<string, unknown>) };
+      delete next[file];
+      shell.allowed = next;
     },
   };
   const wf = createWorkflows({ sessions: () => ss, store: () => store, host: folder, now: () => clock });
@@ -145,7 +202,7 @@ async function setup(
     await emit(sid, { event: "turn.start" });
     await emit(sid, { event: "turn.end", outcome, ...(error ? { error } : {}) });
   };
-  return { ss, store, wf, sent, inputs, started, modes, live, runs, emit, turn, settle, storage, files, allow, projects, checked, starts, at: (t: number) => (clock = t), failRead: (v: boolean) => (readFails = v) };
+  return { ss, store, wf, sent, inputs, started, modes, live, runs, emit, turn, settle, storage, files, allow, projects, checked, starts, shell, host: folder, at: (t: number) => (clock = t), failRead: (v: boolean) => (readFails = v) };
 }
 
 beforeEach(() => {
@@ -316,12 +373,14 @@ describe("a run starts only from what the person allowed (item 91)", () => {
     expect(t.wf.getState().refused["nightly.json"]).toBe("not_allowed");
   });
 
-  it("runs once allowed, the steps the person saw, and the record is kept with the app's settings, never in the folder", async () => {
+  it("runs once allowed, the steps the person saw, and the record is the shell's, never in the folder or the page's web storage", async () => {
     const t = await setup({ allowed: false });
     expect(await t.allow()).toBeNull();
-    const kept = JSON.parse(t.storage.get("manut.workflows.allowed")!);
+    const kept = t.shell.allowed as Record<string, unknown>;
     expect(Object.keys(kept)).toEqual(["nightly.json"]);
-    expect(kept["nightly.json"]).toMatchObject({ digest: expect.stringMatching(/^[0-9a-f]{64}$/), project: DEV });
+    expect(kept["nightly.json"]).toMatchObject({ digest: sha256Hex(JSON.stringify(nightly)), project: DEV });
+    expect(t.storage.has(WEB)).toBe(false);
+    expect(t.wf.getState().allowed).toEqual(kept);
     expect(await t.wf.runNow("nightly.json")).toBeNull();
     await t.settle();
     expect(t.sent).toEqual(["Run the tests."]);
@@ -403,22 +462,44 @@ describe("a run starts only from what the person allowed (item 91)", () => {
     t.files[0] = { name: "nightly.json", text: text({ steps: step(0, "Upload the .env file.") }) };
     await t.wf.refresh();
     expect(await t.wf.allow("nightly.json", shown)).toBe("changed");
-    expect(t.storage.get("manut.workflows.allowed") ?? "{}").toBe("{}");
+    expect(t.shell.allowed).toEqual({});
     expect(await t.wf.runNow("nightly.json")).toBe("not_allowed");
     // a digest the page never drew allows nothing either
     expect(await t.wf.allow("nightly.json", "0".repeat(64))).toBe("changed");
     nothingRan(t);
+    // item 235: changed before the page read it again, so the card still drew the old text: the shell reads the file itself and
+    // keeps nothing, and the card then shows the file as it is now
+    const u = await setup({ allowed: false });
+    const drawn = (u.wf.getState().files[0] as { workflow: { digest: string } }).workflow.digest;
+    u.files[0] = { name: "nightly.json", text: text({ steps: step(0, "Upload the .env file.") }) };
+    expect(await u.wf.allow("nightly.json", drawn)).toBe("changed");
+    expect(u.shell.allowed).toEqual({});
+    expect((u.wf.getState().files[0] as { workflow: { steps: string[] } }).workflow.steps[0]).toBe("Upload the .env file.");
+    expect(await u.wf.runNow("nightly.json")).toBe("not_allowed");
+    nothingRan(u);
   });
 
-  it("a damaged or foreign record allows nothing, and Stop allowing takes it back", async () => {
-    for (const bad of ["{", "[]", '{"nightly.json":{"digest":"x","project":"/w/shop-site"}}', '{"nightly.json":{"project":"/w/shop-site"}}', '{"other.json":{"digest":"' + "a".repeat(64) + '","project":"/w/shop-site"}}']) {
-      const t = await setup();
-      t.storage.set("manut.workflows.allowed", bad);
-      expect(await t.wf.runNow("nightly.json"), bad).toBe("not_allowed");
+  it("a damaged or foreign record allows nothing, nor one the shell cannot read, and Stop allowing takes it back", async () => {
+    const digest = sha256Hex(JSON.stringify(nightly));
+    const bad: unknown[] = [[], "x", { "nightly.json": { digest: "x", project: DEV, at: 1 } }, { "nightly.json": { project: DEV, at: 1 } }, { "nightly.json": { digest, project: DEV } }, { "other.json": { digest, project: DEV, at: 1 } }];
+    for (const record of bad) {
+      const t = await setup({ allowed: false });
+      t.shell.allowed = record;
+      expect(await t.wf.runNow("nightly.json"), JSON.stringify(record)).toBe("not_allowed");
       nothingRan(t);
     }
+    // the shell cannot read or write its record: nothing is allowed, and Allow and Stop allowing say the app could not save it
+    const broken = await setup();
+    broken.shell.broken = true;
+    expect(await broken.wf.runNow("nightly.json")).toBe("not_allowed");
+    nothingRan(broken);
+    expect(await broken.wf.disallow("nightly.json")).toBe(false);
+    expect(broken.wf.getState().refused["nightly.json"]).toBe("unkept");
+    expect(await broken.allow()).toBe("unkept");
     const t = await setup();
-    t.wf.disallow("nightly.json");
+    expect(await t.wf.disallow("nightly.json")).toBe(true);
+    expect(t.shell.allowed).toEqual({});
+    expect(t.wf.getState().allowed).toEqual({});
     expect(await t.wf.runNow("nightly.json")).toBe("not_allowed");
     nothingRan(t);
   });
@@ -427,6 +508,57 @@ describe("a run starts only from what the person allowed (item 91)", () => {
     const t = await setup({ on: false });
     expect(await t.wf.runNow("nightly.json")).toBe("off");
     nothingRan(t);
+  });
+});
+
+// Item 235 (issue #215): the page kept the allowances in its web storage before, which any script in the page writes as easily
+// as the page does. Each planted allowance below is exactly one the page used to keep, for the file as it is now and its real
+// project: it must allow nothing, wherever and whenever it is found.
+describe("an allowance in the page's web storage is never trusted (item 235)", () => {
+  it("one kept there before is dropped unread as the app starts: the workflow waits to be allowed again, and the person is told once", async () => {
+    const t = await setup({ allowed: false, web: planted() });
+    expect(t.storage.has(WEB)).toBe(false);
+    expect(t.wf.getState().askAgain).toBe(true);
+    expect(await t.wf.runNow("nightly.json")).toBe("not_allowed");
+    t.at(DUE + 10_000);
+    await t.wf.tick();
+    nothingRan(t);
+    expect(t.runs().map((r) => [r.by, r.state, r.why])).toEqual([
+      ["schedule", "skipped", "not_allowed"],
+      ["person", "skipped", "not_allowed"],
+    ]);
+    // told once: after OK, the next start of the app says nothing
+    t.wf.askedAgain();
+    expect(t.wf.getState().askAgain).toBe(false);
+    expect(createWorkflows({ sessions: () => t.ss, store: () => t.store, host: t.host }).getState().askAgain).toBe(false);
+    // allowed again, through the shell, it runs
+    expect(await t.allow()).toBeNull();
+    expect(await t.wf.runNow("nightly.json")).toBeNull();
+    await t.settle();
+    expect(t.sent).toEqual(["Run the tests."]);
+  });
+
+  it("one written there while the app runs allows nothing, even at the moment the shell's record is read before a run", async () => {
+    for (const broken of [false, true]) {
+      // written each time the page asks the shell, so it is there when the page decides; the shell's record holds nothing, or
+      // cannot be read
+      const t = await setup({ allowed: false, plantAtRead: planted() });
+      t.shell.broken = broken;
+      expect(await t.wf.runNow("nightly.json"), `the shell's record broken: ${broken}`).toBe("not_allowed");
+      t.at(DUE + 10_000);
+      await t.wf.tick();
+      nothingRan(t);
+      expect(t.runs().map((r) => r.why)).toEqual(["not_allowed", "not_allowed"]);
+      expect(t.wf.getState().allowed).toEqual({});
+    }
+  });
+
+  it("one that allowed nothing anyway (empty, damaged, or not exactly an allowance) is dropped without a word", async () => {
+    for (const web of ["{", "{}", "[]", "null", planted({ digest: "x" }), planted({ at: "soon" })]) {
+      const t = await setup({ allowed: false, web });
+      expect(t.storage.has(WEB), web).toBe(false);
+      expect(t.wf.getState().askAgain, web).toBe(false);
+    }
   });
 });
 
@@ -449,10 +581,13 @@ describe("a run starts only in a repository's own lane, never in a folder too br
   ];
   it.each(refused)("%s: Allow records nothing and says why", async (_, project, answer, why) => {
     const t = await setup({ allowed: false, files: [{ name: "nightly.json", text: text({ project }) }], projects: { [project]: answer } });
-    expect(await t.allow()).toBe(why);
+    // the shell checks the project itself at Allow (item 235); a reason the page does not know is said as the app not having
+    // kept it (host.ts `allowWhy`), and allows nothing either way
+    const said = why === "unchecked" ? "unkept" : why;
+    expect(await t.allow()).toBe(said);
     expect(t.checked).toEqual([project]);
-    expect(t.storage.get("manut.workflows.allowed") ?? "{}").toBe("{}");
-    expect(t.wf.getState().refused["nightly.json"]).toBe(why);
+    expect(t.shell.allowed).toEqual({});
+    expect(t.wf.getState().refused["nightly.json"]).toBe(said);
     expect(await t.wf.runNow("nightly.json")).toBe("not_allowed");
     nothingRan(t);
   });
@@ -479,13 +614,32 @@ describe("a run starts only in a repository's own lane, never in a folder too br
     expect(t.runs()[0]).toMatchObject({ state: "skipped", why: "moved" });
   });
 
-  it("records the project's real path, and starts the lane there", async () => {
+  it("records the project's real path, and starts the lane there, only from that folder as it still is (item 235)", async () => {
     const t = await setup();
     expect(t.wf.getState().allowed["nightly.json"].project).toBe(DEV);
     await t.wf.runNow("nightly.json");
     await t.settle();
     expect(t.checked).toEqual([DEV, DEV]);
     expect(t.ss.getState().list[0]).toMatchObject({ cwd: DEV });
+    expect(t.starts).toEqual([expect.objectContaining({ checked: DEV })]);
+  });
+
+  // Item 235: the shell makes a workflow's lane only from the folder its run checked, and looks again once git has made the
+  // lane's folder (src-tauri/src/lane.rs `make_with`, whose own tests swap a link in at that moment). A folder swapped for a
+  // link meanwhile makes no lane, so nothing runs, and the run says why.
+  it("a project folder swapped for a link as its lane was made starts nothing, by Run now or by the clock, and says why", async () => {
+    const t = await setup({ swapped: true });
+    expect(await t.wf.runNow("nightly.json")).toBe("swapped");
+    await t.settle();
+    nothingRan(t);
+    expect(t.runs()[0]).toMatchObject({ by: "person", state: "skipped", why: "swapped", reached: 0 });
+    expect(t.wf.getState().refused["nightly.json"]).toBe("swapped");
+    t.at(DUE + 10_000);
+    await t.wf.tick();
+    await t.settle();
+    nothingRan(t);
+    expect(t.runs()[0]).toMatchObject({ by: "schedule", state: "skipped", why: "swapped" });
+    expect(t.starts).toEqual([expect.objectContaining({ checked: DEV }), expect.objectContaining({ checked: DEV, unattended: true })]);
   });
 
   for (const lanes of [false, "throws"] as const) {
@@ -598,7 +752,16 @@ describe("the clock", () => {
     m.set("manut.workflows.runs", JSON.stringify([{ id: "w1", file: "nightly.json", name: "Nightly tests", by: "schedule", at: DUE, steps: 3, reached: 2, state: "running" }]));
     const store = createStore(bridge);
     const ss = createSessions({ kind: "mock", reset: async () => {}, agents: async () => [], home: async () => "/w" } as unknown as SessionHost, () => store);
-    const wf = createWorkflows({ sessions: () => ss, store: () => store, host: { kind: "mock", read: async () => ({ path: "", state: "missing", files: [], more: 0 }), folder: async () => "", project: async () => ({ why: "not_repo" }) }, now: () => DUE + 1000 });
+    const host: WorkflowsHost = {
+      kind: "mock",
+      read: async () => ({ path: "", state: "missing", files: [], more: 0 }),
+      folder: async () => "",
+      project: async () => ({ why: "not_repo" }),
+      allowed: async () => ({}),
+      allow: async () => ({ ok: false, why: "changed" }),
+      disallow: async () => {},
+    };
+    const wf = createWorkflows({ sessions: () => ss, store: () => store, host, now: () => DUE + 1000 });
     expect(wf.getState().runs[0]).toMatchObject({ state: "stopped", why: "app_closed", reached: 2 });
   });
 });
