@@ -188,6 +188,47 @@ export class StandInPhone {
     }
   }
 
+  /** Takes this phone's own pairing off the Mac, by the device id the Mac gave it when it paired: the protocol's `revoke` for its own
+   *  device, which a device may send for itself, at watch level, with no passkey (`levels.ts`). The id is the one value that is this
+   *  phone's own, as a name and a time are not (a desktop the person pairs meanwhile has the same name and a later time), so what is
+   *  taken off is this pairing and no other. `unpaired` is true only when the Mac said it was done; anything else leaves the pairing
+   *  where it was as far as this phone can tell, and `note` says why in a few words, for the person to do it by hand
+   *  (`unpairReminder`). It never throws, since it runs when a run is ending. `waitMs` is how long the Mac may take. */
+  async unpair(waitMs: number = this.#answerMs): Promise<{ unpaired: boolean; note: string }> {
+    const device = this.#phone.deviceId;
+    if (device === null) return { unpaired: false, note: "it did not learn its device id (the Mac gives it when the pairing is done), so it cannot name its pairing" };
+    let session: PhoneSession;
+    try {
+      session = await this.#open(waitMs);
+    } catch (e) {
+      return { unpaired: false, note: `could not reach the Mac: ${why(e, waitMs)}` };
+    }
+    try {
+      const reply = await session.request({ t: "revoke", device }, waitMs);
+      return reply.t === "done" ? { unpaired: true, note: "unpaired" } : { unpaired: false, note: `refused: ${String(reply.reason ?? reply.t)}` };
+    } catch (e) {
+      // The Mac ends a device's sessions when it unpairs it, so the session closing under the request is how an unpairing usually
+      // answers, and it is also what a Mac that dropped the line looks like. Only the door refusing this device afterwards tells which.
+      if (e instanceof Error && e.message === "closed") return await this.#stillLetIn(waitMs);
+      return { unpaired: false, note: why(e, waitMs) };
+    } finally {
+      session.close();
+    }
+  }
+
+  /** After a session closed under a `revoke`: whether the Mac still lets this device in. A door that answers and does not say ready
+   *  has refused it, which is the pairing gone; a session that opens means it is not; and no answer at all says nothing either way. */
+  async #stillLetIn(waitMs: number): Promise<{ unpaired: boolean; note: string }> {
+    try {
+      (await this.#open(waitMs)).close();
+      return { unpaired: false, note: "the Mac closed the session and still lets this device in" };
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
+      if (text.startsWith("relay said")) return { unpaired: true, note: "unpaired" };
+      return { unpaired: false, note: `the Mac closed the session, and could not be reached again to see whether this device is let in: ${why(e, waitMs)}` };
+    }
+  }
+
   /** The visits at `marks` minutes after this call, each waiting until its minute. A visit that runs past the next mark leaves
    *  that one to begin at once and does not make up the time: the marks are of the window's hours, not of the visits. */
   async sweep(marks: readonly number[]): Promise<Row[]> {
@@ -219,13 +260,20 @@ export function renderRows(rows: readonly Row[]): string {
   return lines.join("\n");
 }
 
-/** What a run tells the person to remove when it is over, however it ended: the Mac keeps the desktop it paired from the moment the
- *  digits are accepted. The Mac lists that desktop under the desktop's name alone (`DESKTOP_NAME`, which it must, to tell it from a
- *  phone), and a desktop the person really pairs has the same name, so the reminder also says when this run began, in the form the
- *  list gives an entry's paired time, and that an entry with that name from before then is another desktop's. */
-export function unpairReminder(began: Date, locale = "en"): string {
-  const at = began.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
-  return `Unpair the desktop this run leaves, in Settings, Sharing and access: the entry named "${DESKTOP_NAME}" paired at ${at} or later. An entry with that name paired before then is another desktop's: leave it.`;
+/** What the person does before the run pairs, so that the entry it leaves can be told from a desktop they paired themselves
+ *  (`unpairReminder` says why a name and a time do not tell it). The list is on the page where the digits are typed. */
+export function unpairBefore(): string {
+  return `Before you press Pair, write down the entries named "${DESKTOP_NAME}" that Settings, Sharing and access lists now (usually none), and pair no other desktop until this run is over.`;
+}
+
+/** What a run tells the person to do when it could not unpair its own desktop, or stopped before it said it had: the Mac keeps the
+ *  desktop it paired from the moment the digits are accepted, even when the run learns nothing of it. The Mac lists that desktop under
+ *  the desktop's name alone (`DESKTOP_NAME`, which it must, to tell it from a phone), and a desktop the person really pairs has the
+ *  same name, so neither the name nor a time names this run's entry: a desktop paired in the same minute, or after the run began, fits
+ *  a time as well. What does is that it was not there before, so the person writes the entries down before the run and removes the one
+ *  that is new, and pairs no other desktop meanwhile. */
+export function unpairReminder(): string {
+  return `If this run says it could not unpair its own desktop, or stopped before it said so, unpair it yourself in Settings, Sharing and access: the entry named "${DESKTOP_NAME}" that was not in the list you wrote down before the run, and pair no other desktop until you have. An entry that was in it is another desktop's: leave it.`;
 }
 
 /** A phone that can come by the relay or by the local door, one at a time (`use`), as the desktop can: by the door it says the

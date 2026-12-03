@@ -12,12 +12,14 @@
 //   2. hears the Mac's local address inside the opened channel, as a paired desktop does, and closes that session;
 //   3. prints when to close the app's window, waits a few seconds for it, then comes by the local door at each mark, every time with
 //      a new session, and prints the table of numbers.
-// Never printed: the link, any token, any key. After the run, "Unpair" the desktop it left, in the same page: the Mac keeps it however
-// the run ends, so the reminder is printed with the digits, before anything can fail, as well as at the end, and it says when the run
-// began because the Mac lists the desktop under a name that another desktop of the person's has too. A run could unpair itself
-// with the protocol's `revoke` request, which a device may send for its own pairing with no passkey, but it learns its device id only
-// once the Mac confirms, so a run that stops before that would still leave one: the reminder covers every case, and the request does
-// not, so it is left out of a run that no helper can try against a built app.
+// Never printed: the link, any token, any key. The Mac keeps the desktop this run pairs however the run ends, so at the end, finished or
+// stopped, the run takes its own pairing off with the protocol's `revoke` for its own device id, which a device may send for itself
+// with no passkey, and says whether it did. The id is the one value that is this run's own: the Mac lists the desktop under a name that
+// another desktop of the person's has too, and a time at or after the run's start fits a desktop paired meanwhile as well. What the run
+// cannot do (it never learned its id, because the Mac confirms it only when the pairing is done; the Mac did not answer; or the process
+// was killed) is left to the person, and the rule for that, which rests on a list of the desktops written down before the run, is
+// printed with the digits, before anything can fail, and again with a failure to unpair. That a real Mac takes the revoke over the
+// relay is to verify on the first run: the request is tested against the real Mac side in memory.
 //
 //   caffeinate -i env STANDIN_PHONE_LINK='<the link>' pnpm --filter @manut/desktop exec vitest run src/remote/testkit/standinPhone.live.test.ts
 //
@@ -26,7 +28,7 @@
 // the same code).
 import { relayUrl } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { StandInPhone, renderRows, roadPhone, systemTiming, unpairReminder, webSocketTo } from "./standinPhone";
+import { StandInPhone, renderRows, roadPhone, systemTiming, unpairBefore, unpairReminder, webSocketTo } from "./standinPhone";
 
 const link = process.env.STANDIN_PHONE_LINK ?? "";
 const number = (name: string, fallback: number): number => {
@@ -53,17 +55,16 @@ describe.skipIf(link === "")("the stand-in phone against a built app", () => {
       });
 
       // The Mac keeps this desktop from the moment the digits are accepted, before it confirms to this run and whatever comes of the run
-      // after: a missing confirmation, a failed step or a stop all leave it paired. So the reminder comes with the digits, ahead of
-      // anything that can fail, and again if the run stops early, and not only at the end. It carries the time the run began, so the
-      // entry can be told from another desktop's, which the Mac lists under the same name.
-      const unpair = unpairReminder(new Date());
+      // after: a missing confirmation, a failed step or a stop all leave it paired. The run takes its own pairing off at the end (below),
+      // and the rule for the person to do it by hand comes with the digits, ahead of anything that can fail, for the cases the run cannot.
+      const unpair = unpairReminder();
       let finished = false;
       try {
         const outcome = await phone.pair(
           link,
           async (code) => {
             say(`Type ${code} into the app's pairing box and press Pair. You have ${typingSeconds} seconds.`);
-            say(`However this run ends, even if it stops early: ${unpair}`);
+            say(`${unpairBefore()} This run unpairs its own desktop when it ends, and says so. ${unpair}`);
           },
           { rp, grantWaitMs: typingSeconds * 1000 },
         );
@@ -83,11 +84,15 @@ describe.skipIf(link === "")("the stand-in phone against a built app", () => {
         await systemTiming.wait(hideSeconds * 1000);
         const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms) }).sweep(marks);
         say(renderRows(rows));
-        say(`Done. ${unpair}`);
         expect(rows.length).toBe(marks.length * 5);
         finished = true;
       } finally {
-        if (!finished) say(`This run stopped before it was done. ${unpair}`);
+        // However the run ended, its own pairing is taken off by the id the Mac gave it, by the relay (the way it came in, and the road
+        // that does not depend on the local address having been heard). A run that stopped gets a short wait, since the Mac may be why.
+        use("relay");
+        const left = await new StandInPhone({ phone, open: (ms) => phone.connect(ms) }).unpair(finished ? undefined : 15_000);
+        say(left.unpaired ? "This run unpaired its own desktop from the Mac." : `This run could not unpair its own desktop (${left.note}). ${unpair}`);
+        if (!finished) say("This run stopped before it was done.");
       }
     },
     WHOLE_RUN_MS,

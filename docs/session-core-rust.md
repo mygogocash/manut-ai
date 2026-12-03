@@ -545,21 +545,27 @@ open ask is left alone, and the table says so in that visit's Allow cell, but th
    is the first the phone settles, which shifts every visit by one and leaves the last message's ask open, so answer or deny it
    first. Then, in the stand-in chat, send `one`, and then `two` and `three` while its ask waits: the chat holds those two, and
    sends one as each turn ends, so each Allow is followed by the next ask, one for each visit.
-3. Press **Pair a phone** and **Copy link**, and within two minutes, in a terminal in this repository:
+3. First write down the entries named "Mac, Manut AI" that Settings, Sharing and access lists now (usually none), and pair no
+   other desktop until step 4 is over. Then press **Pair a phone** and **Copy link**, and within two minutes, in a terminal in
+   this repository:
 
    ```sh
    caffeinate -i env STANDIN_PHONE_LINK='<the link>' pnpm --filter @manut/desktop exec vitest run src/remote/testkit/standinPhone.live.test.ts
    ```
 
    The link works once and for two minutes, so a shell's history that keeps it holds nothing. It prints four digits: type them into the app where it says "Type the four digits your phone shows." and press **Pair**
-   (one try). With the digits it prints a reminder to unpair the desktop it leaves, and prints it again if it stops early, since
-   the Mac keeps the device however the run ends. The reminder names the entry as the Mac lists it, "Mac, Manut AI", with the
-   time the run began: the Mac lists a desktop you pair for real under the same name, so the run's is the one paired at that time
-   or later, and an older one is left alone. It then asks you to close the app's window (with **When the window closes** set to **Keep running**, closing
+   (one try). The Mac keeps the desktop the run pairs however the run ends, so the run unpairs its own desktop at the end,
+   finished or stopped, by the device id the Mac gave it (the protocol's `revoke`, which a device may send for itself with no
+   passkey), and says "This run unpaired its own desktop from the Mac." It does not use a name or a time for that: the Mac lists a
+   desktop you pair for real under the same name, and one paired meanwhile has a time at or after the run's start as well. With the
+   digits it prints the rule for the cases it cannot do it in (it never learned its id, the Mac did not answer, or you killed it),
+   and prints it again with a failure to unpair: unpair the entry named "Mac, Manut AI" that was not in your list, and no other.
+   That a real Mac takes the revoke is **to verify**. The run then asks you to close the app's window (with **When the window closes** set to **Keep running**, closing
    hides it) and, after thirty seconds, visits at 1, 15 and 60 minutes, each time with a new session, and prints the table.
    `STANDIN_PHONE_MARKS="0.2,0.5"` is a dry run of the same code. It never prints the link or a key.
-4. Afterwards the note should hold three `answered ... allow` lines (each Allow reached the agent), then **Unpair** the
-   desktop the run left (the entry its reminder names), in Settings, Sharing and access. Run check 5.2 of `docs/second-window-checks.md` beside it: how often a
+4. Afterwards the note should hold three `answered ... allow` lines (each Allow reached the agent). In Settings, Sharing and
+   access the run's desktop should be gone from the list (the run said it unpaired it); if it is not, unpair the entry that was
+   not in your list. Run check 5.2 of `docs/second-window-checks.md` beside it: how often a
    hidden page's timers run is what the numbers here depend on.
 
 **Put Claude Code back.** When steps 1 to 4 are done, and before the week of use, return Settings, Providers, Claude Code to
@@ -578,8 +584,8 @@ applies.
    Tauri's own did: do check 5.7 and read "main's content process ended 1 time" and one more page load.
 2. That the page's paint timing, the session list's mark and a continuing chat's first event are told on a real WebKit page. The
    page's side is tested with stand-ins and in a browser (`e2e/report-problem.spec.ts`).
-3. That the stand-in phone's real sockets work: the relay's and the door's, the wait for the four digits, and the address the Mac
-   tells a paired desktop. Everything it is made of is tested in memory against the real Mac side on both roads
+3. That the stand-in phone's real sockets work: the relay's and the door's, the wait for the four digits, the address the Mac
+   tells a paired desktop, and the Mac taking the run's own `revoke` at the end. Everything it is made of is tested in memory against the real Mac side on both roads
    (`remote/testkit/standinPhone.test.ts`); the file that dials is skipped unless a link is given.
 4. Command+R in a release build; which of the stand-in's chats continue at start; and that the stand-in works as a kept lane.
 

@@ -11,8 +11,8 @@ import { PLAIN } from "./chats";
 import { settle } from "./clock";
 import { type Harness, macHarness, RP, turnOn } from "./harness";
 import { FakeLocalDoor } from "./localDoor";
-import { PhoneSession, type PhoneSocket } from "./phone";
-import { ANSWER_MS, MOVES, type Row, STANDIN_ASK_PREFIX, StandInPhone, type Timing, type Wire, renderRows, roadPhone, unpairReminder, webSocketTo } from "./standinPhone";
+import { PhoneSession, type PhoneSocket, TestAuthenticator, TestPhone } from "./phone";
+import { ANSWER_MS, MOVES, type Row, STANDIN_ASK_PREFIX, StandInPhone, type Timing, type Wire, renderRows, roadPhone, unpairBefore, unpairReminder, webSocketTo } from "./standinPhone";
 
 /** An ask as the stand-in agent names its own (`standin-ask-<process>-<turn>`), the only kind a visit allows. */
 const ours = (turn: number): string => `${STANDIN_ASK_PREFIX}1234-${turn}`;
@@ -586,28 +586,182 @@ describe("the socket for a real door", () => {
   });
 });
 
-describe("the reminder to unpair what a run leaves", () => {
-  it("names the entry by the name the Mac lists it under and the time the run began, and leaves an entry from before alone", () => {
-    const text = unpairReminder(new Date(2026, 11, 3, 12, 21));
+/** A second desktop paired to the same Mac under the same name, as the person's own would be: nothing the person can see tells it from
+ *  the stand-in but when it was paired, and a desktop paired in the same minute, or after the run began, has a time like the stand-in's. */
+async function pairAnotherDesktop(h: Harness, door: FakeLocalDoor): Promise<TestPhone> {
+  // its own passkey: the Mac refuses a credential another paired device already holds
+  const { phone } = roadPhone({ relay: h.relay.connectPhone, local: door.connectPhone, authenticator: new TestAuthenticator(2) });
+  expect(await h.remote.startPairing()).toBe(true);
+  const view = h.remote.snapshot().pairing;
+  if (view.phase !== "showing") throw new Error(view.phase);
+  expect(await phone.pair(view.link, (code) => h.remote.typeCode(code), { rp: RP })).toBe("paired");
+  await settle();
+  return phone;
+}
+
+describe("the stand-in phone taking its own pairing off the Mac", () => {
+  it("takes its pairing off by its device id, and leaves a desktop of the same name that the person paired", async () => {
+    const { h, door, phone, use } = await rig();
+    use("local");
+    const real = await pairAnotherDesktop(h, door);
+    // both are listed under the one name the Mac knows a desktop by, so a name cannot say which is which
+    const named = h.remote.snapshot().phones.filter((p) => p.name === DESKTOP_NAME).map((p) => p.id);
+    expect([...named].sort()).toEqual([phone.deviceId, real.deviceId].sort());
+    const result = await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing }).unpair();
+    expect(result).toEqual({ unpaired: true, note: "unpaired" });
+    expect(h.remote.snapshot().phones.map((p) => p.id)).toEqual([real.deviceId]);
+    // the other desktop still comes in, and the stand-in no longer does
+    (await real.connect()).close();
+    await expect(phone.connect(200)).rejects.toThrow();
+  });
+
+  it("asks for its own device and sends no passkey and nothing else", async () => {
+    const { phone, use } = await rig();
+    use("local");
+    const sent: Record<string, unknown>[] = [];
+    const open = async (ms: number) => {
+      const session = await phone.connect(ms);
+      session.request = async (message) => {
+        sent.push(message);
+        return { t: "done" };
+      };
+      return session;
+    };
+    await new StandInPhone({ phone, open, timing: clockBy().timing }).unpair();
+    expect(sent).toEqual([{ t: "revoke", device: phone.deviceId }]);
+  });
+
+  it("has nothing to name when it never learned its id, and does not dial the Mac", async () => {
+    const phone = new TestPhone({ name: DESKTOP_NAME, connect: () => { throw new Error("dialled"); } });
+    let opened = 0;
+    const open = async (ms: number) => {
+      opened++;
+      return phone.connect(ms);
+    };
+    const result = await new StandInPhone({ phone, open, timing: clockBy().timing }).unpair();
+    expect(opened).toBe(0);
+    expect(result.unpaired).toBe(false);
+    expect(result.note).toContain("did not learn its device id");
+  });
+
+  it("says it could not reach a Mac that does not answer, in the wait it is given, and leaves the pairing", async () => {
+    const { h, phone, use } = await rig(silentAfter(0));
+    use("local");
+    const began = Date.now();
+    const result = await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing }).unpair(40);
+    expect(result).toEqual({ unpaired: false, note: "could not reach the Mac: no answer in 40 ms" });
+    expect(Date.now() - began).toBeLessThan(2_000);
+    expect(h.remote.snapshot().phones.map((p) => p.id)).toEqual([phone.deviceId]);
+  });
+
+  /** `open` for a test of what the phone makes of a session that closed under its `revoke`: the first session closes under it, and
+   *  `then` is what the next dial does (the real phone's session, a throw, or a refusal by the door). */
+  function closedUnderRevoke(phone: TestPhone, then: (ms: number) => Promise<PhoneSession>) {
+    let dials = 0;
+    const open = async (ms: number): Promise<PhoneSession> => {
+      if (++dials > 1) return then(ms);
+      const session = await phone.connect(ms);
+      session.request = async () => {
+        throw new Error("closed");
+      };
+      return session;
+    };
+    return { open, dials: () => dials };
+  }
+
+  it("does not say it unpaired when the session closed and the Mac still lets the device in", async () => {
+    const { h, phone, use } = await rig();
+    use("local");
+    const rig2 = closedUnderRevoke(phone, (ms) => phone.connect(ms));
+    const result = await new StandInPhone({ phone, open: rig2.open, timing: clockBy().timing }).unpair();
+    expect(result).toEqual({ unpaired: false, note: "the Mac closed the session and still lets this device in" });
+    expect(rig2.dials()).toBe(2);
+    expect(h.remote.snapshot().phones.map((p) => p.id)).toEqual([phone.deviceId]);
+  });
+
+  it("does not say it unpaired when the session closed and the Mac cannot be reached again to see", async () => {
+    const { phone, use } = await rig();
+    use("local");
+    const rig2 = closedUnderRevoke(phone, async () => {
+      throw new Error("no message");
+    });
+    const result = await new StandInPhone({ phone, open: rig2.open, timing: clockBy().timing, answerMs: 40 }).unpair();
+    expect(result).toEqual({ unpaired: false, note: "the Mac closed the session, and could not be reached again to see whether this device is let in: no answer in 40 ms" });
+  });
+
+  it("says a request that got no answer got none, and does not dial again to see", async () => {
+    const { phone, use } = await rig();
+    use("local");
+    let dials = 0;
+    const open = async (ms: number) => {
+      dials++;
+      const session = await phone.connect(ms);
+      session.request = async () => {
+        throw new Error("no message");
+      };
+      return session;
+    };
+    const result = await new StandInPhone({ phone, open, timing: clockBy().timing, answerMs: 40 }).unpair();
+    expect(result).toEqual({ unpaired: false, note: "no answer in 40 ms" });
+    expect(dials).toBe(1);
+  });
+
+  it("says what the Mac refused with, and closes the session it used", async () => {
+    const { h, phone, use } = await rig();
+    use("local");
+    let shut = 0;
+    const open = async (ms: number) => {
+      const session = await phone.connect(ms);
+      session.request = async () => ({ t: "refused", reason: "level" });
+      const close = session.close.bind(session);
+      session.close = () => {
+        shut++;
+        close();
+      };
+      return session;
+    };
+    const result = await new StandInPhone({ phone, open, timing: clockBy().timing }).unpair();
+    expect(result).toEqual({ unpaired: false, note: "refused: level" });
+    expect(shut).toBe(1);
+    expect(h.remote.snapshot().phones.map((p) => p.id)).toEqual([phone.deviceId]);
+  });
+});
+
+describe("the reminder to unpair what a run could not unpair itself", () => {
+  it("names the entry by what it was not, in a list written down before the run, and not by a time", () => {
+    const text = unpairReminder();
     // the Mac lists a paired desktop by this name alone, and a desktop the person really pairs has it too
     expect(text).toContain(`"${DESKTOP_NAME}"`);
-    // the time is the list's own form (a medium date and a short time), so it can be found among the entries
-    expect(text).toContain("Dec 3, 2026");
-    expect(text).toContain("12:21");
-    expect(text).toContain("paired before then is another desktop's: leave it");
-    // and it is the page the person must open, since the Mac keeps the pairing however the run ends
+    expect(text).toContain("that was not in the list you wrote down before the run");
+    expect(text).toContain("pair no other desktop until you have");
+    expect(text).toContain("was in it is another desktop's: leave it");
+    // the page the person must open, since the Mac keeps the pairing however the run ends
     expect(text).toContain("Settings, Sharing and access");
+    // a time at or after the run's start fits a desktop paired meanwhile as well, so the reminder must not rest on one
+    expect(text).not.toMatch(/\d{1,2}:\d{2}|paired at|or later/);
   });
 
-  it("says the time in the language it is given, as the list shows it in the app's", () => {
-    expect(unpairReminder(new Date(2026, 11, 3, 18, 5), "ja")).not.toBe(unpairReminder(new Date(2026, 11, 3, 18, 5), "en"));
+  it("asks for the list to be written down before the run, and for no other desktop to be paired meanwhile", () => {
+    const text = unpairBefore();
+    expect(text).toContain(`"${DESKTOP_NAME}"`);
+    expect(text).toContain("write down the entries");
+    expect(text).toContain("Before you press Pair");
+    expect(text).toContain("pair no other desktop until this run is over");
   });
 
-  it("is what the live runner prints, with the digits, when it stops early and at the end, and not a fixed sentence", () => {
+  it("is what the live runner prints, with the digits and when it could not unpair, and its own unpairing is tried however the run ends", () => {
     const live = readFileSync(fileURLToPath(new URL("./standinPhone.live.test.ts", import.meta.url)), "utf8");
-    expect(live).toContain("unpairReminder(new Date())");
+    expect(live).toContain("unpairReminder()");
+    expect(live).toContain("unpairBefore()");
     expect(live).not.toContain("Unpair the desktop this run leaves");
-    // each of the three places it is said takes it from the one made at the start
-    expect(live.match(/\$\{unpair\}/g)).toHaveLength(3);
+    // said with the digits, before anything can fail, and again with a failure to unpair
+    expect(live.match(/\$\{unpair\}/g)).toHaveLength(2);
+    // the unpairing is in the `finally`, so it runs after a finished run and after one that stopped, and by the relay, which does not
+    // depend on the local address having been heard
+    const after = live.slice(live.indexOf("} finally {"));
+    expect(after).toContain(".unpair(");
+    expect(after).toContain('use("relay")');
+    // and the run is not called finished before it
+    expect(live.indexOf("finished = true")).toBeLessThan(live.indexOf("} finally {"));
   });
 });
