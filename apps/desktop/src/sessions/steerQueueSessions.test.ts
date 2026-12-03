@@ -119,6 +119,26 @@ test("Stop leaves what waited out of the prompt history: the queue lets each row
   reloadPromptLog();
 });
 
+test("a message a card put in a busy chat waits as a posted row, and is not history when it goes out (item 248)", async () => {
+  reloadPromptLog();
+  const t = await setup("codex", [], true, true);
+  const kept = () => promptLog().map((l) => l.text);
+  // `posted` (the fourth word of send) is what the reach cards say: these are not the person's own words
+  await t.ss.send(t.id, "from a card", "queue", true);
+  await t.ss.send(t.id, "typed");
+  expect(t.row("from a card")).toMatchObject({ held: true, posted: true });
+  expect(t.row("typed")?.posted).toBeUndefined();
+  t.end();
+  await t.tick();
+  expect(t.row("from a card")?.held).toBeUndefined();
+  expect(kept()).toEqual(["first"]);
+  t.end();
+  await t.tick();
+  expect(sends(t.inputs)).toEqual(["first", "from a card", "typed"]);
+  expect(kept()).toEqual(["first", "typed"]);
+  reloadPromptLog();
+});
+
 test("Steer hands it to the running turn with the agent's own steer; Edit and Delete only while manut holds it", async () => {
   const t = await setup();
   await t.ss.send(t.id, "B");
