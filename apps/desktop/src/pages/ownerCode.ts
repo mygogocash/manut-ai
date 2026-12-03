@@ -12,9 +12,10 @@
 // - A code is on the screen while it lasts and no longer: until the API's end time, and never past the 15 minutes the API gives a
 //   code, whatever this computer's clock makes of that time (`codeEndsAt`), and not longer for a clock that is set back while the
 //   code shows: the code's time from its receipt is also counted on a clock that only goes forward (`steady`), and the code ends at
-//   whichever end comes first. At the end the state becomes `ended` and the code is dropped, by a timer and, for a window the system
-//   slowed or put to sleep, by `check`, which `watchCode` calls on every tick of the screen's clock, on focus and when the page
-//   becomes visible.
+//   whichever end comes first. A look that finds the wall clock was set back moves the end the screen shows onto the time the
+//   code has, so its line and its "ends at" are true. At the end the state becomes `ended` and the code is dropped, by a timer and,
+//   for a window the system slowed or put to sleep, by `check`, which `watchCode` calls on every tick of the screen's clock, on
+//   focus and when the page becomes visible.
 // - One request at a time, and a new request drops the code on the screen first: what is shown is only ever the newest answer,
 //   since a new code replaces the last one on the API.
 // - Putting it away (`done`) and leaving the page (`dispose`) drop the code, and an answer still on its way is never shown. A
@@ -59,6 +60,10 @@ export type OwnerCodeState =
   | { kind: "failed"; code: string; message: string };
 
 const IDLE: OwnerCodeState = { kind: "idle" };
+
+/** How much more time the wall clock may give the code than the steady clock does before the wall clock is taken to have been set
+ *  back, in ms: the two clocks drift apart by a few ms a minute, and a second is far beyond that. */
+const SET_BACK_MS = 1000;
 
 /** When a code received at `receivedAt` (ms) stops being shown: when the API says it ends (`expiresAt`, seconds), and never later
  *  than the 15 minutes the API gives a code. A clock that runs behind cannot keep a code on the screen after it has ended on the
@@ -125,8 +130,14 @@ export class OwnerCodeFlow {
     const s = this.state;
     if (s.kind !== "showing") return;
     this.drop();
-    const left = Math.min(s.endsAt - this.now(), this.steadyEnd - this.steady());
+    const wallLeft = s.endsAt - this.now();
+    const steadyLeft = this.steadyEnd - this.steady();
+    const left = Math.min(wallLeft, steadyLeft);
     if (left > 0) {
+      // A wall clock that was set back leaves the code more time by it than it has, and the screen counts down and says when the code
+      // ends by `endsAt`, so the end is moved to where the clock now puts the time the code has. The few ms by which the two clocks
+      // drift apart are not that, and move nothing.
+      if (wallLeft - steadyLeft > SET_BACK_MS) this.set({ kind: "showing", code: s.code, endsAt: this.now() + steadyLeft });
       this.timer = setTimeout(this.check, left);
       return;
     }

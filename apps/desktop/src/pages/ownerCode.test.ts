@@ -241,6 +241,40 @@ describe("how long the code stays on the screen", () => {
       expect(s.flow.get()).toEqual({ kind: "ended" });
     });
 
+    it("moves the end the screen counts down to onto the time the code has left, once a look finds the clock was set back", async () => {
+      const { pass, s } = setBack();
+      await showing(s);
+      await pass(10 * MIN);
+      vi.setSystemTime(Date.now() - 60 * MIN);
+      // before a look, the screen's end is still the old one: an hour and five minutes away by the clock as it is now
+      expect(s.flow.get()).toEqual({ kind: "showing", code: CODE, endsAt: NOW + LIFE });
+      s.flow.check();
+      expect(s.flow.get()).toEqual({ kind: "showing", code: CODE, endsAt: Date.now() + 5 * MIN });
+      // it is moved once: the next look finds the two clocks agreeing again, and changes nothing
+      const moved = s.flow.get();
+      await pass(MIN);
+      s.flow.check();
+      expect(s.flow.get()).toBe(moved);
+      expect(s.seen).toEqual(["asking", "showing", "showing"]);
+    });
+
+    it("leaves the end where it is for the few ms by which the two clocks drift apart, and moves it for a second and more", async () => {
+      const { pass, s } = setBack();
+      await showing(s);
+      await pass(MIN);
+      const first = s.flow.get();
+      vi.setSystemTime(Date.now() - 500);
+      s.flow.check();
+      expect(s.flow.get()).toBe(first);
+      vi.setSystemTime(Date.now() - 500);
+      s.flow.check();
+      // exactly a second behind is still drift
+      expect(s.flow.get()).toBe(first);
+      vi.setSystemTime(Date.now() - 1);
+      s.flow.check();
+      expect(s.flow.get()).not.toBe(first);
+    });
+
     it("counts that time on performance.now when no clock is given, which setting the wall clock back does not move", async () => {
       vi.useRealTimers();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
