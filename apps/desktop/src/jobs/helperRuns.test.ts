@@ -236,6 +236,25 @@ describe("waiting issue lanes after an app restart (item 259)", () => {
     expect(sent(after)).toEqual([`${ids[2]}: ${message(3)}`]);
   });
 
+  it("a lane whose agent is still starting when the app closes is not called waiting, but the lane admitted behind it, which never began, is", async () => {
+    let open!: () => void;
+    const t = await setup({ gate: new Promise<void>((resolve) => (open = resolve)) });
+    const ids = [1, 2, 3].map((n) => issue(t, "codex", n));
+    await settle();
+    // lanes are made one after another: the first has its agent starting, the second holds a place and has not begun, the third waits
+    expect(ids.map((id) => t.ss.getState().list.find((r) => r.id === id)?.status)).toEqual(["starting", "draft", "draft"]);
+    expect(t.ss.savedTaskLane(ids[0])).toBeNull();
+    expect(t.ss.savedTaskLane(ids[1])).toEqual({ first: message(2), title: "#2 Issue 2", place: 0 });
+    expect(t.ss.savedTaskLane(ids[2])).toEqual({ first: message(3), title: "#3 Issue 3", place: 1 });
+    const after = await restart(t);
+    // the first comes back paused for the person's Resume; the other two never started an agent, so they start now, in their order, once each
+    expect(after.starts.map((s) => s.session)).toEqual([ids[1], ids[2]]);
+    expect(sent(after)).toEqual([`${ids[1]}: ${message(2)}`, `${ids[2]}: ${message(3)}`]);
+    expect(after.ss.getState().list.find((r) => r.id === ids[0])).toMatchObject({ status: "exited", paused: true });
+    open();
+    await settle();
+  });
+
   it("a lane whose start was refused before the restart stays failed: the restart does not try it again", async () => {
     const t = await setup({ refuse: ["codex"] });
     const ids = [1, 2].map((n) => issue(t, "codex", n));
@@ -306,7 +325,7 @@ interface Start {
   resume: string | undefined;
 }
 
-async function setup(over: { memory?: number | null; refuse?: string[] } = {}) {
+async function setup(over: { memory?: number | null; refuse?: string[]; gate?: Promise<void> } = {}) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   resetKitProjects();
   resetKitAsks();
@@ -343,6 +362,8 @@ async function setup(over: { memory?: number | null; refuse?: string[] } = {}) {
     chatStart: async (agent: string, cwd: string, on: (e: ChatEvent) => void, resume?: string, _acc?: string, session?: string, _s?: boolean, mode?: string) => {
       // as the shell refuses an agent whose own settings would skip asks (items 101a and 101b)
       if (over.refuse?.includes(agent)) throw new Error(NO_RULES);
+      // an agent that has not answered yet: its lane is starting, which is when an app can close under it
+      if (over.gate) await over.gate;
       starts.push({ agent, cwd, mode, session: session ?? "", resume });
       const id = ++next;
       byHost.set(id, session ?? "");

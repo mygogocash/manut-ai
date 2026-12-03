@@ -22,9 +22,10 @@ const MAX_CHATS = 20;
 const MAX_MESSAGES = 40;
 const MAX_TEXT = 4_000;
 const MAX_DRAFT = 20_000;
-/** The most a waiting issue lane's message may be for the snapshot to keep it. A longer one (a custom template that repeats the
- *  description) is never cut, since the agent would then be sent less than the person's template says: that lane is not kept as waiting. */
-export const MAX_QUEUED_FIRST = 20_000;
+/** The most a waiting issue lane's message may be for the snapshot to keep it: the longest template Settings keeps (16 KiB) around one
+ *  description (4 KiB), a title and a link is about 21,000 characters. A longer one (a template that repeats the description) is never
+ *  cut, since the agent would then be sent less than the person's template says: that lane is not kept as waiting. */
+export const MAX_QUEUED_FIRST = 24_000;
 const MAX_QUEUED_PLACE = 9_999;
 const SESSION_ID = /^s\d{1,9}$/;
 
