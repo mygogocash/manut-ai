@@ -94,7 +94,7 @@ On Connected, a "chat" is a chat thread of A and B, and the asking chat is Buddy
 | 102l-3 | The reach cards over Connected chat threads (C). **Built 27 Nov 2026** in the desktop (`apps/desktop/src/jobs/buddyReach.ts`); the API needed nothing | Nothing |
 | 102l-5 | Manut AI's lines kept apart from the owner's words: the note and the sent-on mark as `note` and `sentOnFrom` fields of a message, given to the model and not kept in the text. **Built 27 Nov 2026** (API, `packages/agent-prompts` and the desktop) | Nothing |
 | 102l-6 | The rest of B on the desktop: remove a conversation (asked first, deleted for good) and Show older (the 50 before the oldest shown). **Built 28 Nov 2026** in the desktop; the API needed nothing | Nothing. The question's wording is Claude's call, which the owner may change |
-| 102l-4 | Real answers: the owner's key set, first in dev, then staging and production at the owner's word | The paid Anthropic account, the cap (`MODEL_DEFAULT_CAP_SATANG`) and the rate (`MODEL_SATANG_PER_USD`) |
+| 102l-4 | Real answers: the owner's key set, first in dev, then staging and production at the owner's word. **Dev's switch and cap were set on 3 Dec 2026** ("What 102l-4 changed", below); the key is the owner's step | The paid Anthropic account, the cap (`MODEL_DEFAULT_CAP_SATANG`) and the rate (`MODEL_SATANG_PER_USD`) |
 
 ## What 102l-1 built
 
@@ -297,3 +297,14 @@ id match were each removed temporarily: each mutation failed its regression test
 tests cover the exact request, yes only from the press, Cancel's no, failures and keeping the row. The browser stand-in and
 `e2e/connected-chat.spec.ts` follow the same three routes; browser execution is left to CI. The other removal paths checked,
 including gaps left for the lead, are listed in `docs/decisions/172-thread-removal-approval.md`.
+
+## What 102l-4 changed
+
+On 3 Dec 2026 the owner decided to turn real answers on in dev only, with a cap of $100 a month. The dev block of
+`apps/api/wrangler.jsonc` now sets `BUDDY_CHAT` to `"1"` (the default of the `buddyChat` switch, which the API reads as on only
+for exactly `"1"`) and `MODEL_DEFAULT_CAP_SATANG` to 350000, which is $100 at the default rate of 3500 satang a dollar
+(`MODEL_SATANG_PER_USD` stays unset). Staging and production set neither. A message in dev answers `not_configured` until the
+owner puts `ANTHROPIC_API_KEY`, made in an Anthropic workspace of its own with a $100 monthly spend limit: the app's cap is per
+shop, so that limit is what bounds dev as a whole, and it holds even if the app's own cap were wrong. The decision is a yes to the
+first open question above for dev only; the other three stay as built. Steps and checks: `docs/turning-on.md`, "Real model calls
+(E2)". The decision: `docs/decisions/102l-4-buddy-dev.md`.

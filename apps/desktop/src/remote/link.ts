@@ -23,12 +23,17 @@
 // Webhook addresses (item 109, docs/remote-access.md "Threads started by a webhook"): `hook` asks the relay to keep one of
 // this Mac's addresses with its secret (sent once, never kept here), `unhook` lets one go, and `taken` says a delivery was
 // handled. The relay's `ready` lists the addresses it keeps while webhooks are on there (no list: it takes none now), its
-// `delivery` hands over one it held, and it answers a `hook` with `hook` or an `error` naming the address.
+// `delivery` hands over one it held, and it answers a `hook` with `hook` or an `error` naming the address. Since item
+// 109b each `hook` names a version (`ask`), which its answer names too; the Mac sends `confirm` with it once the person
+// was shown a new secret the relay kept, so the server stops taking the one before it, and the relay answers
+// `confirmed` once it has done what it can with that; and the relay says which addresses' cards should ask for a
+// secret: in `ready` (`unreadable`, only when there is one) and in an `unreadable` message of its own whenever that
+// changes, the whole list each time.
 //
 // Nothing here touches the DOM, the store or the shell, so the API's tests run it against the real relay object in
 // workerd, and the desktop's tests against a fake socket.
 
-import { HOOK_ID, parseDelivery, type HookAnswer, type HookDelivery, type HookKind } from "../workflows/hooks";
+import { HOOK_ASK, HOOK_ID, parseDelivery, type HookAnswer, type HookDelivery, type HookKind } from "../workflows/hooks";
 
 /** What a socket needs to be for the link: the page's `WebSocket`, or a test's stand-in. */
 export interface RelaySocket {
@@ -91,8 +96,15 @@ export interface LinkEvents {
   onHooks?(ids: readonly string[] | null): void;
   /** Item 109: one webhook delivery the relay held for this Mac: its address, the sender's id, its event and when it came. */
   onDelivery?(delivery: HookDelivery): void;
-  /** Item 109: the relay's answer for an address the Mac asked it to keep. */
-  onHookAnswer?(id: string, answer: HookAnswer): void;
+  /** Item 109: the relay's answer for an address the Mac asked it to keep, with the version of the ask it answers (item
+   *  109b; null when it names none). */
+  onHookAnswer?(id: string, answer: HookAnswer, ask: string | null): void;
+  /** Item 109b: the relay has done what it can with the Mac's `confirm` of address `id` at version `ask`: it need not be
+   *  sent again. */
+  onConfirmed?(id: string, ask: string): void;
+  /** Item 109b: the addresses whose secret the server can no longer open, so they turn every delivery away until they are
+   *  given one again: at each `ready` (empty when it names none) and whenever the relay says the list changed. */
+  onUnreadable?(ids: readonly string[]): void;
 }
 
 /** The relay's own messages and limits (docs/relay-protocol-v1.md; `apps/api/src/relay-object.ts`). */
@@ -143,6 +155,11 @@ function readJson(text: string): Record<string, unknown> | null {
 }
 
 const isStream = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff;
+
+/** The webhook address ids in a list the relay sent; anything else in it is left out, and a value that is no list is none. */
+const hookIds = (value: unknown): string[] => (Array.isArray(value) ? value.filter((h): h is string => typeof h === "string" && HOOK_ID.test(h)) : []);
+/** Item 109b: the version an answer names, or null when it names none it could have made. */
+const askOf = (value: unknown): string | null => (typeof value === "string" && HOOK_ASK.test(value) ? value : null);
 
 /** The string the Mac signs for the relay's challenge, exactly as `verifyHostHello` in `apps/api/src/relay.ts` checks it. */
 export function challengeMessage(hostId: string, nonce: string): string {
@@ -245,11 +262,12 @@ export class RelayLink {
     if (this.#ready) this.#sendJson({ t: "status", v: 1, state, at: this.#presence.at });
   }
 
-  /** Item 109: asks the relay to keep webhook address `id` of `kind` with `secret`, now, while the socket is up. The secret is
-   *  not kept: an address the relay lost is made again by the person. Says whether it was sent. */
-  keepHook(id: string, kind: HookKind, secret: string): boolean {
-    if (!this.#ready || !HOOK_ID.test(id)) return false;
-    this.#sendJson({ t: "hook", v: 1, id, kind, secret });
+  /** Item 109: asks the relay to keep webhook address `id` of `kind` with `secret`, now, while the socket is up, naming the
+   *  ask's version `ask` (item 109b), which the answer names too. The secret is not kept: an address the relay lost is made
+   *  again by the person. Says whether it was sent. */
+  keepHook(id: string, kind: HookKind, secret: string, ask: string): boolean {
+    if (!this.#ready || !HOOK_ID.test(id) || !HOOK_ASK.test(ask)) return false;
+    this.#sendJson({ t: "hook", v: 1, id, kind, secret, ask });
     return true;
   }
 
@@ -257,6 +275,15 @@ export class RelayLink {
    *  while this Mac no longer keeps it, lets it go (remote/host.ts). */
   dropHook(id: string): void {
     if (this.#ready && HOOK_ID.test(id)) this.#sendJson({ t: "unhook", v: 1, id });
+  }
+
+  /** Item 109b: the person was shown the new secret the relay kept for address `id` at version `ask`, so the server stops
+   *  taking the one before it. Unsent while the socket is down: the host sends it again at the next `ready` until the
+   *  relay says `confirmed` (remote/host.ts). Says whether it was sent. */
+  confirmHook(id: string, ask: string): boolean {
+    if (!this.#ready || !HOOK_ID.test(id) || !HOOK_ASK.test(ask)) return false;
+    this.#sendJson({ t: "confirm", v: 1, id, ask });
+    return true;
   }
 
   /** Item 109: the delivery was handled, so the relay sends it no more. Unsent while the socket is down: the relay sends it
@@ -348,9 +375,10 @@ export class RelayLink {
         }
         const devices = message?.devices;
         if (message?.t !== "ready" || message.v !== 1 || !Array.isArray(devices)) return this.#fail(socket, null);
-        // Item 109: no list says the relay takes no webhook addresses now.
-        const hooks = Array.isArray(message.hooks) ? message.hooks.filter((h): h is string => typeof h === "string" && HOOK_ID.test(h)) : null;
-        return this.#onReady(devices.filter((d): d is string => typeof d === "string" && DEVICE_ID.test(d)), hooks);
+        // Item 109: no list says the relay takes no webhook addresses now. Item 109b: no `unreadable` says none is.
+        const hooks = Array.isArray(message.hooks) ? hookIds(message.hooks) : null;
+        const unreadable = hooks ? hookIds(message.unreadable) : [];
+        return this.#onReady(devices.filter((d): d is string => typeof d === "string" && DEVICE_ID.test(d)), hooks, unreadable);
       }
       if (typeof data === "string") return this.#relayMessage(data);
       if (data instanceof ArrayBuffer) return this.#frame(new Uint8Array(data));
@@ -380,7 +408,7 @@ export class RelayLink {
     socket.send(JSON.stringify({ t: "hello", v: 1, key: this.#identity.publicKey, sig }));
   }
 
-  #onReady(listed: string[], hooks: string[] | null): void {
+  #onReady(listed: string[], hooks: string[] | null, unreadable: string[]): void {
     if (this.#helloTimer !== null) this.#timers.clear(this.#helloTimer);
     this.#helloTimer = null;
     this.#ready = true;
@@ -393,6 +421,7 @@ export class RelayLink {
     this.#setState("ready");
     // After the state, so whoever hears it can already send `unhook` for an address this Mac no longer keeps.
     this.#events.onHooks?.(hooks);
+    this.#events.onUnreadable?.(unreadable);
   }
 
   #pingNow(): void {
@@ -418,11 +447,15 @@ export class RelayLink {
     } else if (message.t === "delivery") {
       const delivery = parseDelivery(message);
       if (delivery) this.#events.onDelivery?.(delivery);
+    } else if (message.t === "unreadable" && Array.isArray(message.ids)) {
+      this.#events.onUnreadable?.(hookIds(message.ids));
     } else if (message.t === "hook" && typeof message.id === "string" && HOOK_ID.test(message.id)) {
-      this.#events.onHookAnswer?.(message.id, "kept");
+      this.#events.onHookAnswer?.(message.id, "kept", askOf(message.ask));
     } else if (message.t === "error" && typeof message.id === "string" && HOOK_ID.test(message.id) && typeof message.code === "string" &&
         HOOK_ERRORS.has(message.code)) {
-      this.#events.onHookAnswer?.(message.id, message.code as HookAnswer);
+      this.#events.onHookAnswer?.(message.id, message.code as HookAnswer, askOf(message.ask));
+    } else if (message.t === "confirmed" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
+      this.#events.onConfirmed?.(message.id, message.ask as string);
     }
     // `error` (`device_limit`, `push_address`, `push_limit`) and anything newer are not acted on: the Mac keeps at most
     // seven phones and a door, checks an address before it sends one, and pushes far less often than the relay allows.

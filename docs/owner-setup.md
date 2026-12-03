@@ -89,13 +89,30 @@ alone; turning auto-merge off would be armed again by the next green alpha), and
 ## 6. CodeQL dismissal requests
 
 github.com/mygogocash/manut-ai/security/code-scanning: the repository delegates dismissals, so each false positive
-waits for your approval. Open each alert with a dismissal request (the lead lists them with their reasons) and approve.
+waits for your approval. Open each alert with a dismissal request and approve. Ten are filed (3 Dec), each with its
+reason from `docs/decisions/202-codeql-product.md` or 203's:
+
+| Alert | Reason | Why, in short |
+| --- | --- | --- |
+| #16 | used in tests | a browser test's helper page |
+| #13, #14, #19, #47 | used in tests | made-up fixture words printed by a failed assertion in Rust tests |
+| #46 | used in tests | a known-answer test's fixed nonce, published in `docs/relay-protocol-v1.md` |
+| #12 | false positive | CI reads GitHub's own event file; only two checked commit names reach the address |
+| #35 | false positive | the person's own issue template, after the masker, kept on this Mac |
+| #26, #27 | won't fix | the hand-run pin script's whole purpose is to write what it fetched, for review in git diff |
+
+The other open alerts close by themselves when the release reaches `main` and CodeQL scans it: 202 fixed #23 and #33
+and changed the code of #43, #44 and #45; 203 fixed the test-side ones.
 
 ## 7. The release into `main`
 
-The lead opens one pull request from `alpha` into `main` once the security fixes are in alpha. Merge it with **Create a
-merge commit**, never Squash (a squash loses alpha's history and the next release replays everything). CodeQL then
-scans `main` and closes the fixed alerts. Once item 200 is live, this step happens by itself.
+The other lead session opens one pull request from `alpha` into `main` once the security fixes (202, 204) are in
+alpha, checks its `CI result`, adds that check to `main`'s rules and marks the pull request ready; it says when. Merge
+it with **Create a merge commit**, never Squash (a squash loses alpha's history and the next release replays
+everything). CodeQL then scans `main` and closes the fixed alerts. Once item 200 is live, this step happens by itself.
+What it carries is listed in its description (every merge into alpha since the last release); two notes for it: 110b
+wants the web deployed before this desktop release reaches people, and Tauri 2.13 (204) gets a release rehearsal
+(row 296) before the next desktop release.
 
 ## 8. Later, when convenient
 
@@ -112,4 +129,7 @@ merge right after, and only a green alpha reaches `main`.
 
 Decisions still open, in the plan as owner rows: 199 (your review of `.github/` changes before `main`), 186 (deletion
 rules), 99 (fonts), 185 (Notion), 187 (the cloud outpost's cost), and the checks on a real Mac: 191 (second window), 193
-(phone simulators), 184 (coding agents), 183 (the dev console).
+(phone simulators), 184 (coding agents), 183 (the dev console). New overnight: 232 needs your words for a shop's
+consent to cloud work on the desktop (for the 7 Dec pilot); 209 measured Bun and recommends staying on pnpm (say if you
+want otherwise); item 220's audit of every desktop feature (`docs/desktop-coverage.md`) added owner rows 283 to 294,
+among them 294, a Windows machine or runner, which costs money.

@@ -4,7 +4,7 @@
 /// deletion's own record is not here: it outlives the shop in AuthObject (pilot-store.ts).
 ///
 /// Metadata only. An entry names its actor, a fixed action, the ids it is about, a fixed outcome, and at most a short
-/// reason code and an amount in satang. The shape is checked on every write rather than trusted: ids and codes are
+/// reason code, an amount in satang and a few fixed counts. The shape is checked on every write rather than trusted: ids and codes are
 /// refused when they hold a space or any character outside a narrow set, so a customer's words, a draft's text or a
 /// secret cannot be written into the log even by mistake.
 ///
@@ -125,6 +125,9 @@ export const AUDIT_ACTIONS = [
   // The shop's vault sealed again under the current key after a rotation (vault-reseal.ts). It names no id: it is the
   // shop's whole vault, and the counts are in the operator's answer.
   "vault.resealed",
+  // One page of the operator's walk over every webhook address after a rotation (hooks-reseal.ts, item 109b), in the
+  // platform's own log (`platform:hooks`), never a shop's. It names no id, no Mac and no secret: only the page's counts.
+  "hooks.resealed",
   "outpost.registered",
   "outpost.removed",
   "outpost.credential_rotated",
@@ -221,6 +224,11 @@ export const AUDIT_SUBJECT_KEYS = [
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 
+/// What an action counted, for the ones that report counts (the webhook walk's page, item 109b): fixed names, each a whole
+/// number, so nothing but a count can be written there.
+const AUDIT_COUNT_KEYS = ["addresses", "resealed", "current", "unreadable", "remaining"] as const;
+export type AuditCounts = Partial<Record<(typeof AUDIT_COUNT_KEYS)[number], number>>;
+
 /// Who did it:
 /// - an operator, known only by the Cloudflare Access identity of the request (operators share one bearer key), or
 ///   `null` for a service token;
@@ -250,6 +258,8 @@ export type AuditEntry = {
   reason?: string;
   /// Money the action was about, in satang: a payment recorded, a cap set.
   amountSatang?: number;
+  /// What the action counted: the webhook walk's page (item 109b).
+  counts?: AuditCounts;
 };
 
 /// What a writer supplies. The log adds the id and the time.
@@ -274,11 +284,14 @@ const ENTRY_ID = /^aud-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
 const EMAIL_MAX = 254;
 /// The most satang an entry can name: far above any real payment or cap, and a safe integer.
 const MAX_AMOUNT = 1_000_000_000_000;
+/// The most one count may be: far above a page of the walk (forty addresses).
+const MAX_COUNT = 1_000_000;
 
 const ACTIONS: ReadonlySet<string> = new Set(AUDIT_ACTIONS);
 const OUTCOMES: ReadonlySet<string> = new Set(AUDIT_OUTCOMES);
 const SUBJECT_KEYS: ReadonlySet<string> = new Set(AUDIT_SUBJECT_KEYS);
-const RECORD_KEYS: ReadonlySet<string> = new Set(["actor", "action", "subject", "outcome", "reason", "amountSatang"]);
+const COUNT_KEYS: ReadonlySet<string> = new Set(AUDIT_COUNT_KEYS);
+const RECORD_KEYS: ReadonlySet<string> = new Set(["actor", "action", "subject", "outcome", "reason", "amountSatang", "counts"]);
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status });
@@ -318,7 +331,7 @@ function isAuditActor(value: unknown): value is AuditActor {
 /// person could have written. A field the log does not know is refused, not dropped, so a caller's mistake shows.
 function isAuditRecord(value: unknown): value is AuditRecord {
   if (!isRecord(value) || !Object.keys(value).every((key) => RECORD_KEYS.has(key))) return false;
-  const { actor, action, subject, outcome, reason, amountSatang } = value;
+  const { actor, action, subject, outcome, reason, amountSatang, counts } = value;
   if (!isAuditActor(actor) || typeof action !== "string" || !ACTIONS.has(action)) return false;
   if (typeof outcome !== "string" || !OUTCOMES.has(outcome)) return false;
   if (!isRecord(subject) || !Object.entries(subject).every(([key, id]) =>
@@ -328,6 +341,10 @@ function isAuditRecord(value: unknown): value is AuditRecord {
   if (reason !== undefined && (typeof reason !== "string" || !CODE.test(reason))) return false;
   if (amountSatang !== undefined && (typeof amountSatang !== "number" || !Number.isSafeInteger(amountSatang) ||
     amountSatang < 0 || amountSatang > MAX_AMOUNT)) {
+    return false;
+  }
+  if (counts !== undefined && (!isRecord(counts) || !Object.entries(counts).every(([key, n]) =>
+    COUNT_KEYS.has(key) && typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= MAX_COUNT))) {
     return false;
   }
   return true;
@@ -358,6 +375,7 @@ function entryOf(record: AuditRecord, nowMs: number): AuditEntry {
     outcome: record.outcome,
     ...(record.reason !== undefined ? { reason: record.reason } : {}),
     ...(record.amountSatang !== undefined ? { amountSatang: record.amountSatang } : {}),
+    ...(record.counts !== undefined ? { counts: record.counts } : {}),
   };
 }
 
