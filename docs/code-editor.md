@@ -3678,11 +3678,11 @@ The Playwright spec is left for CI after the lead commits; no local browser or a
 ## The owner's view of Kit's work (item 251)
 
 The design for row 251 of `docs/plan.md` (issue #225), from item 220's coverage audit (`docs/desktop-coverage.md:348`), written 3 Dec
-2026. It is a design only: nothing here is built yet, and the rows at the end are the order to build it in, one slice each. The
-canvas says it twice: "A shop owner sees a note and a button; a developer sees the lanes, the diff, the tests and the terminal" (the
-top of this file), and the Code board's last line, "A shop owner sees only the note on the left. A developer gets the diff, the
-preview and the tests.", which the desktop does not draw until there is an owner's view (`docs/decisions/archive.md:541`). A path
-that starts with `src/` is the desktop's, under `apps/desktop/`.
+2026. It is a design only: nothing here is built yet, and the rows at the end are the order to build it in, one slice each. The top
+of this file sums up the canvas's boards in one line, "A shop owner sees a note and a button; a developer sees the lanes, the diff,
+the tests and the terminal", and the Code board ends on its own, "A shop owner sees only the note on the left. A developer gets the
+diff, the preview and the tests.", which the desktop does not draw until there is an owner's view (`docs/decisions/archive.md:541`).
+A path that starts with `src/` is the desktop's, under `apps/desktop/`.
 
 ### How the app knows today
 
