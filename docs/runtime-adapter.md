@@ -153,13 +153,14 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `thread.remove` (Buddy) | removes one of Buddy's conversations (item 102l-6): `POST /v1/chat/threads/remove` with exactly `{ id, approval }` after `thread.removal.ask` and `thread.removal.decide`, and the owner session of the shop the conversation was listed or made for, once, after the conversation's own messages already on their way; answers `{ thread, archived: false }` and tells the screens (`thread.removed`). One made here and not sent to yet is just dropped, with nothing sent. A task and a member are refused `not_yet`, and a conversation this run no longer knows (removed already, or the sign-in ended) `not_found` ("That is not in this shop any more."), with nothing sent. Refusals are in Buddy's chat on Connected, below |
 | `chat.send` (Buddy) | for a shop the person owns, one message to `POST /v1/chat/messages`, exactly `{ text }` for a new conversation or `{ thread, text }`, with the owner session of the shop the chat is of: Buddy's main chat is the shop it was opened for, a conversation the shop it was made or listed for, never the one the switcher shows by then. Buddy's answer is the turn's events, `turn.start`, `message`, `turn.end`, once the API answered. A refusal is refused in the person's words, so the store marks the message not sent with its reason; nothing is queued or sent again. A helper's shop is refused `owner_only` and a person in no shop `no_shop`, with nothing sent; a task (`task_thread`) and a member (`not_yet`) are said nothing |
 | `thread.create` (Buddy) | a conversation prepared here for the shop the switcher shows, with nothing sent (the API makes one only with its first message); the same `key` gives the same one. Refused as `chat.send` is for a helper's shop and a person in no shop; `not_yet` for a member |
-| `chat.open` (Buddy) | the attention items as notes ("A Linear issue was changed (ISS-9)"), then, as a runtime replays asks, one approval ask per request still open, oldest first, naming the exact action ("Send on LINE: “…”"). The answers offered are yes once and no. Needs you and Home show them. |
+| `chat.open` (Buddy) | the attention items as notes ("A Linear issue was changed (ISS-9)"), then, as a runtime replays asks, one approval ask per request still open, oldest first, naming the exact action ("Send on LINE: “…”"), and, for each shop the person owns, a question card per first-week question not answered yet (Buddy's first-week questions, below). The answers offered are yes once and no. Needs you and Home show them. |
 | `routines.list`, `automations.list` | the schedules, under Buddy, their days and time as cron and their next run exact; a schedule that is off shows as paused. For a shop the person owns, also each team routine under its member |
 | `bots.info` | counts from the read |
 | `jobs.list`, `jobs.get`, `activity.list`, `team.state` | Mission Control from the read (A shop the person owns, below): every task as a job, the activity log, and for a shop the person owns its team's state. `jobs.list` and `activity.list` also say `older: "more"` while the shop has older tasks than they hold and `older: "end"` once Show older has read the last page, and say nothing for a shop whose newest read held every task (Older tasks, below) |
 | `jobs.older` | Show older: reads the next page of the shop's older tasks and adds it to what `jobs.list` and `activity.list` list; answers `{ older: "more" \| "end" }` (Older tasks, below) |
 | every other read the screens make | empty (`elsewhere.list`, `plugins.list`, `runs.*`, …), or `not_found` for one thing asked by name |
 | `approval.respond` | the person's answer, through the decide route (Answering approvals, below) |
+| `clarify.respond` | the owner's answer to one of Buddy's first-week questions (item 238a), `POST /v1/questions/answer` with exactly `{ questionId, text }` and the owner session of the shop the card's id names (Buddy's first-week questions, below). No other question reaches Connected, so an id that names none of the person's shops or questions is `not_found` |
 | `routine.list` | the shop's team routines, then its other schedules as routines, for the shop the switcher shows, with the shop they were read for (`shop`). A shop the person only helps at is refused `owner_only` (Customize › Memory and routines, below) |
 | `routine.create`, `routine.remove`, `routine.pause`, `routine.resume`, `team.pause`, `team.resume`, and `automations.pause` and `.resume` of a team routine | for a shop the person owns, through apps/api's routines routes with that shop's session (A shop the person owns, and Customize › Memory and routines, below). Every `routine.*` change names the shop its list was read for |
 | `memory.list` | what the team knows, `GET /v1/memory`, for the shop the switcher shows, read live when the page asks and kept nowhere (Customize › Memory and routines, below) |
@@ -989,6 +990,66 @@ remove a routine).
   note, the shop each call names), and `e2e/memory-routines.spec.ts` (Practice, and Connected over a stubbed shell, in four languages
   and three sizes).
 
+## Buddy's first-week questions
+
+A shop made from a template keeps the template's first-week questions, `q1` onwards, for Buddy to ask its owner (`docs/pilot-api.md`,
+"Shop templates"). On Connected each one the owner has not answered is a question card in Buddy's chat, and the owner's answer becomes
+the team's fact (item 238a, 3 Dec 2026; the design is `docs/connected-writes.md`, 1; the code is `src/runtime/http/questions.ts`, with
+`answerQuestion` in `host.ts`).
+
+- **What is read.** For a shop the person owns, the minute's read of `GET /v1/routines` with that shop's own owner session also lists
+  `questions: { id, text }[]`, the ones with no answer yet, in the template's order (`ShopWork.questions`, `decodeQuestions` in
+  `shop.ts`). A question with an id the API would not take back, or with no words, goes to `unreadable` and is never asked; an answer
+  with no list (an API from before the questions) means none. A shop the person only helps at has none: a helper's session reads none.
+  No new read was added.
+- **The card.** Each question is `clarify.request` for Buddy, its `request_id` naming its shop and its question
+  (`pilot%3Ashop-a/question:q1`: the shop as `encodeURIComponent` writes it, then `question:` and the question's own id). So two
+  shops' `q1` never share an id, an answer always goes to the shop its card came from, and no ask's id (which ends in `@` and a
+  revision) can be taken for one. It has no choices and no deadline. Every shop the person owns asks, whichever one the switcher shows,
+  as the asks do. `clarify.request` has no shop field, so a person in more than one shop reads whose question it is in the question's
+  own words ("For Baan Mali: When are you open?"), and a person in one shop is not told. The cards are sent when `chat.open` answers (the
+  store keeps the card it already holds), and told once when a later read lists a new question.
+- **Answering.** `clarify.respond` with `answer` is `POST /v1/questions/answer` with exactly `{ questionId, text }`, the words
+  trimmed, and the owner session of the shop the card's id names, never the one the switcher shows by then: no shop, tenant or role.
+  It asks for no approval, since the answer is the owner's own fact as what the Memory page remembers is, and it sends, posts, pays
+  and deletes nothing. What the API would refuse is refused here first, with nothing sent: words that cannot be a fact are
+  `invalid_text` (`factTextRefusal`, the rule said once beside the protocol), an id that names none of the person's shops or questions
+  is `not_found`, a shop the person only helps at is `owner_only`, and a question the shop's latest read no longer lists is
+  `already_answered` and its card closes. The API's answer is read field by field: it must name the question, or the change is
+  `unavailable` and the question stays asked. A 200 takes the question off what `chat.open` replays at once, and the shop is read
+  again, as for every change here.
+- **Refusals in words** (en, ko, ja and zh; Thai waits):
+
+  | The API answered | Words | The card |
+  | --- | --- | --- |
+  | 409 `already_answered` | "Already answered." | closes, answered elsewhere |
+  | 409 `already_known` | "The team already knows exactly this." | stays asked |
+  | 409 `full` | "The team already knows 200 facts. Forget one in Customize › Memory and routines first." | stays asked |
+  | 400 `invalid_text` | "Say it in 1 to 280 characters." (memory's own words) | stays asked |
+  | 404 `not_found` | "That is not in this shop any more." | closes, not answered |
+  | 403 `owner_only` | the owner-only words ("Only Fon can see and change the team at Baan Mali.") | stays asked |
+  | 401 `removed`, `unlinked` | the departure's own words ("You no longer have access to Baan Mali. ...") | closes, not answered, with those words |
+  | no answer, a 5xx (`questions_unavailable`, `shop_unavailable`) | "No reply from the API. Checking whether your answer arrived" | stays asked until the read that follows says |
+  | 200 that does not name the question | "The answer was not one this version of the app can read, so it is not shown as done. Checking whether it changed." | stays asked |
+  | any other code | "The API did not make this change, so nothing changed." | stays asked |
+
+  A change that got no answer is never sent again from here: the API may have it. The host waits for the read that follows before it
+  says so, and the card then closes (answered elsewhere) when that read no longer lists the question.
+- **When a card closes.** A question a read stops listing was answered somewhere: the operator's relay, another device, or this one.
+  Its card closes with `prompt.expired`, reason `resolved`, which the card says as "Answered elsewhere". A card this app answered is
+  marked answered by the store only after the API said so, and `prompt.expired` leaves an answered card as it is. A shop the person's
+  place in ended closes its cards as not answered, in the words of the departure, as its asks do. A card is closed once: a refused
+  answer that closes it takes the question off the held read first, so the read that follows has nothing more to close.
+- **Offline.** An answer while only a kept read is shown says "Connect to answer this" and sends nothing, as an ask's does. The
+  kept read holds no question (cache.ts keeps none: none has a deadline, nothing offline could answer one, and a kept one would be
+  asked again after it was answered elsewhere), so the file's version stays 6 and a file from before reads as none.
+- **Practice** does not change: its sample shop has no first-week questions, and its own `/clarify` and `/interview` scripts answer as
+  before.
+- **Tests.** `src/runtime/http/questions.test.ts` (the cards, the request and its shop, every refusal and its words, closing,
+  departure, no reply, offline, and the app's own store), `testkit.ts` (the fake owner session lists and answers as apps/api does:
+  `ownerQuestionRoutes`), `cache.test.ts` (nothing kept), `offline.test.ts` and `runtime.test.ts` (an answer is an ask), and
+  `apps/api/test/owner-questions.test.ts` for the routes.
+
 ## Settings › People
 
 Who can use Manut AI for the shop, for its owner (`src/runtime/http/people.ts`; the routes are `docs/pilot-api.md`, "The owner's
@@ -1236,7 +1297,8 @@ instead of an empty screen, and says so (`src/runtime/http/cache.ts`, `host.ts`,
   waiting for an answer (so what waits for the owner; approval-core's wire JSON, since version 2 of the file), the schedules,
   the inbound attention items, whether that feed is off, and the time of the read, copied field by field as the runtime
   already decodes them. The API's whole objects and the entries it could not read are left
-  out. Never an older task or the cursor Show older reads from (Older tasks, below): the file keeps the newest 50 as it did.
+  out. Never an older task or the cursor Show older reads from (Older tasks, below): the file keeps the newest 50 as it did. Never Buddy's
+first-week questions (Buddy's first-week questions, above): a kept one would be asked again after it was answered elsewhere.
   Never a token, a refresh token, the device id or anything else from the keychain, and not the origin or the tenant
   either: the file's name is the only link to them. It does hold the shop's own words: task titles, the exact words of
   replies waiting for the owner and the LINE ids they go to, and schedule prompts. So the file is sealed (below), and the
@@ -1282,7 +1344,8 @@ instead of an empty screen, and says so (`src/runtime/http/cache.ts`, `host.ts`,
 - **Asks and writes.** An ask from the kept read is shown with its exact action in Needs you, Home and Buddy's chat, but
   cannot be answered: answering needs the live record. The chat card's answers are greyed out and it says "Connect to
   answer this", and the runtime refuses `approval.respond` with that same message, so Home's Approve, which is not greyed
-  out, is refused with the same words when it is pressed. Every other write is refused with the offline message. No write
+  out, is refused with the same words when it is pressed. So is `clarify.respond`, an answer to one of Buddy's first-week
+  questions (the kept read holds none to answer). Every other write is refused with the offline message. No write
   is ever queued or sent later; when the app is back online it reads again, and the person does it again. An ask whose
   expiry passes while offline still shows as it was at the time of the read.
 - **7 days.** A read more than 7 days old, counted from when it was read, is not shown: the line says "Offline. The saved
