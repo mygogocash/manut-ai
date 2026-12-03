@@ -1280,6 +1280,46 @@ describe("the Live Activity through the relay", () => {
     for (const request of sent) expect(liveBodyProblems(request.body)).toEqual([]);
   });
 
+  it.each([200, 410])("settles a held end failure after APNs answers the successor start with %i", async (status) => {
+    const key = await apnsKey("LIVE242021");
+    const phone = await newDevice(173);
+    const { host, mac } = await macWith([phone]);
+    await turnOn(host.hostID, key);
+    const [token, start, activity] = [deviceToken(), deviceToken(), deviceToken()];
+    await giveLive(mac, phone.device, token, { start, activity });
+    const end = Promise.withResolvers<number>();
+    const sent = apnsStandIn((url) => url.endsWith(`/${start}`) ? status : sent.length === 1 ? end.promise : 200);
+    try {
+      mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      expect(JSON.parse(sent[0]!.body).aps.event).toBe("end");
+      mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
+      expect(JSON.parse(sent[1]!.body).aps.event).toBe("start");
+      if (status === 410) {
+        await vi.waitFor(async () => expect((await stored(host.hostID)).devices![phone.device]!.liveStart).toBeUndefined());
+      }
+    } finally {
+      end.resolve(500);
+    }
+    expect(await mac.next()).toEqual({ t: "error", v: 1, code: "activity_failed" });
+    const after = (await stored(host.hostID)).devices![phone.device]!;
+    expect(after.liveToken).toBe(status === 200 ? undefined : activity);
+    const beforeRetry = (await stored(host.hostID)).activities;
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 2 });
+    await settle(mac, phone.device);
+    if (status === 200) {
+      expect(after.liveSpent).toContain(activity);
+      expect((await stored(host.hostID)).activities).toEqual(beforeRetry);
+      expect(sent).toHaveLength(2);
+    } else {
+      await vi.waitFor(() => expect(sent).toHaveLength(3));
+      expect(sent[2]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
+      expect(JSON.parse(sent[2]!.body).aps.event).toBe("update");
+    }
+  });
+
   it("sends nothing without a provider token, takes the start back and tells the Mac", async () => {
     const key = await apnsKey("LIVE242008");
     const phone = await newDevice(159);

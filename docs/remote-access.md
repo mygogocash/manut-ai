@@ -428,7 +428,7 @@ until the same switch as 241's, `APNS_ENABLED`, is on.
   at its next `ready`. A start or an end APNs did not take, or that had no provider token, is taken back: the start no
   longer holds the next one back (nor does a start whose token was gone), and the end gives its token back for the
   Mac's next counts, to the same registration only, and only while no other activity came meanwhile, even one ended
-  since (a push-to-start token APNs said was gone is none). A push's answer is settled only while the phone is still
+  since, or a successor start was sent without a confirmed 410. A push's answer is settled only while the phone is still
   the registration it was decided for, its device token in the same environment: a 410 from an environment it left
   spends nothing it has now. A start or an update decided for a phone unpaired, switched
   off or registered anew while the relay waited for

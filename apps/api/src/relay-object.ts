@@ -256,6 +256,8 @@ export class RelayObject extends DurableObject {
   /// are never stored: they matter only while a start waits, when the object is awake, and the count that decides a
   /// start sets them first, so the instance going with hibernation loses nothing.
   private liveLatest: { content: ActivityContent; at: number } | null = null;
+  /// Pending ends and the number of successor starts submitted for each without a confirmed gone token.
+  private readonly livePendingEnds = new Map<LiveOutgoing, number>();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -749,7 +751,14 @@ export class RelayObject extends DurableObject {
     }
     // A push that did not go was taken back, and the Mac sends its counts again a little later (desktop live.ts), to
     // whichever Mac socket is open by then.
-    if (!(await this.sendLive(apns, pushes, content, now))) this.tellHost({ t: "error", v: 1, code: "activity_failed" });
+    for (const push of pushes) {
+      if (push.event === "end") this.livePendingEnds.set(push, 0);
+    }
+    try {
+      if (!(await this.sendLive(apns, pushes, content, now))) this.tellHost({ t: "error", v: 1, code: "activity_failed" });
+    } finally {
+      for (const push of pushes) this.livePendingEnds.delete(push);
+    }
   }
 
   /// Sends each Live Activity push with the one provider token its key's own object hands out, as `sendAlerts` does, and
@@ -780,20 +789,41 @@ export class RelayObject extends DurableObject {
     const latest = this.liveLatest ?? { content, at: now };
     const outcomes = await Promise.all(pushes.map(async (decided) => {
       const push = liveDispatch(decided, decided.owner === null ? null : { token: decided.owner, env: decided.env }, paired[decided.id], now);
-      if (push === null) return { ...decided, outcome: "unsent" as const };
+      if (push === null) return { ...decided, outcome: "unsent" as const, decided };
       const shown = push.event === "start" ? latest : { content, at: now };
       const request = bearer === null ? null
         : liveActivityRequest(config, { token: push.token, env: push.env }, bearer, push.event, shown.content, shown.at, push.times);
-      return { ...push, outcome: request === null ? ("failed" as const) : await sendApns(request) };
+      if (request === null) return { ...push, outcome: "failed" as const, decided };
+      const superseded: LiveOutgoing[] = [];
+      if (push.event === "start") {
+        // A decided start can still be cancelled. Once submitted, it may replace the last ended activity even
+        // before APNs answers, so an overlapping end failure must not bring that token back.
+        const ended = paired[push.id]?.liveEnded;
+        for (const [end, starts] of this.livePendingEnds) {
+          if (end.id !== push.id || end.owner !== push.owner || end.env !== push.env || end.token !== ended) continue;
+          this.livePendingEnds.set(end, starts + 1);
+          superseded.push(end);
+        }
+      }
+      const outcome = await sendApns(request);
+      // A 410 confirms that this start could not create an activity. A generic failure may be a lost response.
+      if (outcome === "gone") {
+        for (const end of superseded) {
+          const starts = this.livePendingEnds.get(end);
+          if (starts !== undefined) this.livePendingEnds.set(end, starts - 1);
+        }
+      }
+      return { ...push, outcome, decided };
     }));
     const missed = outcomes.filter((o) => o.outcome !== "sent");
     if (missed.length === 0) return true;
     // Read again: the Mac may have handed new tokens while the pushes were out.
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
     let changed = false;
-    for (const { id, outcome, owner, env, ...push } of missed) {
+    for (const { id, outcome, owner, env, decided, ...push } of missed) {
       const device = devices[id];
       if (device === undefined || outcome === "sent") continue;
+      if (outcome === "failed" && (this.livePendingEnds.get(decided) ?? 0) > 0) continue;
       const settled = owner !== null && liveRegistered(device, { token: owner, env }) ? outcome : "unsent";
       const next = withLive(device, liveMissed(liveFieldsOf(device), push, settled, now));
       if (sameDevice(device, next)) continue;

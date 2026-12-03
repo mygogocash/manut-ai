@@ -294,7 +294,8 @@ export const DONE: ActivityContent = { status: "done", needsYou: 0, working: 0 }
 ///   activity began, only while no other activity token is the device's and its own is still the last activity token
 ///   the relay was done with (`liveEnded`): another that came meanwhile, running or ended since, replaced that
 ///   activity, and one no longer counted as ended was taken away. A push-to-start token APNs said was gone meanwhile
-///   is no activity, and changes nothing here. An update needs nothing, as the next count updates.
+///   is no activity, and changes nothing here. The caller skips restoration once a successor start is submitted
+///   unless APNs has already confirmed its token is gone. An update needs nothing, as the next count updates.
 /// - `unsent`, not sent because the device's registration changed while it waited, or answered for a registration the
 ///   device has left (relay-object.ts `sendLive`): nothing is given back to, or spent from, a registration that did not
 ///   decide it.

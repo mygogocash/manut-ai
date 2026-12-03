@@ -362,7 +362,8 @@ The rules:
   is done with it. Any answer but 200 or 410, or no provider token to send with, takes back what
   the push settled: a start no longer holds the next one back, and an end gives its token back
   unless another activity token came meanwhile (even one ended since; a push-to-start token Apple
-  said is gone is none) or the device was registered anew. The relay then answers `error` with
+  said is gone is none), a successor start was sent without a confirmed 410, or the device was
+  registered anew. The relay then answers `error` with
   the code `activity_failed`, and the Mac sends its counts again later (five minutes on, holding
   them back until then, as it does after `activity_limit`). An answer is settled only while the
   device is still the registration the push was decided for, its device token in the same
