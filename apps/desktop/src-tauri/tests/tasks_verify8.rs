@@ -9,6 +9,7 @@ mod accounts {
 }
 #[path="../src/git_branch.rs"] mod git_branch;
 mod appimage { pub fn host_env(_: &mut std::process::Command) {} }
+#[path="../src/mask.rs"] mod mask;
 #[path="../src/tasks.rs"] mod tasks;
 use tasks::*;
 #[test]

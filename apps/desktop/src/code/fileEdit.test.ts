@@ -57,8 +57,20 @@ it("caps UTF-8 bytes, preserves drafts on errors, refuses masked reads and asks 
   flow.close(); expect(flow.get().discarding).toBe(true); expect(flow.get().editing).toBe(true);
   flow.keepDraft(); expect(flow.get().discarding).toBe(false);
   flow.close(); flow.discard(); expect(flow.get()).toMatchObject({ editing: false, text: "original" });
-  const masked = new FileEditorFlow("/lane", file({ content: "sk-FAKE0000000000000000TEST" }), { laneFileSave: save });
+  // a view the shell masked comes with no hash (item 205), so it never opens as an editor
+  const masked = new FileEditorFlow("/lane", file({ content: "token=••••", hash: undefined }), { laneFileSave: save });
   masked.begin(); expect(masked.get().editing).toBe(false);
+});
+it("shows saved words that look like a key masked, as the shell would, and never reopens them as an editor", async () => {
+  const save = vi.fn().mockResolvedValue({ status: "saved", hash: b });
+  const flow = setup({ laneFileSave: save });
+  // made up, never a real key: the person's own words, which never came from the shell
+  const typed = `token=ghp_${"X".repeat(36)}\n`;
+  flow.change(typed); await flow.save();
+  expect(save).toHaveBeenCalledExactlyOnceWith("/lane", "src/a.ts", typed, a);
+  expect(flow.get().file.content).toBe("token=••••\n");
+  expect(flow.get().file.hash).toBeUndefined();
+  expect(flow.get()).toMatchObject({ text: typed, baseline: typed, hash: b, saved: true });
 });
 it("Delete asks with the filename and untracked warning; Cancel writes nothing, Yes is sent once", async () => {
   const remove = vi.fn().mockResolvedValue(undefined), changed = vi.fn();
