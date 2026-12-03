@@ -87,7 +87,8 @@ export interface Actions {
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. While a turn runs, `how`
    *  says whether it waits for the turn or is steered in (chat/box/keys.ts; absent: Settings' choice). */
   send(text: string, how?: FollowUp): Promise<void>;
-  /** Sends to `bot`'s main chat without opening it (Home's Cmd+Enter): the person stays where they are. */
+  /** Sends to `bot`'s main chat without opening it (Home's Cmd+Enter): the person stays where they are. The chat box's
+   *  "Reply there" chip stays where it is, for that box's own next message. */
   sendAway(bot: string, text: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
@@ -178,7 +179,8 @@ export interface Actions {
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
   startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
-  /** Open `bot`'s main chat and send `text` there (the pages' "say it in words" box, Run now). */
+  /** Open `bot`'s main chat and send `text` there (Home's Chat ask, the pages' "say it in words" box, Run now): to `bot`
+   *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. */
   sendTo(bot: string, text: string): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
@@ -578,12 +580,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (!head || !c.turn || c.steering) return;
     if (c.items.some((i) => i.kind === "user" && i.id === head && i.autoSteer)) void actions.queueSteer(head, key);
   };
-  /** A message in `bot`'s main chat, open or not (the open one's Send, and Home's Cmd+Enter, which leaves it closed). */
-  const sendIn = async (bot: string | null, text: string, how?: FollowUp) => {
+  /** A message in `bot`'s main chat, open or not (the open one's Send, and Home's Cmd+Enter, which leaves it closed).
+   *  `withChip`: whether the chat box's "Reply there" chip goes along (and is then cleared). Only the chat box's own Send
+   *  takes it. A send from elsewhere (Home's ask box, a page's "say it in words" box) cannot show the chip, so it neither
+   *  carries another conversation along unseen nor uses up the chip the person set for their next message there. */
+  const sendIn = async (bot: string | null, text: string, how?: FollowUp, withChip = true) => {
     const t = text.trim();
     if (!bot || !t) return;
     const id = `local-${++localSeq}`;
-    const chip = state.replyTo[bot] ?? null;
+    const chip = withChip ? (state.replyTo[bot] ?? null) : null;
     const reply = chip ? { source: chip.source, label: chip.place } : undefined;
     const wire = toWire(t, skillNames.get(bot) ?? []);
     // a turn runs: manut holds it (steer queue) and sends it when the turn ends, or steers it in (`how`)
@@ -1028,7 +1033,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!text.trim()) return;
       // the chat is read first when it never was, so its answer lands in a chat that knows its history
       if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
-      await sendIn(bot, text);
+      await sendIn(bot, text, undefined, false);
     },
     setReplyTo(chip, bot) {
       const b = botArg(bot);
@@ -1263,7 +1268,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async sendTo(bot, text) {
       if (!text.trim()) return;
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
-      await actions.send(text);
+      // To `bot` itself, not to whoever is selected once the chat has loaded: the person may press another member while
+      // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
+      await sendIn(bot, text, undefined, false);
     },
     async automationDo(bot, job, action) {
       await bridge.request(`automations.${action}` as "automations.pause", { bot, job });
