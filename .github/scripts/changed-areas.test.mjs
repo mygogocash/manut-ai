@@ -42,6 +42,17 @@ describe("what a changed file needs", () => {
     assert.deepEqual(on(areasOf(["apps/desktop/src-tauri/icons/icon.png"])), ["desktop", "rust"]);
   });
 
+  it("runs the phone app's type check and its tests, which are in the web job, for any of its files, shell included", () => {
+    for (const path of ["apps/phone/src/PhoneApp.tsx", "apps/phone/test/keychain.test.ts", "apps/phone/package.json",
+      "apps/phone/src-tauri/vault/ios/Sources/VaultPlugin.swift", "apps/phone/src-tauri/gen/apple/project.yml"]) {
+      assert.deepEqual(on(areasOf([path])), ["typecheck", "web"], path);
+    }
+  });
+
+  it("also runs the desktop's job, which tests the lockfile floors, for the phone app's Cargo.lock", () => {
+    assert.deepEqual(on(areasOf(["apps/phone/src-tauri/Cargo.lock"])), ["desktop", "typecheck", "web"]);
+  });
+
   it("runs every app's jobs for a shared package, and Rust only for the masker's, whose patterns the shell reads", () => {
     assert.deepEqual(on(areasOf(["packages/approval-core/src/index.ts"])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"]);
     for (const path of ["packages/mask-secrets/src/secrets.json", "packages/mask-secrets/test/secrets.cases.json",
@@ -78,7 +89,7 @@ describe("what a changed file needs", () => {
   });
 
   it("runs everything for a file no rule names, so a new folder is never skipped by default", () => {
-    assert.deepEqual(on(areasOf(["apps/phone/src/main.ts"])), every);
+    assert.deepEqual(on(areasOf(["apps/kiosk/src/main.ts"])), every);
     assert.deepEqual(on(areasOf(["scripts/release.sh"])), every);
     assert.deepEqual(on(areasOf(["docs/plan.md", "something-new.toml"])), every);
   });
