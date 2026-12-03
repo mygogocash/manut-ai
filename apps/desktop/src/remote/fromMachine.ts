@@ -13,6 +13,7 @@ import { askOpen, askFrom, type Store } from "../state/store";
 import { addedFolders, getFolderPrefs } from "../sessions/folders";
 import { machineText } from "./manage";
 import { pendingMachineInputs } from "./updateGate";
+import { ANYTHING, roleStatus, roleTakes, type MachineRole } from "./role";
 import type { MachineStatus } from "./work";
 import type { UpdateActivity } from "./update";
 import type { MachineProject, MachineWork, PictureChunk, ProjectIdentity } from "./work";
@@ -26,6 +27,9 @@ export interface MachineDeps {
   identity(cwd: string): Promise<ProjectIdentity | null>;
   signedIn(agent: AgentId): Promise<boolean>;
   telemetry?(): Promise<Pick<MachineStatus, "version" | "keepAwake" | "update"> & { name?: string }>;
+  /** What this machine is kept for (part 14, item 278e), read at each use: from the machine's page storage in the app (role.ts `readRole`).
+   *  Left out, the machine is for Anything. */
+  role?(): MachineRole;
 }
 
 /** The update's idle rule reads every chat, including an empty one that has already started its first turn. */
@@ -118,23 +122,33 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
       return { id: a.id, name: maskSecrets(a.name || a.label), installed, enabled, signedIn, ready: installed && enabled && signedIn };
     }));
   };
+  // Read each time it is used and never kept here: a role changed at the machine holds from the next request (role.ts).
+  const role = () => d.role?.() ?? ANYTHING;
   return {
     projects: async () => (await projects()).map(({ cwd: _cwd, ...project }) => project),
+    role,
     status: async () => {
       const [memory, disk, ready] = await Promise.all([d.host.machineMemory?.() ?? null, d.host.diskWatch(diskWarn()), agents()]);
       const activity = machineActivity(d);
       const telemetry = await d.telemetry?.();
+      // The ids a role names are read against what this machine lists now, so only "These projects only" pays for the listing.
+      const kept = role();
+      const listed = kept.kind === "projects" ? (await knownProjects()).map((v) => v.id) : [];
       return { memory, atOnce: agentsAtOnce(memory), ...d.sessions.machineLoad(), disk: { level: disk.level, free: disk.free_bytes }, agents: ready,
-        asks: activity.asks, lanes: activity.turns, ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine") };
+        asks: activity.asks, lanes: activity.turns, ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine"), role: roleStatus(kept, listed) };
     },
     start: async (p, may) => {
       const project = (await knownProjects()).find((v) => v.id === p.project);
       if (!project) return { ok: false, why: "no_project" };
       if (!(await agents()).some((a) => a.id === p.agent && a.ready)) return { ok: false, why: "agent_unavailable" };
       if ((await d.host.diskWatch(diskWarn())).level === "critical") return { ok: false, why: "disk_critical" };
-      const denied = may();
+      // The role is asked again here, with the level, after everything this start awaited (part 14): serve.ts already refused a start outside
+      // it before any passkey challenge, and this holds when it changed while the person used their passkey. It rides in `may`, so a lane that
+      // waits for its place is asked again when its turn comes, as the level is, and never opens outside the role.
+      const mayOpen: typeof may = () => may() ?? (roleTakes(role(), project.id) ? null : "role");
+      const denied = mayOpen();
       if (denied) return { ok: false, why: denied };
-      const result = await d.sessions.openLane({ agent: p.agent, cwd: project.cwd, title: p.title, first: p.message, from: "remote", model: p.model, effort: p.effort }, may);
+      const result = await d.sessions.openLane({ agent: p.agent, cwd: project.cwd, title: p.title, first: p.message, from: "remote", model: p.model, effort: p.effort }, mayOpen);
       return result.ok ? { ok: true, chat: `agent:${result.id}` } : { ok: false, why: "not_started" };
     },
     send: async (chat, message, may) => {
