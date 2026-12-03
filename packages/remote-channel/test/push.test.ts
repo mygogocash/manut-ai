@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PUSH_ADDRESS, PUSH_HOSTS, pushAddressOk } from "../src/index";
+import { APNS_ENVIRONMENTS, MAX_APNS_TOKEN, MAX_PUSH_ADDRESS, MIN_APNS_TOKEN, PUSH_HOSTS, apnsTargetOk, apnsTokenOk, pushAddressOk } from "../src/index";
 
 /// A phone's push address (item 78d): only the three push services' own hosts, over https at the default port, with a
 /// path, and in the URL parser's own form. The relay checks the same rule (apps/api/src/web-push.ts), and its tests hold
@@ -41,5 +41,50 @@ describe("a push address", () => {
       expect(pushAddressOk(address), address).toBe(false);
     }
     for (const value of [null, undefined, 42, {}, ["https://fcm.googleapis.com/fcm/send/abc"]]) expect(pushAddressOk(value)).toBe(false);
+  });
+});
+
+/// An iPhone app's APNs device token (item 241): lower-case hex of 32 to 255 whole bytes, with one of Apple's two
+/// environments. The relay checks the same rule (apps/api/src/apns.ts), and its tests hold its copy to this one.
+describe("an APNs target", () => {
+  const token = "a1".repeat(32);
+
+  it("takes a token of 32 to 255 bytes in lower-case hex, for sandbox or production", () => {
+    expect(APNS_ENVIRONMENTS).toEqual(["sandbox", "production"]);
+    for (const value of [token, "0".repeat(MIN_APNS_TOKEN), "f".repeat(MAX_APNS_TOKEN), "0123456789abcdef".repeat(10)]) {
+      expect(apnsTokenOk(value), value).toBe(true);
+    }
+    expect(apnsTargetOk({ token, env: "sandbox" })).toBe(true);
+    expect(apnsTargetOk({ token, env: "production" })).toBe(true);
+  });
+
+  it("refuses any other token, environment or shape", () => {
+    for (const value of [
+      "a1".repeat(31),
+      "0".repeat(MAX_APNS_TOKEN + 2),
+      `${token}0`,
+      token.toUpperCase(),
+      `${token.slice(2)}g1`,
+      `${token.slice(2)} 1`,
+      `../${token}`,
+      "",
+      null,
+      42,
+      ["a1"],
+    ]) {
+      expect(apnsTokenOk(value), String(value)).toBe(false);
+    }
+    for (const value of [
+      { token, env: "development" },
+      { token, env: "Production" },
+      { token },
+      { env: "sandbox" },
+      { token: token.toUpperCase(), env: "sandbox" },
+      [token, "sandbox"],
+      token,
+      null,
+    ]) {
+      expect(apnsTargetOk(value), JSON.stringify(value)).toBe(false);
+    }
   });
 });

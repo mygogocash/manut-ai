@@ -138,10 +138,10 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Feature | State | Promised at | Code | Row | Left |
 | --- | --- | --- | --- | --- | --- |
 | An agent asking to share a file | missing | row 83 ("Open"), `src/runtime/artifactAsks.ts:9-10` | `askToShare` has one caller, `src/pages/ArtifactsPage.tsx:418` | proposed 246 |  |
-| Connected chat: steer, stop, answer a question, change the model, attach a file | missing | `docs/runtime-adapter.md:166`, `:537` | `src/runtime/http/host.ts:1417-1421` answer `not_yet` | proposed 238 | each needs an API route first |
+| Connected chat: steer, stop, answer a question, change the model, attach a file | missing | `docs/runtime-adapter.md:166`, `:537` | `src/runtime/http/host.ts:1417-1421` answer `not_yet` | proposed 238 | each needs an API route first; designed in `docs/connected-writes.md` (item 238), rows 238a, 238d to 238g, 238i and 238j |
 | The chat header's Answer, Used and Steps tabs and its cost line | missing | row 85f ("Not built") | no such words in `src/i18n/en/` (`act.st.used` is the activity log's) | 85f; proposed 247 | each runtime has to report the field first |
 | "Your Claude Code plan" named in the composer | partly | `docs/code-editor.md:27` | `src/sessions/SessionView.tsx` (SessionModel:789); `src/chat/box/ModelMenu.tsx` | proposed 252 | Name the developer's own plan in the box beside the model and effort. |
-| Pause everyone with one button | partly | `README.md:53`, `docs/runtime-adapter.md:539-543` | `src/pages/pause.ts`, `src/runtime/http/shop.ts` | 20; proposed 239 | on Connected it holds routines only: a running job finishes, and the canvas's "stop at the next safe point" needs a way in the API (`docs/runtime-adapter.md:1316-1317`) |
+| Pause everyone with one button | partly | `README.md:53`, `docs/runtime-adapter.md:539-543` | `src/pages/pause.ts`, `src/runtime/http/shop.ts` | 20; proposed 239 | on Connected it holds routines only: a running job finishes, and the canvas's "stop at the next safe point" needs a way in the API (`docs/runtime-adapter.md:1316-1317`), which is row 238e (`docs/connected-writes.md`, "Row 239") |
 | Reuse an earlier prompt from a history | partly | `docs/paradev-parity.md:85` | `src/chat/parts/promptHistory.ts` | 95; proposed 248 | One prompt history across chats. |
 | The chat box for Buddy and Kit | partly | row 80 | `src/chat/` | 80; proposed 248 | Home's ask box is unchanged, and Buddy's choices last only until the app closes (row 80's left) |
 | Artifacts shared by a link, asked first every time | owner | row 83 | `src/pages/ArtifactsPage.tsx`, `src/runtime/artifactAsks.ts` | 83 | the `artifactLinks` switch, `ARTIFACT_ORIGIN` and the Mac's switch (`docs/turning-on.md`) |
@@ -908,7 +908,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | --- | --- | --- | --- | --- | --- |
 | A shop's consent to cloud work | missing | `docs/turning-on.md:173`, `docs/pilot-api.md:3001-3002` | no desktop caller of `/v1/consent/cloud` | proposed 232 | the owner's words |
 | An email sign-in that matches no shop says why | missing | `docs/sign-in-options.md:83-86` | none | proposed 230 |  |
-| Connected: rename a member, change its face, add or remove a schedule | missing | `docs/runtime-adapter.md:166`, `:537` | `src/runtime/http/host.ts:1453-1459` answer `not_yet` | proposed 238 | API routes first |
+| Connected: rename a member, change its face, add or remove a schedule | missing | `docs/runtime-adapter.md:166`, `:537` | `src/runtime/http/host.ts:1453-1459` answer `not_yet` | proposed 238 | API routes first; designed in `docs/connected-writes.md` (item 238), rows 238b, 238c and 238h |
 | Customize › Connections' left pane (the shop's channels and AI models), renaming a sign-in's site | missing | `docs/browser-control.md:820-889` (slice 3) | not in `ConnectionsPane.tsx` | proposed 276 | the channels wait on LINE (188) |
 | The outpost: a live row for a step while it runs | missing | `docs/browser-control.md` (slice 4) | none | proposed 275 |  |
 | The outpost: sign-in forms inside frames | missing | `docs/browser-control.md` (slice 4) | none | proposed 275 |  |

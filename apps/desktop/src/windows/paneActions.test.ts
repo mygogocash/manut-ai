@@ -10,6 +10,7 @@ import { NOT_STARTED, type PreviewRun } from "../code/previewRun";
 import type { PreviewRecord } from "../code/previewStore";
 import { setLang } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
+import { maskSecrets } from "../lib/secrets";
 import { sha256Hex } from "../runtime/http/sha256";
 import type { SessionHost } from "../sessions/host";
 import type { WindowBridge } from "./bridge";
@@ -63,7 +64,9 @@ function fakeHost(initial: Record<string, string>, diff: () => DiffFile[]) {
       calls.read.push([dir, path]);
       const content = disk.get(path);
       if (content === undefined) throw new Error("unread");
-      return { path, kind: "text", content, cut: false, hash: hashOf(content), tracked: true };
+      // as the shell answers (lane_files.rs view_of, item 205): the text masked, and a hash only when nothing was
+      const shown = maskSecrets(content);
+      return { path, kind: "text", content: shown, cut: false, ...(shown === content ? { hash: hashOf(content) } : {}), tracked: true };
     },
     laneFileSave: async (dir: string, path: string, content: string, hash: string) => {
       calls.save.push({ dir, path, content, hash });
@@ -451,7 +454,7 @@ describe("an edit is main's buffer, copied to it while it is typed", () => {
     await drive(t.win.open(t.win.getState().page!.entries.find((e) => e.label === "keys.env")!.id));
     await flush(300);
     const file = t.win.getState().file!;
-    // main masked it on the way, so what the window has is not the file and it is read only
+    // the shell masked it before main had it, so what the window has is not the file and it is read only
     expect(file.editable).toBe(false);
     expect(file.text).not.toContain("ghp_");
     t.win.startEdit();

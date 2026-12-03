@@ -30,7 +30,9 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-/** The areas ci.yml's jobs are tied to. `phones` is Web on phones and `e2e` the desktop's Playwright shards. */
+/** The areas ci.yml's jobs are tied to. `phones` is Web on phones and `e2e` the desktop's Playwright shards. `typecheck`
+ *  is the type check and, since item 208, the lint job too: type-aware oxlint reads the same sources and tsconfig files, so
+ *  narrowing this area narrows the lint (changed-areas.test.mjs holds it to every file oxlint reads). */
 export const AREAS = ["typecheck", "api", "web", "phones", "desktop", "e2e", "rust", "packages"];
 
 const flags = (on) => Object.fromEntries(AREAS.map((area) => [area, on]));
@@ -90,7 +92,7 @@ function areasOfPath(path) {
   if (path.startsWith(".claude/skills/lead-merge/scripts/")) return only("desktop");
   if (path.startsWith(".github/") || path.startsWith(".claude/") || path.startsWith(".vscode/") ||
       [".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE"].includes(path)) return flags(false);
-  // The one masker's package reaches the shell too: tasks.rs reads its patterns and its table of cases with include_str!.
+  // The one masker's package reaches the shell too: mask.rs reads its patterns and its table of cases with include_str!.
   if (path.startsWith("packages/mask-secrets/")) {
     return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e", "rust");
   }

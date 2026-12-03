@@ -4,10 +4,10 @@ import { expect, it } from "vitest";
 import { ReadOnlyFile } from "./LaneFiles";
 import type { FileView } from "./fileRead";
 const draw = (over: Partial<FileView>) => renderToStaticMarkup(createElement(ReadOnlyFile, { file: { path: "a.txt", kind: "text", content: "plain", cut: false, ...over } }));
-it("shows a masked, capped read-only file and no writable editor", () => {
-  const key = "sk-FAKE0000000000000000TEST";
-  const out = draw({ content: `token=${key}`, cut: true });
-  expect(out).not.toContain(key);
+it("shows the shell's masked, capped read-only file as it came, and no writable editor", () => {
+  // the shell masked the key before the view left it (item 205); the page draws the view as it is
+  const out = draw({ content: "token=••••\nport: 1", cut: true });
+  expect(out).toContain("token=••••\nport: 1");
   expect(out).toContain("lane-file-cut");
   expect(out).toContain("Read only");
   expect(out).toContain("lane-file-text");

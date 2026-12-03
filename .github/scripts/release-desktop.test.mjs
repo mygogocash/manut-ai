@@ -212,9 +212,9 @@ describe("checking a draft: the file each latest.json address names", () => {
 describe("the app's updater is tied to the release", () => {
   const conf = JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json"));
 
-  it("pins Manut AI's own key, id C74B6B3F298928A7", () => {
+  it("pins Manut AI's own key, id B63CC33A3F959336", () => {
     const pub = Buffer.from(conf.plugins.updater.pubkey, "base64").toString("utf8");
-    assert.match(pub, /minisign public key: C74B6B3F298928A7/);
+    assert.match(pub, /minisign public key: B63CC33A3F959336/);
   });
 
   it("asks an https endpoint on this repository's latest release, which skips drafts", () => {

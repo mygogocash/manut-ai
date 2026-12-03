@@ -10,7 +10,10 @@
 //   naming every paired phone with an address, at most once for each ask and never twice within `PUSH_GAP_MS`. An ask
 //   that opens inside that gap is not pushed for: the phone was told less than two minutes ago and that notification
 //   still stands. Asks already open when the switch turns on are never pushed for, since the person was just at the Mac.
-import { pushAddressOk } from "@manut/remote-channel";
+// - The iPhone app (item 241): instead of a push address it sends its APNs device token with the environment the token
+//   belongs to, which the Mac keeps in the same book, by device id, and hands the relay as `pushToken`, by the same rule
+//   the relay checks (`apnsTargetOk`). It is no secret either: a push to it needs the relay's own signed provider token.
+import { type ApnsTarget, apnsTargetOk, pushAddressOk } from "@manut/remote-channel";
 import type { Told } from "../lib/askTold";
 
 /** The least time between two pushes from this Mac. The relay allows one Mac 30 an hour (`RelayObject.pushesPerHour`), so
@@ -19,20 +22,32 @@ export const PUSH_GAP_MS = 2 * 60_000;
 
 export const PUSH_KEY = "manut.remote.push";
 
-/** Where the push addresses are kept: device id to address. */
+/** Where one phone is woken: its Web Push address (item 78d), or its APNs device token and environment (item 241). */
+export type PushTarget = string | ApnsTarget;
+
+/** Whether two targets are the same one, or both none. */
+export function sameTarget(a: PushTarget | null, b: PushTarget | null): boolean {
+  if (a === null || b === null || typeof a === "string" || typeof b === "string") return a === b;
+  return a.token === b.token && a.env === b.env;
+}
+
+/** Where the push targets are kept: device id to target. */
 export interface PushStore {
-  read(): Record<string, string>;
-  write(book: Record<string, string>): void;
+  read(): Record<string, PushTarget>;
+  write(book: Record<string, PushTarget>): void;
 }
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
-/** Reads only what is a device id with a push address the relay would take; anything else is dropped. */
-function clean(value: unknown): Record<string, string> {
+/** Reads only what is a device id with a push address or an APNs target the relay would take; anything else is dropped,
+ *  and a target keeps its token and environment alone. */
+function clean(value: unknown): Record<string, PushTarget> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
-  const out: Record<string, string> = {};
-  for (const [id, address] of Object.entries(value as Record<string, unknown>)) {
-    if (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(id) && pushAddressOk(address)) out[id] = address;
+  const out: Record<string, PushTarget> = {};
+  for (const [id, target] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(id)) continue;
+    if (pushAddressOk(target)) out[id] = target;
+    else if (apnsTargetOk(target)) out[id] = { token: target.token, env: target.env };
   }
   return out;
 }
@@ -60,7 +75,7 @@ export function localPushStore(storage: Storage | undefined = typeof localStorag
 }
 
 /** In memory, for tests and for where there is no local storage. */
-export function memoryPushStore(start: Record<string, string> = {}): PushStore & { readonly book: Record<string, string> } {
+export function memoryPushStore(start: Record<string, PushTarget> = {}): PushStore & { readonly book: Record<string, PushTarget> } {
   let book = clean(start);
   return {
     get book() {
