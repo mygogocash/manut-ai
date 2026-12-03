@@ -168,7 +168,10 @@ export type DownWhy = SessionEnd["why"] | "offline";
 
 export interface Operation { readonly busy: boolean; readonly note: AskNote | "done" | null; readonly confirm: (() => void) | null }
 
+const chatOpening = Symbol("chatOpening");
+
 export interface OpenChat {
+  readonly [chatOpening]?: symbol;
   readonly view: ChatView;
   readonly asks: ReadonlyMap<string, AskState>;
   readonly stopping: boolean;
@@ -729,26 +732,29 @@ export class MacRemote {
   }
 
   async #catchUp(chat: string): Promise<void> {
-    const answer = await this.#askForChat(chat, { t: "catchup", chat, cursor: this.#cursor });
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const opening = open?.[chatOpening];
+    if (open?.view.chat !== chat || opening === undefined) return;
+    const answer = await this.#askForChat(opening, { t: "catchup", chat, cursor: this.#cursor });
     this.#take(chat, answer);
   }
 
   /// `open` and `catchup`, whose answer is a whole chat and so the one a weak link makes a person wait for: the chat on
   /// screen is marked slow once `SLOW_MS` pass with no answer, and no longer when one comes, however it comes (an answer, a
-  /// refusal, or the session ending, which gives every waiting request null). The timer is for the chat asked about, so a
-  /// chat the person has left, or one shown since, is never marked by it.
-  async #askForChat(chat: string, message: Message): Promise<Message | null> {
-    const slow = this.#backend.timers.set(() => this.#setSlow(chat, true), SLOW_MS);
+  /// refusal, or the session ending, which gives every waiting request null). The timer belongs to this opening, so it
+  /// cannot mark a chat the person has since reopened.
+  async #askForChat(opening: symbol, message: Message): Promise<Message | null> {
+    const slow = this.#backend.timers.set(() => this.#setSlow(opening, true), SLOW_MS);
     try {
       return await this.#ask(message);
     } finally {
       this.#backend.timers.clear(slow);
-      this.#setSlow(chat, false);
+      this.#setSlow(opening, false);
     }
   }
 
-  #setSlow(chat: string, slow: boolean): void {
-    this.#paired((v) => (v.open?.view.chat === chat && v.open.slow !== slow ? { ...v, open: { ...v.open, slow } } : v));
+  #setSlow(opening: symbol, slow: boolean): void {
+    this.#paired((v) => (v.open?.[chatOpening] === opening && v.open.slow !== slow ? { ...v, open: { ...v.open, slow } } : v));
   }
 
   /// Takes the Mac's answer to `open` or `catchup`: a whole view with its cursor, or the events since the cursor held.
@@ -833,9 +839,10 @@ export class MacRemote {
     if (this.#view.phase !== "paired") return;
     const row = this.#view.chats?.find((r) => r.chat === chat);
     const placeholder: ChatView = { chat, title: row?.title ?? "", state: row?.state ?? "done", step: null, messages: [], asks: [] };
+    const opening = Symbol();
     this.#cursor = null;
-    this.#paired((v) => ({ ...v, open: { view: placeholder, asks: new Map(), stopping: false, stopNote: null, slow: false } }));
-    const answer = await this.#askForChat(chat, { t: "open", chat });
+    this.#paired((v) => ({ ...v, open: { [chatOpening]: opening, view: placeholder, asks: new Map(), stopping: false, stopNote: null, slow: false } }));
+    const answer = await this.#askForChat(opening, { t: "open", chat });
     this.#take(chat, answer);
   }
 

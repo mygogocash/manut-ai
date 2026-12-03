@@ -488,29 +488,28 @@ describe("a slow answer for the chat on screen", () => {
     expect(paired(remote.view)).toMatchObject({ link: "down", open: { slow: false } });
   });
 
-  it("never says it of another chat than the one waited for, whether its timer or its late answer comes", async () => {
+  it.each(["kit", "buddy"])("keeps the slow state of a new opening of %s separate from the earlier Buddy request", async (chat) => {
     const mac = heldBack();
     const { remote, clock } = await setup({ answer: mac.answer });
     await remote.start();
     await settle();
     void remote.openChat("buddy");
     await settle();
-    // The person goes back to the list just before Buddy's 3 seconds, and opens Kit. Buddy's timer then comes due while Kit,
-    // a moment old, is on screen, and must not mark it.
+    // The earlier timer comes due just after the person goes back and opens a chat, possibly the same one.
     clock.advance(SLOW_MS - 1);
     remote.closeChat();
-    void remote.openChat("kit");
+    void remote.openChat(chat);
     await settle();
     clock.advance(1);
-    expect(paired(remote.view).open).toMatchObject({ view: { chat: "kit" }, slow: false });
-    // Kit's own 3 seconds, and then Buddy's late answer, which says nothing of Kit and clears nothing of it.
+    expect(paired(remote.view).open).toMatchObject({ view: { chat }, slow: false });
+    // The new opening reaches its own 3 seconds. The earlier answer must not clear its indicator.
     clock.advance(SLOW_MS - 2);
     expect(paired(remote.view).open!.slow).toBe(false);
     clock.advance(1);
     expect(paired(remote.view).open!.slow).toBe(true);
     mac.held[0]!(mac.chat);
     await settle();
-    expect(paired(remote.view).open).toMatchObject({ view: { chat: "kit" }, slow: true });
+    expect(paired(remote.view).open).toMatchObject({ view: { chat }, slow: true });
     mac.held[1]!(null);
     await settle();
     expect(paired(remote.view).open!.slow).toBe(false);
