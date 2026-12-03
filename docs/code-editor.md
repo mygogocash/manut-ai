@@ -4140,3 +4140,41 @@ Built on 3 Dec 2026, with its calls in `docs/decisions/251a-code-view.md`. `src/
   Skip and Skip all, the row's switch, the first read before the first choice, Settings' search finding the row),
   `settings/search/coverage.test.tsx` (the index holds the row) and `e2e/code-first-visit.spec.ts`. Each guard was removed once and a
   test failed, and the code was put back after each.
+
+### Row 251e, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251e-owner-code-page.md`. `src/code/OwnerWork.tsx` draws the rows, and
+`src/code/KitPanel.tsx` and `src/pages/CodePage.tsx` choose between the two views with `useCodeView()`.
+
+- **The page.** In the owner's view the Code page is Kit's panel alone, in this order: the box "What should Kit build?" (`NextStep`,
+  drawn whether or not the project has a lane), the project's lanes as rows of work under the heading "Kit's work", and Kit's dial with
+  its line and "Going live always asks, at every level." With no project it is the box alone (`OwnerEmpty`). Not drawn: the Lanes band
+  and the Board, the machine rows, the kept folders, a lane's own notes (how far its branch is from its remote, the main branch moving,
+  its review panel), the project's notes (the last pull, a preview on a sample), what keeps running, New project, the terminals and the
+  terminal helper's card, Tasks, the phone simulators and the coding plans. The developer's page is as it was.
+- **A row** is the lane's title, its one mark in words and the request's state. The mark is `laneMarkOf`'s (item 167b), so it has the
+  words and the tone of the side menu and the Lanes band. The request's state is `requestWords` led by "Open", or "Draft" or "Merged",
+  and nothing while the app has read no list for the lane; it has no request number and no stack chip. A lane whose turn ended while
+  the person was elsewhere has its title in weight 600 until they open it. The row is one button, and it is `openLane`, the function
+  every row of the app opens a lane with: it answers no ask, sends nothing and touches no approval, so a lane that asks opens with its
+  card whole and unanswered, as it does from the developer's band.
+- **The order** is `laneOrder`'s, the one the side menu lists lanes in: pinned first, then newest first, then the settled ones. A lane
+  the person put away is left out, except that one that asks is back in its place unless it was archived, whose ask is listed in
+  Needs you.
+- **The same in both views.** A key found in a change, what Kit was stopped from touching and what the person allowed it, and the dial's
+  band with the project's name or its picker. They are Kit's permissions and the record of its asks, and a view never hides one. An ask
+  is never hidden: the lane that holds it is a row in both views, and its card names the exact action wherever it is opened.
+- **What keeps working.** `AutoPull` (Settings › Source control) and `KeptLanes`' removal of the folders of lanes whose request
+  merged (Settings › Worktrees) are effects of components the owner's page does not draw, so it mounts both with `quiet`, which draws
+  nothing and still does the work. The Tasks row's poll is not run there, since only that row's badge read it.
+- **Tests.** `code/OwnerWork.test.tsx` (a row, its mark, its request's words, the order and the put-away lanes, a row that opens its lane
+  and nothing more, the four languages), `code/KitPanel.test.tsx` (the panel in both views, what Kit may do in both, the owner's page
+  with no project), `code/quiet.test.tsx` (a quiet `AutoPull` and `KeptLanes` still ask the shell), `pages/CodePage.test.tsx` (the
+  connected page and panel in both views from a stand-in store, an asking lane opened from its row with its card unanswered, a switch of
+  the view while an ask waits), `pages/menuPages.test.tsx`, `e2e/code-owner-view.spec.ts` (the page, the marks and request words of its
+  rows, an asking lane opened in both views, a switch that redraws the page at once, the kept folder, Settings' switch, and pictures in
+  dark and light under `MANUT_SHOTS`) and `e2e/kit-code.spec.ts`, which now runs each test in both views. `playwright.config.ts` seeds
+  the developer's view for every other spec. Each guard was removed once and a test failed, and the code was put back after each.
+- **Not built here.** The lane in the owner's view (251b, 251c), the owner's button (251d), asking Kit from Home (251f) and the host's
+  read and rule (251g, 251h) are rows of their own. The header comment of `src/code/codeView.ts` still says that nothing reads the view,
+  and is left for one edit after the rows beside this one have landed.
