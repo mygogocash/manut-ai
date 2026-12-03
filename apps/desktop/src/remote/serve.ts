@@ -835,20 +835,21 @@ export class Server {
   }
 
   /** What a chat did since the cursor the device holds (part 13). The events since it, or with `compact: true` the chat's
-   *  changes since it (`chatChanges`), whenever the journal still holds every one of those events; otherwise, and whenever
-   *  the whole chat is smaller on the wire, the whole chat, which every client takes in place of either. Only what is
+   *  changes since it (`chatChanges`), if the device still has the chat and the journal still holds every event since
+   *  the cursor. Otherwise, or when smaller on the wire, send the whole chat, which every client accepts. Only what is
    *  sent is recorded as shown: a held-back ask's newer revision is answerable only once a catch-up has carried it (R1). */
   #catchUp(deviceId: string, session: string, id: number, request: Message, refuse: (r: Refusal) => Message[]): Message[] {
     const chat = text(request.chat);
     const source = chat === null ? null : this.#deps.chats.get(chat);
     if (!source) return refuse("no_chat");
     const view = this.#projector.view(source);
-    // Watched first, which brings the journal up to now; a chat no device watched or held opens a new journal, which no
-    // earlier cursor matches, so it is answered whole.
+    // Another device can keep the journal open after this device lets go. Check membership before watching again.
+    const retained = this.#devices.get(deviceId)?.chats.has(source.key);
+    // Watching brings the journal up to now before reading it.
     const cursor = this.#watch(deviceId, session, source, view);
-    const caught = this.#journal.catchUp(source.key, cursorOf(request.cursor));
+    const caught = retained ? this.#journal.catchUp(source.key, cursorOf(request.cursor)) : null;
     const whole = { t: "chat", id, view, cursor };
-    if (caught.kind === "replay") {
+    if (caught?.kind === "replay") {
       const events = caught.events.map((e) => e.event);
       // An older client applies a replay one event at a time with each event's cursor, so the changes go only to a client
       // that asked for them, and it asks only a machine whose `status` says `compact`.

@@ -706,6 +706,24 @@ describe("a dropped device's chats, held (item 278a)", () => {
     expect((again.cursor as { journal: string }).journal).not.toBe((opened.cursor as { journal: string }).journal);
   });
 
+  it.each([false, true])("sends the whole chat after a hold expires while another device keeps its journal (compact: %s)", async (compact) => {
+    const s = await setup();
+    const opened = await s.send(PHONE, { t: "open", chat: "buddy" });
+    s.server.left(PHONE);
+    s.chats.update("buddy", (items) => [...items, say("m3", "Sent")]);
+    s.server.publish();
+
+    const request = { t: "catchup", chat: "buddy", cursor: opened.cursor, compact };
+    expect(await s.send(OTHER, request)).toMatchObject({ t: compact ? "changes" : "events", cursor: { seq: 1 } });
+    s.advance(HOLD_MS);
+    expect(s.server.watching(PHONE)).toEqual([]);
+    expect(await s.send(PHONE, request)).toMatchObject({
+      t: "chat",
+      view: { messages: expect.arrayContaining([expect.objectContaining({ id: "m3" })]) },
+      cursor: { journal: (opened.cursor as { journal: string }).journal, seq: 1 },
+    });
+  });
+
   it("records nothing as shown to a held device: an ask changed meanwhile is answered only once a catch-up carried it", async () => {
     const s = await setup();
     const opened = await s.send(PHONE, { t: "open", chat: "buddy" });
