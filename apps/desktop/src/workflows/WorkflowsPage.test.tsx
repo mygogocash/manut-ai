@@ -6,7 +6,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { askNewSecret, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, HandedSecrets, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
@@ -56,6 +56,7 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       hookNotes={{}}
       onMakeHook={noop}
       onNewHookSecret={noop}
+      onHookShown={noop}
       onStripeSecret={noop}
       onStopHook={noop}
       onHookNoteDone={noop}
@@ -393,7 +394,7 @@ describe("Settings › Workflows", () => {
     });
   });
 
-  describe("a new GitHub secret, confirmed only once this page has shown it (item 109b)", () => {
+  describe("a new GitHub secret, confirmed only once this page has shown it (items 109b, 109c)", () => {
     const ID = "A".repeat(42) + "w";
     const SECRET = "test-only-shown-secret-0123456789";
     const ASK = "B".repeat(21) + "w";
@@ -401,7 +402,13 @@ describe("Settings › Workflows", () => {
     function press() {
       const notes: [string, HookNote | null][] = [];
       const confirmed: [string, string][] = [];
-      const road: HookRoad = { keep: async () => "kept", drop: noop, confirm: (id, ask) => void confirmed.push([id, ask]), revert: noop };
+      const reverted: [string, string][] = [];
+      const road: HookRoad = {
+        keep: async () => "kept",
+        drop: noop,
+        confirm: (id, ask) => void confirmed.push([id, ask]),
+        revert: (id, ask) => void reverted.push([id, ask]),
+      };
       let isOpen = true;
       let answer: (made: HookMade) => void = noop;
       const asked = askNewSecret("pr.json", {
@@ -410,38 +417,69 @@ describe("Settings › Workflows", () => {
         open: () => isOpen,
         note: (file, next) => void notes.push([file, next]),
       });
-      return { notes, confirmed, asked, answer: (made: HookMade) => answer(made), close: () => (isOpen = false) };
+      return { notes, confirmed, reverted, asked, answer: (made: HookMade) => answer(made), close: () => (isOpen = false) };
     }
 
-    it("tells the server the person holds the new secret once the page shows it, naming the version it was kept under", async () => {
+    it("hands the panel the new secret with the keep that gave it, and confirms nothing as the update that shows it is made (item 109c)", async () => {
       const p = press();
       expect(p.notes).toEqual([["pr.json", { busy: true }]]);
       p.answer({ ok: true, id: ID, secret: SECRET, ask: ASK });
       await p.asked;
-      expect(p.notes.at(-1)).toEqual(["pr.json", { secret: SECRET }]);
-      expect(p.confirmed).toEqual([[ID, ASK]]);
+      // the panel confirms it from an effect once it has committed it to the screen (`ShownSecret`), not here
+      expect(p.notes.at(-1)).toEqual(["pr.json", { secret: SECRET, shown: { id: ID, ask: ASK } }]);
+      expect([p.confirmed, p.reverted]).toEqual([[], []]);
     });
 
-    it("confirms nothing when the person left the page before the answer came, so the secret GitHub has keeps working", async () => {
+    it("reverts the new secret when the person left the page before the answer came, so the address goes back to GitHub's (item 109c)", async () => {
       const p = press();
       p.close();
       p.answer({ ok: true, id: ID, secret: SECRET, ask: ASK });
       await p.asked;
       expect(p.notes).toEqual([["pr.json", { busy: true }]]);
-      expect(p.confirmed).toEqual([]);
+      expect([p.confirmed, p.reverted]).toEqual([[], [[ID, ASK]]]);
     });
 
-    it("confirms nothing for a refusal, or for an answer with no secret to show", async () => {
+    it("finishes nothing for a refusal, and reverts a keep with no secret to show", async () => {
       const refused = press();
       refused.answer({ ok: false, why: "timeout" });
       await refused.asked;
       expect(refused.notes.at(-1)).toEqual(["pr.json", { why: "timeout" }]);
-      expect(refused.confirmed).toEqual([]);
+      expect([refused.confirmed, refused.reverted]).toEqual([[], []]);
       const empty = press();
-      empty.answer({ ok: true, id: ID, secret: null });
+      empty.answer({ ok: true, id: ID, secret: null, ask: ASK });
       await empty.asked;
       expect(empty.notes.at(-1)).toEqual(["pr.json", { why: "hook_failed" }]);
-      expect(empty.confirmed).toEqual([]);
+      expect([empty.confirmed, empty.reverted]).toEqual([[], [[ID, ASK]]]);
+    });
+
+    it("confirms each keep once however often its panel says it was shown, and reverts those never shown as the page closes (item 109c)", () => {
+      const handed = new HandedSecrets();
+      const first = { id: ID, ask: ASK };
+      const second = { id: ID, ask: "C".repeat(21) + "w" };
+      handed.hand(first);
+      handed.hand(second);
+      // an effect that runs again, or twice under React's strict mode, confirms nothing more
+      expect([handed.shown(first), handed.shown(first)]).toEqual([true, false]);
+      expect(handed.left()).toEqual([second]);
+      expect([handed.left(), handed.shown(second)]).toEqual([[], false]);
+    });
+
+    it("shows the secret with the keep beside it, and says nothing to the server while it is only being drawn (item 109c)", () => {
+      const said: unknown[] = [];
+      const hooks = { [ID]: { file: "nightly.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const withHook = readFolder([{ name: "nightly.json", text: JSON.stringify({ ...nightly, webhook: "github.pull_request.opened" }) }]);
+      const digest = (withHook[0] as { workflow: { digest: string } }).workflow.digest;
+      const html = draw({
+        files: withHook,
+        allowed: { "nightly.json": { digest, project: nightly.project, at: 1 } },
+        hooks,
+        relayHooks: [ID],
+        hookNotes: { "nightly.json": { secret: SECRET, shown: { id: ID, ask: ASK } } },
+        onHookShown: (shown) => void said.push(shown),
+      });
+      expect(html).toContain(SECRET);
+      // drawing runs no effect: the confirm waits for the panel's commit
+      expect(said).toEqual([]);
     });
   });
 });
