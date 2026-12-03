@@ -1670,30 +1670,57 @@ fn upstream_settings(git: &Git, wt: &Path, name: &str) -> Option<Vec<Vec<String>
 /// Item 235: after a try of [`follow`] for the upstream `upstream` that failed, puts back as `before` held them
 /// ([`upstream_settings`]) branch `name`'s settings that are the try's own: those that now hold just what the try writes
 /// ([`upstream_written`]), and a `merge` gone since, as git removes it before it writes it again. A setting that holds
-/// anything else was changed by another writer since `before` was read, and is left as it is. One that held a value before is
-/// given it back in one write (`--replace-all`), so it is never missing between two. True when every one of the try's own is
-/// as it was; false when git could not read them or write one back (its lock held again), which then stays as the try left it.
+/// anything else was changed by another writer since `before` was read, and is left as it is. The try's value is removed only
+/// while the setting still holds it, which git compares as it writes, under its own lock of the config file ([`only`]), so a
+/// value another writer puts there after this read stays too, and nothing is given back over it (CodeRabbit on #280). A value
+/// the setting held before is given back after that (`--add`): `git config` compares and writes in one step only to remove
+/// or replace a value, and a replacement that matches nothing adds its value all the same. True when every one of the try's
+/// own is as it was; false when git could not read them or write one back (its lock held again), which then stays as the try
+/// left it, or with no value when only the one it held before could not be given back.
 fn put_back_upstream(git: &Git, wt: &Path, name: &str, upstream: &str, before: &[Vec<String>]) -> bool {
     let Some(now) = upstream_settings(git, wt, name) else { return false };
     let written = upstream_written(name, upstream);
     let mut whole = true;
     for (i, key) in UPSTREAM_KEYS.iter().enumerate() {
-        let the_tries = written.as_ref().is_some_and(|w| now[i] == [w[i].clone()]) || (*key == "merge" && now[i].is_empty());
-        if now[i] == before[i] || !the_tries {
+        if now[i] == before[i] {
+            continue;
+        }
+        let tries = written.as_ref().map(|w| w[i].as_str()).filter(|w| now[i] == [*w]);
+        if tries.is_none() && !(*key == "merge" && now[i].is_empty()) {
             continue;
         }
         let key = format!("branch.{name}.{key}");
-        let wrote = |args: &[&str], ok: &[i32]| git.run(wt, args).is_ok_and(|r| r.code.is_some_and(|c| ok.contains(&c)));
-        whole &= match before[i].split_first() {
-            // 5: nothing left to remove, as another writer may have removed it meanwhile
-            None => wrote(&["config", "--local", "--unset-all", &key], &[0, 5]),
-            Some((first, rest)) => {
-                wrote(&["config", "--local", "--replace-all", &key, first], &[0])
-                    && rest.iter().all(|value| wrote(&["config", "--local", "--add", &key, value], &[0]))
+        let code = |args: &[&str]| git.run(wt, args).ok().and_then(|r| r.code);
+        if let Some(value) = tries {
+            match code(&["config", "--local", "--unset-all", &key, &only(value)]) {
+                Some(0) => {}
+                // the try's value is not there any more: another writer's is, which stays
+                Some(5) => continue,
+                _ => {
+                    whole = false;
+                    continue;
+                }
             }
-        };
+        }
+        whole &= before[i].iter().all(|value| code(&["config", "--local", "--add", &key, value]) == Some(0));
     }
     whole
+}
+
+/// `value` as a pattern that git's config matches that value alone by, so git writes only while a setting still holds it: a
+/// value pattern is POSIX extended and matches anywhere in a value, so it is anchored at both ends, and each character it
+/// gives a meaning is taken as itself.
+fn only(value: &str) -> String {
+    let mut pattern = String::with_capacity(value.len() + 2);
+    pattern.push('^');
+    for c in value.chars() {
+        if r".[]{}()\*+?|^$".contains(c) {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('$');
+    pattern
 }
 
 /// Whether git's last line in `err` refuses a lane's folder `wt` or its branch `name` as already there, in the words of `git
@@ -3110,6 +3137,9 @@ pub(crate) mod tests {
         let theirs = sh(&d, &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "theirs"]);
         let elsewhere = home.join("elsewhere-wt");
         let record = home.join(".manut/lanes/web-app/nightly.json");
+        // `rebase --update-refs` came with git 2.38, and a git without it has no such rebase to look for: that case runs only
+        // where this machine's git lists the option (CodeRabbit on #280)
+        let update_refs = String::from_utf8_lossy(&sh_ran(&d, &["rebase", "-h"]).stdout).contains("update-refs");
         // what another git does as the branch is taken back, and where the branch is after (None: gone)
         let cases = [
             ("nothing", None),
@@ -3122,6 +3152,9 @@ pub(crate) mod tests {
             ("ends a rebase of it as it is looked at", Some(at.clone())),
         ];
         for (doing, left) in cases {
+            if doing == "rebases what it is on" && !update_refs {
+                continue;
+            }
             let (dd, ee, tt) = (d.clone(), elsewhere.clone(), theirs.clone());
             between::set(Some(Box::new(move |step, _| match step {
                 // found by the second read of the config, from inside the lane's folder, so the lane is taken back
@@ -3265,7 +3298,9 @@ pub(crate) mod tests {
     /// upstream, and a stand-in git for [`follow`] in `home`. `git branch --set-upstream-to` runs `home/upstream.sh` instead,
     /// which each test writes: what git wrote before it stopped, and how it stopped, with `$real` the real git. While
     /// `home/unreadable` is there `config --get-all` fails, while `home/nowrite` is every `config` write does, and while
-    /// `home/noadd` is an `--add` does. Its global config names a `merge` for the branch, which is not the repository's.
+    /// `home/noadd` is an `--add` does. While `home/meanwhile` is there, another git sets the branch's remote to `mine` just
+    /// before the put-back removes the try's, after its look. Its global config names a `merge` for the branch, which is not
+    /// the repository's.
     #[cfg(unix)]
     fn upstream_stand_in(name: &str) -> Option<(PathBuf, PathBuf, PathBuf, Git)> {
         let (home, d) = repo(name)?;
@@ -3281,7 +3316,8 @@ pub(crate) mod tests {
             "#!/bin/sh\nexport GIT_CONFIG_GLOBAL='{global}'\nreal='{real}'\ncase \"$*\" in\n\
              *--set-upstream-to=*) . '{home}/upstream.sh';;\n\
              *--get-all*) [ -e '{home}/unreadable' ] && exit 128;;\n\
-             *' config --local --'*) [ -e '{home}/nowrite' ] && exit 255\n  case \"$*\" in *--add*) [ -e '{home}/noadd' ] && exit 255;; esac;;\n\
+             *' config --local --'*) [ -e '{home}/nowrite' ] && exit 255\n  case \"$*\" in *--add*) [ -e '{home}/noadd' ] && exit 255;;\n\
+             *'--unset-all branch.feature.remote '*) [ -e '{home}/meanwhile' ] && \"$real\" -C \"$2\" config --local branch.feature.remote mine;;\n  esac;;\n\
              esac\nexec \"$real\" \"$@\"\n",
             global = global.display(),
             real = git.exe.display(),
@@ -3308,9 +3344,9 @@ pub(crate) mod tests {
 
     /// Item 235 (CodeRabbit on #280): git writes a branch's upstream settings one at a time, removing `merge` before it writes it
     /// again, and stops at one whose lock another git holds, keeping those it wrote. A failed [`follow`] puts back each of the
-    /// try's own as it was: what the try wrote goes, a value the branch's name had before comes back in one write (so an `--add`
-    /// that fails leaves nothing missing), a `merge` the try took away comes back, and nothing of the global config is written
-    /// into the repository's. One whose settings cannot be read first is not tried.
+    /// try's own as it was: what the try wrote goes, a value the branch's name had before comes back once the try's is gone (an
+    /// `--add` that fails then leaves none, and the answer says so), a `merge` the try took away comes back, and nothing of the
+    /// global config is written into the repository's. One whose settings cannot be read first is not tried.
     #[cfg(unix)]
     #[test]
     fn an_upstream_git_set_only_in_part_is_put_back_as_it_was() {
@@ -3321,10 +3357,16 @@ pub(crate) mod tests {
         sh_stopped(&d, &["config", "--local", "--get-regexp", r"^branch\.feature\."]);
         // a value the name had before the try, as an earlier branch of it would leave
         sh(&d, &["config", "--local", "branch.feature.remote", "upstream"]);
-        fs::write(home.join("noadd"), "").unwrap();
         assert_eq!(follow(&git, &wt, "feature", UPSTREAM, tasks::TIMEOUT), failed);
         assert_eq!(feature_settings(&d), "branch.feature.remote upstream");
+        fs::write(home.join("noadd"), "").unwrap();
+        assert_eq!(
+            follow(&git, &wt, "feature", UPSTREAM, tasks::TIMEOUT),
+            Err(format!("{UNWRITTEN} (git could not put back all of the branch's upstream settings)"))
+        );
+        sh_stopped(&d, &["config", "--local", "--get-regexp", r"^branch\.feature\."]);
         fs::remove_file(home.join("noadd")).unwrap();
+        sh(&d, &["config", "--local", "branch.feature.remote", "upstream"]);
         // a `merge` with two values, which git keeps for a branch that follows two (`--track=inherit` from one that does)
         sh(&d, &["config", "--local", "branch.feature.merge", "refs/heads/old"]);
         sh(&d, &["config", "--local", "--add", "branch.feature.merge", "refs/heads/older"]);
@@ -3338,9 +3380,11 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(home);
     }
 
-    /// Item 235 (CodeRabbit on #280): a failed [`follow`] leaves a setting that another git changed after its look (one that
-    /// does not hold what the try writes), puts back the try's own when git was stopped at its time limit too, and says so when
-    /// it could not put them all back, which then stay as the try left them.
+    /// Item 235 (CodeRabbit on #280): a failed [`follow`] leaves a setting that another git changed: before the put-back's look
+    /// (one that does not hold just what the try writes, a second value beside the try's included), or after it, as git removes
+    /// the try's value only while the setting still holds it, and then gives nothing back over the other's. It puts back the
+    /// try's own when git was stopped at its time limit too, and says so when it could not put them all back, which then stay
+    /// as the try left them.
     #[cfg(unix)]
     #[test]
     fn a_failed_upstream_leaves_another_writers_settings_and_says_what_it_could_not_put_back() {
@@ -3349,6 +3393,20 @@ pub(crate) mod tests {
         stand_in_upstream(&home, &["config --local branch.feature.remote mine"]);
         assert_eq!(follow(&git, &wt, "feature", UPSTREAM, tasks::TIMEOUT), Err(UNWRITTEN.to_string()));
         assert_eq!(feature_settings(&d), "branch.feature.remote mine");
+        sh(&d, &["config", "--local", "--unset-all", "branch.feature.remote"]);
+        // or added one beside the try's
+        stand_in_upstream(&home, &["config --local branch.feature.remote origin", "config --local --add branch.feature.remote mine"]);
+        assert_eq!(follow(&git, &wt, "feature", UPSTREAM, tasks::TIMEOUT), Err(UNWRITTEN.to_string()));
+        assert_eq!(feature_settings(&d), "branch.feature.remote origin\nbranch.feature.remote mine");
+        sh(&d, &["config", "--local", "--unset-all", "branch.feature.remote"]);
+        // or set it after the put-back's look, just before its write, where the branch's name had a value before the try:
+        // the other's stays, and the value before is not given back beside it
+        sh(&d, &["config", "--local", "branch.feature.remote", "upstream"]);
+        stand_in_upstream(&home, &["config --local branch.feature.remote origin", "config --local branch.feature.merge refs/heads/feature"]);
+        fs::write(home.join("meanwhile"), "").unwrap();
+        assert_eq!(follow(&git, &wt, "feature", UPSTREAM, tasks::TIMEOUT), Err(UNWRITTEN.to_string()));
+        assert_eq!(feature_settings(&d), "branch.feature.remote mine");
+        fs::remove_file(home.join("meanwhile")).unwrap();
         sh(&d, &["config", "--local", "--unset-all", "branch.feature.remote"]);
         // git stopped at the time limit after it wrote two of them
         let two = ["config --local branch.feature.remote origin", "config --local branch.feature.merge refs/heads/feature"];
@@ -3385,6 +3443,24 @@ pub(crate) mod tests {
         for other in ["refs/remotes/origin/featured", "refs/remotes/feature", "refs/heads/feature", "refs/remotes//feature"] {
             assert_eq!(upstream_written("feature", other), None, "{other}");
         }
+    }
+
+    /// Item 235 (CodeRabbit on #280): the pattern a put-back gives git ([`only`]) matches its value alone, each character as
+    /// itself, as git itself reads it: a value with every character a pattern gives a meaning is found by it, and a value that
+    /// differs only where such a character stands, or holds it with more around it, is not.
+    #[test]
+    fn a_put_backs_pattern_matches_its_value_alone() {
+        let value = r"refs/heads/a.b+c(d)[e]{f}|g^h$i*j?k\l";
+        assert_eq!(only("origin"), "^origin$");
+        assert_eq!(only(value), r"^refs/heads/a\.b\+c\(d\)\[e\]\{f\}\|g\^h\$i\*j\?k\\l$");
+        let Some((home, d)) = repo("only-pattern") else { return };
+        let near = value.replacen('.', "x", 1);
+        let around = format!("x{value}x");
+        for v in [value, near.as_str(), around.as_str()] {
+            sh(&d, &["config", "--local", "--add", "branch.x.merge", v]);
+        }
+        assert_eq!(sh(&d, &["config", "--local", "--get-all", "branch.x.merge", &only(value)]), value);
+        let _ = fs::remove_dir_all(home);
     }
 
     /// Item 235 (CodeRabbit on #280): a lane on a remote branch whose upstream cannot be set once git has made it (here the

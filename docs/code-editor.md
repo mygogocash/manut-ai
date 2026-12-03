@@ -1875,8 +1875,9 @@ another's files or the developer's folder.
   checkout failed. git writes the upstream's settings one at a time and stops at one whose lock another git holds, so a try
   that fails, or that git does not finish within 20 seconds, puts back each setting that is the try's own as it was before
   (`put_back_upstream`, CodeRabbit on #280): one that holds just what the try writes, or a `merge` git removed to write it
-  again. One another writer changed meanwhile is left as it is, and when git will not write one back then, the lane's error
-  says so. An existing local branch is never reset or
+  again. git removes the try's value only while the setting still holds it, comparing as it writes under its own lock of the
+  config file, so a value another writer puts there meanwhile is left as it is; a value the setting held before is then given
+  back (`--add`). When git will not write one back, the lane's error says so. An existing local branch is never reset or
   repointed: if it differs from the selected remote or tracks another ref, the start refuses with `branch_exists`. A busy
   local branch can instead be copied from the selected remote tip. Branch names are checked with git's
   `check-ref-format --branch`, with leading `-` and revision shorthand refused. New records use version 2 to accept these
@@ -3638,8 +3639,11 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   of its own, but a worktree of the other repository could then be on it (CodeRabbit on #280). git takes a repository only
   by its path, and naming its git folder once would not help, as a swapped project folder leads that path elsewhere too. An
   upstream setting git wrote for a remote branch's lane that cannot be put back after a failed try (the config's lock held
-  again) stays as the try left it, and the lane's error says so. One another writer set meanwhile to just what the try
-  writes is put back as the try's own, and a remote whose fetch keeps its branches elsewhere than `refs/remotes/<remote>/`
+  again) stays as the try left it, or with no value when only the one it held before could not be given back; the lane's
+  error says so. That value is given back in a second write, once git has removed the try's, so a value another writer sets
+  between the two gets it beside it: git compares and writes in one step only to remove a value or to replace one, and a
+  replacement that finds nothing to replace adds the value all the same. One another writer set meanwhile to just what the
+  try writes is put back as the try's own, and a remote whose fetch keeps its branches elsewhere than `refs/remotes/<remote>/`
   has git write other values, which a failed try leaves as another writer's. A refused lane git would not take back from a
   swapped-in repository is
   out of sight until that repository is open in the app: showing it with the project its run started from would put git work
