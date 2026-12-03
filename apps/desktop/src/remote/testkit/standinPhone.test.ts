@@ -4,6 +4,7 @@
 // door's own rules are tested in `localRoad.test.ts` and in Rust; this file tests the phone.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { DESKTOP_NAME } from "@manut/machine-client";
 import { toBase64Url } from "@manut/remote-channel";
 import { describe, expect, it, vi } from "vitest";
 import { PLAIN } from "./chats";
@@ -11,7 +12,7 @@ import { settle } from "./clock";
 import { type Harness, macHarness, RP, turnOn } from "./harness";
 import { FakeLocalDoor } from "./localDoor";
 import { PhoneSession, type PhoneSocket } from "./phone";
-import { ANSWER_MS, MOVES, type Row, STANDIN_ASK_PREFIX, StandInPhone, type Timing, type Wire, renderRows, roadPhone, webSocketTo } from "./standinPhone";
+import { ANSWER_MS, MOVES, type Row, STANDIN_ASK_PREFIX, StandInPhone, type Timing, type Wire, renderRows, roadPhone, unpairReminder, webSocketTo } from "./standinPhone";
 
 /** An ask as the stand-in agent names its own (`standin-ask-<process>-<turn>`), the only kind a visit allows. */
 const ours = (turn: number): string => `${STANDIN_ASK_PREFIX}1234-${turn}`;
@@ -582,5 +583,31 @@ describe("the socket for a real door", () => {
       vi.unstubAllGlobals();
     }
     expect(made).toEqual(["ws://192.168.1.20:47101/relay/v1/hosts/h/phone"]);
+  });
+});
+
+describe("the reminder to unpair what a run leaves", () => {
+  it("names the entry by the name the Mac lists it under and the time the run began, and leaves an entry from before alone", () => {
+    const text = unpairReminder(new Date(2026, 11, 3, 12, 21));
+    // the Mac lists a paired desktop by this name alone, and a desktop the person really pairs has it too
+    expect(text).toContain(`"${DESKTOP_NAME}"`);
+    // the time is the list's own form (a medium date and a short time), so it can be found among the entries
+    expect(text).toContain("Dec 3, 2026");
+    expect(text).toContain("12:21");
+    expect(text).toContain("paired before then is another desktop's: leave it");
+    // and it is the page the person must open, since the Mac keeps the pairing however the run ends
+    expect(text).toContain("Settings, Sharing and access");
+  });
+
+  it("says the time in the language it is given, as the list shows it in the app's", () => {
+    expect(unpairReminder(new Date(2026, 11, 3, 18, 5), "ja")).not.toBe(unpairReminder(new Date(2026, 11, 3, 18, 5), "en"));
+  });
+
+  it("is what the live runner prints, with the digits, when it stops early and at the end, and not a fixed sentence", () => {
+    const live = readFileSync(fileURLToPath(new URL("./standinPhone.live.test.ts", import.meta.url)), "utf8");
+    expect(live).toContain("unpairReminder(new Date())");
+    expect(live).not.toContain("Unpair the desktop this run leaves");
+    // each of the three places it is said takes it from the one made at the start
+    expect(live.match(/\$\{unpair\}/g)).toHaveLength(3);
   });
 });

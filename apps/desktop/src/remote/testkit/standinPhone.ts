@@ -219,6 +219,15 @@ export function renderRows(rows: readonly Row[]): string {
   return lines.join("\n");
 }
 
+/** What a run tells the person to remove when it is over, however it ended: the Mac keeps the desktop it paired from the moment the
+ *  digits are accepted. The Mac lists that desktop under the desktop's name alone (`DESKTOP_NAME`, which it must, to tell it from a
+ *  phone), and a desktop the person really pairs has the same name, so the reminder also says when this run began, in the form the
+ *  list gives an entry's paired time, and that an entry with that name from before then is another desktop's. */
+export function unpairReminder(began: Date, locale = "en"): string {
+  const at = began.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+  return `Unpair the desktop this run leaves, in Settings, Sharing and access: the entry named "${DESKTOP_NAME}" paired at ${at} or later. An entry with that name paired before then is another desktop's: leave it.`;
+}
+
 /** A phone that can come by the relay or by the local door, one at a time (`use`), as the desktop can: by the door it says the
  *  local hello, a proof made with its token, and never the token, as the desktop's shell does. Paired as a desktop, so the Mac
  *  tells it where its door listens. `relay` and `local` make the sockets: the fake ones of a test's harness, or `webSocketTo`. */

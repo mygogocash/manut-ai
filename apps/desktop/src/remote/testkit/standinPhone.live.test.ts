@@ -13,7 +13,8 @@
 //   3. prints when to close the app's window, waits a few seconds for it, then comes by the local door at each mark, every time with
 //      a new session, and prints the table of numbers.
 // Never printed: the link, any token, any key. After the run, "Unpair" the desktop it left, in the same page: the Mac keeps it however
-// the run ends, so the reminder is printed with the digits, before anything can fail, as well as at the end. A run could unpair itself
+// the run ends, so the reminder is printed with the digits, before anything can fail, as well as at the end, and it says when the run
+// began because the Mac lists the desktop under a name that another desktop of the person's has too. A run could unpair itself
 // with the protocol's `revoke` request, which a device may send for its own pairing with no passkey, but it learns its device id only
 // once the Mac confirms, so a run that stops before that would still leave one: the reminder covers every case, and the request does
 // not, so it is left out of a run that no helper can try against a built app.
@@ -25,7 +26,7 @@
 // the same code).
 import { relayUrl } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { StandInPhone, renderRows, roadPhone, systemTiming, webSocketTo } from "./standinPhone";
+import { StandInPhone, renderRows, roadPhone, systemTiming, unpairReminder, webSocketTo } from "./standinPhone";
 
 const link = process.env.STANDIN_PHONE_LINK ?? "";
 const number = (name: string, fallback: number): number => {
@@ -53,8 +54,9 @@ describe.skipIf(link === "")("the stand-in phone against a built app", () => {
 
       // The Mac keeps this desktop from the moment the digits are accepted, before it confirms to this run and whatever comes of the run
       // after: a missing confirmation, a failed step or a stop all leave it paired. So the reminder comes with the digits, ahead of
-      // anything that can fail, and again if the run stops early, and not only at the end.
-      const unpair = "Unpair the desktop this run leaves, in Settings, Sharing and access.";
+      // anything that can fail, and again if the run stops early, and not only at the end. It carries the time the run began, so the
+      // entry can be told from another desktop's, which the Mac lists under the same name.
+      const unpair = unpairReminder(new Date());
       let finished = false;
       try {
         const outcome = await phone.pair(

@@ -553,11 +553,13 @@ open ask is left alone, and the table says so in that visit's Allow cell, but th
 
    The link works once and for two minutes, so a shell's history that keeps it holds nothing. It prints four digits: type them into the app where it says "Type the four digits your phone shows." and press **Pair**
    (one try). With the digits it prints a reminder to unpair the desktop it leaves, and prints it again if it stops early, since
-   the Mac keeps the device however the run ends. It then asks you to close the app's window (with **When the window closes** set to **Keep running**, closing
+   the Mac keeps the device however the run ends. The reminder names the entry as the Mac lists it, "Mac, Manut AI", with the
+   time the run began: the Mac lists a desktop you pair for real under the same name, so the run's is the one paired at that time
+   or later, and an older one is left alone. It then asks you to close the app's window (with **When the window closes** set to **Keep running**, closing
    hides it) and, after thirty seconds, visits at 1, 15 and 60 minutes, each time with a new session, and prints the table.
    `STANDIN_PHONE_MARKS="0.2,0.5"` is a dry run of the same code. It never prints the link or a key.
 4. Afterwards the note should hold three `answered ... allow` lines (each Allow reached the agent), then **Unpair** the
-   desktop the run left, in Settings, Sharing and access. Run check 5.2 of `docs/second-window-checks.md` beside it: how often a
+   desktop the run left (the entry its reminder names), in Settings, Sharing and access. Run check 5.2 of `docs/second-window-checks.md` beside it: how often a
    hidden page's timers run is what the numbers here depend on.
 
 **Put Claude Code back.** When steps 1 to 4 are done, and before the week of use, return Settings, Providers, Claude Code to
