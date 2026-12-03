@@ -965,16 +965,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // the helper that may keep this session's agent cannot be asked: nothing was started beside it, and the row waits with its
       // flag, saying why, for a Resume that asks again
       if (errText(e) === KEPT_UNREACHABLE) {
+        // a place held for this issue lane stays held, as its flag does: nothing proves its agent ended (item 259)
         patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, error: tr("daemon.kept.unreachable") });
-        giveBack(id);
         return;
       }
       if (adoptOnly) {
         // only a helper that was asked and keeps no lane of it lets the flag go; a list or an attach that failed partway proves
         // nothing of the agent it may still keep, and the shell's connection may be dead for the rest of this launch
-        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(errText(e) === KEPT_GONE ? { daemonKept: undefined } : {}) });
-        // a lane that was not taken up holds no place (item 259)
-        giveBack(id);
+        const gone = errText(e) === KEPT_GONE;
+        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(gone ? { daemonKept: undefined } : {}) });
+        // a place held for an issue lane goes back on the same word and on no other: with the flag kept the agent may still be working, so
+        // the place waits for its turn to end, for the person to close the row, or for a Resume that asks the helper again (item 259)
+        if (gone) giveBack(id);
         return;
       }
       // the shell's refusal to start an agent whose ask rules it could not prove (acp_chat.rs NO_RULES), translated
@@ -2132,8 +2134,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  refused or is closed. */
   const queuedTasks = new Map<string, { first: string; title: string }>();
 
-  /** The adopted lanes still holding the place they held before the restart (item 259): each gives it back when its turn ends, which the
-   *  queue sees by itself, or sooner when the terminal helper says it is idle, has replayed a finished turn or no longer has the lane. */
+  /** The issue lanes still holding the place they held before the restart, while the terminal helper keeps their agent (item 259). A
+   *  place goes back only on proof that the agent is not working: its turn ends (which the queue sees by itself), or the helper says the
+   *  lane is idle, has replayed a finished turn or no longer has it, or the person stops the lane (here) or closes it (the queue's own
+   *  rule). A helper that is off or cannot be reached, or an attach that failed partway, proves nothing, so the place stays held. */
   const holding = new Set<string>();
   const giveBack = (id: string) => {
     if (holding.delete(id)) runs.placeReturned(id);
@@ -2173,9 +2177,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const order = runs.taskOrder().filter((x) => queuedTasks.has(x) && rec(x)?.status === "draft");
     const place = order.indexOf(id);
     if (place < 0) return null;
-    // the snapshot is one write shared with every session: the waits ahead of this one and its own may come to only so much, and the
-    // lanes past that come back as plain drafts (a prefix of the queue is kept, so what is kept stays in order)
-    const upTo = order.slice(0, place + 1).reduce((n, x) => n + (queuedTasks.get(x)?.first.length ?? 0), 0);
+    // the snapshot is one write shared with every session: the messages and names of the waits ahead of this one and of its own may come
+    // to only so much, and the lanes past that come back as plain drafts (a prefix of the queue is kept, so what is kept stays in order)
+    const upTo = order.slice(0, place + 1).reduce((n, x) => {
+      const w = queuedTasks.get(x);
+      return n + (w ? w.first.length + Math.min(w.title.length, NAME_MAX) : 0);
+    }, 0);
     return upTo > MAX_QUEUED_TOTAL ? null : { first: q.first, title: q.title.slice(0, NAME_MAX), place };
   };
 
@@ -2312,6 +2319,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (procs.get(id) === proc) procs.delete(id);
     endLiveTurn(id, "interrupted");
     patchRec(id, { status: "exited", historyMissing: undefined, daemonKept: undefined, exitCode: null });
+    // the process is closed, so the place an issue lane held for its first turn is free: the exit that would have returned it arrives
+    // after the lane has stopped being current, and the queue is told of no exit that is not current (item 259)
+    giveBack(id);
     return true;
   };
 
@@ -2571,16 +2581,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     });
     if (again.length) void ready().then(() => Promise.all(again.filter(({ id }) => !procs.has(id)).map(({ id, resume: rid }) => startAgentChat(id, rid))));
     if (kept.length) void ready().then(async () => {
-      if (!(await host.daemonEnabled?.().catch(() => false))) {
-        // the helper is off: no lane is taken up, so none holds a place (item 259)
-        for (const s of kept) giveBack(s.id);
-        return;
-      }
+      // with the helper off, what it keeps runs on: a place held for such an issue lane stays held, as its row keeps its flag, until
+      // its row is closed or a Resume reaches the helper (item 259)
+      if (!(await host.daemonEnabled?.().catch(() => false))) return;
       await Promise.all(kept.map(async (s) => {
-        if (procs.has(s.id) || !rec(s.id)?.paused) {
-          giveBack(s.id);
-          return;
-        }
+        // taken up or closed meanwhile: its own events, or its close, give a held place back
+        if (procs.has(s.id) || !rec(s.id)?.paused) return;
         patchRec(s.id, { status: "starting" });
         await startAgentChat(s.id, s.agentSession, true);
       }));

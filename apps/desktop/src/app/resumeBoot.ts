@@ -9,7 +9,8 @@ import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, onResumeFlush, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
 
 const DEBOUNCE_MS = 400;
-/** Kept until the next boot consumes it, including if the updater or app crashes during installation. */
+/** Kept until the next boot has consumed it, which is when that boot's own snapshot is saved, including if the updater or app crashes
+ *  during installation or that boot stops before it saves. */
 export const MACHINE_UPDATE_HOLD = "manut.remote-update-hold";
 
 /** The remote updater may restart only after this durable no-continuation marker is stored. */
@@ -123,20 +124,28 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
   return snap;
 }
 
-/** Write the snapshot now (the update button calls this right before it restarts manut). */
-export function saveResumeNow(): void {
-  if (!live) return;
+/** Write the snapshot now and return the text written, or null when nothing was (not live yet, no storage, or full: the next change
+ *  tries again). */
+function writeSnapshot(): string | null {
+  if (!live) return null;
   if (timer) {
     clearTimeout(timer);
     timer = null;
   }
   try {
     const snap = snapshot();
-    localStorage.setItem(RESUME_KEY, JSON.stringify(snap));
+    const text = JSON.stringify(snap);
+    localStorage.setItem(RESUME_KEY, text);
     previous = snap;
+    return text;
   } catch {
-    /* no storage, or full: the next change tries again */
+    return null;
   }
+}
+
+/** Write the snapshot now (the update button calls this right before it restarts manut). */
+export function saveResumeNow(): void {
+  writeSnapshot();
 }
 
 function schedule(): void {
@@ -152,13 +161,13 @@ export function bootResume(): void {
   if (booted) return;
   booted = true;
   previous = read();
+  // whether the update marker made this boot start nothing, so that its removal is owed once this boot's own snapshot is saved
+  let manual = false;
   if (previous) {
     loadDrafts(previous.drafts);
     // A remote restart restores each running row as paused; no agent, terminal or folder chat starts by itself.
-    let manual = false;
     try { manual = localStorage.getItem(MACHINE_UPDATE_HOLD) === "1"; } catch { manual = true; }
     getSessions().restore(previous.sessions, manual, previous.at);
-    try { localStorage.removeItem(MACHINE_UPDATE_HOLD); } catch { /* A later boot stays conservative. */ }
   } else {
     getSessions().restore([]);
   }
@@ -171,6 +180,15 @@ export function bootResume(): void {
     onDraftChange(schedule);
     window.addEventListener("beforeunload", saveResumeNow);
     window.addEventListener("pagehide", saveResumeNow);
-    saveResumeNow();
+    const text = writeSnapshot();
+    // The old snapshot still holds the waiting issue lanes' queue (item 259), which an ordinary boot starts by itself, and a manual
+    // boot puts none of it back. The marker that made this boot start nothing goes only once this boot's own snapshot, which no longer
+    // holds that queue, is in storage and read back: a boot that stops before that, or whose storage refuses the write, leaves the
+    // marker for the next boot, which then starts nothing either.
+    if (manual && text !== null) {
+      try {
+        if (localStorage.getItem(RESUME_KEY) === text) localStorage.removeItem(MACHINE_UPDATE_HOLD);
+      } catch { /* A later boot stays conservative. */ }
+    }
   });
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { buildResume, RESUME_KEY, type SavedSession } from "./resume";
+import { buildResume, parseResume, RESUME_KEY, type SavedSession } from "./resume";
 
 const f = vi.hoisted(() => ({
   restore: vi.fn(), loadDrafts: vi.fn(), getState: vi.fn(),
@@ -35,17 +35,38 @@ function saved() {
   return snap;
 }
 
-it("consumes a durable update marker by restoring every saved session in manual mode before subscribing to changes", async () => {
+it("consumes a durable update marker by restoring every saved session in manual mode before subscribing to changes, and removes it once this boot's own snapshot is saved", async () => {
   const snap = saved();
   const boot = await import("./resumeBoot");
   values.set(boot.MACHINE_UPDATE_HOLD, "1");
   boot.bootResume();
   expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true, snap.at);
   expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "Unsent words" });
-  expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(false);
+  // nothing of this boot is saved yet, and the old snapshot still holds the waiting issue lanes' queue (item 259): the marker stays
+  expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(true);
   expect(f.storeSubscribe).not.toHaveBeenCalled();
   await Promise.resolve();
   expect(f.storeSubscribe).toHaveBeenCalledOnce(); expect(f.sessionSubscribe).toHaveBeenCalledOnce();
+  // this boot's snapshot (the sessions the mocked store lists, none) replaced the old one, and only after that did the marker go
+  expect(parseResume(values.get(RESUME_KEY) ?? null)?.sessions).toEqual([]);
+  expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(false);
+  expect(storage.setItem.mock.invocationCallOrder.at(-1)!).toBeLessThan(storage.removeItem.mock.invocationCallOrder[0]!);
+});
+
+it.each(["refuses", "discards"] as const)("keeps the update marker when the storage %s this boot's snapshot, so the next boot starts nothing either (item 259)", async (failure) => {
+  const snap = saved();
+  const boot = await import("./resumeBoot");
+  values.set(boot.MACHINE_UPDATE_HOLD, "1");
+  storage.setItem.mockImplementation((key: string, value: string) => {
+    if (key !== RESUME_KEY) values.set(key, value);
+    else if (failure === "refuses") throw new Error("storage full");
+  });
+  boot.bootResume();
+  await Promise.resolve();
+  // the old snapshot, with its queue, is all that is stored, and the marker is what keeps the next boot from starting it
+  expect(values.get(RESUME_KEY)).toBe(JSON.stringify(snap));
+  expect(values.get(boot.MACHINE_UPDATE_HOLD)).toBe("1");
+  expect(storage.removeItem).not.toHaveBeenCalled();
 });
 
 it("ordinary restarts retain their existing restore mode", async () => {
@@ -53,6 +74,8 @@ it("ordinary restarts retain their existing restore mode", async () => {
   boot.bootResume();
   expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, false, snap.at);
   await Promise.resolve();
+  // there was no marker to remove
+  expect(storage.removeItem).not.toHaveBeenCalled();
 });
 
 it("uses manual restoration if the update marker cannot be read", async () => {
