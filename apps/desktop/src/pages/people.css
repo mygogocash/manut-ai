@@ -344,6 +344,43 @@
   flex: 1 1 260px;
 }
 
+/* ---- the owner's link code (OwnerCodePane.tsx) ------------------------------------------------------------------------------ */
+
+/* The desktop's own: the code on a card of its own, large and in a typeface that tells 0 from O, with when it ends and the one way to
+   send it below. It is plain text that a click selects whole, so it can be read out; it is never a link. */
+.people .codebox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.people .codebox:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.people .codebox p {
+  margin: 0;
+  padding: 0;
+}
+.people .codeval {
+  align-self: flex-start;
+  max-width: 100%;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+/* The ask button sits in the section's own row, as Invite a helper does in the page's head. */
+.people .part > .chips {
+  padding: 0 10px;
+}
+
 /* ---- what each role can do ------------------------------------------------------------------------------------------------- */
 
 .people .roles {

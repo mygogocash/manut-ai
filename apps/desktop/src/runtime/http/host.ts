@@ -74,6 +74,7 @@ import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopAppr
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
+import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
 import { shopRoutines, teamRoutineRow } from "./customize";
 import { closingFor, helperNames, RECENT_PATH, recentOf, type AskedOf, type DecidedContext } from "./decided";
@@ -81,6 +82,7 @@ import { DeviceWatch, readDevices } from "./devices";
 import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type Look, type OpenSocket } from "./feed";
 import { memoryHandlers } from "./memory";
 import { addPage, askOlder, dropOlder, forgetAsk, keepOlder, nextCursor, olderOf, type TaskList } from "./older";
+import { ownerCodeHandlers } from "./ownerCode";
 import { peopleHandlers } from "./people";
 import { parseQuestionRef, pendingQuestions, QUESTION_ANSWER_PATH, questionsLeft, questionWords } from "./questions";
 import { artifactHandlers } from "./artifacts";
@@ -1334,6 +1336,7 @@ export class HttpHost {
       inShops: () => !!this.snapshot?.shops,
       read: (shop, path) => (shop === null ? this.session.read(path) : this.shopSessions.read(shop, path)),
       write: (shop, path, body) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body)),
+      put: (shop, path, body) => this.shopSessions.put(shop, path, body),
       writeVia: (shop, path, body, through) =>
         shop === null ? this.session.writeVia(path, body, through) : this.shopSessions.writeVia(shop, path, body, through),
       writeOnce: async (shop, path, body) => {
@@ -1601,6 +1604,10 @@ export class HttpHost {
       ...googleHandlers(this.ownerLink(), { asked: () => this.refresh() }),
       // Settings › People: who can use Manut AI for the shop, invites, removal and cover, with the owner's session (people.ts).
       ...peopleHandlers(this.ownerLink()),
+      // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).
+      ...consentHandlers(this.ownerLink()),
+      // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).
+      ...ownerCodeHandlers(this.ownerLink()),
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing
       // at all while Settings › Artifacts is off (artifacts.ts).
       ...artifactHandlers(this.ownerLink()),

@@ -10,7 +10,8 @@
 // the runtime of the tab's own, as Customize › Connections does (ConnectionsPane.tsx): the helpers' names, LINE IDs, emails and
 // invite links pass through the page's own state only, never the store, which is partly saved for a restart.
 import { useEffect, useReducer, useRef, useState } from "react";
-import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
+import { createRuntime, runtimeKind, startedRuntime, type RuntimeAdapter } from "../runtime";
+import { useSignIn } from "../runtime/link";
 import { t } from "../i18n";
 import { useStore, viewedShopName } from "../state/store";
 import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
@@ -18,6 +19,8 @@ import { MAX_HELPER_NAME, type ShopHelper, type ShopInvite, type ShopPeople } fr
 import { formKeys } from "./formKeys";
 import { LOADING, load, type Load } from "./load";
 import { Loading } from "./Loading";
+import { OwnerCodePane } from "./OwnerCodePane";
+import { linkOf } from "./ownerCode";
 import {
   canText,
   contactKind,
@@ -66,6 +69,11 @@ export interface PeopleProps {
   onCover: () => void;
   onEndCover: () => void;
   onRetry: () => void;
+  /** What only the page knows about the person, for the section that links a shop to their account (OwnerCodePane.tsx): whether
+   *  they signed in by email, and whether this is Practice. Absent where the runtime has no link code (the page is not drawn
+   *  there at all, so this is for the tests that draw the view alone). `account` is who they are signed in as: the section is keyed by
+   *  it, so a code is gone when the sign-in it was asked with ends or changes. */
+  link?: { email: boolean; practice: boolean; account?: string };
 }
 
 /** The pastel behind a person's initial, as the board gives each person one of their own. */
@@ -510,6 +518,8 @@ export function SafetyPane() {
 export function PeopleView({ p }: { p: PeopleProps }) {
   const { state, ui } = p;
   const ready = state.kind === "ready";
+  // A person in no shop: nothing here is theirs to manage, and the way to get a shop here is a link code.
+  const noShop = !p.only && state.kind === "unavailable" && state.code === "no_shop";
   return (
     <div className="st-page st-wide people" data-arrive="people" data-arrive-rows=".rowl" data-testid="people" aria-busy={(state.kind === "loading" && !p.only) || undefined}>
       <div className="phead">
@@ -548,6 +558,9 @@ export function PeopleView({ p }: { p: PeopleProps }) {
           <SafetyPane />
         </>
       )}
+      {/* Linking a shop to the person's account is theirs to ask for at any shop the page shows, and at none: an owner whose shop is
+          linked to another sign-in sees no shop at all, and this is how they get one (docs/several-shops.md). */}
+      {p.link && (ready || p.only || noShop) && <OwnerCodePane key={p.link.account} more={!noShop} why={noShop && p.link.email} practice={p.link.practice} />}
     </div>
   );
 }
@@ -719,5 +732,8 @@ export function PeoplePage() {
   const s = useStore();
   const row = s.shops.list.find((r) => r.id === s.shops.current) ?? null;
   const p = usePeople(s.shops.current, row, viewedShopName(s));
-  return p ? <PeopleView p={p} /> : null;
+  // How the person signed in, for the link code's words: only Connected has a sign-in (Practice has none).
+  const started = startedRuntime();
+  const signIn = useSignIn(started.mode === "connected" && runtimeKind(started) === "http" ? started.origin : null);
+  return p ? <PeopleView p={{ ...p, link: linkOf(signIn, runtimeKind(started) === "mock") }} /> : null;
 }

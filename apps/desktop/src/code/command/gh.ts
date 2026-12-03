@@ -1,7 +1,9 @@
 // What GitHub's `gh` does: which of its subcommands read, which open a pull request or issue, and which send.
 // Its own file because it is one program's reading.
+import { printsEnv } from "./jq";
 import { samePath, URL_LIKE } from "./paths";
-import { has, isOpt, live, say, sends, textAfter, unknownProgram, v, type Verdict } from "./verdict";
+import { readOptions, readValues } from "./reads";
+import { has, isOpt, live, say, sends, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
 import { type Where } from "./types";
 
 /** A link gh would follow to a host other than GitHub's own, or a repository named with its host (`-R host/owner/repo`):
@@ -22,6 +24,16 @@ export function gh(words: string[], where: Where): Verdict {
   if (has(words, "--web", "-w")) return unknownProgram("gh");
   const text = textAfter(words, ["-t", "--title", "-b", "--body", "-m", "--message", "--subject", "-q", "--jq", "--template"]);
   const reads = ["list", "view", "status", "checks", "diff"];
+  /** A read, by its own list of options (item 234, `reads.ts`): any other asks. gh's `--jq` is gojq given gh's environment
+   *  (go-gh's `pkg/jq`, `WithEnvironLoader`), so a filter with `$ENV` or `env` prints every key gh was started with, as
+   *  printenv does. */
+  const look = (r: Verdict): Verdict => {
+    const key = area === "status" ? "gh status" : `gh ${area} ${act}`;
+    const args = words.slice(area === "status" ? 2 : 3);
+    if (readValues(key, args, "-q --jq").some(printsEnv)) return thisMac();
+    return readOptions(key, args) ? r : unknownProgram("gh");
+  };
+  const history = () => look(v("read", say("kit.say.history")));
   switch (area) {
     case "pr":
       if (act === "create") {
@@ -36,20 +48,22 @@ export function gh(words: string[], where: Where): Verdict {
       if (act === "merge") return live();
       // it checks out the request's branch (item 120)
       if (act === "checkout") return v("change", say("kit.say.change"), head, { moves: true });
-      return reads.includes(act ?? "") ? v("read", say("kit.say.history")) : sends();
+      return reads.includes(act ?? "") ? history() : sends();
     case "repo":
       if (act === "clone") return v("change", say("kit.say.change"), head, { moves: true });
-      return ["view", "list"].includes(act ?? "") ? v("read", say("kit.say.history")) : sends();
+      return ["view", "list"].includes(act ?? "") ? history() : sends();
     case "release":
-      return ["list", "view"].includes(act ?? "") ? v("read", say("kit.say.history")) : live();
+      return ["list", "view"].includes(act ?? "") ? history() : live();
     case "workflow":
-      return ["list", "view"].includes(act ?? "") ? v("read", say("kit.say.history")) : live();
+      return ["list", "view"].includes(act ?? "") ? history() : live();
     case "run":
     case "issue":
+      return reads.includes(act ?? "") ? look(v("read", say("kit.say.history"), undefined, { text })) : sends();
     case "search":
-      return reads.includes(act ?? "") || area === "search" ? v("read", say("kit.say.history"), undefined, { text }) : sends();
+      // the five searches gh 2.103.3 has; any other word is not one
+      return ["code", "commits", "issues", "prs", "repos"].includes(act ?? "") ? look(v("read", say("kit.say.history"), undefined, { text })) : unknownProgram("gh");
     case "status":
-      return v("read", say("kit.say.history"));
+      return history();
     default:
       return unknownProgram("gh");
   }
