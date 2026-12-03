@@ -21,7 +21,8 @@ test.beforeEach(async ({ page }) => {
     localStorage.removeItem("manut.editor");
     (window as any).__manutBranches = { [root]: "main" };
     (window as any).__manutLaneFolder = { "*": {
-      files: { paths: ["README.md", "logo.png", "src/main.ts", "other.bin"], cut: true },
+      // git's marks (item 255): the changed file is in `src`, so the tree opens that folder at first
+      files: { paths: ["README.md", "logo.png", "src/main.ts", "other.bin"], cut: true, marks: [{ path: "src/main.ts", mark: "modified" }, { path: "README.md", mark: "untracked" }] },
       contents: {
         "README.md": { path: "README.md", kind: "markdown", content: "# The shop\n\n**Ready**", cut: false },
         "logo.png": { path: "logo.png", kind: "image", content: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", cut: false },
@@ -39,7 +40,8 @@ test("Files reads masked text, Markdown, raster images and binary names; find tr
   await page.getByTestId("lane-chip-files").click();
   await expect(page.getByTestId("lane-files-cut")).toBeVisible();
   const list = page.getByTestId("lane-files-list");
-  await list.getByRole("button", { name: "src/main.ts", exact: true }).click();
+  const row = (path: string) => list.locator(`[data-path="${path}"]`);
+  await row("src/main.ts").click();
   await expect(page.getByTestId("lane-file-text")).toContainText("••••");
   await expect(page.getByTestId("lane-file-text")).not.toContainText(KEY);
   await expect(page.getByTestId("lane-file-cut")).toBeVisible();
@@ -47,11 +49,11 @@ test("Files reads masked text, Markdown, raster images and binary names; find tr
   await expect(page.getByTestId("lane-file-view").locator("textarea, input, [contenteditable=true]")).toHaveCount(0);
   await page.getByTestId("lane-file-editor").click();
   await expect.poll(() => page.evaluate(() => (window as any).__manutSessionCalls.filter((c: any) => c.op === "editor").at(-1))).toMatchObject({ editor: "vscode", file: "src/main.ts", cwd: expect.stringContaining("/.manut/lanes/") });
-  await list.getByRole("button", { name: "README.md", exact: true }).click();
+  await row("README.md").click();
   await expect(page.getByTestId("lane-file-markdown").getByRole("heading", { name: "The shop" })).toBeVisible();
-  await list.getByRole("button", { name: "logo.png", exact: true }).click();
+  await row("logo.png").click();
   await expect(page.getByTestId("lane-file-image")).toHaveAttribute("src", /^data:image\/png;base64,/);
-  await list.getByRole("button", { name: "other.bin", exact: true }).click();
+  await row("other.bin").click();
   await expect(page.getByTestId("lane-file-binary")).toContainText("Binary file");
   await page.getByTestId("lane-files-query").fill("--help");
   await page.getByTestId("lane-files-query").press("Enter");
@@ -83,4 +85,79 @@ test("Quick open uses the palette, keeps recent opens first, reveals a hidden pa
   await page.keyboard.press(`${mod}+Alt+o`);
   await expect(page.getByTestId("palette")).toBeVisible();
   await input.press("Escape");
+});
+
+// The tree and git's marks (item 255)
+test("Files is a tree: the folder with a change is open, git's marks sit beside the changed files, and the keyboard walks it", async ({ page }) => {
+  await lane(page);
+  await page.getByTestId("lane-chip-files").click();
+  const tree = page.getByTestId("lane-files-list");
+  await expect(tree).toHaveAttribute("role", "tree");
+  const row = (path: string) => tree.locator(`[data-path="${path}"]`);
+  // the folder that holds a change is open without a press, and a mark is a letter for the eye and a word for a screen reader
+  await expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  await expect(row("src/main.ts")).toHaveAttribute("aria-level", "2");
+  await expect(row("src/main.ts").locator(".ft-mark")).toHaveText("M");
+  await expect(row("src/main.ts")).toContainText("Modified");
+  await expect(row("README.md").locator(".ft-mark")).toHaveText("U");
+  await expect(row("README.md")).toContainText("Untracked");
+  await expect(row("logo.png").locator(".ft-mark")).toHaveCount(0);
+  // folders come first, then the files with no regard to letter case
+  expect(await tree.locator("[data-path]").evaluateAll((els) => els.map((e) => e.getAttribute("data-path")))).toEqual(["src", "src/main.ts", "logo.png", "other.bin", "README.md"]);
+  // one row is in the tab order, and the arrows move from it
+  await expect(tree.locator('[tabindex="0"]')).toHaveCount(1);
+  await row("src").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(row("src/main.ts")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(row("src")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  // shut, the folder is a row of its own, and says in a dot and in words that a change is inside
+  await expect(row("src")).toHaveAttribute("aria-expanded", "false");
+  await expect(row("src/main.ts")).toHaveCount(0);
+  await expect(row("src")).toHaveAttribute("data-mark", "modified");
+  await expect(row("src").locator(".ft-dot")).toHaveCount(1);
+  await expect(row("src")).toContainText("Has changes inside");
+  await page.keyboard.press("ArrowRight");
+  await expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(row("src/main.ts")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(row("README.md")).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(row("src")).toBeFocused();
+  // Enter on a file opens it, and its row says it is the open one
+  await row("README.md").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("lane-file-markdown").getByRole("heading", { name: "The shop" })).toBeVisible();
+  await expect(row("README.md")).toHaveAttribute("aria-selected", "true");
+});
+
+test("when git could not say which files changed, Files says so in words and marks nothing", async ({ page }) => {
+  await lane(page);
+  await page.getByTestId("lane-chip-files").click();
+  const tree = page.getByTestId("lane-files-list");
+  await expect(tree.locator("[data-mark]").first()).toBeVisible();
+  await expect(page.getByTestId("lane-files-marks-unread")).toHaveCount(0);
+  await page.evaluate(() => { (window as any).__manutLaneFolder["*"].files.marks = null; });
+  await page.getByTestId("lane-files").getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByTestId("lane-files-marks-unread")).toHaveText("Git could not say which files changed, so none are marked.");
+  await expect(tree.locator("[data-mark]")).toHaveCount(0);
+  await expect(tree.locator('[data-path="README.md"]')).toBeVisible();
+});
+
+test("a long list is drawn 200 rows at a time, and says how many are left", async ({ page }) => {
+  await page.evaluate(() => {
+    const paths = Array.from({ length: 300 }, (_, i) => `f${String(i).padStart(3, "0")}.txt`);
+    (window as any).__manutLaneFolder["*"].files = { paths, cut: false };
+  });
+  await lane(page);
+  await page.getByTestId("lane-chip-files").click();
+  const tree = page.getByTestId("lane-files-list");
+  await expect(tree.locator("[data-path]")).toHaveCount(200);
+  const more = page.getByTestId("lane-files-more");
+  await expect(more).toHaveText("Show more (100 left)");
+  await more.click();
+  await expect(tree.locator("[data-path]")).toHaveCount(300);
+  await expect(more).toHaveCount(0);
 });
