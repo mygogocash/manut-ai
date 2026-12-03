@@ -1433,8 +1433,12 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         // and git said it made the folder: the only sign of that git gives, so only then is a folder taken back by force
         // ([`undo_make`])
         let made = matches!(&ran, Ok(r) if r.code == Some(0));
-        // a step after the checkout may fail the command (or a slow one be stopped): what matters is whether the folder is
-        // there, on the lane's branch
+        let err = match &ran {
+            Ok(r) => tasks::error_line(&r.err),
+            Err(e) => e.clone(),
+        };
+        // a step after git's own checkout may fail the command (or a slow one be stopped): what matters is whether the folder
+        // is there, on the lane's branch. A lane that starts empty is checked out here only once git said it made the folder
         if !refused && git_branch::branch(&wt) == *name {
             // Item 235: a workflow's project checked again now that git has made the lane's folder, which is still empty, and
             // with it the repository the lane's record names
@@ -1458,9 +1462,17 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             }
             let mut sparse_error = String::new();
             if empty_first {
+                // git did not say it made the folder: it failed, or was stopped, and a folder on the lane's branch is in the
+                // lane's place all the same. The checkout is a `reset --hard`, which writes the branch's files over whatever
+                // the folder holds, and this folder is not shown to be this call's, so nothing is written in it: it stays with
+                // its record, as one [`undo_make`] keeps, and git's own line says why. git itself takes back a folder it could
+                // not finish making without a checkout, unless it was stopped (CodeRabbit on #280)
+                if !made {
+                    return Err(err);
+                }
                 if let Err(e) = check_out_lane(&git, &wt, start).map(|error| sparse_error = error) {
-                    // the folder, its branch and its record were made a moment ago and hold nothing of anyone's, once git said
-                    // it made the folder ([`undo_make`])
+                    // the folder git said it made, its branch and its record were made a moment ago and hold nothing of
+                    // anyone's ([`undo_make`])
                     if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before, made) {
                         let _ = fs::remove_file(&rec_path);
                     }
@@ -1475,10 +1487,6 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             let left = git.changed(cwd).unwrap_or(0).saturating_sub(brought.counted);
             return Ok(Made { branch: name.clone(), base, dir: dir.to_string_lossy().into_owned(), worktree: wt_s, left, from, local, config: brought.files, stayed: brought.stayed, sparse_error });
         }
-        let err = match &ran {
-            Ok(r) => tasks::error_line(&r.err),
-            Err(e) => e.clone(),
-        };
         // another process made the branch or the folder first, so the record goes and the next name is tried. A folder that
         // appeared in the way is not git's to have made, but git had made the branch by then: that one goes again, while it is
         // still at the commit this try used and was not there before. Whatever else has that name is someone else's. git's
@@ -1894,14 +1902,19 @@ pub(crate) mod tests {
         d.canonicalize().unwrap()
     }
 
-    /// Runs git in `dir` for a test's setup, with an identity so a commit works on a machine that has none.
+    /// Runs git in `dir` for a test's setup, with an identity so a commit works on a machine that has none. A repository it
+    /// makes keeps its refs as files whatever the machine's own default (`GIT_DEFAULT_REF_FORMAT`, `init.defaultRefFormat`):
+    /// tests write a branch's ref or its lock beside it, and the shell reads a folder's branch from its `HEAD` file, which a
+    /// repository kept in reftable leaves as a stand-in (CodeRabbit on #280). A git without that choice ignores the setting.
     pub(crate) fn sh(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+            .args(["-c", "init.defaultRefFormat=files"])
             .args(args)
             .current_dir(dir)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_DEFAULT_REF_FORMAT")
             .output()
             .expect("git runs");
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -3298,8 +3311,10 @@ pub(crate) mod tests {
     /// holds the lock of the lane's branch), and in that moment another process has put a worktree in the lane's place. git
     /// gives no sign of which folder it made but its command ending well, so after it failed a folder there is never taken
     /// back by force: a worktree of the project's own on another branch stays with its work, and so does one of another
-    /// repository on the lane's branch, which a workflow's lane then finds is not its project's. The record stays with each,
-    /// for the person to see.
+    /// repository on the lane's branch, which a workflow's lane then finds is not its project's. Nor is anything written in
+    /// such a folder: a worktree of the project's own on the lane's branch, put there just after git failed, keeps the change
+    /// to its file, which a workflow lane's checkout (a `reset --hard`) would write over. The record stays with each, for the
+    /// person to see.
     #[cfg(unix)]
     #[test]
     fn a_folder_in_a_lanes_place_after_git_failed_otherwise_is_never_removed_by_force() {
@@ -3309,24 +3324,40 @@ pub(crate) mod tests {
         let record = home.join(".manut/lanes/web-app/nightly.json");
         let lock = d.join(".git/refs/heads/kit/nightly.lock");
         let workflow = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
-        for (theirs, branch, start) in [(&d, "theirs", &Start::default()), (&other, "kit/nightly", &workflow)] {
+        // whose worktree is put in the lane's place, on which branch, for which lane, at which step, and the lane's branches the
+        // project has after
+        let cases = [
+            (&d, "theirs", &Start::default(), "claimed", ""),
+            (&other, "kit/nightly", &workflow, "claimed", ""),
+            (&d, "kit/nightly", &workflow, "added", "kit/nightly"),
+        ];
+        for (theirs, branch, start, when, left) in cases {
             fs::create_dir_all(lock.parent().unwrap()).unwrap();
             fs::write(&lock, "").unwrap();
-            let (tt, ww, bb) = (theirs.clone(), wt.clone(), branch.to_string());
+            let (tt, ww, bb, ll) = (theirs.clone(), wt.clone(), branch.to_string(), lock.clone());
             between::set(Some(Box::new(move |step, _| {
-                if step == "claimed" {
-                    sh(&tt, &["worktree", "add", "-q", "--no-checkout", "-b", &bb, &ww.to_string_lossy()]);
-                    fs::write(ww.join("theirs.txt"), "theirs\n").unwrap();
+                if step == when {
+                    let ws = ww.to_string_lossy().into_owned();
+                    let mut add = vec!["worktree", "add", "-q"];
+                    if when == "claimed" {
+                        add.push("--no-checkout");
+                    } else {
+                        // git has failed at the lock by now, which goes, so this other process makes the lane's branch itself
+                        fs::remove_file(&ll).unwrap();
+                    }
+                    add.extend(["-b", bb.as_str(), ws.as_str()]);
+                    sh(&tt, &add);
+                    fs::write(ww.join("a.txt"), "theirs\n").unwrap();
                 }
             })));
             let got = make_with(&home, &d, &names(&["kit/nightly"]), start);
             between::set(None);
-            fs::remove_file(&lock).unwrap();
-            let what = format!("{theirs:?}");
+            let _ = fs::remove_file(&lock);
+            let what = format!("{theirs:?} at {when}");
             assert!(got.is_err(), "{what}: {got:?}");
-            assert_eq!(fs::read_to_string(wt.join("theirs.txt")).unwrap(), "theirs\n", "{what}: their work went");
+            assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "theirs\n", "{what}: their work went");
             assert!(record.exists(), "{what}: the record went though the folder stayed");
-            assert_eq!(sh(&d, &["branch", "--list", "kit/*"]), "", "{what}");
+            assert_eq!(sh(&d, &["for-each-ref", "--format=%(refname:short)", "refs/heads/kit/"]), left, "{what}");
             fs::remove_file(&record).unwrap();
             sh(theirs, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
             sh(theirs, &["branch", "-D", branch]);

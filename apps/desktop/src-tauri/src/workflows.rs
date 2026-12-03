@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -268,6 +269,13 @@ const ALLOWED_MAX: usize = 200;
 const ALLOW_BYTES: u64 = 1024 * 1024;
 /// One change to the record at a time, so two presses never lose each other's allowance.
 static ALLOW_WRITING: Mutex<()> = Mutex::new(());
+/// The lock file beside the record, which every change to the record holds too ([`allow_turn`]). Two of the app's processes on
+/// one home (a second copy started other than from its icon, or two builds of the app) each read the record, change it and
+/// write it whole, so without it one could write back an allowance the other had just stopped (CodeRabbit on #280). Reading
+/// needs no lock: the record is always replaced whole, never written in place.
+const ALLOW_LOCK: &str = "workflow-allow.lock";
+/// How long a change waits while another process changes the record, which takes it a moment.
+const ALLOW_WAIT: Duration = Duration::from_secs(5);
 
 /// What the person allowed for one file (the page's `src/workflows/allow.ts` reads the same shape).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +350,34 @@ fn save(home: &Path, all: BTreeMap<String, Allowance>) -> Result<(), &'static st
     crate::lane_land::write_private(&p, &bytes).map_err(|_| "allow_store")
 }
 
+/// The record's lock file ([`ALLOW_LOCK`]), locked until the answer is dropped, after waiting at most `wait` for another process
+/// to let go of it. The lock is the system's on the open file (`flock`, or `LockFileEx` on Windows), so it goes with the process
+/// however that ends. The file is made in the app's folder as [`save`] makes the record, and never opened through a link.
+/// Err(`allow_store`) when it cannot be had in time: the record is then not changed.
+fn allow_turn(home: &Path, wait: Duration) -> Result<fs::File, &'static str> {
+    lane::own_dir(&home.join(".manut")).map_err(|_| "allow_store")?;
+    let p = home.join(".manut").join(ALLOW_LOCK);
+    if fs::symlink_metadata(&p).is_ok_and(|m| !m.is_file()) {
+        return Err("allow_store");
+    }
+    let mut open = fs::OpenOptions::new();
+    open.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = open.open(&p).map_err(|_| "allow_store")?;
+    let until = Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => return Err("allow_store"),
+        }
+    }
+}
+
 /// One workflow file's text, as [`read`] would list it now; None when it would list the file with a reason, or not at all.
 fn read_text(home: &Path, name: &str) -> Option<String> {
     let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
@@ -367,6 +403,7 @@ pub fn allow(home: &Path, file: &str, digest: &str, written: &str, at: u64) -> R
     let real = project(home, written)?;
     let a = Allowance { digest: digest.to_string(), project: real, at };
     let _turn = ALLOW_WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = allow_turn(home, ALLOW_WAIT)?;
     let mut all = allowances(home)?;
     all.insert(file.to_string(), a.clone());
     save(home, all)?;
@@ -376,6 +413,7 @@ pub fn allow(home: &Path, file: &str, digest: &str, written: &str, at: u64) -> R
 /// "Stop allowing": `file` is not allowed again until the person allows it again. A file with no allowance changes nothing.
 pub fn disallow(home: &Path, file: &str) -> Result<(), &'static str> {
     let _turn = ALLOW_WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = allow_turn(home, ALLOW_WAIT)?;
     let mut all = allowances(home)?;
     if all.remove(file).is_none() {
         return Ok(());
@@ -752,6 +790,66 @@ mod tests {
         assert_eq!(save(&h2.0, BTreeMap::new()), Err("allow_store"));
         assert_eq!(std::fs::read_to_string(real.join(ALLOW_FILE)).unwrap(), one(5));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// What the record held while `other` held its lock and `change` ran beside it, and what `change` answered once the lock
+    /// was let go of.
+    fn while_held(other: &fs::File, home: &Path, change: impl FnOnce() -> Result<(), &'static str> + Send + 'static) -> (BTreeMap<String, Allowance>, Result<(), &'static str>) {
+        other.lock().unwrap();
+        let changing = std::thread::spawn(change);
+        std::thread::sleep(Duration::from_millis(300));
+        let meanwhile = allowances(home).unwrap();
+        other.unlock().unwrap();
+        (meanwhile, changing.join().unwrap())
+    }
+
+    /// Item 235 (CodeRabbit on #280): every change to the record holds the lock file beside it, as another of the app's
+    /// processes on the same home does while it changes the record, so neither writes back what the other has just changed.
+    /// While another holds the lock (here a second open of the file, which `flock` and `LockFileEx` count as another holder),
+    /// Allow and Stop allowing change nothing, and once it is let go of each makes its change. One that cannot have the lock
+    /// within its wait changes nothing, and the lock file is never opened through a link.
+    #[test]
+    fn a_change_to_the_record_waits_while_another_process_holds_its_lock() {
+        use crate::lane::tests::repo;
+        let Some((home, web)) = repo("wf-allow-lock") else {
+            eprintln!("git is not installed: not run");
+            return;
+        };
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let text = serde_json::json!({ "name": "Nightly", "project": s(&web), "agent": "claude", "steps": ["Run the tests."] }).to_string();
+        let d = put(&home, "nightly.json", &text);
+        lane::own_dir(&home.join(".manut")).unwrap();
+        let lock = home.join(".manut").join(ALLOW_LOCK);
+        let other = fs::OpenOptions::new().read(true).write(true).create(true).open(&lock).unwrap();
+
+        let (h, w) = (home.clone(), s(&web));
+        let (meanwhile, allowed) = while_held(&other, &home, move || allow(&h, "nightly.json", &d, &w, 7).map(|_| ()));
+        assert_eq!(meanwhile, BTreeMap::new(), "Allow wrote while another process held the lock");
+        assert_eq!(allowed, Ok(()));
+        assert!(allowances(&home).unwrap().contains_key("nightly.json"));
+        let h = home.clone();
+        let (meanwhile, stopped) = while_held(&other, &home, move || disallow(&h, "nightly.json"));
+        assert!(meanwhile.contains_key("nightly.json"), "Stop allowing wrote while another process held the lock");
+        assert_eq!(stopped, Ok(()));
+        assert_eq!(allowances(&home), Ok(BTreeMap::new()));
+
+        // a lock held past the wait: given up, so nothing is changed
+        other.lock().unwrap();
+        assert_eq!(allow_turn(&home, Duration::from_millis(50)).err(), Some("allow_store"));
+        other.unlock().unwrap();
+        drop(other);
+
+        // a link in the lock file's place: not opened, and nothing is made where it leads
+        #[cfg(unix)]
+        {
+            let planted = home.join("planted.lock");
+            fs::remove_file(&lock).unwrap();
+            std::os::unix::fs::symlink(&planted, &lock).unwrap();
+            assert_eq!(allow_turn(&home, ALLOW_WAIT).err(), Some("allow_store"));
+            assert_eq!(disallow(&home, "nightly.json"), Err("allow_store"));
+            assert!(fs::symlink_metadata(&planted).is_err(), "a file was made through the link");
+        }
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

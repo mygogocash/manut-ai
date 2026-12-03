@@ -3290,7 +3290,10 @@ is not exactly an allowance, allows nothing.
 **Where it is kept (item 235).** In the shell's own file, `~/.manut/workflow-allow.json` (`workflows.rs` `allowances`, `allow`,
 `disallow`; commands `workflows_allowed`, `workflows_allow`, `workflows_disallow`), beside the workflows folder, as item 145
 keeps lane scripts' allowances: written whole (beside it first, then moved over it), readable by this account only, never read or
-written through a link, at most 200 files, the oldest going first. Only the shell writes it, and only what it checked itself:
+written through a link, at most 200 files, the oldest going first. Each change holds a lock on a file beside it
+(`workflow-allow.lock`, `workflows.rs` `allow_turn`), so two of the app's processes on one home never write back an allowance
+the other has just stopped (CodeRabbit on #280); a change that cannot have it within 5 seconds changes nothing and answers
+`allow_store`. Only the shell writes it, and only what it checked itself:
 Allow sends the file's name, the digest of the text the card drew and the project as the file names it, and the shell reads the
 file again, hashes it, checks the project and keeps its real path, so a script in the page can ask for an allowance but cannot
 write one of its own making. A run asks the shell for the record each time, after it holds its place; a record the shell cannot
@@ -3338,7 +3341,12 @@ still there (CodeRabbit on #280). And a folder git refuses as already there, put
 moment before git ran, is neither taken as the lane nor taken back, even on the lane's branch: git's own last line says so
 (`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters. A folder in
 the lane's place is taken back by force only when git said it made it, its `worktree add` having ended well (`undo_make`):
-after git failed otherwise, or was stopped, the folder stays with its record, listed for the person to see and remove.
+after git failed otherwise, or was stopped, the folder stays with its record, listed for the person to see and remove. Nor is
+anything written in it: a lane that starts empty (a workflow's, a sparse one, or one made with nobody there) is checked out only
+once git said it made the folder, since the checkout is a `reset --hard` that writes the branch's files over whatever the folder
+holds, and a worktree another process put there on the lane's branch would lose its changes (CodeRabbit on #280). The lane is
+then not made, and git's own line says why. With `--no-checkout`, git takes back by itself a folder it could not finish making,
+so only a git the app stopped leaves one of its own there (git's `builtin/worktree.c`).
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3498,8 +3506,9 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   with no record, when git will not delete it: a record there would name that folder, which is not the lane's, so the page
   would list someone else's folder as a lane. git's only signs of which folder it made are its refusal and its command ending
   well. So a folder another process puts in the lane's place in the moment git fails for another reason before it looks at
-  the folder (the branch's lock held, say) is never removed: it stays with its record, listed as the lane, and one on the
-  lane's branch is taken as the lane, as a folder git was stopped while making is. A folder git did make before it failed or
+  the folder (the branch's lock held, say) is never removed: it stays with its record, listed as the lane. One on the lane's
+  branch is taken as the lane when git checks the lane out itself, as a folder git was stopped while making is; a lane that
+  starts empty is then not made, and nothing is written in the folder. A folder git did make before it failed or
   was stopped stays the same way, for the person to remove, rather than being taken back. A post-checkout hook whose last
   line is git's refusal is taken at its word, which leaves the folder git made with no record. A git older than 2.43, without
   `show-ref --exists`, has a branch missing only when `rev-parse` cannot find it and no loose ref of its name is there; a
