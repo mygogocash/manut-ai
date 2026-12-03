@@ -98,6 +98,9 @@ const TABLE: Record<string, Row[]> = {
     ["git version --build-options", "alone"],
     ["git clean -n -d", "alone"],
     ["git archive --format=tar HEAD", "alone"],
+    ["git shortlog -sn --group=author", "alone"],
+    ["git branch --format='%(refname:short)'", "alone"],
+    ["git log -m -p --first-parent", "alone"],
     // a program the person's settings name for a diff (`diff.external`, a driver's textconv) or a signature (gpg)
     ["git log -p --ext-diff", "ask"],
     ["git show --ext-diff HEAD", "ask"],
@@ -112,6 +115,14 @@ const TABLE: Record<string, Row[]> = {
     ["git log --format='%h %G?'", "ask"],
     ["git log --pretty=format:%GK", "ask"],
     ["git show -s --format=%GS HEAD", "ask"],
+    // shortlog's `--group=format:` takes a log's format, and a branch or a tag listing's `--format` for-each-ref's
+    // `%(signature)` atoms, each of which checks a signature with gpg
+    ["git shortlog -sn --group=format:%GK", "ask"],
+    ["git branch --format='%(signature:grade) %(refname:short)'", "ask"],
+    ["git tag -l --format='%(signature)'", "ask"],
+    // a merge redone, which runs the merge driver the person's settings name for a file (`merge.<driver>.driver`)
+    ["git log -p --remerge-diff", "ask"],
+    ["git log --diff-merges=remerge -p", "ask"],
     // `core.alternateRefsCommand` is run for the alternates' refs
     ["git log --alternate-refs", "ask"],
     // a browser, a manual page viewer or info, each a program `git help` starts
@@ -206,8 +217,9 @@ const TABLE: Record<string, Row[]> = {
     ["kubectl get pods --output=go-template-file=/Users/fon/.ssh/id_rsa", "ask"],
     ["kubectl get pods -o go-template-file --template=k8s/t.tmpl", "ask"],
     ["kubectl get pods -o jsonpath-file=k8s/q.txt", "ask"],
-    // Secret values in the diff
+    // Secret values in the diff, and a kustomization's remote bases, fetched from whatever address its file names
     ["kubectl diff -f k8s/web.yaml --show-secrets", "ask"],
+    ["kubectl diff -k k8s/overlays/prod", "ask"],
     // a kubelet's certificate not checked, another identity, a key on the line, the API server's certificate not checked,
     // the requests and responses logged
     ["kubectl logs web --insecure-skip-tls-verify-backend", "ask"],
@@ -260,6 +272,8 @@ const TABLE: Record<string, Row[]> = {
     ["helm template web ./chart --kube-token=abc123", "ask"],
     ["helm lint ./chart --set-file key=a.txt", "ask"],
     ["helm list --frobnicate", "ask"],
+    // the release's name is rendered with every function of sprig, `env` among them, and printed in what it renders
+    ["helm template ./chart --name-template '{{ env \"HOME\" }}'", "ask"],
   ],
 };
 
