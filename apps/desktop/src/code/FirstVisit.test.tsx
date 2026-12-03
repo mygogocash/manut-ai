@@ -474,16 +474,18 @@ describe("provider states and words", () => {
 
   it("has the fourth card's and the row's words in every language, each in its own and none an em-dash", () => {
     const keys = ["codevisit.view", "codevisit.viewHint", "codevisit.viewOwner", "codevisit.viewDeveloper", "codevisit.showCode", "codevisit.showCodeHint"] as const;
+    // The dash is spelled as an escape so that this file, which looks for one, holds none itself.
+    const emDash = "—";
     const english = keys.map((k) => t(k, undefined, "en"));
     for (const lang of ["ja", "ko", "zh"] as const) {
       keys.forEach((k, i) => {
         expect(t(k, undefined, lang), `${lang} ${k}`).not.toBe(english[i]);
-        expect(t(k, undefined, lang), `${lang} ${k}`).not.toContain("—");
+        expect(t(k, undefined, lang), `${lang} ${k}`).not.toContain(emDash);
       });
       // the pane's own names stay as the lane's pane writes them: Diff is English everywhere, and Kit is never translated
       expect(t("codevisit.viewHint", undefined, lang)).toContain("Diff");
       expect(t("codevisit.viewHint", undefined, lang)).toContain("Kit");
     }
-    for (const k of keys) expect(t(k, undefined, "en")).not.toContain("—");
+    for (const k of keys) expect(t(k, undefined, "en")).not.toContain(emDash);
   });
 });
