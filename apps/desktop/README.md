@@ -5,9 +5,9 @@ Manut AI's desktop app: Tauri 2 with a React 19 front end. It is a fork of **omh
 `NOTICE.md` carries their licence and says what the fork changed; `THIRD_PARTY_NOTICES.md` carries the notices of the
 fonts and terminal themes the app ships.
 
-This is the first pass of the fork: the app copied in, renamed, cut loose from Hermes, and restyled with the design
-tokens. The screens are still omher's (a list of bots, a chat, terminals, tasks). Turning them into Manut AI's
-screens is the next pass.
+The first pass of the fork copied the app in, renamed it, cut it loose from Hermes and restyled it with the design
+tokens. The pages have since been rebuilt from the design canvas, one at a time (Home, Needs you, Team, Customize,
+Artifacts, History and Settings). The Code page keeps the fork's sessions and terminals, with lanes and review added.
 
 ## Run it
 
