@@ -26,8 +26,28 @@ const MAX_DRAFT = 20_000;
  *  description (4 KiB), a title and a link is about 21,000 characters. A longer one (a template that repeats the description) is never
  *  cut, since the agent would then be sent less than the person's template says: that lane is not kept as waiting. */
 export const MAX_QUEUED_FIRST = 24_000;
+/** The most all the waiting issue lanes' messages may come to together. The snapshot is one write shared by every session, and a write the
+ *  browser refuses for size leaves the older snapshot in place for all of them, so what the queue adds is bounded: about fifty lanes of the
+ *  longest default message, or ten of the longest custom one. The lanes past it come back as the plain drafts they were before item 259. */
+export const MAX_QUEUED_TOTAL = 240_000;
 const MAX_QUEUED_PLACE = 9_999;
 const SESSION_ID = /^s\d{1,9}$/;
+
+let flusher: (() => void) | null = null;
+/** The boot says how to write the snapshot at once, once it is live (`resumeBoot.ts`). */
+export const onResumeFlush = (write: (() => void) | null): void => {
+  flusher = write;
+};
+/** Write the snapshot now, ahead of its usual short delay. The queue of issue lanes calls it at the two moments a lane's wait ends, so a
+ *  crash in that short delay neither starts a lane twice nor revives one the person closed (item 259). A write that fails is tried
+ *  again by the next change, as every write is. */
+export const flushResume = (): void => {
+  try {
+    flusher?.();
+  } catch {
+    /* the next change writes it */
+  }
+};
 
 export interface SavedMsg {
   id: string;
@@ -62,6 +82,10 @@ export interface SavedSession {
   draft?: boolean;
   /** A draft that was an issue lane waiting for its place (item 259): it comes back waiting, in its place, and starts when one frees. */
   queued?: SavedQueued;
+  /** An issue lane whose first turn was still running when the app closed, and which the terminal helper kept running (item 259): the
+   *  restart that takes it up again holds the place it held, so the issues waiting behind it do not start over this Mac's limit. Only
+   *  with `daemonKept`. */
+  placeHeld?: true;
   /** The terminal helper's name for the program its terminal ran, when the helper kept it (item 153f): the next page load takes
    *  that program up again when the helper still has it, and does what a restart always did when it does not. */
   daemon?: string;
@@ -210,6 +234,8 @@ function parseSession(v: unknown): SavedSession | null {
   if (v.open === "chat" || v.open === "terminal") out.open = v.open;
   if (v.failed === true) out.failed = true;
   if (v.resumeFailed === true && v.running !== true) out.resumeFailed = true;
+  // a place is held only by a lane that ran and that the helper kept: anything else could never be taken up again (item 259)
+  if (v.placeHeld === true && v.running === true && v.daemonKept === true) out.placeHeld = true;
   if (v.used === true) out.used = true;
   if (v.draft === true) {
     out.draft = true;

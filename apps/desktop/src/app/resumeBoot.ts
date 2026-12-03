@@ -6,7 +6,7 @@
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
-import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
+import { buildResume, onResumeFlush, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
 
 const DEBOUNCE_MS = 400;
 /** Kept until the next boot consumes it, including if the updater or app crashes during installation. */
@@ -36,7 +36,7 @@ function read(): ResumeSnap | null {
 }
 
 /** What the snapshot reads of the sessions store. */
-type SnapshotSessions = Pick<SessionsStore, "getState" | "chatKey" | "savedHelperRounds" | "savedTaskLane">;
+type SnapshotSessions = Pick<SessionsStore, "getState" | "chatKey" | "savedHelperRounds" | "savedTaskLane" | "savedPlaceHeld">;
 
 /** The snapshot of the app as it is now. The restart tests hand it a store and sessions of their own, as the page hands it the app's. */
 export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessions = getSessions()): ResumeSnap {
@@ -69,6 +69,8 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
         ...(r.status === "draft" ? { draft: true } : {}),
         // an issue lane still waiting for its place keeps its message, its name and its place, so the restart puts the queue back (item 259)
         ...((q) => (q ? { queued: q } : {}))(ss.savedTaskLane(r.id)),
+        // one the terminal helper keeps in its first turn holds its place again if the restart takes it up (item 259)
+        ...(ss.savedPlaceHeld(r.id) ? { placeHeld: true as const } : {}),
         ...(r.status === "failed" ? { failed: true } : {}),
         ...(r.resumeFailed && r.status === "exited" ? { resumeFailed: true } : {}),
         ...(r.used ? { used: true } : {}),
@@ -162,6 +164,8 @@ export function bootResume(): void {
   }
   void getStore().resumed.then(() => {
     live = true;
+    // the queue of issue lanes writes the snapshot ahead of its delay when a lane's wait ends (item 259)
+    onResumeFlush(saveResumeNow);
     getStore().subscribe(schedule);
     getSessions().subscribe(schedule);
     onDraftChange(schedule);

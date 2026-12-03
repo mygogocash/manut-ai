@@ -159,6 +159,18 @@ describe("resume snapshot", () => {
     expect(parseResume(JSON.stringify(buildResume(input(), T)))!.sessions[0].queued).toBeUndefined();
   });
 
+  it("keeps that an issue lane held its place, only on a lane that ran and that the terminal helper kept (item 259)", () => {
+    const held = { id: "s6", agent: "codex" as const, cwd: "/w/till", startedAt: T, view: "chat" as const, running: true, daemonKept: true, placeHeld: true as const };
+    const good = buildResume(input({ sessions: [held] }), T);
+    expect(parseResume(JSON.stringify(good))!.sessions[0].placeHeld).toBe(true);
+    const back = (s: Record<string, unknown>) => parseResume(JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], ...s }] }))!.sessions[0].placeHeld;
+    // a lane the helper does not keep, or one that was not running, can never be taken up again to hold the place
+    expect(back({ daemonKept: undefined })).toBeUndefined();
+    expect(back({ running: false })).toBeUndefined();
+    expect(back({ placeHeld: "yes" })).toBeUndefined();
+    expect(parseResume(JSON.stringify(buildResume(input(), T)))!.sessions[0].placeHeld).toBeUndefined();
+  });
+
   it("keeps the Helpers switch of a lane with a folder of its own, and of nothing else (item 102e)", () => {
     const lane = { name: "kit/promptpay-qr", base: "main", dir: "/h/.manut/lanes/web-app/promptpay-qr", worktree: "/h/.manut/lanes/web-app/promptpay-qr" };
     const good = buildResume(input({ sessions: [{ ...input().sessions[0], lane, helpers: true }] }), T);
