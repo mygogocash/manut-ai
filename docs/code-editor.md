@@ -3931,10 +3931,11 @@ put one plain line above a card, and never shortens it.
   read's `total` of 0 (`src/tasks/board.ts:42`). The list read asks for no head commit (`GH_BOARD`, `src-tauri/src/pulls.rs:50`), so
   it cannot say which head its checks belong to, and it stops at `BOARD_MAX`, so a request can be outside every list. The cache
   keeps one read time for the whole repository, which `notePulls` sets to now for the app's own note as well as for a list
-  (`src/tasks/pulls.ts:99`). `pulls.rs` reads the host's mergeability as conflicting or not (`conflict: up("mergeable") ==
-  "CONFLICTING"`, `pulls.rs:250`), so GitHub's `UNKNOWN`, which its schema lists beside `MERGEABLE` and `CONFLICTING`, reads as no
-  conflict. And a request's age is no stand-in for its head's: a request opened an hour ago and pushed to a minute ago has no checks
-  listed yet for its new head. Row 251g reads the request itself, with its head beside its checks.
+  (`src/tasks/pulls.ts:99`). `pulls.rs` reads the host's mergeability as conflicting or not
+  (`conflict: up("mergeable") == "CONFLICTING"`, `pulls.rs:250`), so GitHub's `UNKNOWN`, which its schema lists beside `MERGEABLE`
+  and `CONFLICTING`, reads as no conflict. And a request's age is no stand-in for its head's: a request opened an hour ago and
+  pushed to a minute ago has no checks listed yet for its new head. Row 251g reads the request itself, with its head beside its
+  checks.
 - **A switch changes no ask.** The step's flow belongs to the lane (`LaneTop`, keyed by the lane, `src/sessions/SessionView.tsx:304`)
   and is drawn in both views, so an open step or a waiting ask stays as it is when the view changes. Only leaving the lane takes a
   waiting ask back, as today.
