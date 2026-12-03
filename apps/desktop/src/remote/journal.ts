@@ -7,9 +7,11 @@
 // and never a guess. The channel does not say when a stream was cut short (packages/remote-channel/README.md), so these
 // cursors are how a phone learns what it missed.
 //
-// A journal covers a chat only while a phone watches it, and is closed when the last one stops; the next one opens under
-// a new id, which no earlier cursor matches, so a gap in watching never reads as continuity. Events are kept as they were
-// sent, already projected and masked (project.ts), in memory only, and at most 500 events or 1 MB a chat, as GoSpark's.
+// A journal covers a chat only while a phone watches or holds it, and is closed when the last one lets go; the next one
+// opens under a new id, which no earlier cursor matches, so a gap in watching never reads as continuity. A phone whose last
+// channel dropped holds its chats 15 minutes (serve.ts `HOLD_MS`, item 278a), so a redial within them is a replay rather
+// than the whole chat. Events are kept as they were sent, already projected and masked (project.ts), in memory only, and
+// at most 500 events or 1 MB a chat, as GoSpark's.
 
 export const MAX_EVENTS = 500;
 export const MAX_BYTES = 1024 * 1024;
