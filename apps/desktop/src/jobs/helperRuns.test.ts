@@ -52,6 +52,8 @@ describe("issues share the helper scheduler", () => {
     expect(t.starts.map((s) => s.mode)).toEqual(["ask", "ask", "ask"]);
     expect(t.inputs.flatMap((i) => i.input.kind === "send" ? [i.input.text] : [])).toEqual(ids.map((_, i) => `https://github.com/shop/till/issues/${i + 1}\n\n#${i + 1} Issue ${i + 1}\n\nBody ${i + 1} ••••\n\nWork on this issue.`));
     expect(ids.map((id) => t.ss.getState().list.find((r) => r.id === id)?.title)).toEqual(["#1 Issue 1", "#2 Issue 2", "#3 Issue 3"]);
+    // an issue's message holds its writer's words: posted rows, which the prompt history (item 248) never learns
+    for (const id of ids) expect(t.chat(id).items.find((i) => i.kind === "user")).toMatchObject({ text: expect.stringContaining("Work on this issue."), posted: true });
   });
 
   it("a helper's pending ask holds its place; issues wait, and closing a waiting draft cancels it", async () => {

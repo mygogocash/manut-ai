@@ -1444,7 +1444,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     set({ list: [r, ...state.list] });
     if (p.still) workflowStill.set(id, p.still);
     p.made?.(id);
-    const started = await start(id, p.first).finally(() => {
+    // the app sends a saved workflow's first step, with nobody at the box when it runs unattended: the prompt history never learns its row
+    const started = await start(id, p.first, undefined, [], undefined, true).finally(() => {
       unattended.delete(id);
       workflowStill.delete(id);
     });
@@ -2847,7 +2848,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     /** The Tasks actions enter 102h's shared scheduler and use the draft's existing start path. */
     queueTaskLane: (id: string, first: string, title: string) => runs.enqueueTask(id, async () => {
       try {
-        const ok = await start(id, first, undefined, [], taskStart);
+        // an issue's message holds its writer's words, which the prompt history must not carry into another chat's box
+        const ok = await start(id, first, undefined, [], taskStart, true);
         rename(id, title);
         return ok && rec(id)?.status === "running";
       } catch (e) {
