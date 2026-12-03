@@ -2629,8 +2629,9 @@ mod tests {
         crate::test_programs::write_program(&prog, body, 0o755);
         let mine = crate::providers::Stored { path: prog.to_string_lossy().into_owned(), ..Default::default() };
         let folder = crate::mcp_file::folder(&home);
+        // the message names no path: the folder is the made-up account's home, which is no business of a test's output either
         let lines = |p: &Path| -> Vec<String> {
-            assert!(wait_for(|| p.exists()), "{} never ran", p.display());
+            assert!(wait_for(|| p.exists()), "the stand-in never ran");
             std::fs::read_to_string(p).unwrap().lines().map(str::to_string).collect()
         };
         for mut s in test_backends() {
