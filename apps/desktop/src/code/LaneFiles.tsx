@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { maskSecrets } from "@manut/mask-secrets";
 import { t } from "../i18n";
 import { Markdown } from "../chat/parts/Markdown";
 import { getHost } from "../sessions/host";
@@ -13,6 +12,7 @@ import { FileEditor } from "./FileEditor";
 import { FileActions } from "./fileEdit";
 import { FileActionDialog } from "./FileActions";
 
+/** A file's view as the shell sent it: the shell masked it before it left (item 205), so it is drawn as it is. */
 export function ReadOnlyFile({ file }: { file: NonNullable<FilesState["file"]> }) {
   const safe = readFile(file);
   return <section className="lf-content" aria-label={t("files.readOnly")} data-testid="lane-file-view" data-code-editor>
@@ -22,7 +22,7 @@ export function ReadOnlyFile({ file }: { file: NonNullable<FilesState["file"]> }
     {safe.kind === "binary" ? <p data-testid="lane-file-binary">{t("files.binary")}</p>
       : safe.kind === "image" ? <img className="lf-image" src={safe.content} alt={safe.path} data-testid="lane-file-image" />
       : safe.kind === "markdown" ? <div className="md" data-testid="lane-file-markdown"><Markdown text={safe.content} /></div>
-      : <pre className="mono lf-text" data-testid="lane-file-text">{maskSecrets(safe.content)}</pre>}
+      : <pre className="mono lf-text" data-testid="lane-file-text">{safe.content}</pre>}
   </section>;
 }
 
@@ -70,7 +70,7 @@ function LaneFilesView(p: FilesViewProps) {
       {p.search.cut && <p role="status">{t("files.searchCut")}</p>}
       {!p.search.hits.length && <p>{t("files.noMatches")}</p>}
       <ul className="lf-list" aria-label={t("files.find")} data-testid="lane-files-results">{p.search.hits.map((h, i) => <li key={`${h.path}:${h.row}:${i}`}>
-        <button type="button" onClick={() => p.onPick(h.path)} className="lf-hit"><span className="mono">{h.path}:{h.row}</span><span>{maskSecrets(h.text)}</span></button>
+        <button type="button" onClick={() => p.onPick(h.path)} className="lf-hit"><span className="mono">{h.path}:{h.row}</span><span>{h.text}</span></button>
       </li>)}</ul>
     </> : <>
       {p.state.files && !paths.length && <p>{t("files.empty")}</p>}
