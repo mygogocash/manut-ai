@@ -17,7 +17,7 @@ async function rig(wrap: (socket: PhoneSocket) => PhoneSocket = (socket) => sock
   const door = new FakeLocalDoor();
   const h = macHarness({ localDoor: door.shell });
   await turnOn(h);
-  const road = roadPhone({ relay: h.relay.connectPhone, local: async (hostId) => wrap(await door.connectPhone(hostId)) });
+  const road = roadPhone({ relay: h.relay.connectPhone, local: (hostId) => wrap(door.connectPhone(hostId)) });
   expect(await h.remote.startPairing()).toBe(true);
   const view = h.remote.snapshot().pairing;
   if (view.phase !== "showing") throw new Error(view.phase);
@@ -272,8 +272,8 @@ describe("a request's wait", () => {
     let pushed = 0;
     session.sendRaw = async () => undefined;
     // an event every 10 ms and never an answer; a receive honours the time it is given, as the inbox does
-    session.receive = async (ms = 5_000) => {
-      if (ms < 10) throw new Error("no message");
+    session.receive = async (ms?: number) => {
+      if (ms === undefined || ms < 10) throw new Error("no message");
       await new Promise((resolve) => setTimeout(resolve, 10));
       pushed++;
       return pushed > 300 ? null : { t: "event", n: pushed };
