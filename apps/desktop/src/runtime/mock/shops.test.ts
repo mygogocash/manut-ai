@@ -7,8 +7,9 @@ import { setLang, t } from "../../i18n";
 import type { BridgeEvent, EventOf } from "../../lib/protocol";
 import { createStore, selectAsks, viewedShopName, type ApprovalItem } from "../../state/store";
 import { setForwarder } from "../../windows/holder";
+import { OWNER_CODE_LIFE_MS, OWNER_CODE_SHAPE } from "../ownerCode";
 import { MockHost, MockRuntime } from "./index";
-import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP } from "./shops";
+import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE } from "./shops";
 
 const T0 = 1_800_000_000;
 
@@ -211,5 +212,29 @@ describe("making a shop in Practice", () => {
     for (const name of ["One", "Two", "Three"]) expect((await make(rt, { name, ownerName: "Dao", template: null })).shop.id).toMatch(/^practice:made-/);
     expect(await refusal(make(rt, { name: "Four", ownerName: "Dao", template: null }))).toBe("too_many_shops");
     expect((await rt.request("shops.list", {})).shops).toHaveLength(5);
+  });
+});
+
+// The owner's link code in Practice (Settings › People): a pretend code in the shape of a real one that ends 15 minutes from now, with
+// no network and no account behind it, so a person can walk through asking for one without linking anything.
+describe("the link code in Practice", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("gives a pretend code in the shape of a real one, ending 15 minutes from now, and sends nothing", async () => {
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    const { rt } = await open();
+    const code = await rt.request("shops.ownerCode", {});
+    expect(code).toEqual({ code: PRACTICE_OWNER_CODE, expiresAt: T0 + OWNER_CODE_LIFE_MS / 1000 });
+    expect(OWNER_CODE_SHAPE.test(code.code)).toBe(true);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("is the person's own and not a shop's: it is given while Ran Pa Noi is shown, too", async () => {
+    const { rt } = await open();
+    await rt.request("shops.switch", { shop: HELPED_SHOP });
+    expect((await rt.request("shops.ownerCode", {})).code).toBe(PRACTICE_OWNER_CODE);
   });
 });

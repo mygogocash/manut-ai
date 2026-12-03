@@ -44,7 +44,7 @@ gap, or the owner row that collects the check or decision.
 
 ## Counts
 
-478 of the 745 features are done, 48 partly, 78 missing, 63 wait on the owner and 78 are left for later.
+479 of the 745 features are done, 48 partly, 77 missing, 63 wait on the owner and 78 are left for later.
 
 | Area | done | partly | missing | owner | later | All |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -59,9 +59,9 @@ gap, or the owner row that collects the check or decision.
 | Previews and simulators | 28 | 0 | 5 | 5 | 7 | 45 |
 | Workflows and webhooks | 16 | 1 | 7 | 2 | 2 | 28 |
 | Updates and release | 7 | 1 | 0 | 5 | 0 | 13 |
-| Accounts and shops | 8 | 1 | 7 | 4 | 3 | 23 |
+| Accounts and shops | 9 | 1 | 6 | 4 | 3 | 23 |
 | Accessibility and languages | 6 | 0 | 0 | 1 | 1 | 8 |
-| **All** | **478** | **48** | **78** | **63** | **78** | **745** |
+| **All** | **479** | **48** | **77** | **63** | **78** | **745** |
 
 ## Where documents disagree
 
@@ -769,9 +769,9 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A helper a shell's startup file leaves running is not listed as a command | missing | `docs/code-editor.md:3368` | unchecked | proposed 270 | Not seen in practice yet |
 | A long-lived sh -c an agent keeps for its own use is not listed as a command | missing | `docs/code-editor.md:3367` | unchecked | proposed 270 | A rule to tell it apart |
 | Commands an agent runs some other way than sh -c listed as running commands | missing | `docs/code-editor.md:2848` | `src-tauri/src/running.rs` walks sh -c under agents; other agents unchecked | proposed 270 | Readers for OpenCode, ACP agents and others |
-| Machines kept for a role | missing | `docs/t3code-parity.md:73` | no design in `docs/multi-machine.md`, nothing in `src/machines/` | proposed 278 | design first |
-| Open in an editor on another machine | missing | `docs/t3code-parity.md:79` | no editor opening in `src/machines/` | proposed 278 | design first |
-| Thread switching on a bad connection | missing | `docs/t3code-parity.md:40` | not designed in `docs/multi-machine.md` | proposed 278 | design first |
+| Machines kept for a role | missing | `docs/t3code-parity.md:73` | designed in `docs/multi-machine.md` (part 14, item 278), nothing in `src/machines/` | proposed 278 | 278e to 278g |
+| Open in an editor on another machine | missing | `docs/t3code-parity.md:79` | designed in `docs/multi-machine.md` (part 15, item 278), no editor opening in `src/machines/` | proposed 278 | 278h to 278k |
+| Thread switching on a bad connection | missing | `docs/t3code-parity.md:40` | designed in `docs/multi-machine.md` (part 13, item 278), not built | proposed 278 | 278a to 278d |
 | What keeps running shown inside an open session | missing | `docs/code-editor.md:3365` | `src/code/KitPanel.tsx:386` mounts the panel on the Code page only | proposed 270 | A panel in the session view |
 | A native iPhone app for the phone link, its push and a Live Activity | partly | row 111e (the owner, 3 Dec) | none merged (`feat/iphone-app`, `feat/iphone-push`) | 240, 241 in flight; 242 next; 243 owner; 244 later | the Mac side stays Settings › Sharing and access; Android after the iPhone (244) |
 | The preview from a machine, as pictures with Take control | partly | `docs/multi-machine.md`, `docs/t3code-parity.md:80-81` | `src/machines/Preview.tsx` | 108g, 108l | a lane's preview only, as pictures; video and other pages are in no design yet (`docs/multi-machine.md` has neither), so no row is proposed |
@@ -906,7 +906,6 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 
 | Feature | State | Promised at | Code | Row | Left |
 | --- | --- | --- | --- | --- | --- |
-| A shop's consent to cloud work | missing | `docs/turning-on.md:173`, `docs/pilot-api.md:3001-3002` | no desktop caller of `/v1/consent/cloud` | proposed 232 | the owner's words |
 | An email sign-in that matches no shop says why | missing | `docs/sign-in-options.md:83-86` | none | proposed 230 |  |
 | Connected: rename a member, change its face, add or remove a schedule | missing | `docs/runtime-adapter.md:166`, `:537` | `src/runtime/http/host.ts:1453-1459` answer `not_yet` | proposed 238 | API routes first; designed in `docs/connected-writes.md` (item 238), rows 238b, 238c and 238h |
 | Customize › Connections' left pane (the shop's channels and AI models), renaming a sign-in's site | missing | `docs/browser-control.md:820-889` (slice 3) | not in `ConnectionsPane.tsx` | proposed 276 | the channels wait on LINE (188) |
@@ -922,6 +921,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | The first run's channel step connects a channel | later | `src/onboarding/Onboarding.tsx:10-11` | the step asks which channel matters most | 188 | LINE is parked |
 | The keychain on Windows and Linux | later | `docs/runtime-adapter.md:1325` | none | 190 | no Windows runner in CI |
 | A shop the person helps at | done | `docs/runtime-adapter.md` | `src/pages/OwnersOnly.tsx` | 69 |  |
+| A shop's consent to cloud work | done | `docs/turning-on.md:156-160`, `docs/pilot-api.md:3013-3014` | `src/pages/ConsentPane.tsx`, `src/runtime/http/consent.ts`, `src-tauri/src/api_link.rs` (`PUT_PATHS`) | 232 | the one sentence said before it is taken back, and the link's words in Korean, Japanese and Chinese, wait on the owner (`docs/decisions/232-cloud-consent.md`) |
 | Customize › Connections: sign-ins and who may use them | done | `docs/browser-control.md` | `src/pages/ConnectionsPane.tsx` | 21, 40, 45; proposed 276 |  |
 | Delete the account in the app | done | `README.md:131` | `src/settings/DeleteAccount.tsx` | 124, 140 |  |
 | Offline cache, sealed at rest | done | `docs/runtime-adapter.md` | `src-tauri/src/shop_cache.rs`, `shop_cache_key.rs` | 60 |  |

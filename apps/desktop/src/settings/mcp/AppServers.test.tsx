@@ -73,7 +73,7 @@ afterEach(() => {
 
 describe("the section is off until its switch is on", () => {
   const page = (appServers?: ReactNode) =>
-    renderToString(<McpSkillsView list={null} project="" seen={{}} labels={{ claude: "Claude Code", codex: "Codex" }} onChoose={noop} onClear={noop} appServers={appServers} />);
+    renderToString(<McpSkillsView list={null} project="" seen={{}} labels={{ claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok" }} onChoose={noop} onClear={noop} appServers={appServers} />);
 
   it("draws nothing on a computer that never turned it on, and the page holding it shows none of it", () => {
     storage();

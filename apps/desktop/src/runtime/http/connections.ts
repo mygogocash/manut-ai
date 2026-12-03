@@ -143,6 +143,9 @@ export interface OwnerLink {
   /** A read or a write with `shop`'s own session (null: the sign-in), as every other request of that shop goes. */
   read(shop: string | null, path: string): Promise<ShopAnswer>;
   write(shop: string | null, path: string, body: unknown): Promise<ShopAnswer>;
+  /** A PUT with `shop`'s own session, never the sign-in's: the owner giving or withdrawing the shop's consent (consent.ts),
+   *  which is a shop's and no person's own. */
+  put(shop: string, path: string, body: unknown): Promise<ShopAnswer>;
   /** A write whose body crosses at most once: with `shop`'s session as it is held now, or the sign-in's without its second
    *  try after a 401. */
   writeOnce(shop: string | null, path: string, body: unknown): Promise<ShopAnswer>;

@@ -492,7 +492,7 @@ export class ApiSession {
    *  shop session has no refresh, and what a 401 from it means is shops.ts's to say. The token is sent only as the
    *  bearer, to this session's own origin, through `through` when it is given (registering this Mac for a shop goes
    *  through the shell's own command, as `writeVia` says) and this session's own `fetch` otherwise. */
-  async sendAs(bearer: string, method: "GET" | "POST", path: string, body?: unknown, through: FetchLike = this.fetch): Promise<Answer> {
+  async sendAs(bearer: string, method: "GET" | "POST" | "PUT", path: string, body?: unknown, through: FetchLike = this.fetch): Promise<Answer> {
     return answerOf(await this.send(method, path, bearer, body, this.origin, through));
   }
 
@@ -758,7 +758,7 @@ export class ApiSession {
   }
 
   private async send(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     bearer: string | null,
     body?: unknown,

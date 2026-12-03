@@ -38,9 +38,68 @@ describe("the shell's list of servers and skills", () => {
     expect(JSON.stringify(got)).not.toContain(SECRET);
   });
 
+  it("keeps a Codex plugin's server and skill with the plugin's name and nothing else it might carry", () => {
+    const got = readAgentConfig([
+      {
+        agent: "codex",
+        found: true,
+        servers: [{ name: "figma-bridge", from: "plugin", plugin: "figma", state: "on", command: SECRET, args: [SECRET], env: { K: SECRET } }],
+        skills: [{ name: "make-frame", from: "plugin", plugin: "figma", state: "on", folder: "make-frame", path: `/Users/me/${SECRET}` }],
+      },
+    ]);
+    expect(got).toEqual([
+      {
+        agent: "codex",
+        found: true,
+        servers: [{ name: "figma-bridge", from: "plugin", plugin: "figma", state: "on" }],
+        skills: [{ name: "make-frame", from: "plugin", plugin: "figma", state: "on", folder: "make-frame" }],
+      },
+    ]);
+    expect(JSON.stringify(got)).not.toContain(SECRET);
+  });
+
+  it("keeps Gemini CLI's and Grok's servers and skills as names, sources and states, the waiting ones too, and no folder", () => {
+    const got = readAgentConfig([
+      {
+        agent: "gemini",
+        found: true,
+        servers: [
+          { name: "u-alpha", from: "home", state: "ask", command: SECRET, args: [SECRET], env: { K: SECRET }, trust: "DO_NOT_TRUST" },
+          { name: "p-one", from: "project", state: "off", url: `https://x.example/?key=${SECRET}` },
+        ],
+        skills: [{ name: "p-skill", from: "project", state: "ask", path: `/Users/me/${SECRET}` }],
+      },
+      {
+        agent: "grok",
+        found: true,
+        servers: [{ name: "g-http", from: "home", state: "on", headers: { Authorization: SECRET } }],
+        skills: [{ name: "alpha-skill", from: "home", state: "off", path: `/Users/me/${SECRET}` }],
+      },
+    ]);
+    expect(got).toEqual([
+      {
+        agent: "gemini",
+        found: true,
+        servers: [
+          { name: "u-alpha", from: "home", state: "ask" },
+          { name: "p-one", from: "project", state: "off" },
+        ],
+        skills: [{ name: "p-skill", from: "project", state: "ask" }],
+      },
+      {
+        agent: "grok",
+        found: true,
+        servers: [{ name: "g-http", from: "home", state: "on" }],
+        skills: [{ name: "alpha-skill", from: "home", state: "off" }],
+      },
+    ]);
+    expect(JSON.stringify(got)).not.toContain(SECRET);
+  });
+
   it("leaves out what is not one: another agent, an unknown source or state, a name that is not one line", () => {
     const got = readAgentConfig([
-      { agent: "gemini", found: true, servers: [], skills: [] },
+      { agent: "opencode", found: true, servers: [], skills: [] },
+      { agent: "cursor-agent", found: true, servers: [], skills: [] },
       { agent: "codex", found: "yes", servers: [{ name: "a", from: "elsewhere", state: "on" }, { name: "b", from: "home", state: "maybe" }, { name: "\u0007", from: "home", state: "on" }, { name: `c\n${"x".repeat(100)}`, from: "home", state: "off" }, null], skills: "none" },
     ]);
     expect(got).toEqual([{ agent: "codex", found: false, servers: [{ name: `c${"x".repeat(79)}`, from: "home", state: "off" }], skills: [] }]);
