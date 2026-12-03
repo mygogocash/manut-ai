@@ -27,6 +27,7 @@ import { cn } from "./en/cn";
 import { codevisit } from "./en/codevisit";
 import { computer } from "./en/computer";
 import { conn } from "./en/conn";
+import { consent } from "./en/consent";
 import { cont } from "./en/cont";
 import { copy } from "./en/copy";
 import { ctl } from "./en/ctl";
@@ -206,6 +207,7 @@ export const en = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,
