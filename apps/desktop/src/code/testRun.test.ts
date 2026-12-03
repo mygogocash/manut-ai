@@ -482,6 +482,21 @@ describe("a test run's output", () => {
       expect(readTestOutput(`${prefixed("apps/api", MOCHA_PASS)}\n${prefixed("packages/format", MOCHA_DOCS_PASS)}`)).toEqual({ kind: "passed", passed: 6 });
       expect(readTestOutput(`${prefixed("apps/api", MOCHA_PASS)}\n${prefixed("packages/format", MOCHA_FAIL)}`)).toMatchObject({ kind: "failed", failed: 2, total: 9 });
     });
+
+    it("quotes a failure from the lines of its own package, though another package's lines came between its title and its message", () => {
+      const prefixed = (pkg: string, out: string): string[] => out.replace(/\n$/, "").split("\n").map((l) => `${pkg} test: ${l}`);
+      const api = prefixed("apps/api", MOCHA_FAIL);
+      const title = api.findIndex((l) => l.endsWith("       locks the amount into the QR:"));
+      expect(title).toBeGreaterThan(0);
+      // web's lines, between the api's title and the message under it, are no part of that message
+      const mixed = [...api.slice(0, title + 1), ...prefixed("apps/web", "    ✔ adds a QR\n    ✔ keeps the total"), ...api.slice(title + 1)].join("\n");
+      const read = readTestOutput(mixed);
+      expect(read).toMatchObject({ kind: "failed", failed: 2, total: 4, names: ["promptpay > locks the amount into the QR", 'promptpay > "before each" hook for "keeps the total"'] });
+      expect(read.kind === "failed" ? read.wrong : []).toEqual([
+        { name: "promptpay > locks the amount into the QR", lines: ["AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:", "'59.00' !== '590.00'", "+ expected - actual", "-59.00", "+590.00"] },
+        { name: 'promptpay > "before each" hook for "keeps the total"', lines: ["Error: connect ECONNREFUSED 127.0.0.1:5432"] },
+      ]);
+    });
   });
 
   describe("Playwright Test", () => {
@@ -819,6 +834,25 @@ describe("a test run's output", () => {
   });
 
   describe("deno 2.9.8, as it printed", () => {
+    /** `lines` as pnpm prints them when it runs a script in several packages at once: the package and the script before each line. */
+    const prefixed = (pkg: string, lines: string[]): string[] => lines.map((l) => `${pkg} test: ${l}`);
+    /** A failing test's entry under ERRORS: the name and where it was written, then what it said was wrong (one line, or several
+     *  split at `\n`), then the source line that ends the message. */
+    const entry = ([name, place, said]: [string, string, string]): string[] => [
+      `${name} => ${place}`,
+      ...said.split("\n").map((l, i) => (i === 0 ? `error: ${l}` : l)),
+      "",
+      "  throw new AssertionError(message);",
+      "        ^",
+      "    at file:///work/shop/x_test.ts:4:3",
+      "",
+    ];
+    /** One package's report of tests that failed: each under ERRORS with what was wrong, then each again under FAILURES, then the footer. */
+    const report = (...tests: [string, string, string][]): string =>
+      text("", " ERRORS ", "", ...tests.flatMap(entry), " FAILURES ", "", ...tests.map(([name, place]) => `${name} => ${place}`), "", `FAILED | 0 passed | ${tests.length} failed (13ms)`, "", "error: Test failed", "");
+    /** `report`'s lines as one package printed them under pnpm. */
+    const packaged = (pkg: string, out: string): string[] => prefixed(pkg, out.replace(/\n$/, "").split("\n"));
+
     it("reads a run that passed, with the downloads before it and a test ignored", () => {
       expect(read("deno-pass")).toEqual({ kind: "passed", passed: 2 });
       expect(read("deno-pass", false)).toEqual({ kind: "unknown", why: "exit" });
@@ -876,7 +910,6 @@ describe("a test run's output", () => {
 
     it("follows the ERRORS and FAILURES of each package on its own under pnpm --stream, so another package's summary ends none of the first's", () => {
       const name = "promptpay > locks the amount into the QR";
-      const prefixed = (pkg: string, lines: string[]): string[] => lines.map((l) => `${pkg} test: ${l}`);
       const a = prefixed("apps/a", fixture("deno-fail").replace(/\n$/, "").split("\n"));
       const errors = a.findIndex((l) => l.endsWith(" ERRORS "));
       expect(errors).toBeGreaterThan(0);
@@ -893,9 +926,6 @@ describe("a test run's output", () => {
     });
 
     it("gives a name that two places printed no excerpt, and a test's entries under ERRORS and FAILURES are one failure", () => {
-      const entry = ([name, place, said]: [string, string, string]): string[] => [`${name} => ${place}`, `error: ${said}`, "", "  throw new AssertionError(message);", "        ^", "    at file:///work/shop/x_test.ts:4:3", ""];
-      const report = (...tests: [string, string, string][]): string =>
-        text("", " ERRORS ", "", ...tests.flatMap(entry), " FAILURES ", "", ...tests.map(([name, place]) => `${name} => ${place}`), "", `FAILED | 0 passed | ${tests.length} failed (13ms)`, "", "error: Test failed", "");
       // one test name in two files: two failures of one name, and what was wrong with the first is no account of the second
       expect(readTestOutput(report(["checkout", "./a_test.ts:3:6", "Boom"], ["checkout", "./b_test.ts:7:6", "Bang"]), { runner: "deno" })).toEqual({ kind: "failed", failed: 2, total: 2, names: ["checkout"] });
       // two names with one place each keep their own account, whichever section each was read in
@@ -911,6 +941,48 @@ describe("a test run's output", () => {
       });
       // the same test under both sections, at one place, is one failure with its account
       expect(readTestOutput(report(["checkout", "./a_test.ts:3:6", "Boom"]), { runner: "deno" })).toEqual({ kind: "failed", failed: 1, total: 1, names: ["checkout"], wrong: [{ name: "checkout", lines: ["error: Boom"] }] });
+    });
+
+    it("quotes a failure from the lines of its own package, though another package's footer came between its name and its message", () => {
+      const name = "promptpay > locks the amount into the QR";
+      const a = prefixed("apps/a", fixture("deno-fail").replace(/\n$/, "").split("\n"));
+      // the line that names the test under ERRORS: what a said was wrong is the lines after it
+      const at = a.findIndex((l) => l.endsWith(`${name} => ./promptpay_test.ts:9:6`));
+      expect(at).toBeGreaterThan(0);
+      // b's footer, between a's name and a's assertion, was read as one more line of what a said was wrong
+      const mixed = [...a.slice(0, at + 1), ...prefixed("apps/b", ["ok | 1 passed | 0 failed (3ms)"]), ...a.slice(at + 1)].join("\n");
+      expect(readTestOutput(mixed, { runner: "deno" })).toEqual({
+        kind: "failed",
+        failed: 1,
+        total: 4,
+        names: [name],
+        wrong: [{ name, lines: ["error: AssertionError: Values are not equal.", "[Diff] Actual / Expected", "-   59.00", "+   590.00"] }],
+      });
+    });
+
+    it("tells a name in one package from the same name at the same path in another, and quotes neither of them", () => {
+      // deno writes a path relative to the folder its command ran in, so two packages can print one path for one name
+      const a = packaged("apps/a", report(["checkout", "./cart_test.ts:3:6", "Boom"]));
+      const b = packaged("apps/b", report(["checkout", "./cart_test.ts:3:6", "Bang"]));
+      const both = { kind: "failed", failed: 2, total: 2, names: ["checkout"] };
+      expect(readTestOutput([...a, ...b].join("\n"), { runner: "deno" })).toEqual(both);
+      // and when `--stream` mixes the two a line at a time
+      expect(readTestOutput(a.flatMap((l, i) => [l, b[i]]).join("\n"), { runner: "deno" })).toEqual(both);
+      // one package's entries under ERRORS and under FAILURES are still the one failure, with its account, prefix or none
+      const one = { kind: "failed", failed: 1, total: 1, names: ["checkout"], wrong: [{ name: "checkout", lines: ["error: Boom"] }] };
+      expect(readTestOutput(a.join("\n"), { runner: "deno" })).toEqual(one);
+      expect(readTestOutput(report(["checkout", "./cart_test.ts:3:6", "Boom"]), { runner: "deno" })).toEqual(one);
+    });
+
+    it("reads a test name with a colon of its own as it was printed, and its message whole, where no package's prefix stands before them", () => {
+      const name = "User service: creates a user";
+      // `User service: ` and the message's `Expected value: ` each have the shape of what pnpm puts before a package's lines
+      // (`apps/a test: `), and where no line has one they are the report's own words
+      const out = report([name, "./user_test.ts:3:6", "Boom\nExpected value: 590.00"]);
+      const whole = { kind: "failed", failed: 1, total: 1, names: [name], wrong: [{ name, lines: ["error: Boom", "Expected value: 590.00"] }] };
+      expect(readTestOutput(out, { runner: "deno" })).toEqual(whole);
+      // under pnpm only the package's own prefix comes off
+      expect(readTestOutput(packaged("apps/a", out).join("\n"), { runner: "deno" })).toEqual(whole);
     });
 
     it("says nothing of tests when all were filtered out or no module was found", () => {
@@ -943,6 +1015,79 @@ describe("a test run's output", () => {
       // the `stderr ───` marker and the rule under the panic carry the prefix too, and the reading is the one the plain report gets
       expect(readTestOutput(prefixed, { runner: "nextest" })).toEqual(readTestOutput(fixture("nextest-fail"), { runner: "nextest" }));
       expect(readTestOutput(prefixed, { runner: "nextest" })).toMatchObject({ kind: "failed", wrong: [{ name, lines: ["assertion `left == right` failed", 'left: "59.00"', 'right: "590.00"'] }] });
+    });
+
+    // A run of failing tests as nextest prints it, built from the fixtures' lines: each test's status line and its output when it ends,
+    // the rule and Summary, then each failing test's status line again.
+    const status = (binary: string, name: string): string => `        FAIL [   0.006s] (1/2) ${binary} ${name}`;
+    const detail = (name: string, left: string): string[] => [
+      "  stdout ───",
+      "",
+      "    running 1 test",
+      `    test ${name} ... FAILED`,
+      "",
+      "  stderr ───",
+      "",
+      `    thread '${name}' (152848408) panicked at src/lib.rs:21:9:`,
+      "    assertion `left == right` failed",
+      `      left: ${left}`,
+      '     right: "590.00"',
+      "",
+    ];
+    const foot = (tests: [binary: string, name: string][]): string[] => [
+      "────────────",
+      `     Summary [   0.012s] ${tests.length} tests run: 0 passed, ${tests.length} failed, 0 skipped`,
+      ...tests.map(([binary, name]) => status(binary, name)),
+      "error: test run failed",
+    ];
+    const run = (...tests: [binary: string, name: string, left: string][]): string[] => [
+      "────────────",
+      `    Starting ${tests.length} tests across ${new Set(tests.map((t) => t[0])).size} binaries`,
+      ...tests.flatMap(([binary, name, left]) => [status(binary, name), ...detail(name, left)]),
+      ...foot(tests.map(([binary, name]) => [binary, name])),
+    ];
+    const panic = (left: string): string[] => ["assertion `left == right` failed", `left: ${left}`, 'right: "590.00"'];
+
+    it("quotes the panic of a test only when one binary printed it: one name in two binaries is two failures and has no excerpt", () => {
+      const same = run(["alpha", "tests::smoke", '"1"'], ["beta", "tests::smoke", '"2"']).join("\n");
+      expect(readTestOutput(same, { runner: "nextest" })).toEqual({ kind: "failed", failed: 2, total: 2, names: ["tests::smoke"] });
+      // each binary's own tests keep their own account, and the status line printed again after the Summary is no second binary
+      expect(readTestOutput(run(["alpha", "tests::one", '"1"'], ["beta", "tests::two", '"2"']).join("\n"), { runner: "nextest" })).toEqual({
+        kind: "failed",
+        failed: 2,
+        total: 2,
+        names: ["tests::one", "tests::two"],
+        wrong: [
+          { name: "tests::one", lines: panic('"1"') },
+          { name: "tests::two", lines: panic('"2"') },
+        ],
+      });
+    });
+
+    it("tells a binary in one package from one of the same name in another under pnpm, and reads each panic from its own package's lines", () => {
+      const prefixed = (pkg: string, lines: string[]): string[] => lines.map((l) => `${pkg} test: ${l}`);
+      // one binary and one test name in two packages: only the prefix says they are two
+      const two = [...prefixed("crates/a", run(["shop", "tests::smoke", '"1"'])), ...prefixed("crates/b", run(["shop", "tests::smoke", '"2"']))].join("\n");
+      expect(readTestOutput(two, { runner: "nextest" })).toEqual({ kind: "failed", failed: 2, total: 2, names: ["tests::smoke"] });
+      // b's test ended first and a's next, then b's output and a's: a's scan for its own `stderr` found b's, and a was quoted b's panic
+      const mixed = [
+        ...prefixed("crates/b", [status("shop", "tests::two")]),
+        ...prefixed("crates/a", [status("shop", "tests::one")]),
+        ...prefixed("crates/b", detail("tests::two", '"2"')),
+        ...prefixed("crates/a", detail("tests::one", '"1"')),
+        ...prefixed("crates/a", foot([["shop", "tests::one"]])),
+        ...prefixed("crates/b", foot([["shop", "tests::two"]])),
+      ].join("\n");
+      expect(readTestOutput(mixed, { runner: "nextest" })).toEqual({
+        kind: "failed",
+        failed: 2,
+        total: 2,
+        names: ["tests::two", "tests::one"],
+        wrong: [
+          { name: "tests::two", lines: panic('"2"') },
+          { name: "tests::one", lines: panic('"1"') },
+        ],
+      });
     });
 
     it("reads a run cut short at its first failure as the failure of the tests it chose, those still running or not", () => {

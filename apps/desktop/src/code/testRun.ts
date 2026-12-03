@@ -96,11 +96,18 @@ const cut = (text: string): string => (text.length > WRONG_LINE_MAX ? `${text.sl
 
 /** The first lines of what the runner says about one failure, from line `from` on: the ones that say something, up to a line that
  *  ends a message (`MESSAGE_END`), a line of the run's totals (`TOTALS`) or one that matches `stop`, which is the heading of the next
- *  failure. Each is as the runner printed it without its indent, and cut to a short line. */
-function messageFrom(lines: string[], from: number, stop?: RegExp): string[] {
+ *  failure. Each is as the runner printed it without its indent, and cut to a short line.
+ *
+ *  `key` is for a reader that follows each package on its own: the prefix pnpm put on the lines of the package the failure is of
+ *  (`apps/web test: `, or "" when the command's lines have none). Only that package's lines are read, with exactly that prefix off,
+ *  so a line another package printed in between (`pnpm --stream` mixes them) is neither a line of the message nor the end of it, and
+ *  a line of the message that has the shape of a prefix (`Expected value: 590`) is kept whole. Without `key`, whatever has the shape
+ *  of a prefix comes off (`unprefixed`). */
+function messageFrom(lines: string[], from: number, stop?: RegExp, key?: string): string[] {
   const out: string[] = [];
   for (let i = from; i < lines.length && out.length < WRONG_LINES; i++) {
-    const line = unprefixed(lines[i]);
+    if (key && !lines[i].startsWith(key)) continue;
+    const line = key === undefined ? unprefixed(lines[i]) : lines[i].slice(key.length);
     // jest's `Test Suites: ` reads as a package's prefix (`apps/web test: `), so the totals are tried on the line as it came too
     if (MESSAGE_END.test(line) || TOTALS.test(lines[i]) || TOTALS.test(line) || stop?.test(line)) break;
     const text = line.trim();
@@ -523,7 +530,7 @@ function mocha(lines: string[]): Found {
       if (title) {
         names.push(nameOf(title.title));
         // the error follows the title, up to its stack: mocha indents only its first line, so a diff may stand at the margin
-        keep(wrong, nameOf(title.title), messageFrom(lines, title.end + 1, /^ {2}\d+\) /));
+        keep(wrong, nameOf(title.title), messageFrom(lines, title.end + 1, /^ {2}\d+\) /, key));
         i = title.end;
       }
       block.next++;
@@ -864,9 +871,11 @@ function deno(lines: string[]): Found {
   // The part of its report each package is in, by the prefix pnpm puts on its lines (`prefixOf`): `pnpm -r --stream` mixes the lines
   // of packages that run at once, and one package's summary ends its own section and no other's.
   const sections = new Map<string, "errors" | "failures">();
-  // The places (`./a_test.ts:9:6`) each name was printed at, in either section, and what ERRORS said under each name. A test is one
-  // place: its entries under ERRORS and under FAILURES are one failure. A name at two places is two tests, and what was wrong with the
-  // one is no account of the other, so the excerpt of such a name is left out (the names and the counts are right all the same).
+  // The places (`./a_test.ts:9:6`) each name was printed at, in either section, each with the package that printed it, and what ERRORS
+  // said under each name. A test is one place of one package: its entries under ERRORS and under FAILURES are one failure. A name at
+  // two places, or in two packages (deno writes a path relative to the folder its command ran in, so two packages can print one path),
+  // is two tests, and what was wrong with the one is no account of the other, so the excerpt of such a name is left out (the names and
+  // the counts are right all the same).
   const places = new Map<string, Set<string>>();
   const told: [name: string, message: string[]][] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -890,18 +899,23 @@ function deno(lines: string[]): Found {
       sections.delete(key);
       continue;
     }
-    const section = sections.get(key);
-    const failed = section ? DENO_FAILED.exec(line) : null;
-    if (failed) {
+    // A failure's line stands at the margin, where the name of a test can have the shape of a package's prefix (`User service: creates
+    // a user`), which `prefixOf` would take for one. So the package it is of is the longest prefix of an open section that the line
+    // begins with, and only that comes off: with none open, or none that the line begins with, it is nobody's.
+    let owner: string | undefined;
+    for (const open of sections.keys()) if (lines[i].startsWith(open) && (owner === undefined || open.length > owner.length)) owner = open;
+    const failed = owner === undefined ? null : DENO_FAILED.exec(lines[i].slice(owner.length));
+    if (owner !== undefined && failed) {
       const name = nameOf(failed[1].replace(/ \.\.\. /g, " > "));
       names.push(name);
       const at = places.get(name) ?? new Set<string>();
-      at.add(failed[2]);
+      at.add(`${owner}\n${failed[2]}`);
       places.set(name, at);
       // Only ERRORS has a message under a name. What follows a name under FAILURES is the summary line and `error: Test failed`, which a
       // tail that begins inside FAILURES (the ERRORS above it cut off) would otherwise give as what the test did wrong. The message ends
-      // where the source line begins (`throw new AssertionError(message);`) or the next heading does.
-      if (section === "errors") told.push([name, messageFrom(lines, i + 1, /^\s*throw |^\S.* => \S+:\d+:\d+$|^ (?:ERRORS|FAILURES) $/)]);
+      // where the source line begins (`throw new AssertionError(message);`) or the next heading does, and is read from this package's
+      // lines alone: another package's footer can stand between the name and the message.
+      if (sections.get(owner) === "errors") told.push([name, messageFrom(lines, i + 1, /^\s*throw |^\S.* => \S+:\d+:\d+$|^ (?:ERRORS|FAILURES) $/, owner)]);
     }
   }
   for (const [name, message] of told) if (places.get(name)?.size === 1) keep(wrong, name, message);
@@ -916,7 +930,7 @@ function deno(lines: string[]): Found {
 // pass. Each failing test is marked as it ends, `FAIL [   0.006s] (2/2) binary tests::name`, with its output under it, and marked
 // again after the summary.
 const NEXTEST_SUMMARY = /^\s*Summary \[\s*\d+(?:\.\d+)?s\] (\d+)(?:\/(\d+))? tests? run: (\d+) passed(?: \((?:\d+ (?:slow|flaky|leaky)(?:, )?)+\))?, (?:(\d+) failed(?: \(\d+ due to being leaky\))?, )?(?:(\d+) exec failed, )?(?:(\d+) timed out, )?(\d+) skipped$/;
-const NEXTEST_FAIL = /^\s*(?:FAIL|TIMEOUT|EXEC-FAIL|LEAK-FAIL|SIG[A-Z]+) \[\s*\d+(?:\.\d+)?s\] \(\s*\d+\/\d+\) \S+ (\S+)\s*$/;
+const NEXTEST_FAIL = /^\s*(?:FAIL|TIMEOUT|EXEC-FAIL|LEAK-FAIL|SIG[A-Z]+) \[\s*\d+(?:\.\d+)?s\] \(\s*\d+\/\d+\) (\S+) (\S+)\s*$/;
 // the lines that end one test's output: the next test's status, the rule above the summary, and the note that the run is stopping
 const NEXTEST_STOP = /^\s*(?:Cancelling|Killing)\b|^\s*[A-Z][A-Z0-9-]*(?: \d+(?:\/\d+)?)? \[/;
 
@@ -924,7 +938,14 @@ function nextest(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
   const wrong = new Map<string, string[]>();
+  // The binaries each test name failed in, each with the package that ran it (`prefixOf`), and the panic printed under each. One name
+  // can be two tests (`tests::smoke` in two binaries, or in one binary of each of two packages), and what one panicked with is no
+  // account of the other, so the excerpt of such a name is left out (the names and the counts are right all the same). A test's
+  // status line is printed twice, once as it ends and once after the Summary, always with the same binary.
+  const binaries = new Map<string, Set<string>>();
+  const told: [name: string, message: string[]][] = [];
   for (let i = 0; i < lines.length; i++) {
+    const key = prefixOf(lines[i]);
     const line = unprefixed(lines[i]);
     const summary = NEXTEST_SUMMARY.exec(line);
     if (summary) {
@@ -938,18 +959,25 @@ function nextest(lines: string[]): Found {
     }
     const fail = NEXTEST_FAIL.exec(line);
     if (!fail) continue;
-    names.push(nameOf(fail[1]));
+    const name = nameOf(fail[2]);
+    names.push(name);
+    const where = binaries.get(name) ?? new Set<string>();
+    where.add(`${key}\n${fail[1]}`);
+    binaries.set(name, where);
     // the panic is under `stderr ───`; what `stdout ───` holds is the test binary's own `running 1 test` and its result
     for (let j = i + 1; j < lines.length; j++) {
-      // every line is read as the others are, without the prefix pnpm puts before each line of a package's run
-      const next = unprefixed(lines[j]);
+      // only this package's lines are read, without the prefix pnpm put before each: another package's test can end, and print its
+      // output, between this one's status line and its `stderr`
+      if (!lines[j].startsWith(key)) continue;
+      const next = lines[j].slice(key.length);
       if (NEXTEST_STOP.test(next) || /^[─]{5,}\s*$/.test(next)) break;
       if (/^\s*stderr ───\s*$/.test(next)) {
-        keep(wrong, nameOf(fail[1]), messageFrom(lines, j + 1, NEXTEST_STOP).filter((l) => !PANICKED.test(l)));
+        told.push([name, messageFrom(lines, j + 1, NEXTEST_STOP, key).filter((l) => !PANICKED.test(l))]);
         break;
       }
     }
   }
+  for (const [name, message] of told) if (binaries.get(name)?.size === 1) keep(wrong, name, message);
   return found(parts, names, wrong);
 }
 

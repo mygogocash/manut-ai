@@ -422,24 +422,54 @@ pub(crate) fn refused_chat_mode(reason: &str) -> bool {
         .any(|p| low.contains(p))
 }
 
-/// `text` without terminal colour and cursor codes (`ESC [ … letter`).
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+/// The characters of `text` that are no part of a terminal escape sequence, which are the ones the page takes out too (`ANSI` in
+/// `src/code/testRun.ts`, which `stripAnsi` and the lane's masker use): a CSI code (`ESC [`, parameter bytes `0` to `?`,
+/// intermediate bytes space to `/`, then one final byte `@` to `~`: a colour, a cursor move), an OSC string (`ESC ]` up to a BEL
+/// or an `ESC \`: a window title, a hyperlink) and a two-byte code (`ESC` and one of `@` to `Z` or `\` to `_`). An `ESC` that
+/// begins none of these is dropped alone and the text after it stays.
+///
+/// What a key or a token is to a masker is the text without these, as the page reads it, so the shell takes out the same ones
+/// before it masks: one that stands in the middle of a token (a title set, a link opened) leaves no token to a masker that has not.
+fn visible(text: &str) -> impl Iterator<Item = char> + '_ {
     let mut it = text.chars().peekable();
-    while let Some(c) = it.next() {
-        if c == '\u{1b}' {
-            if it.peek() == Some(&'[') {
-                it.next();
-                for d in it.by_ref() {
-                    if d.is_ascii_alphabetic() {
-                        break;
+    std::iter::from_fn(move || {
+        while let Some(c) = it.next() {
+            if c != '\u{1b}' {
+                return Some(c);
+            }
+            match it.peek().copied() {
+                Some('[') => {
+                    it.next();
+                    while it.next_if(|d| ('0'..='?').contains(d)).is_some() {}
+                    while it.next_if(|d| (' '..='/').contains(d)).is_some() {}
+                    it.next_if(|d| ('@'..='~').contains(d));
+                }
+                Some(']') => {
+                    it.next();
+                    while it.next_if(|d| *d != '\u{7}' && *d != '\u{1b}').is_some() {}
+                    if it.next_if_eq(&'\u{7}').is_none() {
+                        // an `ESC \` ends the string as well; an `ESC` followed by anything else begins the next code
+                        let mut ahead = it.clone();
+                        if ahead.next() == Some('\u{1b}') && ahead.next() == Some('\\') {
+                            it.next();
+                            it.next();
+                        }
                     }
                 }
+                Some(d) if ('@'..='Z').contains(&d) || ('\\'..='_').contains(&d) => {
+                    it.next();
+                }
+                _ => {}
             }
-            continue;
         }
-        out.push(c);
-    }
+        None
+    })
+}
+
+/// `text` without terminal escape sequences (colours, cursor moves, window titles, hyperlinks), as [`visible`] reads them.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    out.extend(visible(text));
     out
 }
 
@@ -631,25 +661,27 @@ pub(crate) fn output_tail(text: &str) -> &str {
 /// inside a key's body leaves lines that no masker can tell from any other base64, so the text is masked while all of it is
 /// still there. The page masks what it keeps once more, which changes nothing in text that is already masked.
 ///
-/// The text is masked as the page masks it, without its colour codes and with its line ends made `\n` (`masked` in
-/// `src/code/lane.ts`; the two places that read an end's `output`, the lane and the pull request linker, strip colour codes
-/// themselves). A key whose lines each stand between a colour code and its reset, or end in `\r\n`, is no key to a masker that
-/// has not done that, and the cut would then leave its body to a masker that cannot see where it began.
+/// The text is masked as the page masks it, without its escape sequences (colours, titles, hyperlinks: [`visible`]) and with its
+/// line ends made `\n` (`masked` in `src/code/lane.ts`; the two places that read an end's `output`, the lane and the pull request
+/// linker, strip them themselves). A key whose lines each stand between a colour code and its reset, or end in `\r\n`, or a token
+/// with a link opened in the middle of it, is no key to a masker that has not done that, and the cut would then leave its body to
+/// a masker that cannot see where it began.
 pub(crate) fn printed_tail(text: &str) -> String {
     output_tail(&mask_secrets(&plain(text))).to_string()
 }
 
-/// `text` as the page's masker reads it: without colour codes, and with every line end made `\n` (`masked` in `src/code/lane.ts`).
-/// What a text holds that a masker must see whole (a key's lines, a token) is only seen once this is done, so everything that
-/// masks text before it leaves the shell, the output of a command and its line alike, does it first.
+/// `text` as the page's masker reads it: without escape sequences, and with every line end made `\n` (`masked` in
+/// `src/code/lane.ts`). What a text holds that a masker must see whole (a key's lines, a token) is only seen once this is done,
+/// so everything that masks text before it leaves the shell, the output of a command and its line alike, does it first.
 fn plain(text: &str) -> String {
     strip_ansi(text).replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Whether `text` says nothing once it is [`plain`]: blank. Asked of a whole text, and not of the tail [`printed_tail`] kept of it:
-/// a text that ends in more blank lines than a tail holds has a blank tail and is not blank.
+/// Whether `text` says nothing once it is [`plain`]: nothing in it but white space and escape sequences. Asked of a whole text, and
+/// not of the tail [`printed_tail`] kept of it: a text that ends in more blank lines than a tail holds has a blank tail and is
+/// not blank. It looks no further than the first character that says something, and copies nothing.
 pub(crate) fn says_nothing(text: &str) -> bool {
-    plain(text).trim().is_empty()
+    visible(text).all(char::is_whitespace)
 }
 
 /// A tool result's text: its `content` when that is a string, else the text of each of its blocks, one to a line.
@@ -833,5 +865,30 @@ mod tests {
         assert_eq!(exit_reason(omo), "");
         assert_eq!(exit_reason(&format!("{omo}\nError: model not found")), "Error: model not found");
         assert_eq!(exit_turn_end(Some(0), &exit_reason(omo)), json!({"event": "turn.end", "outcome": "ended"}));
+    }
+
+    /// The shell takes out the escape sequences the page's `stripAnsi` does (`ANSI` in `src/code/testRun.ts`), because a masker
+    /// reads the text as the page does: a colour or a cursor code, a window title or a hyperlink (`ESC ]` up to a BEL or an
+    /// `ESC \`) and a two-byte code. A token that one of them stands in the middle of is no token to a masker that has not.
+    #[test]
+    fn escape_sequences_come_out_as_the_page_takes_them_out() {
+        assert_eq!(strip_ansi("\u{1b}[32mok\u{1b}[39m \u{1b}[1;31;4mbad\u{1b}[0m"), "ok bad");
+        // a window title ended by a BEL, and a hyperlink opened and closed around its text, each ended by `ESC \`
+        assert_eq!(strip_ansi("a\u{1b}]0;build\u{7}b"), "ab");
+        assert_eq!(strip_ansi("\u{1b}]8;;https://example.com/a?b=1\u{1b}\\docs\u{1b}]8;;\u{1b}\\!"), "docs!");
+        // two-byte codes: reverse index (`ESC M`), and an `ESC \` with no string before it
+        assert_eq!(strip_ansi("a\u{1b}Mb\u{1b}\\c"), "abc");
+        // a code whose final byte is no letter takes none of the text after it (bracketed paste ends in `~`), and a private
+        // mode (`?` among its parameters) ends at its letter
+        assert_eq!(strip_ansi("\u{1b}[200~keep\u{1b}[201~"), "keep");
+        assert_eq!(strip_ansi("\u{1b}[?25lgone\u{1b}[?25h"), "gone");
+        // an `ESC` that begins none of these is dropped alone, and what follows it stays, a string's `ESC` that is no `ESC \` too
+        assert_eq!(strip_ansi("a\u{1b}b"), "ab");
+        assert_eq!(strip_ansi("\u{1b}]0;t\u{1b}[31mred"), "red");
+        // the text of a line that has none is as it was
+        assert_eq!(strip_ansi("Tests  3 passed (3)"), "Tests  3 passed (3)");
+        // and a text of nothing but these and white space says nothing, one with a character that shows does
+        assert!(says_nothing("\u{1b}]0;title\u{7}  \n\u{1b}[0m\t"));
+        assert!(!says_nothing("\u{1b}]0;title\u{7}  x"));
     }
 }

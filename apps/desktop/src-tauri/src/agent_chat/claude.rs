@@ -2007,6 +2007,33 @@ mod tests {
         assert!(!line.contains("ghp_") && !line.contains(&token[16..]) && line.contains("••••"), "{line:?}");
     }
 
+    /// The page takes a window title, a hyperlink and a two-byte code out of text as well as colours, so a token with one of them
+    /// in the middle of it is a token to the page's masker and was none to the shell's, which took colour codes out only: it went
+    /// to the page as written, in the end's `output` and in its `command`.
+    #[test]
+    fn a_token_that_a_title_or_a_link_splits_is_hidden_in_the_output_and_in_the_command() {
+        let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let (head, tail) = (&token[..16], &token[16..]);
+        let splits = [
+            // a title set between the halves, ended by a BEL
+            format!("{head}\u{1b}]0;build\u{7}{tail}"),
+            // a link opened around the second half, each end of it an `ESC \`
+            format!("{head}\u{1b}]8;;https://example.com\u{1b}\\{tail}\u{1b}]8;;\u{1b}\\"),
+            // a reverse index between them
+            format!("{head}\u{1b}M{tail}"),
+        ];
+        for split in &splits {
+            let end = command_end("t", true, 0, &format!("echo {split} && pnpm test"), &format!("token {split}\nTests  3 passed (3)\n"), false);
+            for field in ["output", "command"] {
+                let text = s(&end, field);
+                assert!(!text.contains("ghp_") && !text.contains(tail) && text.contains("••••"), "{field}: {text:?}");
+                assert!(!text.contains('\u{1b}') && !text.contains('\u{7}'), "{field}: {text:?}");
+            }
+            // what is not the token stays
+            assert!(s(&end, "output").ends_with("Tests  3 passed (3)\n") && s(&end, "command").ends_with("&& pnpm test"));
+        }
+    }
+
     #[test]
     fn a_command_with_no_output_sends_none() {
         let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!("  \n"), false));
