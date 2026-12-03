@@ -179,7 +179,11 @@ fn still_the_project(git: &Git, checked: &str, wt: &Path) -> Result<(), Option<P
     let made_in = git.common_dir(wt);
     #[cfg(test)]
     between::at("rechecked", Path::new(checked));
-    if made_in.is_some() && project_git_dir(git, checked) == made_in {
+    // `common_dir` canonicalizes, which on Windows adds the verbatim prefix (`\\?\C:\...`) that neither the checked path nor
+    // git's own answer has, so the git folder is compared without it, as the project check compares the project (CodeRabbit
+    // on #280). The answer keeps the canonical path, as every record's repository is written.
+    let compared = made_in.clone().map(crate::workflows::plain);
+    if compared.is_some() && project_git_dir(git, checked) == compared {
         Ok(())
     } else {
         Err(made_in)
@@ -1385,6 +1389,8 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         #[cfg(test)]
         between::at("claimed", &wt);
         let branch_before = git.line(cwd, &["rev-parse", "--verify", "--quiet", &ref_name]).is_some();
+        #[cfg(test)]
+        between::at("branch-read", &wt);
         let ran = git.run_for(cwd, &add, SLOW);
         #[cfg(test)]
         between::at("added", &wt);
@@ -1396,9 +1402,12 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
                 if let Err(made_in) = still_the_project(&git, &start.checked, &wt) {
                     // taken back from the repository git made it in, which the project's path may no longer lead to. A folder
                     // that stays keeps its record, which then names that repository ([`record_made_in`]); one whose repository
-                    // git cannot name stays with its record as written, as any folder not shown to be this call's does
+                    // git cannot name stays with its record as written, as any folder not shown to be this call's does.
+                    // Its branch is this call's whenever `-b` made it: `worktree add -b` makes only a branch that is not there,
+                    // and the folder is on it. `branch_before` was read by the project's path, which may have led to another
+                    // repository then (CodeRabbit on #280)
                     if let Some(repo) = made_in {
-                        if undo_make(&git, &repo, &wt, name, &at, new_branch && !branch_before) {
+                        if undo_make(&git, &repo, &wt, name, &at, new_branch) {
                             let _ = fs::remove_file(&rec_path);
                         } else {
                             record_made_in(&rec_path, &repo);
@@ -1640,10 +1649,11 @@ pub fn remove(home: &Path, worktree: &str, ask: &RemoveAsk) -> Result<Removed, S
         }
         // A branch git would not delete (another git process holding its lock) keeps the record, and with it whatever goes
         // with the record: the lane stays listed, its folder gone, so the person can try again (item 235, CodeRabbit on #280).
-        // Only a branch git says is still there keeps it: `branch -D` also fails for one that is gone already, and a record
-        // kept for that could never be cleared.
+        // So does a branch git cannot say anything about, as a lane git could not finish making counts it
+        // ([`take_back_branch`]). Only a branch git says is not there lets the record go: `branch -D` fails for one that is
+        // gone already too, and a record kept for that could never be cleared.
         let ref_name = format!("refs/heads/{}", rec.branch);
-        if !out.deleted && matches!(git.run(&repo, &["rev-parse", "--verify", "--quiet", &ref_name]), Ok(ref r) if r.code == Some(0)) {
+        if !out.deleted && !matches!(git.run(&repo, &["rev-parse", "--verify", "--quiet", &ref_name]), Ok(ref r) if r.code == Some(1)) {
             return Ok(out);
         }
     }
@@ -2933,6 +2943,62 @@ pub(crate) mod tests {
         assert!(got.removed && !got.deleted && got.error.is_some(), "{got:?}");
         assert!(!home.join(".manut/lanes/web-app/nightly.json").exists(), "the record stayed for a branch that is gone");
         assert!(list(&home, &d).unwrap().is_empty());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): a lane whose folder is gone is removed with its branch while git can say nothing about
+    /// the repository (its config is broken, so every git command there fails). The branch may well be there, so the record
+    /// stays and the lane with it, for another try; once git can answer again, removing it deletes the branch and the record.
+    #[test]
+    fn removing_a_lane_keeps_its_record_while_git_cannot_say_whether_its_branch_is_gone() {
+        let Some((home, d)) = repo("cannot-say") else { return };
+        let made = make_with(&home, &d, &names(&["kit/nightly"]), &Start::default()).unwrap();
+        sh(&d, &["worktree", "remove", "--force", &made.worktree]);
+        let config = d.join(".git/config");
+        let good = fs::read_to_string(&config).unwrap();
+        fs::write(&config, format!("{good}[core\n")).unwrap();
+        let got = remove(&home, &made.worktree, &RemoveAsk { branch: true, ..RemoveAsk::default() }).unwrap();
+        assert!(got.removed && !got.deleted && got.error.is_some(), "{got:?}");
+        assert!(home.join(".manut/lanes/web-app/nightly.json").exists(), "the record went while git could not say");
+        fs::write(&config, good).unwrap();
+        let again = remove(&home, &made.worktree, &RemoveAsk { branch: true, ..RemoveAsk::default() }).unwrap();
+        assert!(again.removed && again.deleted, "{again:?}");
+        assert!(!home.join(".manut/lanes/web-app/nightly.json").exists(), "the record stayed");
+        assert_eq!(sh(&d, &["branch", "--list", "kit/*"]), "");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): a branch with the lane's name appears in the project just before the shell looks whether
+    /// that branch was there before git runs (as another git process could make one), and the project's path leads to another
+    /// repository just after that look, so git makes the lane and its branch there; the path leads back before the last look,
+    /// so the lane is refused. The branch git made in the other repository is taken back with the folder all the same
+    /// (`worktree add -b` makes only a branch that is not there), and the project's own branch of that name is not touched.
+    #[cfg(unix)]
+    #[test]
+    fn a_swapped_workflows_lane_takes_back_its_branch_though_a_branch_of_its_name_was_seen_in_the_project_just_before() {
+        let Some((home, d)) = repo("swapped-name") else { return };
+        let (other, marker) = another_repository(&home, &d);
+        let aside = home.join("code").join("web-app-aside");
+        let start = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        let (dd, aa, oo) = (d.clone(), aside.clone(), other.clone());
+        between::set(Some(Box::new(move |step, _| match step {
+            "claimed" => {
+                sh(&dd, &["branch", "kit/nightly"]);
+            }
+            "branch-read" => swap_in(&dd, &aa, &oo),
+            "added" => swap_back(&dd, &aa),
+            _ => {}
+        })));
+        let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+        between::set(None);
+        assert_eq!(got, Err(SWAPPED.to_string()));
+        assert!(!marker.exists(), "a file of the other repository was checked out");
+        assert!(!home.join(".manut/lanes/web-app/nightly").exists() && !home.join(".manut/lanes/web-app/nightly.json").exists());
+        assert_eq!(sh(&other, &["branch", "--list", "kit/*"]), "", "the branch git made in the other repository stayed");
+        assert_eq!(sh(&d, &["branch", "--list", "--format=%(refname:short)", "kit/*"]), "kit/nightly", "the project's own branch was touched");
+        for repo in [&d, &other] {
+            assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "{repo:?}");
+        }
         let _ = fs::remove_dir_all(home);
     }
 

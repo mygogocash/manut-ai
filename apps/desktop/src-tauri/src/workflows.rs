@@ -175,7 +175,8 @@ pub fn make(home: &Path) -> Result<PathBuf, String> {
 const PROJECT_MAX: usize = 1024;
 
 /// `p` without Windows' verbatim prefix (`\\?\C:\...`), which `canonicalize` adds there, so it compares with a path as written.
-fn plain(p: PathBuf) -> PathBuf {
+/// `lane.rs` compares a workflow lane's git folder this way too (item 235).
+pub(crate) fn plain(p: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         let s = p.to_string_lossy();

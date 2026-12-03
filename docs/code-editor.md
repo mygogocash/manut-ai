@@ -3204,8 +3204,8 @@ delete there (another git process holding its lock), the folder gone, as for any
 (`undo_make`). Such a lane is out of sight until that repository is open in the app, with a session in its folder: the Code
 page lists lanes by the repository of each project it shows, and that repository is not added to the person's projects,
 since whoever put the link in the project's place chose it, not the person. There, removing the lane takes its folder and
-its branch; a branch git still will not delete keeps the record (`remove`, for any lane), so the lane stays listed to try
-again.
+its branch; a branch git still will not delete, or cannot say anything about, keeps the record (`remove`, for any lane), so
+the lane stays listed to try again.
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3339,7 +3339,8 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 
 ## Left for later
 
-- From item 91 (Workflows): on Windows a disk's top is known only as a drive's root (no mount check), untried. Item 235 closed the
+- From item 91 (Workflows): on Windows a disk's top is known only as a drive's root (no mount check), untried; so is item 235's
+  comparison of a workflow lane's git folder without Windows' `\\?\` prefix (`lane.rs` `still_the_project`). Item 235 closed the
   other two: the allowance is the shell's own file, and a workflow's project is checked again once git has made the lane's folder.
   What stays (item 235): a program of the person's can write the shell's file as it can any of their files (the dial asks before
   an agent writes under `~/.manut`), and a script in the page can still ask the shell to allow a file, though only as it is in the
