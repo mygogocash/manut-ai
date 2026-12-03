@@ -3,7 +3,8 @@
 //
 //   list      the chats, each Working, Needs you or Done
 //   open      one chat: its messages, its current step and its asks, with a cursor into its journal
-//   catchup   what a chat did since a cursor, or the whole chat again when the journal no longer holds the range
+//   catchup   what a chat did since a cursor: its events, or with `compact: true` its changes (item 278a), or the whole chat
+//             again when the journal no longer holds the range or the whole chat is smaller
 //   allow     Allow once, in two steps: the Mac issues a one-use challenge bound to the device, the ask, its revision and
 //             the choice, and the phone answers it with a passkey (Face ID or the passcode). Only an answer
 //             `DecisionChallenges.verify` says `ok` to reaches `settleApproval`, with the phone's device id as who decided.
@@ -52,13 +53,22 @@
 //                  for an interview, then again with the same answer and "passkey":<passkey answer>
 //                  {"t":"notify","id","endpoint":<push address or null>}
 //                  {"t":"notify","id","apns":{"token":<lower-case hex>,"env":"sandbox"|"production"} or null}
+//                  since item 242 `apns` may also carry "start" and "activity", the app's Live Activity tokens
+//                  (lower-case hex or null), which the Mac keeps with the token and hands the relay
 //                  where a passkey answer is {challengeId,credentialId,clientDataJSON,authenticatorData,signature}
 //                  (base64url, challengeId being the challenge's nonce)
 //   Mac -> phone   {"t":"chats","id",chats} | {"t":"chat","id",view,cursor} | {"t":"events","id",chat,events,cursor}
+//                  {"t":"changes","id",chat,changes,cursor}, only for a `catchup` with "compact":true, which a client sends
+//                  only when this Mac's `status` says "compact":true (project.ts `ChatChanges`)
 //                  {"t":"challenge","id",chat,ask,revision,option,nonce,expiresAt} | {"t":"done","id"}
 //                  {"t":"refused","id",request,reason}
 //   and, unasked, {"t":"event",chat,event,cursor} for each change to a chat the phone has open. A challenge's `option` is
 //   `once` for an Allow and `answerOption(answer)` for an answer; the phone computes it itself from what it shows.
+//
+// Each chat a device opens or catches up on stays watched, at most `DEVICE_CHATS` a device (item 278a,
+// docs/multi-machine.md part 13). When its last channel closes by itself its chats are held `HOLD_MS`, numbered and sent
+// nothing, so a redial catches up from its cursor; its next request ends the hold. Unpair, Revoke and the switch close
+// them at once.
 import {
   type DecisionChallenges,
   type QuestionAnswer,
@@ -70,13 +80,13 @@ import {
   fromBase64Url,
   toBase64Url,
 } from "@manut/remote-channel";
-import { type Cursor, EventJournal } from "./journal";
+import { type Cursor, EventJournal, eventBytes } from "./journal";
 import { type Grant, type Rule, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayGive } from "./levels";
 import { ANYTHING, roleTakes } from "./role";
-import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatEvents, chatRow } from "./project";
+import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatChanges, chatEvents, chatRow } from "./project";
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
-import { MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
+import { CLEAR_MS, MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
 import { MachineViews, VIEW_REQUESTS, viewAction, viewQuiet, type ViewTarget } from "./views";
 import { SIM_ACTIONS, SIM_ID, type SimAction, type SimDevice, type SimListing } from "@manut/machine-client";
 import { SIM_REQUESTS, type MachineSimulators } from "./simulators";
@@ -85,8 +95,29 @@ import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } 
 import type { MachineMoves } from "./moves";
 import type { Timers } from "./link";
 
+/** How long the chats of a device whose last channel closed by itself are held: still numbered in their journals and sent
+ *  nothing, so a redial catches up from its cursor rather than taking each chat whole (docs/multi-machine.md, part 13). It
+ *  is the client's `CLEAR_MS`, so a chat a client still shows greyed can always be brought up to date by a replay. */
+export const HOLD_MS = CLEAR_MS;
+/** The most chats one device watches or holds. Opening a ninth lets go of the one longest out of front, so what one device
+ *  keeps journaled is at most eight of the journal's own bounds (8 MiB, `journal.ts`), where watched chats had no cap. */
+export const DEVICE_CHATS = 8;
+
+/** What one device watches or holds (part 13). A chat is in `chats` exactly while the device is among that chat's watchers
+ *  (`Server.#watched`). */
+interface DeviceWatch {
+  /** Its chats, at most `DEVICE_CHATS`, in the order they last went out of front, the longest out first. A chat in front
+   *  is somewhere among them and is passed over when one must go. */
+  readonly chats: Set<string>;
+  /** Each of its channels' chat in front: the one that channel's newest `open` or `catchup` named. */
+  readonly fronts: Map<string, string>;
+  /** Set while it has no channel open: when its chats are let go, and the timer that does it. Its chats are numbered all
+   *  the while and sent nothing, and its next request, which comes by a channel, ends the hold. */
+  held: { readonly until: number; readonly timer: unknown } | null;
+}
+
 /** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
-export const REQUESTS = ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
+export const REQUESTS =["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
 type RequestName = (typeof REQUESTS)[number];
 const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
 /** The fields each step of a move may carry, besides `t` and `id`. A name or step outside this table, and a field outside its step's
@@ -103,8 +134,9 @@ const MOVE_FIELDS: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> =
 export type Refusal = string;
 
 /** What a phone's `notify` asks the Mac to keep, read but not yet checked: a push address (item 78d), or the iPhone app's
- *  APNs device token and environment (item 241), which the host checks by the relay's own rules. */
-export type NotifyTarget = string | { readonly token: string; readonly env: string };
+ *  APNs device token and environment (item 241) with, since item 242, its Live Activity tokens, which the host checks by
+ *  the relay's own rules. */
+export type NotifyTarget = string | { readonly token: string; readonly env: string; readonly start?: unknown; readonly activity?: unknown };
 
 /** A `notify` request's target: its `apns` when it names one, otherwise its `endpoint`; undefined when it cannot be read. */
 function notifyTarget(request: Message): NotifyTarget | null | undefined {
@@ -112,8 +144,9 @@ function notifyTarget(request: Message): NotifyTarget | null | undefined {
   if (apns === undefined) return endpoint === null || typeof endpoint === "string" ? endpoint : undefined;
   if (apns === null) return null;
   if (typeof apns !== "object" || Array.isArray(apns)) return undefined;
-  const { token, env } = apns as Record<string, unknown>;
-  return typeof token === "string" && typeof env === "string" ? { token, env } : undefined;
+  const { token, env, start, activity } = apns as Record<string, unknown>;
+  if (typeof token !== "string" || typeof env !== "string") return undefined;
+  return { token, env, ...(start !== undefined ? { start } : {}), ...(activity !== undefined ? { activity } : {}) };
 }
 
 /** What the Mac does for a phone, each through the same store action its own buttons use (fromStore.ts). Each answers
@@ -254,8 +287,11 @@ export class Server {
   readonly #deps: ServeDeps;
   readonly #projector: Projector;
   readonly #journal: EventJournal<ChatEvent>;
-  /** Per chat a phone has open: what it was last sent, and which devices watch it. */
+  /** Per chat a device watches or holds: what it was last projected as, and which devices watch or hold it. Its journal
+   *  is open exactly while it is here. */
   readonly #watched = new Map<string, { view: ChatView; devices: Set<string> }>();
+  /** Per device, the chats it watches or holds, its channels' fronts and its hold (part 13). */
+  readonly #devices = new Map<string, DeviceWatch>();
   /** One device's passkey answers (Allow and answers to questions) are checked one at a time, so its passkey counters
    *  are stored in the order checked. */
   readonly #decisionChains = new Map<string, Promise<unknown>>();
@@ -320,6 +356,10 @@ export class Server {
     if (!this.requests.includes(name)) return refuse(STAYS_ON_MACHINE.has(name) ? "stays_on_mac" : "unknown_request");
     // A phone unpaired while its session was open is answered by nothing: the host closes its channels too.
     if (!this.#deps.phones.has(deviceId)) return refuse("unknown_device");
+    // A request comes by a channel, so a device that held its chats has one again and watches them again. A hold that ran
+    // out first is let go first, so a redial after it takes each chat whole even where no timer woke this server.
+    this.#releaseDue();
+    this.#back(deviceId);
     // What it may do, from its own record, before anything is looked up, challenged or settled.
     const rule = ruleFor(name, request, (name === "revoke" || name === "set_level") && request.device === deviceId);
     if (rule === null) return refuse("unknown_request");
@@ -331,9 +371,9 @@ export class Server {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
       case "open":
-        return this.#open(deviceId, id, request, refuse);
+        return this.#open(deviceId, sessionId, id, request, refuse);
       case "catchup":
-        return this.#catchUp(deviceId, id, request, refuse);
+        return this.#catchUp(deviceId, sessionId, id, request, refuse);
       case "allow":
         return this.#allow(deviceId, id, request, refuse, rule);
       case "reply":
@@ -533,7 +573,9 @@ export class Server {
         const after = may();
         if (after) return refuse(after);
         if (result === null) return refuse("no_picture");
-        const reply = { t: name, id, ...(name === "status" ? { status: this.#statusFor(device, result), grant: this.#deps.phones.grant(device), requests: this.requests, binding: askBinding("machine-work", sessionKey) } : name === "projects" ? { projects: result } : { picture: result }) };
+        // `compact: true` says this Mac answers a `catchup` that asks for it with the chat's changes (part 13): a client
+        // sends the field only to a machine whose status says so. `publishStatus` writes the same fields in the same order.
+        const reply = { t: name, id, ...(name === "status" ? { status: this.#statusFor(device, result), grant: this.#deps.phones.grant(device), requests: this.requests, binding: askBinding("machine-work", sessionKey), compact: true } : name === "projects" ? { projects: result } : { picture: result }) };
         if (name === "status") this.#watchStatus(device, sessionId, reply);
         return [reply];
       }
@@ -685,7 +727,8 @@ export class Server {
     }
   }
 
-  /** A channel's Work authorization never survives its close, even when this device has another road open. */
+  /** A channel's Work authorization never survives its close, even when this device has another road open. Nor does its
+   *  chat in front: the chat goes out of front, unless another channel of the device has it in front too. */
   endSession(device: string, session: string): void {
     const key = JSON.stringify([device, session]);
     this.#deps.terminals?.endSession(device, session);
@@ -695,6 +738,8 @@ export class Server {
     const watch = this.#statusWatches.get(key);
     if (watch?.timer !== null && watch?.timer !== undefined) this.#deps.timers?.clear(watch.timer);
     this.#statusWatches.delete(key);
+    const chats = this.#devices.get(device);
+    if (chats) this.#setFront(chats, session, null);
   }
 
   /** The simulators as a session's listing finds them, one listing at a time for each device and session (item 110b).
@@ -761,7 +806,7 @@ export class Server {
       watch.reading = true;
       void this.#deps.work.status().then((status) => {
         if (this.#closed || this.#statusWatches.get(key) !== watch || this.#mayAct(watch.device, { level: "watch", permission: null, passkey: "none" })) return;
-        const message = { t: "status", status: this.#statusFor(watch.device, status), grant: this.#deps.phones.grant(watch.device), requests: this.requests, binding: askBinding("machine-work", key) };
+        const message = { t: "status", status: this.#statusFor(watch.device, status), grant: this.#deps.phones.grant(watch.device), requests: this.requests, binding: askBinding("machine-work", key), compact: true };
         const value = JSON.stringify(message);
         if (value === watch.value) return;
         watch.last = this.#deps.now(); watch.value = value;
@@ -792,45 +837,126 @@ export class Server {
     return why === null ? [{ t: "done", id }] : refuse(why);
   }
 
-  #watch(deviceId: string, source: ChatSource): { view: ChatView; cursor: Cursor } {
-    const view = this.#projector.view(source);
+  /** `device` watches the chat projected now as `view`, named by `session`'s newest `open` or `catchup`, so the chat is that
+   *  channel's front and a ninth chat of the device lets go of the one longest out of front. The journal is brought up to
+   *  now first, so the cursor this returns and the events after it meet exactly. What the device is sent is for the caller
+   *  to record as shown. */
+  #watch(device: string, session: string, source: ChatSource, view: ChatView): Cursor {
     const watched = this.#watched.get(source.key);
     if (watched) {
-      // Bring the journal up to now first, so the snapshot's cursor and the events after it meet exactly.
       this.#advance(source.key, watched, view);
-      watched.devices.add(deviceId);
+      watched.devices.add(device);
     } else {
-      this.#watched.set(source.key, { view, devices: new Set([deviceId]) });
+      this.#watched.set(source.key, { view, devices: new Set([device]) });
     }
-    this.#projector.sent(deviceId, source.key, view.asks);
-    return { view, cursor: this.#journal.open(source.key) };
+    this.#name(device, session, source.key);
+    return this.#journal.open(source.key);
   }
 
-  #open(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[]): Message[] {
+  #open(deviceId: string, session: string, id: number, request: Message, refuse: (r: Refusal) => Message[]): Message[] {
     const chat = text(request.chat);
     const source = chat === null ? null : this.#deps.chats.get(chat);
     if (!source) return refuse("no_chat");
-    const { view, cursor } = this.#watch(deviceId, source);
+    const view = this.#projector.view(source);
+    const cursor = this.#watch(deviceId, session, source, view);
+    this.#projector.sent(deviceId, source.key, view.asks);
     return [{ t: "chat", id, view, cursor }];
   }
 
-  #catchUp(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[]): Message[] {
+  /** What a chat did since the cursor the device holds (part 13). The events since it, or with `compact: true` the chat's
+   *  changes since it (`chatChanges`), if the device still has the chat and the journal still holds every event since
+   *  the cursor. Otherwise, or when smaller on the wire, send the whole chat, which every client accepts. Only what is
+   *  sent is recorded as shown: a held-back ask's newer revision is answerable only once a catch-up has carried it (R1). */
+  #catchUp(deviceId: string, session: string, id: number, request: Message, refuse: (r: Refusal) => Message[]): Message[] {
     const chat = text(request.chat);
     const source = chat === null ? null : this.#deps.chats.get(chat);
     if (!source) return refuse("no_chat");
-    const after = cursorOf(request.cursor);
-    // Bring the journal up to now before reading it.
-    const watched = this.#watched.get(source.key);
-    if (watched) this.#advance(source.key, watched, this.#projector.view(source));
-    const caught = this.#journal.catchUp(source.key, after);
-    if (caught.kind === "snapshot" || !watched) {
-      const { view, cursor } = this.#watch(deviceId, source);
-      return [{ t: "chat", id, view, cursor }];
+    const view = this.#projector.view(source);
+    // Another device can keep the journal open after this device lets go. Check membership before watching again.
+    const retained = this.#devices.get(deviceId)?.chats.has(source.key);
+    // Watching brings the journal up to now before reading it.
+    const cursor = this.#watch(deviceId, session, source, view);
+    const caught = retained ? this.#journal.catchUp(source.key, cursorOf(request.cursor)) : null;
+    const whole = { t: "chat", id, view, cursor };
+    if (caught?.kind === "replay") {
+      const events = caught.events.map((e) => e.event);
+      // An older client applies a replay one event at a time with each event's cursor, so the changes go only to a client
+      // that asked for them, and it asks only a machine whose `status` says `compact`.
+      const changes = request.compact === true ? chatChanges(view, events) : null;
+      const part = changes ? { t: "changes", id, chat: source.key, changes, cursor } : { t: "events", id, chat: source.key, events: caught.events, cursor };
+      // Sizes as sent, the answers' own JSON: an answer rewritten many times replays far more than the chat holds.
+      if (eventBytes(part) <= eventBytes(whole)) {
+        this.#projector.sent(deviceId, source.key, changes ? changes.asks : asksOf(events));
+        return [part];
+      }
     }
-    watched.devices.add(deviceId);
-    this.#projector.sent(deviceId, source.key, asksOf(caught.events.map((e) => e.event)));
-    const cursor = this.#journal.cursor(source.key);
-    return [{ t: "events", id, chat: source.key, events: caught.events, cursor }];
+    this.#projector.sent(deviceId, source.key, view.asks);
+    return [whole];
+  }
+
+  /** `session`'s newest `open` or `catchup` named `chat`: the device watches it, and it is that channel's front. A ninth
+   *  chat lets go of the one longest out of front, never one in front on any channel of the device while another can go. */
+  #name(device: string, session: string, chat: string): void {
+    let watch = this.#devices.get(device);
+    if (!watch) this.#devices.set(device, (watch = { chats: new Set(), fronts: new Map(), held: null }));
+    watch.chats.add(chat);
+    this.#setFront(watch, session, chat);
+    if (watch.chats.size <= DEVICE_CHATS) return;
+    const fronts = new Set(watch.fronts.values());
+    // Nine channels of one device, each with its own chat in front, is the only way every chat is in front: the bound
+    // holds then too, by the longest out of front among the others.
+    const out = [...watch.chats].find((c) => !fronts.has(c)) ?? [...watch.chats].find((c) => c !== chat);
+    if (out === undefined) return;
+    watch.chats.delete(out);
+    this.#unwatch(device, out);
+  }
+
+  /** `session`'s chat in front becomes `chat`, or none when the channel ended. The one it replaces goes to the end of the
+   *  order as the one most recently out of front, unless another channel of the device still has it in front. */
+  #setFront(watch: DeviceWatch, session: string, chat: string | null): void {
+    const before = watch.fronts.get(session);
+    if (chat === null) watch.fronts.delete(session);
+    else watch.fronts.set(session, chat);
+    if (before === undefined || before === chat || !watch.chats.has(before) || [...watch.fronts.values()].includes(before)) return;
+    watch.chats.delete(before);
+    watch.chats.add(before);
+  }
+
+  /** `device` no longer watches or holds `chat`; a chat no device watches or holds has its journal closed, and lets go of
+   *  what its asks no longer in the store showed (`Projector.retire`). */
+  #unwatch(device: string, chat: string): void {
+    const watched = this.#watched.get(chat);
+    if (!watched) return;
+    watched.devices.delete(device);
+    if (watched.devices.size > 0) return;
+    this.#watched.delete(chat);
+    this.#journal.close(chat);
+    this.#projector.retire(chat, this.#deps.chats.get(chat));
+  }
+
+  /** Lets go of every chat `device` watches or holds, at once. */
+  #letGo(device: string): void {
+    const watch = this.#devices.get(device);
+    if (!watch) return;
+    if (watch.held && watch.held.timer !== null) this.#deps.timers?.clear(watch.held.timer);
+    this.#devices.delete(device);
+    for (const chat of watch.chats) this.#unwatch(device, chat);
+  }
+
+  /** The device has a channel again: what it held, it watches again, and it is sent each event of those chats from now on.
+   *  A client brings a chat up to date when it goes back to it, by `catchup` from the cursor it kept. */
+  #back(device: string): void {
+    const watch = this.#devices.get(device);
+    if (!watch?.held) return;
+    if (watch.held.timer !== null) this.#deps.timers?.clear(watch.held.timer);
+    watch.held = null;
+  }
+
+  /** Lets go of each device whose hold has run out. The hold's own timer does it on time; this is for where none ran, a
+   *  server with no timers, and is asked at each request and each publish. */
+  #releaseDue(): void {
+    const now = this.#deps.now();
+    for (const [device, watch] of this.#devices) if (watch.held && now >= watch.held.until) this.#letGo(device);
   }
 
   /** Where an Allow or a No may go: the ask open, the revision the person saw, an option the phone may choose. */
@@ -1035,15 +1161,18 @@ export class Server {
     return out;
   }
 
-  /** The store changed: each chat a phone has open is projected again, its changes numbered in the journal and sent, as
-   *  they happen, to every device watching it. */
+  /** The store changed: each chat a device watches or holds is projected again and its changes numbered in the journal,
+   *  and sent, as they happen, to every device watching it. A device holding it is sent nothing and so is recorded as shown
+   *  nothing: it is brought up to date by its catch-up. */
   publish(): void {
     this.publishStatus();
+    this.#releaseDue();
     for (const [chat, watched] of this.#watched) {
       const source = this.#deps.chats.get(chat);
       if (!source) continue;
       for (const { event, cursor } of this.#advance(chat, watched, this.#projector.view(source))) {
         for (const device of watched.devices) {
+          if (this.#devices.get(device)?.held) continue;
           this.#projector.sent(device, chat, asksOf([event]));
           this.#deps.push(device, { t: "event", chat, event, cursor });
         }
@@ -1051,31 +1180,51 @@ export class Server {
     }
   }
 
-  /** A device has no channel open any more: it stops watching, and a chat no one watches has its journal closed. The
-   *  revisions stay (only asks gone from the store let go of what they showed), so a phone that comes back cannot answer
-   *  an ask that changed while it was away at the revision it saw before. */
+  /** The device's last channel closed by itself: its terminals, previews, moves and Work sessions end at once, and its chats
+   *  are held for `HOLD_MS`, still numbered in their journals and sent nothing, so a redial within it catches up from its
+   *  cursor (part 13). A device no longer paired, or a switch turned off, holds nothing: its chats close at once, as
+   *  `unpaired` closes them. The revisions stay (only asks gone from the store let go of what they showed), so a phone that
+   *  comes back cannot answer an ask that changed while it was away at the revision it saw before. */
   left(deviceId: string): void {
+    this.#endDevice(deviceId);
+    const watch = this.#devices.get(deviceId);
+    if (!watch) return;
+    for (const session of [...watch.fronts.keys()]) this.#setFront(watch, session, null);
+    if (this.#closed || !this.#deps.phones.has(deviceId) || watch.chats.size === 0) return this.#letGo(deviceId);
+    // A channel that opened and closed without a request was never seen here: the first drop's hold stands, as the
+    // client's own greyed view counts from the machine's last answer.
+    if (watch.held) return;
+    const held = { until: this.#deps.now() + HOLD_MS, timer: null as unknown };
+    held.timer = this.#deps.timers?.set(() => {
+      if (this.#devices.get(deviceId)?.held === held) this.#letGo(deviceId);
+    }, HOLD_MS) ?? null;
+    watch.held = held;
+  }
+
+  /** The device was unpaired, by Unpair at this Mac or Revoke from afar: everything of it ends at once, its chats too, which
+   *  a drop would have held. */
+  unpaired(deviceId: string): void {
+    this.#endDevice(deviceId);
+    this.#letGo(deviceId);
+  }
+
+  /** Ends at once what a device's channels had open: terminals, previews, moves, status watches and Work sessions. */
+  #endDevice(deviceId: string): void {
     this.#deps.terminals?.endSession(deviceId);
     this.#deps.views?.endSession(deviceId);
     this.#deps.moves?.endSession(deviceId);
     for (const watch of this.#statusWatches.values()) if (watch.device === deviceId) this.endSession(deviceId, watch.session);
     for (const [key, session] of this.#workSessions) if (session.device === deviceId) this.#workSessions.delete(key);
-    for (const [chat, watched] of this.#watched) {
-      watched.devices.delete(deviceId);
-      if (watched.devices.size === 0) {
-        this.#watched.delete(chat);
-        this.#journal.close(chat);
-        this.#projector.retire(chat, this.#deps.chats.get(chat));
-      }
-    }
   }
 
-  /** Everything ends: the switch went off. */
+  /** Everything ends: the switch went off. Held chats close with the rest, and their timers go. */
   clear(): void {
     this.#closed = true;
     this.#deps.terminals?.clear();
     this.#deps.views?.clear();
     this.#deps.moves?.clear();
+    for (const watch of this.#devices.values()) if (watch.held && watch.held.timer !== null) this.#deps.timers?.clear(watch.held.timer);
+    this.#devices.clear();
     this.#watched.clear();
     this.#journal.clear();
     this.#decisionChains.clear();
@@ -1084,8 +1233,13 @@ export class Server {
     this.#statusWatches.clear();
   }
 
-  /** The chats a device watches, for tests. */
+  /** The chats a device watches or holds, the longest out of front first, for tests. */
   watching(deviceId: string): string[] {
-    return [...this.#watched.entries()].filter(([, w]) => w.devices.has(deviceId)).map(([chat]) => chat);
+    return [...(this.#devices.get(deviceId)?.chats ?? [])];
+  }
+
+  /** Whether a device holds its chats (its last channel closed by itself), for tests. */
+  holding(deviceId: string): boolean {
+    return !!this.#devices.get(deviceId)?.held;
   }
 }

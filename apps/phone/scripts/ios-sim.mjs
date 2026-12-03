@@ -9,7 +9,9 @@
 //   it has settled.
 // - `--spike`: the spike page (spike/checks.ts) in place of the app. Prints each check's line and fails unless all pass.
 // - `--tour`: the app, driven by its tour (src/tour.ts) through the pairing screen and Practice mode, with a screenshot
-//   at each stop the tour names.
+//   at each stop the tour names; then its Live Activity (item 242), shown from the Settings app's screen, where the
+//   Dynamic Island holds it: compact, then expanded by the alerting update the push plugin's preview sends, in a burst
+//   of screenshots, since a Simulator's screenshot holds the island only while it moves.
 //
 // Both `--spike` and `--tour` build with the shell's `spike` feature, the only build with the command that prints the
 // page's lines; the app people install has neither. The build is a debug one, kept in its own Cargo target folder.
@@ -93,6 +95,27 @@ try {
   await sleep(1_000);
   run("xcrun", ["simctl", "launch", "--terminate-running-process", device.udid, BUNDLE_ID], { capture: true });
   const shot = (name) => run("xcrun", ["simctl", "io", device.udid, "screenshot", join(out, `${name}.png`)], { capture: true });
+  // The Live Activity in the Dynamic Island (item 242), which iOS shows only while another app is in front: Settings is
+  // brought forward, the island shows the activity compact, and the plugin's alerting update (PushPreview.swift) expands
+  // it a few seconds later. A Simulator's screenshot holds the island only while it moves (3 Dec 2026: the frames
+  // between showed none), so it is taken four times a second for 16 seconds, each frame named by its milliseconds since
+  // Settings was asked for; the frames where the island appears, shrinks or grows are the ones to look at. Then the app
+  // is brought back for the tour's next stop.
+  const alerts = () => output.split("MANUT_TOUR ISLAND-ALERT").length - 1;
+  const island = async (name, at) => {
+    const before = alerts();
+    run("xcrun", ["simctl", "launch", device.udid, "com.apple.Preferences"], { capture: true });
+    const started = Date.now();
+    let frame = 0;
+    let alertAt = null;
+    while (Date.now() - started < 16_000) {
+      if (alertAt === null && alerts() > before) alertAt = Date.now() - started;
+      shot(`${at}-island-${name}-${String(frame++).padStart(2, "0")}-${Date.now() - started}ms`);
+      await sleep(250);
+    }
+    console.log(`island ${name}: the alerting update went at ${alertAt ?? "no time seen"} ms`);
+    run("xcrun", ["simctl", "launch", device.udid, BUNDLE_ID], { capture: true });
+  };
   const lines = (prefix) => output.split(/\r?\n/).flatMap((l) => (l.includes(prefix) ? [l.slice(l.indexOf(prefix)).trim()] : []));
 
   if (mode === "app") {
@@ -103,7 +126,8 @@ try {
     // appears; the tour holds each stop long enough for that.
     const prefix = mode === "spike" ? "MANUT_SPIKE " : "MANUT_TOUR ";
     const seen = new Set();
-    const deadline = Date.now() + 120_000;
+    // Three minutes: the tour's stops, then the Live Activity's, which wait on another app and back.
+    const deadline = Date.now() + 180_000;
     let done = false;
     while (!done && Date.now() < deadline) {
       for (const line of lines(prefix)) {
@@ -112,12 +136,13 @@ try {
         console.log(line);
         if (line.startsWith(`${prefix}DONE`)) done = true;
         else if (mode === "tour" && line.startsWith(`${prefix}STOP `)) shot(`${String(seen.size).padStart(2, "0")}-${line.slice(prefix.length + 5).split(" ")[0]}`);
+        else if (mode === "tour" && line.startsWith(`${prefix}ISLAND `)) await island(line.slice(prefix.length + 7).split(" ")[0], String(seen.size).padStart(2, "0"));
       }
       if (!done) await sleep(250);
     }
     if (mode === "spike") shot("spike");
     if (!done) {
-      console.log(`no DONE line within two minutes; the app's output is in ${out}`);
+      console.log(`no DONE line within three minutes; the app's output is in ${out}`);
       failed = true;
     }
     if ([...seen].some((l) => l.startsWith(`${prefix}FAIL`))) failed = true;

@@ -17,4 +17,11 @@ export const codevisit = {
   "codevisit.retry": "Try again",
   "codevisit.noAgents": "No agents were found. You can add one in Settings › Providers.",
   "codevisit.folderFailed": "The folder could not be added. Nothing was changed. Try again.",
+  // the fourth card of the first visit, and the same choice as a row in Settings (item 251a)
+  "codevisit.view": "What do you want to see of Kit's work?",
+  "codevisit.viewHint": "Kit's note says what Kit did, with one button for the next step. The code too adds the Diff, the Preview and the Tests. Kit asks before anything public, costly or irreversible, whichever you choose.",
+  "codevisit.viewOwner": "Kit's note and its one button",
+  "codevisit.viewDeveloper": "The code too",
+  "codevisit.showCode": "Show the code",
+  "codevisit.showCodeHint": "Off shows Kit's note and its one button. On shows the code too, with the Diff, the Preview and the Tests. It changes what you see, never what Kit may do.",
 };

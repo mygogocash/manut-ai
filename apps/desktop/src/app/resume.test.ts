@@ -171,6 +171,19 @@ describe("resume snapshot", () => {
     expect(parseResume(JSON.stringify(buildResume(input(), T)))!.sessions[0].placeHeld).toBeUndefined();
   });
 
+  it("keeps the place of a lane whose start failed partway: a failed row that still has the helper's flag, and no other ended row (item 259b)", () => {
+    // a Resume the helper failed partway through marks the row failed, not paused, and leaves its flag: the agent may still run there
+    const failed = { id: "s6", agent: "codex" as const, cwd: "/w/till", startedAt: T, view: "chat" as const, running: false, failed: true, error: "terminal helper unavailable", daemonKept: true, placeHeld: true as const };
+    const good = buildResume(input({ sessions: [failed] }), T);
+    expect(parseResume(JSON.stringify(good))!.sessions[0]).toMatchObject({ failed: true, running: false, daemonKept: true, placeHeld: true });
+    const back = (s: Record<string, unknown>) => parseResume(JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], ...s }] }))!.sessions[0].placeHeld;
+    // without the helper's flag the agent is not the helper's to run, and a row that ended without failing has nothing left to hold
+    expect(back({ daemonKept: undefined })).toBeUndefined();
+    expect(back({ failed: undefined })).toBeUndefined();
+    expect(back({ failed: "yes" })).toBeUndefined();
+    expect(back({ placeHeld: "yes" })).toBeUndefined();
+  });
+
   it("keeps the Helpers switch of a lane with a folder of its own, and of nothing else (item 102e)", () => {
     const lane = { name: "kit/promptpay-qr", base: "main", dir: "/h/.manut/lanes/web-app/promptpay-qr", worktree: "/h/.manut/lanes/web-app/promptpay-qr" };
     const good = buildResume(input({ sessions: [{ ...input().sessions[0], lane, helpers: true }] }), T);

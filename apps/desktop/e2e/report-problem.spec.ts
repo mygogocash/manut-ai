@@ -1,10 +1,11 @@
 // Settings › Report a problem (item 105): the report shows, Copy puts it on the clipboard, the agent action puts it in a new
 // coding chat's box without sending it, and the issue action asks first, naming the address, before the browser is opened.
+// Item 212 adds the counters kept on this computer (src/measures/): shown in the report, told to the shell by the real page's start.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { motionDone } from "./motion";
-import { chatOpen, openSettings } from "./start";
+import { chatOpen, openCode, openSettings } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 /** Where the pictures go (unset: none are taken). */
@@ -25,6 +26,9 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<v
 
 type Call = { op: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
+/** What the page told the shell's counters: the browser has no shell, so its stand-in notes each call (src/measures/shell.ts). */
+type Told = { op: string; arg: unknown }[];
+const measuresTold = (page: Page): Promise<Told> => page.evaluate(() => (window as unknown as { __manutMeasuresCalls?: Told }).__manutMeasuresCalls ?? []);
 
 test.beforeEach(async ({ page }) => {
   await mock("mock.reset");
@@ -52,8 +56,82 @@ test("shows the report in a read-only block, with the facts and the last problem
   expect(text).toContain("macOS: 26.1");
   expect(text).toContain("Chip: Apple M2");
   expect(text).toContain("the agent would not start: exit 1");
+  // a plain browser has no shell to keep the counters (item 212): the report says so, and does not invent any
+  expect(text).toContain("Measures: not kept in this build");
   expect(text).not.toMatch(/\/home\/you|@/);
   expect(await page.getByTestId("report-text").evaluate((e) => e.tagName)).toBe("PRE");
+});
+
+test("shows the counters the shell keeps, in plain English, and Copy puts them on the clipboard", async ({ page }) => {
+  await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__manutMeasures = {
+      since: Date.UTC(2026, 11, 1, 8, 0),
+      now: Date.UTC(2026, 11, 3, 9, 0),
+      launches: [
+        {
+          at: Date.UTC(2026, 11, 3, 1, 2),
+          loads: 3,
+          ends: 1,
+          pages: [
+            { beganMs: 30, firstPaintMs: 410, listMs: 520, chatsMs: [800] },
+            { beganMs: 60000, firstPaintMs: 120, listMs: 200, chatsMs: [] },
+            { beganMs: 90000, firstPaintMs: 100, listMs: null, chatsMs: [250] },
+          ],
+        },
+      ],
+      asks: { answered: 3, allowed: 2, refused: 1 },
+    };
+  });
+  await page.getByTestId("report-refresh").click();
+  const report = page.getByTestId("report-text");
+  await expect(report).toContainText("Measures (kept on this computer only, counted since 2026-12-01 08:00 UTC):");
+  await expect(report).toContainText("main's page loaded again 2 times, main's content process ended 1 time");
+  await expect(report).toContainText("first paint 440 ms, session list 550 ms, continuing chats' first events 830 ms");
+  await expect(report).toContainText("Asks you answered that Kit's dial was never given: 3; its rules would have allowed 2 and refused 1 by themselves");
+  await expect(report).not.toContainText("not kept in this build");
+  await page.getByTestId("report-copy").click();
+  const written = await page.evaluate(() => (window as unknown as { __written: string[] }).__written);
+  expect(written).toHaveLength(1);
+  expect(written[0]).toContain("main's page loaded again 2 times, main's content process ended 1 time");
+});
+
+test("the page tells the shell how its start went, once each, and makes no request of its own to do it", async ({ page }) => {
+  const origin = new URL(page.url()).origin;
+  const requested: { method: string; url: string; body: string | null }[] = [];
+  page.on("request", (r) => requested.push({ method: r.method(), url: r.url(), body: r.postData() }));
+  await page.reload();
+  await chatOpen(page);
+  const marks = async () => (await measuresTold(page)).filter((c) => c.op === "mark").map((c) => c.arg as { kind: string; ms: number });
+  // the first paint of a real page, told once by the real hook
+  await expect.poll(async () => (await marks()).filter((m) => m.kind === "first_paint").length, { timeout: 10_000 }).toBe(1);
+  // the session list is on the Code page only (an empty one draws the "start a session" card), so a page that opened on a chat has
+  // not drawn it and tells nothing of it
+  expect((await marks()).filter((m) => m.kind === "list")).toEqual([]);
+  await openCode(page);
+  await expect(page.getByTestId("side-sessions")).toBeVisible();
+  await expect.poll(async () => (await marks()).filter((m) => m.kind === "list").length, { timeout: 10_000 }).toBe(1);
+  // leaving the page and coming back draws the list again, which is not another start
+  await openSettings(page, "report");
+  await openCode(page);
+  await expect(page.getByTestId("side-sessions")).toBeVisible();
+  await page.waitForTimeout(300);
+  const told = await marks();
+  for (const kind of ["first_paint", "list"]) expect(told.filter((m) => m.kind === kind), kind).toHaveLength(1);
+  for (const m of told) {
+    expect(Number.isFinite(m.ms)).toBe(true);
+    expect(m.ms).toBeGreaterThanOrEqual(0);
+    expect(m.ms).toBeLessThan(120_000);
+  }
+  // no ask was answered that the dial was never given, so none is told
+  expect((await measuresTold(page)).filter((c) => c.op === "ask")).toEqual([]);
+  // nothing went anywhere to say it: every request the page made was a plain read from the app's own address (its own modules
+  // included), with no body and no query that names the counters
+  expect(requested.length).toBeGreaterThan(0);
+  for (const { method, url, body } of requested) {
+    expect([method, url, url.startsWith(origin) || url.startsWith("data:") || url.startsWith("blob:")]).toEqual(["GET", url, true]);
+    expect(body, url).toBeNull();
+    expect(new URL(url).search, url).not.toMatch(/measure/i);
+  }
 });
 
 test("Copy puts the report on the clipboard and says so", async ({ page }) => {

@@ -243,7 +243,7 @@ export function RunGraph({
   );
 
   // entrance: the boxes one by one in frontier order, each gap's lines once the boxes under it are in
-  const still = useMemo(reducedMotion, []);
+  const still = useMemo(() => reducedMotion(), []);
   const step = Math.min(STAGGER, MAX_ENTRANCE / Math.max(1, lay.boxes.length));
   const [played, setPlayed] = useState(false);
   useEffect(() => {

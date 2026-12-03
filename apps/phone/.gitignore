@@ -10,3 +10,5 @@ src-tauri/vault/.tauri/
 .build/
 .swiftpm/
 *.tsbuildinfo
+# The push plugin's build (item 242), as the vault's.
+src-tauri/push/.tauri/
