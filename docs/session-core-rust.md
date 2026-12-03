@@ -541,8 +541,10 @@ open ask is left alone, and the table says so in that visit's Allow cell, but th
 
 1. In Settings, Sharing and access, turn on **Reach this Mac from your phone** (it needs the app connected to the shop first,
    in Settings, Developer) and then **Reach this machine over the local network** ("Agree and turn on").
-2. In the stand-in chat send `one`, and then `two` and `three` while its ask waits: the chat holds those two, and sends one as
-   each turn ends, so each Allow is followed by the next ask, one for each visit.
+2. Check that the stand-in chat has no ask waiting (no "Allow Write to change note.txt?" card): an ask left from an earlier run
+   is the first the phone settles, which shifts every visit by one and leaves the last message's ask open, so answer or deny it
+   first. Then, in the stand-in chat, send `one`, and then `two` and `three` while its ask waits: the chat holds those two, and
+   sends one as each turn ends, so each Allow is followed by the next ask, one for each visit.
 3. Press **Pair a phone** and **Copy link**, and within two minutes, in a terminal in this repository:
 
    ```sh

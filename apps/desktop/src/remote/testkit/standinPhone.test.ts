@@ -387,6 +387,54 @@ describe("a request's wait", () => {
   });
 });
 
+describe("a receive's wait", () => {
+  /** A session whose inbox gives a frame every 10 ms and throws when it is given less time than that, as the real one throws when its
+   *  time is up, and whose channel opens every frame to nothing but the last: a message of several chunks. `frames` counts what came. */
+  function chunked(opening: (n: number) => Uint8Array | null, stopAfter: number) {
+    const seen = { frames: 0 };
+    const inbox = {
+      next: async (ms: number): Promise<unknown> => {
+        if (ms < 10) throw new Error("no message");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        seen.frames++;
+        return seen.frames > stopAfter ? null : new Uint8Array([seen.frames]);
+      },
+    };
+    const channel = { open: async () => opening(seen.frames) };
+    return { seen, session: new PhoneSession({ send() {}, close() {}, onmessage: null, onclose: null }, inbox as never, channel as never) };
+  }
+
+  it("ends at the wait it was given however many chunks of one message arrive while it waits", async () => {
+    // the message's last chunk never comes, so the chunks keep coming for as long as the inbox is asked
+    const { seen, session } = chunked(() => null, 60);
+    await expect(session.receive(100)).rejects.toThrow("no message");
+    // a wait that began again at each chunk would have taken all sixty and then found the socket closed
+    expect(seen.frames).toBeLessThan(30);
+  });
+
+  it("ends at the wait it was given however many frames that are not binary arrive while it waits", async () => {
+    let frames = 0;
+    const inbox = {
+      next: async (ms: number): Promise<unknown> => {
+        if (ms < 10) throw new Error("no message");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        // the socket closes after sixty, so a wait that began again at each frame ends in a null and not in a test that never ends
+        return ++frames > 60 ? null : "a text frame";
+      },
+    };
+    const session = new PhoneSession({ send() {}, close() {}, onmessage: null, onclose: null }, inbox as never, { open: async () => null } as never);
+    await expect(session.receive(100)).rejects.toThrow("no message");
+    expect(frames).toBeLessThan(30);
+  });
+
+  it("still returns a message whose chunks come in time and fit the wait as a whole", async () => {
+    const whole = new TextEncoder().encode(JSON.stringify({ t: "events", n: 3 }));
+    const { seen, session } = chunked((n) => (n < 3 ? null : whole), 10);
+    expect(await session.receive(1_000)).toEqual({ t: "events", n: 3 });
+    expect(seen.frames).toBe(3);
+  });
+});
+
 describe("the sweep through the hidden minutes", () => {
   it("waits until each minute by the clock it is given and visits there, each time asking the Mac anew", async () => {
     const { h, phone, use } = await rig();

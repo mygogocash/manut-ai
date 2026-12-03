@@ -174,10 +174,13 @@ export class PhoneSession {
     for (const frame of await this.channel.seal(bytes)) this.socket.send(frame);
   }
 
-  /** The next message the Mac sent on this session, opened. */
+  /** The next message the Mac sent on this session, opened. `ms` is the whole wait for it: a message that comes in several chunks
+   *  (the channel gives nothing until the last one) or a frame that is not binary sends the loop round again, and a wait that began
+   *  again at each would outlast the limit for as long as they came, which is what `request`'s one deadline is there to stop. */
   async receive(ms = 5_000): Promise<Record<string, unknown> | null> {
+    const deadline = Date.now() + ms;
     for (;;) {
-      const data = await this.inbox.next(ms);
+      const data = await this.inbox.next(Math.max(0, deadline - Date.now()));
       if (data === null) return null;
       if (!(data instanceof Uint8Array)) continue;
       const opened = await this.channel.open(data);
