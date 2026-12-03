@@ -2303,6 +2303,13 @@ called waiting, and when a waiting lane is closed, so a crash in that moment nei
 back one the person closed. Like every write of the snapshot it is best effort: one the storage refuses is not tried
 again before the next change.
 
+The lanes a restart puts back may start before the store has resumed, and the store waits for the bridge to connect and for
+every bot's chat. The snapshot is not written whole before that (it would hold the store's empty start over what was
+saved), so until then the same call takes only the lanes whose wait has ended out of the old snapshot's queue
+(`forgetEndedWaits` in `app/resumeBoot.ts`): a lane that started stays in it as the plain draft it is at that moment, and
+a lane the person closed leaves it. Nothing else of the old snapshot is rewritten, and nothing is written while no wait
+has ended.
+
 **Settings > Providers**, under each chat agent's settings, has an **Issue prompt template** with literal slots
 `{title}`, `{number}`, `{link}` and `{body}`. It is saved per agent on this Mac, with token-like text masked before
 storage. **Use default template**, then **Save**, restores today's URL, `#number title`, description and "Work on this
