@@ -3917,9 +3917,13 @@ put one plain line above a card, and never shortens it.
   because a head can go from A to B and back to A between two reads, which the head alone shows as no change, and a rewind to A can
   start workflows that its first push did not. The host moves the update time on any update to a request, a comment included, so a
   change of the head or of the update time starts the count again, which costs only another wait. The build confirms by hand, on a
-  scratch request, that a force push of an earlier head moves it; if it does not, an empty list never counts as none, and Merge is
-  offered only where checks are listed and passed. The app keeps each request's last read in memory with the time it was made and
-  the time it first saw that head with that update time. It reads when the lane shows a request it has
+  scratch request on each host, that a force push of an earlier head moves it; where it does not, an empty list never counts as none,
+  and Merge is offered only where checks are listed and passed. A list holds only the checks the host has registered, so a workflow
+  that has not started is in no list, and a list of passed checks says no more than that: what a repository requires is told by
+  `mergeStateStatus`, since a required check that has not passed keeps it from `CLEAN`, which is why the rule needs it beside the
+  list. A check the repository does not require and the host has not registered is known to no one, so the owner's Merge waits for
+  none such, as the developer's does not (open question 2). The app keeps each request's last read in memory with the time it was
+  made and the time it first saw that head with that update time. It reads when the lane shows a request it has
   no read of, when the owner comes back to the lane's window, and when they press "Check again" beside the waiting line, so a wait
   also ends while the window stays open; never because time has passed, and at most once for a request in `PULLS_MAX_AGE` (a press
   inside it reads nothing, and the line says when it last looked). Time passing only takes the button back: a read goes stale while
@@ -3987,7 +3991,8 @@ A developer who wants to see what an owner sees turns "Show the code" off.
    it cannot be told from the person's own choice.
 2. **Merge from the owner's view.** Should an owner who does not read code be offered Merge at all? Recommended: yes, for a request
    the host has said is ready only (above, and the shell asks again at the ask and at the Yes): its checks and any review are what an
-   owner can trust in place of the diff, and the merge still asks with its method and message. The other way: Send for review only,
+   owner can trust in place of the diff, and the merge still asks with its method and message. The checks are the ones the host has registered, so a workflow that has not
+   started and that the repository does not require is known to no one, and this rule never waits for it. The other way: Send for review only,
    and a developer merges. Rows 251d, 251g and 251h wait on this answer.
 3. **Asking Kit from Home on Connected.** Connected's team has no Kit, so Home's Make mode ("Ask Manut to make something", which
    starts a thread with Kit) is not offered there. Should it start a lane on this Mac instead, in the project and with the agent
