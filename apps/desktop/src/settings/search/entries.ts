@@ -162,8 +162,10 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
   },
   code: {
     label: "codevisit.settings",
+    // the three cards are not rows, so a word only they say finds the page, which then shows all of it
     words: ["codevisit.project", "codevisit.projectHint", "codevisit.agent", "codevisit.agentHint", "kit.dial", "codevisit.dialHint", "kit.live"],
-    rows: () => [],
+    // the one row: whether Kit's work shows the code too (item 251a), the same choice as the first visit's fourth card
+    rows: () => under(undefined, ["codevisit.showCode", "codevisit.showCodeHint"]),
   },
   providers: {
     label: "set.providers",
