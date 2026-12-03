@@ -1267,6 +1267,7 @@ channel's device id, never by anything the client says.
 | `start`, `send` | A new lane in Ask mode; a message to a coding chat | Work | The first of a session, and after 15 minutes without one |
 | `view_open`, `view_input`, `view_close` | The preview as pictures, Take control | Work | As `start`, except that a picture, letting go of control and a close never ask (108l) |
 | `sim_list`, `sim_power` | The machine's phone simulators; start or shut one down (item 110, `docs/phone-simulators.md`); a simulator's screen is `view_open` with `simulator` | Work | `sim_power` as `start` |
+| `files_list`, `file_read` | A remote lane's paths; one of its files, read only, masked and cut as on the machine (item 278h, part 15) | Work | `file_read` as `start` |
 | `move_list`, `move_out`, `move_in` | A move | Work | Each move, on each side |
 | `term_open`, `term_input`, `term_resize`, `term_close` | A terminal | Work and Terminal | Each opening |
 | `update`, `report` | Update itself; the masked report | Work and Manage | `update` only |
@@ -2032,6 +2033,41 @@ editors' own remote development, recommended no).
 
 Nothing to buy. Relay bytes: a file read or saved crosses once, at most 256 KiB of text and its JSON, within the relay's
 daily budget. CodeMirror in `apps/web` is a dependency, and question 11's. No new service, port or sign-in.
+
+#### What 278h built (3 and 4 Dec 2026)
+
+Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k and 278j.
+
+- `files_list` (Work, no passkey) and `file_read` (Work, the session's passkey) are rows of `REQUEST_TABLE`
+  (`packages/remote-channel/src/levels.ts`) and of part 11's table, with their cells in `levels.test.ts`.
+- The machine (`apps/desktop/src/remote/files.ts` for the wire, `filesHost.ts` for the reading, served by `serve.ts`
+  with fixed fields) maps the chat to its lane's own folder from this app's sessions, as the local Files pane finds it
+  (SessionView's `filesDir`): a lane's chat, never a terminal's row. Kit's, Buddy's, a session with no folder of its own
+  and an unknown chat are `no_lane`; a path the page's own rule refuses (a parent, an absolute or home path, `.git`, a
+  name the masker would change) is `path_refused`. Both come before any challenge, and the chat is admitted again after
+  the sheet. The list and the file are read through the shell's own commands (`lane_files.rs`, unchanged: it already
+  refuses a folder this app did not make, a path the lane does not list, an ignored one and git's own, and gives no hash
+  to a masked or cut view). Of the shell's refusals only `no_lane`, `path_refused` and `unread` cross, since one may name
+  a git setting and an error a path.
+- A list answers `{ t: "files_list", files: { paths, cut } }`, bounded at 1 MiB of paths as well as the shell's 20,000,
+  so one answer stays well within the channel's 4 MiB message. A read answers `{ t: "done", file: { path, kind, content,
+  cut, hash? } }`: the shell's view read again by the page's own reader, without `tracked`, a GIF sent as a file that is
+  not shown (R13 allows PNG, JPEG and WebP from a machine), and the hash only with a whole text the masker left as it was.
+  A proved read starts Work's 15 minutes; a read within them opens no sheet and does not renew them. Both take one of the
+  four places beside the line, as `sim_power` does.
+- The shared client (`packages/machine-client/src/files.ts`, `remote.ts`'s `listFiles`, `openFile` and `closeFile`)
+  keeps a list and one file in memory with the open chat only, and drops them on Back, another chat, a level below Work,
+  the greyed view's clear and Forget; a list or a read still on its way when the chat was opened again or the level fell
+  lands nowhere. It reads only a path the list holds, through the one path every passkey request takes, and the sheet
+  says "read files on Studio Mac". A list or a read the machine refuses as `no_lane` closes the files.
+- The desktop's Files (`apps/desktop/src/machines/Files.tsx`) and the browser page's (`apps/web/src/app/mac/Files.tsx`)
+  are a card under a coding chat's preview: Show files lists on the press, a flat list with Find as item 149's Files has
+  it rather than a tree, 200 paths at a time on the desktop and 100 on a phone, and a file read only: text and markdown
+  as plain text, a picture as its data, nothing of any other file, and a cut file says so.
+- Tests: through the real server, every refusal above and the grace's rules (`apps/desktop/src/remote/files.test.ts`);
+  the client's readers and flow (`packages/machine-client/test/files.test.ts`); both cards (`Files.test.tsx`,
+  `apps/web/test/files.test.tsx`); and R3's frame scan through the real relay, where neither a path nor a file's text
+  crosses readable (`apps/api/test/remote-mac.test.ts`).
 
 ### What this section did not check
 

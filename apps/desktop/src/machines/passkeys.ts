@@ -32,6 +32,7 @@ const REASONS: Record<PasskeyPurpose | "pair", Key> = {
   pair_code: "machines.touch.pair_code",
   pair_allow: "machines.touch.pair_allow",
   set_level: "machines.touch.set_level",
+  file_read: "machines.touch.file_read",
 };
 
 export interface ShellPasskeysOptions {

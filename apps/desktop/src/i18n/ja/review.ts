@@ -85,4 +85,14 @@ export const review: Record<keyof typeof en, string> = {
   "review.merge.droppedMany": "AI エージェントのクレジット行を {n} 行除きました（設定のソース管理）。人間の共同作成者はすべて残っています。",
   "review.why.not_this_project": "そのプルリクエストはこのプロジェクトのリポジトリのものではないため、ここからはマージしません。",
   "review.why.method_not_allowed": "このリポジトリはこの方法でのマージを許可していません。別の方法を選んでください。",
+  // A merge asked from the owner's view (item 251h): what the shell's own read refuses by the owner's rule, at the ask and at the Yes
+  "review.why.cannot.unstable": "この変更のチェックの一部が通っていません。Kit に確認を頼んでください。",
+  "review.why.cannot.checks_failed": "この変更のチェックが失敗しました。Kit に直すよう頼んでください。",
+  "review.why.cannot.checks_pending": "この変更のチェックはまだ実行中です。終わってからもう一度お試しください。",
+  "review.why.cannot.changes_requested": "この変更に修正の依頼が出ています。Kit に対応を頼んでください。",
+  "review.why.cannot.review_required": "この変更は先にレビューが必要です。",
+  "review.why.cannot.unknown": "この変更の準備ができていることを示す情報を、ホストがすべては返しませんでした。少ししてからもう一度お試しください。",
+  "review.why.owner_rebase": "この表示では GitLab の変更をリベースしません。リベースは確認したコミットに結び付けられないためです。別の方法を選ぶか、コードを表示してリベースしてください。",
+  "review.why.bad_mark": "アプリが確認したコミットを特定できなかったため、何も依頼しませんでした。もう一度確認してください。",
+  "review.done.mergeRefused": "何もマージしませんでした。{why}",
 };

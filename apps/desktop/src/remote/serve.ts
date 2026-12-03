@@ -29,6 +29,9 @@
 //             Work and no passkey
 //   sim_power start or shut down one of them, with Work and the session's passkey; erasing one stays on the Mac
 //             (`sim_erase` is refused by name). A simulator's screen is a view: `view_open` with `simulator` for `port`
+//   files_list a lane's files (item 278h, files.ts): the paths its own `git ls-files` lists, naming the chat and never a
+//             folder, with Work and no passkey
+//   file_read one of them, read only, masked and cut by the shell as on this Mac, with Work and the session's passkey
 //
 // Work's first start or send on each channel, and the first after 15 idle minutes, needs its device's passkey before
 // acting. The challenge binds the channel and exact request; the grace period never answers a lane's asks for it. A preview's
@@ -93,6 +96,7 @@ import { SIM_REQUESTS, type MachineSimulators } from "./simulators";
 import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { MachineMoves } from "./moves";
+import { FILE_REQUESTS, type MachineFiles } from "./files";
 import type { Timers } from "./link";
 
 /** How long the chats of a device whose last channel closed by itself are held: still numbered in their journals and sent
@@ -195,6 +199,8 @@ export interface ServeDeps {
   readonly simulators?: MachineSimulators;
   /** Moving a project, as the source and as the target (item 108i, moves.ts). Without it the three `move_` requests are not served. */
   readonly moves?: MachineMoves;
+  /** A remote lane's files, read only (item 278h, files.ts). Without it `files_list` and `file_read` are not served. */
+  readonly files?: MachineFiles;
   /** The road a channel came by, so a move over the relay is held to the relay's smaller limit; null when it is not known, which
    *  counts as the relay. */
   road?(device: string, session: string): "relay" | "door" | null;
@@ -237,6 +243,9 @@ function bytes(value: unknown): Uint8Array | null {
  *    and a console look of up to 3 seconds for each of 16 emulators; a cold iPhone boot takes minutes and a shut down may
  *    wait a minute for adb. The phone sends them one at a time; their order against the session's other requests does not
  *    matter, since the shell takes one press at a time for each device and the view's rules hold whatever comes between.
+ *    And since item 278h a lane's file list and a file's read: each waits on git, up to the shell's 15 seconds
+ *    (lane_files.rs `BUDGET`), which in the line would hold the phone's `status` and `list` past their 20, while a place keeps
+ *    a client that asks for many at once to four running at a time.
  *  - `look`: a view's picture and the simulators' listing, beside the line with no place, so neither ever waits for one.
  *    Each only looks, and may be slow: a simulator's picture may wait 16 seconds on adb, and a listing tens of seconds on
  *    slow consoles. Neither needs a place, since each is held to one at a time elsewhere: `MachineViews` reads at most one
@@ -251,7 +260,7 @@ function bytes(value: unknown): Uint8Array | null {
 export type Lane = "line" | "tools" | "look";
 export function laneOf(request: Message): Lane {
   if (request.t === "sim_list") return "look";
-  if (request.t === "sim_power") return "tools";
+  if (request.t === "sim_power" || request.t === "files_list" || request.t === "file_read") return "tools";
   if (request.t === "view_open") return request.simulator !== undefined ? "tools" : "line";
   if (request.t !== "view_input") return "line";
   const action = request.action;
@@ -311,7 +320,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -366,7 +375,7 @@ export class Server {
     const allowed = this.#covered(deviceId, rule);
     if (allowed !== null) return refuse(allowed);
     if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
-    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
+    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -393,13 +402,24 @@ export class Server {
       status: [], projects: [], start: ["project", "agent", "model", "effort", "title", "message", "passkey"],
       send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
       sim_list: [], sim_power: ["simulator", "action", "passkey"],
+      files_list: ["chat"], file_read: ["chat", "path", "passkey"],
       update: ["now", "turns", "passkey"], report: [], pair_code: ["passkey"], pair_allow: ["digits", "grant", "passkey"], set_level: ["device", "grant", "passkey"],
     };
     if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
-    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
-    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
-    if (name === "view_open") {
+    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
+    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; path?: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    if (name === "files_list" || name === "file_read") {
+      const chat = text(request.chat), path = request.path;
+      if (!chat || name === "file_read" && (typeof path !== "string" || !path.length || path.length > 4096)) return refuse("malformed");
+      if (!this.#deps.files) return refuse("not_offered");
+      // What the machine can refuse before the person is asked to touch anything (a chat that is no lane of this app here, a path
+      // no lane could list) is refused here, so such a refusal never costs a touch, as a move's does not. The read checks both
+      // again, since the lane can go while the sheet is open.
+      const why = this.#deps.files.check(chat, name === "file_read" ? path as string : null);
+      if (why) return refuse(why);
+      payload = name === "files_list" ? { chat } : { chat, path: path as string };
+    } else if (name === "view_open") {
       // Exactly one of a preview's port and a simulator's id: the passkey binds whichever it is, as it bound the port.
       if ((request.port === undefined) === (request.simulator === undefined)) return refuse("malformed");
       if (request.simulator !== undefined) {
@@ -480,7 +500,8 @@ export class Server {
       if ((name === "set_level" || name === "pair_allow") && !mayGive(this.#deps.phones.grant(device)!, (payload as { grant: Grant }).grant, name === "set_level" && request.device === device)) return "level";
       return null;
     };
-    const perform = async (): Promise<Message[]> => {
+    // `proved` is whether this very request carried a passkey answer that checked out.
+    const perform = async (proved = false): Promise<Message[]> => {
       const denied = may();
       if (denied) return refuse(denied);
       if ((VIEW_REQUESTS as readonly string[]).includes(name)) {
@@ -543,6 +564,21 @@ export class Server {
         if (why) return refuse(why);
         current.last = this.#deps.now();
         return [{ t: "done", id }];
+      }
+      if ((FILE_REQUESTS as readonly string[]).includes(name)) {
+        const files = this.#deps.files;
+        if (!files) return refuse("not_offered");
+        const p = payload as { chat: string; path?: string };
+        if (name === "files_list") {
+          const listed = await files.list(p.chat, may);
+          return listed.ok ? [{ t: "files_list", id, files: listed.value }] : refuse(listed.why);
+        }
+        const read = await files.read(p.chat, p.path!, may);
+        if (!read.ok) return refuse(read.why);
+        // Reading only looks, so a read in Work's 15 minutes does not keep them going, as a preview's picture does not; a read
+        // whose own passkey was proved begins them, as any proved request does, so the next file opens with no sheet.
+        if (proved) current.last = this.#deps.now();
+        return [{ t: "done", id, file: read.value }];
       }
       if (name === "update") {
         const p = payload as { now: boolean; turns: string[] };
@@ -607,7 +643,7 @@ export class Server {
       // which ends the phone's session. Every act still checks the device's level again after each wait (`may`).
       if (request.passkey !== undefined) {
         const why = await this.#oneAtATime(device, () => this.#checkPasskey(device, bound, request.passkey));
-        return why ? refuse(why) : await perform();
+        return why ? refuse(why) : await perform(true);
       }
       if (rule.passkey === "session" && current.last !== null && this.#deps.now() >= current.last && this.#deps.now() - current.last < WORK_IDLE_MS) {
         const lapsed = await this.#oneAtATime(device, async () => current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS);
