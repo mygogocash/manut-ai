@@ -1,4 +1,4 @@
-// Settings › MCP and Skills (item 72): what the shell reads from each coding agent's own files (src-tauri/src/agent_config.rs),
+// Settings › MCP and Skills (items 72 and 261): what the shell reads from each coding agent's own files (src-tauri/src/agent_config.rs),
 // and what a running chat last said of its servers. Names only: the shell never sends a command, an argument, an
 // environment value, a header or an address, and `readAgentConfig` keeps nothing else even if one came.
 //
@@ -20,8 +20,12 @@ export interface ConfigItem {
   folder?: string;
 }
 
+/** The agents the shell reads (agent_config.rs): each from its own files, in its own format. Another is left out until its
+ *  format is confirmed on a computer that has it, so an id that is not here is dropped. */
+const AGENTS = ["claude", "codex", "gemini", "grok"] as const;
+
 export interface AgentConfig {
-  agent: "claude" | "codex";
+  agent: (typeof AGENTS)[number];
   /** Its home folder is on this computer. */
   found: boolean;
   servers: ConfigItem[];
@@ -57,9 +61,10 @@ export function readAgentConfig(raw: unknown): AgentConfig[] {
   return raw.flatMap((x) => {
     if (!x || typeof x !== "object") return [];
     const r = x as Record<string, unknown>;
-    if (r.agent !== "claude" && r.agent !== "codex") return [];
+    const agent = AGENTS.find((a) => a === r.agent);
+    if (!agent) return [];
     const list = (v: unknown) => (Array.isArray(v) ? v.map(item).filter((i): i is ConfigItem => !!i) : []);
-    return [{ agent: r.agent, found: r.found === true, servers: list(r.servers), skills: list(r.skills) }];
+    return [{ agent, found: r.found === true, servers: list(r.servers), skills: list(r.skills) }];
   });
 }
 

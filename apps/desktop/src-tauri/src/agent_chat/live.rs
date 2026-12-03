@@ -239,6 +239,26 @@ where
     (argv, adapter, sink, token)
 }
 
+/// The servers of the person's own Claude Code for a chat of `agent_id` that starts as an added account (item 261,
+/// [`crate::accounts::session_mcp`]): their file is named on `argv`, and it goes when the chat ends, which the sink that comes
+/// back sees, or with that sink when the start is refused after this. Without an added account, or with no server to hand over,
+/// `argv` and the sink come back as they were. Never `--strict-mcp-config`: the chat keeps every server it would load.
+fn with_own_servers<F>(agent_id: &str, cwd: &Path, account_env: &[(String, String)], through_cmd: bool, argv: &mut Vec<OsString>, mut sink: F) -> impl FnMut(ChatOut) + Send + 'static
+where
+    F: FnMut(ChatOut) + Send + 'static,
+{
+    let mut file = crate::accounts::session_mcp(agent_id, cwd, account_env);
+    if let Some(f) = file.as_mut() {
+        f.join(argv, through_cmd);
+    }
+    move |out: ChatOut| {
+        if let (ChatOut::Exit(..), Some(f)) = (&out, file.as_mut()) {
+            f.remove();
+        }
+        sink(out)
+    }
+}
+
 /// The arguments the setting "Suggested next message" adds to agent `agent_id`'s chat: Claude Code's `--prompt-suggestions true` when
 /// `suggest`, nothing otherwise and nothing for any other agent (none of them has a way to ask for one).
 pub fn suggest_args(agent_id: &str, suggest: bool) -> &'static [&'static str] {
@@ -540,6 +560,11 @@ impl ChatSessions {
         // Claude Code's chat is handed computer use when the Mac allows it (computer/hub.rs): its asks come here as cards.
         // It is attached only now, when nothing above can still refuse the start and leave its room behind.
         let (mut argv, adapter, sink, computer) = with_computer(agent_id == "claude", argv, adapter, sink);
+        // An added Claude Code account lacks the servers the person added to their own Claude Code (item 261): they live in a
+        // file Claude Code rewrites while it runs, which no account shares. They go in a file of the app's own for this chat,
+        // named on the command line, which goes when the chat ends, or with the sink when the start is refused below. Never
+        // for "This computer", whose Claude Code reads that file itself.
+        let sink = with_own_servers(agent_id, cwd, account_env, through_cmd, &mut argv, sink);
         // The person's arguments go after every one the app adds, computer use's included: an option of theirs that
         // wants a value and was given none then has nothing of the app's to take for it.
         argv.extend(extra);
@@ -622,8 +647,12 @@ impl ChatSessions {
             adapter = Unrecognized::wrap(adapter, "claude", &path);
         }
         let argv = crate::buddy_chat::claude_argv(launch, prompt_file)?;
+        let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
         // Buddy's agent may use the computer as a coding chat's may, through the same card (computer/hub.rs)
-        let (argv, adapter, sink, computer) = with_computer(true, argv, adapter, sink);
+        let (mut argv, adapter, sink, computer) = with_computer(true, argv, adapter, sink);
+        // As an added account, Buddy is handed the person's own Claude Code servers as a coding chat is (item 261). Its folder
+        // is Buddy's own, where there is normally no local scope, so these are the person's user-scope servers.
+        let sink = with_own_servers("claude", cwd, account_env, through_cmd, &mut argv, sink);
         let env = crate::providers::session_env("claude", mine, account_env, false);
         let started = self.spawn(argv, cwd, Some(path_env), &env, adapter, sink);
         self.bind_computer(computer.as_deref(), &started);
@@ -1854,6 +1883,94 @@ mod tests {
         assert!(c.start_agent_mine("claude", &project, None, &[], None, false, &bad, |_| {}).is_err());
         assert_eq!(std::fs::read_dir(crate::project_notes::notes_dir(&home)).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 261. A chat of an added Claude Code account, and Buddy's, is handed the servers the person added to their own
+    /// Claude Code: in one file of the app's own, named by the one `--mcp-config` on the command line, never as their text
+    /// there (arguments show in `ps`). The file is private, outside the project, holds the person's servers less the one name
+    /// the account already has, and goes when the chat ends, or at once when the start fails after it was made. "This
+    /// computer" and the home the person set for their own Claude Code get no flag, and `--strict-mcp-config` is never passed,
+    /// so every server the chat would load still loads.
+    #[cfg(unix)]
+    #[test]
+    fn an_added_claude_accounts_chat_and_buddy_are_handed_the_persons_servers_in_a_private_file() {
+        use crate::providers::Stored;
+        use std::os::unix::fs::PermissionsExt;
+        let (home, project, _acct, account_env) = crate::mcp_file::testing::account_home("chat");
+        let secret = crate::mcp_file::testing::SECRET;
+        // a stand-in Claude Code: it writes its arguments and a copy of the file `--mcp-config` names, then waits for its input
+        // to close, as a chat's program does, so the chat is still on when the test looks at the file
+        let prog = home.join("fake-claude");
+        let seen = home.join("seen");
+        let copy = home.join("mcp.copy");
+        let body = format!(
+            "#!/bin/sh\nprev=\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; if [ \"$prev\" = --mcp-config ]; then cat \"$a\" > '{c}'; fi; prev=$a; done > '{s}.tmp'\nmv '{s}.tmp' '{s}'\nwhile read l; do :; done\n",
+            s = seen.display(),
+            c = copy.display()
+        );
+        crate::test_programs::write_program(&prog, body, 0o755);
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let folder = crate::mcp_file::folder(&home);
+        let prompt = home.join("buddy-prompt.md");
+        std::fs::write(&prompt, "Buddy").unwrap();
+        let c = ChatSessions::default();
+        let files_left = || std::fs::read_dir(&folder).map(|d| d.count()).unwrap_or(0);
+        // a coding chat, then Buddy's, held to the same
+        for buddy in [false, true] {
+            let _ = std::fs::remove_file(&seen);
+            let _ = std::fs::remove_file(&copy);
+            let id = if buddy {
+                c.start_buddy_mine(&project, &prompt, &account_env, &mine, |_| {}).unwrap()
+            } else {
+                c.start_agent_mine("claude", &project, None, &account_env, None, false, &mine, |_| {}).unwrap()
+            };
+            let argv = seen_lines(&seen);
+            let file = PathBuf::from(the_one(&argv, "--mcp-config").unwrap_or_else(|| panic!("buddy {buddy}: not one --mcp-config: {argv:?}")));
+            assert!(file.starts_with(&folder), "{file:?}");
+            assert!(!file.starts_with(&project), "{file:?}");
+            assert!(file.exists(), "kept while the chat runs");
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+            // nothing of a server reaches the command line, and no flag takes the chat's other servers away
+            for word in ["psql-mcp", "x.example", "l.example", "PGPASSWORD", secret, "--strict-mcp-config"] {
+                assert!(!argv.iter().any(|a| a.contains(word)), "{word}: {argv:?}");
+            }
+            // the file holds the person's own servers as they wrote them, and the account's own `github` stays the account's
+            assert!(wait_for(|| copy.exists(), 10));
+            let written: Value = serde_json::from_str(&std::fs::read_to_string(&copy).unwrap()).unwrap();
+            let mut names: Vec<&str> = written["mcpServers"].as_object().unwrap().keys().map(String::as_str).collect();
+            names.sort();
+            assert_eq!(names, ["db", "local-only"], "{written}");
+            assert_eq!(written["mcpServers"]["db"], json!({"command": "psql-mcp", "env": {"PGPASSWORD": secret}}));
+            // the chat ends: its file goes with it
+            c.close(id);
+            assert!(wait_for(|| !file.exists(), 10), "{file:?} outlived its chat");
+        }
+        assert_eq!(files_left(), 0);
+
+        // "This computer" and the person's own Claude Code home are not an added account: no flag, no file
+        let own = vec![("CLAUDE_CONFIG_DIR".to_string(), home.join("own-claude").to_string_lossy().into_owned())];
+        for env in [&[][..], &own[..]] {
+            let _ = std::fs::remove_file(&seen);
+            let id = c.start_agent_mine("claude", &project, None, env, None, false, &mine, |_| {}).unwrap();
+            let argv = seen_lines(&seen);
+            assert!(!argv.iter().any(|a| a.starts_with("--mcp-config") || a.starts_with("--strict-mcp-config")), "{argv:?}");
+            c.close(id);
+        }
+        assert_eq!(files_left(), 0);
+
+        // a start the person's own arguments refuse makes no file, and one that fails after the file was made (the program's
+        // interpreter is not there) leaves none behind
+        let worse = Stored { args: vec!["--dangerously-skip-permissions".into()], ..mine.clone() };
+        assert!(c.start_agent_mine("claude", &project, None, &account_env, None, false, &worse, |_| {}).is_err());
+        let broken = home.join("broken-claude");
+        crate::test_programs::write_program(&broken, "#!/nonexistent/interpreter\n", 0o755);
+        let broken = Stored { path: broken.to_string_lossy().into_owned(), ..Stored::default() };
+        assert!(c.start_agent_mine("claude", &project, None, &account_env, None, false, &broken, |_| {}).is_err());
+        assert!(c.start_buddy_mine(&project, &prompt, &account_env, &broken, |_| {}).is_err());
+        assert_eq!(files_left(), 0);
+        c.close_all();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A stand-in `codex app-server` at `<dir>/<name>`: it answers `initialize` and writes every later line it is sent to

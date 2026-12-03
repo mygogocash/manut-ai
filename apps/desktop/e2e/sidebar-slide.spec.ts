@@ -5,10 +5,12 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, homeOpen } from "./start";
 
 const SHOTS = process.env.SIDEBAR_SHOTS || "test-results";
 const width = (page: Page) => page.getByTestId("sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+/** The mode menu arrives with a short Rise (ui.css `.ui-pop`); a screenshot taken before it lands shows no menu. */
+const landed = (page: Page) => page.locator(".ui-pop").evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 
 test("the side menu is sized by its edge, hidden and shown again by its buttons and ⌘⇧S, kept after a reload", async ({ page }) => {
   await usePlatform(page);
@@ -61,25 +63,49 @@ test("the side menu is sized by its edge, hidden and shown again by its buttons 
   await expect.poll(() => width(page)).toBe(196);
 });
 
-test("Home's mode at the top left: a menu of the modes, and a pick changes what the box asks", async ({ page }) => {
+test("Home's mode at the top left: a menu of the modes, with Chat alone while the team has no Kit", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto("/");
   await chatOpen(page);
   await page.getByTestId("menu-home").click();
   const pick = page.getByTestId("home-mode-pick");
-  await expect(page.getByTestId("home-mode-now")).toHaveText("Team");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "What should the team work on next?");
+  await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
+  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
   await pick.click();
   await expect(page.getByRole("menu")).toBeVisible();
-  await expect(page.getByTestId("home-mode-team")).toHaveAttribute("aria-checked", "true");
+  // The mock bridge's team has no Kit, so Make, a conversation with Kit, is not offered (home.ts `offeredModes`)
+  await expect(page.getByRole("menuitemradio")).toHaveCount(1);
+  await expect(page.getByTestId("home-mode-chat")).toHaveAttribute("aria-checked", "true");
+  await landed(page);
   await page.screenshot({ path: join(SHOTS, "home-mode-picker.png") });
-  await page.getByTestId("home-mode-chat").click();
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "Ask anything, in Thai or English");
   // Esc closes the menu and gives the focus back to the button
-  await pick.click();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(pick).toBeFocused();
+});
+
+test("a pick changes what Home's box asks: Make beside Chat while the team has Kit", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  // The app's own runtime (Practice), whose team has Kit, starting on Home
+  await page.addInitScript(() => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.removeItem("manut.resume");
+  });
+  await page.goto("/");
+  await homeOpen(page);
+  const pick = page.getByTestId("home-mode-pick");
+  await pick.click();
+  // two modes since the owner's word of 3 Dec 2026: Chat (the canvas's Chat and Team as one) and Make (its Code)
+  await expect(page.getByRole("menuitemradio")).toHaveCount(2);
+  await expect(page.getByTestId("home-mode-chat")).toHaveAttribute("aria-checked", "true");
+  await landed(page);
+  await page.screenshot({ path: join(SHOTS, "home-mode-picker-make.png") });
+  await page.getByTestId("home-mode-make").click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByTestId("home-mode-now")).toHaveText("Make");
+  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "What should Manut make?");
+  await pick.click();
+  await page.getByTestId("home-mode-chat").click();
+  await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
+  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
 });
