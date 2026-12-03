@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { type ApnsBindings, type ApnsConfig, type ApnsOutcome, type ApnsTarget, alertRequest, apnsConfig, apnsDeviceToken,
-  apnsEnvironment, providerToken, sendApns } from "./apns";
+import { type ActivityContent, type ApnsBindings, type ApnsConfig, type ApnsEnvironment, type ApnsOutcome, type ApnsTarget, alertRequest,
+  apnsConfig, apnsDeviceToken, apnsEnvironment, liveActivityRequest, providerToken, sendApns } from "./apns";
 import { base64UrlDecode } from "./auth";
 import { DELIVERY_ID, HOOK_ASK, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_NOT_KEPT, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
+import { DONE, type LiveFields, type LivePush, activityContent, liveArrive, liveEndNow, liveFieldsOf, liveGone, liveStep, liveTokenField,
+  withLive } from "./live-activity";
 import { RELAY_DIGEST, base64url, relayEnabled, verifyHostHello } from "./relay";
 import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./web-push";
 
@@ -14,9 +16,11 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// Sockets hibernate between messages, so everything a socket needs lives in its attachment and
 /// never in a field of this instance. Storage keeps only what the threat model's section 6 lists:
 /// `hostKey`, `devices`, `status`, `lastHostSeen` and `usage:<YYYY-MM-DD>`, and since item 78d each
-/// device's push address inside `devices` and the hour's count of pushes, `pushes`, and since item 241
-/// each device's APNs token and its environment inside `devices`. The object logs nothing, so no key,
-/// token, nonce, signature, frame, push address or device token can reach a log.
+/// device's push address inside `devices` and the hour's count of pushes, `pushes`, since item 241
+/// each device's APNs token and its environment inside `devices`, and since item 242 its Live Activity
+/// tokens and when its activity began inside `devices` and the hour's count of `activities`, never the
+/// counts themselves. The object logs nothing, so no key, token, nonce, signature, frame, push address
+/// or device token can reach a log.
 ///
 /// Push (item 78d, docs/remote-access.md): the Mac's `webpush` gives one of its own devices a push
 /// address on a known push service, or takes it away, and its `push` wakes the devices it names with
@@ -27,6 +31,12 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// APNs device token with its environment, or takes it away, and the same `push` wakes that device
 /// with an alert that says only "Your Mac needs you", while `APNS_ENABLED` is on. APNs's 410 makes the
 /// relay forget the token and tell the Mac with its own `pushToken`.
+///
+/// The Live Activity (item 242, live-activity.ts): `pushToken` may also carry the app's push-to-start token and its
+/// running activity's token, kept beside the device token, and the Mac's `activity` gives the relay two counts, how many
+/// chats need the person and how many are working. While APNs is on, each `activity` starts, updates or ends each such
+/// device's activity with a push that carries a status word and the two counts, at most `activitiesPerHour` times an
+/// hour; the counts themselves are never stored. Unpairing a device (`revoke`) ends its activity at once.
 ///
 /// Webhook addresses (item 109, hooks.ts, hook-object.ts), only while `HOOKS_ENABLED` is on as well: the Mac's `hook`
 /// gives one of its addresses its kind and secret, which go to the address's own object (`hook:<id>`) and never into this
@@ -66,9 +76,12 @@ type Attachment = {
 
 /// `webPush` is the device's push address (item 78d), the endpoint of its Web Push subscription. `pushToken` and
 /// `pushEnv` are GoSpark's APNs fields, kept since item 241: the iPhone app's device token, lower-case hex, and the
-/// APNs environment it belongs to, `sandbox` or `production`.
-type Devices = Record<string, { tokenHash: string; pushToken?: string; pushEnv?: string; webPush?: string }>;
-/// A clock hour (hours since 1970) and how many messages of one kind were taken in it: `pushes`, and `hookAsks` (item 109a).
+/// APNs environment it belongs to, `sandbox` or `production`. The `live*` fields are the Live Activity's (item 242,
+/// live-activity.ts `LiveFields`): its tokens, which belong to the device token's environment, and when its activity began.
+type Device = { tokenHash: string; pushToken?: string; pushEnv?: string; webPush?: string } & LiveFields;
+type Devices = Record<string, Device>;
+/// A clock hour (hours since 1970) and how many messages of one kind were taken in it: `pushes`, `hookAsks` (item 109a)
+/// and `activities` (item 242).
 type HourCount = { hour: number; count: number };
 type Status = { state: Presence; at: number };
 type Usage = { day: string; stored: number; unflushed: number };
@@ -152,6 +165,18 @@ function unreadableOf(hooks: Hooks): string[] {
   return Object.keys(hooks).filter((id) => !hooks[id]!.claiming && hooks[id]!.unreadable);
 }
 
+/// Whether two device records say the same, whatever order their keys were written in.
+function sameDevice(a: Device, b: Device): boolean {
+  const canonical = (d: Device) => JSON.stringify(Object.entries(d).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+  return canonical(a) === canonical(b);
+}
+
+/// A live token field's shape before its rule is read: absent, null or a string. Anything else is a message the relay
+/// cannot read.
+function liveShape(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
 function attachmentOf(ws: WebSocket): Attachment {
   return ws.deserializeAttachment() as Attachment;
 }
@@ -181,6 +206,10 @@ export class RelayObject extends DurableObject {
   /// one claim every two minutes. Each `confirm` that reaches an address's object counts too (item 109b): the Mac sends
   /// one after each new secret its page showed, and again at a `ready` only until the relay says it was taken.
   static hooksPerHour = 30;
+  /// The most `activity` messages one Mac may have sent on in a clock hour (item 242). The Mac sends one when its counts
+  /// change, at most every 15 seconds, and again every ten minutes while work goes on (apps/desktop/src/remote/live.ts),
+  /// so an honest Mac stays under 240; past it the Mac hears `activity_limit` and nothing is sent until the next hour.
+  static activitiesPerHour = 240;
   /// How long the relay waits for an address's object to answer one call, a claim, a release or a confirmation (item
   /// 109a): twice the Mac's own wait for an answer (HOOK_ANSWER_MS, 15 seconds, apps/desktop/src/remote/host.ts), so the
   /// relay never gives up on a claim the Mac still waits for. An object that never answers holds the Mac's turn, and the
@@ -520,6 +549,8 @@ export class RelayObject extends DurableObject {
         return this.setPushToken(ws, message);
       case "push":
         return this.push(ws, message);
+      case "activity":
+        return this.liveActivity(ws, message);
       case "hook":
         return this.inHookTurn(() => this.keepHook(ws, message));
       case "unhook":
@@ -570,15 +601,21 @@ export class RelayObject extends DurableObject {
   }
 
   /// Forgets a device with its token hash and closes its socket with 4403. The relay keeps no
-  /// record of revoked devices, and an unknown id is ignored.
+  /// record of revoked devices, and an unknown id is ignored. A Live Activity the device has running is ended and taken
+  /// off its Lock Screen at once while APNs is on (item 242), after the device is forgotten.
   private async revokeDevice(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
     const { id } = message;
     if (typeof id !== "string" || !DEVICE_ID.test(id)) return ws.close(CLOSE.badRequest, "bad_request");
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
-    if (!(id in devices)) return;
+    const device = devices[id];
+    if (device === undefined) return;
     delete devices[id];
     await this.ctx.storage.put("devices", devices);
     this.endDevice(id, CLOSE.revoked, "revoked");
+    const apns = apnsConfig(this.relayEnv);
+    const now = nowSeconds();
+    const end = apns !== null && apnsEnvironment(device.pushEnv) ? liveEndNow(liveFieldsOf(device), now) : null;
+    if (apns !== null && end !== null) await this.sendLive(apns, [{ ...end, id, env: device.pushEnv as ApnsEnvironment }], DONE, now);
   }
 
   /// Gives one of this Mac's devices a push address, or takes it away with `endpoint: null` (item 78d). Only a device
@@ -608,21 +645,94 @@ export class RelayObject extends DurableObject {
   /// A token or an environment the relay would not send to is not kept, and the Mac hears `push_token`. Only the token
   /// and its environment are kept, beside the device's token hash, whether or not pushes to the app are on, as a push
   /// address is kept while no push key is set.
+  ///
+  /// Since item 242 it may also carry the app's Live Activity tokens, `start` (push-to-start) and `activity` (the running
+  /// activity's), each absent or null for none and otherwise by the device token's rule, or nothing is kept and the Mac
+  /// hears `push_token`. They are kept beside the device token, belong to its environment, and go with it
+  /// (live-activity.ts `liveArrive` says how an activity token is counted from).
   private async setPushToken(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
-    const { id, token, env } = message;
-    if (typeof id !== "string" || !DEVICE_ID.test(id) || (token !== null && (typeof token !== "string" || typeof env !== "string"))) {
+    const { id, token, env, start, activity } = message;
+    if (typeof id !== "string" || !DEVICE_ID.test(id) || (token !== null && (typeof token !== "string" || typeof env !== "string")) ||
+        !liveShape(start) || !liveShape(activity)) {
       return ws.close(CLOSE.badRequest, "bad_request");
     }
-    if (token !== null && (!apnsDeviceToken(token) || !apnsEnvironment(env))) {
+    if (token !== null && (!apnsDeviceToken(token) || !apnsEnvironment(env) || !liveTokenField(start) || !liveTokenField(activity))) {
       ws.send(JSON.stringify({ t: "error", v: 1, code: "push_token" }));
       return;
     }
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
     const known = devices[id];
-    if (!known || ((known.pushToken ?? null) === token && (token === null || known.pushEnv === env))) return;
+    if (!known) return;
     const { pushToken: _token, pushEnv: _env, ...rest } = known;
-    devices[id] = token === null ? rest : { ...rest, pushToken: token, pushEnv: env as string };
+    const next = token === null
+      ? withLive(rest, {})
+      : withLive({ ...rest, pushToken: token, pushEnv: env as string },
+        liveArrive(liveFieldsOf(known), (start as string | null | undefined) ?? null, (activity as string | null | undefined) ?? null, nowSeconds()));
+    if (sameDevice(known, next)) return;
+    devices[id] = next;
     await this.ctx.storage.put("devices", devices);
+  }
+
+  /// The Mac's counts (item 242): how many chats need the person and how many are working, two whole numbers from 0 to
+  /// 999 (anything else closes the socket with 4400). While APNs is on, each device that handed the relay Live Activity
+  /// tokens gets the one push live-activity.ts's rules ask for, a start, an update or an end, carrying the status word
+  /// and the two counts alone. At most `activitiesPerHour` of these a clock hour count, and only those that reach a
+  /// device; past that the Mac hears `activity_limit`. The counts are not stored.
+  private async liveActivity(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+    const content = activityContent(message.needsYou, message.working);
+    if (content === null) return ws.close(CLOSE.badRequest, "bad_request");
+    const apns = apnsConfig(this.relayEnv);
+    if (apns === null) return;
+    const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
+    const live = Object.keys(devices).filter((id) => {
+      const device = devices[id]!;
+      return device.pushToken !== undefined && apnsEnvironment(device.pushEnv) && (device.liveStart !== undefined || device.liveToken !== undefined);
+    });
+    if (live.length === 0) return;
+    if (!(await this.spendInHour("activities", RelayObject.activitiesPerHour))) {
+      ws.send(JSON.stringify({ t: "error", v: 1, code: "activity_limit" }));
+      return;
+    }
+    const now = nowSeconds();
+    const pushes: (LivePush & { id: string; env: ApnsEnvironment })[] = [];
+    for (const id of live) {
+      const device = devices[id]!;
+      const { fields, push } = liveStep(liveFieldsOf(device), content, now);
+      devices[id] = withLive(device, fields);
+      if (push !== null) pushes.push({ ...push, id, env: device.pushEnv as ApnsEnvironment });
+    }
+    // Kept before anything is sent, in the turn that read them: a count that arrives while these pushes are out reads
+    // what this one decided, so one activity is never started twice.
+    await this.ctx.storage.put("devices", devices);
+    await this.sendLive(apns, pushes, content, now);
+  }
+
+  /// Sends each Live Activity push with the one provider token its key's own object hands out, as `sendAlerts` does. A
+  /// token APNs says is gone (410) is spent and forgotten if the device still has it (live-activity.ts `liveGone`); the
+  /// Mac is not told, since the app hands its tokens again at its next session.
+  private async sendLive(config: ApnsConfig, pushes: (LivePush & { id: string; env: ApnsEnvironment })[], content: ActivityContent,
+    now: number): Promise<void> {
+    if (pushes.length === 0) return;
+    const bearer = await providerToken(this.relayEnv, config.keyId);
+    if (bearer === null) return;
+    const outcomes = await Promise.all(pushes.map(async (push) => {
+      const request = liveActivityRequest(config, { token: push.token, env: push.env }, bearer, push.event, content, now, push.times);
+      return { ...push, outcome: request === null ? ("failed" as const) : await sendApns(request) };
+    }));
+    const gone = outcomes.filter((o) => o.outcome === "gone");
+    if (gone.length === 0) return;
+    // Read again: the Mac may have handed new tokens while the pushes were out.
+    const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
+    let changed = false;
+    for (const { id, token } of gone) {
+      const device = devices[id];
+      if (device === undefined) continue;
+      const next = withLive(device, liveGone(liveFieldsOf(device), token));
+      if (sameDevice(device, next)) continue;
+      devices[id] = next;
+      changed = true;
+    }
+    if (changed) await this.ctx.storage.put("devices", devices);
   }
 
   /// Wakes the devices the Mac names (all of its devices with a push address or an APNs token when it names none) with a
@@ -673,7 +783,8 @@ export class RelayObject extends DurableObject {
       const device = now[id];
       if (device?.pushToken !== token) continue;
       const { pushToken: _gone, pushEnv: _env, ...rest } = device;
-      now[id] = rest;
+      // The Live Activity's tokens go with the device token they came beside (item 242).
+      now[id] = withLive(rest, {});
       told.push({ t: "pushToken", v: 1, id, token: null });
     }
     if (told.length === 0) return;
@@ -697,9 +808,9 @@ export class RelayObject extends DurableObject {
     return this.spendInHour("pushes", RelayObject.pushesPerHour);
   }
 
-  /// Counts one message against this clock hour's allowance under `key` (`pushes`, or `hookAsks` since item 109a), and
-  /// says whether it was within it. One past the allowance is not counted.
-  private async spendInHour(key: "pushes" | "hookAsks", allowance: number): Promise<boolean> {
+  /// Counts one message against this clock hour's allowance under `key` (`pushes`, `hookAsks` since item 109a, or
+  /// `activities` since item 242), and says whether it was within it. One past the allowance is not counted.
+  private async spendInHour(key: "pushes" | "hookAsks" | "activities", allowance: number): Promise<boolean> {
     const hour = Math.floor(Date.now() / HOUR_MS);
     const kept = await this.ctx.storage.get<HourCount>(key);
     const count = kept?.hour === hour ? kept.count : 0;

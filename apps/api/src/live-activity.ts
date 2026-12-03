@@ -1,0 +1,164 @@
+import { ACTIVITY_DISMISS_SECONDS, ACTIVITY_STALE_SECONDS, type ActivityContent, type LiveEvent, type LiveTimes, MAX_ACTIVITY_COUNT,
+  apnsDeviceToken } from "./apns";
+
+/// When the relay starts, updates and ends the iPhone app's Live Activity (item 242; docs/ios-design.md, question 5;
+/// docs/remote-access.md, "The Live Activity"), as pure functions of what the relay keeps for one device, so every rule is
+/// tested without a socket.
+///
+/// The app hands the Mac, inside the channel, two more tokens beside its device token: its push-to-start token (iOS 17.2
+/// and later) and the token of the activity running now, if any. The Mac hands both to the relay with `pushToken`, and
+/// sends the relay its counts (`activity`): how many chats need the person and how many are working, and nothing else.
+/// For each device that gave tokens, each count the Mac sends becomes at most one push:
+///
+/// - **Work goes on** (someone is needed or something is working): an `update` to the running activity's token; with none,
+///   a `start` with the push-to-start token, once. A started activity's own token reaches the relay only when the app,
+///   woken or opened, hands it to the Mac in its next session, so until then nothing can update it, and no second start
+///   is sent either, or each count would open one more activity.
+/// - **Work ends** (both counts zero): an `end` to the running activity's token, which then stays on the Lock Screen for
+///   20 minutes showing "Done". The relay is then done with that token.
+/// - **Eight hours.** iOS ends an activity eight hours after it started (Apple, "Displaying live data with Live
+///   Activities"). Every push's stale date stays inside them, and once they are over the relay is done with the token and
+///   may start a new activity. The relay knows when an activity it started began; for one the app started itself it
+///   counts from when the token came, which the app hands on as soon as it has it.
+///
+/// A token the relay is done with, ended or refused by APNs as gone, is remembered (`liveSpent`, the last few), since the
+/// Mac hands its last known tokens back at every `ready` and would otherwise bring an ended activity back to life.
+
+/// Apple's limit on a Live Activity's life, in seconds.
+export const LIVE_LIMIT_SECONDS = 8 * 3_600;
+/// How many tokens the relay remembers being done with, for one device. The Mac's book holds one target a device, so it
+/// can hand back at most two old tokens at once; a few more cover a phone that changed them while the Mac was away.
+export const MAX_SPENT_TOKENS = 4;
+/// Past this the app's own dismissal date reads as "now": iOS removes an ended activity from the Lock Screen at once.
+const AT_ONCE_SECONDS = 60;
+
+/// What the relay keeps for one device's Live Activity, beside its APNs device token (relay-object.ts `Devices`).
+export type LiveFields = {
+  /// The push-to-start token, lower-case hex.
+  readonly liveStart?: string;
+  /// The running activity's token, lower-case hex.
+  readonly liveToken?: string;
+  /// When that activity began, as far as the relay knows (Unix seconds).
+  readonly liveSince?: number;
+  /// When the relay last sent a start whose activity's token has not come yet (Unix seconds).
+  readonly livePushed?: number;
+  /// Tokens the relay is done with, oldest first.
+  readonly liveSpent?: readonly string[];
+};
+
+export const LIVE_FIELDS = ["liveStart", "liveToken", "liveSince", "livePushed", "liveSpent"] as const satisfies readonly (keyof LiveFields)[];
+
+/// One push the rules ask for: which token, which event, and its times.
+export type LivePush = { readonly token: string; readonly event: LiveEvent; readonly times: LiveTimes };
+
+/// A token field of `pushToken` as the relay takes it: absent or null for none, or a token by the device token's rule.
+export function liveTokenField(value: unknown): value is string | null | undefined {
+  return value === undefined || value === null || apnsDeviceToken(value);
+}
+
+/// The content the Mac's counts make: "needs you" while any chat needs the person, else "working" while any works,
+/// else "done". Null for anything but two whole counts from 0 to 999, which the relay refuses.
+export function activityContent(needsYou: unknown, working: unknown): ActivityContent | null {
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= MAX_ACTIVITY_COUNT;
+  if (!count(needsYou) || !count(working)) return null;
+  return { status: needsYou > 0 ? "needs_you" : working > 0 ? "working" : "done", needsYou, working };
+}
+
+/// The fields of `device` that are about its Live Activity, and nothing else of it.
+export function liveFieldsOf(device: LiveFields): LiveFields {
+  const out: { -readonly [K in keyof LiveFields]: LiveFields[K] } = {};
+  if (device.liveStart !== undefined) out.liveStart = device.liveStart;
+  if (device.liveToken !== undefined) out.liveToken = device.liveToken;
+  if (device.liveSince !== undefined) out.liveSince = device.liveSince;
+  if (device.livePushed !== undefined) out.livePushed = device.livePushed;
+  if (device.liveSpent !== undefined && device.liveSpent.length > 0) out.liveSpent = device.liveSpent;
+  return out;
+}
+
+/// `device` with its Live Activity fields replaced by `fields`.
+export function withLive<T extends LiveFields>(device: T, fields: LiveFields): T {
+  const rest = { ...device } as Record<string, unknown>;
+  for (const key of LIVE_FIELDS) delete rest[key];
+  return { ...rest, ...liveFieldsOf(fields) } as T;
+}
+
+function spend(spent: readonly string[] | undefined, token: string): readonly string[] {
+  const kept = (spent ?? []).filter((t) => t !== token);
+  return [...kept, token].slice(-MAX_SPENT_TOKENS);
+}
+
+/// The fields after the tokens the Mac handed on: the push-to-start token as given, and an activity token that is new
+/// to the relay counted from the start the relay sent, if one is waiting for its token, or else from now. A token the
+/// relay is done with is not taken again.
+export function liveArrive(fields: LiveFields, start: string | null, activity: string | null, now: number): LiveFields {
+  const spent = fields.liveSpent ?? [];
+  const startToken = start !== null && !spent.includes(start) ? start : undefined;
+  const token = activity !== null && !spent.includes(activity) ? activity : undefined;
+  const base = { ...(startToken !== undefined ? { liveStart: startToken } : {}), ...(spent.length > 0 ? { liveSpent: spent } : {}) };
+  if (token === undefined) return { ...base, ...(fields.livePushed !== undefined ? { livePushed: fields.livePushed } : {}) };
+  if (token === fields.liveToken) {
+    return { ...base, liveToken: token, ...(fields.liveSince !== undefined ? { liveSince: fields.liveSince } : {}) };
+  }
+  return { ...base, liveToken: token, liveSince: fields.livePushed ?? now };
+}
+
+/// The fields once eight hours are over: an activity past them is iOS's to end, so its token is spent, and a start sent
+/// that long ago no longer holds the next one back.
+export function liveExpire(fields: LiveFields, now: number): LiveFields {
+  let out: LiveFields = fields;
+  if (out.liveToken !== undefined && now >= (out.liveSince ?? now) + LIVE_LIMIT_SECONDS) {
+    const { liveToken, liveSince: _since, ...rest } = out;
+    out = { ...rest, liveSpent: spend(rest.liveSpent, liveToken) };
+  }
+  if (out.livePushed !== undefined && now >= out.livePushed + LIVE_LIMIT_SECONDS) {
+    const { livePushed: _pushed, ...rest } = out;
+    out = rest;
+  }
+  return out;
+}
+
+/// The push one count asks for, if any, and the fields after it (see the rules above).
+export function liveStep(fields: LiveFields, content: ActivityContent, now: number): { fields: LiveFields; push: LivePush | null } {
+  const current = liveExpire(fields, now);
+  const { liveToken: token, liveSince: since = now } = current;
+  const ends = since + LIVE_LIMIT_SECONDS;
+  if (content.status === "done") {
+    if (token === undefined) return { fields: current, push: null };
+    const { liveToken: _token, liveSince: _since, ...rest } = current;
+    return {
+      fields: { ...rest, liveSpent: spend(rest.liveSpent, token) },
+      // An end is worth delivering for as long as the activity could still be showing "working".
+      push: { token, event: "end", times: { dismissAt: now + ACTIVITY_DISMISS_SECONDS, expireAt: Math.max(ends, now + ACTIVITY_STALE_SECONDS) } },
+    };
+  }
+  if (token !== undefined) {
+    return { fields: current, push: { token, event: "update", times: { staleAt: Math.min(now + ACTIVITY_STALE_SECONDS, ends) } } };
+  }
+  if (current.liveStart !== undefined && current.livePushed === undefined) {
+    return { fields: { ...current, livePushed: now }, push: { token: current.liveStart, event: "start", times: {} } };
+  }
+  return { fields: current, push: null };
+}
+
+/// The push that ends the running activity and takes it off the Lock Screen at once, when the device is unpaired
+/// (`revoke`), if one is running: a phone the Mac no longer knows keeps showing nothing of it.
+export function liveEndNow(fields: LiveFields, now: number): LivePush | null {
+  const current = liveExpire(fields, now);
+  if (current.liveToken === undefined) return null;
+  return { token: current.liveToken, event: "end", times: { dismissAt: now - AT_ONCE_SECONDS } };
+}
+
+/// What an ended activity shows: "Done", with nothing counted.
+export const DONE: ActivityContent = { status: "done", needsYou: 0, working: 0 };
+
+/// The fields after APNs said `token` is gone (410): it is spent, and forgotten as the start token or the activity's.
+export function liveGone(fields: LiveFields, token: string): LiveFields {
+  if (fields.liveStart !== token && fields.liveToken !== token) return fields;
+  const out: { -readonly [K in keyof LiveFields]: LiveFields[K] } = { ...fields, liveSpent: spend(fields.liveSpent, token) };
+  if (out.liveStart === token) delete out.liveStart;
+  if (out.liveToken === token) {
+    delete out.liveToken;
+    delete out.liveSince;
+  }
+  return out;
+}
