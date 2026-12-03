@@ -571,6 +571,12 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
           </span>
         )}
       </div>
+      {open.slow && live && (
+        <p className="mut" role="status" data-testid="mac-chat-slow" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+          <Pulse />
+          {m.stillLoading}
+        </p>
+      )}
       {waiting.length > 0 && (
         <section aria-label={m.asksTitle} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {waiting.map((ask) =>

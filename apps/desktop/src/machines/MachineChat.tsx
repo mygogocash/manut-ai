@@ -335,6 +335,7 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
       <div className={`mcs-body${live ? "" : " greyed"}`}>
         {!live && <p className="mcs-note info" role="status" data-testid="machine-chat-away">{view.cleared ? t("machines.chat.cleared") : t("machines.chat.greyed")}</p>}
         {!chat && live && <p className="help" role="status">{t("machines.chat.loading")}</p>}
+        {open?.slow && live && <p className="help" role="status" data-testid="machine-chat-slow">{t("machines.chat.stillLoading")}</p>}
         {chat?.step && <p className="help">{t("machines.chat.stepNow", { step: chat.step })}</p>}
         {chat && waiting.length > 0 && (
           <section className="mcs-asks" aria-label={t("machines.chat.asks")}>

@@ -105,6 +105,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.chat.on": "On {machine}",
   "machines.chat.close": "Close",
   "machines.chat.loading": "Opening the chat...",
+  "machines.chat.stillLoading": "Still loading",
   "machines.chat.greyed": "The machine is not connected. What you see is what it last said, and nothing can be answered until it is back.",
   "machines.chat.cleared": "The machine has been away for 15 minutes, so what it showed is gone from this window.",
   "machines.chat.state.working": "Working",

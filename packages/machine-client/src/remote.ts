@@ -58,6 +58,10 @@ export const LIST_MS = 5_000;
 /// The wait before dialling again after a drop, doubling from the first to the last.
 export const RETRY_FIRST_MS = 1_000;
 export const RETRY_MAX_MS = 60_000;
+/// How long the machine may take to answer for the chat on screen before the screen adds "Still loading" (docs/multi-machine.md,
+/// part 13). Nothing else changes at that point: the session waits for as long as the machine's frames keep coming
+/// (`REQUEST_MS` and `REQUEST_MAX_MS` in session.ts), so this is only the person being told, and not a lost link.
+export const SLOW_MS = 3_000;
 
 /// What the tab needs from where it runs: the relay's switch, the vault, the passkey, pairing and sessions. The real
 /// ones are the relay on this page's origin (setup.ts); practice mode has a pretend Mac (practice.ts).
@@ -167,6 +171,9 @@ export interface OpenChat {
   readonly asks: ReadonlyMap<string, AskState>;
   readonly stopping: boolean;
   readonly stopNote: AskNote | null;
+  /// The machine has not answered for this chat in `SLOW_MS`, and the screen says "Still loading" until it does or the link
+  /// goes (part 13). Never true for a chat the machine answered in time.
+  readonly slow: boolean;
 }
 
 export type MacView =
@@ -573,7 +580,8 @@ export class MacRemote {
       down: why,
       forgotten,
       operation: { busy: false, note: null, confirm: null },
-      open: v.open ? { ...v.open, asks: new Map([...v.open.asks].map(([id, a]) => [id, { ...a, busy: null, confirm: null }])), stopping: false } : null,
+      // A greyed chat is told by its own words, so a wait that went with the link no longer says it is still loading.
+      open: v.open ? { ...v.open, asks: new Map([...v.open.asks].map(([id, a]) => [id, { ...a, busy: null, confirm: null }])), stopping: false, slow: false } : null,
     }));
     this.#armClear();
     if (this.#listTimer !== null) {
@@ -674,8 +682,26 @@ export class MacRemote {
   }
 
   async #catchUp(chat: string): Promise<void> {
-    const answer = await this.#ask({ t: "catchup", chat, cursor: this.#cursor });
+    const answer = await this.#askForChat(chat, { t: "catchup", chat, cursor: this.#cursor });
     this.#take(chat, answer);
+  }
+
+  /// `open` and `catchup`, whose answer is a whole chat and so the one a weak link makes a person wait for: the chat on
+  /// screen is marked slow once `SLOW_MS` pass with no answer, and no longer when one comes, however it comes (an answer, a
+  /// refusal, or the session ending, which gives every waiting request null). The timer is for the chat asked about, so a
+  /// chat the person has left, or one shown since, is never marked by it.
+  async #askForChat(chat: string, message: Message): Promise<Message | null> {
+    const slow = this.#backend.timers.set(() => this.#setSlow(chat, true), SLOW_MS);
+    try {
+      return await this.#ask(message);
+    } finally {
+      this.#backend.timers.clear(slow);
+      this.#setSlow(chat, false);
+    }
+  }
+
+  #setSlow(chat: string, slow: boolean): void {
+    this.#paired((v) => (v.open?.view.chat === chat && v.open.slow !== slow ? { ...v, open: { ...v.open, slow } } : v));
   }
 
   /// Takes the Mac's answer to `open` or `catchup`: a whole view with its cursor, or the events since the cursor held.
@@ -761,8 +787,8 @@ export class MacRemote {
     const row = this.#view.chats?.find((r) => r.chat === chat);
     const placeholder: ChatView = { chat, title: row?.title ?? "", state: row?.state ?? "done", step: null, messages: [], asks: [] };
     this.#cursor = null;
-    this.#paired((v) => ({ ...v, open: { view: placeholder, asks: new Map(), stopping: false, stopNote: null } }));
-    const answer = await this.#ask({ t: "open", chat });
+    this.#paired((v) => ({ ...v, open: { view: placeholder, asks: new Map(), stopping: false, stopNote: null, slow: false } }));
+    const answer = await this.#askForChat(chat, { t: "open", chat });
     this.#take(chat, answer);
   }
 

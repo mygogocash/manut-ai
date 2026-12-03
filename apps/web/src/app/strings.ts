@@ -359,6 +359,8 @@ export type MacStrings = {
   forgottenBody: string;
   states: { working: string; needs_you: string; done: string };
   loadingChats: string;
+  /// Under an open chat whose answer is slower than 3 seconds (docs/multi-machine.md, part 13).
+  stillLoading: string;
   noChatsTitle: string;
   noChatsBody: string;
   updated: (when: string) => string;
@@ -750,6 +752,7 @@ export const en: AppStrings = {
     forgottenBody: "It was unpaired on the Mac. Forget this Mac here, then pair again from your Mac if you want to.",
     states: { working: "Working", needs_you: "Needs you", done: "Done" },
     loadingChats: "Loading your Mac's chats",
+    stillLoading: "Still loading",
     noChatsTitle: "No chats yet",
     noChatsBody: "Chats you start on your Mac show here.",
     updated: (when) => `Updated ${when}`,
