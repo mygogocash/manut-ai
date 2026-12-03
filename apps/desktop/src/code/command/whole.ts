@@ -13,12 +13,13 @@ import { PM_OWN, PM_VALUE } from "./packages";
 /** The places a word can name: the word itself; after an option's `=`, or after the `=` of a `name=value` the program
  *  reads (`make OUT=…`, `dd of=…`), its value; and a path joined to a short option (`-o/Users/me/.zshenv`, bundled after
  *  others as in `-fsSLo~/.zshenv`). A program reads a short option's value from the letter after it, so the path starts
- *  wherever a part of the word reads as one. */
+ *  wherever a part of the word reads as one. A value may itself be a `name=value` its program reads again (helm's
+ *  `--set-file=key=/abs`, kubectl's `--output=go-template-file=/abs`, docker's `--build-context=name=/abs`), so what
+ *  follows every `=` is a place, not only the first (item 234b). */
 function valuesIn(w: string): string[] {
   const out: string[] = [];
   if (!w.startsWith("-")) out.push(w);
-  const eq = w.indexOf("=");
-  if (eq >= 0) out.push(w.slice(eq + 1));
+  for (let eq = w.indexOf("="); eq >= 0; eq = w.indexOf("=", eq + 1)) out.push(w.slice(eq + 1));
   if (/^-[^-]./.test(w)) {
     for (let k = 2; k < w.length; k++) {
       const rest = w.slice(k);

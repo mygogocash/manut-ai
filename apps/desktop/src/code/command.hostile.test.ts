@@ -90,6 +90,15 @@ describe("A1: an option's value joined to it, bundled after other options, or it
     // a short option and a joined value that is no path stay as they were
     for (const line of ["ls -la", "rg -n foo src", "sort -k2,2n src/a.txt", "git log -n5", "head -n 20 src/a.ts"]) expect([line, read(line).outside]).toEqual([line, []]);
   });
+
+  it("checks a path behind a second = as the path it is (item 234b)", () => {
+    expect(read("helm template web ./chart --set-file=config=/Users/fon/.ssh/id_rsa").outside).toEqual(["/Users/fon/.ssh/id_rsa"]);
+    expect(read("kubectl get pods --output=go-template-file=/Users/fon/.ssh/id_rsa").outside).toEqual(["/Users/fon/.ssh/id_rsa"]);
+    expect(read("docker build --build-context=base=/Users/fon/other .").outside).toEqual(["/Users/fon/other"]);
+    expect(read("make test FLAGS=--out=../x.txt").outside).toEqual(["../x.txt"]);
+    // a value with more than one = that names no path stays as it was
+    for (const line of ["helm template web ./chart --set=a=b", "kubectl get pods -o=jsonpath={.items}", "make test A=b=c"]) expect([line, read(line).outside]).toEqual([line, []]);
+  });
 });
 
 describe("A1: a check run with an option that writes, deletes, sends or loads a program", () => {
