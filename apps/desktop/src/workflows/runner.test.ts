@@ -73,6 +73,8 @@ async function setup(
     plantAtRead?: string;
     /** item 235: a workflow's project folder is swapped for a link as its lane is made */
     swapped?: boolean;
+    /** item 235: the project's branch cannot be read as its lane starts (a link leading nowhere has none) */
+    branchless?: boolean;
   } = {},
 ) {
   /** What each lane's start asked of the shell (`lane_worktree`'s `start`). */
@@ -96,6 +98,7 @@ async function setup(
     branch: async (cwd: string) => {
       // item 109: what happens while the project's branch is read, as a lane's start reads it
       if (cwd === DEV) o.onBranch?.();
+      if (o.branchless && cwd === DEV) return "";
       return cwd === LANE ? "kit/nightly-tests" : "main";
     },
     chatStart: async (_a: string, cwd: string, on: (e: ChatEvent) => void, _r?: string, _acc?: string, session?: string, _s?: boolean, mode?: string) => {
@@ -120,6 +123,8 @@ async function setup(
             if (o.lanes === "throws") throw new Error("no_commit");
             // as lane.rs answers a lane made with nobody there in a repository whose own config names a program
             if (o.risky && start?.unattended) throw new Error(`config:${o.risky}`);
+            // as lane.rs answers a lane asked for with no names, before it looks at anything else
+            if (names.length === 0) throw new Error("bad_name");
             // as lane.rs answers a workflow's lane whose project folder is not, once git has made the lane's folder, the one checked
             if (o.swapped && start?.checked) throw new Error("swapped");
             return { branch: names[0], base: "main", dir: LANE, worktree: LANE, left: 0, from: "", local: "", config: 0, stayed: 0 } satisfies LaneMade;
@@ -659,6 +664,18 @@ describe("a run starts only in a repository's own lane, never in a folder too br
     nothingRan(t);
     expect(t.runs()[0]).toMatchObject({ by: "schedule", state: "skipped", why: "swapped" });
     expect(t.starts).toEqual([expect.objectContaining({ checked: DEV }), expect.objectContaining({ checked: DEV, unattended: true })]);
+  });
+
+  // Item 235 (CodeRabbit on #280): a project swapped for a link leading nowhere has no branch the page can read, and an ordinary
+  // session makes no lane then. A workflow's lane is asked of the shell all the same, whose own look says the folder was
+  // swapped, so the run says that rather than that no lane was made; nothing starts either way.
+  it("a workflow whose project's branch cannot be read still asks the shell for its lane, which says the folder was swapped", async () => {
+    const t = await setup({ swapped: true, branchless: true });
+    expect(await t.wf.runNow("nightly.json")).toBe("swapped");
+    await t.settle();
+    nothingRan(t);
+    expect(t.runs()[0]).toMatchObject({ by: "person", state: "skipped", why: "swapped", reached: 0 });
+    expect(t.starts).toEqual([expect.objectContaining({ checked: DEV })]);
   });
 
   for (const lanes of [false, "throws"] as const) {

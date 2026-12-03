@@ -431,8 +431,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       // the project's own choices where it set them (item 99), every project's elsewhere
       const ws = worktreeSettings(r.cwd);
-      const plan = planLaneBranch({ title: r.title || r.promptTitle || "", current, prefix: ws.prefix });
-      if (plan.kind === "none") return false;
+      const title = r.title || r.promptTitle || "";
+      const plan = planLaneBranch({ title, current, prefix: ws.prefix });
+      // a workflow's lane is asked of the shell even when no branch could be read (item 235, CodeRabbit on #280): a project
+      // swapped since its run checked it, for a link leading nowhere, has none either, and only the shell's own look tells that
+      // from a folder that is no repository (`swapped`). No answer but a lane starts anything
+      if (plan.kind === "none" && !r.workflow) return false;
       // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first.
       // And every workflow's lane is made only from the folder its run checked (item 235): its cwd is that folder's real path,
       // which the shell looks at again once git has made the lane's folder
@@ -443,7 +447,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(r.workflow ? { checked: r.cwd } : {}),
       };
       if (machineStarts.get(id)?.()) return false;
-      const made = await host.laneWorktree(r.cwd, plan.names, start);
+      const made = await host.laneWorktree(r.cwd, plan.kind === "make" ? plan.names : laneBranchNames(title, 9, ws.prefix), start);
       if (!rec(id)) {
         // closed while its folder was made: the folder goes as a close takes it (nothing is in it yet)
         void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
