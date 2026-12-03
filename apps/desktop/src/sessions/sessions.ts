@@ -77,7 +77,7 @@ import { createHelperRuns, type StartHelper } from "../jobs/helperRuns";
 import type { LaneMade } from "../code/laneBranch";
 import { createReach, type OpenLane } from "../jobs/reachChats";
 import { createShare } from "../jobs/shareChats";
-import { artifactSettings } from "../lib/artifactLinks";
+import { artifactSettings, onArtifactSettings } from "../lib/artifactLinks";
 import { runtimeKind } from "../runtime";
 import { appReader } from "../chat/box/contextReader";
 import { chatScope } from "../chat/box/scope";
@@ -212,6 +212,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       return sendFromApp(id, text);
     },
   });
+  // the switch turned off takes back every open share card at that moment, so turning it on again makes none answerable; it lives
+  // as long as the store, as the bridge's listeners below do
+  onArtifactSettings(() => share.switched());
   /** Helper lanes (item 102h, src/jobs/helperRuns.ts): each round the person approved with Start helpers starts its helper lanes as
    *  this Mac has room (`startHelperLane`), each in its agent's Ask mode, and runs their budgets, their Stop and their end. Nothing of
    *  it answers an ask: a helper's asks are its own cards. */

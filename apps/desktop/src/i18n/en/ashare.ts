@@ -43,4 +43,8 @@ export const ashare = {
   "ashare.why.unread": "It could not be read as one of this lane's files: git may ignore it, or it is not there.",
   "ashare.why.binary": "It is not a text file.",
   "ashare.why.secret": "It holds something that looks like a key, and a key is never published.",
+  "ashare.why.movedOn": "The chat moved on before you could be asked.",
+  "ashare.why.ended": "The chat ended before you could be asked.",
+  "ashare.why.switchedOff": "Publishing public links was turned off before you could be asked.",
+  "ashare.why.notOffered": "Sharing is no longer offered in this chat.",
 };

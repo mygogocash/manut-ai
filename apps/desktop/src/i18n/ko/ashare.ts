@@ -45,4 +45,8 @@ export const ashare: Record<keyof typeof en, string> = {
   "ashare.why.unread": "이 레인의 파일로 읽을 수 없었습니다. git이 무시하거나 파일이 없습니다.",
   "ashare.why.binary": "텍스트 파일이 아닙니다.",
   "ashare.why.secret": "키처럼 보이는 것이 들어 있습니다. 키는 절대 게시하지 않습니다.",
+  "ashare.why.movedOn": "묻기 전에 채팅이 다음으로 넘어갔습니다.",
+  "ashare.why.ended": "묻기 전에 채팅이 끝났습니다.",
+  "ashare.why.switchedOff": "묻기 전에 공개 링크 게시가 꺼졌습니다.",
+  "ashare.why.notOffered": "이 채팅에서는 더 이상 공유를 받지 않습니다.",
 };

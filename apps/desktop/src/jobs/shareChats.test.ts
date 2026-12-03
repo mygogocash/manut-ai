@@ -93,7 +93,7 @@ async function rig(over: { rec?: Partial<SessionRec>; files?: Record<string, Fil
   const lists: number[] = [];
   const asked: string[] = [];
   const told: string[] = [];
-  const env = { connected: true, idle: true };
+  const env: { connected: boolean; idle: boolean; reading: Promise<void> | null } = { connected: true, idle: true, reading: null };
   const share = createShare({
     rec: (id) => recs.get(id),
     chatKey: (id) => (recs.has(id) ? `agent:${id}` : undefined),
@@ -103,6 +103,8 @@ async function rig(over: { rec?: Partial<SessionRec>; files?: Record<string, Fil
     connected: () => env.connected,
     readFile: async (dir, path) => {
       reads.push(`${dir}:${path}`);
+      // a read `hold` holds, as a slow disk would
+      if (env.reading) await env.reading;
       const f = files[path];
       // the shell refuses with its code as the error
       if (typeof f === "string") throw new Error(f);
@@ -113,26 +115,36 @@ async function rig(over: { rec?: Partial<SessionRec>; files?: Record<string, Fil
     publish: (ask) => (asked.push(ask), req("artifacts.publish", { ask })),
     sendFromApp: async (_id, text) => (env.idle ? (told.push(text), true) : false),
   });
-  let n = 0;
-  const send = (ev: ChatEvent) => store.dispatch({ type: "event", ev: { ...ev, bot: "agent:s1" } as never, now: Date.now() });
-  /** A whole turn of the agent's, through the share cards' before and after, as the sessions store hands them over. */
-  const turn = async (text: string, outcome = "done") => {
-    send(share.before("s1", { event: "turn.start" }));
-    send(share.before("s1", { event: "delta", text }));
-    send(share.before("s1", { event: "message", id: `m${(n += 1)}`, text }));
-    const end = { event: "turn.end", outcome };
-    send(share.before("s1", end));
-    await share.after("s1", end);
+  /** Holds the shell's reads from now until the returned function is called. */
+  const hold = () => {
+    let release: () => void = () => undefined;
+    env.reading = new Promise<void>((done) => (release = done));
+    return () => {
+      env.reading = null;
+      release();
+    };
   };
-  const chat = () => store.getState().chats["agent:s1"];
-  const cards = () => (chat()?.items ?? []).filter((i): i is ShareAskItem => i.kind === "shareAsk");
+  let n = 0;
+  const send = (ev: ChatEvent, id: string) => store.dispatch({ type: "event", ev: { ...ev, bot: `agent:${id}` } as never, now: Date.now() });
+  /** A whole turn of session `id`'s agent, through the share cards' before and after, as the sessions store hands them over. */
+  const turn = async (text: string, outcome = "done", id = "s1") => {
+    send(share.before(id, { event: "turn.start" }), id);
+    send(share.before(id, { event: "delta", text }), id);
+    send(share.before(id, { event: "message", id: `m${(n += 1)}`, text }), id);
+    const end = { event: "turn.end", outcome };
+    send(share.before(id, end), id);
+    await share.after(id, end);
+  };
+  const chat = (id = "s1") => store.getState().chats[`agent:${id}`];
+  const cards = (id = "s1") => (chat(id)?.items ?? []).filter((i): i is ShareAskItem => i.kind === "shareAsk");
   const lines = () => (chat()?.items ?? []).flatMap((i) => (i.kind === "system" ? [i.text] : []));
   const answers = () => (chat()?.items ?? []).flatMap((i) => (i.kind === "assistant" ? [i.text] : []));
   /** What was published: each POST to the API's links. */
   const posts = () => api.to("POST", "/v1/artifacts");
   const linkCalls = () => api.calls.filter((c) => c.path.startsWith("/v1/artifacts")).map((c) => `${c.method} ${c.path}`);
-  return { api, store, recs, files, reads, lists, asked, told, env, share, turn, chat, cards, lines, answers, posts, linkCalls };
+  return { api, store, recs, files, reads, lists, asked, told, env, share, hold, turn, chat, cards, lines, answers, posts, linkCalls };
 }
+type Rig = Awaited<ReturnType<typeof rig>>;
 
 describe("1. the agent's ask is the Artifacts page's own, with the file's whole text", () => {
   beforeEach(() => setArtifactSettings({ publish: true }));
@@ -351,6 +363,72 @@ describe("2. nothing is published until the person's yes", () => {
     expect(r.posts()).toEqual([]);
   });
 
+  it("publishing turned off takes every open card back at that moment, in every chat, so turning it on again makes none answerable", async () => {
+    const r = await rig();
+    r.recs.set("s2", { ...r.recs.get("s1")!, id: "s2", linkId: "l2" });
+    await r.turn(asking({ path: "pages/menu.html" }));
+    await r.turn(asking({ path: "pages/menu.html", title: "Menu again" }), "done", "s2");
+    const opened = [r.cards("s1")[0], r.cards("s2")[0]];
+    setArtifactSettings({ publish: false });
+    // MUTANT 3b (left open when the switch goes off): the cards wait, and a yes after the switch is on again publishes
+    r.share.switched();
+    for (const card of opened) {
+      expect(r.cards(card.ask.asker)[0]).toMatchObject({ done: "gone", why: "switched_off" });
+      expect((await artifactAskRecord(card.id))?.status).toBe("withdrawn");
+    }
+    setArtifactSettings({ publish: true });
+    r.share.switched();
+    for (const card of opened) expect(await r.share.answer(card.ask.asker, card.id, true)).toEqual({ ok: false, refused: "already_decided" });
+    expect(r.share.wire("s2", "Is it shared?")).toContain('Your request to share "pages/menu.html" was closed because the owner turned off publishing public links. Nothing was published.');
+    expect(r.asked).toEqual([]);
+    expect(r.posts()).toEqual([]);
+  });
+
+  it("a press already on its way when publishing goes off is left to its press, and the runtime publishes nothing", async () => {
+    const r = await rig();
+    await r.turn(asking({ path: "pages/menu.html" }));
+    const [card] = r.cards();
+    const pressed = r.share.answer("s1", card.id, true);
+    setArtifactSettings({ publish: false });
+    r.share.switched();
+    expect(await pressed).toEqual({ ok: true });
+    expect(r.asked).toEqual([card.id]);
+    expect(r.posts()).toEqual([]);
+    expect(r.cards()[0]).toMatchObject({ done: "yes", error: "Publishing public links is off on this Mac." });
+    expect(r.told[0]).toContain("publishing failed (publishing public links is off on this Mac). Nothing was published.");
+  });
+
+  it.each<[string, (r: Rig) => unknown, string, string]>([
+    ["a message goes to the agent, which reaches no turn yet", (r) => r.share.wire("s1", "Change the price first"), "The chat moved on before you could be asked.", "the conversation moved on before the owner could be asked"],
+    ["another turn starts and ends", (r) => r.turn("The price is changed."), "The chat moved on before you could be asked.", "the conversation moved on before the owner could be asked"],
+    ["the agent ends or is stopped", (r) => r.share.ended("s1"), "The chat ended before you could be asked.", "the chat ended before the owner could be asked"],
+    [
+      "publishing goes off, even when it is on again by the end",
+      (r) => {
+        setArtifactSettings({ publish: false });
+        r.share.switched();
+        setArtifactSettings({ publish: true });
+      },
+      "Publishing public links was turned off before you could be asked.",
+      "publishing public links was turned off on this Mac before the owner could be asked",
+    ],
+  ])("a request whose file is still being read when %s asks nothing", async (_name, overtake, person, agent) => {
+    const r = await rig();
+    const release = r.hold();
+    const ending = r.turn(asking({ path: "pages/menu.html" }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(r.reads).toHaveLength(1);
+    // MUTANT 2c (overtaken while reading): the old check, which saw a later turn only while it ran, opens the card anyway
+    await overtake(r);
+    release();
+    await ending;
+    expect(r.cards()).toEqual([]);
+    expect(r.lines().at(-1)).toBe(`Kit asked to share pages/menu.html, and it cannot be: ${person} Nothing was asked or published.`);
+    expect(r.share.wire("s1", "Go on")).toContain(`Your request to share "pages/menu.html" was not shown to the owner: ${agent}. Nothing was published.`);
+    expect(r.asked).toEqual([]);
+    expect(r.posts()).toEqual([]);
+  });
+
   it("the app closing publishes nothing: its asks live in memory, and a card is never kept with the chat", async () => {
     const r = await rig();
     await r.turn(asking({ path: "pages/menu.html" }));
@@ -508,7 +586,18 @@ describe("in the sessions store", () => {
     const chat = () => store.getState().chats[ss.chatKey(id)!];
     const emit = (e: ChatEvent) => sinks.get(id)?.(e);
     const cards = () => (chat()?.items ?? []).filter((i): i is ShareAskItem => i.kind === "shareAsk");
-    return { api, ss, id, inputs, reads, chat, emit, cards };
+    let n = 0;
+    /** A turn of the agent's that asks to share pages/menu.html, as its program sends it, and the card it opens. */
+    const ask = async () => {
+      emit({ event: "turn.start" });
+      emit({ event: "message", id: `m${(n += 1)}`, text: asking({ path: "pages/menu.html" }) });
+      emit({ event: "turn.end", outcome: "done" });
+      await vi.advanceTimersByTimeAsync(10);
+      const card = cards().at(-1)!;
+      expect(card.done).toBeUndefined();
+      return card;
+    };
+    return { api, ss, id, inputs, reads, chat, emit, cards, ask };
   }
 
   it("tells the agent with each message, hides its block, opens the card at the turn's end, and publishes only on the yes", async () => {
@@ -554,4 +643,18 @@ describe("in the sessions store", () => {
     expect((await artifactAskRecord(card.id))?.status).toBe("withdrawn");
     expect(t.api.to("POST", "/v1/artifacts")).toEqual([]);
   });
+
+  it("turning publishing off on Settings › Artifacts takes the open card back at that moment; on again, a yes publishes nothing", async () => {
+    setArtifactSettings({ publish: true });
+    const t = await setup();
+    const card = await t.ask();
+    // MUTANT 3b (left open when the switch goes off): nothing hears the switch, and the yes below publishes
+    setArtifactSettings({ publish: false });
+    expect(t.cards()[0]).toMatchObject({ done: "gone", why: "switched_off" });
+    expect((await artifactAskRecord(card.id))?.status).toBe("withdrawn");
+    setArtifactSettings({ publish: true });
+    expect(await t.ss.answerShare(t.id, card.id, true)).toEqual({ ok: false, refused: "already_decided" });
+    expect(t.api.to("POST", "/v1/artifacts")).toEqual([]);
+  });
+
 });

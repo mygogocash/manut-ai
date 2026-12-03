@@ -45,4 +45,8 @@ export const ashare: Record<keyof typeof en, string> = {
   "ashare.why.unread": "无法作为这个泳道的文件读取：git 可能忽略了它，或者它不存在。",
   "ashare.why.binary": "它不是文本文件。",
   "ashare.why.secret": "它含有看起来像密钥的内容，而密钥永远不会被发布。",
+  "ashare.why.movedOn": "询问你之前聊天已经继续了。",
+  "ashare.why.ended": "询问你之前聊天已经结束。",
+  "ashare.why.switchedOff": "询问你之前公开链接发布已被关闭。",
+  "ashare.why.notOffered": "这个聊天已不再提供分享。",
 };

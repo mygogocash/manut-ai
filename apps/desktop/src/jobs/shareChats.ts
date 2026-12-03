@@ -9,9 +9,10 @@
 //   person's press settles it once (`answerArtifactAsk`), and only after a yes is the runtime asked to publish it, by the ask's id
 //   alone (`artifacts.publish`, which takes the ask's own plan through `takeSettled`). There is no other way to a link here.
 // - Nothing is published before the yes: opening the card publishes nothing, a no publishes nothing, and so do an ask nobody
-//   answered in time (approval-core refuses it as expired), a card the conversation moved past, a chat that ended or closed, and
-//   publishing turned off before the press (each of these takes the ask back). The asks live in memory, so an app that closes takes
-//   them all, and a card is never saved.
+//   answered in time (approval-core refuses it as expired), a card the conversation moved past, a chat that ended, was stopped or
+//   closed, and publishing turned off (each of these takes the ask back as it happens, so turning publishing on again makes no old
+//   card answerable, and the switch is read again at the press). A request whose file is still being read when one of them happens
+//   asks nothing. The asks live in memory, so an app that closes takes them all, and a card is never saved.
 // - The text shown is the text published: the shell masks what it reads, so a file in which the masker hides anything (a key) is
 //   refused before anything is asked, and the card shows the rest as the app shows any text (masked, hidden characters revealed).
 // - Offered only where the Mac's switch (Settings › Artifacts › Allow publishing public artifact links, off by default) is on, on the
@@ -72,6 +73,25 @@ interface Said {
 interface Why {
   person: string;
   agent: string;
+}
+
+/** What overtook a request while its file was read: the conversation moved on, its agent ended or was stopped, or publishing was
+ *  turned off. */
+type Overtaken = "moved_on" | "chat_ended" | "switched_off";
+
+/** The words for a request something overtook while its file was read (`off`: sharing is not offered in the chat now for another
+ *  reason, such as the Practice runtime), each a reason the person's line can hold. */
+function overtakenWhy(why: Overtaken | "off"): Why {
+  switch (why) {
+    case "moved_on":
+      return { person: tr("ashare.why.movedOn"), agent: "the conversation moved on before the owner could be asked" };
+    case "chat_ended":
+      return { person: tr("ashare.why.ended"), agent: "the chat ended before the owner could be asked" };
+    case "switched_off":
+      return { person: tr("ashare.why.switchedOff"), agent: "publishing public links was turned off on this Mac before the owner could be asked" };
+    case "off":
+      return { person: tr("ashare.why.notOffered"), agent: "sharing is not offered in this chat now" };
+  }
 }
 
 /** The person's words for a block that could not be read. */
@@ -157,6 +177,16 @@ export function createShare(deps: ShareDeps) {
   const heard = new Map<string, string[]>();
   /** The cards whose press is on its way: nothing takes them back meanwhile. */
   const pressing = new Set<string>();
+  /** Where each session's conversation is: a new mark each time something moves it on (a message to its agent, a turn that starts,
+   *  its agent ending or being stopped, publishing turned off), with what did, and none once its chat is closed. A turn's end that
+   *  is still reading its file opens its card only while the mark is the one it ended at, so a request is never asked after what
+   *  overtook it, even once the overtaking turn has ended too. `why` is null on a first mark, which nothing made. */
+  const moments = new Map<string, { n: number; why: Overtaken | null }>();
+  let lastMoment = 0;
+  const moveOn = (id: string, why: Overtaken | null) => {
+    lastMoment += 1;
+    moments.set(id, { n: lastMoment, why });
+  };
 
   const cardsOf = (key: string): ShareAskItem[] => (deps.store().getState().chats[key]?.items ?? []).filter((i): i is ShareAskItem => i.kind === "shareAsk");
   const note = (key: string, text: string) => deps.store().dispatch({ type: "system.note", bot: key, text, now: now() });
@@ -172,18 +202,23 @@ export function createShare(deps: ShareDeps) {
     return deps.allowed() && deps.connected();
   };
 
-  /** Every open card of session `id` taken back, unanswered (`why`, or `expired` once its time is up): its ask withdrawn in
-   *  approval-core, the card saying so, and the agent to hear it with its next message. A card being pressed is left to its press. */
+  /** A card nobody has answered and nobody is pressing: a card being pressed is left to its press. */
+  const answerable = (card: ShareAskItem) => !card.done && !pressing.has(card.id);
+
+  /** Card `card` of chat `key` taken back unanswered (`why`, or `expired` once its time is up): its ask withdrawn in approval-core,
+   *  so no later yes settles it, the card saying so, and the agent that asked to hear it with its next message. */
+  const takeBack = (key: string, card: ShareAskItem, why: Exclude<ShareGone, "expired">) => {
+    void withdrawArtifactAsk(card.id);
+    const expired = now() >= card.ask.expiresAt;
+    settle(key, card.id, { done: "gone", why: expired ? "expired" : why });
+    hear(card.ask.asker, expired ? { kind: "expired", path: card.ask.path } : { kind: "closed", path: card.ask.path, why });
+  };
+
+  /** Every open card of session `id` taken back, unanswered. */
   const closeOpen = (id: string, why: Exclude<ShareGone, "expired">) => {
     const key = deps.chatKey(id);
     if (!key) return;
-    for (const card of cardsOf(key)) {
-      if (card.done || pressing.has(card.id) || card.ask.asker !== id) continue;
-      void withdrawArtifactAsk(card.id);
-      const expired = now() >= card.ask.expiresAt;
-      settle(key, card.id, { done: "gone", why: expired ? "expired" : why });
-      hear(id, expired ? { kind: "expired", path: card.ask.path } : { kind: "closed", path: card.ask.path, why });
-    }
+    for (const card of cardsOf(key)) if (answerable(card) && card.ask.asker === id) takeBack(key, card, why);
   };
 
   /** Tells session `id`'s agent `h` now, as the app's own message; kept for its next message when it cannot take one now. */
@@ -194,6 +229,9 @@ export function createShare(deps: ShareDeps) {
 
   /** The turn ended: a share block becomes its card, or a line that says why there is none. */
   const turnEnded = async (id: string, outcome: unknown) => {
+    // where the conversation was as the turn ended, taken before anything is awaited
+    if (!moments.has(id)) moveOn(id, null);
+    const mark = moments.get(id)?.n;
     const s = said.get(id);
     said.delete(id);
     const r = deps.rec(id);
@@ -244,14 +282,25 @@ export function createShare(deps: ShareDeps) {
     const plan: SharePlan = { shop: listed.shop, title: asked.request.title ?? (titleOfFile(path) || tr("art.untitled")), kind, text: view.content, bytes: utf8Bytes(view.content) };
     const refused = shareRefusal(plan);
     if (refused) return refuse(path, { person: refusalOf(refused).message, agent: agentWhy(refused) });
-    // checked again after the reads: the switch may have gone off, or the chat closed or moved on to another turn meanwhile
-    const moved = () => said.has(id) || deps.chatKey(id) !== key || !offered(id);
-    if (moved()) return refuse(path, { person: tr("ashare.notOffered"), agent: "the chat moved on before the owner could be asked" });
+    // what overtook the request while its file was read, if anything, checked again once its ask is open: the chat closed (nobody
+    // is left to tell), the conversation moved on (a message to the agent, which reaches no turn until the agent starts one; another
+    // turn, which may have ended too), the agent ended or was stopped, or publishing went off, even if it is on again now
+    const overtaken = (): Overtaken | "off" | "closed" | null => {
+      const m = moments.get(id);
+      if (!m || deps.chatKey(id) !== key) return "closed";
+      if (m.n !== mark) return m.why ?? "moved_on";
+      if (offered(id)) return null;
+      return deps.allowed() ? "off" : "switched_off";
+    };
+    const notAsked = (why: Overtaken | "off" | "closed") => (why === "closed" ? undefined : refuse(path, overtakenWhy(why)));
+    let late = overtaken();
+    if (late) return notAsked(late);
     const askId = await askToShare(plan);
     const expiresAt = (await artifactAskRecord(askId))?.request.expiresAt ?? now() + ASK_WAITS_MS;
-    if (moved()) {
+    late = overtaken();
+    if (late) {
       await withdrawArtifactAsk(askId);
-      return refuse(path, { person: tr("ashare.notOffered"), agent: "the chat moved on before the owner could be asked" });
+      return notAsked(late);
     }
     const item: ShareAskItem = { kind: "shareAsk", id: askId, ts: now() / 1000, ask: { asker: id, path, plan, expiresAt } };
     deps.store().dispatch({ type: "share.ask", bot: key, item });
@@ -263,6 +312,7 @@ export function createShare(deps: ShareDeps) {
     /** The text that goes to session `id`'s agent: what became of its earlier requests, then the note while sharing is offered, then
      *  what was sent. A message moves the conversation on, so a card still open is taken back first, and the agent hears that too. */
     wire(id: string, text: string): string {
+      moveOn(id, "moved_on");
       closeOpen(id, "moved_on");
       const lines = heard.get(id) ?? [];
       heard.delete(id);
@@ -273,6 +323,7 @@ export function createShare(deps: ShareDeps) {
     before(id: string, ev: ChatEvent): ChatEvent {
       if (ev.event === "turn.start") {
         // a new turn, the person's or the agent's own: a card still open no longer answers what is going on
+        moveOn(id, "moved_on");
         closeOpen(id, "moved_on");
         const share = offered(id);
         said.set(id, { texts: [], streaming: "", share });
@@ -294,11 +345,23 @@ export function createShare(deps: ShareDeps) {
     after(id: string, ev: ChatEvent): Promise<void> {
       return ev.event === "turn.end" ? turnEnded(id, ev.outcome) : Promise.resolve();
     },
-    /** Session `id`'s agent ended (it exited, or was stopped): its open cards are taken back, and what it was still to hear waits for
-     *  the chat's next message, should it be resumed. */
+    /** Session `id`'s agent ended (it exited, or was stopped): its open cards are taken back, a file it is still reading asks
+     *  nothing, and what it was still to hear waits for the chat's next message, should it be resumed. */
     ended(id: string): void {
+      moveOn(id, "chat_ended");
       closeOpen(id, "chat_ended");
       said.delete(id);
+    },
+    /** Settings › Artifacts changed. With publishing off now, every open card in every chat is taken back, its ask withdrawn, so
+     *  turning publishing on again makes none of them answerable, and a file still being read asks nothing; each agent hears it
+     *  with its next message. A card being pressed is left to its press, whose publish the runtime refuses while the switch is off
+     *  (`artifacts.publish`). */
+    switched(): void {
+      if (deps.allowed()) return;
+      for (const [key, chat] of Object.entries(deps.store().getState().chats)) {
+        for (const card of chat?.items ?? []) if (card.kind === "shareAsk" && answerable(card)) takeBack(key, card, "switched_off");
+      }
+      for (const id of [...moments.keys()]) moveOn(id, "switched_off");
     },
     /** The person pressed a card's yes (`yes`) or no on card `askId` of session `id`. The switch is read again first; then the ask
      *  settles once in approval-core; only after a yes is the runtime asked to publish it, by its id alone. */
@@ -351,6 +414,8 @@ export function createShare(deps: ShareDeps) {
       closeOpen(id, "closed");
       said.delete(id);
       heard.delete(id);
+      // no mark is a mark of its own: a file still being read for it asks nothing
+      moments.delete(id);
     },
   };
 }
