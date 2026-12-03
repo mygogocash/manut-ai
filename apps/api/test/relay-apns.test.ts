@@ -785,9 +785,21 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     expect(liveArrive({ liveStart: S, liveToken: T, liveSince: now - 50 }, S, T, now)).toEqual({ liveStart: S, liveToken: T, liveSince: now - 50 });
     // A new token is a new activity.
     expect(liveArrive({ liveStart: S, liveToken: T, liveSince: now - 50 }, S, U, now)).toEqual({ liveStart: S, liveToken: U, liveSince: now });
-    // None running: the token goes, and a start still waiting for its activity's token stays.
-    expect(liveArrive({ liveStart: S, liveToken: T, liveSince: now - 50 }, S, null, now)).toEqual({ liveStart: S });
+    // None handed on where one was held: the app follows a newer activity whose token is still to come, or the old one
+    // ended or was dismissed. The token goes, and the next start is held back as if one had been sent when its activity
+    // began, so no second activity starts: until a token comes, counted from then, or eight hours are over.
+    const taken = liveArrive({ liveStart: S, liveToken: T, liveSince: now - 50 }, S, null, now);
+    expect(taken).toEqual({ liveStart: S, livePushed: now - 50 });
+    expect(liveStep(taken, working, now + 10)).toEqual({ fields: taken, push: null });
+    expect(liveArrive(taken, S, U, now + 20)).toEqual({ liveStart: S, liveToken: U, liveSince: now - 50 });
+    // The same token handed again is the same activity, still counted from its start.
+    expect(liveArrive(taken, S, T, now + 20)).toEqual({ liveStart: S, liveToken: T, liveSince: now - 50 });
+    expect(liveStep(taken, working, now - 50 + LIVE_LIMIT_SECONDS).push).toEqual({ token: S, event: "start", times: {} });
+    // Without a push-to-start token nothing could start one, so nothing is held; and a start still waiting for its
+    // activity's token keeps its own hold.
+    expect(liveArrive({ liveToken: T, liveSince: now - 50 }, null, null, now)).toEqual({});
     expect(liveArrive({ liveStart: S, livePushed: now - 50 }, null, null, now)).toEqual({ livePushed: now - 50 });
+    expect(liveArrive({ liveStart: S, liveToken: T, liveSince: now - 50, livePushed: now - 9 }, S, null, now)).toEqual({ liveStart: S, livePushed: now - 9 });
     // A spent start token is not taken again either, and the list of spent tokens stays short.
     expect(liveArrive({ liveSpent: [S] }, S, null, now)).toEqual({ liveSpent: [S] });
     let fields: LiveFields = {};
@@ -1127,6 +1139,38 @@ describe("the Live Activity through the relay", () => {
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${next}`);
     expect(JSON.parse(sent[1]!.body).aps.event).toBe("start");
+  });
+
+  it("starts no second activity while the app follows a newer one whose token is still to come", async () => {
+    const key = await apnsKey("LIVE242012");
+    const phone = await newDevice(164);
+    const { host, mac } = await macWith([phone]);
+    await turnOn(host.hostID, key);
+    const [token, start, old, replacement] = [deviceToken(), deviceToken(), deviceToken(), deviceToken()];
+    await giveLive(mac, phone.device, token, { start, activity: old });
+    const since = (await stored(host.hostID)).devices![phone.device]!.liveSince!;
+    const sent = apnsStandIn();
+    const mine = () => sent.filter((request) => [start, old, replacement].some((t) => request.url.endsWith(`/3/device/${t}`)));
+    // The app follows a newer activity and takes the old one's token away before the new one's comes. The Mac hands that
+    // on and sends its counts at once, and again: the push-to-start token is there, and still no start goes.
+    await giveLive(mac, phone.device, token, { start, activity: null });
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 2 });
+    await settle(mac, phone.device);
+    mac.send({ t: "activity", v: 1, needsYou: 1, working: 2 });
+    await settle(mac, phone.device);
+    expect(mine()).toHaveLength(0);
+    const held = (await stored(host.hostID)).devices![phone.device]!;
+    expect(held).toMatchObject({ liveStart: start, livePushed: since });
+    expect(held.liveToken).toBeUndefined();
+    // The newer one's token comes: it is the activity updated from then on, counted from the held time.
+    await giveLive(mac, phone.device, token, { start, activity: replacement });
+    const kept = (await stored(host.hostID)).devices![phone.device]!;
+    expect(kept).toMatchObject({ liveToken: replacement, liveSince: since });
+    expect(kept.livePushed).toBeUndefined();
+    mac.send({ t: "activity", v: 1, needsYou: 1, working: 2 });
+    await vi.waitFor(() => expect(mine()).toHaveLength(1));
+    expect(mine()[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${replacement}`);
+    expect(JSON.parse(mine()[0]!.body).aps.event).toBe("update");
   });
 
   it("sends nothing and counts nothing while APNs is off or no device has a Live Activity token, and refuses counts it cannot read", async () => {

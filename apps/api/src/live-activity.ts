@@ -24,6 +24,12 @@ import { ACTIVITY_DISMISS_SECONDS, ACTIVITY_STALE_SECONDS, type ActivityContent,
 ///   taken back (`liveMissed`), and the Mac hears `activity_failed` and sends its counts again a little later, so it is
 ///   tried once more: a start refused for good would otherwise hold every later one back for eight hours, and an end
 ///   would leave the activity showing work that is over.
+/// - **A token taken away.** The app hands on no activity token from the moment it follows a newer activity until that
+///   one's token comes, and none once its activity ended or the person dismissed it. The relay cannot tell these apart,
+///   and need not: an activity token it held and the Mac now hands as none holds the next start back as a start sent
+///   when that activity began would (`liveArrive`). A newer activity's token, when it comes, is counted from then, and
+///   no second activity is started meanwhile; one the person dismissed does not come back at the next count. Without a
+///   push-to-start token nothing could start one, so nothing is held.
 ///
 /// A token the relay is done with, ended or refused by APNs as gone, is remembered (`liveSpent`, the last few), since the
 /// Mac hands its last known tokens back at every `ready` and would otherwise bring an ended activity back to life.
@@ -44,7 +50,8 @@ export type LiveFields = {
   readonly liveToken?: string;
   /// When that activity began, as far as the relay knows (Unix seconds).
   readonly liveSince?: number;
-  /// When the relay last sent a start whose activity's token has not come yet (Unix seconds).
+  /// When the relay last sent a start whose activity's token has not come yet, or when an activity began whose token the
+  /// Mac took away (Unix seconds): the next start waits for an activity token or eight hours from then.
   readonly livePushed?: number;
   /// Tokens the relay is done with, oldest first.
   readonly liveSpent?: readonly string[];
@@ -94,13 +101,18 @@ function spend(spent: readonly string[] | undefined, token: string): readonly st
 
 /// The fields after the tokens the Mac handed on: the push-to-start token as given, and an activity token that is new
 /// to the relay counted from the start the relay sent, if one is waiting for its token, or else from now. A token the
-/// relay is done with is not taken again.
+/// relay is done with is not taken again. An activity token the relay held and the Mac hands as none, while the device
+/// has a push-to-start token, holds the next start back from when its activity began (the rules above, "A token taken
+/// away"); it is not spent, so the same token handed again is the same activity.
 export function liveArrive(fields: LiveFields, start: string | null, activity: string | null, now: number): LiveFields {
   const spent = fields.liveSpent ?? [];
   const startToken = start !== null && !spent.includes(start) ? start : undefined;
   const token = activity !== null && !spent.includes(activity) ? activity : undefined;
   const base = { ...(startToken !== undefined ? { liveStart: startToken } : {}), ...(spent.length > 0 ? { liveSpent: spent } : {}) };
-  if (token === undefined) return { ...base, ...(fields.livePushed !== undefined ? { livePushed: fields.livePushed } : {}) };
+  if (token === undefined) {
+    const held = fields.livePushed ?? (fields.liveToken !== undefined && startToken !== undefined ? (fields.liveSince ?? now) : undefined);
+    return { ...base, ...(held !== undefined ? { livePushed: held } : {}) };
+  }
   if (token === fields.liveToken) {
     return { ...base, liveToken: token, ...(fields.liveSince !== undefined ? { liveSince: fields.liveSince } : {}) };
   }
