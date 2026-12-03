@@ -41,6 +41,11 @@ needs Xcode and Rust's `aarch64-apple-ios-sim` target. Set `CARGO_TARGET_DIR` to
 it. `VITE_API_ORIGIN` names the API a build reaches (https on manut.xyz or a name under it); without one the app shows
 Practice mode only, and the tour builds for the dev API. Nothing here signs the app or installs it on a phone.
 
+The app shares GoSpark's bundle ID (`co.gogocash.gogocode`). On a Simulator that already had another app under that ID,
+the build installed over it never put its window on screen (3 Dec 2026): uninstall it first
+(`xcrun simctl uninstall <device> co.gogocash.gogocode`). The tour fails when the page has no size or is not visible,
+since the page answers its taps either way.
+
 ## What waits for the owner's Apple account (item 243)
 
 - **Signing.** The app ships as the next iPhone version of GoSpark's App Store record (the owner, 3 Dec 2026): bundle

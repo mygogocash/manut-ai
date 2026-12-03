@@ -48,6 +48,13 @@ export async function runTour(root: HTMLElement, s: AppStrings, words: PhoneWord
   const leave = () => root.querySelector<HTMLButtonElement>('[data-testid="phone-leave-practice"]');
   try {
     await say(`START ${location.origin} ${innerWidth}x${innerHeight}`);
+    // The page answers every query below even when the app's window is not on screen, so the tour of a blank screen
+    // passed (3 Dec 2026, on a Simulator where an app with the same bundle ID had been installed before). The page has a
+    // size, and is visible, only once its window is on screen.
+    await until(
+      () => innerWidth > 0 && innerHeight > 0 && document.visibilityState === "visible",
+      "the app's window on screen (on a Simulator that had another app with this bundle ID, uninstall it first)",
+    );
     // The first screen of an app with no Mac paired: the code form, and Practice mode offered under it. Reaching it means
     // the vault plugin answered the page's read (an empty Keychain item, so no Mac).
     const offer = await until(() => root.querySelector<HTMLElement>('[data-testid="phone-try"]'), "the pairing screen with Try without a Mac");
