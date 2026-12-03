@@ -58,6 +58,7 @@ import { home } from "./zh/home";
 import { id } from "./zh/id";
 import { imp } from "./zh/imp";
 import { inbox } from "./zh/inbox";
+import { island } from "./zh/island";
 import { job } from "./zh/job";
 import { jobview } from "./zh/jobview";
 import { key } from "./zh/key";
@@ -239,6 +240,7 @@ export const zh: Record<Key, string> = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,

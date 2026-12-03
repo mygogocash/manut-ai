@@ -1695,7 +1695,8 @@ chat on screen.
 
 #### What happens today
 
-Read in the code on 3 Dec 2026:
+Read in the code on 3 Dec 2026 (278a has since changed the fourth point, and capped the fifth's watched chats at 8 a
+device: "What 278a built", below):
 
 - The client holds one chat and one cursor (`MacRemote` in `packages/machine-client/src/remote.ts`). `openChat` drops the
   cursor, shows the chat empty and sends `open`, whose answer is the whole chat: up to 100 messages with its asks
@@ -1792,6 +1793,48 @@ Nothing to buy. Relay bytes fall: going back to a chat brings its changes rather
 of front costs a `state` line rather than each rewrite of an answer. The machine projects at most 8 chats a device on
 each publish, where today the number has no cap, and holds up to 8 MiB of journal a device for 15 minutes after a drop.
 It is not the owner's to decide: no device sees anything it could not already open.
+
+#### What 278a built (4 Dec 2026)
+
+The machine's half of "What is kept where", and points 2 and 3 of "What crosses the wire", in
+`apps/desktop/src/remote/serve.ts`, with the client's reader and builder for the changes in
+`packages/machine-client/src/wire.ts` for 278c to use. Sending every event only for the chat in front (point 1) is
+278b's, and the client's kept chats are 278c's, so nothing a person sees has changed yet and no words were added. The
+decisions are in `docs/decisions/278a-held-journal.md`.
+
+- **The hold.** When a device's last stream closes by itself, `left` still ends its terminals, previews, moves, status
+  watches and Work sessions at once, and holds its chats for `HOLD_MS`, which is the client's `CLEAR_MS` (15 minutes):
+  still numbered in their journals, sent nothing and recorded as shown nothing. Its next request of any kind ends the
+  hold, and it is sent each event of those chats again from then on. Where a chat changed meanwhile, the first of those
+  events skips a number, which today's client already answers with `catchup` from its cursor, so that catch-up is a
+  replay rather than the whole chat. A channel that opens and closes without a request keeps the first drop's 15
+  minutes. The hold ends on a timer, and is also checked at each request and each publish, for a server with no timers
+  and a timer that fires late.
+- **At once.** Unpair and Revoke (`#dropDevice` in `host.ts`, which now calls the server's `unpaired`) and the switch
+  (`clear`, which also stops each hold's timer) let go of a device's chats at once, and `left` holds nothing for a
+  device no longer paired.
+- **Eight chats a device.** A device watches or holds at most `DEVICE_CHATS` (8), held chats included. Each channel's
+  chat in front is the one its newest `open` or `catchup` named. A ninth lets go of the chat longest out of front, never
+  one in front on another channel of the device, and a chat's journal closes when no device watches or holds it. 278b
+  can send by the same fronts.
+- **The smaller answer.** `catchup` is answered with the whole chat whenever its JSON is smaller than the replay's,
+  counted in bytes as sent (`eventBytes`), and with the replay otherwise.
+- **Changes.** `status`, answered and pushed, says `compact: true`. A `catchup` with `compact: true` is answered with
+  `{"t":"changes","id","chat","changes","cursor"}`, or with the whole chat when that is smaller, and records as shown
+  only the asks the changes carried. `changes` (`chatChanges` in `project.ts`) is
+  `{chat, title, state, step, order: {messages, asks}, messages, asks}`: the ids in the machine's order now, and each
+  message and ask that an event since the cursor touched and that is still in the chat, once, as it is now. The client
+  builds the chat from its kept copy with `applyChanges`, which is null when an id is in neither, for 278c to answer with
+  `open`.
+
+Tests: `serve.test.ts` (the hold, its timer and its expiry without one; Unpair, Revoke, a device no longer paired and
+the switch at once; the first drop's 15 minutes; the bound and the fronts; the smaller answer; the changes),
+`host.test.ts` (Unpair and the switch through the host), `macWire.test.ts` (the reader and the builder), and in
+`journal.test.ts` a fast-check property: for generated runs of a chat's changes, from an empty chat to one past the
+newest 100 messages and the 20 settled asks, the copy kept at each cursor and the changes since it make the machine's
+own view, and a copy kept by applying each event, as today's client does, makes it or is null. Counted once, 290 of 628
+copies kept that way had drifted from the machine's view after their replay, which is why the changes are built from
+the order now.
 
 #### What 278d built (4 Dec 2026)
 

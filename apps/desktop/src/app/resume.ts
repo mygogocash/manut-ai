@@ -84,7 +84,8 @@ export interface SavedSession {
   queued?: SavedQueued;
   /** An issue lane whose first turn was still running when the app closed, and which the terminal helper kept running (item 259): the
    *  restart that takes it up again holds the place it held, so the issues waiting behind it do not start over this Mac's limit. Only
-   *  with `daemonKept`. */
+   *  with `daemonKept`, and only on a row that ran or whose start failed partway (`failed`, item 259b): that row still carries the
+   *  helper's flag, so its agent may still be working. */
   placeHeld?: true;
   /** The terminal helper's name for the program its terminal ran, when the helper kept it (item 153f): the next page load takes
    *  that program up again when the helper still has it, and does what a restart always did when it does not. */
@@ -234,8 +235,10 @@ function parseSession(v: unknown): SavedSession | null {
   if (v.open === "chat" || v.open === "terminal") out.open = v.open;
   if (v.failed === true) out.failed = true;
   if (v.resumeFailed === true && v.running !== true) out.resumeFailed = true;
-  // a place is held only by a lane that ran and that the helper kept: anything else could never be taken up again (item 259)
-  if (v.placeHeld === true && v.running === true && v.daemonKept === true) out.placeHeld = true;
+  // a place is held only by a lane that the helper kept and that ran, or whose start then failed partway (item 259b): a Resume clears
+  // the pause before it asks the helper, so a helper that fails partway leaves the row failed, not running, with the helper's flag
+  // still on it, and the agent it may still run is no less there for that. Anything else could never be taken up again (item 259)
+  if (v.placeHeld === true && v.daemonKept === true && (v.running === true || v.failed === true)) out.placeHeld = true;
   if (v.used === true) out.used = true;
   if (v.draft === true) {
     out.draft = true;

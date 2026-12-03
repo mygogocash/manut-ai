@@ -134,6 +134,11 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ask.noReply": "API から応答がありません。返答が届いたか確かめています",
   "rt.ask.removed": "{date} にオーナーがあなたを外しました。間違いならオーナーに聞いてください",
   "rt.ask.removedNoDate": "オーナーがこのお店からあなたを外しました。間違いならオーナーに聞いてください",
+  // Buddy's first-week questions on the connected runtime (src/runtime/http/questions.ts, item 238a)
+  "rt.question.forShop": "{shop}への質問: {question}",
+  "rt.question.already_answered": "すでに回答済みです。",
+  "rt.question.already_known": "チームはすでにこれと同じ内容を知っています。",
+  "rt.question.full": "チームはすでに {max} 件を覚えています。先にカスタマイズ › 記憶とルーティンで 1 件忘れさせてください。",
   // Mission Control: the job view, the activity log and Pause everyone (src/pages/Job*, Activity*, Pause*)
   "rt.notYetShow": "まだできません。接続モードでは今のところこれを表示できません。今後のバージョンで対応します。",
   // Buddy's chat on the connected runtime (item 102l-2, src/runtime/http/chat.ts): a refused message is marked not sent with these

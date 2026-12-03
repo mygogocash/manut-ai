@@ -1,0 +1,15 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+The phone's notifications and Live Activity: read this app's push tokens, register with Apple from the person's tap,
+unregister, show the app's own activity on iOS 17.0 and 17.1, and hear when the activity's tokens change.
+"""
+permissions = [
+  "allow-current",
+  "allow-register",
+  "allow-unregister",
+  "allow-show",
+  "allow-register-listener",
+  "allow-remove-listener",
+]

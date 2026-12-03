@@ -134,6 +134,11 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ask.noReply": "API에서 응답이 없어요. 답이 도착했는지 확인하고 있어요",
   "rt.ask.removed": "주인이 {date}에 나를 내보냈어요. 실수라면 주인에게 물어보세요",
   "rt.ask.removedNoDate": "주인이 이 가게에서 나를 내보냈어요. 실수라면 주인에게 물어보세요",
+  // Buddy's first-week questions on the connected runtime (src/runtime/http/questions.ts, item 238a)
+  "rt.question.forShop": "{shop} 질문: {question}",
+  "rt.question.already_answered": "이미 답했어요.",
+  "rt.question.already_known": "팀이 이미 똑같은 내용을 알고 있어요.",
+  "rt.question.full": "팀이 이미 {max}가지를 기억하고 있어요. 먼저 맞춤 설정 › 기억과 루틴에서 하나를 잊게 해 주세요.",
   // Mission Control: the job view, the activity log and Pause everyone (src/pages/Job*, Activity*, Pause*)
   "rt.notYetShow": "아직 안 돼요. 연결 모드에서는 지금은 이것을 볼 수 없어요. 다음 버전에 나와요.",
   // Buddy's chat on the connected runtime (item 102l-2, src/runtime/http/chat.ts): a refused message is marked not sent with these
