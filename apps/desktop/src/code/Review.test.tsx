@@ -138,6 +138,28 @@ describe("Put up for review", () => {
     expect(whyWords("gh: HTTP 502")).toBe("gh: HTTP 502");
   });
 
+  it("words each refusal of a merge asked from the owner's view (item 251h), at the ask and at the Yes, in every language", () => {
+    const owner = ["unstable", "checks_failed", "checks_pending", "changes_requested", "review_required", "unknown"];
+    const failed = (error: string) => ({ outcome: "failed" as const, pushed: false, url: "", number: 0, step: "check", error });
+    for (const l of LANGS) {
+      setLang(l);
+      for (const code of ["owner_rebase", "bad_mark", ...owner.map((w) => `cannot_merge:${w}`)]) {
+        expect(whyWords(code), `${l} ${code}`).not.toContain("review.why");
+        expect(whyWords(code), `${l} ${code}`).not.toBe(code);
+      }
+      // each of the owner's rule's refusals says its own thing
+      expect(new Set(owner.map((w) => whyWords(`cannot_merge:${w}`))).size, l).toBe(owner.length);
+      // the read just before a marked merge says nothing was merged, then which rule stopped it
+      for (const w of owner) expect(doneWords(failed(`cannot_merge:${w}`), "merge"), `${l} ${w}`).toBe(t("review.done.mergeRefused", { why: whyWords(`cannot_merge:${w}`) }));
+    }
+    setLang("en");
+    expect(doneWords(failed("cannot_merge:checks_failed"), "merge")).toBe("Nothing was merged. A check on this change failed. Ask Kit to fix it.");
+    // the method step says the ask's refusal as it says every other one
+    expect(words(draw({ at: "method", method: "merge", busy: false, why: "cannot_merge:review_required" }))).toContain("This change needs a review first.");
+    // a request that is no longer the one asked is said as before, marked or not
+    expect(doneWords(failed("changed"), "merge")).toBe(t("review.done.mergeCheck"));
+  });
+
   it("starts a pull request's words from the lane's commits", () => {
     expect(draftOf({ branch: "kit/qr", base: "main", commits: ["Draw the QR"], count: 1 }, "PromptPay QR")).toEqual({ title: "Draw the QR", body: "" });
     expect(draftOf({ branch: "kit/qr", base: "main", commits: ["Read the amount", "Draw the QR"], count: 2 }, "PromptPay QR")).toEqual({ title: "PromptPay QR", body: "- Draw the QR\n- Read the amount" });

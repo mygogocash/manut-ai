@@ -2286,7 +2286,11 @@ and the tip this Mac last pushed (`refs/remotes/<remote>/<branch>`): a lane with
 (`not_pushed`) each say why on the card and ask nothing. The ask shows where the request comes from (`<branch> of <owner/repo>
 into <base>`) and its head commit's short id beside its title. Then: GitHub's `mergeable` is `MERGEABLE` and `mergeStateStatus` is
 `CLEAN`, `HAS_HOOKS` or `UNSTABLE` (`BLOCKED` is refused, since gh would turn on auto-merge for it), GitLab's
-`detailed_merge_status` is `mergeable`. The ask names the pull request, the method and the message exactly as sent: GitHub's own
+`detailed_merge_status` is `mergeable`. A merge asked from the owner's view carries a mark (item 251h, "The shell asks the same
+question again" below), and with it the shell also refuses, at the ask and again just before the merge, a head or an update time
+other than the mark's (`changed`), on GitHub `UNSTABLE`, a failed or pending check, `CHANGES_REQUESTED`, `REVIEW_REQUIRED` and an
+answer that lacks one of those fields (`unknown`), and a GitLab rebase (`owner_rebase`); a merge with no mark is read as this
+paragraph says. The ask names the pull request, the method and the message exactly as sent: GitHub's own
 defaults (`Merge pull request #<n> from <owner>/<branch>` with the title and description; `<title> (#<n>)` with each commit's
 message for a squash), GitLab's (`Merge branch '<branch>' into '<base>'` with the title, description and request; the title and
 description for a squash, sent as both `--squash-message` and `--message`), and for a rebase none, since it makes no message

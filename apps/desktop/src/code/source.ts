@@ -95,6 +95,15 @@ export function readDraft(v: unknown): ReviewDraft | null {
 export const MERGE_METHODS = ["merge", "squash", "rebase"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
+/** What a merge asked from the owner's view carries to the shell (item 251h; src-tauri/src/review.rs `Mark`): the head commit the
+ *  app judged ready and, only when it judged on an empty list of checks, the request's update time as that read said it. With it the
+ *  shell applies the owner's rule when it makes the ask and again just before a Yes merges, and refuses another head or update
+ *  time; a merge asked without it is read as it always was. */
+export interface MergeMark {
+  head: string;
+  updated?: string;
+}
+
 /** The shell's ask (src-tauri/src/review.rs `Ask`): to push a lane's branch and open its pull request (`open`), or to merge it
  *  (`merge`). Every text in it is what will be sent; the page shows it as it is. */
 export interface ReviewAsk {
