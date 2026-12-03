@@ -90,13 +90,16 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   failure say so: the list was not changed, but some secret values may have been.
 - **Known limits of slice a**, not fixed here:
   - A crash, or a failed cleanup, between the keychain and the file can leave an item that no entry names. It holds only
-    what the person typed, nothing reads it, adding a server of the same name again replaces it, and it shows in Keychain
-    Access under the service `xyz.manut.desktop.mcp`. Listing and Remove visit only the items an entry names, so a sweep of
-    the service's items that no entry names is a later change (it needs a keychain query by service, which the app has
+    what the person typed, nothing reads it, and it shows in Keychain Access under the service `xyz.manut.desktop.mcp`.
+    Adding a server of the same name again replaces it only if that server has a secret of the same name too, since the
+    account is `<server>/<secret>`; otherwise it stays. Listing and Remove visit only the items an entry names, so a sweep
+    of the service's items that no entry names is a later change (it needs a keychain query by service, which the app has
     none of yet).
   - The write lock is the app's own, in one process. macOS opens an app that is already running instead of starting a
-    second copy, so two copies at once need a launch that skips that (`open -n`, or the binary run by hand), and then each
-    could publish an older snapshot over the other's. A lock on the folder, taken by both, is a later change.
+    second copy, so two copies at once need a launch that skips that (`open -n`, or the binary run by hand). Then each
+    could publish a list made from an older snapshot over the other's, so a server the first saved could be missing from
+    the list (its keychain items would stay, as in the first limit), or one the first removed could come back. A lock on
+    the folder, taken by both, is a later change.
 
 ## How each agent gets them
 
