@@ -177,7 +177,7 @@ it as this section describes.
   one: a phone answering a chat it never opened, or a Mac started again, is refused as `changed`, and the phone opens
   the chat again.
 - **What a phone sees** is masked with `lib/secrets.ts` and shown whole. The masker is the workspace package
-  `packages/mask-secrets`: its patterns are `src/secrets.json` there, shared with the shell's `tasks::mask_secrets` and held
+  `packages/mask-secrets`: its patterns are `src/secrets.json` there, shared with the shell's `mask::mask_secrets` and held
   by one table both run (`test/secrets.cases.json`): tokens by their
   prefix, private key blocks, JSON web tokens, credentials in HTTP headers, `password:` and `"password":` values, the
   password in `scheme://user:pass@host`, quoted `KEY="..."` and `--password value`, each with its name kept so the line

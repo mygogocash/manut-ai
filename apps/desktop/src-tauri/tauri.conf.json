@@ -87,7 +87,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM3NEI2QjNGMjk4OTI4QTcKUldTbktJa3BQMnRMeDcrQUdYVVhsL0FDMmVZVjlxd08xSDVsQjE4NWhSbG5XNDdqakcvWmpEWk4K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI2M0NDMzNBM0Y5NTkzMzYKUldRMms1VS9Pc004dGhWZkJtcDM1WUlUN3Zuc0VPbENzbVpDc2VWeFErT3VjTmQzbjdpT1cxeCsK",
       "endpoints": ["https://github.com/mygogocash/manut-ai/releases/latest/download/latest.json"]
     },
     "deep-link": {
