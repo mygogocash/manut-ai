@@ -359,6 +359,9 @@ export type AuditEntry = {
   outcome: string;
   reason?: string;
   amountSatang?: number;
+  /// What the action counted, by fixed names (the webhook walk's page: `addresses`, `resealed`, `current`, `unreadable`,
+  /// `remaining`).
+  counts?: Record<string, number>;
 };
 
 /// How many entries the log could not write for the shop, and the last one's time and action.
