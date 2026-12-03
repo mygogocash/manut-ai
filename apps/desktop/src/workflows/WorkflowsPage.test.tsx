@@ -401,7 +401,7 @@ describe("Settings › Workflows", () => {
     function press() {
       const notes: [string, HookNote | null][] = [];
       const confirmed: [string, string][] = [];
-      const road: HookRoad = { keep: async () => "kept", drop: noop, confirm: (id, ask) => void confirmed.push([id, ask]) };
+      const road: HookRoad = { keep: async () => "kept", drop: noop, confirm: (id, ask) => void confirmed.push([id, ask]), revert: noop };
       let isOpen = true;
       let answer: (made: HookMade) => void = noop;
       const asked = askNewSecret("pr.json", {
