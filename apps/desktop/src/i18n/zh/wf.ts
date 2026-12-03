@@ -132,11 +132,14 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.err.down": "中继连接目前没有接通。请稍后再试。",
   "wf.hook.err.timeout": "服务器没有响应。请重试。",
   "wf.hook.err.hook_limit": "这台 Mac 已有 20 个 Webhook 地址。请先停用一个。",
-  "wf.hook.err.failed": "服务器未能保存这个地址。请重试。",
+  "wf.hook.err.failed": "服务器未能保存这个地址。请重试。如果一小时内已试过多次，请等到下一个整点后再试。",
   "wf.hook.err.gone": "这个工作流的文件里不再指定那个 Webhook。请再看一遍。",
   "wf.hook.by.github": "拉取请求已创建",
   "wf.hook.by.stripe": "付款成功",
   "wf.why.withdrawn": "运行开始之前，它的 Webhook 地址已被停用。",
   "wf.hook.err.save": "这台 Mac 未能保存这个地址。请重试。",
   "wf.hook.mismatch": "这个地址是为另一个 Webhook 新建的，不是这个文件现在指定的那个。请停用它，再新建一个。",
+  // item 109b: an address whose secret the server can no longer open
+  "wf.hook.unreadable.github": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请点击“新建密钥”，再把新密钥粘贴到 GitHub 的 Webhook 中。",
+  "wf.hook.unreadable.stripe": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请再次粘贴 Stripe 为这个端点显示的签名密钥。",
 };
