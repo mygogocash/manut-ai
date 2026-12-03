@@ -89,8 +89,10 @@ has the sign-in off, which is every environment today. What a person sees:
 - **Each answer has its words.** A wrong code says how many tries are left, and the fifth ends it. A code that has ended says
   to ask for a new one. Too many codes says "Try again in 3 minutes", in hours when the wait is long. Offline, and the API
   not answering, say so. The API's own `invalid_request` says it did not accept that address or code. And the API having it
-  off says "Signing in by email isn't on yet. For now, use Practice." (it names no place on the page, since the same screen
-  is now in three). No answer shows the code, and the words name the address only where the person typed it.
+  off says "Signing in by email isn't on yet. For now, choose Practice in Settings › Developer." The same screen is now in
+  three places, and this answer comes only from a real API, so only where the app runs Connected: Welcome has no Practice
+  card then and General no switch for it. The words say where the choice is made, and never "above" or "below". No answer
+  shows the code, and the words name the address only where the person typed it.
 - **Signed in.** The row reads "Signed in by email", not the tenant, which is `email:` and a hash of the address. The
   session is kept in the one keychain item and refreshed as an Apple sign-in's is, with its shop sessions. Neither the code
   nor the address is kept, logged or put in an error or an address.

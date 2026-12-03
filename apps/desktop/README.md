@@ -54,7 +54,13 @@ real only once the app runs Connected, and two things stand between a fresh inst
 - the API has the email sign-in off until it is turned on there, with Resend as the sender (`docs/turning-on.md`, "Email
   sign-in (E1)").
 
-So a build is fit to give to an owner for Practice today, and for a real shop once both are done for that owner.
+Signing in is not yet reaching the shop. A signed-in identity is a tenant of its own and starts empty, and no session can
+carry a pilot shop's tenant, so a person who signs in sees no shop until the API links their account to it: the owner asks
+for a one-use link code (`POST /v1/shops/owner-code`; the app's screen for it is plan item 230, in Settings › People),
+sends it to the operator, and the operator enters it (`docs/several-shops.md`, "What links an owner's account to a pilot
+shop"; `docs/runtime-adapter.md`, "The smallest honest path, and what it cannot do yet").
+
+So a build is fit to give to an owner for Practice today, and for a real shop once all three are done for that owner.
 
 ## What was removed from omher, and why
 

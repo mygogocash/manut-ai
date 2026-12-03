@@ -62,7 +62,7 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.mail.ended": "このコードは無効になりました。新しいコードを送ってください。",
   "dev.mail.wait": "このアドレスへのコードが多すぎます。{time}後にもう一度お試しください。",
   "dev.mail.badAddress": "name@example.com のように、メールアドレスを入力してください。",
-  "dev.mail.fail.not_configured": "メールでのサインインはまだ有効になっていません。今のところは練習をお使いください。",
+  "dev.mail.fail.not_configured": "メールでのサインインはまだ有効になっていません。今のところは、設定 › 開発者 で「練習」を選んでください。",
   "dev.mail.fail.invalid_request": "API がそのアドレスまたはコードを受け付けませんでした。確認してもう一度お試しください。",
   "dev.mail.min.one": "1 分",
   "dev.mail.min.many": "{n} 分",

@@ -237,8 +237,9 @@ test.describe("connected to an API that has signing in by email off", () => {
 
     await page.getByTestId("dev-email-address").fill("fon@example.com");
     await page.getByTestId("dev-email-send").click();
-    // the words name no place on the page, since the same form is drawn in Settings › General and on the first run's Welcome too
-    await expect(notice(page)).toHaveText("Signing in by email isn't on yet. For now, use Practice.");
+    // the words say where Practice is chosen and name no place on this page, since the same form is drawn in Settings › General
+    // and on the first run's Welcome too, which have no Practice to press
+    await expect(notice(page)).toHaveText("Signing in by email isn't on yet. For now, choose Practice in Settings › Developer.");
     // nothing moved on: the person can try again, or use Apple's way
     await expect(page.getByTestId("dev-email")).toHaveAttribute("data-step", "email");
     await expect(page.getByTestId("dev-email-send")).toBeEnabled();

@@ -148,10 +148,11 @@ test.describe("where the app runs Connected, over an API that has signing in by 
       await expect(connectedCard(page).getByTestId("frun-continue")).toBeVisible();
       await expect(page.getByTestId("frun-continue")).toHaveCount(1);
 
-      // the API answers that signing in by email is not on, and the words name no place on a page
+      // the API answers that signing in by email is not on, and the words say where Practice is chosen, since this screen, run
+      // on Connected, offers no Practice card to press
       await page.getByTestId("dev-email-address").fill("fon@example.com");
       await page.getByTestId("dev-email-send").click();
-      await expect(page.getByTestId("dev-email-notice")).toHaveText("Signing in by email isn't on yet. For now, use Practice.");
+      await expect(page.getByTestId("dev-email-notice")).toHaveText("Signing in by email isn't on yet. For now, choose Practice in Settings › Developer.");
       expect(await sentToSignIn(page)).toEqual([{ path: "/v1/auth/email/code", body: { email: "fon@example.com" } }]);
       expect(await fits(page)).toBe(true);
 
@@ -197,7 +198,7 @@ test.describe("where the app runs Connected, over an API that has signing in by 
 
       await group.getByTestId("dev-email-address").fill("noi@example.com");
       await group.getByTestId("dev-email-send").click();
-      await expect(group.getByTestId("dev-email-notice")).toHaveText("Signing in by email isn't on yet. For now, use Practice.");
+      await expect(group.getByTestId("dev-email-notice")).toHaveText("Signing in by email isn't on yet. For now, choose Practice in Settings › Developer.");
       expect(await sentToSignIn(page)).toEqual([{ path: "/v1/auth/email/code", body: { email: "noi@example.com" } }]);
       expect(await fits(page)).toBe(true);
 

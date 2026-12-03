@@ -205,6 +205,14 @@ describe("Practice and Connected in an owner's words", () => {
     }
   });
 
+  it("says where Practice is chosen when the API has email sign-in off, in every language: Welcome has no Practice card then, and General no switch", () => {
+    for (const l of LANGS) {
+      const said = DICT[l]["dev.mail.fail.not_configured"];
+      expect(said, `${l} names the page that has the choice`).toContain(DICT[l]["set.developer"]);
+      expect(said, `${l} names Practice as that page does`).toContain(DICT[l]["dev.practice"]);
+    }
+  });
+
   it("speaks the app's language in Settings › General's group", () => {
     for (const l of LANGS) {
       setLang(l);

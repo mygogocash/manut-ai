@@ -163,11 +163,12 @@ describe("what each answer says", () => {
     expect(at(86_399)).toContain("Try again in 24 hours.");
   });
 
-  it("says plainly that signing in by email isn't on yet, and what to do instead today, naming no place on the page", () => {
-    // The same form is drawn in Settings › Developer, in Settings › General and on the first run's Welcome (item 231), so the
-    // words cannot point "above" or "below" or at Apple's rows, which only Developer has.
+  it("says plainly that signing in by email isn't on yet, and where Practice is chosen, in words true on every screen the form is on", () => {
+    // The same form is drawn in Settings › Developer, in Settings › General and on the first run's Welcome (item 231). Where
+    // the form is drawn the app runs Connected, so Welcome has no Practice card and General has no switch for it: the words say
+    // where the choice is made, and cannot point "above" or "below" or at Apple's rows, which only Developer has.
     const said = say({ kind: "failed", failure: "not_configured" }, STATE);
-    expect(said).toContain("Signing in by email isn't on yet. For now, use Practice.");
+    expect(said).toContain("Signing in by email isn't on yet. For now, choose Practice in Settings › Developer.");
     for (const place of ["above", "below", "Apple"]) expect(said, place).not.toContain(place);
   });
 

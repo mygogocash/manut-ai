@@ -62,7 +62,7 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.mail.ended": "这个验证码已失效。请重新发送一个。",
   "dev.mail.wait": "发给这个邮箱的验证码太多了。请 {time} 后再试。",
   "dev.mail.badAddress": "请输入邮箱地址，例如 name@example.com。",
-  "dev.mail.fail.not_configured": "邮箱登录还没有开启。目前请使用练习模式。",
+  "dev.mail.fail.not_configured": "邮箱登录还没有开启。目前请在「设置 › 开发者」中选择「练习」。",
   "dev.mail.fail.invalid_request": "API 没有接受这个邮箱或验证码。请检查后再试。",
   "dev.mail.min.one": "1 分钟",
   "dev.mail.min.many": "{n} 分钟",
