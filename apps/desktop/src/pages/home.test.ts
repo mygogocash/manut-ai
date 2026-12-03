@@ -64,12 +64,13 @@ describe("the ask box's modes", () => {
       title: "Ask Buddy, or give the team a job",
       chips: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post", "Set a routine"],
     });
-    // Make is the canvas's Code, saying "make" where it said "build"; its suggestions are Code's.
+    // Make is the canvas's Code, saying "make" where it said "build", and naming Manut where it named Kit (the owner,
+    // 3 Dec 2026), though Kit still takes the ask; its suggestions are Code's.
     expect(words("make")).toEqual({
       label: "Make",
       word: "make",
-      placeholder: "What should Kit make?",
-      title: "Ask Kit to make something",
+      placeholder: "What should Manut make?",
+      title: "Ask Manut to make something",
       chips: ["Build a pre-order page", "Fix the stock sync", "Make a booking form", "Add PromptPay to checkout"],
     });
   });

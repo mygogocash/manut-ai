@@ -97,8 +97,8 @@ describe("Home's ask box", () => {
     expect(count(chat, 'data-testid="home-chip"')).toBe(4);
     const make = draw({ mode: "make" });
     expect(words(make)).toContain("Manut AI make");
-    expect(make).toContain('placeholder="What should Kit make?"');
-    expect(words(make)).toMatch(/Ask Kit to make something Build a pre-order page Fix the stock sync Make a booking form Add PromptPay to checkout/);
+    expect(make).toContain('placeholder="What should Manut make?"');
+    expect(words(make)).toMatch(/Ask Manut to make something Build a pre-order page Fix the stock sync Make a booking form Add PromptPay to checkout/);
     expect(count(make, 'data-testid="home-chip"')).toBe(4);
   });
 

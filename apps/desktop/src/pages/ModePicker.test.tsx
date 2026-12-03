@@ -18,7 +18,7 @@ describe("Home's mode picker", () => {
   it("offers only the modes it is given, with what each does, and ticks the one in use", () => {
     const both = renderToString(createElement(ModeMenu, { mode: "make", modes: ["chat", "make"], onPick: () => {} }));
     expect(both).toContain("Ask Buddy, or give the team a job");
-    expect(both).toContain("Ask Kit to make something");
+    expect(both).toContain("Ask Manut to make something");
     expect(both).toMatch(/aria-checked="true"[^>]*data-testid="home-mode-make"/);
     expect(both).toMatch(/aria-checked="false"[^>]*data-testid="home-mode-chat"/);
     // No Kit on the team: Chat alone, and no Team or Code left from the canvas's three.

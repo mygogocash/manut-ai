@@ -32,7 +32,8 @@ export interface ModeWords {
 /** The words for each mode, from the canvas's (the `sets` in Main.dc.html's logic; canvas.json only places the board).
  *  Chat's are its Chat and Team made one: the box asks for a question or a job, and its four suggestions are three of
  *  Team's jobs and one of Chat's questions, since both now go to the same place. Make's are its Code words, with "make"
- *  where they said "build". */
+ *  where they said "build", and Manut where they named Kit (the owner, 3 Dec 2026: "Ask Manut to make something"); Kit
+ *  still takes the ask (`askRoute`). */
 export const MODE_WORDS: Record<HomeMode, ModeWords> = {
   chat: {
     label: "home.mode.chat",

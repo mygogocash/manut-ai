@@ -103,7 +103,7 @@ test("a pick changes what Home's box asks: Make beside Chat while the team has K
   await page.getByTestId("home-mode-make").click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByTestId("home-mode-now")).toHaveText("Make");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "What should Kit make?");
+  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "What should Manut make?");
   await pick.click();
   await page.getByTestId("home-mode-chat").click();
   await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
