@@ -162,7 +162,8 @@ as Buddy's chat does.
 Check, Buddy's chat: before the key, a message to Buddy from an owner's session on dev answers 503 `not_configured`. After
 it, Buddy answers and the console's Model spend page lists the call and what it cost. A message also needs the shop's
 consent to cloud work (403 `consent_required` without it), and on the desktop's Connected mode an owner whose account is
-linked to the shop, which waits on a screen for the link code ("What turning on does not cover", below).
+linked to the shop, which the owner's link code does (Settings › People on the desktop, item 230; "What turning on does not
+cover", below).
 
 Check, the team's cloud work: on the console's Routines page, make a routine for the test shop in which Pim drafts a post, daily at a time a few
 minutes ahead (Bangkok time). When it runs, Drafts shows Pim's draft and Model spend lists the call and what it cost. If the
@@ -193,9 +194,9 @@ request #124 (item 188) ports that code from `backup/feat/owner-line-cards`, off
 ### What turning on does not cover
 
 - An owner who signs in by email reaches their shop once an operator links their account with the owner's link code
-  (People; `docs/several-shops.md`), but no app shows an owner that code yet (`POST /v1/shops/owner-code` has no screen).
-  Until one does, owners answer from their approval links, and Buddy's answers on the desktop's Connected mode wait, and
-  so does the desktop's Settings › Shop › Permission, the consent to cloud work.
+  (People; `docs/several-shops.md`). The desktop shows an owner that code in Settings › People (item 230), with when it ends
+  and the one way to send it to the operator; no other app does yet. Owners who do not use the desktop answer from their
+  approval links. Settings › Shop › Permission, the consent to cloud work (item 232), needs the same linked sign-in.
 - The consent's words in Korean, Japanese and Chinese: the desktop says them in English in every language until the owner
   has them translated (`docs/decisions/232-cloud-consent.md`).
 

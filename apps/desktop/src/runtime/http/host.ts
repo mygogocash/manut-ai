@@ -78,6 +78,7 @@ import { DeviceWatch, readDevices } from "./devices";
 import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type Look, type OpenSocket } from "./feed";
 import { memoryHandlers } from "./memory";
 import { addPage, askOlder, dropOlder, forgetAsk, keepOlder, nextCursor, olderOf, type TaskList } from "./older";
+import { ownerCodeHandlers } from "./ownerCode";
 import { peopleHandlers } from "./people";
 import { artifactHandlers } from "./artifacts";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
@@ -1529,6 +1530,8 @@ export class HttpHost {
       ...peopleHandlers(this.ownerLink()),
       // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).
       ...consentHandlers(this.ownerLink()),
+      // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).
+      ...ownerCodeHandlers(this.ownerLink()),
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing
       // at all while Settings › Artifacts is off (artifacts.ts).
       ...artifactHandlers(this.ownerLink()),

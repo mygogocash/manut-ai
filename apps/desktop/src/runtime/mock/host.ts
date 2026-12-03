@@ -57,11 +57,12 @@ import {
   SKILL_SEED,
   type BotSeed,
 } from "./seed";
-import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
+import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeConsent } from "./consent";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
+import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
 import { AgentBuddy, fileLine, NO_AGENTS, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
 import { bytesOf } from "../../sessions/attach";
@@ -968,6 +969,7 @@ export class MockHost {
       return {};
     },
     "shops.make": (p) => this.makeShop(p),
+    "shops.ownerCode": () => this.ownerCode(),
     "clarify.respond": (p) => {
       const key = this.target(p);
       this.refusePaused(splitKey(key)[0]);
@@ -1481,6 +1483,13 @@ export class MockHost {
     this.shop = shop.id;
     this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));
     return { shop: { ...shop } };
+  }
+
+  /** The owner's link code, in Practice: a pretend one that links nothing. There is no API and no operator here, so the same code
+   *  comes every time with nothing sent, and it ends after the 15 minutes a real one lasts, so the whole screen can be tried: the
+   *  code, its clock, its end and a new code. */
+  private ownerCode(): OpMap["shops.ownerCode"]["result"] {
+    return { code: PRACTICE_OWNER_CODE, expiresAt: this.now() + OWNER_CODE_LIFE_MS / 1000 };
   }
 
   /** Runs a Connections op on `shop`'s sample vault: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi,
