@@ -123,6 +123,10 @@ EOF
 wait_for_answer() {
   verdict=
   while IFS= read -r l; do
+    # A request is told by its type. The words "control_request" alone are not enough: a message whose whole text is control_request
+    # is written as "text":"control_request", which has them, and was taken for a request (here that dropped a message that should
+    # be held, and in the main loop below it kept a first message from beginning a turn). No text can make "type":"control_request",
+    # since a quote inside a text is escaped, and every request the app makes writes that pair with nothing between its parts.
     case $l in
       *"\"standin-ask-$tag\""*)
         case $l in
@@ -138,7 +142,7 @@ wait_for_answer() {
         note "stopped while waiting on standin-ask-$tag"
         return 0
         ;;
-      *'"control_request"'*) reply "$l" ;;
+      *'"type":"control_request"'*) reply "$l" ;;
       *'"type":"user"'*)
         printf '%s\n' "$l" >> "$queue"
         note "held a message while waiting on standin-ask-$tag"
@@ -209,8 +213,9 @@ drain() {
 
 note "started in $cwd"
 while IFS= read -r line; do
+  # told by its type, as in wait_for_answer
   case $line in
-    *'"control_request"'*) reply "$line" ;;
+    *'"type":"control_request"'*) reply "$line" ;;
     *'"type":"user"'*)
       take "$line"
       drain

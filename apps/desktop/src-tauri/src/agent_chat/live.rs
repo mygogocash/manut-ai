@@ -2048,6 +2048,76 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A message whose whole text is `control_request` is a message. The stand-in told a request from a message by the words
+    /// `"control_request"` anywhere in the line, and the app writes that text as `"text":"control_request"`, which has the same words:
+    /// sent with nothing running, the message was answered as a request with no id, so no turn began; sent while an ask waited, it was
+    /// answered the same way and dropped where it should have been held. A request is told by its `"type":"control_request"` now, which
+    /// no text can make (a quote in a text is escaped), and the requests the app really makes are still answered: `initialize`'s
+    /// answer is what makes the app list the models.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_takes_a_message_that_says_control_request_as_a_message() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-standin-word-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let got = events.clone();
+        let id = c
+            .start_agent_mine("claude", &project, None, &[], None, false, &mine, move |out| {
+                if let ChatOut::Event(e) = out {
+                    got.lock().unwrap().push(e);
+                }
+            })
+            .unwrap();
+        let named = |name: &str| -> Vec<Value> { events.lock().unwrap().iter().filter(|e| crate::agent_chat::s(e, "event") == name).cloned().collect() };
+        let ids = |name: &str| -> Vec<String> { named(name).iter().map(|e| crate::agent_chat::s(e, "id")).collect() };
+        let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
+        let answer = |request_id: &str| c.input(id, Input::Approve { request_id: request_id.into(), choice: "once".into() }).unwrap();
+
+        // the requests the app makes at its start are still answered
+        assert!(wait_for(|| !named("session.models").is_empty(), 10), "{:?}", events.lock().unwrap());
+
+        // while an ask waits, such a message is held as any message is, and runs after the turn, with an ask of its own
+        send("write note.txt", "local-1");
+        assert!(wait_for(|| named("approval.request").len() == 1, 10), "{:?}", events.lock().unwrap());
+        let first_id = crate::agent_chat::s(&named("approval.request")[0], "request_id");
+        send("control_request", "local-2");
+        assert_eq!(ids("message.queued"), ["local-2"]);
+        thread::sleep(Duration::from_millis(300));
+        assert!(named("message.taken").is_empty(), "held while the ask waits");
+        answer(&first_id);
+        assert!(wait_for(|| named("approval.request").len() == 2, 10), "the held message never ran: {:?}", events.lock().unwrap());
+        assert_eq!(ids("message.taken"), ["local-2"]);
+        answer(&crate::agent_chat::s(&named("approval.request")[1], "request_id"));
+        assert!(wait_for(|| named("turn.end").len() == 2, 10), "{:?}", events.lock().unwrap());
+
+        // sent with nothing running, it begins a turn
+        send("control_request", "local-3");
+        assert!(wait_for(|| named("approval.request").len() == 3, 10), "no turn began: {:?}", events.lock().unwrap());
+        answer(&crate::agent_chat::s(&named("approval.request")[2], "request_id"));
+        assert!(wait_for(|| named("turn.end").len() == 3, 10), "{:?}", events.lock().unwrap());
+
+        // the note: each of the three was taken as a message, the one sent mid-ask was held, and no answer came when none waited
+        let lines: Vec<String> = std::fs::read_to_string(&note).unwrap().lines().map(String::from).collect();
+        let said = |what: &str| lines.iter().filter(|l| l.contains(what)).count();
+        assert_eq!(said(" took message "), 3, "{lines:?}");
+        assert_eq!(said(" held a message while waiting"), 1);
+        assert_eq!(said(" sent standin-ask-"), 3);
+        assert_eq!(said("no ask waited"), 0);
+        c.close(id);
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A stand-in `codex app-server` at `<dir>/<name>`: it answers `initialize` and writes every later line it is sent to
     /// `<dir>/<name>.seen`, so a test reads the conversation's start exactly as Codex would get it.
     #[cfg(unix)]
