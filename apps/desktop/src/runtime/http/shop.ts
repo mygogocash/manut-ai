@@ -14,7 +14,8 @@
 //
 // A shop the person owns (docs/several-shops.md) is read with its own owner session: its tasks, its schedules and its
 // attention items on those same routes, which the API answers an owner session on as the export carried them (the
-// attention items whatever the inbound flag), and its team with its routines from `GET /v1/routines` (`decodeWork`). The
+// attention items whatever the inbound flag), and its team with its routines, and the first-week questions Buddy has still to ask
+// the owner, from `GET /v1/routines` (`decodeWork`). The
 // team's routines run on clocks in the same schedule object, so a schedule that is one of those clocks (it names its
 // `routineId`) is left out of the schedules: the routine says it.
 //
@@ -92,6 +93,14 @@ export interface TeamRoutine {
   trigger: unknown;
 }
 
+/** One of Buddy's first-week questions the owner has not answered, as an owner session's `GET /v1/routines` lists it (item 238a,
+ *  docs/pilot-api.md, "Shop templates"): its id ("q1") and its words, in the template's own order. An answered question is not
+ *  listed, and what the answer became is the team's fact (memory.ts), which this holds none of. */
+export interface ShopQuestion {
+  id: string;
+  text: string;
+}
+
 /** The tasks older than the newest `LISTED_TASKS` that Show older has read, kept in memory only (older.ts). */
 export interface OlderTasks {
   /** oldest first, as `tasks` are. None of them is in `tasks`, and none lies between them and `tasks`: they are the tasks
@@ -103,7 +112,7 @@ export interface OlderTasks {
 }
 
 /** What an owner's session reads of a shop beyond what waits there (docs/several-shops.md): its tasks from the task list,
- *  its schedules and attention items, and its team and routines. */
+ *  its schedules and attention items, its team and routines, and the first-week questions Buddy has still to ask. */
 export interface ShopWork {
   tasks: ShopTask[];
   /** The cursor the read of `tasks` stopped at, when the shop has older tasks than it holds; absent when the list ended
@@ -115,6 +124,9 @@ export interface ShopWork {
   attention: Attention[];
   team: ShopTeam;
   routines: TeamRoutine[];
+  /** Buddy's questions not answered yet, in the order the API listed them. Never kept for offline (cache.ts): none has a
+   *  deadline, nothing offline could answer one, and a kept one would be asked again after it was answered elsewhere. */
+  questions: ShopQuestion[];
 }
 
 /** The members of the team in the order the app lists them (`@manut/member-grants`' roster, past Buddy, who leads). */
@@ -393,6 +405,23 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
   return routines;
 }
 
+/** The ids the API gives a first-week question (`SHORT_ID` in apps/api routine-store.ts): "q1", "q2", and so on. A question whose id
+ *  is anything else is not one this build can answer, since the API would refuse the answer for it. */
+const QUESTION_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+
+/** `GET /v1/routines`' questions, in the order the API listed them. One this build cannot read (no id the API could take back, or
+ *  no words to ask) is kept in `unreadable`, never asked: a question shown blank, or answered under an id the API would refuse,
+ *  would be asked in vain. A list of none, and an answer that has no list (a read from before the API listed them), are no
+ *  questions. */
+function decodeQuestions(json: unknown, unreadable: unknown[]): ShopQuestion[] {
+  const questions: ShopQuestion[] = [];
+  for (const v of list(isObj(json) ? json.questions : null)) {
+    if (isObj(v) && typeof v.id === "string" && QUESTION_ID.test(v.id) && typeof v.text === "string" && v.text.trim() !== "") questions.push({ id: v.id, text: v.text });
+    else unreadable.push(v);
+  }
+  return questions;
+}
+
 /** A schedule that is one of the team's routine clocks: the API's routine setup writes `routineId` on it. */
 const isRoutineClock = (v: unknown) => isObj(v) && id(v.routineId) !== null;
 
@@ -415,6 +444,7 @@ export function decodeWork(read: { tasks: readonly unknown[]; more?: string; sch
       .filter((x): x is Attention => !!x),
     team,
     routines: decodeTeamRoutines(read.routines, unreadable),
+    questions: decodeQuestions(read.routines, unreadable),
   };
 }
 

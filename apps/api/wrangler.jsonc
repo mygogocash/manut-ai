@@ -187,10 +187,12 @@
         // The cap is per shop, so the key's own Anthropic workspace, with a $100
         // monthly spend limit (docs/turning-on.md), is what holds dev as a whole.
         "MODEL_DEFAULT_CAP_SATANG": "350000",
-        // The iPhone app's bundle id (item 241), the topic of its pushes. It
-        // sends nothing by itself: APNS_ENABLED stays unset until the owner
-        // adds the APNs key's three secrets and turns it on.
-        "APNS_TOPIC": "xyz.manut.ios",
+        // The iPhone app's bundle id (item 241), the topic of its pushes, and
+        // with ".push-type.liveactivity" added, of its Live Activity's (item
+        // 242). Item 240 moved the app to GoSpark's App Store record, so it is
+        // GoSpark's bundle id. It sends nothing by itself: APNS_ENABLED stays
+        // unset until the owner adds the APNs key's three secrets and turns it on.
+        "APNS_TOPIC": "co.gogocash.gogocode",
         // The audience of the Access application "Manut AI dev console"
         // (dev.manut.xyz/ops and dev.manut.xyz/v1/admin, allowing only the
         // owner's email). An audience tag identifies the application and is

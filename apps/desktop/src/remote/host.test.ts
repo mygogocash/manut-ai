@@ -144,6 +144,25 @@ describe("Unpair", () => {
     h.remote.turnOff();
     expect(h.clock.pending()).toEqual([]);
   });
+  it("closes the chats a dropped phone's server holds at once, where the drop alone holds them (item 278a)", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    const opened = await session.request({ t: "open", chat: "buddy" });
+    session.close();
+    await waitFor(() => h.remote.snapshot().phones[0]?.connected === false);
+    const server = h.remote.server!;
+    expect([server.holding(phone.deviceId!), server.journal.isOpen("buddy")]).toEqual([true, true]);
+    // A redial within the hold catches up from its cursor.
+    const again = await phone.connect();
+    expect(await again.request({ t: "catchup", chat: "buddy", cursor: opened.cursor })).toMatchObject({ t: "events", events: [] });
+    again.close();
+    await waitFor(() => server.holding(phone.deviceId!));
+    await h.remote.unpair(phone.deviceId!);
+    expect([server.holding(phone.deviceId!), server.watching(phone.deviceId!), server.journal.isOpen("buddy")]).toEqual([false, [], false]);
+  });
+
   it("ends the phone's sessions before the keychain write, so a relay that ignores the revoke gets it no new session and no event", async () => {
     const h = macHarness();
     await turnOn(h);
@@ -269,6 +288,19 @@ describe("turning the switch off", () => {
     h.clock.advance(60 * 60_000);
     await settle();
     expect(h.relay.urls).toHaveLength(1);
+  });
+
+  it("closes the chats held for a dropped phone, and their timers go (item 278a)", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    await session.request({ t: "open", chat: "buddy" });
+    session.close();
+    const server = h.remote.server!;
+    await waitFor(() => server.holding(phone.deviceId!));
+    h.remote.turnOff();
+    expect([server.holding(phone.deviceId!), server.journal.isOpen("buddy"), h.clock.pending()]).toEqual([false, false, []]);
   });
 });
 

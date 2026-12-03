@@ -92,6 +92,20 @@ export type ChatEvent =
   | { readonly k: "message"; readonly message: MessageView }
   | { readonly k: "ask"; readonly ask: AskView };
 
+/// A chat's changes since a cursor (project.ts `ChatChanges`, docs/multi-machine.md part 13): the Mac's answer to `catchup`
+/// with `compact: true`, which a client sends only to a machine whose `status` says `compact: true`. Its title, state and
+/// step now, the ids of its messages and asks in their order now, and each message and ask an event since the cursor
+/// touched, as it is now.
+export interface ChatChanges {
+  readonly chat: string;
+  readonly title: string;
+  readonly state: ChatState;
+  readonly step: string | null;
+  readonly order: { readonly messages: readonly string[]; readonly asks: readonly string[] };
+  readonly messages: readonly MessageView[];
+  readonly asks: readonly AskView[];
+}
+
 /// The newest messages a view keeps, as the Mac's snapshot does (project.ts `MAX_MESSAGES`).
 export const MAX_MESSAGES = 100;
 
@@ -242,6 +256,49 @@ export function readEvent(value: unknown): ChatEvent | null {
     return ask ? { k: "ask", ask } : null;
   }
   return null;
+}
+
+/// A `changes` answer, read as `readView` reads a view: dropped whole when any part of it is not of its shape.
+export function readChanges(value: unknown): ChatChanges | null {
+  const o = obj(value);
+  const chat = str(o?.chat);
+  const title = str(o?.title);
+  const st = state(o?.state);
+  const order = obj(o?.order);
+  const messageIds = strs(order?.messages);
+  const askIds = strs(order?.asks);
+  if (!o || chat === null || title === null || !st || !messageIds || !askIds || !Array.isArray(o.messages) || !Array.isArray(o.asks)) return null;
+  const step = o.step === null ? null : str(o.step);
+  if (step === null && o.step !== null) return null;
+  const messages = o.messages.map(readMessage);
+  const asks = o.asks.map(readAsk);
+  if (messages.some((m) => m === null) || asks.some((a) => a === null)) return null;
+  return { chat, title, state: st, step, order: { messages: [...messageIds], asks: [...askIds] }, messages: messages as MessageView[], asks: asks as AskView[] };
+}
+
+/// Each id of `order` in turn, taken from `touched` when an event since the cursor touched it and from `kept` when not;
+/// null when an id is in neither.
+function inOrder<T extends { readonly id: string }>(order: readonly string[], touched: readonly T[], kept: readonly T[]): T[] | null {
+  const fresh = new Map(touched.map((x) => [x.id, x]));
+  const held = new Map(kept.map((x) => [x.id, x]));
+  const out: T[] = [];
+  for (const id of order) {
+    const item = fresh.get(id) ?? held.get(id);
+    if (!item) return null;
+    out.push(item);
+  }
+  return out;
+}
+
+/// The chat a kept copy and the Mac's changes since its cursor make: every message and ask in the Mac's order now, so the
+/// result is the Mac's own view rather than a replay's guess at it. Null when the changes name another chat, or when an id
+/// is in neither the changes nor the kept copy: the copy was not what its cursor said, and the client asks for the whole
+/// chat again (`open`).
+export function applyChanges(kept: ChatView, changes: ChatChanges): ChatView | null {
+  if (kept.chat !== changes.chat) return null;
+  const messages = inOrder(changes.order.messages, changes.messages, kept.messages);
+  const asks = inOrder(changes.order.asks, changes.asks, kept.asks);
+  return messages && asks ? { chat: kept.chat, title: changes.title, state: changes.state, step: changes.step, messages, asks } : null;
 }
 
 /// A view with one event applied: what the Mac's own `chatEvents` took it from and to (project.ts).

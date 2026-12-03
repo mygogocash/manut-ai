@@ -2640,7 +2640,9 @@ change needs an existing pilot shop (404 `shop_not_found` otherwise), as the con
 The shop's own session (the lifted auth's, whose tenant is the shop) has the same routes for its own shop, with no
 `tenant` in the body (a body that names one is refused): `GET /v1/routines`, `POST /v1/routines`,
 `POST /v1/routines/pause`, `POST /v1/routines/resume`, `POST /v1/routines/remove` (each `{ routineId }`), and
-`POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). No session answers 401 `unauthorized`, and so does the operator
+`POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). The session's read also lists the first-week questions the owner has
+not answered yet, and `POST /v1/questions/answer` answers one (item 238a, "Shop templates", below). No session answers 401
+`unauthorized`, and so does the operator
 key; a helper's session answers 403 `owner_only`, because the team's routines are the owner's; and a person's own
 sign-in, whose tenant is no shop, answers 404 `not_found` (24 Nov 2026), after its body is checked, with nothing read or
 written: a routine made for it would set a clock that fires for nothing, every time, for good. A pilot shop's tenant can
@@ -2702,6 +2704,12 @@ type Team = {
 
 type RoutinesView = { tenant: string; team: Team; routines: Routine[] };
 ```
+
+A session's `GET /v1/routines` answers `RoutinesView & { questions: { id: string; text: string }[] }` (item 238a): the
+shop's first-week questions with no answer yet, in the template's order, each by its id and its words ("Shop templates",
+below). A shop made with no template answers `questions: []`. The operator's `GET /v1/admin/routines` keeps `RoutinesView`
+alone, since the console reads the questions with their answers from `GET /v1/admin/questions`. Only the owner's session
+reads the list: a helper's answers 403 like the rest of the route.
 
 A refusal answers `{ "error": code }`, and nothing is kept:
 
@@ -2831,6 +2839,31 @@ orders over ฿1,000"), as any fact the team is told to remember. Answers `{ que
 The answer's words live only in the fact. The owner's Forget removes them, and the question then reads as answered with
 `text: null`. The log has `memory.remembered` (the fact by id) and `question.answered` (the question and the fact by
 id), by the operator's Access identity, never the question or the answer.
+
+**`POST /v1/questions/answer`** (item 238a, 3 Dec 2026) is the owner's own twin of that route, for the owner session of
+the account linked to the shop and for the shop's own session, so the app can answer Buddy's question in its chat without
+an operator to relay it. The body is exactly `{ questionId, text }`: the shop and the role are the session's, so any
+other field, one that names a `tenant`, a `shop` or a `role`, a body that is not an object and a `questionId` that is no id
+answer 400 `invalid_request` (not JSON: 400 `invalid_json`). It answers `{ question, fact }` as the operator's does, runs
+the same write (the fact is the owner's own and confirmed at once, memory's rules refuse the same words, and the question
+keeps the fact's id in one transaction) and asks for no approval: it sends, posts, pays and deletes nothing, as
+`POST /v1/memory/remember` from the same session asks for none, and what it makes the owner's Forget removes.
+
+| Status | `error` | When |
+| --- | --- | --- |
+| 400 | `invalid_text` | The words are blank or over 280 characters, or not text |
+| 401 | `unauthorized`, `unlinked`, `removed` | No session or one that ended, as every owner route answers it |
+| 403 | `owner_only` | A helper's session, before the body is read |
+| 404 | `not_found` | The shop has no such question, or the session is a person's own sign-in, whose tenant is no shop |
+| 409 | `already_answered` | A question is answered once, however many devices answer it: a change is a correction of the fact on the Memory page |
+| 409 | `already_known`, `full` | Memory's own refusals: the team knows exactly these words, or holds 200 facts |
+| 503 | `questions_unavailable`, `shop_unavailable`, `people_unavailable` | The shop's object could not be reached |
+
+A refused answer leaves the question open and keeps nothing. The list of the questions still to answer is the session's
+`GET /v1/routines` ("Routines", above), whose `questions` hold nothing of an answered one. A question stays answered, and is
+never asked again, after the owner has the team forget its fact. The log has `memory.remembered` and `question.answered`
+as the operator's relay does, by the owner's linked account (`{ kind: "owner", id }` with the account's id) or, for the
+shop's own session, as `owner-session`: the ids, never the words, the account's subject, an email or a name.
 
 ## Several shops
 
