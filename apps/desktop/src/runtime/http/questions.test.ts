@@ -157,6 +157,15 @@ describe("asking the questions", () => {
     expect(asking(events).map((e) => e.request_id)).toEqual([Q1, Q2, Q3, Q1, Q2, Q3]);
   });
 
+  it("replays only the questions still waiting when the chat opening's timer runs", async () => {
+    const { req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    await answer(req, Q1, "We sell candles.");
+    expect(asking(events)).toEqual([]);
+    await settle();
+    expect(asking(events).map((e) => e.request_id)).toEqual([Q2, Q3]);
+  });
+
   it("names the shop in a question when the person is in more than one, and asks from every shop they own, not only the one shown", async () => {
     const { api, req, events } = await opened([SHOP_A, SHOP_C, SHOP_B], { [SHOP_A.id]: { questions: asked() }, [SHOP_C.id]: { questions: firstWeek(NAME) } });
     await req("chat.open", { bot: "buddy" });

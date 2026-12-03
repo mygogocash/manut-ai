@@ -1041,7 +1041,9 @@ export class HttpHost {
     setTimeout(() => {
       if (!this.running) return;
       for (const ask of pendingAsks(snapshot)) this.emit(ask);
-      for (const question of pendingQuestions(snapshot)) this.emit(question);
+      // An answer may remove a question from the current read before this timer runs.
+      const current = this.snapshot;
+      if (current) for (const question of pendingQuestions(current)) this.emit(question);
     }, 0);
   }
 

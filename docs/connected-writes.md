@@ -111,6 +111,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
   - While only a kept read is shown an answer is refused `offline` in the words an ask is, "Connect to answer this", since it too
     needs the live shop to settle once.
 
+### 2. Add or remove a schedule (`automations.add`, `automations.remove`)
+
 - **Where the owner meets it.** The Automations page is the one page Connected's capability shows (`automations`,
   `docs/runtime-adapter.md:168`), and a template's routines are on it from the first day, paused. Pause and Resume work there
   (`switchAutomation`, `host.ts:1215`); New and Delete answer "not yet", while Customize › Memory and routines makes and
