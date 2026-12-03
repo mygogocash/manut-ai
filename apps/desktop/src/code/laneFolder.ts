@@ -21,12 +21,17 @@ const FOLDER_LINES = 400;
 export interface LaneFolder {
   files: DiffFile[];
   moreFiles: number;
+  /** Only for the developer's own folder (item 249): the repository's top folder, which every file's path is relative to (the session
+   *  may work in a subfolder of it). A lane's paths are relative to its own folder, which the page already knows. */
+  root?: string;
 }
 
 /** The part of the sessions host this reads (`SessionHost.laneDiff`), so a test can stand in for it. null: this host cannot read a
  *  folder (a plain browser). A folder the app did not make, or one git cannot read, rejects. */
 export interface ReadsLaneFolder {
   laneDiff(worktree: string): Promise<LaneFolder | null>;
+  /** The developer's own folder, for a session with no lane (item 249): what changed there since the session began (`since`, seconds). */
+  folderDiff?(dir: string, since: number): Promise<LaneFolder | null>;
 }
 
 const text = (x: unknown): string => (typeof x === "string" ? x : "");
@@ -63,7 +68,8 @@ export function readLaneFolder(raw: unknown): LaneFolder | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (!Array.isArray(r.files)) return null;
-  return { files: readFiles(r.files), moreFiles: countOf(r.more_files) };
+  const root = text(r.root);
+  return { files: readFiles(r.files), moreFiles: countOf(r.more_files), ...(root ? { root } : {}) };
 }
 
 /** The files of one section of the review and how many more there were than the shell had room to read. */
@@ -92,6 +98,7 @@ export interface LaneReview {
  *  read a folder. A folder the app did not make, or one git cannot read, rejects. */
 export interface ReadsLaneReview {
   laneReview(worktree: string): Promise<LaneReview | null>;
+  folderReview?(dir: string, since: number): Promise<LaneReview | null>;
 }
 
 function readPart(raw: unknown): ReviewPart | null {
@@ -144,14 +151,17 @@ export interface FolderReaderOptions {
   clearTimer?: (t: unknown) => void;
   /** Told when a read rejects, so a view can say the folder could not be read; what was shown is kept either way. */
   fail?: () => void;
+  /** Told when a read says nothing (null). Without it what was shown is kept, as for a lane, whose folder is always there to read. The
+   *  developer's own folder says nothing when it is no repository (any more), which is an answer and not a failure (item 249). */
+  nothing?: () => void;
   /** Keeps Try again disabled during a read while the last successful answer stays on screen. */
   busy?: (busy: boolean) => void;
 }
 
 /** When to read the folder again. `poke` says something may have changed: it reads at once when no read ran in the last `gap`
  *  and none is running, else once more when the gap is over (pokes in between are one read). Nothing runs unless poked, so there
- *  is no timer on an idle lane. A read that fails or says nothing leaves what was shown: git not answering is not a reason to
- *  say the folder is clean. */
+ *  is no timer on an idle lane. A read that fails leaves what was shown: git not answering is not a reason to say the folder is
+ *  clean. So does one that says nothing, unless the caller says what nothing means (`nothing`). */
 export function folderReader<T>(read: () => Promise<T | null>, show: (got: T) => void, opts: FolderReaderOptions = {}) {
   const gap = opts.gap ?? READ_GAP_MS;
   const now = opts.now ?? Date.now;
@@ -171,7 +181,10 @@ export function folderReader<T>(read: () => Promise<T | null>, show: (got: T) =>
     opts.busy?.(true);
     try {
       const got = await read();
-      if (!stopped && got) show(got);
+      if (!stopped) {
+        if (got) show(got);
+        else opts.nothing?.();
+      }
     } catch {
       // keep what was shown, and say the read failed
       if (!stopped) opts.fail?.();

@@ -140,6 +140,30 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+/* Where a number opens the file at its line (item 249) it is a button, drawn as the number was: no box, the same size and place, and
+   an underline and the ink colour while it is hovered or focused, so a person finds out it can be pressed by reaching for it. */
+button.dv-n.dv-open {
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  margin: 0;
+  padding: 0 6px 0 0;
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  cursor: pointer;
+}
+button.dv-n.dv-open:hover,
+button.dv-n.dv-open:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+}
+button.dv-n.dv-open:focus-visible {
+  outline: 2px solid var(--aui-border-strong);
+  outline-offset: -2px;
+}
 .dv-m {
   text-align: center;
 }
