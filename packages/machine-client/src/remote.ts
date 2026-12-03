@@ -305,6 +305,10 @@ export class MacRemote {
   #notify: NotifyView = { offered: "no", on: false, busy: false, note: null };
   /// Counts the person's turns of the switch, so the session's catch-up never sends an address read before one.
   #notifyTurns = 0;
+  /// Whether a sync runs now, and whether another was asked for meanwhile, or while the switch turned (item 242: a Live
+  /// Activity token that came then), which runs once that ends, reading the target then.
+  #syncing = false;
+  #syncAgain = false;
   /// Stops listening to the app's Live Activity tokens (item 242).
   readonly #unwatchLive: (() => void) | null;
 
@@ -421,8 +425,11 @@ export class MacRemote {
   }
 
   #setNotify(change: Partial<NotifyView>): void {
+    const wasBusy = this.#notify.busy;
     this.#notify = { ...this.#notify, ...change };
     this.#paired((v) => ({ ...v, notify: this.#notify }));
+    // The switch has turned, by whichever way the turn ended: a sync asked for meanwhile runs now.
+    if (wasBusy && !this.#notify.busy && this.#syncAgain && !this.#disposed) void this.#syncNotify();
   }
 
   /// Tells the Mac this phone's push address or APNs token, or none: "done", "refused" with one the Mac will not take,
@@ -469,10 +476,29 @@ export class MacRemote {
     this.#setNotify({ busy: false, on: false, note: told === "later" ? "later" : null });
   }
 
-  /// At each session: the Mac hears this phone's push address or token as it is now, or none. One it refuses is ended.
+  /// At each session, and whenever the app's Live Activity tokens change (item 242): the Mac hears this phone's push
+  /// address or token as it is now, or none. One it refuses is ended. One at a time, and one asked for while another runs
+  /// or the switch turns runs once that ends, so a token that changed meanwhile is not lost and an older read never
+  /// follows a newer one.
   async #syncNotify(): Promise<void> {
+    if (this.#syncing || this.#notify.busy) {
+      this.#syncAgain = true;
+      return;
+    }
+    this.#syncing = true;
+    try {
+      do {
+        this.#syncAgain = false;
+        await this.#syncOnce();
+      } while (this.#syncAgain && !this.#notify.busy && !this.#disposed);
+    } finally {
+      this.#syncing = false;
+    }
+  }
+
+  async #syncOnce(): Promise<void> {
     const waker = this.#waker();
-    if (!waker || !waker.syncs || this.#notify.busy) return;
+    if (!waker || !waker.syncs) return;
     const turned = this.#notifyTurns;
     const target = await waker.current().catch(() => null);
     // The person turned it on or off meanwhile: that told the Mac, and what was read here is old.

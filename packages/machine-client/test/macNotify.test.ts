@@ -72,13 +72,17 @@ class FakeNativePush implements NativePush {
   target: ApnsTarget | null = null;
   answer: RegisterResult = { ok: true, target: TARGET };
   activity?: LiveActivity;
+  /// Holds Apple's answer back until it settles, so a test can change the tokens while the switch turns.
+  gate?: Promise<void>;
   async current(): Promise<ApnsTarget | null> {
     return this.target;
   }
   async register(): Promise<RegisterResult> {
     this.calls.push("register");
-    if (this.answer.ok) this.target = this.answer.target;
-    return this.answer;
+    const answer = this.answer;
+    if (answer.ok) this.target = answer.target;
+    if (this.gate) await this.gate;
+    return answer;
   }
   async unregister(): Promise<void> {
     this.calls.push("unregister");
@@ -425,6 +429,36 @@ describe("the iPhone app's Live Activity (item 242)", () => {
     // Gone with the tab: it listens no more.
     s.remote.dispose();
     expect(live.listeners.size).toBe(0);
+  });
+
+  it("hands on tokens that changed while the switch was turning, once the turn has told the Mac", async () => {
+    const native = new FakeNativePush();
+    const live = new FakeLiveActivity(true);
+    native.activity = live;
+    native.answer = { ok: true, target: { token: TOKEN, env: "sandbox", start: START } };
+    let answer!: () => void;
+    native.gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const s = await setup({ native });
+    await s.remote.start();
+    await settle();
+    const before = s.link().notifies().length;
+    const turning = s.remote.notifyOn();
+    await settle();
+    // The activity's token comes while Apple's answer is out: nothing goes yet.
+    native.target = { token: TOKEN, env: "sandbox", start: START, activity: ACTIVITY };
+    live.changed();
+    await settle();
+    expect(s.link().notifies()).toHaveLength(before);
+    // The turn tells the Mac what it was answered, and the token that came meanwhile follows.
+    answer();
+    await turning;
+    await settle();
+    expect(s.link().notifies().slice(before)).toEqual([
+      { t: "notify", apns: { token: TOKEN, env: "sandbox", start: START } },
+      { t: "notify", apns: { token: TOKEN, env: "sandbox", start: START, activity: ACTIVITY } },
+    ]);
   });
 
   it("keeps its own activity from the list's states where iOS cannot start one by push, only with the switch on", async () => {
