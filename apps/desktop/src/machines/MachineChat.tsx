@@ -327,6 +327,9 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
   const answerable = live && !!open?.current;
   const catchingUp = live && !!open?.loaded && !open.current && open.asOf !== null;
   const gone = view.chatGone && !open;
+  // A chat nothing of is held and that is not in the machine's list is only its id, with an empty title (`#frontOf`): its state
+  // is not known, and a "Done" tag on it would be a guess.
+  const stateKnown = !!open && (open.loaded || open.view.title !== "");
   return (
     <section className="mcs" aria-label={t("machines.chat.label", { machine: machine || t("machines.aMachine") })} data-testid="machine-chat" data-live={live ? "true" : "false"}>
       <header className="mcs-head">
@@ -337,7 +340,7 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
           <h1>{chat?.title || t(gone ? "machines.chat.gone" : "machines.chat.loading")}</h1>
           <span className="mcs-on" data-testid="machine-chat-machine">{t("machines.chat.on", { machine: machine || t("machines.aMachine") })}</span>
         </div>
-        {chat && <span className={`mcs-tag ${chat.state}`} data-testid="machine-chat-state">{t(`machines.chat.state.${chat.state}`)}</span>}
+        {chat && stateKnown && <span className={`mcs-tag ${chat.state}`} data-testid="machine-chat-state">{t(`machines.chat.state.${chat.state}`)}</span>}
       </header>
       <div className={`mcs-body${live ? "" : " greyed"}`}>
         {!live && <p className="mcs-note info" role="status" data-testid="machine-chat-away">{view.cleared ? t("machines.chat.cleared") : t("machines.chat.greyed")}</p>}

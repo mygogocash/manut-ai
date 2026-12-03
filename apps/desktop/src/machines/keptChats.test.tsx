@@ -102,9 +102,13 @@ it("says a chat nothing of is held is loading while the machine is asked, and no
     expect(loading).toMatch(/data-testid="machine-chat-not-loaded"[^>]*>Loading</);
     expect(loading).not.toContain("Messages");
     expect(loading).not.toContain('data-testid="machine-message"');
+    // Neither chat is in the machine's list, so there is no state to show for it: no "Done" tag that would be a guess.
+    expect(loading).not.toContain('data-testid="machine-chat-state"');
     release();
     await opening;
-    expect(draw(s.remote)).toContain("Started tidying");
+    const loaded = draw(s.remote);
+    expect(loaded).toContain("Started tidying");
+    expect(loaded).toMatch(/data-testid="machine-chat-state"[^>]*>Working</);
     // Another chat nothing of is held, with the link down.
     s.link.onEnd?.({ why: "lost" });
     await s.remote.openChat("agent:three");
@@ -112,6 +116,33 @@ it("says a chat nothing of is held is loading while the machine is asked, and no
     expect(away).toMatch(/data-testid="machine-chat-not-loaded"[^>]*>Not loaded\. Your machine is not connected\.</);
     expect(away).not.toContain('data-testid="machine-message"');
     expect(away).not.toContain("machine-chat-catching-up");
+    expect(away).not.toContain('data-testid="machine-chat-state"');
+  } finally {
+    s.machines.dispose();
+  }
+});
+
+it("shows the title and state of a chat nothing of is held when the machine's list has its row", async () => {
+  const s = await clientFixture();
+  try {
+    const request = s.link.request.bind(s.link);
+    s.link.request = async (message: Message) => {
+      if (message.t === "list") return { t: "chats", chats: [{ chat: "agent:one", title: "Check the shop", state: "needs_you", updatedAt: 1 }, { chat: "agent:four", title: "Bake the bread", state: "working", updatedAt: 2 }] };
+      // The machine never answers for the new chat in this test, so what is drawn is only what the list gave.
+      if ((message.t === "open" || message.t === "catchup") && message.chat === "agent:four") return new Promise<never>(() => {});
+      return request(message);
+    };
+    // A redial reads the list again, and now it has the second row.
+    s.link.onEnd?.({ why: "lost" });
+    s.clock.advance(1_000);
+    await settle();
+    void s.remote.openChat("agent:four");
+    await settle();
+    const html = draw(s.remote);
+    expect(html).toContain("Bake the bread");
+    expect(html).toMatch(/data-testid="machine-chat-state"[^>]*>Working</);
+    expect(html).toMatch(/data-testid="machine-chat-not-loaded"[^>]*>Loading</);
+    expect(html).not.toContain('data-testid="machine-message"');
   } finally {
     s.machines.dispose();
   }
