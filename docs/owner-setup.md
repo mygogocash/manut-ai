@@ -8,7 +8,7 @@ goes straight from the password manager into the command or page named here.
 | --- | --- | --- | --- |
 | 1 | Two new Claude seats signed in | 5 min | puts helpers on them at once |
 | 2 | The update-signing key into the protected `release` environment | 3 min | deletes the repository copies |
-| 3 | The iPhone app's App ID and App Store Connect record; the Team ID | 10 min | wires passkeys and push into item 240 |
+| 3 | Push and Associated Domains on GoSpark's App ID (the iPhone app ships as GoSpark's next version) | 3 min | wires passkeys and push into item 240 |
 | 4 | The Anthropic key for real Buddy answers in dev | 5 min | deploys dev with Buddy on |
 | 5 | A token for automatic promotion | 3 min | turns on automatic promotion (200) |
 | 6 | Done 3 Dec: the CodeQL dismissal requests, approved on your "ok to all" | none | nothing: the alerts are dismissed |
@@ -43,14 +43,16 @@ Say "keys in": the lead checks both names are in `release` and deletes the repos
 
 ## 3. The iPhone app's Apple records (item 243, for 240 to 242)
 
-On developer.apple.com, Certificates, Identifiers & Profiles:
+Decided 3 Dec: the iPhone app ships as the next version of GoSpark's App Store record ("GoSpark: Spark it. Ship it.",
+bundle ID `co.gogocash.gogocode`, team `N66J8AA6TA`), so there is no new App ID or record to make; GoSpark stays on
+the Mac App Store. One thing to switch on:
 
-1. Identifiers, +, App IDs, App. Description `Manut AI`, Bundle ID explicit `xyz.manut.ios` (the desktop app is
-   `xyz.manut.desktop`). Capabilities: Push Notifications, Associated Domains. Register.
-2. App Store Connect, Apps, +, New App: iOS, name `Manut AI`, bundle ID `xyz.manut.ios`, SKU `manut-ios`.
-3. Tell the lead your Team ID (Membership details, ten characters; it is not a secret).
+1. developer.apple.com, Certificates, Identifiers & Profiles, Identifiers, open `co.gogocash.gogocode` (it has Sign
+   in with Apple today). Tick **Push Notifications** and **Associated Domains**, then Save. Xcode's profiles pick it up
+   on the next build.
 
-The Live Activity's widget extension gets its own App ID later (item 242 names it).
+The Live Activity's widget extension gets its own identifier under it later (`co.gogocash.gogocode.<name>`, item 242),
+and the first upload must carry a version above GoSpark's 1.1.1.
 
 ## 4. Real Buddy answers in dev (item 102l-4)
 
