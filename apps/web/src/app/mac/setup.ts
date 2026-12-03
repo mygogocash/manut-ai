@@ -44,9 +44,10 @@ export function macSetup(mode: ApiMode, label: string, apiOrigin: string | undef
   const origin = window.location.origin;
   const api = apiOrigin?.trim() === "same-origin" ? origin : apiOrigin?.trim();
   const here = api === origin;
-  // One read of the health answer serves both the relay's switch and the push key: the tab asks for the switch first.
+  // One read of the health answer serves the relay's switch, the push key and the iPhone app's push (item 241): the tab
+  // asks for the switch first. The app's push is asked only where the app gives its own notifications (item 240).
   let health: ReturnType<typeof healthOf> | null = null;
-  const readHealth = () => (health = here ? healthOf(origin) : Promise.resolve({ relay: "off" as const, webPush: null }));
+  const readHealth = () => (health = here ? healthOf(origin) : Promise.resolve({ relay: "off" as const, webPush: null, apns: false }));
   const push = browserPush();
   const backend = liveBackend({
     origin,
@@ -56,6 +57,7 @@ export function macSetup(mode: ApiMode, label: string, apiOrigin: string | undef
     relay: async () => (await readHealth()).relay,
     pushKey: async () => (await (health ?? readHealth())).webPush,
     push,
+    apns: async () => (await (health ?? readHealth())).apns,
     name: phoneName(navigator.userAgent),
     label,
   });
