@@ -5,11 +5,13 @@
 // - The model and the approval level are Buddy's box: in team mode they are the main chat's own; in chat mode they are picked for
 //   a thread that does not exist yet, go with its first message, and never touch the main chat.
 // - Up and down in the empty box walk what the person sent in any chat, newest first, and survive a restart.
-// - A thread that cannot be made sends nothing: the words and the picture stay, with the reason under the box.
+// - A thread that cannot be made sends nothing: the words and the picture stay, with the reason under the box. So does a Team send
+//   whose picture cannot be attached: no chat opens before the files are attached.
+// - A send that takes a while leaves the box open: words typed meanwhile stay when it goes, in the box and, once Home is left, in its draft.
 // - A suggestion fills the box once: sent, then Home left and shown again, the box is empty.
 // The rules each of these rests on are pinned in src/pages/home.test.ts, src/state/store.test.ts and src/chat/box/promptLog.test.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, homeAsk, homeOpen, openChat } from "./start";
+import { chatOpen, homeAsk, homeOpen, homeSend, openChat } from "./start";
 
 const CMD = "ControlOrMeta+Enter";
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -42,6 +44,25 @@ async function addPicture(page: Page, name = "shelf.png") {
   await (await chooser).setFiles([{ name, mimeType: "image/png", buffer: PNG }]);
   await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
 }
+
+/** Holds a store action open until `release` lets it go, as a slow computer or a slow thread would: whatever the send awaits
+ *  waits, and Home's box stays open meanwhile. Called through the store's own `actions`, which is how the store calls itself. */
+async function hold(page: Page, action: "newThread" | "threadSend") {
+  await page.evaluate(async (name) => {
+    const mod = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: Record<string, (...a: unknown[]) => Promise<unknown>> } };
+    const actions = mod.getStore().actions;
+    const real = actions[name];
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    (window as unknown as Record<string, () => void>)[`__release_${name}`] = open;
+    actions[name] = async (...a) => {
+      await gate;
+      return real.apply(actions, a);
+    };
+  }, action);
+}
+const release = (page: Page, action: "newThread" | "threadSend") =>
+  page.evaluate((name) => (window as unknown as Record<string, () => void>)[`__release_${name}`](), action);
 
 test.describe("Home's box is the chat's own", () => {
   test.beforeEach(async ({ page }) => practice(page));
@@ -108,6 +129,66 @@ test.describe("Home's box is the chat's own", () => {
     await expect(homeAsk(page)).toHaveValue("");
     // and Drafts holds nothing: those words were sent, not left
     await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+  });
+
+  test("words typed while a send is on its way stay in the box when it goes: only the words that were sent leave", async ({ page }) => {
+    await pickMode(page, "chat");
+    await hold(page, "newThread");
+    await homeAsk(page).fill("Translate a message");
+    await homeAsk(page).press(CMD);
+    // the thread is being made: Send waits for it, but the box is not shut, so the next message can be started
+    await expect(homeSend(page)).toBeDisabled();
+    await homeAsk(page).press("End");
+    await homeAsk(page).pressSequentially(" and the price list");
+    await release(page, "newThread");
+    await expect(page.getByTestId("home-started")).toContainText("Sent to Buddy: Translate a message");
+    await expect(homeAsk(page)).toHaveValue("and the price list");
+    // only the first words went
+    await page.getByTestId("home-started-open").click();
+    const first = page.getByTestId("thread-chat").getByTestId("bubble-user").first();
+    await expect(first).toContainText("Translate a message");
+    await expect(first).not.toContainText("price list");
+  });
+
+  test("words typed while Enter's send is on its way are in Home's box when the person comes back, not lost with the ones that went", async ({ page }) => {
+    await pickMode(page, "chat");
+    await hold(page, "newThread");
+    // the send goes on after the chat has opened and Home has gone: its first message waits on the second hold
+    await hold(page, "threadSend");
+    await homeAsk(page).fill("Translate a message");
+    await homeAsk(page).press("Enter");
+    await homeAsk(page).press("End");
+    await homeAsk(page).pressSequentially(" and the price list");
+    await release(page, "newThread");
+    const thread = page.getByTestId("thread-chat");
+    await expect(thread).toBeVisible();
+    await release(page, "threadSend");
+    await expect(thread.getByTestId("bubble-bot").last()).toContainText("You said: Translate a message");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("and the price list");
+    // those words were not left unsent by the person: nothing was put in Drafts for them
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+  });
+
+  test("a Team send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {
+    await addPicture(page);
+    await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = "the disk is full"));
+    await homeAsk(page).fill("Which shelf is the jasmine candle on?");
+    await homeAsk(page).press("Enter");
+    // the person is still on Home, with the reason where a chat shows it and with nothing of the message sent
+    await expect(box(page).getByTestId("attach-error")).toContainText("Couldn't attach shelf.png");
+    await expect(box(page).getByTestId("attach-error")).toContainText("the disk is full");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await expect(homeAsk(page)).toHaveValue("Which shelf is the jasmine candle on?");
+    await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
+    expect((await sentToBuddy(page)).filter((i) => i?.kind === "send")).toEqual([]);
+    // the reason is gone: the same box sends, and the chat opens with the picture in the message
+    await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = undefined));
+    await homeAsk(page).press("Enter");
+    await chatOpen(page, "buddy", "Buddy");
+    await expect(page.getByTestId("bubble-user").last()).toContainText("Which shelf is the jasmine candle on?");
+    await expect(page.getByTestId("bubble-user").last().getByTestId("sent-files")).toBeVisible();
   });
 
   test("a thread that cannot be made sends nothing: the words and the picture stay, with the reason under the box, until the same Send goes", async ({ page }) => {
@@ -190,9 +271,11 @@ test.describe("Home's box carries Buddy's model and approval level", () => {
     await expect(thread.getByTestId("bubble-bot").last()).toContainText("You said: Translate a message");
     await expect(thread.getByTestId("model-label")).toHaveText("Haiku 5.5");
     await expect(thread.getByTestId("box-approval")).toHaveText("Plan");
+    // both picks reached the agent before the first message did, so that message is answered as picked
     const after = await sentToBuddy(page);
-    expect(after).toContainEqual({ kind: "model", model: "haiku" });
-    expect(after).toContainEqual({ kind: "mode", mode: "plan" });
+    const firstSend = after.findIndex((i) => i?.kind === "send" && i.text?.includes("Translate a message"));
+    expect(firstSend).toBeGreaterThan(-1);
+    expect(after.slice(0, firstSend)).toEqual(expect.arrayContaining([{ kind: "model", model: "haiku" }, { kind: "mode", mode: "plan" }]));
     // Buddy's main chat keeps its own
     await openChat(page, "buddy", "Buddy");
     await expect(page.getByTestId("composer-box").getByTestId("model-label")).toHaveText("Opus 5.5");

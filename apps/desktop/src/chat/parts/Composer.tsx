@@ -10,7 +10,7 @@ import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillToke
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
-import { getDraft, setDraft } from "../../app/drafts";
+import { getDraft, leftOfDraft, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -224,6 +224,13 @@ export function Composer({
     setAside(false);
     setText(next);
   };
+  // The words in the box now, for a send that ends later than it began: its own `text` is from when it began.
+  const nowText = useRef(text);
+  nowText.current = text;
+  /** A send went and `taken` is what it took from the box (item 248). A send can be slow (Home makes a thread first, a file is
+   *  attached first) and the box stays open meanwhile, so words typed since are the next message's: they stay, and what went
+   *  does not come back with them. */
+  const spend = (taken: string) => edit(leftOfDraft(taken, nowText.current));
 
   // the microphone's words land in the text with the caret after them; voice mode sends what was said as typed text would
   const vc = useBoxVoice({
@@ -572,6 +579,8 @@ export function Composer({
     }
     // the carried chips go first, then the text, then the folders named on their own lines (none: the text as typed)
     const body = full();
+    // what this send takes from the box, to tell it from words typed while a slow send is on its way (`spend`)
+    const taken = text;
     if (!good.length || !onSendFiles) {
       let took = onSend(body, how, key);
       if (took instanceof Promise) {
@@ -588,7 +597,7 @@ export function Composer({
         }
       }
       if (took === false) return;
-      edit("");
+      spend(taken);
       setFolders([]);
       sentCarried();
       return;
@@ -601,7 +610,7 @@ export function Composer({
         for (const c of good) handedOver.current.delete(c.id);
         return;
       }
-      edit("");
+      spend(taken);
       setFolders([]);
       sentCarried();
       setChips((cur) => cur.filter((c) => c.reason)); // red chips stay: they were never sent

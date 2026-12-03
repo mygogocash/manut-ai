@@ -16,7 +16,7 @@ import { Composer } from "../chat/parts/Composer";
 import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
-import { getDraft, onDraftChange, setDraft } from "../app/drafts";
+import { getDraft, leftOfDraft, onDraftChange, setDraft } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
@@ -76,6 +76,8 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
     const sent = text.trim();
     if (!route || going.current || (!sent && !files.length)) return false;
     const stay = staysHome(key, after);
+    // what this send takes from the box: the draft as it stands now, to tell it from words typed while the send is on its way
+    const drafted = getDraft(HOME_BOX);
     going.current = true;
     onBegin?.();
     setSendError(null);
@@ -90,8 +92,9 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
         setSendError(store.getState().lastError || t("card.notTaken"));
         return false;
       }
-      // these words went: the box is empty when Home is shown again, whether or not the person left for the chat
-      setDraft(HOME_BOX, "");
+      // these words went: the box does not hold them when Home is shown again, whether or not the person left for the chat. Words
+      // typed while the send was on its way are the next message's and stay (the box itself does the same, Composer.tsx `spend`).
+      setDraft(HOME_BOX, leftOfDraft(drafted, getDraft(HOME_BOX)));
       setPicks({});
       onSent(to, sent, stay);
       return true;
