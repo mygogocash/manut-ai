@@ -36,7 +36,7 @@ import { enterName, keyShown, useKeys } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
 import { toggleSide } from "../sidebar/sideState";
 import { openKeySheet } from "../keysheet/state";
-import { laneRowsFrom, openLane, useLaneStores } from "../code/Lanes";
+import { laneRowsFrom, openLane, openLaneView, paneInMain, useLaneStores } from "../code/Lanes";
 import { openLaneSwitcher } from "../code/switcherState";
 import { currentRow } from "../sidebar/menu";
 import { returnLaneToMain } from "../windows/display";
@@ -184,7 +184,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const s = useStore();
   const laneStores = useLaneStores();
   const places = usePlaces();
-  const away = useDisplayState().away;
+  const display = useDisplayState();
+  const away = display.away;
   const windowOn = useSecondWindowOn();
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
   const editor = useEditorChoice(getHost());
@@ -206,6 +207,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
     const listed = selectSidebarBots(s);
     const lead = homeBot(s.bots, listed.map((b) => b.name));
     const leadBot = s.bots.find((b) => b.name === lead);
+    const laneRows = laneRowsFrom(laneStores, () => true);
+    const inView = s.ui.view === "session" ? s.ui.session : null;
     const ctx: PaletteCtx = {
       lang: s.ui.lang,
       scripts: { rows: scripts, run: (id) => { void runScript(id); } },
@@ -216,7 +219,9 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       consent: consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null),
       places,
       editor,
-      lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: s.ui.view === "session" ? s.ui.session : null, rows: laneRowsFrom(laneStores, () => true), open: openLane },
+      lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: inView, rows: laneRows, open: openLane },
+      // the lane in view, its pane on Diff, Preview or Tests: the chip's press, while the pane is beside its chat in this window (item 249)
+      lanePane: inView && laneRows.some((r) => r.id === inView) && paneInMain(laneStores.ss.list.find((r) => r.id === inView), away && display.laneId === inView) ? { show: (view) => openLaneView(inView, view) } : null,
       // the lane that is open in its own window, while there is one: the same Return as its More menu's (item 163g)
       laneAway: away ? { back: () => void returnLaneToMain() } : null,
       // the lane in view, opened in its own window, only while the switch is on and no lane is away (item 163n)
@@ -250,7 +255,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       : [];
     return buildGroups(ctx, query, chats);
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away, windowOn]);
+  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 

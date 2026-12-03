@@ -1,7 +1,9 @@
 // The pane beside a lane (the design canvas's Code board, "What to look at"): four chips, Diff, Preview, Tests and Files, and what the one
-// picked shows for the coding session whose chat is beside it. Diff lists each file the session changed, the newest change to each,
-// drawn as the timeline draws a file edit's change (chat/activity/Work.tsx) with the same masker; it is also a review (item 146,
-// PaneDiff.tsx): unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections.
+// picked shows for the coding session whose chat is beside it. Diff lists each file the session changed, the total of what it did to
+// each (item 249; until then the newest change alone), drawn as the timeline draws a file edit's change (chat/activity/Work.tsx) with the
+// same masker; it is also a review (item 146, PaneDiff.tsx): unified or side by side, the list or one file at a time, and the lane's
+// commits and uncommitted work as sections. A session in the developer's own folder has the Diff too (item 249), read with git as a
+// lane's is; it has no lane, so no preview is started and no file is listed there.
 // Preview is the lane's project run
 // with its own dev server in the lane's own folder (LanePreview.tsx, previewStore.ts): the command first, then Start, its address
 // with Open in browser and Stop, its page in a frame that fills the view while it runs, and how it ended; under it the Sample
@@ -26,7 +28,10 @@ import type { Chat } from "../state/store";
 import { diffsOf, newestFirst, sameDiffs } from "./changes";
 import { DIFF_DEFAULTS, setDiffPrefs, setDiffViewed, useDiffPrefs, useViewedDiffs, type DiffPrefs } from "./diffPrefs";
 import { changeMark, filesShown } from "./laneFolder";
-import { PaneDiffView, type PaneDiffProps, type PaneScopes } from "./PaneDiff";
+import { PaneDiffView, useOpenLine, type PaneDiffProps, type PaneScopes } from "./PaneDiff";
+import { useEditorChoice } from "./editor";
+import { getHost } from "../sessions/host";
+import type { SessionRec } from "../sessions/agents";
 import { OPEN_FILES, type DiffFolds } from "./viewedDiff";
 import type { Current, Scope } from "./paneReview";
 import { useLaneFolderRead, useLaneReview } from "./useLaneFolder";
@@ -50,7 +55,7 @@ export interface LanePaneProps {
   /** The chip that is pressed: Diff until the person picks another. */
   view: PaneView;
   onView: (view: PaneView) => void;
-  /** The files the session changed, the newest change to each, the file that changed last first (changes.ts). */
+  /** The files the session changed, the total of its changes to each, the file that changed last first (changes.ts). */
   files: DiffFile[];
   /** How many more files the lane's folder changed than are listed (laneFolder.ts); 0 when the files come from the chat's events. */
   moreFiles?: number;
@@ -78,6 +83,10 @@ export interface LanePaneProps {
   folds?: DiffFolds;
   onFolds?: (folds: DiffFolds) => void;
   read?: PaneDiffProps["read"];
+  /** What a press on a line of the Diff does (item 249, `useOpenLine`): none while no editor is installed, or where the Diff is the chat's
+   *  events, whose paths name no folder. */
+  open?: PaneDiffProps["open"];
+  openFailed?: PaneDiffProps["openFailed"];
 }
 
 function PreviewPane({ needs, asked, onAdd, preview }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview">) {
@@ -149,7 +158,7 @@ function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => st
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -162,7 +171,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
         ))}
       </div>
       <div className="lp-view" data-testid={`lane-view-${view}`}>
-        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} />}
+        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
         {view === "files" && filePane}
         {view === "tests" && <TestsPane tests={tests} time={time} />}
@@ -182,9 +191,22 @@ function useChangedFiles(chat: Chat | undefined): DiffFile[] {
   return next.files;
 }
 
+/** The developer's own folder a session with no lane works in, and when the session began (seconds since 1970): the Diff reads it with
+ *  git as a lane's folder is read (item 249). */
+export interface OwnFolder {
+  dir: string;
+  since: number;
+}
+
+/** The own folder of the session `rec`: where it works when it has no folder of a lane's, and when it began in seconds (the session
+ *  keeps milliseconds). None for a lane, which is read from its own folder, and for a session with no folder at all. */
+export const ownFolderOf = (rec: Pick<SessionRec, "cwd" | "startedAt" | "lane">): OwnFolder | null =>
+  rec.lane?.dir || !rec.cwd ? null : { dir: rec.cwd, since: Math.floor(rec.startedAt / 1000) };
+
 /** The pane of the lane whose chat has key `chatKey`, which holds `chat`. `laneDir` is the lane's own folder, or null when the
- *  session works in the developer's own folder, where no preview is started. */
-export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chatKey: string; chat: Chat | undefined; laneDir?: string | null; width?: number | null }) {
+ *  session works in the developer's own folder (`own`), where no preview is started and no file is listed: only the Diff reads that
+ *  folder. `worktree` is the lane's worktree, the folder a lane's Diff paths are relative to (`laneDir` may be a folder inside it). */
+export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own = null, width = null }: { chatKey: string; chat: Chat | undefined; laneDir?: string | null; worktree?: string | null; own?: OwnFolder | null; width?: number | null }) {
   // the lane and what Kit's changes read move with the session's events
   useLanesVersion();
   usePreviewVersion();
@@ -198,7 +220,11 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
   const fromEvents = useChangedFiles(chat);
   // The folder is the truth where the shell can read it; the chat's events are the hint to read again, and the files shown where it cannot.
   const mark = changeMark(chat);
-  const folderRead = useLaneFolderRead(laneDir, mark);
+  // A session with no lane works in the developer's folder: it is read by when the session began (item 249), where a lane is read from
+  // its own folder and the commit its branch was made at.
+  const diffDir = laneDir ?? own?.dir ?? null;
+  const since = laneDir ? undefined : own?.since;
+  const folderRead = useLaneFolderRead(diffDir, mark, undefined, since);
   const folder = folderRead.got;
   const files = filesShown(folder, fromEvents);
   // The review (item 146): the Diff's scopes exist where the shell can read the folder, and the review itself is read only while the
@@ -208,7 +234,13 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
   const prefs = useDiffPrefs();
   const viewed = useViewedDiffs(chatKey);
   const [folds, setFolds] = useState<DiffFolds>(OPEN_FILES);
-  const read = useLaneReview(laneDir, mark, view === "diff" && scope !== "all" && folder !== null);
+  const read = useLaneReview(diffDir, mark, view === "diff" && scope !== "all" && folder !== null, undefined, since);
+  // A line of the Diff opens its file only where git read it, whose paths are relative to one folder: the repository's top for the
+  // developer's own folder (the shell says which), the lane's worktree for a lane. The chat's events name no such folder.
+  const editorHost = getHost();
+  const editorChoice = useEditorChoice(editorHost);
+  const editorFolder = folder ? (folder.root ?? (laneDir ? (worktree ?? laneDir) : null)) : null;
+  const openLine = useOpenLine(editorChoice && editorFolder ? { host: editorHost, folder: editorFolder, name: editorChoice.label } : undefined);
   const scopes: PaneScopes | null = folder
     ? {
         scope,
@@ -273,6 +305,8 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
       folds={folds}
       onFolds={setFolds}
       read={folderRead}
+      open={openLine.open}
+      openFailed={openLine.failed}
     />
   );
 }
