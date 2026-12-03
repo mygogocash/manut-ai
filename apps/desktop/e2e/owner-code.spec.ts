@@ -181,6 +181,17 @@ test.describe("in Practice", () => {
     expect(requests).toEqual([]);
   });
 
+  test("ends the code on waking when the computer slept past its end and no timer ran", async ({ page }) => {
+    await openPeople(page, "people-who");
+    await page.getByTestId("people-code-ask").click();
+    await expect(code(page)).toHaveText(PRACTICE_CODE);
+    // the system put the window to sleep: the clock moved on, and no timer had the chance to run
+    await page.clock.setSystemTime(NOW + 20 * MIN);
+    await expect(link(page)).toHaveAttribute("data-state", "ended");
+    await expect(code(page)).toHaveCount(0);
+    expect(await timesOnPage(page, PRACTICE_CODE)).toBe(0);
+  });
+
   test("keeps the code out of the address, the history, both storages, every attribute and the console, and takes it with it when the page is left", async ({ page }) => {
     const said = consoleText(page);
     await openPeople(page, "people-who");

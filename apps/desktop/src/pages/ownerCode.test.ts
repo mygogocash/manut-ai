@@ -53,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("asking for the code", () => {
@@ -289,6 +290,24 @@ describe("a new code, putting it away, and leaving the page", () => {
     s.flow.dispose();
     await showing(s);
     expect(s.flow.get()).toMatchObject({ kind: "showing", code: CODE });
+  });
+});
+
+describe("what the flow says outside the page", () => {
+  it("writes nothing to the console through asking, showing, ending, a new code, Done, a refusal and leaving, not even the error it was given", async () => {
+    const logs = (["log", "info", "warn", "error", "debug", "trace"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+    const s = start();
+    await showing(s);
+    await vi.advanceTimersByTimeAsync(LIFE);
+    await showing(s, NEXT);
+    s.flow.done();
+    await showing(s);
+    const refused = s.flow.ask();
+    s.asked[s.asked.length - 1]!.refuse(new Error(`boom ${CODE}`));
+    await refused;
+    await showing(s, NEXT);
+    s.flow.dispose();
+    expect(JSON.stringify(logs.flatMap((l) => l.mock.calls))).not.toMatch(/K7M|9QXA|7F3D|PW2R/);
   });
 });
 

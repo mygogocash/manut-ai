@@ -52,7 +52,10 @@ const stateOf = (p: OwnerCodeViewProps) => byTestId(p, "people-code")[0]!.props[
 const press = (p: OwnerCodeViewProps, id: string) => (byTestId(p, id)[0]!.props.onClick as () => void)();
 
 beforeEach(() => setLang("en"));
-afterEach(() => setLang("en"));
+afterEach(() => {
+  setLang("en");
+  vi.restoreAllMocks();
+});
 
 describe("the section before a code is asked for", () => {
   it("says what the code is for and offers to get one, with no code on it", () => {
@@ -159,6 +162,17 @@ describe("the code on the screen", () => {
     expect(left(NOW + 13 * MIN)).toContain("2 minutes left");
     expect(left(NOW + 14 * MIN)).toContain("Less than a minute left");
     expect(left(NOW + 14 * MIN + 30_000)).toContain("Less than a minute left");
+  });
+});
+
+describe("what drawing the code says outside the page", () => {
+  it("writes nothing to the console in any state", () => {
+    const logs = (["log", "info", "warn", "error", "debug", "trace"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+    for (const state of [{ kind: "idle" }, { kind: "asking" }, SHOWING, { kind: "ended" }, { kind: "failed", code: "unavailable", message: "" }] as const) {
+      view(props({ state }));
+      drawn(OwnerCodeView(props({ state })));
+    }
+    expect(JSON.stringify(logs.flatMap((l) => l.mock.calls))).not.toMatch(/K7M|9QXA/);
   });
 });
 
