@@ -32,6 +32,7 @@ import { isAppStore } from "../appStore";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { ShopSettings } from "../onboarding/ShopSettings";
 import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
+import { ConsentPage, consentOffered } from "../pages/ConsentPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
 import { setSuggestOn, useSuggestOn } from "../lib/suggest";
 import { modLabel, setAfterSend, setFollowUp, useAfterSend, usePickedFollowUp, type AfterSend, type FollowUp } from "../chat/box/keys";
@@ -108,7 +109,13 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const botName = page.startsWith("bot:") ? page.slice(4) : null;
   const bot = botName ? s.bots.find((b) => b.name === botName) : undefined;
   const asked = pageOf(page);
-  const current = bot ? `bot:${bot.name}` : asked === "bots" || asked === DELETE_PAGE || (asked === "people" && peopleOffered()) || APP_PAGES.some((p) => p.id === asked) ? asked : "general";
+  // Permission is the owner's: it is listed, and opens, only while the switcher shows a shop the person owns (ConsentPane.tsx).
+  const consent = consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
+  const current = bot
+    ? `bot:${bot.name}`
+    : asked === "bots" || asked === DELETE_PAGE || (asked === "people" && peopleOffered()) || (asked === "consent" && consent) || APP_PAGES.some((p) => p.id === asked)
+      ? asked
+      : "general";
   const [hood, toggleHood] = useHood(current);
   // Delete account is General's own page, reached from its row: General stays marked in the list while it shows.
   const marked = current === DELETE_PAGE ? "general" : current;
@@ -187,6 +194,12 @@ export default function Settings({ page }: SlotProps["settings"]) {
                   <NavIcon name={LIST_ICON.people} />
                   <span className="st-nav-n">{t("set.people")}</span>
                 </NavItem>
+                {consent && (
+                  <NavItem id="consent" current={current} onPick={s.openSettings}>
+                    <NavIcon name={LIST_ICON.consent} />
+                    <span className="st-nav-n">{t("consent.nav")}</span>
+                  </NavItem>
+                )}
               </>
             )}
           </>
@@ -231,6 +244,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
               <BotsPage />
             ) : current === "people" ? (
               <PeoplePage />
+            ) : current === "consent" ? (
+              <ConsentPage />
             ) : current === DELETE_PAGE ? (
               <DeleteAccountPage />
             ) : View ? (
