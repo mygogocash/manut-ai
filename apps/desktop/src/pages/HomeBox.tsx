@@ -5,12 +5,13 @@
 // model with its effort and the approval level of Buddy's box, up and down to walk what was sent before in any chat
 // (chat/box/promptLog.ts), and sending.
 //
-// What is Home's own. Where a message goes is the mode's (home.ts `askRoute`): Buddy's main chat, a new thread with Buddy, or a
-// new thread with Kit. Enter does what Settings says (open the chat it started, or stay here) and Cmd+Enter the other
-// (chat/box/keys.ts `staysHome`); the box tells which key sent. A chat that does not exist yet has its model, effort and approval
-// level picked in the box before it exists: those picks are held here and go with the first message (the store's
-// `newThreadWith` sets them before that message goes). Words left unsent when the person leaves Home or the app closes go to
-// Drafts, as they always did, so the next new chat starts from an empty box.
+// What is Home's own. Where a message goes is the mode's (home.ts `askRoute`): Buddy's main chat for Chat, a new thread with Kit
+// for Make. Enter does what Settings says (open the chat it started, or stay here) and Cmd+Enter the other
+// (chat/box/keys.ts `staysHome`); the box tells which key sent. A chat that does not exist yet, under a member whose box the
+// runtime lists, has its model, effort and approval level picked in the box before it exists: those picks are held here and go
+// with the first message (the store's `newThreadWith` sets them before that message goes). No mode reaches that since Chat
+// went to the main chat (3 Dec 2026), as Kit has no box; the decisions file says why it stays. Words left unsent when the person
+// leaves Home or the app closes go to Drafts, as they always did, so the next new chat starts from an empty box.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "../chat/parts/Composer";
 import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "../chat/box/AgentBox";

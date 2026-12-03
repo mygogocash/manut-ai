@@ -85,9 +85,17 @@ export interface OwnSkill {
 
 export const ownSkillKey = (s: OwnSkill): string => `${s.agent}:${s.folder}`;
 
-/** The skills that may be shared: the person's own (`home`), never a plugin's or a project's, each with its folder. */
+/**
+ * The skills that may be shared: the person's own (`home`), never a plugin's or a project's, each with its folder. Only Claude
+ * Code's and Codex's are offered: the shell reads a skill's files for sharing from those two agents' homes alone
+ * (`skillBundleRead`), so the other agents Settings › MCP and Skills lists (item 261) carry no folder and are skipped here too.
+ */
 export function ownSkills(configs: readonly AgentConfig[]): OwnSkill[] {
-  return configs.flatMap((a) => a.skills.flatMap((s) => (s.from === "home" && s.folder ? [{ agent: a.agent, folder: s.folder, name: s.name }] : [])));
+  return configs.flatMap((a) => {
+    const agent = a.agent;
+    if (agent !== "claude" && agent !== "codex") return [];
+    return a.skills.flatMap((s) => (s.from === "home" && s.folder ? [{ agent, folder: s.folder, name: s.name }] : []));
+  });
 }
 
 /** A bundle's title from its skills' names: the names, or "N skills" when they do not fit on one line. */

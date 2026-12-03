@@ -1,6 +1,6 @@
-// Home's mode at the top left, as ChatGPT names its model there (the owner, 27 Nov 2026): "Manut AI · Team ⌄" opens a short
-// menu of the modes, each with what it does (Ask Buddy something, Give the team a job, Ask Kit to build something) and a tick
-// on the one in use. Picking one is what the box's mode was; the menu closes on a pick, a click outside or Esc, and the focus
+// Home's mode at the top left, as ChatGPT names its model there (the owner, 27 Nov 2026): "Manut AI · Chat ⌄" opens a short
+// menu of the modes, each with what it does (Ask Buddy, or give the team a job; Ask Manut to make something) and a tick on
+// the one in use. There are two since the owner's word of 3 Dec 2026, Chat and Make (home.ts says why). Picking one is what the box's mode was; the menu closes on a pick, a click outside or Esc, and the focus
 // goes back to the button. Only the modes the team can take are offered (home.ts `offeredModes`).
 import { useRef, useState } from "react";
 import { t } from "../i18n";

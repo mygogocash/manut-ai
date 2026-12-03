@@ -31,6 +31,8 @@ export interface PaletteCtx {
   buddy: { name: string; displayName: string } | null;
   /** Settings › People is offered for this shop */
   people: boolean;
+  /** Settings › Permission is offered for this shop: the person owns it (pages/ConsentPane.tsx, `consentOffered`) */
+  consent?: boolean;
   places: Places;
   /** the editor "Open in" uses now (the saved choice, else the first installed), or null while none is installed */
   editor?: EditorInfo | null;
@@ -118,6 +120,7 @@ export function goRows(c: PaletteCtx): Row[] {
     own("bots", t("set.allBots"), LIST_ICON.bots),
     ...c.bots.map((b) => own(`bot:${b.name}`, b.displayName)),
     ...(c.people ? [own("people", t("set.people"), LIST_ICON.people)] : []),
+    ...(c.consent ? [own("consent", t("consent.nav"), LIST_ICON.consent)] : []),
     // General is listed first above, so the App list skips it
     ...APP_PAGES.filter((p) => p.id !== "general").map((p) => own(p.id, t(p.label), p.icon)),
   ];

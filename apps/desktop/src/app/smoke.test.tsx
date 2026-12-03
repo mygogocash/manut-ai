@@ -57,9 +57,9 @@ describe("the app on its default runtime", () => {
     expect(html).not.toContain('class="cnt"');
     expect(text).toContain("Nothing needs you yet");
     expect(text).toContain("Nothing is running right now.");
-    // Home's ask box, on the canvas's first mode, with all three modes: the demo team has Kit for Code
+    // Home's ask box opens on Chat (the owner, 3 Dec 2026); the demo team has Kit, so Make is offered beside it
     expect(html).toContain('data-testid="page-home"');
-    expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Team</);
+    expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Chat</);
 
     // Buddy's greeting is in Buddy's chat, a press away: it says Buddy answers through the person's own coding agent, which
     // the chat's model line names (the stand-in Claude Code of a page outside the app here)

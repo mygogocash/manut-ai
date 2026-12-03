@@ -53,8 +53,8 @@ function draw(over: Partial<HomeViewProps> = {}) {
   setLang("en");
   return renderToString(
     <HomeView
-      mode="team"
-      modes={["chat", "team", "code"]}
+      mode="chat"
+      modes={["chat", "make"]}
       box={<div data-testid="the-box" />}
       onMode={noop}
       onChip={noop}
@@ -74,10 +74,10 @@ describe("Home's ask box", () => {
     const text = words(html);
     expect(html).toContain('data-testid="page-home"');
     expect(html).toMatch(/<h1[^>]*>Home<\/h1>/);
-    expect(text).toContain("Manut AI team");
+    expect(text).toContain("Manut AI chat");
     // the mode at the top left, as ChatGPT names its model there: the brand and the mode in use, a menu behind it
-    expect(html).toMatch(/aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-label="Mode: Team. Change the mode"[^>]*data-testid="home-mode-pick"/);
-    expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Team</);
+    expect(html).toMatch(/aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-label="Mode: Chat. Change the mode"[^>]*data-testid="home-mode-pick"/);
+    expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Chat</);
     // the title stays for screen readers
     expect(html).toMatch(/<h1[^>]*class="vh"[^>]*>Home<\/h1>/);
     // the box is the one the page is given, in the brand's column and before the suggestions
@@ -95,15 +95,17 @@ describe("Home's ask box", () => {
   });
 
   it("says each mode's words and suggests the mode's four jobs", () => {
-    const team = words(draw({ mode: "team" }));
-    expect(team).toContain("Give the team a job");
-    expect(team).toMatch(/Reply to waiting customers Draft a 12.12 post Send today’s sales summary Set a routine/);
     const chat = draw({ mode: "chat" });
     expect(words(chat)).toContain("Manut AI chat");
-    expect(words(chat)).toMatch(/Write a reply to a customer Explain yesterday’s sales Translate a message Plan the 12.12 sale/);
-    const code = draw({ mode: "code" });
-    expect(words(code)).toMatch(/Ask Kit to build something Build a pre-order page Fix the stock sync Make a booking form Add PromptPay to checkout/);
-    expect(count(code, 'data-testid="home-chip"')).toBe(4);
+    // the suggestions' title, which also names the box (HomeBox): a question or a job, since Chat is the canvas's Chat and
+    // Team made one
+    expect(words(chat)).toContain("Ask Buddy, or give the team a job");
+    expect(words(chat)).toMatch(/Reply to waiting customers Explain yesterday’s sales Draft a 12.12 post Set a routine/);
+    expect(count(chat, 'data-testid="home-chip"')).toBe(4);
+    const make = draw({ mode: "make" });
+    expect(words(make)).toContain("Manut AI make");
+    expect(words(make)).toMatch(/Ask Manut to make something Build a pre-order page Fix the stock sync Make a booking form Add PromptPay to checkout/);
+    expect(count(make, 'data-testid="home-chip"')).toBe(4);
   });
 
   it("after a send that stayed on Home, one quiet line under the box says where it went, with Open (item 95)", () => {
@@ -117,8 +119,8 @@ describe("Home's ask box", () => {
   });
 
   it("offers only the modes it is given", () => {
-    const html = draw({ modes: ["chat", "team"] });
-    expect(html).not.toContain('data-testid="home-mode-code"');
+    const html = draw({ modes: ["chat"] });
+    expect(html).not.toContain('data-testid="home-mode-make"');
   });
 
   it("leaves out what the runtime has no data or setting for: the budget, the quick links, Updates and Careful", () => {
@@ -161,7 +163,7 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   const NEW = { to: "thread", bot: "buddy" } as const;
   const drawBox = (over: Partial<HomeBoxProps> = {}) => {
     setLang("en");
-    return renderToString(createElement(HomeBox, { mode: "team", route: MAIN, after: "open", onSent: noop, ...over }));
+    return renderToString(createElement(HomeBox, { mode: "chat", route: MAIN, after: "open", onSent: noop, ...over }));
   };
   afterEach(() => {
     clearDrafts();
@@ -173,8 +175,8 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(html).toContain('data-testid="home-box"');
     const field = tagOf(html, "composer");
     expect(field).toMatch(/^<textarea/);
-    expect(field).toContain('placeholder="What should the team work on next?"');
-    expect(field).toContain('aria-label="Give the team a job"');
+    expect(field).toContain('placeholder="Ask anything or give the team a job, in Thai or English"');
+    expect(field).toContain('aria-label="Ask Buddy, or give the team a job"');
     // the + is there because a message from Home takes files as a chat's does
     expect(html).toContain('data-testid="attach"');
     expect(tagOf(html, "send")).toContain('disabled=""');
@@ -186,10 +188,10 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   });
 
   it("says each mode's words in its box", () => {
-    expect(tagOf(drawBox({ mode: "chat", route: NEW }), "composer")).toContain('placeholder="Ask anything, in Thai or English"');
-    const code = drawBox({ mode: "code", route: { to: "thread", bot: "kit" } });
-    expect(tagOf(code, "composer")).toContain('placeholder="What should Kit build?"');
-    expect(tagOf(code, "composer")).toContain('aria-label="Ask Kit to build something"');
+    expect(tagOf(drawBox(), "composer")).toContain('placeholder="Ask anything or give the team a job, in Thai or English"');
+    const make = drawBox({ mode: "make", route: { to: "thread", bot: "kit" } });
+    expect(tagOf(make, "composer")).toContain('placeholder="What should Manut make?"');
+    expect(tagOf(make, "composer")).toContain('aria-label="Ask Manut to make something"');
   });
 
   it("holds what was typed in it as any chat's box does (kept under its own key), and Send goes once there is someone to take it", () => {
@@ -228,8 +230,8 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   it("offers a folder and a teammate to name, with Buddy's box as a chat with Buddy does, and none where no agent of the person's answers", () => {
     getStore().dispatch({ type: "agentBox", key: "buddy", box: BOX });
     expect(tagOf(drawBox(), "attach")).toContain('aria-label="Add context"');
-    expect(tagOf(drawBox({ mode: "code", route: { to: "thread", bot: "kit" } }), "attach")).not.toContain('aria-label="Add context"');
-    expect(drawBox({ mode: "code", route: { to: "thread", bot: "kit" } })).not.toContain('data-testid="model-pill"');
+    expect(tagOf(drawBox({ mode: "make", route: { to: "thread", bot: "kit" } }), "attach")).not.toContain('aria-label="Add context"');
+    expect(drawBox({ mode: "make", route: { to: "thread", bot: "kit" } })).not.toContain('data-testid="model-pill"');
   });
 
   it("is the same component, not a copy: Home draws the Composer and declares no field of its own", () => {

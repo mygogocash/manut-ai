@@ -784,7 +784,7 @@ describe("store", () => {
     expect(store.getState().chats.kami.items.at(-1)).toBe(row); // no new bubble
   });
 
-  describe("sendTo with files (Home's Team send, item 248)", () => {
+  describe("sendTo with files (Home's Chat send, item 248)", () => {
     const attachable = (name: string, read: () => Promise<string> = async () => "QUJD") =>
       ({ name, size: 3, kind: "file" as const, url: null, attach: "image" as const, read });
     const opsOf = (f: ReturnType<typeof fakeBridge>, from: number) => f.calls.slice(from).map((c) => c.op).filter((o) => o === "chat.attach" || o === "chat.send");
@@ -1092,6 +1092,55 @@ describe("store", () => {
     expect(f.calls.filter((c) => c.op === "chat.send").at(-1)!.params).toEqual({ bot: "kami", text: "there" });
     f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
     expect(lists()).toBe(before + 1);
+  });
+
+  it("a send from Home neither carries nor clears the chat box's Reply there chip, which it cannot show", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const chip = replyChipFor(away("e1", T0 / 1000 - 5, { place: "#og-dev", reply_target: "slack:C1:1794.5" }))!;
+    store.actions.setReplyTo(chip, "kami");
+    const sent = () => f.calls.filter((c) => c.op === "chat.send").map((c) => c.params);
+    // Home's Cmd+Enter (stays on Home) and Enter (opens the chat)
+    await store.actions.sendAway("kami", "from Home, staying");
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await store.actions.sendTo("kami", "from Home, opening");
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    expect(sent()).toEqual([
+      { bot: "kami", text: "from Home, staying" },
+      { bot: "kami", text: "from Home, opening" },
+    ]);
+    expect(store.getState().chats.kami.items.filter((i) => i.kind === "user" && i.reply)).toEqual([]);
+    // the chip is still the chat box's, for the person's own next message there
+    expect(store.getState().replyTo.kami).toEqual(chip);
+    await store.actions.send("from the chat box");
+    expect(sent().at(-1)).toEqual({ bot: "kami", text: "from the chat box", reply_to: "e1" });
+    expect(store.getState().replyTo.kami).toBeNull();
+  });
+
+  it("sendTo sends to the member it was given, even when another is pressed while that chat loads", async () => {
+    const f = fakeBridge();
+    // Once the app is up, opening Friren's chat waits until the test lets it (its places, which every selection
+    // loads), so the person can press Kami in between. init's own look at each member's asks is not held.
+    let letOpen!: () => void;
+    const opening = new Promise<void>((resolve) => (letOpen = resolve));
+    let held = false;
+    const inner = f.bridge.request;
+    f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (held && op === "elsewhere.list" && params.bot === "friren") await opening;
+      return (inner as (op: string, params: Record<string, unknown>) => Promise<unknown>)(op, params);
+    }) as BridgeLike["request"];
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    held = true;
+    const sending = store.actions.sendTo("friren", "for Friren only");
+    // the person presses Kami while Friren's chat loads: the selection moves at once, its own loads follow
+    const pressed = store.actions.selectBot("kami");
+    expect(store.getState().selectedBot).toBe("kami");
+    letOpen();
+    await Promise.all([sending, pressed]);
+    expect(f.calls.filter((c) => c.op === "chat.send").map((c) => c.params)).toEqual([{ bot: "friren", text: "for Friren only" }]);
+    expect(store.getState().chats.kami?.items.some((i) => i.kind === "user" && i.text === "for Friren only") ?? false).toBe(false);
   });
 });
 

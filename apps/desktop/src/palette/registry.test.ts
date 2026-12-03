@@ -121,6 +121,18 @@ describe("every action it lists is reachable elsewhere in the app", () => {
     expect(goRows(ctx({ people: false })).some((r) => r.id === "go:settings:people")).toBe(false);
     expect(goRows(ctx({ people: true })).some((r) => r.id === "go:settings:people")).toBe(true);
   });
+
+  it("lists Settings › Permission only where Settings does, for a shop the person owns, after People (item 232)", () => {
+    expect(goRows(ctx({ people: true })).some((r) => r.id === "go:settings:consent")).toBe(false);
+    expect(goRows(ctx({ people: true, consent: false })).some((r) => r.id === "go:settings:consent")).toBe(false);
+    const rows = goRows(ctx({ people: true, consent: true }));
+    const ids = rows.map((r) => r.id);
+    expect(ids.indexOf("go:settings:consent")).toBe(ids.indexOf("go:settings:people") + 1);
+    const row = rows.find((r) => r.id === "go:settings:consent")!;
+    expect(row).toMatchObject({ label: "Settings › Permission", icon: "shield-check" });
+    row.run();
+    expect(calls.at(-1)).toBe("openSettings(consent)");
+  });
 });
 
 describe("an action that needs a place that is not open is not listed", () => {
