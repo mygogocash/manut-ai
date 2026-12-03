@@ -9,6 +9,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { firstWords } from "../threads/types";
 import { useAfterSend } from "../chat/box/keys";
+import { bareText } from "../chat/box/carry";
 import { intoChat } from "../app/stash";
 import { HomeDrafts } from "./HomeDrafts";
 import { HomeBox } from "./HomeBox";
@@ -421,9 +422,11 @@ export function HomePage() {
           route={route}
           after={after}
           onBegin={() => setStarted(null)}
-          // Cmd+Enter left the person here: the box is ready for the next one, and a line says where this one went
+          // Cmd+Enter left the person here: the box is ready for the next one, and a line says where this one went, in the
+          // words the person typed: a note or another chat's context the box carried goes first in the message, and is not
+          // what names it (`bareText`, as a thread's title is named)
           onSent={(sent, words, stay) => {
-            if (stay) setStarted({ sent, words: firstWords(words) });
+            if (stay) setStarted({ sent, words: firstWords(bareText(words) || words) });
           }}
         />
       }

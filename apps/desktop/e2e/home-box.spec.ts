@@ -8,7 +8,7 @@
 // - A thread that cannot be made sends nothing: the words and the picture stay, with the reason under the box. So does a Chat
 //   send whose picture cannot be attached: no chat opens before the files are attached.
 // - A send that takes a while leaves the box open: words typed meanwhile stay when it goes, in the box and, once Home is left,
-//   in its draft.
+//   in its draft, and so do a picture pasted and a note brought in meanwhile.
 // - A suggestion fills the box once: sent, then Home left and shown again, the box is empty.
 // The rules each of these rests on are pinned in src/pages/home.test.ts, src/state/store.test.ts and src/chat/box/promptLog.test.ts.
 import { expect, test, type Page } from "@playwright/test";
@@ -45,6 +45,26 @@ async function addPicture(page: Page, name = "shelf.png", { menu = true } = {}) 
   if (menu) await page.getByTestId("attach-files").click();
   await (await chooser).setFiles([{ name, mimeType: "image/png", buffer: PNG }]);
   await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
+}
+
+/** A picture pasted into Home's box, as a copied picture is. */
+async function pastePicture(page: Page, name: string) {
+  await homeAsk(page).evaluate((el, n) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], n, { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, name);
+}
+
+/** A note on some words put above Home's box (item 97), through the same module a note on a selection uses. */
+async function noteInto(page: Page, quote: string) {
+  await page.evaluate(async (q) => {
+    const mod = (await import(/* @vite-ignore */ "/src/chat/box/carry.ts" as string)) as {
+      carry(key: string, chip: unknown): unknown;
+      noteChip(selection: string, note: string, scope: object): unknown;
+    };
+    mod.carry("home", mod.noteChip(q, "keep this", {}));
+  }, quote);
 }
 
 /** Holds a store action open until `release` lets it go, as a slow computer or a slow thread would: whatever the send awaits
@@ -150,6 +170,34 @@ test.describe("Home's box is the chat's own", () => {
     const first = page.getByTestId("thread-chat").getByTestId("bubble-user").first();
     await expect(first).toContainText("Translate a message");
     await expect(first).not.toContainText("price list");
+  });
+
+  test("a picture pasted and a note brought in while a send is on its way stay in the box when it goes: only what was sent leaves", async ({ page }) => {
+    await pickMode(page, "make");
+    await addPicture(page, "shelf.png", { menu: false });
+    await noteInto(page, "the jasmine candle shelf");
+    await homeAsk(page).fill("Price this shelf for me");
+    await hold(page, "newThread");
+    await homeAsk(page).press(CMD);
+    // the thread is being made: the + waits for it, but a picture can still be pasted into the box and a note brought in
+    await expect(homeSend(page)).toBeDisabled();
+    await pastePicture(page, "label.png");
+    await noteInto(page, "the price label");
+    await expect(box(page).getByTestId("attach-chip")).toHaveCount(2);
+    await expect(box(page).getByTestId("carry-chip")).toHaveCount(2);
+    await release(page, "newThread");
+    await expect(page.getByTestId("home-started")).toContainText("Sent to Kit: Price this shelf for me");
+    // what was put in meanwhile is the next message's: it stays, and what the send took is gone
+    await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
+    await expect(box(page).getByTestId("attach-chip")).toContainText("label.png");
+    await expect(box(page).getByTestId("carry-chip")).toHaveCount(1);
+    await expect(box(page).getByTestId("carry-chip")).toContainText("the price label");
+    // and the first message has its own picture only
+    await page.getByTestId("home-started-open").click();
+    const first = page.getByTestId("thread-chat").getByTestId("bubble-user").first();
+    await expect(first).toContainText("Price this shelf for me");
+    await expect(first.getByTestId("media-image")).toHaveCount(1);
+    await expect(first.locator('img[alt="shelf.png"]')).toHaveCount(1);
   });
 
   test("words typed while Enter's send is on its way are in Home's box when the person comes back, not lost with the ones that went", async ({ page }) => {

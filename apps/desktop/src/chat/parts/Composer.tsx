@@ -17,7 +17,7 @@ import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from ".
 import { promptLog, walkable } from "../box/promptLog";
 import { addAt, matchMembers, mentionAt, putMention, withAction, withFolders, type Member } from "../box/context";
 import { CarriedChips, FolderChips, MentionPicker } from "../box/BoxParts";
-import { goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
+import { getCarried, goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
 import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
 import { readRef, THREAD_DRAG, type ThreadRef } from "../box/threadContext";
@@ -203,11 +203,13 @@ export function Composer({
   /** What goes: the carried chips that may, then the text with its folders on their own lines. */
   const full = () => withCarried(folders.length ? withFolders(text, folders) : text, carried, scope);
   /** A send or Cmd+S took the chips that may go here; refused ones stay, as red files do. The chat keeps every shop they
-   *  passed through, so its own chips carry them on (item 121). */
+   *  passed through, so its own chips carry them on (item 121). Only the ones it took leave, read off the chat's list as it is
+   *  now: a send that takes a while leaves the box open (item 248), and a chip brought in meanwhile is the next message's. */
   const sentCarried = () => {
     if (!going.length) return;
     tookIn(bot.name, going);
-    setCarried(bot.name, carried.filter((c) => !going.includes(c)));
+    const took = new Set(going.map((c) => c.id));
+    setCarried(bot.name, getCarried(bot.name).filter((c) => !took.has(c.id)));
   };
   const store = useStore();
   // where an ArrowUp/ArrowDown walk through the prompts stands (promptHistory.ts), and the list it walks: read once, when
@@ -611,9 +613,13 @@ export function Composer({
         return;
       }
       spend(taken);
+      // the + waits for the send (`sending`), so no folder can be named meanwhile: the ones named went with it
       setFolders([]);
       sentCarried();
-      setChips((cur) => cur.filter((c) => c.reason)); // red chips stay: they were never sent
+      // only the files this send took leave. Red chips stay, as they were never sent, and so does a picture pasted or a file
+      // dropped while it was on its way: the box stayed open, and those are the next message's
+      const took = new Set(good.map((c) => c.id));
+      setChips((cur) => cur.filter((c) => c.reason || !took.has(c.id)));
     } catch (e) {
       for (const c of good) handedOver.current.delete(c.id);
       setErr(e instanceof Error ? e.message : String(e));
