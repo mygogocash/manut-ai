@@ -64,6 +64,10 @@ agent in a mode that skips its asks, never force a removal or a push.
   with a stand-in, and becomes steps for the owner in your report.
 - Real messages to a coding agent spend the owner's own plan: at most three very short ones, only when your brief
   allows it, and say exactly what you sent and saw.
+- You run unattended, where a command the permission check would ask about is refused. An inline interpreter that
+  writes files (`python3 - <<'EOF'` with `open(..., "w")`, `node -e` writing a file) is one: change files with Edit and
+  Write. A refused call refuses that call only; Bash itself stays yours for pnpm, vitest, playwright, cargo, git and gh
+  (item 248 stopped on 3 Dec believing otherwise).
 
 ## Secrets
 
