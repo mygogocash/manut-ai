@@ -26,7 +26,7 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | Tell Kit what to change, add a file, the Code chip | Has: the session's composer (item 80, the same box as Buddy's), in two rows as the canvas draws it: the text, then a + for Add context (Files; Folder, named in the message by its path and never copied; Actions and skills, the agent's `/` menu, also over text already typed), the agent, the model with its effort, the approval level, the microphone and voice mode (item 81, the Mac app: speak the message, or talk with Kit and hear the answer, the asks still on their cards; `docs/voice.md`) and Send. No Mention: a coding agent knows no team | `sessions/SessionView.tsx`, `chat/box/`, `chat/parts/Attach.tsx`, `chat/parts/Composer.tsx`, `voice/` |
 | "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
 | Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read. Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; none of the run's output, which the lane never kept. Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
-| The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only | |
+| The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only. Designed in item 251, to be built by rows 251a to 251h: see [The owner's view of Kit's work](#the-owners-view-of-kits-work-item-251) | |
 
 ## The Lanes Board (item 162)
 
@@ -141,7 +141,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
-| Your own MCP servers and skills, wherever the agent runs | Part (item 72): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Claude Code account does not get the servers added with `claude mcp add`, an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's and Codex's only | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`), `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
+| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
 
@@ -467,9 +467,43 @@ program is known to take harmlessly (`KNOWN` in `src/code/command.ts`), and any 
   `--debug-port` and `--debug-brk` make any check ask, in any runner and in what a script is handed.
 
 None of the 221 everyday commands changed. Not yet on a list: the reads that item 112 checked against their manuals
-(cat, ls, head, diff and the like), git's, gh's, docker's, kubectl's, terraform's and helm's reads, the words
-`cargo test` hands its test binary after `--`, and jq and yq; their deny-lists and the option-value check above still
-apply.
+(head, diff and the like; cat and ls have lists since item 234, below), the words `cargo test` hands its test binary
+after `--`, and jq and yq; their deny-lists and the option-value check above still apply.
+
+#### The everyday reads, on lists of their own (item 234)
+
+cat, ls and the reads of git, gh, docker, kubectl, terraform and helm went alone with any option but the few each
+reading looked for. Item 220's audit, and a reading of each program's own documentation, found options among the rest
+that run a program the person's settings name, print the environment, read a file no path check reaches, or reach
+another computer. So each read is now read from a list of the options its program takes harmlessly, as item 116 did for
+the checks, and any other option asks (`apps/desktop/src/code/command/reads.ts`; `docs/decisions/234-ask-holes.md` says
+which options were left out, and why).
+
+- **From the documentation on this Mac.** cat and ls from macOS's own manuals (BSD's, so GNU's long options ask), git
+  2.54's manual pages and each subcommand's `-h`, the `--help` of gh 2.103.3, docker 29.9.3 with Compose 5.7.1, kubectl
+  1.36.1 and terraform 1.15.5, and helm, which is not installed there, from its flag definitions in its source. podman
+  and OpenTofu were not installed to read, so they have no list, and with any option they ask.
+- **Left out.** git's `--ext-diff`, `--textconv`, `--filters`, `--show-signature` and `--alternate-refs`, each of which
+  runs a program the person's settings name, and `--remerge-diff` and `--diff-merges`, which redo a merge and so run its
+  driver; `git help -m`, `-w` and `-i`, which start a viewer; gh's `--allow-escape-sequences`; `docker logs --details`
+  and compose config's `--environment` and `--resolve-image-digests`; kubectl's `--show-secrets`, `diff -k` (a
+  kustomization's remote bases), another identity, a key on the line, `--insecure-skip-tls-verify` and `-v`; terraform's
+  `-state`; helm's `--dependency-update`, `--enable-dns`, `--set-file`, `--post-renderer-args` and `--name-template`,
+  which is rendered with sprig's `env`.
+- **Values looked at beside the lists.** gh's `--jq` is a jq given gh's environment, so a filter with `$ENV` or `env`
+  asks, as jq's own does. kubectl's `-o go-template-file`, `templatefile`, `jsonpath-file` and `custom-columns-file`
+  print the file they read, named behind a second `=` (`--output=go-template-file=/…`) that no path check reaches. A git
+  format with a `%G` placeholder (a log's, or shortlog's `--group=format:`, `%+G?` and its `-` and space forms too) or
+  for-each-ref's `%(signature)` or `%(*signature)` (a branch or tag listing), and a listing's `--sort` by the signature
+  (`signature:grade`, `-signature`, `v:signature`, `*signature`), checks a signature with gpg. Each asks.
+- **A `--no-` form counts only as written.** Several are options of their own (`git diff --no-index`), and pflag, which
+  gh, docker, kubectl and helm use, takes none it was not given.
+- **git reflog's newer subcommands.** `reflog drop` removes a ref's whole log and `reflog write` adds an entry; only
+  `expire` and `delete` were looked for. Now the one is a delete and the other a change.
+
+`command.reads.test.ts` holds a table per program, each command with the verdict Kit's dial must give it at Asks every
+time: each of its 84 ask rows went alone on the deny-lists, and the plain rows beside them read as they did. Each
+mutant of the lists fails it: an option dropped, a list that takes any option, a program read by its last word.
 
 #### The folder a session's commands run in (item 116)
 
@@ -2267,7 +2301,48 @@ helpers and working Ask several lanes. An issue's first turn ending, its agent e
 chat returns its place; Ask several freeing capacity also wakes waiting issues. Other sessions' events do not change
 when helper rounds are pumped. A waiting draft says **Waiting for a place**; it cannot be repurposed or manually sent to ahead
 of the queue. Closing it cancels its start. An ordinary issue lane keeps its own chat's lifecycle, without the helper
-budget or automatic landing and reports. Like the existing scheduler, the queue is not resumed after an app restart.
+budget or automatic landing and reports.
+
+**After an app restart (item 259)** the issue lanes that were waiting wait again, in the same order. The resume snapshot
+(`manut.resume`, `app/resume.ts`) keeps, for each draft still waiting for a place, its first message (masked before it was
+queued), its name and its place in the queue: `savedTaskLane` in `sessions/sessions.ts` writes it, and it is read back only
+on a draft. When the app opens, `restore` queues those drafts again in that order through the same `queueTask` the Tasks
+page uses, so each starts in its agent's Ask mode with its own message and takes its name as a lane just made does. With no
+lane running (the lanes that ran come back paused, except those the terminal helper kept, below), the first of them start
+as soon as this Mac's limit is read and the rest as those end, and closing a restored draft cancels its start as before. A lane that had started is never queued again: it comes back
+paused, with its Resume, as every chat lane does, and its issue is not sent twice. A lane the person closed is not in the
+snapshot, a refused one stays failed, and a restart the remote updater made, which starts nothing by itself, brings the
+waiting drafts back as they were, not queued; the updater's marker stays in storage until that boot has written its own
+snapshot, which no longer holds the queue, so a boot that stops before then cannot let the next one start it. A lane whose agent was still starting when the app closed counts as started;
+one admitted behind it that had not begun counts as waiting. A message longer than the snapshot keeps (24,000
+characters, the longest template Settings keeps around one description, title and link) is never cut: that lane comes
+back as a plain draft, and the messages and names of the waits together may come to 240,000 characters
+(`MAX_QUEUED_TOTAL`): the lanes past that come back as plain drafts too, and those kept stay in order. Not kept: helper rounds, which come back held for the person's
+Land what they did (item 102j-2), and lanes a remote request opened, whose authority is checked again when their turn
+comes.
+
+**Lanes the terminal helper kept.** With the terminal helper on, a chat lane's agent can keep running through a restart,
+and the app takes it up again. An issue lane that was still in its first turn then holds the place it held (`placeHeld` in
+the snapshot, `holdPlace` in `jobs/helperRuns.ts`), so the waiting lanes do not start over the limit beside it. The place
+goes back only on proof that the agent is not working: its turn ending, its exit or its close, the person's Stop on a lane
+whose history the helper lost, or the helper saying it is idle, has replayed a finished turn or no longer keeps the lane. A
+helper that is off, cannot be reached or fails partway proves nothing (item 153h holds the same for a Resume: a lost or
+refused helper cannot justify starting duplicate work), so the place stays held and the row stays paused with its flag, and
+with its line saying the helper could not be reached when that was the case. Closing the row gives the place back, and a
+Resume asks the helper again. A kept lane whose first turn had already ended holds none, as before the restart.
+
+**Written ahead of the delay.** The snapshot is written a short moment after anything changes. It is also written at once
+(`flushResume` in `app/resume.ts`) when a queued lane's turn comes, before its agent exists and with that lane no longer
+called waiting, and when a waiting lane is closed, so a crash in that moment neither starts a lane a second time nor brings
+back one the person closed. Like every write of the snapshot it is best effort: one the storage refuses is not tried
+again before the next change.
+
+The lanes a restart puts back may start before the store has resumed, and the store waits for the bridge to connect and for
+every bot's chat. The snapshot is not written whole before that (it would hold the store's empty start over what was
+saved), so until then the same call takes only the lanes whose wait has ended out of the old snapshot's queue
+(`forgetEndedWaits` in `app/resumeBoot.ts`): a lane that started stays in it as the plain draft it is at that moment, and
+a lane the person closed leaves it. Nothing else of the old snapshot is rewritten, and nothing is written while no wait
+has ended.
 
 **Settings > Providers**, under each chat agent's settings, has an **Issue prompt template** with literal slots
 `{title}`, `{number}`, `{link}` and `{body}`. It is saved per agent on this Mac, with token-like text masked before
@@ -2530,10 +2605,39 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   earlier version's link is replaced by the copy; the copy keeps no comments; a key pasted into an MCP server's `command`
   or `args` is not recognised. Never shared: `auth.json`, `auth.lock`,
   `.credentials.json`, `.claude.json`. On macOS Claude Code keeps an account's sign-in in the keychain under its config folder,
-  so the shared files carry none. Left as before: Claude Code's servers added with `claude mcp add` (user scope, and a folder's
-  local scope) live in its `.claude.json` beside the account's own details, and Claude Code rewrites that file while it runs,
-  so no part of it is split off; Grok's MCP servers in an added Grok account (its `config.toml` is never shared: row 264); oh-my-pi's accounts (it has none, and pi's went with item 170); and every added account on Windows, where a link needs
-  rights a person rarely has.
+  so the shared files carry none. Claude Code's servers added with `claude mcp add` (user scope, and a folder's local scope)
+  live in its `.claude.json` beside the account's own details, and Claude Code rewrites that file while it runs, so no part of
+  it is linked, copied or split off. Since item 261 they are handed over for one session at a time instead
+  (`mcp_file.rs`, `accounts::session_mcp`): a chat, a lane's chat, Buddy's chat or a terminal session that the app starts as an
+  added account (its `CLAUDE_CONFIG_DIR` is exactly a folder under `~/.manut/accounts/claude/`; never "This computer" and never
+  the home set on Settings › Providers) reads the person's own `.claude.json`, where their own Claude Code keeps it (that home,
+  else the app's `CLAUDE_CONFIG_DIR`, else `~/.claude.json`), for its `mcpServers` (user scope) and the
+  `projects["<repository root>"].mcpServers` of the session's folder (local scope, the root as `acp_mcp::repository_root`
+  finds it, which item 72 checked for linked worktrees; a local server replaces a user one of the same name). A name the
+  account's own `.claude.json` already has, in its user scope or the folder's local scope, stays the account's own and is left
+  out. The rest are written, whole and as the person wrote them (no `${VAR}` filled in here), as `{"mcpServers": {...}}` to
+  `~/.manut/mcp-config/<mark>.json`: mode 0600, in a folder of 0700 that the app makes or sets right, never a link, never
+  inside the project, never a shared temporary folder, at most 100 servers and 1 MiB, and only on macOS and Linux. The path
+  goes on the command line as a value of the one `--mcp-config` option (a further value of the one computer use adds, else
+  the option is added just before the person's own arguments, all of which are option-shaped), because `claude --help` (2.1.335)
+  gives it as `<configs...>`, "JSON files or strings, space-separated", and Claude Code's documentation says nothing of what a
+  second `--mcp-config` does. The servers themselves never go on the command line, where `ps` shows them, nor into a log,
+  an event or the page; `--strict-mcp-config` is never passed, so the session keeps every server it would load; the account's
+  `.claude.json` is never written. The file is removed when the session ends (the `Exit` its sink sees), when a start is
+  refused after it was made, and by a sweep of the app's own files over a day old that the app does not hold (a terminal
+  session the helper kept past the app, or a crash); the sweep runs only when a later file is made, so no longest time a file
+  stays is promised. What the documentation does not say, so the design does not depend on it:
+  where a server given with `--mcp-config` ranks against a same-named one of another scope (hence the left-out names), how a
+  `${VAR}` in such a file is read, and whether a running session reads the file again (a session older than a day may then
+  find it gone). Limits: a server that signs in with OAuth asks again in each added account, since no credential is carried
+  over; the project's `.mcp.json` and plugins' servers are not part of it (a chat reads no `.mcp.json` since item 89, a
+  terminal asks Claude Code's own trust question, and the account already shares the plugins); a chat's title run is
+  `--strict-mcp-config` on purpose and gets none. Tests: `mcp_file::tests`, `accounts::tests` (`an_added_account...`,
+  `the_persons...`), `agent_chat::live::tests::an_added_claude_accounts_chat_and_buddy_are_handed_the_persons_servers_in_a_private_file`
+  and `sessions::tests::an_added_claude_accounts_terminal_is_handed_the_persons_servers_in_a_private_file`; no message was
+  sent to a real agent. Left as before: Grok's MCP servers in an added Grok account (its `config.toml` is never shared: row
+  264); oh-my-pi's accounts (it has none, and pi's went with item 170); and every added account on Windows, where a link needs
+  rights a person rarely has and a private file has no mode.
 - **An ACP agent** (`acp_mcp.rs`). Each ACP agent reads its own MCP configuration itself. It is now also handed, at
   `session/new`, `session/load` and `session/resume`, the project's `.mcp.json` servers that Claude Code would connect in
   that folder: the folder trusted in Claude Code's own `.claude.json` (`projects["<root>"].hasTrustDialogAccepted`, the
@@ -2579,19 +2683,81 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   Code or Codex themselves are not handed on: their secrets were given to those agents. Shapes from the protocol's Session
   Setup page: stdio `{name, command, args, env: [{name, value}]}` always, HTTP and SSE (`{type, name, url, headers}`) only to
   an agent whose `mcpCapabilities` takes them. The values go only into that line to the agent, never an event or a log.
-- **Settings › MCP and Skills** (`src/settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/agent_config.rs`). For Claude Code
-  and Codex: each MCP server and skill by name, where it comes from (yours in every project, yours in this project, the
+- **Settings › MCP and Skills** (`src/settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/agent_config.rs`). For Claude Code,
+  Codex, Gemini CLI and Grok: each MCP server and skill by name, where it comes from (yours in every project, yours in this project, the
   project's file, a plugin), and whether it is on, turned off or waits for a yes; with a project folder chosen, that project's
   too. Read from the agents' own files, never by running them (`claude mcp list` starts every server to check it and prints
   each command): Claude Code's `.claude.json`, the project's `.mcp.json`, the plugins its user settings turn on (their
   `.mcp.json`, `plugin.json` and `skills/`, found through its `installed_plugins.json`), its `skills/` and the project's;
   Codex's `config.toml` (`enabled = false` is off) and the project's `.codex/config.toml` (waits until Codex trusts the
   project), its `skills/` (Codex lists it as a skill root in `codex debug prompt-input`), `~/.agents/skills` and the project's.
+  Codex's plugins (item 261) are read the way Codex reads them, from `<codex home>/plugins/cache/<market>/<name>/<version>/`:
+  a plugin counts when `config.toml` has a `[plugins."name@market"]` table that is not `enabled = false` (a cache folder with
+  no table is not loaded); the version is `local` when there is one, else the highest (by semantic-version precedence, the
+  `semver` crate's, when both names parse as versions, so `1.0.0-rc.10` is over `1.0.0-rc.2` and `1.0.0+b` over `1.0.0`; else by
+  text, so `1.9` is over `1.10` and `2.0.0` over `1.5`; never by file time; a mix of both kinds with no greatest by that rule gets
+  a fixed answer, `newest_version`); a version, plugin or marketplace folder that is a link leading out of the cache is not read,
+  nor is a manifest that is a link to a file outside its plugin; the manifest is `.codex-plugin/plugin.json`, else
+  `.claude-plugin/plugin.json`, else `.cursor-plugin/plugin.json`, and a plugin with none is not loaded. Its servers are the manifest's `mcpServers` when that
+  is an object (the plugin's `.mcp.json` is then not read), the file a `./` path names when it is a string (inside the plugin,
+  or nothing), else the plugin's own `.mcp.json` (bare or inside `mcpServers`). Its skills are in `skills/` or in the folder the
+  manifest's `skills` string names (a `./` path inside the plugin), down to six folders, skipping dot-folders, and a `SKILL.md`
+  with no `description` is not listed, as Codex does not list it. Each rule was checked by running the installed Codex
+  (0.173.0) on a throwaway home with made-up plugins whose servers are not programs, so none could start (`codex mcp list
+  --json`, `codex debug prompt-input`); `real_codex_agrees_on_plugins` in `agent_config.rs` repeats that check (ignored by
+  default, `MANUT_CODEX_BIN` names the binary). Codex's public documentation could not be fetched while this was built, so the
+  rules rest on that program's own behaviour.
+  Gemini CLI's (item 261, 0.65.0) are read as its own documentation and shipped code read them, and as the installed program
+  listed them: `~/.gemini/settings.json` (`$GEMINI_CLI_HOME/.gemini` when set) and the chosen project's
+  `.gemini/settings.json` (never read for the home folder itself), JSON with comments, their `mcpServers` merged by name with
+  the project's winning. A server is off when `mcp.excluded` names it (names compared trimmed and in lower case), when
+  `mcp.allowed` exists and does not name it (the person's lists and a trusted project's are used together, as the program
+  does: every allow-list there is must name a server, so a project's list narrows the person's and never widens it, and any
+  exclusion list that names it takes it out), or when `mcp-server-enablement.json` has `enabled: false` under its lower-case
+  name (a file that is not a JSON object, is not a regular file or is over 1 MiB turns every server off, and a key written in
+  capitals matches nothing, as in the program). A folder is trusted only when `trustedFolders.json` says so (the longest path
+  that covers it wins: `TRUST_FOLDER`, `TRUST_PARENT`, `DO_NOT_TRUST`; no rule is not trusted) unless
+  `security.folderTrust.enabled` is false. In a folder it does not trust Gemini starts no server, the person's own included, and
+  does not use the folder's own skills, so those show as waiting for a yes (a server turned off stays off). Its skills are the
+  direct subfolders of `~/.gemini/skills`, `~/.agents/skills` and the project's `.gemini/skills` and `.agents/skills` whose
+  `SKILL.md` has both `name:` and `description:` (the project's over the person's, `.agents` over `.gemini`), off when
+  `skills.disabled` names one or `skills.enabled` is false. Its extensions' servers and skills, its built-in skills and what an
+  administrator's system-wide settings add or turn off are not listed, and the page says so. `gemini mcp list` and `gemini skills list` start MCP discovery, so they were run only on a
+  throwaway home with made-up servers that are not programs, a cleared environment and the network denied by `sandbox-exec`;
+  `real_gemini_agrees` repeats that (ignored by default, `MANUT_GEMINI_BIN` names the binary).
+  Grok's (item 261, 1.0.102) come from its own user guide (`~/.grok/docs/user-guide/07-mcp-servers.md` and `08-skills.md`) and
+  from `grok inspect --json` and `grok mcp list --json` on the same kind of throwaway home: `[mcp_servers.<name>]` in
+  `~/.grok/config.toml` (`$GROK_HOME`) and in each `.grok/config.toml` from the repository's root down to the chosen folder (a
+  deeper file replaces a shallower one by name, and a project's replaces the person's), off when the table says `enabled = false`
+  or the person's `disabled_mcp_servers` names it. A repository is trusted only when `~/.grok/trusted_folders.toml` has
+  `trusted = true` for its root (an entry for any other folder does not count); until then its servers are listed but wait and
+  its skills are not used. Skills are at any depth, dot-folders included, under `.grok/skills` and `.agents/skills` in the home
+  and in each folder of that chain (a `SKILL.md` with no description or name still counts, named by its folder), off when
+  `[skills] disabled` names one. Grok also reads plugins, Claude Code's and Cursor's folders and `[skills] paths`: not listed,
+  and the page says so. `real_grok_agrees` repeats the check. A skill of these two agents carries no folder name, because
+  sharing skills by a link reads Claude Code's and Codex's folders only (`ownSkills` skips every other agent).
+  Not listed, because this Mac could not confirm the format: OpenCode 2.4.2 (one binary, no documentation or schema beside it;
+  its `debug config` tried to start or join a background service on the fixed port 127.0.0.1:49374 that every home shares, so it
+  cannot be tried on a throwaway home without starting or joining that service, `mcp list` was not run for the same reason, and
+  inside the sandbox the service would not start),
+  Cursor (`cursor-agent` 2026.12.01: `mcp list` connects to every server; a project's servers wait for an approval kept as a
+  hash of their definition in `~/.cursor/projects/<folder>/mcp-approvals.json`, and a disabled one in `mcp-disabled.json`, both
+  Cursor's own, so a changed server would look approved here when Cursor would ask again; no command or document lists its
+  skills) and oh-my-pi (omp 19.4.1: one binary and its shell completions, no `mcp` command, and `skill` manages a registry; neither
+  names where servers or skills are read from). pi, OmO, DSH and oh-my-hermes are not on this Mac.
   Names only reach the page: never a command, argument, environment value, header or address. Whether a server connected is
   what Claude Code's last chat said in its first line (`mcp_servers`, kept as a name and one of a few status words, in memory
-  until the app closes); Codex's is not known. Plugin skills are one row per plugin. The page changes nothing and names the
-  commands that do (`claude mcp add`, `codex mcp remove`, the skills folders), says where else the settings reach, and in a
-  browser says there is nothing to read.
+  until the app closes); the others' is not known. Plugin skills are one row per plugin. The page changes nothing and names the
+  commands that do (`claude mcp add`, `codex mcp remove`, `gemini mcp disable`, `grok mcp enable`, the skills folders, and,
+  where a plugin's server or skill is listed, `claude plugin install` and `codex plugin add` with their removing twins), says
+  where else the settings reach, and in a browser says there is nothing to read.
+
+The app's own list (3 Dec 2026; design in `docs/mcp-servers.md`, shell in `src-tauri/src/mcp_servers.rs`, page in
+`src/settings/mcp/AppServers.tsx`). A server is added once on Settings › MCP and Skills, to be handed to the agents: `~/.manut/mcp/servers.json`
+(0600, in a 0700 folder) holds the list and the macOS keychain (service `xyz.manut.desktop.mcp`) every secret value, which the page
+never gets back, only that one is kept. Slice a keeps and shows the list, and its section is hidden behind an off-by-default
+switch in Settings › Under the hood › Developer, since no agent is handed a server yet. Slice b, after item 261, hands the servers
+that are on to Claude Code, Codex and ACP agents when a session starts, and takes the switch out.
 
 ### What a project's own files cannot do
 
@@ -3317,12 +3483,11 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):
   today a step is a message and the agent's own asks are the only questions. Not tried with a real agent: no message was sent to
   one for this item.
-- From item 72 (MCP servers and skills): Claude Code's own MCP servers (user and local scope, in its `.claude.json`) in an
-  added Claude Code account, which would need a safe way to write a file Claude Code rewrites while it runs; Grok's MCP servers in an added Grok account (row 264; its added accounts exist since item 101d),
-  oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of the agents
-  other than Claude Code and Codex on Settings › MCP and Skills (each reads its own files in its own format, to be checked
-  against its documentation); Codex's
-  plugins' servers and skills on that page, and whether Codex connected a server; project files of the other agents
+- From item 72 (MCP servers and skills): Grok's MCP servers in an added Grok account (row 264; its added accounts exist since item 101d),
+  oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of OpenCode,
+  Cursor and oh-my-pi on Settings › MCP and Skills (Gemini CLI's and Grok's are there since item 261; each of these reads its own
+  files in its own format, which a Mac that has the program must confirm first: see the Settings bullet above for what was
+  looked at); whether Codex, Gemini or Grok connected a server; project files of the other agents
   (Gemini's `.gemini/`, OpenCode's) in a lane; a skill that is a link, or a nested repository, in the developer's folder,
   which a lane leaves behind.
 - The dial for a session in its own terminal: the shell starting the agent with the permission mode and allowed
@@ -3674,3 +3839,216 @@ CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2
 
 The helper's broader Rust gate is `cargo test --locked -- --test-threads=2` with those same environment variables.
 The Playwright spec is left for CI after the lead commits; no local browser or app window is needed for the commands above.
+
+## The owner's view of Kit's work (item 251)
+
+The design for row 251 of `docs/plan.md` (issue #225), from item 220's coverage audit (`docs/desktop-coverage.md:348`), written 3 Dec
+2026. It is a design only: nothing here is built yet, and the rows at the end are the order to build it in, one slice each. The top
+of this file sums up the canvas's boards in one line, "A shop owner sees a note and a button; a developer sees the lanes, the diff,
+the tests and the terminal", and the Code board ends on its own, "A shop owner sees only the note on the left. A developer gets the
+diff, the preview and the tests.", which the desktop does not draw until there is an owner's view (`docs/decisions/archive.md:541`).
+A path that starts with `src/` is the desktop's, under `apps/desktop/`.
+
+### How the app knows today
+
+Nothing in the app tells an owner from a developer. What it knows instead:
+
+- **The runtime and a shop's roles.** Practice or Connected is chosen on this Mac (Settings › Developer, `docs/runtime-adapter.md:32`).
+  On Connected each shop is opened with a session whose role the API gives, `owner` or `helper` (`docs/runtime-adapter.md:422-423`,
+  `:573-576`; `helpedShop`, `src/lib/shops.ts:30`), and approval-core has those two roles and no other
+  (`packages/approval-core/src/types.ts:25`; `mayDecide`, `roles.ts:16`). They say who decides a shop's messages, replies, money,
+  posts, payments and records.
+- **Kit is in no shop.** The API has no job for Kit (`apps/api/src/routine-setup.ts:294`), so Connected's team lists no Kit and Home
+  offers no Make mode there (`offeredModes`, `src/pages/home.ts:63-67`); Practice's team lists Kit as a scripted member. A lane runs
+  on this Mac, in the person's own folder, on their own coding agent's sign-in (`startLane`, `src/sessions/sessions.ts:392`;
+  `src-tauri/src/lane.rs`), and no shop sees it. The People page leaves "Use Code" out for that reason: Code runs on the person's own
+  computer whatever their role (`docs/people.md:262-264`).
+- **Every ask a lane makes is the person's.** Each ask this Mac settles for itself is decided as approval-core's `owner`: a pull
+  request or a merge (`src/code/reviewAsk.ts:8-9`, `:46`, a `public_post` decided by `this-mac`), a kept lane's agent's asks
+  (`src/sessions/daemonLaneAsks.ts:37`), and helper lanes (`src/jobs/helperAsks.ts:8`: "On this Mac the person is the owner of their
+  own lanes.").
+- **Settings keeps the developer's pages apart.** The everyday pages come first and the developer's are under one entry, Under the
+  hood, so that an owner who is not technical never meets them unasked (`src/settings/pages.ts:30-35`). Code's first-visit choices
+  are one of them (`:55`, item 167j).
+- **The code editor has one view.** The Code page, a lane's chat with the pane beside it (Diff, Preview, Tests and Files), its
+  header's branch, request and one button, and the terminal are all the developer's (line 29 above). The pane can be hidden on this
+  Mac (`manut.lane.pane`, `src/code/paneState.ts:6-11`), which is a layout and not a role. A paired phone already sees less: a lane's
+  messages, its step and its asks, and no diff (`docs/remote-access.md:14`, `:39`), at a level this Mac gave that device
+  (`packages/remote-channel/src/levels.ts`).
+
+### Who is an owner and who is a developer
+
+- **The owner of Kit's work is the person at this Mac.** Kit's lanes run on their computer, in their folders and on their coding
+  plan, and they settle every ask a lane makes as approval-core's `owner`, as today. Nothing sets this and nothing takes it away: a
+  shop's helper owns the lanes on their own Mac, and a shop's owner gains nothing on someone else's.
+- **A developer is an owner who chose to see the code.** It is a view, not a role: it changes what is drawn, never what may be done or
+  who decides; it is never sent to the API; and approval-core gets no third role beside its two (CLAUDE.md, and `docs/people.md:19-22`
+  on why a second rule beside `mayDecide` is refused). The developer's view is the owner's with the code added.
+
+A shop's role would be the wrong source: it says who decides the shop's asks, from the session the API verified
+(`docs/people.md:51-66`), and Kit's work never reaches a shop. Nor can the Mac guess it: every lane runs on a signed-in coding agent,
+so having one says nothing of who reads code.
+
+### Where it is set, and by whom
+
+- **One choice, the person's own, on this Mac:** "Show the code", off for the owner's view and on for the developer's, kept in local
+  storage as `manut.code.view` (`owner` or `developer`) beside Code's other choices (`src/code/codeVisitState.ts:15-16`). Each Mac
+  account has its own, and two people who share one account share it. No runtime, shop, role or page writes it.
+- **Where:** a row in Settings › Under the hood › Code, with the first visit's three choices (`CodePreferences`,
+  `src/code/FirstVisit.tsx:84`), which Settings' search finds (item 167i); and a fourth card on Code's first visit, "What do you want
+  to see of Kit's work?", answered with Kit's note and its one button, or the code too.
+- **The default, decided once.** The first read that finds no choice writes one, at once, from what this Mac already keeps: the
+  developer's view for a person who has used Code (a coding session in `manut.sessions.recent`, a project's level in
+  `manut.kit.projects`, or a project or an agent chosen on the first visit), so nothing changes under anyone who works there today,
+  and the owner's view for everyone else. It reads only this Mac's own storage, so it never waits on the sessions the shell lists, and
+  a lane started later never turns an owner into a developer. A choice once written cannot be told from the person's own, so no Mac
+  is given a default until the owner has answered open question 1, and row 251a waits for that answer. (Open question 1.)
+
+### What each sees
+
+| | Owner's view | Developer's view |
+| --- | --- | --- |
+| A lane's header | The title, Kit's state in words with the lane's one mark (item 167b), and the one button with its request's state in plain words | As today, adding the folder and the agent, the request's link, the branch tag, the request's number, Fork, Open in a window, and the pane and terminal toggles |
+| A lane's body | The chat alone, the canvas's "note on the left": the person's request; each finished turn as one line of what it did ("Edited 3 files and ran 14 tests", row 250) that does not open into its steps; Kit's note, the turn's last answer; and every ask as its card, whole | The chat with each step's commands, file diffs and thinking, and the pane beside it: Diff, Preview, Tests and Files |
+| Telling Kit what to change | The box, Add files, the microphone and Send; Kit's dial said as its level's words; Rewind, the way back | As today: also the agent, the model and its effort, and the agent's own modes beside the dial |
+| The Code page | "What should Kit build?" (item 167g's box) over the project's lanes as rows of work, each with its title, its one mark in words and its request's state; Kit's dial, with "Going live always asks, at every level" | As today: the Lanes band or Board with branches, ports and commits, the kept folders, New project, the terminals, Tasks, the phone simulators and the coding plans |
+
+The same in both views: the side menu's lanes and the palette (a title and one mark, items 167a to 167c), Needs you, the
+notifications, Settings, and a paired phone, which shows no diff and has no button (`docs/ios-design.md:35`).
+
+**Never hidden: an ask.** A card names the exact action it settles (a command's whole line; a pull request's repository, branch, base,
+title and body; a merge's method and message) in both views, since an approval that names less is no approval. The owner's view may
+put one plain line above a card, and never shortens it.
+
+### The one button
+
+- **The same step, from the same function.** The owner's button is `nextStep`'s (`src/code/LaneStep.tsx:58-64`): Put up for review
+  while the branch has no open pull request, then Merge once its request is open and not a draft. A press goes through `pressStep` and
+  item 75's flow (`src/code/Review.tsx`): the ask opens in approval-core as a `public_post`, is decided once as `owner`, and only a
+  settled Yes reaches the shell's `review_settle` (`src/code/reviewAsk.ts:34-54`). No new ask, kind or role, and no second way to
+  merge: the owner's view is a second face on the one path, and the only additions are a read-only call and a stricter rule on that
+  same ask, both below.
+- **In an owner's words:** "Send for review" and "Use this change", with the request's state beside the button in plain words and
+  without its number or stack chip. One line over the ask's card says who will see it: everyone who can see the repository, and for a
+  merge, that the change joins the base branch and may be deployed from there. It says nothing of customers or of a site: the app
+  cannot know whether anything is built from that branch or when it ships, and it promises nothing it does not know.
+- **Never more than the developer's, sometimes less.** The owner's view offers Merge only for a request the host has said is ready,
+  and said lately (next bullet). Otherwise the line says what it waits for ("Waiting for its checks", "Waiting for a review", "1
+  check failed. Ask Kit to fix it.") and no button shows, while the developer's view still offers Merge. A value the host did not
+  say is unknown, and an unknown offers nothing: it is never read as none. The guard is for someone who cannot read the diff and is
+  not a permission, since the same person can show the code; the host's own rules still decide at the merge. (Open question 2.)
+- **How a request is known to be ready.** From a read of that one request by number, not from the repository's list: `gh pr view`
+  or GitLab's `mr view`, as `view_argv` reads a request for a merge (`src-tauri/src/review.rs:392-402`), asked for GitHub's
+  `headRefOid`, `updatedAt`, `isDraft`, `state`, `mergeable`, `mergeStateStatus`, `reviewDecision` and `statusCheckRollup`, and for
+  GitLab's `sha`, `updated_at`, `draft`, `state`, `detailed_merge_status` and pipeline, whose field the build reads from GitLab's
+  documentation. The checks and the
+  head come in one answer, and the checks are the head commit's own (`statusCheckRollup` is a field of the commit, as
+  `src-tauri/src/gh_me.rs:263` queries it). A request is ready when it is open and not a draft; `mergeable` is `MERGEABLE` and
+  `mergeStateStatus` is `CLEAN` or `HAS_HOOKS` (GitHub's words for mergeable with passing commit status, so not `UNSTABLE`,
+  `BLOCKED`, `BEHIND`, `DIRTY` or `UNKNOWN`); no listed check failed or is pending (a skipped one counts as passed, as
+  `src-tauri/src/tasks.rs:421` counts it); `reviewDecision` is neither `CHANGES_REQUESTED` nor `REVIEW_REQUIRED`; and the read is no
+  older than `PULLS_MAX_AGE` (five minutes, `src/tasks/pulls.ts:51`) when the line is drawn and for as long as it stays drawn (below).
+  An empty `reviewDecision` (GraphQL's null, which `gh` prints as an empty string) is the host saying that no review rule has given a
+  decision. It is read as that, neither as an approval nor as an unknown, because what says that a request still needs an approval is
+  `mergeStateStatus`, which is `BLOCKED` for it and so is not ready: the rule never rests on `reviewDecision` to know that an
+  approval is missing, and a repository with no review rule can be offered Merge. A `reviewDecision` that the answer lacks
+  altogether is an unknown and offers nothing. A list of no checks counts as none only when the app has seen this same head commit
+  with this same update time of the request for at least `PULLS_MAX_AGE` before that read: a host lists no checks for a head until
+  they start, and a push gives a request a new head, so the request's age says nothing of its head's. The update time is there
+  because a head can go from A to B and back to A between two reads, which the head alone shows as no change, and a rewind to A can
+  start workflows that its first push did not. The host moves the update time on any update to a request, a comment included, so a
+  change of the head or of the update time starts the count again, which costs only another wait. The build confirms by hand, on a
+  scratch request on each host, that a force push of an earlier head moves it; where it does not, an empty list never counts as none,
+  and Merge is offered only where checks are listed and passed. A list holds only the checks the host has registered, so a workflow
+  that has not started is in no list, and a list of passed checks says no more than that: what a repository requires is told by
+  `mergeStateStatus`, since a required check that has not passed keeps it from `CLEAN`, which is why the rule needs it beside the
+  list. A check the repository does not require and the host has not registered is known to no one, so the owner's Merge waits for
+  none such, as the developer's does not (open question 2). The app keeps each request's last read in memory with the time it was
+  made and the time it first saw that head with that update time. It reads when the lane shows a request it has
+  no read of, when the owner comes back to the lane's window, and when they press "Check again" beside the waiting line, so a wait
+  also ends while the window stays open; never because time has passed, and at most once for a request in `PULLS_MAX_AGE` (a press
+  inside it reads nothing, and the line says when it last looked). Time passing only takes the button back: a read goes stale while
+  the window stays open and nothing else happens, so the lane sets one local timer for the moment the read it draws Merge from is
+  `PULLS_MAX_AGE` old and draws again then, from the read it holds, the line saying when it last looked, with "Check again" and no
+  button. That timer asks the host for nothing, a newer read sets it again, and leaving the lane clears it. A request that no list
+  shows, since the list stops at `BOARD_MAX` (50,
+  `src-tauri/src/pulls.rs:39`), is read the same way; when a read fails the line says so and no button shows.
+- **The shell asks the same question again.** A merge asked from the owner's view carries a mark to the shell: the head commit the
+  app judged ready and, when it judged on an empty list of checks, the request's update time as that read said it (a new argument
+  of `review_ask_merge`, `src-tauri/src/lib.rs:1545`, from `reviewMerge`, `src/sessions/host.tauri.ts:271`, kept in the merge's
+  plan). With it the shell applies the same rule to its own fresh read, twice: when `ask_merge` opens the ask (`review.rs:746-759`)
+  and just before a Yes merges (`run`, `review.rs:978-985`). A read of its own is a moment old, so the age rule is met by
+  construction. At the ask the shell also refuses a head other than the mark's, and an update time other than the mark's where the
+  mark has one, so the ask is bound to the head that passed the rule and not to whichever head the shell reads when a push lands
+  between the button and the ask, nor to a head that went from A to B and back to A in between; the owner's view then reads again
+  and waits as it does for any new head. Without the mark a Yes can merge a request whose
+  checks failed or whose changes were asked after the button was drawn: `read_pull` accepts `UNSTABLE`, which GitHub says of a
+  request mergeable with non-passing commit status (`review.rs:418-421`), and `GH_VIEW` asks for neither `reviewDecision` nor
+  `statusCheckRollup` (`review.rs:388`). With the mark the shell adds those two fields and refuses `UNSTABLE`, a failed or pending
+  check, `CHANGES_REQUESTED` and `REVIEW_REQUIRED`, each with its own plain words on the card. An empty decision is read there as in the app, as no decision and not as a refusal,
+  since `read_pull` already refuses `BLOCKED` (`review.rs:418-421`), the state of a request still held for an approval. An empty
+  list of checks passes there only because the head and the update time are the mark's, which the app offered the button for after
+  seeing them for `PULLS_MAX_AGE`, and the ask names that head and `run` finds both again (`review.rs:982`). GitLab's
+  `detailed_merge_status` must already be `mergeable` (`review.rs:481`). A marked ask is also refused for GitLab's rebase: the merge
+  command carries the head it was asked for on GitHub for every method (`--match-head-commit`, `review.rs:555`) and on GitLab for
+  merge and squash (`--sha`, `review.rs:565-567`), but glab's `--rebase` takes no commit to match (`review.rs:568-569`), so a push
+  that lands between the shell's last read and the host's merge would merge a head that never passed the rule. The method step of
+  the owner's view lists no rebase for a GitLab request, the shell refuses it under the mark with its own plain words, and a
+  project that allows only a rebase is merged by a developer. A merge asked from the developer's view keeps today's rule, since someone who reads the diff may merge past a
+  check the host does not require. The mark belongs to the ask, so a switch of view changes nothing about it.
+- **Why today's answers cannot be the test.** A request the app noted itself as it opened it has `checks` null and no `review` or
+  `conflict` (`src/code/Review.tsx:459`, `src/tasks/pulls.ts:31-45`), and `checksWord` draws that "No checks" exactly as it draws a
+  read's `total` of 0 (`src/tasks/board.ts:42`). The list read asks for no head commit (`GH_BOARD`, `src-tauri/src/pulls.rs:50`), so
+  it cannot say which head its checks belong to, and it stops at `BOARD_MAX`, so a request can be outside every list. The cache
+  keeps one read time for the whole repository, which `notePulls` sets to now for the app's own note as well as for a list
+  (`src/tasks/pulls.ts:99`). `pulls.rs` reads the host's mergeability as conflicting or not
+  (`conflict: up("mergeable") == "CONFLICTING"`, `pulls.rs:250`), so GitHub's `UNKNOWN`, which its schema lists beside `MERGEABLE`
+  and `CONFLICTING`, reads as no conflict. And a request's age is no stand-in for its head's: a request opened an hour ago and
+  pushed to a minute ago has no checks listed yet for its new head. Row 251g reads the request itself, with its head beside its
+  checks.
+- **A switch changes no ask.** The step's flow belongs to the lane (`LaneTop`, keyed by the lane, `src/sessions/SessionView.tsx:304`)
+  and is drawn in both views, so an open step or a waiting ask stays as it is when the view changes. Only leaving the lane takes a
+  waiting ask back, as today.
+
+### When the same person is both
+
+That is every developer: their view holds Kit's note in its chat, the one button in its header and the same cards, which they settle
+as approval-core's `owner`, as anyone on this Mac does. One person never sees two buttons for one step and never answers an ask twice.
+A developer who wants to see what an owner sees turns "Show the code" off.
+
+### Left out
+
+- Kit as a member of a shop's team on Connected, and Kit's work on another person's computer: a lane lives on this Mac, and another
+  person sees it only through a device paired with it, at the level this Mac gave (items 78 and 108).
+- A view for each project or each lane: one choice per Mac until someone needs more.
+- Kit's secrets, a preview with the shop's own data, and going live from a lane: row 293's, each the owner's.
+
+### Open questions for the owner
+
+1. **The default.** Recommended: the owner's view for a person who never chose, and the developer's for anyone who used Code before
+   this change, decided once. The other way, the developer's view until someone chooses, changes nothing for anyone, but leaves the
+   owner's view to those who find it under the hood, which an owner who is not technical never opens. Row 251a waits on this answer,
+   and so do the rows after it that read the choice (251b to 251f): a default written to a Mac before the answer stays there, since
+   it cannot be told from the person's own choice.
+2. **Merge from the owner's view.** Should an owner who does not read code be offered Merge at all? Recommended: yes, for a request
+   the host has said is ready only (above, and the shell asks again at the ask and at the Yes): its checks and any review are what an
+   owner can trust in place of the diff, and the merge still asks with its method and message. The checks are the ones the host has registered, so a workflow that has not
+   started and that the repository does not require is known to no one, and this rule never waits for it. The other way: Send for review only,
+   and a developer merges. Rows 251d, 251g and 251h wait on this answer.
+3. **Asking Kit from Home on Connected.** Connected's team has no Kit, so Home's Make mode ("Ask Manut to make something", which
+   starts a thread with Kit) is not offered there. Should it start a lane on this Mac instead, in the project and with the agent
+   chosen on Code's first visit, on the person's own coding plan and never the shop's AI budget? Recommended: yes, offered only while
+   that project and a signed-in agent are there (251f).
+
+### Rows
+
+| Order | Work | Waits on | Model |
+| --- | --- | --- | --- |
+| next | 251a. The choice of view (`docs/code-editor.md`, "The owner's view of Kit's work"): a new `src/code/codeView.ts` keeps `manut.code.view` (`owner` or `developer`) on this Mac, its default as the owner answers open question 1 (recommended: decided once at the first read from this Mac's own storage), read through one hook; the row "Show the code" in Settings › Under the hood › Code and a fourth card on Code's first visit (`VISIT_STEPS`), in the four dictionaries. Nothing else reads it yet. Tests: the default as the owner answered it, for each fact and decided once (a session started after the first read changes nothing), storage that throws, the row, the card's order, resume and Skip all, Settings' search finding the row, `e2e/code-first-visit.spec.ts` | 251; the owner's word on the default view (open question 1) | Sonnet |
+| next | 251b. A lane in the owner's view, its header and body: `LaneSplit` draws the chat alone, with no pane and no `PaneEdge`; the header keeps the title, Kit's state and the one button, and drops the folder, the agent, the request's link, the branch tag, Fork, Open in a window and the pane and terminal toggles; `LaneTop` is drawn in both views; the lane's own window (`src/windows/LaneView.tsx`, `PaneView.tsx`) follows the same choice; in the developer's view the board's last line goes under the pane's chips with a link to the setting (`docs/decisions/archive.md:541`). Tests: both views drawn from props, a switch while an ask waits leaving its approval-core record waiting, the window, a browser spec of both views in dark and light | 251a | Sonnet |
+| next | 251c. Kit's note: in the owner's view a lane's finished turn is one line that does not open (no commands, file diffs, thinking or todo list drawn), saying what it did as row 250's line does once built and as today's "Worked for 2m 41s · 6 steps" until then; the turn's last answer is Kit's note; every ask is its card, whole; the box keeps Add files, the microphone, Send and Rewind, says Kit's dial as its level's words, and drops the agent, the model, the effort and the agent's own modes. Tests: a turn with steps, a diff and an ask drawn in both views, the ask's card the same in both, a failed turn, the box's chips in each view | 251b | Sonnet |
+| next | 251d. The owner's one button: in the owner's view the top bar's button is `nextStep`'s, pressed through `pressStep` and settled by `answerReviewAsk` as today, in an owner's words ("Send for review", "Use this change"), with the request's state in plain words without its number or stack chip, and one line over the ask's card saying who will see it (that the change joins the base branch and may be deployed, never that customers will see it); Merge only where a new pure `ownerStep` (the time is an argument) finds the request ready from 251g's read (the rule under "How a request is known to be ready"), its line saying otherwise what it waits for, with "Check again" beside it, a re-read when the lane's window is back (both through 251g's read, under its limit) and one local timer for the moment the read it draws Merge from is `PULLS_MAX_AGE` old, which draws the line again from that read and asks the host for nothing (a newer read sets it again, and leaving the lane clears it), and a merge asked with the mark (the head it judged ready, and the request's update time when it judged on an empty list of checks) that 251h makes the shell apply, an ask refused for another head or update time sending it back to read again; for a GitLab request, a method step that lists no rebase and starts from the first method it lists when the person's own start was a rebase. Its words in the four dictionaries. Tests: `ownerStep` for every request state, and that it never offers a button `nextStep` did not; a request the app noted itself and a request no list shows offer Merge only after their own read; no checks listed offers none while the head has been seen under five minutes and Merge once it has been seen longer, and a new head or a new update time starts that count again (a head that goes from A to B and back to A between two reads shows as the same head with a later update time); checks running or failing, `mergeable` conflicting or unknown, `mergeStateStatus` `UNSTABLE` or `BLOCKED`, a review needed or changes asked, a field missing from the read (a `reviewDecision` the read lacks among them), a failed read and a read six minutes old each offer none; an empty `reviewDecision` offers Merge with `CLEAN` and none with `BLOCKED`; a press of "Check again" inside the limit reads nothing and says when it last looked, and outside it reads once; a lane left open with a fresh read loses its button when that read turns five minutes old, with no other event and no call to the host (fake timers), a newer read sets the timer again, and closing the lane clears it; the merge asked with the mark, and a push between the button appearing and the ask opening, or a head that went from A to B and back to A in between, sending it back to read again and wait; a GitLab request's method step listing no rebase; the ask's card the same in both views, its line never saying customers; a press to a settle with the app's stand-in shell; each guard removed once to see its test fail; `e2e/lane-next-step.spec.ts` in both views | 251b, 251g, 251h; the owner's word on Merge (open question 2) | Opus |
+| next | 251e. Kit's work on the Code page in the owner's view: item 167g's "What should Kit build?" over the project's lanes as rows of work (the title, the one mark in words, the request's state), then Kit's dial with "Going live always asks, at every level"; the Board, the kept folders, New project, branches, ports and commits, the terminals, Tasks, the phone simulators and the coding plans not drawn; a row opens its lane through `openLane`. Tests: `KitPanel` and `CodePage` in both views from a stand-in store, an asking lane opened with its card unanswered (as `laneBoard.test.tsx` does), the Code page's specs in both views | 251a | Sonnet |
+| next | 251f. Asking Kit from Home on Connected (open question 3): Home's Make mode offered on Connected while this Mac has the project and a signed-in agent chosen on Code's first visit, its words starting a lane through `startNextLane` (`src/code/NextStep.tsx:85`) in that project with that agent, and the lane opened in the person's view; Practice's Kit unchanged. Tests: `offeredModes` and `askRoute` with and without the project and the agent, one lane started with exactly the box's words, nothing sent to the API | 251a; the owner's yes (open question 3) | Sonnet |
+| next | 251g. What the host has said of one request, kept as said (`docs/code-editor.md`, "The owner's view of Kit's work", "The one button"): a read-only read of one request by number, `pulls_ready` beside `pulls_board` and `pulls_view` (`src-tauri/src/lib.rs:1162`, `:1170`; `src-tauri/src/pulls.rs`), asked for the fields under "How a request is known to be ready" and answering each as the host says it, a field the answer lacks as unknown and never as none; its call on the page's task host (`src/tasks/host.ts`) and the stand-in; and `src/tasks/pulls.ts` keeping for each request its last such read with the time it was made (`readAt`) and the time the app first saw that head commit with that update time (`headSince`, started again by a new head or a new update time), set only by this read and never by a list or by the note `src/code/Review.tsx` makes of a request it has just opened, and read through the same limit as `readPulls` (once for a request in `PULLS_MAX_AGE`, a failed read not tried again within it). Nothing else changes: `LanePull`'s `checks`, `review` and `conflict` stay as the lists say them, and no screen is drawn from it yet. Tests: a field missing from the answer reads as unknown, and an empty `reviewDecision` is carried as none; `UNKNOWN` mergeability and `UNSTABLE` are carried as the host said them; a skipped check counts as passed as `tasks.rs` counts it; `headSince` holds across reads of one head with one update time, and starts again on a new head and on a new update time with the head unchanged (a head that goes from A to B and back to A between two reads); a note sets no read; a second read inside the limit does not call the host and one outside it does; a request no list shows is read; GitLab's statuses; the Rust tests run in `src-tauri` | 251; the owner's word on Merge (open question 2) | Sonnet |
+| next | 251h. The shell applies the owner's rule to a merge asked from the owner's view (`docs/code-editor.md`, "The one button", "The shell asks the same question again"): `review_ask_merge` takes a mark, the head commit the app judged ready and, when it judged on an empty list of checks, the request's update time as that read said it (`src-tauri/src/lib.rs:1545`; `reviewMerge`, `src/sessions/host.tauri.ts:271`), kept in the merge's plan (`Plan::Merge`, `src-tauri/src/review.rs`), and `ask_merge` refuses a read that shows another head than the mark's, or another update time where the mark has one (`changed`), and a rebase on GitLab, whose merge command has no commit to match (`merge_argv`), with its own word; `run` finds the head and the update time again just before the merge; with the mark `view_argv` also asks GitHub for `reviewDecision` and `statusCheckRollup`, and `read_pull` counts as unable to merge `UNSTABLE`, a failed or pending check, `CHANGES_REQUESTED` and `REVIEW_REQUIRED` (an empty decision counts as none, and `BLOCKED` is refused there as it is today), in both of its reads (`ask_merge`, and `run` just before the merge), each refusal with its own word on the card in the owner's words, in the four dictionaries; a merge without the mark is read exactly as today, and the owner's view passes the mark and the developer's does not. Tests (Rust in `src-tauri`, with the stand-in `gh` that `review.rs`'s tests use, and the page's): each refusal under the mark at the ask and at the Yes (a request that fails after its ask was opened is refused and nothing merges), the same request passing without the mark, a missing field refused under the mark, an empty `reviewDecision` passing with `CLEAN` and refused with `BLOCKED`, an empty list of checks passing under the mark with the head and the update time unchanged, a changed head still refused, a head that went from A to B and back to A (the head the mark's, the update time later) refused at the ask and at the Yes, a push between the button appearing and the ask opening (the shell's read shows another head than the mark's) refused at the ask with nothing asked, a marked GitLab rebase refused with its own word, and the merge command of every other marked case carrying the head (`--match-head-commit` on GitHub for each method, `--sha` on GitLab for merge and squash); the mark passed from the owner's view only, and a switch of view after the ask leaving it as it was; each guard removed once to see its test fail | 251; the owner's word on Merge (open question 2) | Opus |

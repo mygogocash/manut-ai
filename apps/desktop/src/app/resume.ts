@@ -22,13 +22,46 @@ const MAX_CHATS = 20;
 const MAX_MESSAGES = 40;
 const MAX_TEXT = 4_000;
 const MAX_DRAFT = 20_000;
+/** The most a waiting issue lane's message may be for the snapshot to keep it: the longest template Settings keeps (16 KiB) around one
+ *  description (4 KiB), a title and a link is about 21,000 characters. A longer one (a template that repeats the description) is never
+ *  cut, since the agent would then be sent less than the person's template says: that lane is not kept as waiting. */
+export const MAX_QUEUED_FIRST = 24_000;
+/** The most all the waiting issue lanes' messages may come to together. The snapshot is one write shared by every session, and a write the
+ *  browser refuses for size leaves the older snapshot in place for all of them, so what the queue adds is bounded: about fifty lanes of the
+ *  longest default message, or ten of the longest custom one. The lanes past it come back as the plain drafts they were before item 259. */
+export const MAX_QUEUED_TOTAL = 240_000;
+const MAX_QUEUED_PLACE = 9_999;
 const SESSION_ID = /^s\d{1,9}$/;
+
+let flusher: (() => void) | null = null;
+/** The boot says how to write the snapshot at once, once it is live (`resumeBoot.ts`). */
+export const onResumeFlush = (write: (() => void) | null): void => {
+  flusher = write;
+};
+/** Write the snapshot now, ahead of its usual short delay. The queue of issue lanes calls it at the two moments a lane's wait ends, so a
+ *  crash in that short delay neither starts a lane twice nor revives one the person closed (item 259). A write that fails is tried
+ *  again by the next change, as every write is. */
+export const flushResume = (): void => {
+  try {
+    flusher?.();
+  } catch {
+    /* the next change writes it */
+  }
+};
 
 export interface SavedMsg {
   id: string;
   role: "user" | "assistant";
   text: string;
   ts: number;
+}
+
+/** An issue lane that was waiting for a place on this Mac when the app closed (item 259): the message its agent is sent first, the name the
+ *  lane takes once it starts, and its place in the queue (0 starts first). The message was masked before it was queued. */
+export interface SavedQueued {
+  first: string;
+  title: string;
+  place: number;
 }
 
 export interface SavedSession {
@@ -47,6 +80,12 @@ export interface SavedSession {
   daemonKept?: boolean;
   /** A New session chat that never started: it comes back as a draft and is never started by the restart. */
   draft?: boolean;
+  /** A draft that was an issue lane waiting for its place (item 259): it comes back waiting, in its place, and starts when one frees. */
+  queued?: SavedQueued;
+  /** An issue lane whose first turn was still running when the app closed, and which the terminal helper kept running (item 259): the
+   *  restart that takes it up again holds the place it held, so the issues waiting behind it do not start over this Mac's limit. Only
+   *  with `daemonKept`. */
+  placeHeld?: true;
   /** The terminal helper's name for the program its terminal ran, when the helper kept it (item 153f): the next page load takes
    *  that program up again when the helper still has it, and does what a restart always did when it does not. */
   daemon?: string;
@@ -164,6 +203,17 @@ function parseHelperOf(v: unknown): SavedSession["helperOf"] | null {
   return { lead, job, round, index };
 }
 
+/** A waiting issue lane's wait read back, or null: the message must fit what `MAX_QUEUED_FIRST` keeps and the place be a whole number,
+ *  else the lane comes back as the plain draft it was before item 259 rather than as a wait that would send something other than it said. */
+function parseQueued(v: unknown): SavedQueued | null {
+  if (!isObj(v)) return null;
+  const first = str(v.first, MAX_QUEUED_FIRST);
+  const title = str(v.title, 200);
+  const place = v.place;
+  if (!first?.trim() || !title || typeof place !== "number" || !Number.isInteger(place) || place < 0 || place > MAX_QUEUED_PLACE) return null;
+  return { first, title, place };
+}
+
 function parseSession(v: unknown): SavedSession | null {
   if (!isObj(v)) return null;
   const id = str(v.id, 12);
@@ -184,10 +234,15 @@ function parseSession(v: unknown): SavedSession | null {
   if (v.open === "chat" || v.open === "terminal") out.open = v.open;
   if (v.failed === true) out.failed = true;
   if (v.resumeFailed === true && v.running !== true) out.resumeFailed = true;
+  // a place is held only by a lane that ran and that the helper kept: anything else could never be taken up again (item 259)
+  if (v.placeHeld === true && v.running === true && v.daemonKept === true) out.placeHeld = true;
   if (v.used === true) out.used = true;
   if (v.draft === true) {
     out.draft = true;
     out.running = false;
+    // only a draft can be waiting: a lane that has started is never put back into the queue (item 259)
+    const queued = parseQueued(v.queued);
+    if (queued) out.queued = queued;
   }
   if (typeof v.exitCode === "number" || v.exitCode === null) out.exitCode = v.exitCode;
   const error = str(v.error, MAX_TEXT);

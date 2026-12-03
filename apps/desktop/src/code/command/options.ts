@@ -21,12 +21,15 @@ import { takesWord } from "./verdict";
  *  help (item 120): the program takes one only joined to it, never the next word. No value option takes a next word that
  *  starts with `-`: a program whose value is optional reads that word as an option of its own, and one whose value is
  *  required takes it as the value or refuses to start, so reading it as an option only ever asks more. */
-interface Known {
+export interface Known {
   flags?: string;
   values?: string;
   changes?: string;
   optional?: string;
   long1?: true;
+  /** Only the names written count (item 234): `--no-name` is not read as taking back a listed `--name`. The everyday reads'
+   *  lists (`reads.ts`) are written so, since a `--no-` word can be an option of its own (`git diff --no-index`). */
+  literal?: true;
 }
 
 const optKey = (w: string) => (w.startsWith("--") ? `--${w.slice(2).toLowerCase().replace(/[-_]/g, "")}` : w);
@@ -134,7 +137,25 @@ export const KNOWN: Record<string, Known> = {
  *  harmlessly, `change` when one changes files, `unknown` for any other (a program with no list knows none). With
  *  `handed`, words after `--` are read too, as the options of whatever the script runs. */
 export function knownOptions(key: string, args: readonly string[], handed = false): "change" | "unknown" | null {
-  const k = KNOWN[key] ?? {};
+  return optionsOf(KNOWN[key] ?? {}, args, handed);
+}
+
+/** The values the options `names` take in `args`, read as `optionsOf` reads them (item 234): joined by `=`, joined to a short
+ *  one (bundled after others too), or the next word, and "" for one that takes none there. A value is only ever looked at
+ *  for what it would make the program do (a template read from a file, a filter that prints the environment), so it is read
+ *  with the program's own list: a short option's value starts wherever that list says a letter takes one. */
+export function valuesOf(k: Known, args: readonly string[], names: string): string[] {
+  const want = setOf(names, k.long1);
+  const out: string[] = [];
+  optionsOf(k, args, false, (name, value) => {
+    if (want.has(name)) out.push(value);
+  });
+  return out;
+}
+
+/** `knownOptions` for a list given whole, which the everyday reads' lists (`reads.ts`) share with the checks' (item 234).
+ *  `seen` is told each option of `values` or `optional` it reads, by its name as the list writes it, and the value it takes. */
+export function optionsOf(k: Known, args: readonly string[], handed = false, seen?: (name: string, value: string) => void): "change" | "unknown" | null {
   const flags = setOf(k.flags, k.long1);
   const values = setOf(k.values, k.long1);
   const changes = setOf(k.changes, k.long1);
@@ -152,9 +173,12 @@ export function knownOptions(key: string, args: readonly string[], handed = fals
     if (!w.startsWith("-") || w === "-") continue;
     if (w.startsWith("--") || k.long1) {
       const n = optKey(`--${w.replace(/^--?/, "").split("=")[0]}`);
-      if (flags.has(n) || (n.startsWith("--no") && flags.has(`--${n.slice(4)}`))) continue;
+      if (flags.has(n) || (!k.literal && n.startsWith("--no") && flags.has(`--${n.slice(4)}`))) continue;
       if (values.has(n) || optional.has(n)) {
-        if (!w.includes("=") && takesNext(i, n)) i++;
+        const eq = w.indexOf("=");
+        if (eq >= 0) seen?.(n, w.slice(eq + 1));
+        else if (takesNext(i, n)) seen?.(n, args[++i]);
+        else seen?.(n, "");
         continue;
       }
       if (changes.has(n)) {
@@ -171,7 +195,9 @@ export function knownOptions(key: string, args: readonly string[], handed = fals
         continue;
       }
       if (values.has(c) || optional.has(c)) {
-        if (j === w.length - 1 && takesNext(i, c)) i++;
+        if (j < w.length - 1) seen?.(c, w.slice(j + 1));
+        else if (takesNext(i, c)) seen?.(c, args[++i]);
+        else seen?.(c, "");
         break;
       }
       return "unknown";

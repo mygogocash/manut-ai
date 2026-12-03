@@ -7,11 +7,13 @@
 // a runtime does not have is declared in its `RuntimeCapabilities`, not removed from here.
 
 import type { ConnectionOps } from "../runtime/connections";
+import type { ConsentOps } from "../runtime/consent";
 import type { GoogleOps } from "../runtime/google";
 import type { ArtifactOps } from "../runtime/artifacts";
 import type { MemoryOps } from "../runtime/memory";
 import type { MissionOps } from "../runtime/mission";
 import type { MakeShopOps } from "../runtime/makeShop";
+import type { OwnerCodeOps } from "../runtime/ownerCode";
 import type { PeopleOps } from "../runtime/people";
 import type { RoutineOps } from "../runtime/routines";
 import type { AgentRunSummary, CliAgent, CliAgentStatus, NodePr, RunDetail } from "./runs";
@@ -395,9 +397,10 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  own request id, so no op takes a param named `id` (accounts use `account`). Mission Control's ops (jobs, the activity
  *  log, Pause everyone) are declared in `src/runtime/mission.ts` and joined here, and so are the Customize page's (what the
  *  team knows, in `src/runtime/memory.ts`, its routines, in `src/runtime/routines.ts`, and its Connections tab, the shop's
- *  vault and outposts, in `src/runtime/connections.ts`; and Settings › People, the helpers around the shop, in
- *  `src/runtime/people.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, MakeShopOps, ArtifactOps {
+ *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
+ *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
+ *  owner's link code, in `src/runtime/ownerCode.ts`). */
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
@@ -748,10 +751,11 @@ export type ComputerAsk = {
 
 export type BridgeEvent =
   /** `helpers`: set by the app (never by an agent) on a lead lane's turn that starts with Helpers on (item 102e, src/jobs/). `reach`:
-   *  set by the app on a coding chat's turn that starts with chats on its "Kit may reach" list (item 102k). `since` (ms): when the work
-   *  this turn shows began, from a runtime that learns there is a turn only once its answer came (Connected's chat: the API answers
-   *  a message whole, and a refused message is no turn), so the line says how long the answer took, not "0s". */
-  | (EventBase & { event: "turn.start"; helpers?: true; reach?: true; since?: number })
+   *  set by the app on a coding chat's turn that starts with chats on its "Kit may reach" list (item 102k). `share`: set by the app on
+   *  a coding chat's turn that starts while sharing a file is offered there (item 246). `since` (ms): when the work this turn shows
+   *  began, from a runtime that learns there is a turn only once its answer came (Connected's chat: the API answers a message whole,
+   *  and a refused message is no turn), so the line says how long the answer took, not "0s". */
+  | (EventBase & { event: "turn.start"; helpers?: true; reach?: true; share?: true; since?: number })
   /** `retry`: the agent tries the turn again by itself (OmO's `auto_retry_start`); the line says which try. */
   | (EventBase & { event: "status"; text: string; retry?: { attempt: number; max: number } })
   /** The agent is thinking; `text` is what it thought, when the agent sends it (SESSIONS agents). */
