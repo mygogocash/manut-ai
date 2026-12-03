@@ -179,6 +179,10 @@ test("a held prompt is not recalled until it is sent; text the app puts in the b
   await expect(box).toHaveValue(injected);
   await box.press("ArrowDown");
   await expect(box).toHaveValue(injected);
+  // The box takes its caret to the end on the next frame after text the app put in it (the draft effect in
+  // chat/parts/Composer.tsx). A fill made before that frame selects all and has the selection collapsed under it, so it
+  // appends to the injected text instead of replacing it: wait the frame out.
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
   // once sent, it is history
   await box.fill("also keep the old timeout");
