@@ -161,9 +161,12 @@ export const DONE: ActivityContent = { status: "done", needsYou: 0, working: 0 }
 /// - `gone`, APNs's 410: its token is spent, and forgotten as the start token or the activity's.
 /// - `failed`, any other answer or no provider token to send it with: what the push settled is taken back, so the Mac's
 ///   counts, which it sends again on hearing `activity_failed`, try once more. An end gives its token back, with when its
-///   activity began, unless another activity token came meanwhile; an update needs nothing, as the next count updates.
-/// - Either way, a start that did not go no longer holds the next one back, if the hold is still this start's own.
-export function liveMissed(fields: LiveFields, push: LivePush, outcome: "gone" | "failed", sentAt: number): LiveFields {
+///   activity began, unless another activity token came meanwhile or the relay no longer counts it as ended; an update
+///   needs nothing, as the next count updates.
+/// - `unsent`, not sent because the device's registration changed while it waited: nothing is given back to a
+///   registration that did not decide it.
+/// - In all three, a start that did not go no longer holds the next one back, if the hold is still this start's own.
+export function liveMissed(fields: LiveFields, push: LivePush, outcome: "gone" | "failed" | "unsent", sentAt: number): LiveFields {
   const out: { -readonly [K in keyof LiveFields]: LiveFields[K] } = { ...fields };
   if (push.event === "start" && out.livePushed === sentAt) delete out.livePushed;
   if (outcome === "gone") {
@@ -176,7 +179,8 @@ export function liveMissed(fields: LiveFields, push: LivePush, outcome: "gone" |
     }
     return out;
   }
-  if (push.event === "end" && push.since !== undefined && out.liveToken === undefined) {
+  if (outcome === "failed" && push.event === "end" && push.since !== undefined && out.liveToken === undefined &&
+      (out.liveSpent ?? []).includes(push.token)) {
     out.liveToken = push.token;
     out.liveSince = push.since;
     const spent = (out.liveSpent ?? []).filter((t) => t !== push.token);

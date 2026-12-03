@@ -82,6 +82,9 @@ type Attachment = {
 /// live-activity.ts `LiveFields`): its tokens, which belong to the device token's environment, and when its activity began.
 type Device = { tokenHash: string; pushToken?: string; pushEnv?: string; webPush?: string } & LiveFields;
 type Devices = Record<string, Device>;
+/// One Live Activity push on its way (item 242): for which device, on which APNs host, and the device token it was decided
+/// for (`owner`), which it must still be when it goes; null for `revoke`'s end, whose device is already forgotten.
+type LiveOutgoing = LivePush & { id: string; env: ApnsEnvironment; owner: string | null };
 /// A clock hour (hours since 1970) and how many messages of one kind were taken in it: `pushes`, `hookAsks` (item 109a)
 /// and `activities` (item 242).
 type HourCount = { hour: number; count: number };
@@ -631,7 +634,7 @@ export class RelayObject extends DurableObject {
     const apns = apnsConfig(this.relayEnv);
     const now = nowSeconds();
     const end = apns !== null && apnsEnvironment(device.pushEnv) ? liveEndNow(liveFieldsOf(device), now) : null;
-    if (apns !== null && end !== null) await this.sendLive(apns, [{ ...end, id, env: device.pushEnv as ApnsEnvironment }], DONE, now);
+    if (apns !== null && end !== null) await this.sendLive(apns, [{ ...end, id, env: device.pushEnv as ApnsEnvironment, owner: null }], DONE, now);
   }
 
   /// Gives one of this Mac's devices a push address, or takes it away with `endpoint: null` (item 78d). Only a device
@@ -711,12 +714,12 @@ export class RelayObject extends DurableObject {
       return;
     }
     const now = nowSeconds();
-    const pushes: (LivePush & { id: string; env: ApnsEnvironment })[] = [];
+    const pushes: LiveOutgoing[] = [];
     for (const id of live) {
       const device = devices[id]!;
       const { fields, push } = liveStep(liveFieldsOf(device), content, now);
       devices[id] = withLive(device, fields);
-      if (push !== null) pushes.push({ ...push, id, env: device.pushEnv as ApnsEnvironment });
+      if (push !== null) pushes.push({ ...push, id, env: device.pushEnv as ApnsEnvironment, owner: device.pushToken as string });
     }
     // Kept before anything is sent, in the turn that read them: a count that arrives while these pushes are out reads
     // what this one decided, so one activity is never started twice.
@@ -727,15 +730,23 @@ export class RelayObject extends DurableObject {
   }
 
   /// Sends each Live Activity push with the one provider token its key's own object hands out, as `sendAlerts` does, and
-  /// says whether none failed. Without a provider token none goes. A push that did not go is settled by live-activity.ts
-  /// `liveMissed` if the device is still there: a token APNs says is gone (410) is spent and forgotten, and a start or an
-  /// end that failed is taken back, so the Mac's counts sent again try once more. A gone token is not a failure the Mac
-  /// is told of, since the app hands its tokens again at its next session.
-  private async sendLive(config: ApnsConfig, pushes: (LivePush & { id: string; env: ApnsEnvironment })[], content: ActivityContent,
-    now: number): Promise<boolean> {
+  /// says whether none failed. Without a provider token none goes.
+  ///
+  /// The devices are read again once the provider token is in hand, since the Mac may have unpaired a device, or taken
+  /// its token away or replaced it, while it came: a push goes only while the device still has the token it was decided
+  /// for (`owner`), so an unpaired phone, or one whose switch went off, is shown nothing more. `revoke`'s own end has no
+  /// owner, being for a device already forgotten, and goes.
+  ///
+  /// A push that did not go is settled by live-activity.ts `liveMissed` if the device is still there: a token APNs says is
+  /// gone (410) is spent and forgotten, and a start or an end that failed is taken back for the registration that decided
+  /// it, so the Mac's counts sent again try once more. Neither a gone token nor a push that was not sent is a failure the
+  /// Mac is told of: the app hands its tokens again at its next session, and a new registration has counts of its own.
+  private async sendLive(config: ApnsConfig, pushes: LiveOutgoing[], content: ActivityContent, now: number): Promise<boolean> {
     if (pushes.length === 0) return true;
     const bearer = await providerToken(this.relayEnv, config.keyId);
+    const paired = (await this.ctx.storage.get<Devices>("devices")) ?? {};
     const outcomes = await Promise.all(pushes.map(async (push) => {
+      if (push.owner !== null && paired[push.id]?.pushToken !== push.owner) return { ...push, outcome: "unsent" as const };
       const request = bearer === null ? null : liveActivityRequest(config, { token: push.token, env: push.env }, bearer, push.event, content, now, push.times);
       return { ...push, outcome: request === null ? ("failed" as const) : await sendApns(request) };
     }));
@@ -744,16 +755,17 @@ export class RelayObject extends DurableObject {
     // Read again: the Mac may have handed new tokens while the pushes were out.
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
     let changed = false;
-    for (const { id, outcome, ...push } of missed) {
+    for (const { id, outcome, owner, ...push } of missed) {
       const device = devices[id];
       if (device === undefined || outcome === "sent") continue;
-      const next = withLive(device, liveMissed(liveFieldsOf(device), push, outcome, now));
+      const settled = outcome === "failed" && owner !== null && device.pushToken !== owner ? "unsent" : outcome;
+      const next = withLive(device, liveMissed(liveFieldsOf(device), push, settled, now));
       if (sameDevice(device, next)) continue;
       devices[id] = next;
       changed = true;
     }
     if (changed) await this.ctx.storage.put("devices", devices);
-    return missed.every((o) => o.outcome === "gone");
+    return !missed.some((o) => o.outcome === "failed");
   }
 
   /// Wakes the devices the Mac names (all of its devices with a push address or an APNs token when it names none) with a

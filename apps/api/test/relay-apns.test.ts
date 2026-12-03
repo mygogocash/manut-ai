@@ -4,7 +4,7 @@ import { MAX_APNS_TOKEN as CHANNEL_MAX, MIN_APNS_TOKEN as CHANNEL_MIN, apnsToken
 import { PUSH_TITLE } from "../../web/src/app/swPush";
 import {
   ACTIVITY_ATTRIBUTES_TYPE, APNS_ALERT_TITLE, APNS_ORIGINS, LIVE_ALERT_KEYS, MAX_APNS_TOKEN, MIN_APNS_TOKEN, RENEW_AFTER_SECONDS,
-  apnsDeviceToken, liveActivityRequest, reuseToken,
+  apnsConfig, apnsDeviceToken, liveActivityRequest, reuseToken,
 } from "../src/apns";
 import {
   LIVE_LIMIT_SECONDS, type LiveFields, MAX_SPENT_TOKENS, activityContent, liveArrive, liveExpire, liveMissed, liveStep,
@@ -818,10 +818,15 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     const back = liveMissed(end.fields, end.push!, "failed", now + 100);
     expect(back).toEqual(running);
     expect(liveStep(back, done, now + 400).push).toMatchObject({ token: T, event: "end" });
-    // Not when another activity token came meanwhile; and an update that failed changes nothing.
+    // Not when another activity token came meanwhile, nor once the relay no longer counts it as ended (the Mac took the
+    // device's tokens away); and an update that failed changes nothing.
     const replaced: LiveFields = { ...end.fields, liveToken: U, liveSince: now + 150 };
     expect(liveMissed(replaced, end.push!, "failed", now + 100)).toEqual(replaced);
+    expect(liveMissed({ liveStart: S }, end.push!, "failed", now + 100)).toEqual({ liveStart: S });
     expect(liveMissed(running, { token: T, event: "update", times: { staleAt: now + 900 } }, "failed", now)).toEqual(running);
+    // One not sent because the device's registration changed gives nothing back, but a start's own hold still goes.
+    expect(liveMissed(end.fields, end.push!, "unsent", now + 100)).toEqual(end.fields);
+    expect(liveMissed(started.fields, started.push!, "unsent", now)).toEqual({ liveStart: S });
   });
 });
 
@@ -1036,6 +1041,68 @@ describe("the Live Activity through the relay", () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
     expect(JSON.parse(sent[0]!.body).aps.event).toBe("start");
+  });
+
+  it("sends nothing decided for a device unpaired, or whose token went or changed, while the provider token came", async () => {
+    const key = await apnsKey("LIVE242010");
+    const [phone, other] = [await newDevice(161), await newDevice(162)];
+    const { host, mac } = await macWith([phone, other]);
+    await turnOn(host.hostID, key);
+    const [token, activity] = [deviceToken(), deviceToken()];
+    await giveLive(mac, phone.device, token, { activity });
+    const all = apnsStandIn(() => 500);
+    // Only this test's own pushes count: its activity token is its own.
+    const sent = () => all.filter((r) => r.url.endsWith(`/3/device/${activity}`));
+    const now = nowSeconds();
+    // The relay's own sender, as `activity` calls it once it has decided: the interleaving itself cannot be timed from
+    // outside, so each case hands it what was decided before the registration changed.
+    const send = (owner: string | null, id = phone.device) => runInDurableObject(relayStub(host.hostID), (instance: RelayObject) =>
+      instance["sendLive"](apnsConfig(instance["relayEnv"])!, [{ token: activity, event: "update", times: { staleAt: now + 900 }, id, env: "sandbox", owner }],
+        activityContent(0, 1)!, now));
+    // Decided for a token the device no longer has, or for a device with none: nothing goes, and no failure is told.
+    expect(await send(deviceToken())).toBe(true);
+    expect(await send(token, other.device)).toBe(true);
+    expect(sent()).toEqual([]);
+    // Decided for the token it has, it goes, and the stand-in's 500 is a failure the Mac hears of.
+    expect(await send(token)).toBe(false);
+    expect(sent()).toHaveLength(1);
+    // Unpaired: `revoke` ends the running activity itself, with an end that has no owner, since the device is already
+    // forgotten; and nothing decided before goes any more.
+    mac.send({ t: "revoke", v: 1, id: phone.device });
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    expect(JSON.parse(sent()[1]!.body).aps.event).toBe("end");
+    expect(Object.keys((await stored(host.hostID)).devices!)).toEqual([other.device]);
+    expect(await send(token)).toBe(true);
+    expect(sent()).toHaveLength(2);
+    expect(await send(null)).toBe(false);
+    expect(sent()).toHaveLength(3);
+  });
+
+  it("gives a failed end back only to the registration that decided it", async () => {
+    const key = await apnsKey("LIVE242011");
+    const phone = await newDevice(163);
+    const { host, mac } = await macWith([phone]);
+    await turnOn(host.hostID, key);
+    const [token, activity, next] = [deviceToken(), deviceToken(), deviceToken()];
+    await giveLive(mac, phone.device, token, { activity });
+    let state: DurableObjectState | null = null;
+    await runInDurableObject(relayStub(host.hostID), (_instance, s) => {
+      state = s;
+    });
+    // While the end is out, the phone's registration changes (a new device token, as after a reinstall), and APNs fails
+    // the end.
+    apnsStandIn(async () => {
+      const devices = (await state!.storage.get<Record<string, StoredDevice>>("devices"))!;
+      devices[phone.device] = { ...devices[phone.device]!, pushToken: next };
+      await state!.storage.put("devices", devices);
+      return 500;
+    });
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
+    expect(await mac.next()).toEqual({ t: "error", v: 1, code: "activity_failed" });
+    const after = (await stored(host.hostID)).devices![phone.device]!;
+    expect(after.pushToken).toBe(next);
+    expect(after.liveToken).toBeUndefined();
+    expect(after.liveSpent).toEqual([activity]);
   });
 
   it("lets a start whose token APNs says is gone hold nothing back, so the app's next start token starts one", async () => {
