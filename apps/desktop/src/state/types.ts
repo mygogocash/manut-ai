@@ -32,6 +32,7 @@ import type {
 import type { ThreadRow } from "../threads/types";
 import type { HelpersAsk } from "../jobs/helperAsks";
 import type { BuddyAsk, ReachAsk } from "../jobs/reachAsks";
+import type { ShareAsk, ShareGone } from "../jobs/shareBlocks";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs";
 
@@ -90,6 +91,9 @@ export interface Turn {
   /** A coding chat's turn that started with chats on its "Kit may reach" list (item 102k, src/jobs/reachChats.ts): its reach blocks
    *  are the app's to read, so the chat hides them while the answer streams and takes them out of the answer it keeps. */
   reach?: true;
+  /** A coding chat's turn that started while sharing a file was offered there (item 246, src/jobs/shareChats.ts): its share block is
+   *  the app's to read, so the chat hides it while the answer streams and takes it out of the answer it keeps. */
+  share?: true;
 }
 
 /** One subagent of a fan-out, as its latest event left it. */
@@ -320,6 +324,21 @@ export type ReachAskItem = {
   thread?: string;
   error?: string;
 };
+/** A share card (item 246, src/jobs/ShareCards.tsx): a coding chat's agent asks the owner to publish one file of its lane as a public
+ *  link. It is the ask the Artifacts page opens (src/runtime/artifactAsks.ts), one approval settled once through approval-core, and
+ *  shows the file's whole text as the ask holds it. `done`: what became of it here (`yes` pressed, `no` pressed, `gone` taken back
+ *  unanswered, and `why`; `unknown` after a yes whose outcome is unclear); after a yes, the link's address (`url`, null while the API has none) or what went wrong (`error`). Never
+ *  saved: after a restart the card is gone, and its ask with it, so nothing of it is published. */
+export type ShareAskItem = {
+  kind: "shareAsk";
+  id: string;
+  ts: number;
+  ask: ShareAsk;
+  done?: "yes" | "no" | "gone" | "unknown";
+  why?: ShareGone;
+  url?: string | null;
+  error?: string;
+};
 /** A lead lane's helper rounds put back after a restart (item 102j-2, src/jobs/HelpersRestartCard.tsx): Land what they did and
  *  Report to Kit, each a press; what became of them is the sessions store's (`restartOf`). Never saved itself: the rounds are, and
  *  the card is made again from them at the next restart. */
@@ -338,7 +357,8 @@ export type ChatItem =
   | ThreadLinkItem
   | ThreadRouteItem
   | HelpersAskItem
-  | ReachAskItem;
+  | ReachAskItem
+  | ShareAskItem;
 export type TimelineItem = ChatItem;
 
 export interface Chat {
