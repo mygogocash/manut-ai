@@ -26,6 +26,7 @@ import { cn } from "./ja/cn";
 import { codevisit } from "./ja/codevisit";
 import { computer } from "./ja/computer";
 import { conn } from "./ja/conn";
+import { consent } from "./ja/consent";
 import { cont } from "./ja/cont";
 import { copy } from "./ja/copy";
 import { ctl } from "./ja/ctl";
@@ -206,6 +207,7 @@ export const ja: Record<Key, string> = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,

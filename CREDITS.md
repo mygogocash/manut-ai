@@ -345,3 +345,11 @@ in a program's output, since `screencap` can print a warning around its picture;
 (`apps/server/src/device/DeviceActions.ts`) as `shell_word`, which quotes a word for the device's shell that `adb shell`
 hands it unquoted. Nothing else of T3 Code's device code was taken; its iPhone input helper (`serve-sim`) was read and left
 out. The T3 Code notice in `apps/desktop/THIRD_PARTY_NOTICES.md` names both.
+
+Item 234 (the everyday reads on option allow-lists, `apps/desktop/src/code/command/reads.ts`) takes no code. helm (Apache-2.0,
+`helm/helm` at `54a8b35` and its `release-3.22` branch at `d6c1a0e`) was read for which options its reads take and what
+each does, since helm is not installed on the Mac that built the lists: its flag definitions (`pkg/cli/environment.go`,
+`pkg/cmd/flags.go`, `install.go`, `template.go`, `lint.go`, `list.go`, `status.go`) and the name template's functions
+(`pkg/action/install.go`, against `pkg/engine/funcs.go`). gh's `--jq` is read as gojq with the environment loaded, from
+the symbols of go-gh's `pkg/jq` and gojq's `WithEnvironLoader` in the gh 2.103.3 binary. The other programs' lists come from
+their own manuals and `--help` as installed.
