@@ -13,7 +13,9 @@
 //   stop      stop the chat's running turn
 //   notify    this phone's push address, or null to take it away (item 78d): the relay may then wake this same phone
 //             with a push that carries nothing. It needs no passkey: it acts on nothing of the Mac's and reaches no one
-//             but the phone that asked, and only an address on a known push service is taken (`push_address`).
+//             but the phone that asked, and only an address on a known push service is taken (`push_address`). The
+//             iPhone app sends its APNs device token with its environment instead (`apns`, item 241), taken only by the
+//             relay's own rule (`push_token`).
 //   status    selected machine state and agent readiness, with no paths or credentials
 //   projects  known project ids and their cross-machine identity, with Work
 //   start     an ordinary Ask-mode lane through openLane and the shared waiting list, with Work
@@ -47,6 +49,7 @@
 //                  {"t":"reply","id",chat,ask,revision,"answer":<text>} or with "answers":{<question id>:<text or null>}
 //                  for an interview, then again with the same answer and "passkey":<passkey answer>
 //                  {"t":"notify","id","endpoint":<push address or null>}
+//                  {"t":"notify","id","apns":{"token":<lower-case hex>,"env":"sandbox"|"production"} or null}
 //                  where a passkey answer is {challengeId,credentialId,clientDataJSON,authenticatorData,signature}
 //                  (base64url, challengeId being the challenge's nonce)
 //   Mac -> phone   {"t":"chats","id",chats} | {"t":"chat","id",view,cursor} | {"t":"events","id",chat,events,cursor}
@@ -96,6 +99,20 @@ const MOVE_FIELDS: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> =
  *  is passed on by its own name. */
 export type Refusal = string;
 
+/** What a phone's `notify` asks the Mac to keep, read but not yet checked: a push address (item 78d), or the iPhone app's
+ *  APNs device token and environment (item 241), which the host checks by the relay's own rules. */
+export type NotifyTarget = string | { readonly token: string; readonly env: string };
+
+/** A `notify` request's target: its `apns` when it names one, otherwise its `endpoint`; undefined when it cannot be read. */
+function notifyTarget(request: Message): NotifyTarget | null | undefined {
+  const { endpoint, apns } = request;
+  if (apns === undefined) return endpoint === null || typeof endpoint === "string" ? endpoint : undefined;
+  if (apns === null) return null;
+  if (typeof apns !== "object" || Array.isArray(apns)) return undefined;
+  const { token, env } = apns as Record<string, unknown>;
+  return typeof token === "string" && typeof env === "string" ? { token, env } : undefined;
+}
+
 /** What the Mac does for a phone, each through the same store action its own buttons use (fromStore.ts). Each answers
  *  null once the runtime took it, or a reason. */
 export interface MacActions {
@@ -132,9 +149,9 @@ export interface ServeDeps {
   readonly journal?: EventJournal<ChatEvent>;
   /** The revisions and what each phone was shown, kept by the RemoteMac across this server's life (project.ts). */
   readonly projector?: Projector;
-  /** Keeps a device's push address, or forgets it with null (item 78d, host.ts); null when taken, otherwise why not.
-   *  Without it `notify` is not offered. */
-  notify?(deviceId: string, endpoint: string | null): Refusal | null;
+  /** Keeps a device's push address or APNs target, or forgets it with null (items 78d and 241, host.ts); null when taken,
+   *  otherwise why not. Without it `notify` is not offered. */
+  notify?(deviceId: string, target: NotifyTarget | null): Refusal | null;
   readonly work?: MachineWork;
   readonly terminals?: MachineTerminals;
   readonly views?: MachineViews;
@@ -737,14 +754,16 @@ export class Server {
     return covers(grant, rule) ? null : "level";
   }
 
-  /** This phone's push address, or null to take it away: only ever for the device the channel proved. */
+  /** This phone's push address, or its APNs token with `apns` (item 241), or null to take either away: only ever for the
+   *  device the channel proved. A Mac from before item 241 reads no `apns` and answers such a request `malformed`, which
+   *  the phone reads as a Mac to update. */
   #notify(deviceId: string, id: number, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Message[] {
-    const endpoint = request.endpoint;
-    if (endpoint !== null && typeof endpoint !== "string") return refuse("malformed");
+    const target = notifyTarget(request);
+    if (target === undefined) return refuse("malformed");
     if (!this.#deps.notify) return refuse("not_offered");
     const may = this.#mayAct(deviceId, rule);
     if (may !== null) return refuse(may);
-    const why = this.#deps.notify(deviceId, endpoint);
+    const why = this.#deps.notify(deviceId, target);
     return why === null ? [{ t: "done", id }] : refuse(why);
   }
 

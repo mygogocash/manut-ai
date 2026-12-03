@@ -22,7 +22,7 @@
 // "Your Mac needs you" (item 78d, push.ts): a phone's `notify` keeps its push address here and hands it to the relay; when
 // the store changes and an ask opened that no paired phone has a session to see, the relay is asked to wake the phones
 // with an address (at most once an ask, never twice within two minutes). Unpair forgets the address, and the relay's
-// `revoke` deletes it there.
+// `revoke` deletes it there. The iPhone app's APNs token (item 241) is kept and handed over the same way, as `pushToken`.
 //
 // Webhook addresses (item 109, workflows/hooks.ts) ride the relay's link: at every `ready` the relay lists the addresses it
 // keeps, and one the workflows no longer keep is let go (`unhook`), as Unpair revokes a phone the relay still lists. Each
@@ -37,6 +37,7 @@ import {
   type RelyingParty,
   DecisionChallenges,
   acceptSession,
+  apnsTargetOk,
   pushAddressOk,
 } from "@manut/remote-channel";
 import { DESKTOP_NAME } from "@manut/machine-client";
@@ -47,9 +48,9 @@ import { PairingDoor, type PairingView } from "./pairing";
 import { DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
 import { Projector, askBinding } from "./project";
-import { type PushStore, PushPlan, memoryPushStore } from "./push";
+import { type PushStore, type PushTarget, PushPlan, memoryPushStore, sameTarget } from "./push";
 import { askTold, toldReady } from "../lib/askTold";
-import { type ChatSources, type MacActions, Server } from "./serve";
+import { type ChatSources, type MacActions, type NotifyTarget, Server } from "./serve";
 import type { MachineViews } from "./views";
 import type { MachineSimulators } from "./simulators";
 import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
@@ -471,7 +472,7 @@ export class RemoteMac {
           }
           this.#changed();
         },
-        onPushGone: (device) => this.#pushGone(device),
+        onPushGone: (device, kind) => this.#pushGone(device, kind),
         onHooks: (ids) => this.#onHooks(ids),
         onDelivery: (delivery) => this.#onDelivery(relay, delivery),
         onHookAnswer: (id, answer, ask) => this.#onHookAnswer(id, answer, ask),
@@ -484,11 +485,15 @@ export class RemoteMac {
     this.#link = link;
     this.#rpOrigin = rp.origin;
     for (const [id, hash] of vault.tokenHashes()) link.allowDevice(id, hash);
-    // Each paired phone's push address goes to the relay with its device; an address of a phone no longer paired goes.
+    // Each paired phone's push address or APNs token goes to the relay with its device; that of a phone no longer paired
+    // goes.
     const book = this.#pushes.read();
     for (const id of Object.keys(book)) if (!vault.has(id)) delete book[id];
     this.#pushes.write(book);
-    for (const [id, endpoint] of Object.entries(book)) link.setWebPush(id, endpoint);
+    for (const [id, target] of Object.entries(book)) {
+      if (typeof target === "string") link.setWebPush(id, target);
+      else link.setApnsToken(id, target);
+    }
     // Asks open as the switch turns on are not pushed for: the person is at the Mac.
     this.#pushPlan.seed(this.#openAsks());
     this.#server = new Server({
@@ -837,27 +842,51 @@ export class RemoteMac {
     if (this.#pushPlan.consider(this.#openAsks(), this.#deps.now(), canPush)) link.push(devices);
   }
 
-  /** A phone's `notify` (serve.ts): its push address, kept and handed to the relay, or forgotten with null. Only an
-   *  address on a known push service is taken, the same rule the relay checks. */
-  #notify(deviceId: string, endpoint: string | null): string | null {
+  /** A phone's `notify` (serve.ts): its push address, or the iPhone app's APNs token and environment (item 241), kept and
+   *  handed to the relay, or forgotten with null. Each is taken only by the rule the relay checks: an address on a known
+   *  push service, a token of lower-case hex for sandbox or production. */
+  #notify(deviceId: string, target: NotifyTarget | null): string | null {
     if (!this.#vault?.has(deviceId)) return "unknown_device";
-    if (endpoint !== null && !pushAddressOk(endpoint)) return "push_address";
+    let next: PushTarget | null = null;
+    if (typeof target === "string") {
+      if (!pushAddressOk(target)) return "push_address";
+      next = target;
+    } else if (target !== null) {
+      if (!apnsTargetOk(target)) return "push_token";
+      next = { token: target.token, env: target.env };
+    }
     const book = this.#pushes.read();
-    if ((book[deviceId] ?? null) !== endpoint) {
-      if (endpoint === null) delete book[deviceId];
-      else book[deviceId] = endpoint;
+    const before = book[deviceId] ?? null;
+    if (!sameTarget(before, next)) {
+      if (next === null) delete book[deviceId];
+      else book[deviceId] = next;
       this.#pushes.write(book);
-      this.#link?.setWebPush(deviceId, endpoint);
+      this.#tellRelay(deviceId, before, next);
       this.#changed();
     }
     return null;
   }
 
-  /** The relay forgot a phone's push address because its push service said it is gone: forgotten here too. The phone
-   *  sends a new one at its next session if it still has notifications on. */
-  #pushGone(deviceId: string): void {
-    this.#forgetPush(deviceId);
-    this.#link?.setWebPush(deviceId, null);
+  /** Hands the relay a phone's new target: an address as `webpush`, a token as `pushToken`; the kind it had before is taken
+   *  away there when the phone moved from one to the other. */
+  #tellRelay(deviceId: string, before: PushTarget | null, next: PushTarget | null): void {
+    const link = this.#link;
+    if (!link) return;
+    const apns = (target: PushTarget | null) => target !== null && typeof target !== "string";
+    if (typeof before === "string" && typeof next !== "string") link.setWebPush(deviceId, null);
+    if (apns(before) && !apns(next)) link.setApnsToken(deviceId, null);
+    if (typeof next === "string") link.setWebPush(deviceId, next);
+    else if (next !== null) link.setApnsToken(deviceId, next);
+  }
+
+  /** The relay forgot a phone's push address because its push service said it is gone, or its APNs token because APNs
+   *  said it is no longer active (item 241): forgotten here too, unless the phone has the other kind now. The phone sends
+   *  a new one at its next session if it still has notifications on. */
+  #pushGone(deviceId: string, kind: "webpush" | "pushToken"): void {
+    const target = this.#pushes.read()[deviceId];
+    if (target !== undefined && (typeof target === "string") === (kind === "webpush")) this.#forgetPush(deviceId);
+    if (kind === "webpush") this.#link?.setWebPush(deviceId, null);
+    else this.#link?.setApnsToken(deviceId, null);
   }
 
   #forgetPush(deviceId: string): void {

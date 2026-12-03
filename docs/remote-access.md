@@ -341,6 +341,54 @@ push key is unset; the owner chose to turn it on in dev only):
   allow `*.push.apple.com`; only `web.push.apple.com` is taken, the host Safari's subscriptions are on, and an Apple
   subscription on another host would be refused as `push_address`.
 
+**What building 241 added** (push to the iPhone app through APNs, 3 Dec 2026, for the store app of item 240; built so
+it sends nothing until the owner puts in an APNs key and turns `APNS_ENABLED` on; every call is in
+`docs/decisions/241-iphone-push.md`):
+
+- **The phone** (`packages/machine-client/src/notify.ts`, `remote.ts`, `live.ts`). The app's own notifications are a
+  seam, `NativePush` (`current`, `register`, `unregister`), which item 240's Swift part fills and passes to
+  `liveBackend` as `nativePush`. Where it is given, the same switch, "Tell me when my Mac needs me", uses it in place
+  of the browser's push, offered while the health answer's `apns` is `"on"`. The tap asks iOS's permission before
+  anything awaits and registers with Apple; the device token and the environment the build was signed for (`sandbox`
+  or `production`) go to the Mac inside the channel, as `notify` with `apns`, never to the API. A token the relay would
+  not take, one the Mac refuses (`push_token`), and one a Mac from before 241 cannot keep (it answers `malformed`, and
+  the phone says to update the Mac) are unregistered at once. At every session the phone tells the Mac its token as it
+  is now. Turning it off, and Forget this Mac, unregister, and the Mac hears `endpoint: null`, which takes either kind
+  away.
+- **The Mac** (`apps/desktop/src/remote/push.ts`, `serve.ts`, `host.ts`, `link.ts`, `roads.ts`). `notify` with `apns`
+  keeps the token and its environment in the same store as addresses (`manut.remote.push`), one target a device, by the
+  package's `apnsTargetOk`, and hands it to the relay as `pushToken`, now and at every `ready`; a device that changes
+  kind has the other kind cleared at the relay. The relay's `pushToken` with no token forgets it. Unpair forgets it,
+  and the relay's `revoke` deletes it there.
+- **The relay** (`apps/api/src/apns.ts`, `apns-token-object.ts`, `relay-object.ts`). `pushToken` is taken only from the
+  Mac's socket and only for a device that Mac registered, only as lower-case hex of 32 to 255 bytes with `sandbox` or
+  `production` (anything else answers `push_token` and keeps nothing), and is stored beside the device's token hash
+  whatever the switch says. `push` now also sends each named device with a token, in the same call as Web Push and
+  counted once against the same 30 an hour, an alert to its own environment's host: `POST /3/device/<token>` with
+  `apns-push-type: alert`, `apns-topic` the app's bundle id, priority 10, `apns-expiration` an hour on,
+  `apns-collapse-id: manut-mac`, and the body `{"aps":{"alert":{"title":"Your Mac needs you"},"sound":"default"}}`
+  and nothing more. Its `authorization` is a provider token (ES256 signed with WebCrypto; `kid` the key id, `iss` the
+  Team ID, `iat`) that one Durable Object a key, `ApnsTokenObject`, signs and hands to every relay until it is 40
+  minutes old, so Apple never sees it change more often than every 20 minutes or used past its hour; it keeps the
+  token, its time, the ids and the key's public half, never the key. A 410 forgets the token if it is still the
+  device's and tells the Mac `pushToken` with `token: null`; any other answer keeps it. The public health answer says
+  `apns: "on"` while the relay is on, every APNs setting is set and the key is a P-256 one. `liveActivityRequest`
+  shapes a Live Activity's update or end (status words and counts only) for item 242; nothing sends one yet.
+- **Tested.** In workerd (`apps/api/test/relay-apns.test.ts`, 19 tests, Apple a stand-in on the global fetch):
+  `pushToken` kept, replaced, removed, refused and revoked; alerts with their headers, body and expiry to each token's
+  own host, beside Web Push in one `push`; the bearer verified with the test's own key; a 410 forgetting the token and
+  telling the Mac, but not a token the Mac changed meanwhile; 400, 403 and 500 keeping it; the switch off or any setting
+  missing sending and counting nothing; the provider token reused until 40 minutes and signed again after, signed again
+  for a new key under the same id, one for three relays at once, and nothing but the token kept. Through the real relay
+  (`remote-phone.test.ts`), with a stand-in for the Swift side: the token crosses sealed from the phone, the only message
+  that carries it readable is the Mac's own `pushToken`, the relay keeps it, and with the switch on a new ask reaches
+  the stand-in Apple as the alert alone. The phone's `macNotify.test.ts`, the Mac's `push.test.ts`, `serve.test.ts`,
+  `link.test.ts` and `roads.test.ts`, and the channel package's `push.test.ts`. Mutation checks: 12 on the relay (the
+  token's renewal and the 410 path among them) and 8 on the phone, every one caught.
+- **Not observed.** Nothing has been sent to Apple. A Worker on this Mac speaks HTTP/1.1 alone and Apple takes HTTP/2
+  alone, while Cloudflare's edge speaks HTTP/2 to Apple (GoSpark's spike B0, in the decisions file). The first real
+  alert needs the owner's key, `APNS_ENABLED` in dev, the deployed dev Worker and item 240's app on an iPhone.
+
 **What only a real phone shows, and what the owner should try** (with the dev relay on, which is the owner's call):
 
 1. On the iPhone, open `https://dev.manut.xyz/app/` in Safari, Share, Add to Home Screen, and open Manut AI from the Home
@@ -743,6 +791,7 @@ documented signing, until the owner names the one the shops use.
 | 78b | The Mac side and Settings, Sharing and access: consent, the QR code, the Allow card, the phone list, Unpair; tested against a fake socket, and through the real relay object in the API's tests, where no readable text may cross | Nothing |
 | 78c | The phone's Your Mac tab, with catch-up from the journal and the greyed view; two browsers against a local relay | The dev relay turned on, and a real iPhone check |
 | 78d | A push with no content ("Your Mac needs you") when an ask opens and no phone is connected. Built (above), on in dev only (the owner, 27 Nov 2026) | The lead makes the push key as Wrangler secrets and turns the dev relay on; the owner tries it on an iPhone from the Home Screen |
+| 241 | Push to the iPhone app through APNs, for the store app (item 240). Built (above), sending nothing until the owner's switch | The owner's APNs key as three secrets (`docs/turning-on.md`), then `APNS_ENABLED` in dev; item 240's app on an iPhone |
 | 78f | The Tailscale road. First the read-only `tailscale.rs` and Settings' four states, tested with a stand-in CLI whose call log shows only `status --json`. Then `remote_door.rs`, the serve entry, the phone's second road and the 1.5 second race | The first part, nothing. The door: a tailnet, an iPhone and an Android phone |
 
 ## What the owner decides or provides
@@ -764,7 +813,8 @@ documented signing, until the owner names the one the shops use.
 - **Words:** the consent notice and the privacy policy's lines, naming the business that runs the relay. The relay
   forgets a Mac 30 days after it last saw it.
 - **Push key:** one key pair for Web Push, made by us and kept as a Wrangler secret. No outside account.
-- **Apple:** nothing for this version. Web Push works on iOS 16.4 and later from the Home Screen.
+- **Apple:** nothing for this version. Web Push works on iOS 16.4 and later from the Home Screen. The store app's push
+  (item 241) needs an APNs key from the business's developer account (`docs/turning-on.md`).
 - **Webhooks (item 109):** turning `HOOKS_ENABLED` on beside the relay, in dev first; and, if a payment should start a
   workflow, which payment service the shops use (Stripe is built because its signing is documented; payments stay
   parked, item 189).

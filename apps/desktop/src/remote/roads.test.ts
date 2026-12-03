@@ -83,4 +83,27 @@ describe("the phone's roads", () => {
     expect(heard.at(-1)).toBe("close 1 closed");
     expect(log.at(-1)).toBe("relay stop");
   });
+
+  it("gives the iPhone app's APNs token to the road that pushes, and to one added later, until its device goes (item 241)", () => {
+    const { roads, log } = make();
+    const relay = (name: string): Road => ({
+      ...fakeRoad(name, log),
+      setApnsToken: (id, target) => log.push(`${name} apns ${id} ${target === null ? "none" : `${target.token.slice(0, 4)} ${target.env}`}`),
+    });
+    roads.setRoad("door", fakeRoad("door", log));
+    roads.setRoad("relay", relay("relay"));
+    roads.setApnsToken("D1", { token: "a1".repeat(32), env: "sandbox" });
+    roads.setApnsToken("D2", { token: "b2".repeat(32), env: "production" });
+    roads.setApnsToken("D2", null);
+    // A relay road put in place of the first hears the token still wanted, and nothing of the one taken away.
+    roads.setRoad("relay", relay("relay2"));
+    roads.revokeDevice("D1");
+    roads.setRoad("relay", relay("relay3"));
+    expect(log.filter((line) => line.includes(" apns "))).toEqual([
+      "relay apns D1 a1a1 sandbox",
+      "relay apns D2 b2b2 production",
+      "relay apns D2 none",
+      "relay2 apns D1 a1a1 sandbox",
+    ]);
+  });
 });

@@ -1,5 +1,5 @@
-import { SELF } from "cloudflare:test";
-import { answerOption, readPairingLink } from "@manut/remote-channel";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
+import { type ApnsTarget, answerOption, readPairingLink } from "@manut/remote-channel";
 import { describe, expect, it, vi } from "vitest";
 import { RemoteMac } from "../../desktop/src/remote/host";
 import { memoryKeyring } from "../../desktop/src/remote/keys";
@@ -113,6 +113,13 @@ async function dialAs(hostId: string, device: string, token: string): Promise<st
   const result = await answer;
   socket.close(1000, "");
   return result;
+}
+
+/// The owner's APNs settings as a deploy gives them (item 241), with a P-256 key made for the test in the form `.p8` holds.
+async function apnsSettings(): Promise<Record<string, string>> {
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const body = new Uint8Array((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer);
+  return { APNS_ENABLED: "1", APNS_KEY: btoa(String.fromCharCode(...body)), APNS_KEY_ID: "E2E241TEST", APNS_TEAM_ID: "TEAM241TST", APNS_TOPIC: "xyz.manut.ios" };
 }
 
 /// The browser's passkey, as the desktop's stand-in authenticator makes it; `cancelFirst` closes the first prompt.
@@ -508,6 +515,92 @@ describe("the phone and the Mac through the real relay", () => {
     expect(JSON.parse(pushes()[0]!.data as string)).toEqual({ t: "push", v: 1, kind: "decision", devices: [mac.snapshot().phones[0]!.id] });
     expect(pushes()[0]!.data).not.toContain("Refund");
     mac.turnOff();
+  }, 30_000);
+
+  it("in the iPhone app, the APNs token reaches the Mac inside the channel, the relay only from the Mac, and Apple only from the relay (item 241)", async () => {
+    const carried: Carried[] = [];
+    const { mac, chats } = await macOnRelay(carried);
+    const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
+    const calls: string[] = [];
+    let current: ApnsTarget | null = null;
+    const phone = new MacRemote(
+      liveBackend({
+        origin: ORIGIN,
+        connect: (url) => socketTo(new URL(url.replace(/^wss:/, "https:")).pathname, "phone", carried),
+        vault: memoryVault(),
+        passkeys: standInPasskeys(new TestAuthenticator(0xd5)),
+        relay: async () => "on",
+        apns: async () => true,
+        // Item 240's Swift side, as a stand-in: iOS's permission and Apple's registration answer at once.
+        nativePush: {
+          current: async () => current,
+          register: async () => {
+            calls.push("register");
+            current = { token, env: "sandbox" };
+            return { ok: true, target: current };
+          },
+          unregister: async () => {
+            calls.push("unregister");
+            current = null;
+          },
+        },
+        name: NAME,
+        label: "Your Mac",
+      }),
+    );
+    await phone.start();
+    await pairThrough(mac, phone);
+    await vi.waitFor(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
+    expect(paired(phone.view)!.notify).toMatchObject({ offered: "yes", on: false });
+    const from = carried.length;
+    await phone.notifyOn();
+    expect(calls).toEqual(["register"]);
+    expect(paired(phone.view)!.notify).toMatchObject({ on: true, note: null });
+    await vi.waitFor(() => expect(mac.snapshot().phones[0]?.push).toBe(true), { timeout: 5_000 });
+    const id = mac.snapshot().phones[0]!.id;
+    // The token crossed the relay sealed from the phone: the only message that carries it in the clear is the Mac's own
+    // `pushToken` to its relay, which keeps it beside the device.
+    const needle = new TextEncoder().encode(token);
+    const clear = carried.slice(from).filter((c) => (typeof c.data === "string" ? c.data.includes(token) : contains(c.data, needle)));
+    expect(clear.map((c) => ({ side: c.side, way: c.way, message: JSON.parse(c.data as string) as unknown }))).toEqual([
+      { side: "mac", way: "sent", message: { t: "pushToken", v: 1, id, token, env: "sandbox" } },
+    ]);
+    const relay = env.RELAY.get(env.RELAY.idFromName(`relay:${mac.hostId!}`));
+    const kept = () => runInDurableObject(relay, async (_object, state) => (await state.storage.get<Record<string, Record<string, unknown>>>("devices"))?.[id]);
+    await vi.waitFor(async () => expect(await kept()).toMatchObject({ pushToken: token, pushEnv: "sandbox" }), { timeout: 5_000 });
+
+    // The owner's switch and key, as a deploy gives them to the relay and to the key's signing object; Apple is a
+    // stand-in on the global fetch, and anything else goes where it was going.
+    const settings = await apnsSettings();
+    for (const stub of [relay, env.APNS_TOKEN.get(env.APNS_TOKEN.idFromName(`apns:${settings.APNS_KEY_ID!}`))]) {
+      await runInDurableObject(stub, (object) => {
+        const held = object as unknown as { env: Record<string, unknown> };
+        held.env = { ...held.env, ...settings };
+      });
+    }
+    const real = globalThis.fetch;
+    const apple: { url: string; body: string }[] = [];
+    const standIn = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).hostname !== "api.sandbox.push.apple.com") return real(input, init);
+      apple.push({ url: request.url, body: await request.text() });
+      return new Response(null, { status: 200 });
+    });
+    try {
+      // The phone goes away; a new ask opens on the Mac, whose relay wakes the app through APNs with no word of the ask.
+      phone.dispose();
+      await vi.waitFor(() => expect(mac.snapshot().phones[0]?.connected).toBe(false), { timeout: 5_000 });
+      const ask: SourceApproval = { kind: "approval", id: "req-10", ts: 1_800_000_950, open: true, title: "Refund an order", command: "refund --order 10", choices: ["once", "deny"] };
+      chats.update("buddy", (items) => [...items, ask]);
+      mac.publish();
+      await vi.waitFor(() => expect(apple).toHaveLength(1), { timeout: 5_000 });
+      expect(apple[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${token}`);
+      expect(JSON.parse(apple[0]!.body)).toEqual({ aps: { alert: { title: "Your Mac needs you" }, sound: "default" } });
+      expect(apple[0]!.body).not.toContain("Refund");
+    } finally {
+      standIn.mockRestore();
+      mac.turnOff();
+    }
   }, 30_000);
 
   it("refuses a code the relay no longer has, after the Mac cancelled it", async () => {

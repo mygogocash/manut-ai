@@ -79,8 +79,9 @@ export function isAuthorizationCode(value: unknown): value is string {
   return typeof value === "string" && CODE_SHAPE.test(value);
 }
 
-/// The private key's PKCS #8 body from the `.p8` text or from its base64 alone, or null when it is neither.
-function pkcs8(text: string): Uint8Array | null {
+/// The private key's PKCS #8 body from the `.p8` text or from its base64 alone, or null when it is neither. The APNs key
+/// (apns.ts, item 241) is a `.p8` from the same developer account, read the same way.
+export function pkcs8(text: string): Uint8Array | null {
   const body = text.replace(/-----(BEGIN|END) PRIVATE KEY-----/g, "").replace(/\s+/g, "");
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return null;
   try {
