@@ -2,7 +2,6 @@ import type { dev as en } from "../en/dev";
 
 export const dev: Record<keyof typeof en, string> = {
   "dev.runtime": "런타임",
-  "dev.runtimeHint": "연습은 앱 안의 데모 팀으로 돌아가며 실제 가게 데이터를 보여 주지 않아요. 연결은 Manut AI API에서 한 가게의 작업을 읽고 나를 기다리는 요청에 답해요. 그 밖에는 아무것도 바꾸지 않아요.",
   "dev.practice": "연습",
   "dev.connected": "연결",
   "dev.origin": "API 주소",
@@ -63,7 +62,7 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.mail.ended": "이 코드는 끝났어요. 새 코드를 받으세요.",
   "dev.mail.wait": "이 주소로 보낸 코드가 너무 많아요. {time} 뒤에 다시 해 보세요.",
   "dev.mail.badAddress": "name@example.com처럼 이메일 주소를 입력하세요.",
-  "dev.mail.fail.not_configured": "이메일 로그인은 아직 켜져 있지 않아요. 지금은 위의 연습을 쓰거나 아래에서 Apple로 로그인하세요.",
+  "dev.mail.fail.not_configured": "이메일 로그인은 아직 켜져 있지 않아요. 지금은 연습을 쓰세요.",
   "dev.mail.fail.invalid_request": "API가 그 주소나 코드를 받아들이지 않았어요. 확인하고 다시 해 보세요.",
   "dev.mail.min.one": "1분",
   "dev.mail.min.many": "{n}분",

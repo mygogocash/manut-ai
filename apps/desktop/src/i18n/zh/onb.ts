@@ -6,7 +6,8 @@ export const onb: Record<keyof typeof en, string> = {
 
   "onb.welcome.tagline": "一款桌面应用，为你的店铺带来 AI 助手、AI 团队和 AI 代码编辑器。",
   "onb.welcome.continue": "在这台电脑上继续",
-  "onb.welcome.later": "登录功能以后推出。在此之前，你设置的一切都保存在这台电脑上。",
+  "onb.welcome.stays": "你在这里设置的一切都保存在这台电脑上。",
+  "onb.welcome.noApi": "这台电脑还没有设置登录。目前请先试试「练习」。",
   "onb.welcome.promise": "在你批准之前，不会发送、发帖或付款。",
   "onb.steps": "设置步骤",
   "onb.step.shop": "你的店铺",

@@ -49,9 +49,18 @@ function draw(over: Partial<DeveloperViewProps> = {}) {
 afterEach(() => setLang("en"));
 
 describe("Settings › Developer", () => {
-  it("offers Practice and Connected, Practice chosen by default, and says what each does", () => {
+  it("offers Practice and Connected, Practice chosen by default, and says what each means for the shop in an owner's words", () => {
     const html = draw();
-    expect(words(html)).toContain("Practice runs a demo team inside the app and never shows real shop data.");
+    // item 231: one line each, the same lines as the first run's Welcome and Settings › General say (SignInPanel.tsx)
+    expect(words(html)).toContain("Practice A sample shop to try the app on this computer. Nothing in it reaches a real customer.");
+    expect(words(html)).toContain("Connected Your real shop. What your team does for it shows here, and nothing is sent, posted or paid until you approve it.");
+    expect(html).toMatch(/data-testid="signin-practice"/);
+    expect(html).toMatch(/data-testid="signin-connected"/);
+    // not the developer's account of it, which an owner would not read
+    expect(words(html)).not.toContain("demo team");
+    expect(words(html)).not.toContain("Manut AI API");
+    // the control above these rows shows the choice, so neither row carries General's "On now" mark
+    expect(html).not.toContain('data-testid="signin-on"');
     expect(html).toMatch(/data-testid="dev-runtime"/);
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Practice</);
     expect(html).toMatch(/role="radio" aria-checked="false"[^>]*>Connected</);

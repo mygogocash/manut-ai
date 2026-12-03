@@ -27,6 +27,8 @@ function drawnRows(html: string): string[] {
 
 /** Rows a page draws that no line stands for, and why: they are the person's own things or the words of a state. */
 const OWN: Record<string, string[]> = {
+  // what the sign-in group says when the app runs no API (item 231): in place of the sign-in, which comes with a session
+  general: ["Signing in isn't set up on this computer yet. To work on your real shop, choose Connected in Settings › Developer."],
   // what Practice says in place of a form's fields
   developer: [
     "Practice: nothing is sent and nothing is kept. Try signing in with a pretend code.",

@@ -2,11 +2,14 @@
 //
 // - Runtime: Practice (the in-process demo team, the default) or Connected (the runtime over apps/api at one
 //   origin). The choice is saved on this computer (runtime/setting.ts) and applies at the next start, which the page
-//   offers when the saved choice is not the one running.
+//   offers when the saved choice is not the one running. What each means for the shop is said under the control, in an
+//   owner's words, as it is wherever else the person chooses (SignInPanel.tsx `RuntimeWords`, item 231).
 // - Sign-in: with a code sent by email (EmailSignIn.tsx), or with Apple. Until the app can ask Apple itself
 //   (docs/runtime-adapter.md), an identity token and its nonce are pasted here; either way the session then lives in the
 //   keychain, never on the page. The API answers "not on yet" to the email way until the owner turns it on. In Practice
-//   there is no API, so the email way runs on a pretend code that it says aloud and sends nothing.
+//   there is no API, so the email way runs on a pretend code that it says aloud and sends nothing: this page is the one
+//   place for that, to try the screens. The first run's Welcome and Settings › General sign in with the same
+//   EmailSignIn and the same rows (SignInPanel.tsx), but with no API they say so instead of pretending (item 231).
 //
 // - Lanes and terminals in their own window (item 163n): the second window's switch, off by default, which the owner turns on once the
 //   checks in docs/second-window-checks.md are done (windows/secondWindowSetting.ts). While it is off nothing else in the app changes.
@@ -26,6 +29,7 @@ import { pendingRestart, restartApp, saveRuntimeChoice, useSignIn } from "../run
 import { parseOrigin, readRuntimeSetting, type OriginRefusal, type RuntimeSetting } from "../runtime/setting";
 import { Row } from "./DevRow";
 import { EmailSignIn } from "./EmailSignIn";
+import { RestartRow, RuntimeWords, SignedInRow, signedOutNotice } from "./SignInPanel";
 import { MakeShop, makeShopOffer } from "./MakeShop";
 import { EditorSetting } from "./EditorSetting";
 import { getHost } from "../sessions/host";
@@ -70,10 +74,7 @@ export interface DeveloperViewProps {
 /** What the top row says under "Not signed in", for either way in: that the API ended the session, that a sign-out could
  *  not reach the API, that the keychain did not keep a session just made, or how to sign in. */
 function signedOutHint(state: SignInState, notTold: boolean): string {
-  if (state.kind === "signed_out" && state.ended) return t("dev.ended");
-  if (notTold) return t("dev.notTold");
-  if (state.kind === "signed_out" && state.failure === "keychain") return t("dev.fail.keychain");
-  return t("dev.signInLead");
+  return t(signedOutNotice(state, notTold) ?? "dev.signInLead");
 }
 
 /** What Apple's row says: why the last try with an identity token failed, or how to use it. A failure of the keychain is
@@ -83,25 +84,11 @@ function appleHint(state: SignInState): string {
   return t("dev.signInHint");
 }
 
-/** Who is signed in. An email sign-in's tenant is `email:` and a hash of the address, which says nothing to a person,
- *  so it is not shown; Apple's is shown as it always was. */
-function signedInTitle(tenant: string): string {
-  return tenant.startsWith("email:") ? t("dev.signedInEmail") : t("dev.signedIn", { tenant });
-}
-
 function SignIn(p: DeveloperViewProps & { signIn: SignInState }) {
   const { signIn } = p;
   if (signIn.kind === "loading") return null;
   if (signIn.kind === "no_keychain") return <Row title={t("dev.signedOut")} hint={t("dev.noKeychain")} />;
-  if (signIn.kind === "signed_in") {
-    return (
-      <Row title={signedInTitle(signIn.tenant)}>
-        <button type="button" className="st-btn" onClick={p.onSignOut} data-testid="dev-sign-out">
-          {t("dev.signOut")}
-        </button>
-      </Row>
-    );
-  }
+  if (signIn.kind === "signed_in") return <SignedInRow tenant={signIn.tenant} onSignOut={p.onSignOut} />;
   const busy = signIn.kind === "signing_in";
   return (
     <>
@@ -147,7 +134,7 @@ export function DeveloperView(p: DeveloperViewProps) {
     <div className="st-page">
       <div className="st-gh st-gh0">{t("dev.runtime")}</div>
       <div className="st-grp">
-        <Row title={t("dev.runtime")} hint={t("dev.runtimeHint")}>
+        <Row title={t("dev.runtime")}>
           <Modes
             label={t("dev.runtime")}
             value={p.mode}
@@ -159,6 +146,8 @@ export function DeveloperView(p: DeveloperViewProps) {
             testId="dev-runtime"
           />
         </Row>
+        {/* what each segment means for the shop, as every place that offers the choice says it (item 231) */}
+        <RuntimeWords />
         {p.mode === "connected" && (
           <Row title={t("dev.origin")} hint={p.originError ? t(`dev.originBad.${p.originError}` as Key) : t("dev.originHint")}>
             <span className="st-pair">
@@ -178,13 +167,7 @@ export function DeveloperView(p: DeveloperViewProps) {
             </span>
           </Row>
         )}
-        {p.restart && (
-          <Row hint={t("dev.restartHint")}>
-            <button type="button" className="st-btn" onClick={p.onRestart} data-testid="dev-restart">
-              {t("dev.restart")}
-            </button>
-          </Row>
-        )}
+        {p.restart && <RestartRow onRestart={p.onRestart} />}
       </div>
       {p.saved.mode === "connected" && p.signIn && (
         <>
