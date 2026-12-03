@@ -33,7 +33,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.where": "다른 곳에서도",
   "mcp.where.lanes": "레인: 레인은 git에 없는 프로젝트 자체의 에이전트 설정(무시된 .mcp.json, 로컬 설정, 추적되지 않은 스킬)을 복사해 와요. 레인에서는 git에 잡히지 않아요.",
   "mcp.where.codex": "추가한 Codex 계정은 내 config.toml(서버와 설정), 스킬, 프롬프트, 플러그인, AGENTS 파일을 함께 써요. 로그인은 각자 따로예요.",
-  "mcp.where.claude": "추가한 Claude Code 계정은 내 스킬, 명령, 서브에이전트, 플러그인, CLAUDE.md와 로그인 항목을 뺀 설정 사본을 함께 써요. claude mcp add로 추가한 서버는 Claude Code 자체의 .claude.json에 로그인과 함께 있어서, 추가한 계정은 따로 가져요. 거기에도 추가해 주세요.",
+  "mcp.where.claude": "추가한 Claude Code 계정은 내 스킬, 명령, 서브에이전트, 플러그인, CLAUDE.md와 로그인 항목을 뺀 설정 사본을 함께 써요. claude mcp add로 추가한 서버(모든 프로젝트용과 세션을 시작한 폴더용)도 앱 전용 비공개 파일에 담아 넘겨줘요. 그 파일은 세션이 끝나면 사라져요. 계정이 이미 가진 이름은 그 계정 자신의 것이 그대로 쓰이고, 로그인이 필요한 서버는 계정마다 다시 로그인을 물어봐요.",
   "mcp.where.other": "다른 에이전트의 추가 계정과 Windows의 모든 추가 계정은 예전처럼 자기 홈으로 시작해요.",
   "mcp.where.acp": "ACP를 쓰는 에이전트(Gemini CLI, OpenCode 등)는 자기 설정을 읽고, Claude Code에서 내가 허락한 이 프로젝트의 .mcp.json 서버도 받아요.",
   "mcp.where.asks": "서버의 도구도 다른 모든 단계처럼 먼저 물어봐요.",

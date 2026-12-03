@@ -31,7 +31,7 @@ export const mcp = {
   "mcp.where": "Where else they work",
   "mcp.where.lanes": "Lanes: a lane brings the project's own agent settings that git does not hold (an ignored .mcp.json, local settings, untracked skills), copied and kept out of git in the lane.",
   "mcp.where.codex": "Added Codex accounts share your config.toml (servers and settings), skills, prompts, plugins and AGENTS files. Each keeps its own sign-in.",
-  "mcp.where.claude": "Added Claude Code accounts share your skills, commands, subagents, plugins and CLAUDE.md, and a copy of your settings without the sign-in keys. Servers you added with claude mcp add live beside the sign-in in Claude Code's own .claude.json, so an added account keeps its own: add them there as well.",
+  "mcp.where.claude": "Added Claude Code accounts share your skills, commands, subagents, plugins and CLAUDE.md, and a copy of your settings without the sign-in keys. They are also handed the servers you added with claude mcp add, those for every project and those for the folder a session starts in, in a private file of the app's own that goes when the session ends. A name the account already has stays the account's own, and a server that needs you to sign in asks again in each account.",
   "mcp.where.other": "Other agents' added accounts, and every added account on Windows, start with a home of their own, as before.",
   "mcp.where.acp": "Agents that speak ACP (Gemini CLI, OpenCode and the others) read their own settings, and are also handed this project's .mcp.json servers you approved in Claude Code.",
   "mcp.where.asks": "A server's tools still ask first, as every step does.",

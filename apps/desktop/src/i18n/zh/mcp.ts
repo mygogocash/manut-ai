@@ -33,7 +33,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.where": "其他使用的地方",
   "mcp.where.lanes": "通道：通道会复制项目自己那些 git 中没有的智能体设置 (被忽略的 .mcp.json、本地设置、未跟踪的技能)，在通道里不受 git 跟踪。",
   "mcp.where.codex": "添加的 Codex 账户共享你的 config.toml (服务器和设置)、技能、提示、插件和 AGENTS 文件。每个账户各自登录。",
-  "mcp.where.claude": "添加的 Claude Code 账户共享你的技能、命令、子智能体、插件和 CLAUDE.md，以及一份去掉登录项的设置副本。用 claude mcp add 添加的服务器和登录信息一起放在 Claude Code 自己的 .claude.json 里，所以添加的账户有自己的一份：也请在那里添加。",
+  "mcp.where.claude": "添加的 Claude Code 账户共享你的技能、命令、子智能体、插件和 CLAUDE.md，以及一份去掉登录项的设置副本。你用 claude mcp add 添加的服务器 (所有项目的，以及会话开始所在文件夹的) 也会放进应用自己的私有文件交给它们，会话结束时该文件即被删除。账户自己已有的名称仍用账户自己的那一份，需要登录的服务器在每个账户里都会再问一次。",
   "mcp.where.other": "其他智能体添加的账户，以及 Windows 上所有添加的账户，仍像以前一样从自己的主目录开始。",
   "mcp.where.acp": "使用 ACP 的智能体 (Gemini CLI、OpenCode 等) 读取自己的设置，同时也会收到你在 Claude Code 中同意过的此项目 .mcp.json 服务器。",
   "mcp.where.asks": "服务器的工具仍会先询问，和每一步一样。",

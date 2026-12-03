@@ -141,7 +141,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
-| Your own MCP servers and skills, wherever the agent runs | Part (item 72): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Claude Code account does not get the servers added with `claude mcp add`, an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's and Codex's only | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`), `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
+| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's and Codex's only | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
 
 ### Watching it run
 
@@ -2530,10 +2530,38 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   earlier version's link is replaced by the copy; the copy keeps no comments; a key pasted into an MCP server's `command`
   or `args` is not recognised. Never shared: `auth.json`, `auth.lock`,
   `.credentials.json`, `.claude.json`. On macOS Claude Code keeps an account's sign-in in the keychain under its config folder,
-  so the shared files carry none. Left as before: Claude Code's servers added with `claude mcp add` (user scope, and a folder's
-  local scope) live in its `.claude.json` beside the account's own details, and Claude Code rewrites that file while it runs,
-  so no part of it is split off; Grok's MCP servers in an added Grok account (its `config.toml` is never shared: row 264); oh-my-pi's accounts (it has none, and pi's went with item 170); and every added account on Windows, where a link needs
-  rights a person rarely has.
+  so the shared files carry none. Claude Code's servers added with `claude mcp add` (user scope, and a folder's local scope)
+  live in its `.claude.json` beside the account's own details, and Claude Code rewrites that file while it runs, so no part of
+  it is linked, copied or split off. Since item 261 they are handed over for one session at a time instead
+  (`mcp_file.rs`, `accounts::session_mcp`): a chat, a lane's chat, Buddy's chat or a terminal session that the app starts as an
+  added account (its `CLAUDE_CONFIG_DIR` is exactly a folder under `~/.manut/accounts/claude/`; never "This computer" and never
+  the home set on Settings › Providers) reads the person's own `.claude.json`, where their own Claude Code keeps it (that home,
+  else the app's `CLAUDE_CONFIG_DIR`, else `~/.claude.json`), for its `mcpServers` (user scope) and the
+  `projects["<repository root>"].mcpServers` of the session's folder (local scope, the root as `acp_mcp::repository_root`
+  finds it, which item 72 checked for linked worktrees; a local server replaces a user one of the same name). A name the
+  account's own `.claude.json` already has, in its user scope or the folder's local scope, stays the account's own and is left
+  out. The rest are written, whole and as the person wrote them (no `${VAR}` filled in here), as `{"mcpServers": {...}}` to
+  `~/.manut/mcp-config/<mark>.json`: mode 0600, in a folder of 0700 that the app makes or sets right, never a link, never
+  inside the project, never a shared temporary folder, at most 100 servers and 1 MiB, and only on macOS and Linux. The path
+  goes on the command line as a value of the one `--mcp-config` option (a further value of the one computer use adds, else
+  the option is added just before the person's own arguments, all of which are option-shaped), because `claude --help` (2.1.335)
+  gives it as `<configs...>`, "JSON files or strings, space-separated", and Claude Code's documentation says nothing of what a
+  second `--mcp-config` does. The servers themselves never go on the command line, where `ps` shows them, nor into a log,
+  an event or the page; `--strict-mcp-config` is never passed, so the session keeps every server it would load; the account's
+  `.claude.json` is never written. The file is removed when the session ends (the `Exit` its sink sees), when a start is
+  refused after it was made, and by a sweep of the app's own files over a day old that the app does not hold (a terminal
+  session the helper kept past the app, or a crash). What the documentation does not say, so the design does not depend on it:
+  where a server given with `--mcp-config` ranks against a same-named one of another scope (hence the left-out names), how a
+  `${VAR}` in such a file is read, and whether a running session reads the file again (a session older than a day may then
+  find it gone). Limits: a server that signs in with OAuth asks again in each added account, since no credential is carried
+  over; the project's `.mcp.json` and plugins' servers are not part of it (a chat reads no `.mcp.json` since item 89, a
+  terminal asks Claude Code's own trust question, and the account already shares the plugins); a chat's title run is
+  `--strict-mcp-config` on purpose and gets none. Tests: `mcp_file::tests`, `accounts::tests` (`an_added_account...`,
+  `the_persons...`), `agent_chat::live::tests::an_added_claude_accounts_chat_and_buddy_are_handed_the_persons_servers_in_a_private_file`
+  and `sessions::tests::an_added_claude_accounts_terminal_is_handed_the_persons_servers_in_a_private_file`; no message was
+  sent to a real agent. Left as before: Grok's MCP servers in an added Grok account (its `config.toml` is never shared: row
+  264); oh-my-pi's accounts (it has none, and pi's went with item 170); and every added account on Windows, where a link needs
+  rights a person rarely has and a private file has no mode.
 - **An ACP agent** (`acp_mcp.rs`). Each ACP agent reads its own MCP configuration itself. It is now also handed, at
   `session/new`, `session/load` and `session/resume`, the project's `.mcp.json` servers that Claude Code would connect in
   that folder: the folder trusted in Claude Code's own `.claude.json` (`projects["<root>"].hasTrustDialogAccepted`, the
@@ -3317,8 +3345,7 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):
   today a step is a message and the agent's own asks are the only questions. Not tried with a real agent: no message was sent to
   one for this item.
-- From item 72 (MCP servers and skills): Claude Code's own MCP servers (user and local scope, in its `.claude.json`) in an
-  added Claude Code account, which would need a safe way to write a file Claude Code rewrites while it runs; Grok's MCP servers in an added Grok account (row 264; its added accounts exist since item 101d),
+- From item 72 (MCP servers and skills): Grok's MCP servers in an added Grok account (row 264; its added accounts exist since item 101d),
   oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of the agents
   other than Claude Code and Codex on Settings › MCP and Skills (each reads its own files in its own format, to be checked
   against its documentation); Codex's

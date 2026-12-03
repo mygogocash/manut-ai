@@ -156,9 +156,7 @@ fn claude(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<Stri
     let mut skills = skills_in(&dir.join("skills"), "home", None);
     if let Some(p) = project {
         let mcp = acp_mcp::project(home, p, env);
-        let root = acp_mcp::repository_root(home, p);
-        let keys_at: Vec<String> = [root.clone(), root.canonicalize().unwrap_or_else(|_| root.clone())].iter().map(|r| r.to_string_lossy().into_owned()).collect();
-        let entry = state.get("projects").and_then(Value::as_object).and_then(|ps| keys_at.iter().find_map(|k| ps.get(k)));
+        let entry = acp_mcp::local_entry(&state, home, p);
         servers.extend(keys(entry.and_then(|e| e.get("mcpServers"))).iter().filter_map(|n| item(n, "local", None, "on")));
         let mut names: Vec<&String> = mcp.servers.keys().take(MAX_ITEMS).collect();
         names.sort();
