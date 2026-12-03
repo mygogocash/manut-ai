@@ -1,5 +1,6 @@
 // The programs that deploy or reach out: the deployers, docker and the web tools.
 // Its own file because they are one family whose every word that does something goes live or sends.
+import { readOptions, readsTemplateFile, readValues } from "./reads";
 import { hasExactly, hasIn, hasNamed, live, optName, say, sends, thisMac, unknownProgram, v, type Verdict } from "./verdict";
 
 /** A program that deploys, and the words of its own that do not. */
@@ -7,6 +8,8 @@ export function deployer(name: string, words: string[]): Verdict | null {
   const sub = words[1] ?? "";
   const run = () => v("change", say("kit.say.run"), 2);
   const look = () => v("read", say("kit.say.read"));
+  // a read whose every option is on its list (item 234, `reads.ts`), for the programs read from one: any other asks
+  const listed = (key: string) => (readOptions(key, words.slice(2)) ? look() : unknownProgram(name));
   switch (name) {
     case "wrangler":
       if (["deploy", "publish"].includes(sub) || (["pages", "versions"].includes(sub) && words[2] === "deploy") || (sub === "secret" && words[2] === "put")) return live();
@@ -39,7 +42,9 @@ export function deployer(name: string, words: string[]): Verdict | null {
       // and so is any object a file or a kustomization names (a Secret among them, from stdin too), or a path of the API
       // asked for raw (item 120); the short ones are read in a bundle too (`-Rf`)
       if (["get", "describe"].includes(sub) && (hasNamed(words, "filename", "kustomize", "raw") || words.slice(2).some((w) => /^-[A-Za-z]*[fk]/.test(w)))) return thisMac();
-      if (["get", "describe", "logs", "explain", "version", "diff"].includes(sub)) return look();
+      // an output kind that reads a file prints its text, from a path a second `=` hides from every path check (item 234)
+      if (["get", "explain", "version"].includes(sub) && readValues(`kubectl ${sub}`, words.slice(2), "-o --output").some(readsTemplateFile)) return unknownProgram(name);
+      if (["get", "describe", "logs", "explain", "version", "diff"].includes(sub)) return listed(`kubectl ${sub}`);
       return ["apply", "create", "delete", "replace", "patch", "rollout", "scale", "set", "edit", "run"].includes(sub) ? live() : unknownProgram(name);
     case "terraform":
     case "tofu":
@@ -48,7 +53,8 @@ export function deployer(name: string, words: string[]): Verdict | null {
       // its outputs, sensitive ones among them, are printed in plain text with `-json` or `-raw`, and `show -json` prints
       // every sensitive value of the state or the plan (item 120)
       if (sub === "output" || (sub === "show" && hasNamed(words, "json"))) return thisMac();
-      if (["plan", "validate", "show"].includes(sub)) return look();
+      // OpenTofu has no list here (it was not installed to read): with any option it asks
+      if (["plan", "validate", "show"].includes(sub)) return listed(`${name} ${sub}`);
       if (["apply", "destroy", "import"].includes(sub)) return live();
       return sub === "init" ? v("install", say("kit.say.update"), 2) : sub === "fmt" ? v("change", say("kit.say.format"), 2) : unknownProgram(name);
     case "pulumi":
@@ -69,7 +75,8 @@ export function deployer(name: string, words: string[]): Verdict | null {
         const value = at < 0 ? "table" : words[at].includes("=") ? words[at].slice(words[at].indexOf("=") + 1) : /^-o./.test(words[at]) ? words[at].slice(2) : (words[at + 1] ?? "");
         if (value !== "table") return thisMac();
       }
-      return ["list", "status", "template", "lint"].includes(sub) ? look() : ["install", "upgrade", "uninstall", "rollback"].includes(sub) ? live() : unknownProgram(name);
+      if (["list", "status", "template", "lint"].includes(sub)) return listed(`helm ${sub}`);
+      return ["install", "upgrade", "uninstall", "rollback"].includes(sub) ? live() : unknownProgram(name);
     case "serverless":
     case "sls":
     case "cdk":
@@ -98,13 +105,15 @@ export function docker(words: string[]): Verdict {
     if (act === "config" && hasIn("", words.slice(3), "-o", "--output")) return v("change", say("kit.say.change"), "exact");
     // config prints the settings with every variable filled in from the person's environment, unless it only lists names
     if (act === "config" && !hasExactly(words.slice(3), "--services", "--volumes", "--profiles", "--images", "--networks")) return thisMac();
-    if (["ps", "logs", "config", "ls"].includes(act)) return v("read", say("kit.say.read"));
+    // each read by its own list (item 234): `--environment` beside a listing prints the values all the same
+    if (["ps", "logs", "config", "ls"].includes(act)) return readOptions(`${words[0]} compose ${act}`, words.slice(3)) ? v("read", say("kit.say.read")) : unknownProgram("docker");
     if (["up", "down", "build", "start", "stop", "restart"].includes(act)) return v("change", say("kit.say.run"), 3);
     return unknownProgram("docker");
   }
   // inspect prints a container's environment, keys among them, as printenv does
   if (sub === "inspect" || (["container", "image"].includes(sub) && words[2] === "inspect")) return thisMac();
-  if (["ps", "images", "logs", "version", "info"].includes(sub)) return v("read", say("kit.say.read"));
+  // by docker's own lists (item 234); podman's options were not read here, so with any option it asks
+  if (["ps", "images", "logs", "version", "info"].includes(sub)) return readOptions(`${words[0]} ${sub}`, words.slice(2)) ? v("read", say("kit.say.read")) : unknownProgram("docker");
   if (["rm", "rmi", "prune"].includes(sub) || (["system", "volume", "image", "container"].includes(sub) && ["prune", "rm"].includes(words[2] ?? ""))) return v("delete", say("kit.say.delete"), "exact");
   return unknownProgram("docker");
 }
