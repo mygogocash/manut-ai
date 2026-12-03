@@ -66,39 +66,39 @@ gap, or the owner row that collects the check or decision.
 ## Where documents disagree
 
 Places where a document and the code, or two documents, say different things. The code was taken as the truth for the
-states below; row 236 proposes the fixes.
+states below; item 236 settled each one, as the note at the end of each says (the plan's own rows 18, 33, 102l-3 and 152 are the lead's, and their new words are in `docs/decisions/236-docs-to-code.md`).
 
-- `README.md:139` says there is no licence file yet; `LICENSE` (MIT, "Copyright (c) 2026 Manut AI") came with row 111a.
+- `README.md:139` says there is no licence file yet; `LICENSE` (MIT, "Copyright (c) 2026 Manut AI") came with row 111a. Settled in `7c0d83ee`.
 - `README.md:38` lists pi among the agents Kit drives; row 170 (`docs/plan.md:367`) has the app start pi and OmO nowhere
-  until an asking path exists. A person may still type `pi` in a shell.
+  until an asking path exists. A person may still type `pi` in a shell. Settled in `7c0d83ee`.
 - `README.md:39` calls LINE, PromptPay and Thai baht home turf; LINE (188) and payments (189) are parked, and Thai is not
-  one of the app's languages (65, parked). Baht formatting is built.
+  one of the app's languages (65, parked). Baht formatting is built. Settled in `7c0d83ee`.
 - `apps/desktop/README.md:35` and `:42-44` call Connected read-only ("Connected only reads"); rows 20 and 46 gave it the
   owner's everyday writes, and routines' writes. `:43-44` also says "do not ship this build to an owner", while the pilot
-  of 7 Dec signs owners in by email (`docs/turning-on.md:37`).
+  of 7 Dec signs owners in by email (`docs/turning-on.md:37`). Settled in `c80d89f7`.
 - `apps/desktop/README.md:64-66` says the updater was removed and `UPDATER_ENABLED` is false; it is true
-  (`src/sidebar/updater.ts:48`), with the key and feed in `tauri.conf.json:89-91` (row 63).
+  (`src/sidebar/updater.ts:48`), with the key and feed in `tauri.conf.json:89-91` (row 63). Settled in `c80d89f7`.
 - `apps/desktop/README.md:172-173` says there is no signing identity, notarisation or release workflow;
   `.github/workflows/release-desktop.yml` signs and notarises when the secrets are there (rows 63, 141). `:177` counts
-  about 270 spec files (there are 306), and `:181` says Rust tests were not run (CI runs them on Linux and macOS).
+  about 270 spec files (there are 279), and `:181` says Rust tests were not run (CI runs them on Linux and macOS). Settled in `c80d89f7`.
 - `docs/t3code-parity.md`'s "Today" column predates what was built: `:36-38` (Linux and Windows builds are in the release
   draft, 111b and 111c; a nightly channel exists, 111d), `:56` and `:58` (several agents, 102), `:60` (the threads MCP
   server, 103), `:68-72`, `:74-78` and `:80-81` (other machines, 108a to 108n and 78f-2: a server mode, a machine
 for a thread, the Tailscale road, a terminal from a machine, Update all, permissions for each connection, moving a
-project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `:79` are still true.
+project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is still true, and `:79` is now only partly true, because item 107 opens a folder or a file in an editor on this Mac. Settled in `9561b619`.
 - `docs/plan.md:109` (row 33) says the first run's connected path asks for an email and its code; the first run has no
   sign-in (`src/onboarding/Onboarding.tsx:8-9`, the Welcome's "Signing in comes later"), `docs/sign-in-options.md:65-67`
-  agrees with the code, and the email screen is drawn only by `src/settings/DeveloperPage.tsx`.
+  agrees with the code, and the email screen is drawn only by `src/settings/DeveloperPage.tsx`. Words for the lead in `94df6d7f` (`docs/decisions/236-docs-to-code.md`); the plan row is the lead's to edit.
 - `docs/backlog.md:97` lists 102l-3's checks as left, which row 102l-5 fixed (`docs/plan.md:224`). The backlog is
-  written from the plan by a script, so the plan row's words are where to fix it.
+  written from the plan by a script, so the plan row's words are where to fix it. Words for the lead in `94df6d7f`; the backlog line is 162 after later merges.
 - `docs/releasing.md:71`, `:79` and `:178` have the nightly build `pilot/week-1`; since row 195 (merged 3 Dec) it builds
-  alpha (`.github/workflows/nightly-desktop.yml`, `BRANCH: alpha`).
+  alpha (`.github/workflows/nightly-desktop.yml`, `BRANCH: alpha`). Settled in `3b672799`; a schedule still runs `main`'s copy, which reads `pilot/week-1` until the first release pull request.
 - `docs/remote-access.md:38-41` lists sending messages among what the first version left out; 108c sends at the Work
-  level and 108j opened a desktop-only local road, so that list is older than item 108.
+  level and 108j opened a desktop-only local road, so that list is older than item 108. Settled in `d168b289`.
 - The canvas and the app differ on purpose in three places the code records: Needs you has no Approve (row 85g,
   `docs/plan.md:179`: "the board and the promise disagreed", and the promise won); the first run's Welcome draws LINE,
   Google and email sign-in, and its channel step draws Connect buttons, which the app replaces with words
-  (`src/onboarding/Onboarding.tsx:6-13`); and the canvas offers Thai beside English (same file, `:13`).
+  (`src/onboarding/Onboarding.tsx:6-13`); and the canvas offers Thai beside English (same file, `:13`). Recorded in `94df6d7f` as on purpose: no document changes, and the canvas is row 237's.
 - `docs/paradev-parity.md` says more is built than its rows built, in six places: `:87` says the sidebar has pin and
   drag to reorder, and there is no drag code in `src/sidebar` or `src/code` (pin is built); `:128` says an agent in a
   terminal never needs you, while row 152 gives Claude Code's terminal sessions Needs you through its hooks; `:151`
@@ -106,30 +106,30 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `
   `git ls-files` and an editor open from the Files list only; `:174` puts compare and auto save under row 165, which
   names editing, saving, the banner and file operations; `:203` says issues come from GitHub and Linear, while
   `src/tasks/types.ts:12-15` offers GitHub and GitLab and says why Linear waits; and `:212` says no host is left running
-  on a server or a Mac with no window, while row 108a built one (its real hour not yet run).
+  on a server or a Mac with no window, while row 108a built one (its real hour not yet run). Settled in `719b4d83`; `src/sessions` does have drag, for a terminal folder's header.
 - `docs/paradev-ux.md:193-194` puts the open lane's editor, the pane's chips and Put up for review in the palette; the
-  palette's lane group has the editor row only (`src/palette/groups.ts:28`).
+  palette's lane group has the editor row only (`src/palette/groups.ts:28`). Settled in `61bbaf45`.
 - `docs/motion.md:75` says no budget pill exists yet; `docs/design-audit.md:57-58` and `src/sidebar/Sidebar.tsx:293`
-  have `BudgetPill`, drawn only when a runtime reports numbers, which none does yet.
+  have `BudgetPill`, drawn only when a runtime reports numbers, which none does yet. Settled in `61bbaf45`.
 - `docs/design-audit.md:15` says nothing is under 12px; 196 declarations of 10 to 11.5px remain in 31 stylesheets
-  outside Settings (row 85h raised Settings' only).
+  outside Settings (row 85h raised Settings' only). Settled in `61bbaf45`.
 - `docs/code-editor.md:72` says the Artifacts page is empty; row 83 (`docs/plan.md:169`) built its list of links with
-  copy and remove, switched off.
+  copy and remove, switched off. Settled in `765fab24`.
 - Row 18 (`docs/plan.md:98`) lists "secrets to the vault" among the states built that need nothing from the owner;
   `docs/code-editor.md:124` and `:166` list the vault as missing and the owner's, and `:3385` puts real secrets under
-  "Left for later (no owner needed)" (`:3302`) while saying that they need the owner.
+  "Left for later (no owner needed)" (`:3302`) while saying that they need the owner. Settled in `765fab24` for `docs/code-editor.md`, whose heading no longer says no owner is needed; the plan row's words for the lead are in `94df6d7f`.
 - `docs/code-editor.md:134` says the lane does not show a pull request's checks; `:24` says the row names them beside
-  Merge. The row shows a count of them (`src/code/LaneStep.tsx:78`), not each check by name.
+  Merge. The row shows a count of them (`src/code/LaneStep.tsx:78`), not each check by name. Settled in `765fab24`.
 - `docs/code-editor.md:144` marks MCP servers for an added Claude Code account as built (item 72); row 72
-  (`docs/plan.md:148`) says that part is still open.
+  (`docs/plan.md:148`) says that part is still open. Settled in `765fab24`.
 - `docs/code-editor.md:22` marks "Checked: 14 tests passed" as one tag built; `:157-159` say it is partly built (a tag,
-  and the count in the line under the row).
+  and the count in the line under the row). Settled in `765fab24`.
 - `docs/code-editor.md:684-685` says Grok's "Not signed in" follows the bridge's state; `src/sessions/signedOut.ts:5`
-  reads whether the account's own folder holds Grok's `auth.json`.
+  reads whether the account's own folder holds Grok's `auth.json`. Settled in `765fab24`.
 - `docs/code-editor.md:2529` and `:3316` list Grok's added accounts as left; row 101d (`docs/plan.md:204`) merged
-  several accounts for Grok and pi on 27 Nov, not tried with a real sign-in.
+  several accounts for Grok and pi on 27 Nov, not tried with a real sign-in. Settled in `765fab24`.
 - Row 152 waits for Codex's terminal Needs you "once its own documentation is read"; `docs/code-editor.md:3491-3492`
-  records that Codex documents no idle notification, so there is nothing to read it from yet.
+  records that Codex documents no idle notification, so there is nothing to read it from yet. Words for the lead in `94df6d7f`; `docs/code-editor.md` was right and is unchanged.
 
 ## Features by area
 
@@ -523,7 +523,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `
 | Select several to delete or group | partly | `docs/paradev-parity.md:91` | `src/sidebar/selection.ts`, `src/code/KeptLanes.tsx` | 94; proposed 256 | Remove several lane folders in one go. |
 | Working on your plan: "Costs nothing from the AI budget." | partly | `docs/code-editor.md:141` | `src/sessions/sessions.ts` (a session runs on the person's own CLI sign-in); no words about the plan found | proposed 252 | Say on the lane that it runs on the developer's own plan and costs nothing from the AI budget. |
 | Bringing the chat back with the files after a rewind | owner | `docs/code-editor.md:3325` | `src/code/BringBack.tsx` (the panel says the chat stays); `src-tauri/src/turn_files.rs` | proposed 293 | A decision on claude --resume --fork-session or Codex thread/fork (each adds a thread to the developer's own history) |
-| Kit asking for a secret, kept in this Mac's keychain without Kit seeing it | owner | `docs/code-editor.md:3384` | no keychain code in `src/code`; i18n kit.sample.vault | proposed 293 | A keychain item per project written from a password field (Rust), once the owner says where a developer's secrets live (docs/code-editor.md:3385, listed under "no owner needed" at :3302) |
+| Kit asking for a secret, kept in this Mac's keychain without Kit seeing it | owner | `docs/code-editor.md:3385` | no keychain code in `src/code`; i18n kit.sample.vault | proposed 293 | A keychain item per project written from a password field (Rust), once the owner says where a developer's secrets live (docs/code-editor.md:3386, under "Left for later" at :3303, whose heading no longer says no owner is needed) |
 | The dial for a session in its own terminal (the shell starts the agent with the dial's permission mode and allowed commands) | owner | `docs/code-editor.md:3322` | `docs/plan.md:107` (row 30); code unchecked (doc 3323-3324 says it widens the shell's fixed argument list) | 30 | The owner's call, then Rust and its own review |
 | A lane switcher key on Windows and Linux | later | `docs/keys.md:45-47` | `src/app/keys.ts` (empty list off macOS) | 167c; proposed 294 |  |
 | A person's own overrides (`config.local.json`, implicit `setup.sh`) | later | `docs/paradev-parity.md:92` | none found | none |  |
@@ -900,7 +900,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `
 | Open source, on the person's own agents and plans | done | `docs/paradev-parity.md:70` | `LICENSE` (repo root, MIT), `THIRD_PARTY_NOTICES.md` | 111a |  |
 | The licence | done | row 111a | `LICENSE` (MIT) | 111a | `README.md:139` says there is none; the owner confirms the legal name |
 | The microphone and speech usage lines and the audio-input entitlement | done | `docs/voice.md:77-80` | `src-tauri/Info.plist`, `src-tauri/Entitlements.plist` | 81 |  |
-| The updater from the signed feed | done | `docs/releasing.md` | `src/sidebar/updater.ts:48` (`UPDATER_ENABLED = true`), `src-tauri/tauri.conf.json:89-91`, `lib.rs:2315` | 63, 141c | `apps/desktop/README.md:64-66` says it was removed (see "Where documents disagree") |
+| The updater from the signed feed | done | `docs/releasing.md` | `src/sidebar/updater.ts:48` (`UPDATER_ENABLED = true`), `src-tauri/tauri.conf.json:89-91`, `lib.rs:2315` | 63, 141c | `apps/desktop/README.md:64-66` said it was removed (settled in `c80d89f7`) |
 
 ### Accounts and shops
 

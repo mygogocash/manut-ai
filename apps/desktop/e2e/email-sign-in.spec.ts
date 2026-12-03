@@ -3,8 +3,9 @@
 // an API that has signing in by email switched off, which is what every real environment answers until the owner turns it
 // on (docs/sign-in-options.md, "The desktop"). Both run on the app's own runtime, so the page asks for it
 // (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the mock bridge, which has no Practice and no
-// Connected.
+// Connected. The same sign-in is on the first run's Welcome and in Settings › General (first-run-sign-in.spec.ts, item 231).
 import { expect, test, type Page } from "@playwright/test";
+import { apiRequests, sentToSignIn, stubConnectedShell } from "./connectedShell";
 import { openHood } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
@@ -41,15 +42,6 @@ async function openDeveloper(page: Page) {
   await expect(page.getByTestId("dev-email")).toBeVisible();
 }
 
-/** Every request this page makes to an API path, which Practice must make none of. */
-function apiRequests(page: Page): string[] {
-  const seen: string[] = [];
-  page.on("request", (r) => {
-    if (/\/v1\//.test(r.url())) seen.push(`${r.method()} ${r.url()}`);
-  });
-  return seen;
-}
-
 /** Pastes `text` into the focused box as the system would, with the clipboard's text on a real paste event. */
 async function paste(page: Page, testId: string, text: string) {
   await page.evaluate(
@@ -70,6 +62,9 @@ test.describe("in Practice", () => {
     await openDeveloper(page);
     // the app is on its own Practice runtime, not the mock bridge's
     await expect(page.getByTestId("mode-line")).toHaveText("Practice mode");
+    // what each runtime means for the shop is said under the control, in an owner's words (item 231)
+    await expect(page.getByTestId("signin-practice")).toContainText("A sample shop to try the app on this computer.");
+    await expect(page.getByTestId("signin-connected")).toContainText("Your real shop.");
     const form = page.getByTestId("dev-email");
     await expect(form).toContainText("Practice: nothing is sent and nothing is kept.");
     // Practice has no API, so there is no Apple row and no keychain to sign in to
@@ -229,26 +224,7 @@ test.describe("connected to an API that has signing in by email off", () => {
   // The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: the API
   // answers 400 email_not_configured to both routes, as every environment does until the owner turns the sign-in on.
   test.beforeEach(async ({ page }) => {
-    await page.addInitScript(() => {
-      localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
-      const w = window as unknown as { __sent: { path: string; body: unknown }[]; __TAURI_INTERNALS__: unknown };
-      w.__sent = [];
-      let n = 0;
-      w.__TAURI_INTERNALS__ = {
-        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
-        transformCallback: () => ++n,
-        invoke: async (cmd: string, args: { url: string; body: string | null }) => {
-          if (cmd === "windows_bootstrap") return { label: "main", role: "main", target: null, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
-          if (cmd === "api_request") {
-            const path = new URL(args.url).pathname;
-            w.__sent.push({ path, body: args.body ? JSON.parse(args.body) : null });
-            if (path === "/v1/auth/email/code" || path === "/v1/auth/exchange") return { status: 400, body: JSON.stringify({ error: "email_not_configured" }) };
-            return { status: 404, body: JSON.stringify({ error: "not_found" }) };
-          }
-          return null;
-        },
-      };
-    });
+    await stubConnectedShell(page);
   });
 
   test("says plainly that signing in by email isn't on yet, and what to do instead", async ({ page }) => {
@@ -261,11 +237,12 @@ test.describe("connected to an API that has signing in by email off", () => {
 
     await page.getByTestId("dev-email-address").fill("fon@example.com");
     await page.getByTestId("dev-email-send").click();
-    await expect(notice(page)).toHaveText("Signing in by email isn't on yet. For now, use Practice above, or sign in with Apple below.");
+    // the words say where Practice is chosen and name no place on this page, since the same form is drawn in Settings › General
+    // and on the first run's Welcome too, which have no Practice to press
+    await expect(notice(page)).toHaveText("Signing in by email isn't on yet. For now, choose Practice in Settings › Developer.");
     // nothing moved on: the person can try again, or use Apple's way
     await expect(page.getByTestId("dev-email")).toHaveAttribute("data-step", "email");
     await expect(page.getByTestId("dev-email-send")).toBeEnabled();
-    const sent = await page.evaluate(() => (window as unknown as { __sent: { path: string; body: unknown }[] }).__sent.filter((s) => s.path.startsWith("/v1/auth")));
-    expect(sent).toEqual([{ path: "/v1/auth/email/code", body: { email: "fon@example.com" } }]);
+    expect(await sentToSignIn(page)).toEqual([{ path: "/v1/auth/email/code", body: { email: "fon@example.com" } }]);
   });
 });

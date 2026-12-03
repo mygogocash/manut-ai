@@ -6,7 +6,8 @@ export const onb: Record<keyof typeof en, string> = {
 
   "onb.welcome.tagline": "AI 비서, AI 팀, AI 코드 편집기를 한데 모은 가게용 데스크톱 앱이에요.",
   "onb.welcome.continue": "이 컴퓨터에서 계속하기",
-  "onb.welcome.later": "로그인은 나중에 지원돼요. 그때까지 설정한 모든 것은 이 컴퓨터에 저장돼요.",
+  "onb.welcome.stays": "여기서 설정한 모든 것은 이 컴퓨터에 저장돼요.",
+  "onb.welcome.noApi": "이 컴퓨터에는 아직 로그인이 설정되어 있지 않아요. 지금은 연습을 써 보세요.",
   "onb.welcome.promise": "승인하기 전에는 아무것도 보내거나, 게시하거나, 결제하지 않아요.",
   "onb.steps": "설정 단계",
   "onb.step.shop": "내 가게",
