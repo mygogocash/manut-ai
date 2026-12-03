@@ -60,7 +60,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.set.publishHint": "把 HTML 和 Markdown 文件发布为任何拿到网址的人都能打开的链接。每次都会先确认。关闭期间不会发布或发送任何内容；之前创建的链接在你删除前仍可打开。",
   "art.set.how": "使用方法",
   "art.set.step1": "1. 选择要分享的文件",
-  "art.set.step1Hint": "在成果页面选择一个 HTML 或 Markdown 文件。你会先看到将要发布的内容，并先回答“是”。",
+  "art.set.step1Hint": "在成果页面选择一个 HTML 或 Markdown 文件，或者让 Kit 在编程聊天里请求分享它泳道里的文件。无论哪种方式，你都会先看到将要发布的确切内容，并先回答“是”。",
   "art.set.step2": "2. 复制公开链接",
   "art.set.step2Hint": "发给任何人。对方无需登录就能打开页面。",
   "art.set.step3": "3. 管理链接",

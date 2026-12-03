@@ -60,7 +60,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.set.publishHint": "HTML と Markdown ファイルを、URL を知っている人なら誰でも開けるリンクとして公開します。毎回先に確認します。オフの間は何も公開・送信しません。作成済みのリンクは削除するまで開いたままです。",
   "art.set.how": "使い方",
   "art.set.step1": "1. 共有するファイルを選ぶ",
-  "art.set.step1Hint": "成果物ページで HTML または Markdown ファイルを選びます。公開される内容を確認し、先に「はい」と答えます。",
+  "art.set.step1Hint": "成果物ページで HTML または Markdown ファイルを選ぶか、コーディングチャットで Kit にレーンのファイルの共有を頼ませます。どちらの場合も、公開される内容をそのまま確認し、先に「はい」と答えます。",
   "art.set.step2": "2. 公開リンクをコピーする",
   "art.set.step2Hint": "誰にでも送れます。サインインせずにページを開けます。",
   "art.set.step3": "3. 管理する",

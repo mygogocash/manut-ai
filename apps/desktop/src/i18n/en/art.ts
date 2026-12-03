@@ -58,7 +58,7 @@ export const art = {
   "art.set.publishHint": "Publish HTML and Markdown files as links anyone with the URL can open. Each one is asked first. While this is off, nothing is published or sent; links made before stay open until you remove them.",
   "art.set.how": "How it works",
   "art.set.step1": "1. Choose a file to share",
-  "art.set.step1Hint": "On the Artifacts page, choose an HTML or Markdown file. You see what will be published, and say yes first.",
+  "art.set.step1Hint": "On the Artifacts page, choose an HTML or Markdown file, or let Kit ask to share one from its lane in a coding chat. Either way you see exactly what will be published, and say yes first.",
   "art.set.step2": "2. Copy the public link",
   "art.set.step2Hint": "Send it to anyone. They can open the page without signing in.",
   "art.set.step3": "3. Manage it",
