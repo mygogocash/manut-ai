@@ -417,7 +417,9 @@ describe("push to the iPhone app", () => {
     let answer!: (status: number) => void;
     const held = new Promise<number>((resolve) => (answer = resolve));
     const sent = apnsStandIn(() => held);
-    mac.send({ t: "push", v: 1, kind: "decision" });
+    // Call the websocket handler directly so the test can await the whole push after releasing the APNs response.
+    const pushFinished = runInDurableObject(relayStub(host.hostID), (instance: RelayObject) =>
+      instance.webSocketMessage(instance["liveHost"]()!, JSON.stringify({ t: "push", v: 1, kind: "decision" })));
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${token}`);
     // While APNs has not answered, the same token comes for the other environment (another build of the app), with a
@@ -425,8 +427,7 @@ describe("push to the iPhone app", () => {
     mac.send({ t: "pushToken", v: 1, id: phone.device, token, env: "production", activity });
     await vi.waitFor(async () => expect((await stored(host.hostID)).devices?.[phone.device]).toMatchObject({ pushEnv: "production" }));
     answer(410);
-    // Time for the relay to handle the answer whole, as above.
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await pushFinished;
     await settle(mac, phone.device);
     expect((await stored(host.hostID)).devices?.[phone.device]).toMatchObject({ pushToken: token, pushEnv: "production", liveToken: activity });
   });
