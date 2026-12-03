@@ -57,7 +57,8 @@ Practice mode with a pretend Mac. Every road below starts from that.
 ## The spikes (item 240, 3 Dec 2026)
 
 The owner said yes on 3 Dec (item 111e). Item 240 ran the web view's spikes in the iOS Simulator on the Paradev Mac
-(Xcode's iOS 27.2 runtime, an iPhone 18 Pro) with Tauri 2.12.7, the desktop's version. The spike page
+(Xcode's iOS 27.2 runtime, an iPhone 18 Pro) with Tauri 2.12.7, the desktop's version, and again with Tauri 2.13.0 once
+item 204 moved the desktop to it. The spike page
 (`apps/phone/spike/checks.ts`) runs the channel's own code, not a copy, and reports each result to the shell, which
 writes it to the Simulator's log; `node apps/phone/scripts/ios-sim.mjs --spike` builds it, runs it and prints the lines.
 The same checks run in Node under vitest (`apps/phone/test/spike.test.ts`), so a failure in the web view would be the

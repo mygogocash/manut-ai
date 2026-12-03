@@ -107,7 +107,9 @@ function areasOfPath(path) {
   if (path.startsWith("apps/desktop/e2e/")) return only("typecheck", "e2e");
   if (path.startsWith("apps/desktop/")) return only("typecheck", "desktop", "e2e");
   // The iPhone and iPad app: its type check, and its tests, which run in the web job because they host the web app's
-  // pages. No job builds its shell (docs/decisions/240-iphone-app.md), so a change there runs the same two.
+  // pages. No job builds its shell (docs/decisions/240-iphone-app.md), so a change there runs the same two. Its
+  // Cargo.lock is also held to the lockfile floors, whose test runs in the desktop's job.
+  if (path === "apps/phone/src-tauri/Cargo.lock") return only("typecheck", "web", "desktop");
   if (path.startsWith("apps/phone/")) return only("typecheck", "web");
   return null;
 }

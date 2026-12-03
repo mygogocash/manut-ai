@@ -49,6 +49,10 @@ describe("what a changed file needs", () => {
     }
   });
 
+  it("also runs the desktop's job, which tests the lockfile floors, for the phone app's Cargo.lock", () => {
+    assert.deepEqual(on(areasOf(["apps/phone/src-tauri/Cargo.lock"])), ["desktop", "typecheck", "web"]);
+  });
+
   it("runs every app's jobs for a shared package, and Rust only for the masker's, whose patterns the shell reads", () => {
     assert.deepEqual(on(areasOf(["packages/approval-core/src/index.ts"])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"]);
     for (const path of ["packages/mask-secrets/src/secrets.json", "packages/mask-secrets/test/secrets.cases.json",
