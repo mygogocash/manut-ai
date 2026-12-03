@@ -64,6 +64,13 @@ describe("the shell's answer read as the files the diff view draws", () => {
     expect(out).toContain("and 12 more files");
   });
 
+  it("keeps the repository's top folder the shell names for the developer's own folder, and no folder for anything that is not text (item 249)", () => {
+    expect(readLaneFolder({ ...raw([CHECKOUT]), root: "/Users/fon/shop" })).toMatchObject({ moreFiles: 0, root: "/Users/fon/shop" });
+    // a lane's answer names none: its paths are relative to the folder the page already knows
+    expect(readLaneFolder(raw([CHECKOUT]))).not.toHaveProperty("root");
+    for (const root of [3, null, "", {}, []]) expect(readLaneFolder({ ...raw([CHECKOUT]), root }), String(root)).not.toHaveProperty("root");
+  });
+
   it("drops a file with no path and reads an unknown state as changed", () => {
     const got = readLaneFolder(raw([{ state: "new" }, { path: "a", state: "weird", diff: "" }]))!;
     expect(got.files).toHaveLength(1);

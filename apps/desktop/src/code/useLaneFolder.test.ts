@@ -103,3 +103,63 @@ describe("reading a diff again", () => {
     expect(host.laneDiff).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("a session in the developer's own folder (item 249)", () => {
+  const SINCE = 1_700_000_123;
+
+  it("is read through the own-folder call with when the session began, and never through a lane's", async () => {
+    const host = { laneDiff: vi.fn(async () => null), folderDiff: vi.fn(async () => folder) };
+    const useOwn = () => useLaneFolder("/Users/fon/shop", "same", host, SINCE);
+    render(useOwn);
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(render(useOwn).got).toBe(folder);
+    expect(host.folderDiff).toHaveBeenCalledExactlyOnceWith("/Users/fon/shop", SINCE);
+    expect(host.laneDiff).not.toHaveBeenCalled();
+  });
+
+  it("is a lane's own call, with no start, for a lane's folder", async () => {
+    const host = { laneDiff: vi.fn(async () => folder), folderDiff: vi.fn(async () => null) };
+    const useLane = () => useLaneFolder("/lane", "same", host);
+    render(useLane);
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(render(useLane).got).toBe(folder);
+    expect(host.laneDiff).toHaveBeenCalledExactlyOnceWith("/lane");
+    expect(host.folderDiff).not.toHaveBeenCalled();
+  });
+
+  it("reads the review through the own-folder call too", async () => {
+    const host = { laneReview: vi.fn(async () => null), folderReview: vi.fn(async () => review) };
+    const useOwn = () => useLaneReview("/Users/fon/shop", "same", true, host, SINCE);
+    render(useOwn);
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(render(useOwn).got).toBe(review);
+    expect(host.folderReview).toHaveBeenCalledExactlyOnceWith("/Users/fon/shop", SINCE);
+    expect(host.laneReview).not.toHaveBeenCalled();
+  });
+
+  it("says nothing, and is no failure, where the host cannot read the folder or there is nothing to read in it", async () => {
+    const older = { laneDiff: vi.fn(async () => folder) };
+    const useOlder = () => useLaneFolder("/Users/fon/shop", "same", older, SINCE);
+    render(useOlder);
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(render(useOlder)).toMatchObject({ got: null, failed: false });
+    // a shell that is older than the item has no own-folder read: a lane's read is never made for the developer's folder in its place
+    expect(older.laneDiff).not.toHaveBeenCalled();
+
+    hooks.slots = [];
+    const none = { laneDiff: vi.fn(async () => null), folderDiff: vi.fn(async () => null) };
+    const useNone = () => useLaneFolder("/Users/fon/notes", "same", none, SINCE);
+    render(useNone);
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(render(useNone)).toMatchObject({ got: null, failed: false });
+    expect(none.folderDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it could not read when the shell refuses the folder, and keeps nothing it did not read", async () => {
+    const host = { laneDiff: vi.fn(), folderDiff: vi.fn(async () => { throw new Error("a_lane"); }) };
+    const useOwn = () => useLaneFolder("/Users/fon/.manut/lanes/shop/fix", "same", host, SINCE);
+    render(useOwn);
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(render(useOwn)).toMatchObject({ got: null, failed: true });
+  });
+});

@@ -21,12 +21,17 @@ const FOLDER_LINES = 400;
 export interface LaneFolder {
   files: DiffFile[];
   moreFiles: number;
+  /** Only for the developer's own folder (item 249): the repository's top folder, which every file's path is relative to (the session
+   *  may work in a subfolder of it). A lane's paths are relative to its own folder, which the page already knows. */
+  root?: string;
 }
 
 /** The part of the sessions host this reads (`SessionHost.laneDiff`), so a test can stand in for it. null: this host cannot read a
  *  folder (a plain browser). A folder the app did not make, or one git cannot read, rejects. */
 export interface ReadsLaneFolder {
   laneDiff(worktree: string): Promise<LaneFolder | null>;
+  /** The developer's own folder, for a session with no lane (item 249): what changed there since the session began (`since`, seconds). */
+  folderDiff?(dir: string, since: number): Promise<LaneFolder | null>;
 }
 
 const text = (x: unknown): string => (typeof x === "string" ? x : "");
@@ -63,7 +68,8 @@ export function readLaneFolder(raw: unknown): LaneFolder | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (!Array.isArray(r.files)) return null;
-  return { files: readFiles(r.files), moreFiles: countOf(r.more_files) };
+  const root = text(r.root);
+  return { files: readFiles(r.files), moreFiles: countOf(r.more_files), ...(root ? { root } : {}) };
 }
 
 /** The files of one section of the review and how many more there were than the shell had room to read. */
@@ -92,6 +98,7 @@ export interface LaneReview {
  *  read a folder. A folder the app did not make, or one git cannot read, rejects. */
 export interface ReadsLaneReview {
   laneReview(worktree: string): Promise<LaneReview | null>;
+  folderReview?(dir: string, since: number): Promise<LaneReview | null>;
 }
 
 function readPart(raw: unknown): ReviewPart | null {
