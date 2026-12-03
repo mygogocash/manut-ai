@@ -39,3 +39,36 @@ export function pushAddressOk(value: unknown): value is string {
     PUSH_HOSTS.includes(url.hostname)
   );
 }
+
+/// A paired iPhone app's APNs device token (item 241, docs/remote-access.md, "Push to the iPhone app"): the token Apple
+/// gave the app (item 240) when it registered for notifications, which the phone sends the Mac inside the channel
+/// (`notify` with `apns`) and the Mac hands the relay (`pushToken`), together with the APNs environment the app was
+/// signed for: `sandbox` for a build run from Xcode, `production` for TestFlight and the App Store. A token belongs to one
+/// environment, and the relay sends to that environment's own host, one of Apple's two. The phone, the Mac and the relay
+/// check it by this one rule; the relay's own copy is `apps/api/src/apns.ts`, held to this one by its tests.
+
+/// The APNs environments, each the name of one of Apple's two hosts.
+export type ApnsEnvironment = "sandbox" | "production";
+export const APNS_ENVIRONMENTS: readonly ApnsEnvironment[] = ["sandbox", "production"];
+
+/// Where the relay wakes an iPhone app: its device token, and the environment that token belongs to.
+export type ApnsTarget = { readonly token: string; readonly env: ApnsEnvironment };
+
+/// The shortest and longest device token taken, in hex characters. Apple's tokens are 32 bytes today and Apple asks
+/// providers not to count on a fixed length, so up to 255 bytes are taken. Only lower-case hex, so what is kept and
+/// compared is exactly what goes into the request's path.
+export const MIN_APNS_TOKEN = 64;
+export const MAX_APNS_TOKEN = 510;
+
+/// Whether `value` is a device token the relay may send to: lower-case hex of 32 to 255 whole bytes.
+export function apnsTokenOk(value: unknown): value is string {
+  return typeof value === "string" && value.length >= MIN_APNS_TOKEN && value.length <= MAX_APNS_TOKEN &&
+    value.length % 2 === 0 && /^[0-9a-f]+$/.test(value);
+}
+
+/// Whether `value` is a whole APNs target: a token `apnsTokenOk` takes and one of the two environments.
+export function apnsTargetOk(value: unknown): value is ApnsTarget {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const { token, env } = value as Record<string, unknown>;
+  return apnsTokenOk(token) && APNS_ENVIRONMENTS.includes(env as ApnsEnvironment);
+}

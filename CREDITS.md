@@ -136,6 +136,15 @@ signature as it comes (`fakeTokenOnce` in `docs/plans/worker-apns-spike-probe.ts
 Web Push instead of an APNs provider token; and its threat model's push rows (RT-11, RT-12), followed with Web Push in
 place of APNs.
 
+GoSpark again (at `a7537c80`, read in its checkout on this Mac on 3 Dec 2026) for the push to the iPhone app (item 241,
+`apps/api/src/apns.ts` and `apps/api/src/apns-token-object.ts`): its spike B0 (`docs/plans/worker-apns-spike.md`),
+whose 62 sends from a Worker answer whether one reaches APNs, and whose recommended design, one Durable Object as the
+only minter of provider tokens (`ApnsTokenObject`), handing out the token it holds until it is 40 minutes old and
+signing inside `blockConcurrencyWhile`, is built here without its copy in each isolate; the ES256 provider token signed
+with WebCrypto, as `docs/plans/worker-apns-spike-probe.ts` signs one; its relay protocol's `pushToken`, with its `env`,
+now acted on; and its Live Activity plan (`docs/plans/remote-live-activity-2026-09-23.md`) for the `liveactivity`
+push's topic, its size cap and its window of dismissal.
+
 The Agent Client Protocol's agent registry (Apache-2.0, `agentclientprotocol/registry`, release `v2026.11.26-3667256` at
 commit `36672565f76e7fb9796eb15182e0e14fb9e77c33`) for Settings › Providers › From the ACP registry (item 101c): its
 published `registry.json` is pinned byte for byte in `apps/desktop/src-tauri/acp-registry/` with its `quarantine.json`

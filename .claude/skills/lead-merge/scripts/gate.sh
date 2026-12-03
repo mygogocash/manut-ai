@@ -66,6 +66,11 @@ fi
 pnpm --config.verify-deps-before-run=false typecheck > "$logs/types.log" 2>&1; code=$?
 if [ $code -eq 0 ]; then echo "typecheck: ok"; else fail=1; echo "typecheck: FAILED"; grep -E "error TS" "$logs/types.log" | cut -c1-220 | head -10; fi
 
+# oxlint, as CI's lint job runs it (items 211 and 208): it takes a few seconds over the whole tree, so the gate runs it
+# whatever changed, as the helper skill has every helper run it before a push.
+pnpm --config.verify-deps-before-run=false lint > "$logs/lint.log" 2>&1; code=$?
+if [ $code -eq 0 ]; then echo "lint: ok"; else fail=1; echo "lint: FAILED ($logs/lint.log)"; grep -E ": (error|warning) " "$logs/lint.log" | cut -c1-220 | head -10; fi
+
 if [ $rust -eq 1 ]; then
   # The keychain tests are left to CI's Mac: beside a helper's cargo they failed on 26 Nov, and on 1 Dec they put a
   # keychain password dialog on the owner's screen (docs/decisions/2026-12-01-keychain-tests-locally.md). Every

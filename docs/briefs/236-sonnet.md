@@ -1,0 +1,17 @@
+You are a Claude helper (Sonnet) building plan item 236 of Manut AI for the lead (Claude Opus): the documents brought up to the code. Read `.claude/skills/helper/SKILL.md` (your standing rules) and `CLAUDE.md` in your worktree first, then read only what you need.
+
+Worktree: /Users/kunanonjarat/.t3/worktrees/manut-ai/cc-item236-docs-to-code (branch `docs/docs-to-code`, made from `alpha`; dependencies installed). Run every command from it, with absolute paths or `git -C`; never run git in another folder. `alpha` is the one working branch, and your item merges through its own pull request into it.
+
+Row 236 in `docs/plan.md` is your spec (issue #216). `docs/desktop-coverage.md`, "Where documents disagree", lists 24 places where a document disagrees with the code or with another document. For each: read the code it names (the code is the truth unless the code is plainly a bug, which you list for the lead and do not fix), then correct the document in the document's own style (full sentences, no emojis or em-dashes, Manut AI written so). The files are those the row names: `README.md`, `apps/desktop/README.md`, `docs/t3code-parity.md`'s "Today" column, `docs/paradev-parity.md`'s rows that promise more than was built, `docs/paradev-ux.md`, `docs/motion.md`, `docs/design-audit.md`, `docs/releasing.md`'s nightly branch (alpha replaced pilot/week-1 on 2 Dec; the nightly reads pilot until the first release reaches main), `docs/remote-access.md` and the `docs/code-editor.md` lines the list names. The plan's own rows 18, 33 and 102l-5 are the lead's: write what they should say in your decisions file instead of editing the plan.
+
+No code changes. Mark each of the 24 entries in `docs/desktop-coverage.md`'s list as settled, with the commit that settled it.
+
+## Tests
+
+None read Markdown, but run `pnpm lint` and the type check (`pnpm --config.verify-deps-before-run=false typecheck`) once, and check every file path and line you cite exists.
+
+## Finish
+
+Small commits (message in a file from `mktemp -d`, `git commit -F <file>`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`), rows in a new `docs/decisions/236-docs-to-code.md` (By "Claude Sonnet, for the lead"), credits in `CREDITS.md` for anything lifted, then `git fetch origin && git merge --no-edit origin/alpha`, `pnpm lint` and the type check once more, push with `git push -u origin docs/docs-to-code`, open your pull request with `.claude/skills/lead-merge/scripts/open-pr.sh docs/docs-to-code 216 "236: the documents brought up to the code" <body file>` (a draft into alpha, `Closes #216`, CodeRabbit asked; end the body with a line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`), and wait for CI with `.claude/skills/lead-merge/scripts/ci-wait.sh docs/docs-to-code "$(git rev-parse HEAD)"` (the full SHA; it now also searches GitHub's unfiltered run listing). A red job is yours: fix it, or if it is a known flaky test (`docs/handoff.md`, "Known flaky tests") re-run that job once with `gh run rerun <run id> --failed` and say so. Never push to `main` or `alpha`, never merge, never mark your pull request ready, never force, never skip a git hook. Do not touch `docs/plan.md`, `docs/handoff.md`, `docs/backlog*.md` or `docs/briefs/`.
+
+End with your report (under 200 words): how many of the 24 you settled, any code bugs you found (not fixed), the rows for the lead, the pull request number and the CI run.

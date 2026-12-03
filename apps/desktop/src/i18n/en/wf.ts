@@ -130,11 +130,14 @@ export const wf = {
   "wf.hook.err.down": "The relay link is not up just now. Try again in a moment.",
   "wf.hook.err.timeout": "No answer came from the server. Try again.",
   "wf.hook.err.hook_limit": "This Mac has 20 webhook addresses already. Stop one first.",
-  "wf.hook.err.failed": "The server could not keep the address. Try again.",
+  "wf.hook.err.failed": "The server could not keep the address. Try again. After many tries in one hour, wait until the next hour begins.",
   "wf.hook.err.gone": "This workflow's file no longer names that webhook. Look at it again.",
   "wf.hook.by.github": "A pull request opened",
   "wf.hook.by.stripe": "A payment succeeded",
   "wf.why.withdrawn": "Its webhook address was stopped before the run began.",
   "wf.hook.err.save": "This Mac could not keep the address. Try again.",
   "wf.hook.mismatch": "This address was made for another webhook than the one this file names now. Stop it and make a new one.",
+  // item 109b: an address whose secret the server can no longer open
+  "wf.hook.unreadable.github": "The server can no longer read this address's secret, so it turns every delivery away. Press New secret and paste the new one into the webhook on GitHub.",
+  "wf.hook.unreadable.stripe": "The server can no longer read this address's secret, so it turns every delivery away. Paste the signing secret Stripe shows for this endpoint again.",
 };
