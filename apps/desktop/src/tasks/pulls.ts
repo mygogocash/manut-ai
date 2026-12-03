@@ -212,7 +212,8 @@ export function shouldReadReady(source: CliSource, repo: string, number: number,
 /** When the pair (`said`'s head, `said`'s update time) was first seen, given the read before it. */
 function firstSeen(before: ReadyRead | null, said: PullReady, now: number): number | null {
   if (said.head === null || said.updated === null) return null;
-  if (before && before.headSince !== null && before.said.head === said.head && before.said.updated === said.updated) return before.headSince;
+  // the same pair as the read before it, which had both and so started a count that this read carries on
+  if (before !== null && before.said.head === said.head && before.said.updated === said.updated) return before.headSince;
   return now;
 }
 

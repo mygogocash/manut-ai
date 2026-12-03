@@ -46,10 +46,25 @@ describe("keeping what the host said of one request", () => {
     expect(ready).toHaveBeenCalledWith("github", "o/r", 12);
     expect(readyFor("github", "o/r", 12)).toEqual({ said: said(), readAt: NOW, headSince: NOW });
     expect(readyFailed("github", "o/r", 12)).toBe(false);
-    // another request, another repository and another host have none
+  });
+
+  // a request is known by its host, its repository and its number, each of which another request may share with it
+  it("keeps a read for its own number, not for another request of the repository", async () => {
+    await readReady(readyHost(said()).host, "github", "o/r", 12, NOW);
     expect(readyFor("github", "o/r", 13)).toBeNull();
+    expect(readyFailed("github", "o/r", 13)).toBe(false);
+  });
+
+  it("keeps a read for its own repository, not for the same number of another", async () => {
+    await readReady(readyHost(said()).host, "github", "o/r", 12, NOW);
     expect(readyFor("github", "x/y", 12)).toBeNull();
+    expect(readyFailed("github", "x/y", 12)).toBe(false);
+  });
+
+  it("keeps a read for its own host, not for the same repository and number on the other", async () => {
+    await readReady(readyHost(said()).host, "github", "o/r", 12, NOW);
     expect(readyFor("gitlab", "o/r", 12)).toBeNull();
+    expect(readyFailed("gitlab", "o/r", 12)).toBe(false);
   });
 
   it("keeps a field the answer lacks as unknown, never as a default", async () => {
