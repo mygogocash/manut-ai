@@ -58,6 +58,12 @@ export function chatContinues(id: string): void {
   waiting.add(id);
 }
 
+/** A chat that was to continue by itself did not: its start failed (the helper could not be asked, or holds no lane of it), so it
+ *  waits paused. What it says after a Resume the person presses later is that person's start, and not this one's. */
+export function chatNotContinuing(id: string): void {
+  waiting.delete(id);
+}
+
 /** A chat's process said its first thing. Told only for a chat that continued by itself, and once for it. */
 export function chatSpoke(id: string, now: Clock = pageClock): void {
   if (!waiting.delete(id)) return;

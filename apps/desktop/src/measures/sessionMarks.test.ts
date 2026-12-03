@@ -70,6 +70,22 @@ describe("a chat that goes on by itself at a start", () => {
     expect(told.map((m) => m.kind)).toEqual(["chat", "chat"]);
   }, TEST);
 
+  it("is not told for a chat whose automatic start failed, when a Resume the person presses later brings its first event", async () => {
+    const g: Globals = { ...heldBy("s1"), __manutMockLaneUnreachable: true };
+    const sessions = rig(g);
+    sessions.restore([kept]);
+    // the helper cannot be asked, so the chat waits paused with nothing said by it
+    await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true }), LONG);
+    await settled();
+    expect(told).toEqual([]);
+    // the person presses Resume once the helper can be asked: that start is theirs, and it is not the app's start to time
+    g.__manutMockLaneUnreachable = false;
+    await sessions.resume("s1");
+    await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "running" }), LONG);
+    await settled();
+    expect(told).toEqual([]);
+  }, TEST);
+
   it("is told for no chat that stays paused or that the person starts", async () => {
     const sessions = rig({ __manutMockAgents: ["claude", "codex"] });
     // a chat that is not kept comes back as it was and starts nothing (the app never starts a saved chat again by itself)

@@ -2,7 +2,7 @@
 // on the page's own clock. Every test stands the page's clock, its paint timing and its frames in, so none depends on how fast a
 // computer is.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chatContinues, chatSpoke, listDrawn, resetStart, watchFirstPaint } from "./start";
+import { chatContinues, chatNotContinuing, chatSpoke, listDrawn, resetStart, watchFirstPaint } from "./start";
 import { setMeasures, type MeasureMark } from "./shell";
 
 let told: { kind: MeasureMark; ms: number }[] = [];
@@ -186,6 +186,19 @@ describe("each continuing chat's first event", () => {
   it("is never told for a chat nobody continued: a chat the person starts is not a start", () => {
     chatSpoke("new", () => 100);
     expect(told).toEqual([]);
+  });
+
+  it("is never told for a chat whose start failed, whenever it speaks after that, and the other chats still are", () => {
+    chatContinues("failed");
+    chatContinues("goes");
+    chatNotContinuing("failed");
+    chatSpoke("failed", () => 400);
+    expect(told).toEqual([]);
+    chatSpoke("goes", () => 500);
+    expect(told).toEqual([{ kind: "chat", ms: 500 }]);
+    // a chat that was never waited for is nothing to take back
+    chatNotContinuing("never");
+    expect(told).toHaveLength(1);
   });
 
   it("waits for a chat that has not spoken, and tells nothing for it", () => {

@@ -48,7 +48,7 @@ import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFil
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, dialVerdict, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
 import { askReachedWithoutDial, replayEnded } from "../measures/dial";
-import { chatContinues, chatSpoke } from "../measures/start";
+import { chatContinues, chatNotContinuing, chatSpoke } from "../measures/start";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
 import { openFolderInEditor } from "../code/editor";
@@ -2534,6 +2534,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // It is the one kind that does: a saved chat-mode session is never started again otherwise (`terminalOnly` above).
         chatContinues(s.id);
         await startAgentChat(s.id, s.agentSession, true);
+        // a start that failed leaves no process and the chat paused with its reason: what it says after a Resume the person presses
+        // is not this start's
+        if (!procs.has(s.id)) chatNotContinuing(s.id);
       }));
     });
     // their terminals are made and started now, off the page (a view that opens one later takes it as it is)
