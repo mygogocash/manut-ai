@@ -236,6 +236,12 @@ export class ShopSessions {
     return this.request(shop, "POST", path, body);
   }
 
+  /** A PUT of `body`, as JSON, with the shop's own session, under the same rules as `write`: the owner giving or withdrawing
+   *  the shop's consent to cloud work, the one route that takes a PUT (consent.ts; the shell sends a PUT nowhere else). */
+  put(shop: string, path: string, body: unknown): Promise<ShopAnswer> {
+    return this.request(shop, "PUT", path, body);
+  }
+
   /** `write`, with the same rules, sent through `through` instead of the session's own `fetch`, as `ApiSession.writeVia` is
    *  for the sign-in: registering this Mac for a shop goes through the shell's own command, which keeps the credential its
    *  answer holds (outpost.ts). Opening the shop still goes the usual way, since its answer is a session the page keeps. */
@@ -268,7 +274,7 @@ export class ShopSessions {
     return this.session.dropShopSessions(shops);
   }
 
-  private async request(shop: string, method: "GET" | "POST", path: string, body?: unknown, through?: FetchLike): Promise<ShopAnswer> {
+  private async request(shop: string, method: "GET" | "POST" | "PUT", path: string, body?: unknown, through?: FetchLike): Promise<ShopAnswer> {
     await this.session.load();
     let held = this.session.shopSession(shop);
     let reopened = false;
