@@ -326,9 +326,12 @@ The rules:
   closes the socket with 4400). They are kept beside the device token, belong to its environment
   and go with it. An `activity` token the relay already ended, or that Apple said is gone, is not
   taken again: the Mac hands back what it last knew at every `ready`. An `activity` of `null` where
-  the relay held a token, while a `start` token is given, holds the next start back as a start sent
-  when that activity began would: the app hands none while a newer activity's token is still to
-  come, and a second start then would show two.
+  the relay held a token, while a `start` token is given, keeps that token but holds it from then:
+  the relay sends it no update and starts no activity until an activity token comes or eight hours
+  from then, since the app hands none while a newer activity's token is still to come, and a second
+  start then would show two. The same token handed again is that activity again, a new one is
+  counted from when it comes and not from the old one's start, and the work's end still ends the
+  held one.
 - `activity` (item 242) gives the relay two counts: how many chats need the person and how many
   are working, each a whole number from 0 to 999 (anything else closes the socket with 4400). The
   relay never stores them. While APNs is on, each device with a Live Activity token gets one push,
@@ -345,9 +348,9 @@ The rules:
   (`ManutActivityAttributes`), empty `attributes`, `input-push-token: 1` and an alert whose title
   is the fixed key `Buddy needs you` or `Buddy is working`. Nothing else is ever in it. Past the
   hour's allowance (section 9) the relay answers `error` with the code `activity_limit` and sends
-  nothing. A 410 has that token forgotten, and the relay is done with it. Any other answer, or no
-  provider token to send with, takes back what the push settled: a start no longer holds the next
-  one back, and an end gives its token back unless another activity token came meanwhile or the
+  nothing. A 410 has that token forgotten, and the relay is done with it. Any answer but 200 or 410,
+  or no provider token to send with, takes back what the push settled: a start no longer holds the
+  next one back, and an end gives its token back unless another activity token came meanwhile or the
   device was registered anew. The relay then answers `error` with the code `activity_failed`, and
   the Mac sends its counts again later (five minutes on, holding them back until then, as it does
   after `activity_limit`). A start or an update decided for a device the Mac unpairs, switches off
