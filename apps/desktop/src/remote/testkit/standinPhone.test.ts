@@ -1,0 +1,363 @@
+// The stand-in phone of item 212 against the real Mac side (`RemoteMac`, with chats a test controls): it times what a phone does,
+// by the clock it is given, over the local door and over the relay; it says what happened when the Mac is silent, refuses, or has
+// nothing to allow; it waits the hidden minutes between visits; and what it keeps holds no token, no key and no chat's words. The
+// door's own rules are tested in `localRoad.test.ts` and in Rust; this file tests the phone.
+import { toBase64Url } from "@manut/remote-channel";
+import { describe, expect, it, vi } from "vitest";
+import { PLAIN } from "./chats";
+import { settle } from "./clock";
+import { type Harness, macHarness, RP, turnOn } from "./harness";
+import { FakeLocalDoor } from "./localDoor";
+import { MOVES, type Row, StandInPhone, type Timing, type Wire, renderRows, roadPhone, webSocketTo } from "./standinPhone";
+
+/** One Mac with its local door on, and a desktop-named phone paired to it that can come by either road. */
+async function rig() {
+  const door = new FakeLocalDoor();
+  const h = macHarness({ localDoor: door.shell });
+  await turnOn(h);
+  const road = roadPhone({ relay: h.relay.connectPhone, local: door.connectPhone });
+  expect(await h.remote.startPairing()).toBe(true);
+  const view = h.remote.snapshot().pairing;
+  if (view.phase !== "showing") throw new Error(view.phase);
+  expect(await road.phone.pair(view.link, (code) => h.remote.typeCode(code), { rp: RP })).toBe("paired");
+  await settle();
+  expect(await h.remote.turnLocalOn()).toBe(true);
+  return { h, door, ...road };
+}
+
+/** A clock a test moves: it moves `tick` each time it is read, and by the length of every wait. */
+function clockBy(tick = 0) {
+  let t = 0;
+  const waits: number[] = [];
+  const timing: Timing = {
+    now: () => {
+      const at = t;
+      t += tick;
+      return at;
+    },
+    wait: async (ms) => {
+      waits.push(ms);
+      t += ms;
+    },
+  };
+  return { timing, waits, jump: (ms: number) => void (t += ms) };
+}
+
+/** An approval a phone may allow, added to the first chat as the agent would ask it. */
+function withAsk(h: Harness, id: string) {
+  h.chats.update("buddy", (items) => [
+    ...items,
+    { kind: "approval", id, ts: 1_800_000_300, open: true, title: "Send a LINE broadcast", command: PLAIN.command, cwd: "/Users/owner/shop", choices: ["once", "session", "always", "deny"] },
+  ]);
+}
+
+const moves = (rows: readonly Row[]) => rows.map((r) => [r.move, r.ms]);
+
+describe("a visit by the local road", () => {
+  it("times the session, the list, the open, the catch-up and Allow by the clock it is given, and Allow reaches the Mac", async () => {
+    const { h, door, phone, use } = await rig();
+    use("local");
+    // read twice for each move, so each took one tick
+    const stand = new StandInPhone({ phone, open: () => phone.connect(), timing: clockBy(10).timing });
+    const frames = door.carried.length;
+    const relayFrames = h.relay.carried.length;
+    const rows = await stand.visit(1);
+    expect(moves(rows)).toEqual(MOVES.map((m) => [m, 10]));
+    expect(rows.every((r) => r.hidden === 1)).toBe(true);
+    // the Mac was asked, and settled the ask with the phone's passkey answer
+    expect(h.chats.done).toMatchObject([{ action: "allowOnce", chat: "buddy", ask: "req-1" }]);
+    // the frames crossed the door, and none crossed the relay
+    expect(door.carried.length).toBeGreaterThan(frames);
+    expect(h.relay.carried.slice(relayFrames).filter((c) => c.from === "phone")).toEqual([]);
+  });
+
+  it("says the local hello on the door and never the token", async () => {
+    const { door, phone, use } = await rig();
+    use("local");
+    await new StandInPhone({ phone, open: () => phone.connect(), timing: clockBy().timing }).visit(1);
+    const words = door.carried.filter((c): c is string => typeof c === "string");
+    const hellos = words.filter((w) => w.includes('"hello"')).map((w) => JSON.parse(w) as Record<string, unknown>);
+    expect(hellos).toHaveLength(1);
+    expect(Object.keys(hellos[0]!).sort()).toEqual(["device", "nonce", "proof", "t", "ts", "v"]);
+    expect(words.join("\n")).not.toContain(phone.secrets().token);
+  });
+
+  it("holds nothing in its rows but numbers and fixed words: no token, no key, no chat's words", async () => {
+    const { phone, use } = await rig();
+    use("local");
+    const rows = await new StandInPhone({ phone, open: () => phone.connect(), timing: clockBy(3).timing }).visit(15);
+    const text = JSON.stringify(rows) + renderRows(rows);
+    const { token, secret } = phone.secrets();
+    for (const hidden of [token!, toBase64Url(secret!), ...Object.values(PLAIN), "buddy", "req-1"]) expect(text).not.toContain(hidden);
+  });
+});
+
+describe("pairing as a desktop", () => {
+  it("waits for the digits only as long as it is told, and says nothing was typed", async () => {
+    const door = new FakeLocalDoor();
+    const h = macHarness({ localDoor: door.shell });
+    await turnOn(h);
+    const { phone } = roadPhone({ relay: h.relay.connectPhone, local: door.connectPhone });
+    expect(await h.remote.startPairing()).toBe(true);
+    const view = h.remote.snapshot().pairing;
+    if (view.phase !== "showing") throw new Error(view.phase);
+    // nobody types the digits at the Mac: the grant never comes
+    await expect(phone.pair(view.link, async () => undefined, { rp: RP, grantWaitMs: 30 })).rejects.toThrow("no message");
+  });
+});
+
+describe("a visit by the relay", () => {
+  it("takes the same moves and uses no frame of the door", async () => {
+    const { door, phone, use } = await rig();
+    use("relay");
+    const frames = door.carried.length;
+    const rows = await new StandInPhone({ phone, open: () => phone.connect(), timing: clockBy(10).timing }).visit(1);
+    expect(moves(rows)).toEqual(MOVES.map((m) => [m, 10]));
+    expect(door.carried.length).toBe(frames);
+  });
+});
+
+describe("what a visit says when the Mac does not do as asked", () => {
+  it("says it got no answer from a Mac that went quiet, after the real wait, and tries nothing more", async () => {
+    const { door, phone, use } = await rig();
+    use("local");
+    // every frame the Mac sends back is swallowed once the session is open: its answers never arrive
+    const open = async () => {
+      const session = await phone.connect();
+      door.shell.send = async () => true;
+      return session;
+    };
+    const rows = await new StandInPhone({ phone, open, timing: clockBy().timing, answerMs: 30 }).visit(15);
+    expect(rows.map((r) => [r.move, r.ms, r.note])).toEqual([
+      ["connect", 0, ""],
+      ["list", null, "no answer in 30 ms"],
+      ["open", null, "not tried: the move before it failed"],
+      ["catchup", null, "not tried: the move before it failed"],
+      ["allow", null, "not tried: the move before it failed"],
+    ]);
+  });
+
+  it("gives Allow the same wait as the other moves, so a Mac that goes quiet at Allow is told after that wait and not the session's own", async () => {
+    const { door, phone, use } = await rig();
+    use("local");
+    // the Mac answers the list, the open and the catch-up, and then goes quiet
+    const open = async () => {
+      const session = await phone.connect();
+      const real = session.request.bind(session);
+      session.request = async (message, ms) => {
+        const reply = await real(message, ms);
+        if (message.t === "catchup") door.shell.send = async () => true;
+        return reply;
+      };
+      return session;
+    };
+    const rows = await new StandInPhone({ phone, open, timing: clockBy().timing, answerMs: 30 }).visit(60);
+    expect(rows.map((r) => [r.move, r.ms === null ? null : "time", r.note])).toEqual([
+      ["connect", "time", ""],
+      ["list", "time", ""],
+      ["open", "time", ""],
+      ["catchup", "time", expect.stringMatching(/^(\d+ events|snapshot)$/)],
+      ["allow", null, "no answer in 30 ms"],
+    ]);
+  });
+
+  it("says the door did not say ready when it turns the hello away, and tries nothing more", async () => {
+    const { h, phone, use } = await rig();
+    use("local");
+    // the Mac no longer holds this device, so the door ends the socket at the hello
+    await h.remote.unpair(phone.deviceId!);
+    await settle();
+    const rows = await new StandInPhone({ phone, open: () => phone.connect(), timing: clockBy().timing }).visit(60);
+    expect(rows.map((r) => [r.move, r.ms, r.note])).toEqual([
+      ["connect", null, "the door did not say ready"],
+      ["list", null, "not tried: no session"],
+      ["open", null, "not tried: no session"],
+      ["catchup", null, "not tried: no session"],
+      ["allow", null, "not tried: no session"],
+    ]);
+  });
+
+  it("reports an Allow the Mac refused with its reason and no time", async () => {
+    const { phone, use } = await rig();
+    use("local");
+    vi.spyOn(phone, "allow").mockResolvedValue({ t: "refused", reason: "revision" });
+    const rows = await new StandInPhone({ phone, open: () => phone.connect(), timing: clockBy(1).timing }).visit(1);
+    expect(rows.at(-1)).toEqual({ hidden: 1, move: "allow", ms: null, note: "refused: revision" });
+    expect(rows.slice(0, -1).every((r) => r.ms === 1)).toBe(true);
+  });
+
+  it("opens a chat with no ask waiting and does not Allow", async () => {
+    const { h, phone, use } = await rig();
+    use("local");
+    h.chats.chats = h.chats.chats.filter((c) => c.key === "kit");
+    const rows = await new StandInPhone({ phone, open: () => phone.connect(), timing: clockBy(1).timing }).visit(1);
+    expect(rows.map((r) => r.move)).toEqual([...MOVES]);
+    expect(rows.slice(0, 4).every((r) => r.ms === 1)).toBe(true);
+    expect(rows[4]).toEqual({ hidden: 1, move: "allow", ms: null, note: "no open ask to allow" });
+    expect(h.chats.done).toEqual([]);
+  });
+
+  it("says when the Mac has no chat at all", async () => {
+    const { h, phone, use } = await rig();
+    use("local");
+    h.chats.chats = [];
+    const rows = await new StandInPhone({ phone, open: () => phone.connect(), timing: clockBy(1).timing }).visit(1);
+    expect(rows.map((r) => [r.move, r.ms === null ? "none" : "time", r.note])).toEqual([
+      ["connect", "time", ""],
+      ["list", "none", "no chat to open"],
+      ["open", "none", "not tried: no chat"],
+      ["catchup", "none", "not tried: no chat"],
+      ["allow", "none", "not tried: no chat"],
+    ]);
+  });
+});
+
+describe("the sweep through the hidden minutes", () => {
+  it("waits until each minute by the clock it is given and visits there, each time asking the Mac anew", async () => {
+    const { h, phone, use } = await rig();
+    use("local");
+    const clock = clockBy();
+    let visits = 0;
+    // each visit finds a new ask waiting, as the stand-in agent's next turn would put one
+    const open = async () => {
+      if (++visits > 1) withAsk(h, `req-${visits}`);
+      return phone.connect();
+    };
+    const rows = await new StandInPhone({ phone, open, timing: clock.timing }).sweep([1, 15, 60]);
+    expect(clock.waits).toEqual([60_000, 14 * 60_000, 45 * 60_000]);
+    expect([...new Set(rows.map((r) => r.hidden))]).toEqual([1, 15, 60]);
+    expect(rows).toHaveLength(15);
+    expect(h.chats.done.map((d) => d.ask)).toEqual(["req-1", "req-2", "req-3"]);
+    expect(rows.filter((r) => r.move === "catchup").every((r) => r.ms !== null && /^(\d+ events|snapshot)$/.test(r.note))).toBe(true);
+  });
+
+  it("catches up from where the last visit opened the chat, and on a first visit from the cursor of its own open", async () => {
+    const { phone, use } = await rig();
+    use("local");
+    const opened: unknown[] = [];
+    const asked: unknown[] = [];
+    // what the Mac said at each open, and what each catch-up was sent from; the Mac's reply to a catch-up is its own business
+    const open = async () => {
+      const session = await phone.connect();
+      const real = session.request.bind(session);
+      session.request = async (message, ms) => {
+        if (message.t === "catchup") asked.push(message.cursor);
+        const reply = await real(message, ms);
+        if (message.t === "open") opened.push(reply.cursor);
+        return reply;
+      };
+      return session;
+    };
+    await new StandInPhone({ phone, open, timing: clockBy().timing }).sweep([1, 15, 60]);
+    expect(opened).toHaveLength(3);
+    expect(asked).toEqual([opened[0], opened[0], opened[1]]);
+  });
+
+  it("starts a mark the last visit ran past at once, and does not make up the time", async () => {
+    const { phone, use } = await rig();
+    use("local");
+    const clock = clockBy();
+    // the first visit takes three minutes, so the mark at two minutes has already passed when it ends
+    const open = async () => {
+      clock.jump(3 * 60_000);
+      return phone.connect();
+    };
+    await new StandInPhone({ phone, open, timing: clock.timing }).sweep([1, 2]);
+    expect(clock.waits).toEqual([60_000, 0]);
+  });
+});
+
+describe("the rows as a table", () => {
+  it("is one line for each time the window was hidden, with a number, its note, or none, and not run for what was left out", () => {
+    const rows: Row[] = [
+      { hidden: 1, move: "connect", ms: 41.24, note: "" },
+      { hidden: 1, move: "list", ms: 8.04, note: "" },
+      { hidden: 1, move: "open", ms: 12.4, note: "" },
+      { hidden: 1, move: "catchup", ms: 5, note: "3 events" },
+      { hidden: 1, move: "allow", ms: null, note: "no open ask to allow" },
+      { hidden: 15, move: "connect", ms: null, note: "" },
+      { hidden: 15, move: "list", ms: 1234.5, note: "" },
+    ];
+    expect(renderRows(rows)).toBe(
+      [
+        "| Window hidden | Connect | List | Open | Catch-up | Allow |",
+        "| --- | --- | --- | --- | --- | --- |",
+        "| 1 minute | 41 ms | 8.0 ms | 12 ms | 5.0 ms (3 events) | none (no open ask to allow) |",
+        "| 15 minutes | none | 1235 ms | not run | not run | not run |",
+      ].join("\n"),
+    );
+  });
+});
+
+/** A socket the test drives by hand, as the runtime's WebSocket would be. */
+class FakeWire implements Wire {
+  binaryType = "blob";
+  readyState = 0;
+  readonly sent: (string | Uint8Array)[] = [];
+  closed: [number | undefined, string | undefined] | null = null;
+  onopen: Wire["onopen"] = null;
+  onmessage: Wire["onmessage"] = null;
+  onclose: Wire["onclose"] = null;
+  onerror: Wire["onerror"] = null;
+  send(data: string | Uint8Array): void {
+    this.sent.push(data);
+  }
+  close(code?: number, reason?: string): void {
+    this.closed = [code, reason];
+  }
+}
+
+describe("the socket for a real door", () => {
+  it("holds what the phone says before the socket is open, and sends it in order when it opens", () => {
+    const wire = new FakeWire();
+    const socket = webSocketTo("ws://192.168.1.20:47101/x", () => wire);
+    const bytes = Uint8Array.of(1, 2);
+    socket.send("hello");
+    socket.send(bytes);
+    expect(wire.sent).toEqual([]);
+    wire.readyState = 1;
+    wire.onopen?.();
+    expect(wire.sent).toEqual(["hello", bytes]);
+    // once open, a send goes at once
+    socket.send("ping");
+    expect(wire.sent).toEqual(["hello", bytes, "ping"]);
+  });
+
+  it("reads binary frames as an ArrayBuffer, hands on what arrives and how it closed, and closes when asked", () => {
+    const wire = new FakeWire();
+    const socket = webSocketTo("ws://192.168.1.20:47101/x", () => wire);
+    expect(wire.binaryType).toBe("arraybuffer");
+    const heard: unknown[] = [];
+    const ended: unknown[] = [];
+    socket.onmessage = (e) => void heard.push(e.data);
+    socket.onclose = (e) => void ended.push(e);
+    const frame = new Uint8Array([9]).buffer;
+    wire.onmessage?.({ data: '{"t":"ready","v":1}' });
+    wire.onmessage?.({ data: frame });
+    // an error alone ends nothing: the close that follows it does
+    wire.onerror?.();
+    expect(ended).toEqual([]);
+    wire.onclose?.({ code: 1006, reason: "" });
+    expect(heard).toEqual(['{"t":"ready","v":1}', frame]);
+    expect(ended).toEqual([{ code: 1006, reason: "" }]);
+    socket.close(1000, "closed");
+    expect(wire.closed).toEqual([1000, "closed"]);
+  });
+
+  it("dials the address it is given with the runtime's WebSocket", () => {
+    const made: string[] = [];
+    class Real extends FakeWire {
+      constructor(url: string) {
+        super();
+        made.push(url);
+      }
+    }
+    vi.stubGlobal("WebSocket", Real);
+    try {
+      webSocketTo("ws://192.168.1.20:47101/relay/v1/hosts/h/phone");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(made).toEqual(["ws://192.168.1.20:47101/relay/v1/hosts/h/phone"]);
+  });
+});

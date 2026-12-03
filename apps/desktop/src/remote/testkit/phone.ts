@@ -260,8 +260,10 @@ export class TestPhone {
   }
 
   /** Scans the link, pairs, and shows its four digits to `typeCode` (the person typing them at the Mac). Resolves with
-   *  how it ended: `paired`, or the Mac's or the relay's refusal. */
-  async pair(link: string, typeCode: (code: string) => Promise<unknown>, options: { rp: RelyingParty; before?: (offer: PairingOffer) => void }): Promise<string> {
+   *  how it ended: `paired`, or the Mac's or the relay's refusal. `grantWaitMs` is how long to wait, once `typeCode` has
+   *  returned, for the Mac's grant: a test's Mac gives it at once, but a person types the digits and presses Pair first
+   *  (item 212's stand-in phone, run against a built app). */
+  async pair(link: string, typeCode: (code: string) => Promise<unknown>, options: { rp: RelyingParty; before?: (offer: PairingOffer) => void; grantWaitMs?: number }): Promise<string> {
     const offer = readPairingLink(link);
     options.before?.(offer);
     const hostId = offer.hostId;
@@ -280,7 +282,7 @@ export class TestPhone {
     // The grant, then the passkey request.
     let grantBytes: Uint8Array | null = null;
     for (;;) {
-      const data = await inbox.next();
+      const data = await inbox.next(options.grantWaitMs);
       if (!(data instanceof Uint8Array)) return "no grant";
       const opened = await channel.open(data);
       if (opened !== null) {
@@ -325,13 +327,16 @@ export class TestPhone {
     return new PhoneSession(socket, inbox, channel);
   }
 
-  /** Allow once, both steps, with Face ID as the authenticator gives it. `tamper` changes the answer before it is sent. */
+  /** Allow once, both steps, with Face ID as the authenticator gives it. `tamper` changes the answer before it is sent. `ms` is
+   *  how long each step may wait for the Mac (the session's own default when it is not given): the stand-in phone of item 212
+   *  gives a hidden window far longer than a test does, since how long it takes is what it is there to measure. */
   async allow(
     session: PhoneSession,
     params: { chat: string; ask: string; revision: number },
     tamper: (answer: Record<string, unknown>, challenge: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>> = (a) => a,
+    ms?: number,
   ): Promise<Record<string, unknown>> {
-    const challenge = await session.request({ t: "allow", ...params });
+    const challenge = await session.request({ t: "allow", ...params }, ms);
     if (challenge.t !== "challenge") return challenge;
     if (!this.deviceId || !this.rp) throw new Error("not paired");
     const signed = await decisionChallenge(fromBase64Url(String(challenge.nonce)), {
@@ -348,7 +353,7 @@ export class TestPhone {
       authenticatorData: toBase64Url(passkey.authenticatorData),
       signature: toBase64Url(passkey.signature),
     };
-    return session.request({ t: "allow", ...params, option: "once", answer: await tamper(answer, challenge) });
+    return session.request({ t: "allow", ...params, option: "once", answer: await tamper(answer, challenge) }, ms);
   }
 
   /** Answers a question, both steps, with Face ID as the authenticator gives it: the challenge is bound to the exact
