@@ -769,9 +769,9 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A helper a shell's startup file leaves running is not listed as a command | missing | `docs/code-editor.md:3368` | unchecked | proposed 270 | Not seen in practice yet |
 | A long-lived sh -c an agent keeps for its own use is not listed as a command | missing | `docs/code-editor.md:3367` | unchecked | proposed 270 | A rule to tell it apart |
 | Commands an agent runs some other way than sh -c listed as running commands | missing | `docs/code-editor.md:2848` | `src-tauri/src/running.rs` walks sh -c under agents; other agents unchecked | proposed 270 | Readers for OpenCode, ACP agents and others |
-| Machines kept for a role | missing | `docs/t3code-parity.md:73` | no design in `docs/multi-machine.md`, nothing in `src/machines/` | proposed 278 | design first |
-| Open in an editor on another machine | missing | `docs/t3code-parity.md:79` | no editor opening in `src/machines/` | proposed 278 | design first |
-| Thread switching on a bad connection | missing | `docs/t3code-parity.md:40` | not designed in `docs/multi-machine.md` | proposed 278 | design first |
+| Machines kept for a role | missing | `docs/t3code-parity.md:73` | designed in `docs/multi-machine.md` (part 14, item 278), nothing in `src/machines/` | proposed 278 | 278e to 278g |
+| Open in an editor on another machine | missing | `docs/t3code-parity.md:79` | designed in `docs/multi-machine.md` (part 15, item 278), no editor opening in `src/machines/` | proposed 278 | 278h to 278k |
+| Thread switching on a bad connection | missing | `docs/t3code-parity.md:40` | designed in `docs/multi-machine.md` (part 13, item 278), not built | proposed 278 | 278a to 278d |
 | What keeps running shown inside an open session | missing | `docs/code-editor.md:3365` | `src/code/KitPanel.tsx:386` mounts the panel on the Code page only | proposed 270 | A panel in the session view |
 | A native iPhone app for the phone link, its push and a Live Activity | partly | row 111e (the owner, 3 Dec) | none merged (`feat/iphone-app`, `feat/iphone-push`) | 240, 241 in flight; 242 next; 243 owner; 244 later | the Mac side stays Settings › Sharing and access; Android after the iPhone (244) |
 | The preview from a machine, as pictures with Take control | partly | `docs/multi-machine.md`, `docs/t3code-parity.md:80-81` | `src/machines/Preview.tsx` | 108g, 108l | a lane's preview only, as pictures; video and other pages are in no design yet (`docs/multi-machine.md` has neither), so no row is proposed |
