@@ -21,6 +21,8 @@ export interface Where {
   from?: readonly (string | null)[];
   /** Tags the session has made (item 120): a push that names one by its bare name sends a tag. */
   tags?: readonly string[];
+  /** The machine's own programs are GNU's (Linux), whose `cat` and `ls` take other options than macOS's (item 234b). */
+  gnu?: boolean;
 }
 
 /** What a step does, in words: a dictionary key and its slots. */

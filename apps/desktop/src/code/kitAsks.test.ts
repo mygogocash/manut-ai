@@ -1,7 +1,7 @@
 // Kit's dial on a real sessions store and app store, with a stand-in for the shell: an ask the dial settles goes
 // through the ask's own card (the chat shows it, settled), never rings or notifies, and every other ask waits on the
 // person with Kit's words on its card. Every key here is plainly fake.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessions } from "../sessions/sessions";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createStore, type ApprovalItem, type BridgeLike } from "../state/store";
@@ -86,6 +86,24 @@ describe("Kit's dial on a coding session's asks", () => {
     expect(s.answers()).toEqual([{ kind: "approve", request_id: "r1", choice: "once" }]);
     expect(kitAnswered(s.key, "r1")).toEqual({ by: "reads" });
     expect(s.told.some((e) => e.event === "approval.request")).toBe(false);
+  });
+
+  it("reads cat and ls with GNU's options on Linux, and with the Mac's on a Mac (item 234b)", () => {
+    const ctx = { chat: "agent:g1", root: ROOT, home: "/w" };
+    const on = (platform: string, line: string) => {
+      vi.stubGlobal("navigator", { platform });
+      try {
+        return kitAnswer(asked("g1", "Run this command?", line), ctx)?.choice;
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    expect(on("Linux x86_64", "ls --group-directories-first src")).toBe("once");
+    expect(on("Linux x86_64", "cat -A a.txt")).toBe("once");
+    expect(on("Linux x86_64", "ls -lO@e src")).toBeUndefined();
+    expect(on("MacIntel", "ls --group-directories-first src")).toBeUndefined();
+    expect(on("MacIntel", "cat -A a.txt")).toBeUndefined();
+    expect(on("MacIntel", "ls -lO@e src")).toBe("once");
   });
 
   it("an answer of Kit's the runtime did not take leaves the ask open, and the person is told of it as of any ask", async () => {

@@ -122,6 +122,25 @@ export const READ_OPTIONS: Record<string, Known> = {
     values: "-D",
     optional: "--color",
   },
+  // GNU's, for a Linux machine (item 234b), from coreutils 9.12's own option tables (`src/cat.c` and `src/ls.c` at
+  // c0f8514d): none writes or runs anything. GNU getopt also takes a long option shortened to any unambiguous start,
+  // which the list does not, so a shortened one asks.
+  "cat (GNU)": {
+    flags: "-b -e -n -s -t -u -v -A -E -T --number-nonblank --number --squeeze-blank --show-nonprinting --show-ends --show-tabs --show-all --help --version",
+  },
+  // `--hyperlink` wraps each name in a `file://` link with the machine's name, which only a terminal reads, and `--color`
+  // reads the colors from `LS_COLORS`
+  "ls (GNU)": {
+    flags: [
+      "-a -b -c -d -f -g -h -i -k -l -m -n -o -p -q -r -s -t -u -v -x -A -B -C -D -F -G -H -L -N -Q -R -S -U -X -Z -1",
+      "--all --escape --directory --dired --full-time --group-directories-first --human-readable --inode --kibibytes",
+      "--numeric-uid-gid --no-group --hide-control-chars --reverse --size --almost-all --ignore-backups --file-type --si",
+      "--dereference-command-line --dereference-command-line-symlink-to-dir --dereference --literal --quote-name --recursive",
+      "--show-control-chars --zero --context --author --help --version",
+    ].join(" "),
+    values: "-w --width -I --ignore --hide --indicator-style --quoting-style --format --sort -T --tabsize --time --time-style --block-size",
+    optional: "--classify --color --hyperlink",
+  },
 
   "git log": GIT_LOG,
   "git diff": {

@@ -95,3 +95,67 @@ describe("gh's -w (part 12)", () => {
     ).toEqual([]);
   });
 });
+
+describe("GNU's cat and ls on Linux (part 14)", () => {
+  const linux: Where = { ...at, gnu: true };
+  // each read from coreutils 9.12's own option tables (`src/cat.c` and `src/ls.c` at c0f8514d)
+  const GNU: Row[] = [
+    ["cat -A a.txt", "alone"],
+    ["cat --number a.txt", "alone"],
+    ["cat --show-all --squeeze-blank a.txt", "alone"],
+    ["cat -vET a.txt", "alone"],
+    ["cat -- -n", "alone"],
+    ["ls --group-directories-first", "alone"],
+    ["ls -Z src", "alone"],
+    ["ls -lah --color=auto src", "alone"],
+    ["ls --color src", "alone"],
+    ["ls --hyperlink=always src", "alone"],
+    ["ls -w 80 -I '*.log' src", "alone"],
+    ["ls --sort=time --time-style=+%F -r src", "alone"],
+    ["ls --format long src", "alone"],
+    ["ls -T4 src", "alone"],
+  ];
+
+  it("takes the options GNU's coreutils give them", () => {
+    expect(wrong(GNU, linux)).toEqual([]);
+  });
+
+  it("asks for any other, a shortened one too, and for one only the Mac's take", () => {
+    expect(
+      wrong(
+        [
+          ["cat -o out.txt a.txt", "ask"],
+          ["ls --frobnicate src", "ask"],
+          // GNU getopt takes an unambiguous start of a long option, which the list does not read
+          ["cat --num a.txt", "ask"],
+          ["ls --hyper=always src", "ask"],
+          // macOS's own letters: GNU's cat has no `-l` and GNU's ls no `-O`, `-@` or `-e`
+          ["cat -l a.txt", "ask"],
+          ["ls -lO@e src", "ask"],
+          // the path check reads them as before
+          ["ls --color /Users/fon/.ssh", "ask"],
+          ["cat -A ../other-shop/.env", "ask"],
+        ],
+        linux,
+      ),
+    ).toEqual([]);
+  });
+
+  it("reads the same lines with the Mac's own list on a Mac", () => {
+    expect(
+      wrong([
+        ["cat -A a.txt", "ask"],
+        ["cat --number a.txt", "ask"],
+        ["cat -vET a.txt", "ask"],
+        ["ls --group-directories-first", "ask"],
+        ["ls -Z src", "ask"],
+        ["ls --hyperlink=always src", "ask"],
+        ["ls --sort=time --time-style=+%F -r src", "ask"],
+        ["ls --format long src", "ask"],
+        ["cat -l a.txt", "alone"],
+        ["ls -lO@e src", "alone"],
+        ["ls -lah --color=auto src", "alone"],
+      ]),
+    ).toEqual([]);
+  });
+});

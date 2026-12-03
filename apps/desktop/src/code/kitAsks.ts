@@ -131,10 +131,14 @@ const branchOf = (ctx: AskContext): string | undefined => (stale.has(ctx.chat) ?
 const isCommand = (ev: EventOf<"approval.request">) =>
   ev.tool ? ev.tool.kind === "command" || /^bash$/i.test(ev.tool.name ?? "") : ev.title === "Run this command?";
 
+/** Whether this machine's own programs are GNU's (item 234b): on Linux `cat` and `ls` are coreutils', which take other options
+ *  than macOS's BSD ones, and the sessions' commands run on this machine. */
+export const gnuHere = (): boolean => typeof navigator !== "undefined" && /Linux/.test(navigator.platform);
+
 function readIn(ev: EventOf<"approval.request">, ctx: AskContext, from: readonly (string | null)[], branch: string | undefined = branchOf(ctx)): AskRead | null {
   if (ev.outdated) return null;
   const project = projectFor(ctx);
-  return readAsk(wordsOf(ev), { cwd: ev.cwd || ctx.root, root: ctx.root, home: ctx.home ?? undefined, allowed: project.folders, branch, from, tags: tagsMade.get(ctx.chat) ?? [] });
+  return readAsk(wordsOf(ev), { cwd: ev.cwd || ctx.root, root: ctx.root, home: ctx.home ?? undefined, allowed: project.folders, branch, from, tags: tagsMade.get(ctx.chat) ?? [], gnu: gnuHere() });
 }
 
 /** A name standing for a read of what is saved that could not be made: never shown, only counted, so the dial asks. */
