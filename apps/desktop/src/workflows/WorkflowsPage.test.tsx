@@ -6,9 +6,11 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { keptOf, WorkflowsView, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
+import type { HookRoad } from "./hooks";
+import type { HookMade } from "./runner";
 
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
@@ -49,6 +51,7 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onDisallow={noop}
       hooks={{}}
       relayHooks="down"
+      unreadableHooks={[]}
       origin="https://dev.manut.xyz"
       hookNotes={{}}
       onMakeHook={noop}
@@ -333,6 +336,34 @@ describe("Settings › Workflows", () => {
       }
     });
 
+    it("asks for a secret again when the server can no longer open the one it has, and says when to try again (item 109b)", () => {
+      const on = { ...WORKFLOW_DEFAULTS, on: true };
+      const github = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const gh = card(draw({ settings: on, files: hookFiles, allowed: allowedHooks, hooks: github, relayHooks: [ID], unreadableHooks: [ID] }), "pr.json");
+      expect(gh).toContain('data-hook="unreadable"');
+      expect(words(gh)).toContain("The server can no longer read this address's secret, so it turns every delivery away. Press New secret");
+      expect(words(gh)).not.toContain("Ready.");
+      expect(gh).toContain('data-testid="workflow-hook-new-secret"');
+      // Stripe shows its endpoint's secret again, so the card asks for it, with no Change button beside the field
+      const B = "B".repeat(42) + "g";
+      const stripe = { [B]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: true } };
+      const pay = card(draw({ settings: on, files: hookFiles, allowed: allowedHooks, hooks: stripe, relayHooks: [B], unreadableHooks: [B] }), "pay.json");
+      expect(pay).toContain('data-hook="unreadable"');
+      expect(words(pay)).toContain("Paste the signing secret Stripe shows for this endpoint again.");
+      expect(pay).toMatch(/type="password"[^>]*data-testid="workflow-hook-stripe-secret"/);
+      expect(pay).not.toContain("workflow-hook-stripe-change");
+      // another address's word changes nothing here, and while the link is down the card says that instead
+      const fine = card(draw({ settings: on, files: hookFiles, allowed: allowedHooks, hooks: stripe, relayHooks: [B], unreadableHooks: [ID] }), "pay.json");
+      expect(fine).toContain('data-hook="kept"');
+      expect(fine).not.toContain("workflow-hook-stripe-secret");
+      const down = card(draw({ files: hookFiles, allowed: allowedHooks, hooks: stripe, relayHooks: "down", unreadableHooks: [B] }), "pay.json");
+      expect(down).not.toContain('data-hook="unreadable"');
+      expect(words(down)).not.toContain("can no longer read");
+      // the third read of item 109a: past the relay's allowance a refused secret is hook_failed, which says when to try again
+      const failed = card(draw({ files: hookFiles, allowed: allowedHooks, hooks: github, relayHooks: [ID], hookNotes: { "pr.json": { why: "hook_failed" } } }), "pr.json");
+      expect(words(failed)).toContain("The server could not keep the address. Try again. After many tries in one hour, wait until the next hour begins.");
+    });
+
     it("lists an address whose workflow is gone, so it can still be stopped", () => {
       const hooks = { [ID]: { file: "gone.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
       const text = words(draw({ files: hookFiles, hooks, relayHooks: [ID] }));
@@ -355,7 +386,62 @@ describe("Settings › Workflows", () => {
         const html = draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why: "timeout" } } });
         expect(words(html)).not.toMatch(/wf\.hook\./);
         expect(words(html)).toContain(t("wf.hook.starts.github"));
+        const unreadable = draw({ files: hookFiles, allowed: allowedHooks, hooks: { [ID]: { ...hooks[ID]!, kept: true } }, relayHooks: [ID], unreadableHooks: [ID] });
+        expect(words(unreadable)).not.toMatch(/wf\.hook\./);
+        expect(words(unreadable)).toContain(t("wf.hook.unreadable.stripe"));
       }
+    });
+  });
+
+  describe("a new GitHub secret, confirmed only once this page has shown it (item 109b)", () => {
+    const ID = "A".repeat(42) + "w";
+    const SECRET = "test-only-shown-secret-0123456789";
+    const ASK = "B".repeat(21) + "w";
+    /** The page's side of New secret, with the server's answer held until `answer`, and the page closed by `close`. */
+    function press() {
+      const notes: [string, HookNote | null][] = [];
+      const confirmed: [string, string][] = [];
+      const road: HookRoad = { keep: async () => "kept", drop: noop, confirm: (id, ask) => void confirmed.push([id, ask]) };
+      let isOpen = true;
+      let answer: (made: HookMade) => void = noop;
+      const asked = askNewSecret("pr.json", {
+        newHookSecret: () => new Promise<HookMade>((resolve) => (answer = resolve)),
+        road,
+        open: () => isOpen,
+        note: (file, next) => void notes.push([file, next]),
+      });
+      return { notes, confirmed, asked, answer: (made: HookMade) => answer(made), close: () => (isOpen = false) };
+    }
+
+    it("tells the server the person holds the new secret once the page shows it, naming the version it was kept under", async () => {
+      const p = press();
+      expect(p.notes).toEqual([["pr.json", { busy: true }]]);
+      p.answer({ ok: true, id: ID, secret: SECRET, ask: ASK });
+      await p.asked;
+      expect(p.notes.at(-1)).toEqual(["pr.json", { secret: SECRET }]);
+      expect(p.confirmed).toEqual([[ID, ASK]]);
+    });
+
+    it("confirms nothing when the person left the page before the answer came, so the secret GitHub has keeps working", async () => {
+      const p = press();
+      p.close();
+      p.answer({ ok: true, id: ID, secret: SECRET, ask: ASK });
+      await p.asked;
+      expect(p.notes).toEqual([["pr.json", { busy: true }]]);
+      expect(p.confirmed).toEqual([]);
+    });
+
+    it("confirms nothing for a refusal, or for an answer with no secret to show", async () => {
+      const refused = press();
+      refused.answer({ ok: false, why: "timeout" });
+      await refused.asked;
+      expect(refused.notes.at(-1)).toEqual(["pr.json", { why: "timeout" }]);
+      expect(refused.confirmed).toEqual([]);
+      const empty = press();
+      empty.answer({ ok: true, id: ID, secret: null });
+      await empty.asked;
+      expect(empty.notes.at(-1)).toEqual(["pr.json", { why: "hook_failed" }]);
+      expect(empty.confirmed).toEqual([]);
     });
   });
 });

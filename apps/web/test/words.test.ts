@@ -290,6 +290,18 @@ describe("the audit log's words", () => {
     expect(auditSentence(entry({ action: "something.new" }), "Fon")).toBe("Manut AI did something.new.");
   });
 
+  it("says what a page of the webhook walk counted, and only its counts (item 109b)", () => {
+    expect(auditSentence(entry({ actor: op, action: "hooks.resealed",
+      counts: { addresses: 3, resealed: 2, current: 1, unreadable: 1, remaining: 0 } }), "Fon"))
+      .toBe("ops@manut.test sealed webhook secrets again under a new key: 3 addresses reached, 2 sealed again, " +
+        "0 still on the previous key, 1 no key opens.");
+    expect(auditSentence(entry({ actor: op, action: "hooks.resealed", counts: { addresses: 1 } }), "Fon"))
+      .toBe("ops@manut.test sealed webhook secrets again under a new key: 1 address reached, 0 sealed again, " +
+        "0 still on the previous key, 0 no key opens.");
+    expect(auditSentence(entry({ actor: op, action: "hooks.resealed" }), "Fon"))
+      .toBe("ops@manut.test sealed webhook secrets again under a new key.");
+  });
+
   it("tags each outcome, and explains a refusal or an attempt's end in plain words", () => {
     expect(auditOutcomeTag("ok", "Fon")).toBeNull();
     expect(auditOutcomeTag("approved", "Fon")).toEqual({ label: "Approved", className: "tag ok" });
