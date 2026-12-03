@@ -61,6 +61,65 @@ test("publishing links is off until turned on in Settings, and Practice says why
   expect(api).toEqual([]);
 });
 
+// Item 261: Settings › MCP and Skills lists Gemini CLI's and Grok's servers and skills from the shell's list (stood in for here by
+// `__manutAgentConfig`, whose entries carry what the real one must not send: a command, an environment value, a header, a path).
+// Names, sources and states reach the page and nothing else, and the page has no button that changes a server or a skill.
+test("Settings › MCP and Skills lists Gemini CLI's and Grok's servers and skills with their state, names only, and changes nothing", async ({ page }, testInfo) => {
+  const SECRET = "sk-SECRET-never-on-the-page";
+  await page.addInitScript((secret) => {
+    (window as unknown as { __manutAgentConfig: unknown }).__manutAgentConfig = [
+      { agent: "claude", found: true, servers: [{ name: "github", from: "home", state: "on" }], skills: [] },
+      { agent: "codex", found: false, servers: [], skills: [] },
+      {
+        agent: "gemini",
+        found: true,
+        servers: [
+          { name: "u-alpha", from: "home", state: "ask", command: secret, env: { KEY: secret } },
+          { name: "p-one", from: "project", state: "ask", url: `https://x.example/?k=${secret}` },
+          { name: "u-gamma", from: "home", state: "off", headers: { Authorization: secret } },
+        ],
+        skills: [
+          { name: "alpha-skill", from: "home", state: "on", path: `/Users/me/${secret}` },
+          { name: "off-skill", from: "home", state: "off" },
+          { name: "p-skill", from: "project", state: "ask" },
+        ],
+      },
+      { agent: "grok", found: true, servers: [{ name: "g-http", from: "home", state: "on", headers: { Authorization: secret } }], skills: [{ name: "agents-skill", from: "home", state: "on" }] },
+    ];
+  }, SECRET);
+  await page.goto("/");
+  await page.getByTestId("nav-settings").click();
+  await openHood(page);
+  await page.getByTestId("settings-nav-mcp").click();
+
+  const gemini = page.getByTestId("mcp-agent-gemini");
+  await expect(gemini).toContainText("Gemini CLI");
+  await expect(page.getByTestId("mcp-state-gemini-u-alpha")).toHaveText("Waits for your yes");
+  await expect(page.getByTestId("mcp-state-gemini-u-gamma")).toHaveText("Turned off");
+  await expect(page.getByTestId("mcp-skill-state-gemini-off-skill")).toHaveText("Turned off");
+  await expect(page.getByTestId("mcp-skill-state-gemini-p-skill")).toHaveText("Waits for your yes");
+  await expect(page.getByTestId("mcp-skill-state-gemini-alpha-skill")).toHaveCount(0);
+  await expect(page.getByTestId("mcp-trust-gemini")).toContainText("Gemini CLI uses nothing from a folder it does not trust");
+  await expect(page.getByTestId("mcp-unlisted-gemini")).toContainText("extensions");
+  await expect(gemini).toContainText("gemini mcp disable");
+
+  const grok = page.getByTestId("mcp-agent-grok");
+  await expect(grok).toContainText("Grok");
+  await expect(page.getByTestId("mcp-state-grok-g-http")).toHaveText("On");
+  await expect(page.getByTestId("mcp-trust-grok")).toHaveCount(0);
+  await expect(grok).toContainText("grok mcp remove");
+
+  // Codex is not on this computer, and says so
+  await expect(page.getByTestId("mcp-agent-codex")).toContainText("Codex is not on this computer.");
+  // no button in any agent's section: the page changes no server and no skill
+  for (const id of ["claude", "codex", "gemini", "grok"]) await expect(page.getByTestId(`mcp-agent-${id}`).getByRole("button")).toHaveCount(0);
+  // a command, a value, a header and a path never reached the page
+  await expect(page.getByTestId("mcp-page")).not.toContainText(SECRET);
+  // the page is taller than the window and scrolls inside it, so a picture of it needs a window that holds it all
+  await page.setViewportSize({ width: 1280, height: 2600 });
+  await page.getByTestId("mcp-page").screenshot({ path: testInfo.outputPath("mcp-agents.png") });
+});
+
 test("sharing skills is a second switch, off by default, and Install skills from a link waits for it and fetches nothing", async ({ page }) => {
   // The browser host reads no agent files; an empty list stands in for the shell's, so Settings › MCP and Skills draws its lists.
   await page.addInitScript(() => {
