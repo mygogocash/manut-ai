@@ -9,10 +9,11 @@ import Foundation
 /// So every word the activity can show is one of a handful of status words, in the person's language, and nothing a
 /// chat says can reach it.
 ///
-/// Out of date means `isStale`, which iOS sets once the content's stale date passes: 15 minutes after the relay last
-/// heard the Mac's counts (apps/api/src/apns.ts, `ACTIVITY_STALE_SECONDS`). Out-of-date content keeps its status word,
-/// drops its counts and says so: a count is the first thing to go wrong once the Mac has gone quiet. "Done" is an
-/// ending, true as history, and is never marked out of date.
+/// Out of date means `isStale`, which iOS sets once the content's stale date passes. Each push the activity takes sets
+/// it: 15 minutes after the relay made that push (apps/api/src/apns.ts, `ACTIVITY_STALE_SECONDS`), or the end of the
+/// activity's eight hours if that is sooner, so a count that sends nothing, or whose push does not arrive, moves it no
+/// further. Out-of-date content keeps its status word, drops its counts and says so: a count is the first thing to go
+/// wrong once the Mac has gone quiet. "Done" is an ending, true as history, and is never marked out of date.
 public struct LivePresentation: Hashable, Sendable {
   /// A key of the app's dictionaries (the `island` area).
   public enum Word: String, CaseIterable, Sendable {
