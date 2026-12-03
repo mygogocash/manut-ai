@@ -23,7 +23,7 @@ import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
 import { localMoves } from "./localMoves";
-import { machineFiles } from "./files";
+import { machineFiles } from "./filesHost";
 import { MachineUpdater, machineUpdateHost } from "./update";
 import { reserveMachineUpdate } from "./updateGate";
 import { holdResumeForMachineUpdate } from "../app/resumeBoot";

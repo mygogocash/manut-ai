@@ -6,7 +6,8 @@ import { DEFAULT_MAX_MESSAGE_BYTES, DecisionChallenges, decisionChallenge, fromB
 import { MASK } from "@manut/mask-secrets";
 import type { FileView, LaneFiles } from "../code/fileRead";
 import type { SessionRec } from "../sessions/agents";
-import { FILES_LIST_BYTES, boundedList, machineFiles, wireFile, type FilesDeps } from "./files";
+import { FILES_LIST_BYTES, boundedList } from "./files";
+import { machineFiles, wireFile, type FilesDeps } from "./filesHost";
 import { Server, laneOf } from "./serve";
 import { WORK_IDLE_MS } from "./work";
 import { FakeChats } from "./testkit/chats";
