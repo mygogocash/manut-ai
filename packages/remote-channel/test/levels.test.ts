@@ -47,6 +47,9 @@ const CELLS: [string, Form, string, Passkey][] = [
   ["move_list", {}, "001111", "none"],
   ["move_out", {}, "001111", "each"],
   ["move_in", {}, "001111", "each"],
+  // item 278h: a remote lane's files, read only (part 15's table)
+  ["files_list", {}, "001111", "none"],
+  ["file_read", {}, "001111", "session"],
   ["term_open", {}, "000101", "each"],
   ["term_input", {}, "000101", "none"],
   ["term_resize", {}, "000101", "none"],

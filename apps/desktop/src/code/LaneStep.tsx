@@ -173,6 +173,7 @@ export function LaneTop({ root, worktree, branch, title, slot }: LaneTopProps) {
   // the same cache the lane's row on the Code page reads, so both say the same request
   const pulls = useLanePulls(root, [branch]);
   const pull = pulls.open.get(branch) ?? null;
+  // the developer's view gives no mark, so its Merge is asked by today's rule (the owner's view gives its own, item 251h)
   const flow = useReviewFlow(worktree, title, pull, root);
   const words = useTitleModel();
   if (!flow.can) return null;

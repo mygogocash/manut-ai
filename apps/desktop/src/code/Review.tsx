@@ -28,7 +28,7 @@ import { openExternal } from "../lib/openExternal";
 import { setSourceSettings, sourceSettings, startMethod } from "../lib/sourceControl";
 import { dropPull, notePulls, usePullRequests, type LanePull } from "../tasks/pulls";
 import { answerReviewAsk, openReviewAsk, withdrawReviewAsk } from "./reviewAsk";
-import { MERGE_METHODS, type MergeMethod, type ReviewAsk, type ReviewDone, type ReviewDraft } from "./source";
+import { MERGE_METHODS, type MergeMark, type MergeMethod, type ReviewAsk, type ReviewDone, type ReviewDraft } from "./source";
 
 /** Where the panel is. `why` is a code (the shell's, or approval-core's) said in words by `whyWords`. */
 export type ReviewStep =
@@ -68,10 +68,14 @@ const WHY_CODES = [
   "bad_number",
   "not_this_project",
   "method_not_allowed",
+  // a merge asked with the owner's view's mark (item 251h): a GitLab rebase, and a mark the shell could not read
+  "owner_rebase",
+  "bad_mark",
 ] as const;
 
-/** Why a pull request cannot merge now, as the shell says it (`cannot_merge:<why>`). */
-const CANNOT = ["closed", "draft", "conflicts", "behind", "blocked", "checking"] as const;
+/** Why a pull request cannot merge now, as the shell says it (`cannot_merge:<why>`). The last six are the owner's rule's, which the
+ *  shell applies only to a merge asked with the owner's view's mark (item 251h). */
+const CANNOT = ["closed", "draft", "conflicts", "behind", "blocked", "checking", "unstable", "checks_failed", "checks_pending", "changes_requested", "review_required", "unknown"] as const;
 
 export function whyWords(code: string): string {
   if (code.startsWith("cannot_merge:")) {
@@ -88,6 +92,8 @@ export function doneWords(d: ReviewDone, kind: "open" | "merge" = "open"): strin
   if (d.outcome === "merged") return t("review.done.merged", { n: d.number });
   const error = maskSecrets(d.error);
   if (d.step === "settle") return d.error;
+  // the read just before a merge asked with the owner's mark says which of its rules stopped a request that is still the one asked
+  if (d.step === "check" && kind === "merge" && d.error.startsWith("cannot_merge:")) return t("review.done.mergeRefused", { why: whyWords(d.error) });
   if (d.step === "check") return t(kind === "merge" ? "review.done.mergeCheck" : "review.done.check");
   if (d.step === "push") return t("review.done.push", { error });
   if (d.step === "merge") return t("review.done.merge", { error });
@@ -350,6 +356,11 @@ export class ReviewFlow {
   private listeners = new Set<() => void>();
   title = "";
   pull: LanePull | null = null;
+  /** The owner's view's mark for a merge (item 251h): the head commit it judged ready and, when it judged on an empty list of checks,
+   *  the request's update time. The view that draws the flow sets it, as it sets `pull`: the owner's view gives the mark of the read
+   *  that offered Merge, and the developer's view none, so its merge is asked as it always was. It is read once, when Ask makes the
+   *  merge's ask, and the shell keeps it with that ask, so a switch of view while the ask waits changes nothing about it. */
+  mark: MergeMark | null = null;
 
   /** `root` is the lane's project, whose own source-control choices (Settings › Source control › For one project, item 99) the merge
    *  starts from; without one, every project's are. */
@@ -428,17 +439,22 @@ export class ReviewFlow {
     await this.asking(() => host.reviewAsk!(this.worktree, title, body), { at: "draft", title, body, busy: false, why: null });
   };
 
-  /** Ask (the method's): the shell reads the pull request now and answers the merge's ask, or why not. Writes nothing. */
+  /** Ask (the method's): the shell reads the pull request now and answers the merge's ask, or why not. Writes nothing. With the
+   *  owner's view's mark the shell applies the owner's rule to that read and keeps the mark for the Yes. */
   mergeAsk = async (): Promise<void> => {
     const s = this.step;
     const pull = this.pull;
     const host = this.host;
+    const mark = this.mark;
     if (s.at !== "method" || !pull || !host.reviewMerge) return;
     const { method } = s;
     // the method the person chose is the one "the last one I chose" starts with next time
     setSourceSettings({ lastMethod: method });
     this.set({ ...s, busy: true, why: null });
-    await this.asking(() => host.reviewMerge!(this.worktree, pull.number, method, sourceSettings(this.root).dropCredits), { at: "method", method, busy: false, why: null });
+    const credits = sourceSettings(this.root).dropCredits;
+    // a merge with no mark is asked with exactly today's arguments
+    const ask = () => (mark ? host.reviewMerge!(this.worktree, pull.number, method, credits, mark) : host.reviewMerge!(this.worktree, pull.number, method, credits));
+    await this.asking(ask, { at: "method", method, busy: false, why: null });
   };
 
   /** The person's Yes or No to the ask shown: approval-core settles it, and only then does the shell hear of it, once. */
@@ -502,8 +518,9 @@ export class ReviewFlow {
 }
 
 /** The steps of the lane whose own folder is `worktree`, kept while it is shown: a new lane gets new steps, and an ask left waiting is
- *  taken back when the lane or the page that shows it goes. */
-export function useReviewFlow(worktree: string, title: string, pull: LanePull | null, root?: string): ReviewFlow {
+ *  taken back when the lane or the page that shows it goes. `mark` is the owner's view's for a merge (`ReviewFlow.mark`); the
+ *  developer's view passes none. */
+export function useReviewFlow(worktree: string, title: string, pull: LanePull | null, root?: string, mark: MergeMark | null = null): ReviewFlow {
   const [held, setHeld] = useState(() => new ReviewFlow(getHost(), worktree, root));
   let flow = held;
   if (held.worktree !== worktree || held.root !== root) {
@@ -513,6 +530,7 @@ export function useReviewFlow(worktree: string, title: string, pull: LanePull | 
   }
   flow.title = title;
   flow.pull = pull;
+  flow.mark = mark;
   useSyncExternalStore(flow.subscribe, flow.get, flow.get);
   useEffect(() => flow.drop, [flow]);
   return flow;

@@ -85,4 +85,14 @@ export const review: Record<keyof typeof en, string> = {
   "review.merge.droppedMany": "已去掉 {n} 行 AI 智能体署名（设置中的源代码管理）。所有人类共同作者都保留着。",
   "review.why.not_this_project": "那个拉取请求不在这个项目的仓库里，所以不会从这里合并。",
   "review.why.method_not_allowed": "这个仓库不允许用这种方式合并。请选择另一种方式。",
+  // A merge asked from the owner's view (item 251h): what the shell's own read refuses by the owner's rule, at the ask and at the Yes
+  "review.why.cannot.unstable": "这项改动的部分检查没有通过。请 Kit 看一看。",
+  "review.why.cannot.checks_failed": "这项改动有检查失败了。请 Kit 修复。",
+  "review.why.cannot.checks_pending": "这项改动的检查还在运行。等它们结束后再试一次。",
+  "review.why.cannot.changes_requested": "有人要求修改这项改动。请 Kit 做出修改。",
+  "review.why.cannot.review_required": "这项改动需要先经过审查。",
+  "review.why.cannot.unknown": "托管平台没有给出足以说明这项改动已就绪的全部信息。请稍后再试。",
+  "review.why.owner_rebase": "在这个视图中不会变基 GitLab 的改动，因为变基无法绑定到已检查的那个提交。请选择另一种方式，或显示代码后再变基。",
+  "review.why.bad_mark": "应用无法确定它检查的是哪个提交，所以没有发出任何请求。请再次检查。",
+  "review.done.mergeRefused": "没有合并任何内容。{why}",
 };
