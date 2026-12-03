@@ -50,7 +50,8 @@ export function listDrawn(now: Clock = pageClock): void {
   once("list", now());
 }
 
-/** A chat will continue by itself at this start (restore, a kept lane, a generic agent's resume): its first event is told. */
+/** A chat will continue by itself at this start: its first event is told. Only a chat the terminal helper kept does (sessions.ts, in
+ *  `restore`); a saved chat that was not kept is never started again by the app, so it waits for the person's Resume and is no start's. */
 export function chatContinues(id: string): void {
   waiting.add(id);
 }

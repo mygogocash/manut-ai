@@ -2477,8 +2477,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     set({ list: [...list, ...state.list] });
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
-    // item 212: each chat that continues by itself at this start has its first event timed (src/measures/start.ts)
-    for (const r of list) if (r.status === "starting" && keys.has(r.id)) chatContinues(r.id);
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles([...ids, ...draftFolders()]).catch(() => undefined));
@@ -2496,7 +2494,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       for (const id of later) {
         const r = rec(id);
         if (r?.paused && continues(r.agent) && sessionMode(state.agents, r) === "chat") {
-          chatContinues(id);
           void resume(id);
         }
       }
@@ -2519,6 +2516,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       await Promise.all(kept.map(async (s) => {
         if (procs.has(s.id) || !rec(s.id)?.paused) return;
         patchRec(s.id, { status: "starting" });
+        // item 212: a chat the terminal helper kept goes on by itself at this start, and its first event is timed (src/measures/start.ts).
+        // It is the one kind that does: a saved chat-mode session is never started again otherwise (`terminalOnly` above).
         chatContinues(s.id);
         await startAgentChat(s.id, s.agentSession, true);
       }));
