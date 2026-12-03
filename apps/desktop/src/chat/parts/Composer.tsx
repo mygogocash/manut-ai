@@ -14,6 +14,7 @@ import { getDraft, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
+import { promptLog, walkable } from "../box/promptLog";
 import { addAt, matchMembers, mentionAt, putMention, withAction, withFolders, type Member } from "../box/context";
 import { CarriedChips, FolderChips, MentionPicker } from "../box/BoxParts";
 import { goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
@@ -38,7 +39,8 @@ const MAX_H = 200;
  * hoisted to the front as `/name` (store `send`). `/name` and `./name` go out as typed, except `./thread` at the start
  * when `onNewThread` is given: `./` opens a one-row picker for it, and a send makes a new thread of this bot with the
  * rest of the message as its first message (threadCommand.ts); the token never reaches the bot.
- * ArrowUp on the first line and ArrowDown on the last walk the person's earlier prompts of this chat (promptHistory.ts).
+ * ArrowUp on the first line and ArrowDown on the last walk what the person sent before, newest first, in this chat or any
+ * other (promptHistory.ts walks it, chat/box/promptLog.ts keeps it, on this computer only).
  * The + is Add context (item 80): files, a folder (named on its own line by its path when the message goes,
  * chat/box/context.ts), a teammate with `@` (`mentions`: typing `@` at a word's start opens the same menu) and the
  * agent's actions (`actions`: the `/` menu, which the + opens over text already typed, the action then going first).
@@ -113,7 +115,8 @@ export function Composer({
   heldNote?: string;
   /** `./thread [text]`: a new thread of this bot, `text` its first message (absent: `./thread` goes out as typed). */
   onNewThread?: (first: string) => void;
-  /** The person's earlier prompts of this chat, oldest first (promptHistory.ts): ArrowUp/ArrowDown recall them. */
+  /** The person's earlier prompts of this chat, oldest first (promptHistory.ts). ArrowUp/ArrowDown walk what was sent in any
+   *  chat (chat/box/promptLog.ts); these are joined in for what the log does not hold, such as prompts sent before it began. */
   history?: string[];
   /** Add context › Folder: picks a folder (null when the person cancelled); it is named in the message by its path. */
   onFolder?: () => Promise<string | null>;
@@ -182,8 +185,10 @@ export function Composer({
     setCarried(bot.name, carried.filter((c) => !going.includes(c)));
   };
   const store = useStore();
-  // where an ArrowUp/ArrowDown walk through `history` stands (promptHistory.ts)
+  // where an ArrowUp/ArrowDown walk through the prompts stands (promptHistory.ts), and the list it walks: read once, when
+  // the walk begins, so a prompt sent meanwhile (in another window) never shifts the entry on show
   const recall = useRef<Recall>(null);
+  const walked = useRef<string[]>([]);
   // leaving this chat mid-walk keeps the text typed before the walk as the draft, not the prompt on show
   useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
@@ -724,16 +729,19 @@ export function Composer({
               return;
             }
           }
-          // shell-like history: an arrow with no line left to move to recalls the person's earlier prompts;
-          // Alt+arrow recalls from any line, so a multi-line draft need not be walked to its edge first
+          // shell-like history: an arrow with no line left to move to recalls what the person sent before, in this chat
+          // or any other (chat/box/promptLog.ts); Alt+arrow recalls from any line, so a multi-line draft need not be
+          // walked to its edge first
           const plain = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
           const alt = e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey;
-          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && (plain || alt) && history?.length && !composing && !threadPicking && !cmdOpen && !picking) {
+          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && (plain || alt) && !composing && !threadPicking && !cmdOpen && !picking) {
             const el = e.currentTarget;
+            // a walk keeps the list it began with; with nothing sent anywhere the list is empty and the arrow moves the caret as usual
+            const list = recall.current ? walked.current : (walked.current = walkable(history, promptLog()));
             const step =
               e.key === "ArrowUp"
-                ? alt || onFirstLine(text, el.selectionStart) ? older(history, recall.current, text) : null
-                : alt || onLastLine(text, el.selectionEnd) ? newer(history, recall.current) : null;
+                ? alt || onFirstLine(text, el.selectionStart) ? older(list, recall.current, text) : null
+                : alt || onLastLine(text, el.selectionEnd) ? newer(list, recall.current) : null;
             if (step) {
               e.preventDefault();
               showRecalled(el, step);

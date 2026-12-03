@@ -121,6 +121,9 @@ export type Action =
       held?: boolean;
       /** Held, and steered into the running turn at once: it joins that turn, so the answer is not kept above it. */
       steer?: boolean;
+      /** A message sent in an earlier run that a restored chat shows again (its files read back from this computer): the
+       *  row is drawn as any other, but it is not something the person sends now, so the prompt log never learns it. */
+      replay?: boolean;
     }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction

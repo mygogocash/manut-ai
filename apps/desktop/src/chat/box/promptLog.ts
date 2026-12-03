@@ -1,0 +1,182 @@
+// One prompt history across chats (item 248). Up and down in a chat box walk what the person sent before, newest first,
+// whichever chat they sent it in (promptHistory.ts holds the walk itself; this is the list it walks).
+//
+// What is kept and where. Only the words the person sent, and only on this computer: the list lives in this webview's
+// own storage under `manut.box.history`, and nothing in this file reads the network, the shell or another machine.
+// Nothing else imports it but the chat box (to walk it) and the store's tap (to learn from it); a test pins both facts.
+//
+// What it never holds. A secret: every prompt goes through the app's masker (`maskSecrets`) before it is kept, and
+// again when the list is read back from storage, so a list written by another version or by hand cannot bring a raw
+// token back into a box, where one send would carry it to a chat of another agent or another shop. A prompt that is
+// nothing but a hidden secret is not kept at all, and one longer than `PROMPT_MAX` is not kept either (half a prompt
+// recalled would send words the person never wrote). The list never passes `HISTORY_MAX` entries: the oldest go first.
+//
+// When it learns. From the store's rows, never from the box: a prompt counts once it was sent (promptHistory.ts
+// `wasSent`), so a message held while an answer runs is not history until it goes out, exactly as in its own chat.
+// A message a restored chat shows again (`replay`) is not learned: the person did not send it in this run.
+import type { Action } from "../../state/reducer";
+import type { AppState } from "../../state/types";
+import { changes } from "../../lib/changes";
+import { MASK, maskSecrets } from "../../lib/secrets";
+import { wasSent } from "../parts/promptHistory";
+
+export const HISTORY_KEY = "manut.box.history";
+/** The most prompts kept, across every chat. */
+export const HISTORY_MAX = 200;
+/** The longest prompt kept, in characters. */
+export const PROMPT_MAX = 2000;
+
+/** A prompt as kept: its words with secrets masked, and when it was sent (ms). */
+export interface Logged {
+  text: string;
+  at: number;
+}
+
+/** What may be kept of a prompt: its words with secrets masked, or null when nothing worth recalling is left (only a
+ *  hidden secret, or nothing but spaces). `max` is the longest kept; a longer prompt is left out, not cut. */
+export function keepable(text: string, max = PROMPT_MAX): string | null {
+  const safe = maskSecrets(text);
+  if (!safe.split(MASK).join("").trim()) return null;
+  return safe.length > max ? null : safe;
+}
+
+const storage = (): Storage | null => {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+};
+
+/** The kept prompts from their saved form, oldest first. Anything that cannot be read is left out, every text is masked
+ *  again, a prompt twice in a row is one, and what passes the cap is cut from the old end. */
+export function parsePromptLog(raw: string | null): Logged[] {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? "[]");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(v)) return [];
+  const out: Logged[] = [];
+  for (const x of v) {
+    const e = x as Partial<Logged> | null;
+    if (!e || typeof e.text !== "string" || typeof e.at !== "number" || !Number.isFinite(e.at)) continue;
+    const text = keepable(e.text);
+    if (text === null || out[out.length - 1]?.text === text) continue;
+    out.push({ text, at: e.at });
+  }
+  return out.slice(-HISTORY_MAX);
+}
+
+let log: Logged[] = parsePromptLog(storage()?.getItem(HISTORY_KEY) ?? null);
+const listeners = changes();
+
+function put(next: Logged[]): void {
+  // the one place the list grows: the cap holds whatever called
+  log = next.slice(-HISTORY_MAX);
+  try {
+    const s = storage();
+    if (log.length) s?.setItem(HISTORY_KEY, JSON.stringify(log));
+    else s?.removeItem(HISTORY_KEY);
+  } catch {
+    /* no storage, or it is full: the list lasts for this run */
+  }
+  listeners.emitSnapshot();
+}
+
+/** The kept prompts, oldest first. */
+export const promptLog = (): readonly Logged[] => log;
+
+/** Run `fn` whenever the list changes (a prompt sent here, or in another window of the app). */
+export const onPromptLog = (fn: () => void): (() => void) => listeners.subscribe(fn);
+
+/** Keep one sent prompt: the entry made, or null, keeping nothing, when it holds nothing worth recalling or is the same as
+ *  the one before. */
+export function recordPrompt(text: string, nowMs = Date.now()): Logged | null {
+  const kept = keepable(text);
+  if (kept === null || log[log.length - 1]?.text === kept) return null;
+  const entry = { text: kept, at: nowMs };
+  put([...log, entry]);
+  return entry;
+}
+
+/** Take one entry back out. Found by its words and time, not by identity, which a list read again from storage loses. */
+function forget(entry: Logged): void {
+  const k = log.findIndex((x) => x.at === entry.at && x.text === entry.text);
+  if (k >= 0) put([...log.slice(0, k), ...log.slice(k + 1)]);
+}
+
+/** What up and down walk in a chat's box, oldest first: the log, and before it this chat's own prompts that the log does
+ *  not hold (sent before the log began, or older than its cap). The chat's own are masked as the log's are, so a secret
+ *  typed there is never recalled raw in it either. A prompt twice in a row is one, and the walk is never longer than the cap. */
+export function walkable(own: readonly string[] | undefined, logged: readonly Logged[] = log): string[] {
+  const kept = logged.map((l) => l.text);
+  const known = new Set(kept);
+  const before: string[] = [];
+  for (const t of own ?? []) {
+    // no length limit here: a long prompt of this chat stays recallable in it, as it was
+    const safe = keepable(t, Infinity);
+    if (safe !== null && !known.has(safe)) before.push(safe);
+  }
+  const out: string[] = [];
+  for (const t of [...before, ...kept]) if (out[out.length - 1] !== t) out.push(t);
+  return out.slice(-HISTORY_MAX);
+}
+
+// ---- learning from the store ----------------------------------------------------------------------------------------
+
+/** The rows learned this run, by chat and row, each with the entry it made: a row that changes (held, then taken, then
+ *  steered) is kept once, and one that leaves the history again takes its entry with it. */
+const learned = new Map<string, Logged>();
+
+/** The user row `id` of a chat's items, newest first (a send just added it at the end). */
+function rowOf(items: AppState["chats"][string]["items"] | undefined, id: string) {
+  for (let k = (items?.length ?? 0) - 1; k >= 0; k--) {
+    const row = items![k];
+    if (row.kind === "user" && row.id === id) return row;
+  }
+  return undefined;
+}
+
+/** The store's tap after each action: when a message of the person's has just been sent, keep its words. The actions that
+ *  change what was sent are a message typed (`local.user`, held or not) and those that let a held one go or take it
+ *  away (`queue.take`, `queue.steered`, `queue.drop`); for each the row is read from the new state and asked the same
+ *  question its own chat asks (`wasSent`). So a message typed to steer into the running turn is history at once, and
+ *  leaves it again when the agent refuses the steer and it waits among the held ones, as in its own chat. */
+export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): void {
+  if (a.type === "local.user") {
+    if (a.replay) return;
+  } else if (a.type !== "queue.take" && a.type !== "queue.steered" && a.type !== "queue.drop") return;
+  const mark = `${a.bot}\n${a.id}`;
+  const row = rowOf(state.chats[a.bot]?.items, a.id);
+  const made = learned.get(mark);
+  if (row?.text?.trim() && wasSent(row)) {
+    if (made) return;
+    const entry = recordPrompt(row.text, nowMs);
+    if (entry) learned.set(mark, entry);
+  } else if (made) {
+    // out of the history again: a refused steer waits among the held, and one the person deleted never went
+    forget(made);
+    learned.delete(mark);
+  }
+}
+
+/** Read the saved list again (another window of the app saved it). */
+function readPromptLog(): void {
+  log = parsePromptLog(storage()?.getItem(HISTORY_KEY) ?? null);
+  listeners.emitSnapshot();
+}
+
+/** Tests: read the saved list again, and forget which rows were learned. */
+export function reloadPromptLog(): void {
+  learned.clear();
+  readPromptLog();
+}
+
+// another window of the app saved the list: read it, so a prompt sent there is walked here at once
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === HISTORY_KEY || e.key === null) readPromptLog();
+  });
+}

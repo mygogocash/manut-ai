@@ -1,8 +1,10 @@
-// ArrowUp/ArrowDown in a bot chat's composer recall the person's earlier prompts of that chat, like a shell: ArrowUp on
-// the first line shows the previous one (newest first, caret at the end), ArrowDown on the last line goes newer and past
-// the newest gives back the draft. Open pickers keep their arrows; middle lines of a multi-line draft only move the caret
+// ArrowUp/ArrowDown in a chat's composer recall what the person sent before, in any chat, like a shell: ArrowUp on the
+// first line shows the previous one (newest first, caret at the end), ArrowDown on the last line goes newer and past the
+// newest gives back the draft. Open pickers keep their arrows; middle lines of a multi-line draft only move the caret
 // (Alt+arrow recalls from any line).
 // A prompt held in manut's queue joins the history once it is sent; text the app puts in the box ends a walk.
+// One history across chats (item 248, src/chat/box/promptLog.ts): a prompt sent in one chat is walked in every other,
+// it is still there after a restart, it never passes its cap, and a secret in it is only ever walked masked.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, openChat } from "./start";
 
@@ -190,4 +192,92 @@ test("a held prompt is not recalled until it is sent; text the app puts in the b
   await expect(held("also keep the old timeout")).toHaveCount(0);
   await box.press("ArrowUp");
   await expect(box).toHaveValue("also keep the old timeout");
+});
+
+const HISTORY_KEY = "manut.box.history";
+/** A made-up token in the shape the app's masker takes for a GitHub one; never a real one. */
+const FAKE_TOKEN = `ghp_${"aB3".repeat(12)}`;
+const saved = (page: Page): Promise<{ text: string; at: number }[]> =>
+  page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]"), HISTORY_KEY);
+
+test("ArrowUp walks what was sent in any chat, newest first, and the history is still there after a restart", async ({ page }) => {
+  await page.goto("/");
+  await chatOpen(page); // Kami
+  await say(page, "check the shift rota");
+  await openChat(page, "friren");
+  await say(page, "summarise the OG outage thread");
+
+  // a chat that never heard either of them
+  await openChat(page, "default");
+  const box = page.getByTestId("composer");
+  await expect(box).toBeEnabled();
+  await box.click();
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("summarise the OG outage thread");
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("check the shift rota");
+  // this chat's own older prompts (Hermes has some of its own in the mock) follow what the other chats sent
+  await box.press("ArrowUp");
+  await expect(box).not.toHaveValue("check the shift rota");
+  await expect(box).not.toHaveValue("summarise the OG outage thread");
+  await expect(box).not.toHaveValue("");
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("check the shift rota");
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("summarise the OG outage thread");
+  await box.press("ArrowDown"); // past the newest: the empty box it began as
+  await expect(box).toHaveValue("");
+
+  // it lives on this computer, so a restart keeps it
+  await page.reload();
+  await chatOpen(page, "default"); // the app comes back on the chat that was open
+  await expect(page.getByTestId("composer")).toBeEnabled();
+  await page.getByTestId("composer").click();
+  await page.getByTestId("composer").press("ArrowUp");
+  await expect(page.getByTestId("composer")).toHaveValue("summarise the OG outage thread");
+  await page.getByTestId("composer").press("ArrowUp");
+  await expect(page.getByTestId("composer")).toHaveValue("check the shift rota");
+});
+
+test("a secret in a prompt is walked masked in every chat, the one it was typed in too, and never saved raw", async ({ page }) => {
+  await page.goto("/");
+  await chatOpen(page);
+  const box = page.getByTestId("composer");
+  await box.fill(`deploy with ${FAKE_TOKEN} now`);
+  await box.press("Enter");
+  await expect(page.getByTestId("bubble-user").filter({ hasText: "deploy with" }).last()).toBeVisible();
+  // saved masked: the words stay, the token does not
+  await expect.poll(async () => (await saved(page)).map((e) => e.text).join("\n")).toContain("deploy with");
+  expect(JSON.stringify(await saved(page))).not.toContain(FAKE_TOKEN);
+
+  await box.press("ArrowUp");
+  const here = await box.inputValue();
+  expect(here).toContain("deploy with");
+  expect(here).not.toContain(FAKE_TOKEN);
+
+  await openChat(page, "friren");
+  await page.getByTestId("composer").click();
+  await page.getByTestId("composer").press("ArrowUp");
+  const there = await page.getByTestId("composer").inputValue();
+  expect(there).toContain("deploy with");
+  expect(there).not.toContain(FAKE_TOKEN);
+});
+
+test("the history never passes its cap: with it full, the oldest prompt is the first to go", async ({ page }) => {
+  // more than any cap: the list is cut to it as it is read, so this also holds for a list saved by a version with a larger one
+  await page.addInitScript(
+    ([key, count]) => {
+      if (!localStorage.getItem(key as string)) localStorage.setItem(key as string, JSON.stringify(Array.from({ length: count as number }, (_, n) => ({ text: `seed ${n}`, at: n }))));
+    },
+    [HISTORY_KEY, 400] as const,
+  );
+  await page.goto("/");
+  await chatOpen(page);
+  const max = await page.evaluate(async () => ((await import(/* @vite-ignore */ "/src/chat/box/promptLog.ts" as string)) as { HISTORY_MAX: number }).HISTORY_MAX);
+  await say(page, "the newest one");
+  await expect.poll(async () => (await saved(page)).at(-1)?.text).toBe("the newest one");
+  const kept = await saved(page);
+  expect(kept).toHaveLength(max);
+  // the 400 seeds were cut to the newest `max - 1`, and the new one went on the end
+  expect(kept[0].text).toBe(`seed ${400 - (max - 1)}`);
 });

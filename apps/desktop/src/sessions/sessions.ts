@@ -1294,7 +1294,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const key = keys.get(id)!;
     for await (const e of sentFiles.shownBack(id, msgs.length ? msgs[0].ts : -Infinity)) {
       if (store().getState().chats[key]?.loaded) return;
-      store().dispatch({ type: "local.user", bot: key, id: `local-f${e.mid}`, text: e.text, now: e.ts * 1000, files: e.files });
+      store().dispatch({ type: "local.user", bot: key, id: `local-f${e.mid}`, text: e.text, now: e.ts * 1000, files: e.files, replay: true });
     }
     openChat(id, model, msgs);
   };

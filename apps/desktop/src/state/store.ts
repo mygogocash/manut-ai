@@ -22,6 +22,7 @@ import {
 } from "../lib/notify";
 import { noteAsk } from "../chat/cards/askNote";
 import { settleApproval } from "../chat/cards/respond";
+import { learnPrompt } from "../chat/box/promptLog";
 import { askDisplay } from "../windows/askDisplay";
 import { bringChatForward, secondaryWatching } from "../windows/holder";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
@@ -104,7 +105,11 @@ export function getStore(): Store {
       notifySessionEvent(ev, state);
     },
     onWatchMissed: notifyWatchMissed,
-    onAction: (a, state) => soundOf(a, state, appSounds()),
+    onAction: (a, state) => {
+      soundOf(a, state, appSounds());
+      // a message just sent joins the prompt history every chat box walks (item 248)
+      learnPrompt(a, state);
+    },
     onSettled: () => appSounds().settle(),
     resume: () => {
       try {
