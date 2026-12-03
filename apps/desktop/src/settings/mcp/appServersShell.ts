@@ -79,8 +79,9 @@ export type Outcome = { ok: true; list: AppServersList } | { ok: false; refusal:
 
 export interface AppServersShell {
   list(): Promise<Outcome>;
-  /** Adds a server, or changes one (`draft.adding` says which). */
-  save(draft: AppDraft): Promise<Outcome>;
+  /** Adds a server, or changes one (`draft.adding` says which). `project` is the folder Settings › MCP and Skills has chosen, if any: a new
+   *  name must be new to the servers that project has of its own as well. */
+  save(draft: AppDraft, project?: string): Promise<Outcome>;
   switch(name: string, on: boolean): Promise<Outcome>;
   remove(name: string): Promise<Outcome>;
 }
@@ -161,7 +162,7 @@ export function tauriAppServersShell(core: Core = () => import("@tauri-apps/api/
   };
   return {
     list: () => call("mcp_servers_list"),
-    save: (draft) => call("mcp_servers_save", { draft }),
+    save: (draft, project) => call("mcp_servers_save", { draft, cwd: project || null }),
     switch: (name, on) => call("mcp_servers_switch", { name, on }),
     remove: (name) => call("mcp_servers_remove", { name }),
   };
@@ -170,6 +171,8 @@ export function tauriAppServersShell(core: Core = () => import("@tauri-apps/api/
 export interface MockCall {
   op: "list" | "save" | "switch" | "remove";
   draft?: AppDraft;
+  /** The project folder a save was given, when one was chosen. */
+  project?: string;
   name?: string;
   on?: boolean;
 }
@@ -209,8 +212,8 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       m.calls.push({ op: "list" });
       return answer();
     },
-    async save(draft) {
-      m.calls.push({ op: "save", draft: structuredClone(draft) });
+    async save(draft, project) {
+      m.calls.push({ op: "save", draft: structuredClone(draft), ...(project ? { project } : {}) });
       await held();
       const no = refused();
       if (no) return no;

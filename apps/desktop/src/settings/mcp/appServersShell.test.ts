@@ -90,8 +90,15 @@ describe("the desktop shell's four commands", () => {
     expect(listed.ok && listed.list.servers.map((s) => s.name)).toEqual(["shop-db"]);
     const sent = draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] });
     await shell.save(sent);
+    await shell.save(sent, "/Users/fon/shop-site");
     await shell.switch("shop-db", false);
-    expect(invoke.mock.calls).toEqual([["mcp_servers_list", undefined], ["mcp_servers_save", { draft: sent }], ["mcp_servers_switch", { name: "shop-db", on: false }]]);
+    // the chosen project goes with a save, so the shell's name check reads that project's own servers too; with none it sends null
+    expect(invoke.mock.calls).toEqual([
+      ["mcp_servers_list", undefined],
+      ["mcp_servers_save", { draft: sent, cwd: null }],
+      ["mcp_servers_save", { draft: sent, cwd: "/Users/fon/shop-site" }],
+      ["mcp_servers_switch", { name: "shop-db", on: false }],
+    ]);
     expect(JSON.stringify(listed)).not.toContain(SECRET);
   });
 

@@ -58,15 +58,30 @@ struct Server {
     how: Transport,
 }
 
-/// The approved servers of one session, the names of the approved ones a lane's entry differs for, and the names of the
-/// approved ones that would run the lane's own files (item 114, [`runs_the_lane`]); neither of the last two is handed on. Its
-/// `Debug` says how many and nothing else, so a value can never reach a log.
+/// One of the app's own servers (`mcp_servers.rs`, slice b) as an ACP agent's `mcpServers` holds it, its values in it, and
+/// whether it is an address, which only an agent that takes HTTP is handed. Its strings are wiped when it goes.
+#[derive(Clone, PartialEq, Eq)]
+struct AppServer {
+    http: bool,
+    entry: Value,
+}
+
+impl Drop for AppServer {
+    fn drop(&mut self) {
+        crate::mcp_servers::wipe(&mut self.entry);
+    }
+}
+
+/// The approved servers of one session, the names of the approved ones a lane's entry differs for, the names of the
+/// approved ones that would run the lane's own files (item 114, [`runs_the_lane`]), neither of which is handed on, and the
+/// app's own servers handed beside them ([`Approved::with_app`]). Its `Debug` says how many and nothing else, so a value can
+/// never reach a log.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Approved(Vec<Server>, Vec<String>, Vec<String>);
+pub struct Approved(Vec<Server>, Vec<String>, Vec<String>, Vec<AppServer>);
 
 impl std::fmt::Debug for Approved {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Approved({} servers)", self.0.len())
+        write!(f, "Approved({} servers)", self.0.len() + self.3.len())
     }
 }
 
@@ -85,13 +100,31 @@ impl Approved {
     /// No server, and `names` as the approved ones a lane's entry differs for, for another module's test.
     #[cfg(test)]
     pub(crate) fn differing(names: &[&str]) -> Approved {
-        Approved(Vec::new(), names.iter().map(|n| n.to_string()).collect(), Vec::new())
+        Approved(Vec::new(), names.iter().map(|n| n.to_string()).collect(), Vec::new(), Vec::new())
     }
 
     /// No server, and `names` as the approved ones that would run the lane's own files, for another module's test.
     #[cfg(test)]
     pub(crate) fn lane_files_of(names: &[&str]) -> Approved {
-        Approved(Vec::new(), Vec::new(), names.iter().map(|n| n.to_string()).collect())
+        Approved(Vec::new(), Vec::new(), names.iter().map(|n| n.to_string()).collect(), Vec::new())
+    }
+
+    /// These servers and, beside them, the app's own that are on (`app`, [`crate::mcp_servers::hand_over`]), each in the shape
+    /// an ACP agent takes ([`crate::mcp_servers::acp_entry`]), less one whose name reads as one of these approved servers or
+    /// as one of `own`, the agent's own ([`crate::mcp_servers::taken_for`]): the server the agent would have anyway wins, as
+    /// it does for every agent, since one list with two servers of a name leaves the agent to pick.
+    pub fn with_app(mut self, app: &crate::mcp_servers::HandOver, own: &[String]) -> Approved {
+        let mut taken: Vec<String> = self.0.iter().map(|s| s.name.clone()).collect();
+        taken.extend(own.iter().cloned());
+        self.3 = app
+            .for_agent(&taken)
+            .into_iter()
+            .map(|h| {
+                let (http, entry) = crate::mcp_servers::acp_entry(h);
+                AppServer { http, entry }
+            })
+            .collect();
+        self
     }
 
     /// The names of the servers the person approved whose entry in this lane is not the one in the developer's folder:
@@ -106,7 +139,8 @@ impl Approved {
         &self.2
     }
 
-    /// The `mcpServers` list for an agent that takes HTTP (`http`) and SSE (`sse`) servers or not; stdio always.
+    /// The `mcpServers` list for an agent that takes HTTP (`http`) and SSE (`sse`) servers or not; stdio always. The project's
+    /// approved servers come first, then the app's own.
     pub fn for_agent(&self, http: bool, sse: bool) -> Value {
         let pairs = |v: &[(String, String)]| Value::Array(v.iter().map(|(n, x)| json!({"name": n, "value": x})).collect());
         Value::Array(
@@ -118,6 +152,7 @@ impl Approved {
                     Transport::Sse { url, headers } if sse => Some(json!({"type": "sse", "name": s.name, "url": url, "headers": pairs(headers)})),
                     _ => None,
                 })
+                .chain(self.3.iter().filter(|a| http || !a.http).map(|a| a.entry.clone()))
                 .collect(),
         )
     }
@@ -419,7 +454,7 @@ pub fn approved(home: &Path, cwd: &Path, env: &dyn Fn(&str) -> Option<String>) -
             out.push(s);
         }
     }
-    Approved(out, differs, lane_files)
+    Approved(out, differs, lane_files, Vec::new())
 }
 
 /// `v` as canonical JSON: every object's keys sorted, at every depth, and nothing else changed, so two entries that differ
@@ -584,7 +619,7 @@ pub(crate) const STATE_MAX: u64 = MAX_STATE;
 /// Every server of a `.mcp.json` body as if approved, for another module's test.
 #[cfg(test)]
 pub(crate) fn all_of(mcp: &Value, env: &dyn Fn(&str) -> Option<String>) -> Approved {
-    Approved(mcp.get("mcpServers").and_then(Value::as_object).into_iter().flatten().filter_map(|(n, v)| server(n, v, env)).collect(), Vec::new(), Vec::new())
+    Approved(mcp.get("mcpServers").and_then(Value::as_object).into_iter().flatten().filter_map(|(n, v)| server(n, v, env)).collect(), Vec::new(), Vec::new(), Vec::new())
 }
 
 /// [`approved`] for a session about to start in `cwd`, with this app's home folder and environment; none without a home.

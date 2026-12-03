@@ -1,13 +1,13 @@
-// Settings › MCP and Skills › Manut AI's servers (slice a of docs/mcp-servers.md; the shell's side is src-tauri/src/mcp_servers.rs): the list of
-// servers a person adds from the app once, for every agent, and the form that adds or changes one. Each row says what the server is, has its
-// switch (on for every agent, or off), Edit (the form with everything but the secret values) and Remove (asks once).
+// Settings › MCP and Skills › Manut AI's servers (docs/mcp-servers.md; the shell's side is src-tauri/src/mcp_servers.rs): the list of servers a
+// person adds from the app once, for every agent, and the form that adds or changes one. Each row says what the server is and which agents get
+// it, has its switch (on for every agent, or off), Edit (the form with everything but the secret values) and Remove (asks once).
 //
 // A secret value is typed into the form and goes to the shell in one save; it is never read back. The shell tells the page only a secret's name
 // and whether the keychain holds a value, so a kept value shows as "Kept" and typing a new one replaces it. A refusal is a part of the form and
 // a code, which `appServersForm.ts` turns into words in the person's language (it carries no word the person typed).
 //
-// Off until slice b (`appServersSwitch.ts`): nothing hands a server to an agent yet, so a person on this build is not offered a list that
-// nothing uses. While the switch in Settings › Under the hood › Developer is off this draws nothing and asks the shell nothing.
+// Slice b hands the servers that are on to each chat, lane and Claude Code terminal as it starts (the shell reads the list and the keychain
+// again then), so the section is always drawn: the Developer switch that hid it while nothing used the list is gone.
 //
 // `AppServersView` draws from props alone, so a test renders each state; `AppServers` asks the shell and keeps the form.
 import { useEffect, useRef, useState } from "react";
@@ -19,7 +19,6 @@ import { Modes } from "../../ui/Modes";
 import { Row } from "../DevRow";
 import { addRow, answers, dropRow, emptyForm, formFrom, isKept, MAX_ROWS, refusalRow, refusalWords, setRow, toDraft, withBearer, withKind, type FormState } from "./appServersForm";
 import { getAppServersShell, type AppServer, type AppServersList, type Outcome, type Refusal, type ServerKind } from "./appServersShell";
-import { useAppServersOn } from "./appServersSwitch";
 import "./appServers.css";
 
 /** What the section shows of the list: being read, the shell's answer, or why the first read failed. */
@@ -58,6 +57,10 @@ function hostOf(address: string): string {
 
 const what = (s: AppServer): string => (s.kind === "program" ? t("mcp.app.what.program", { program: s.program }) : t("mcp.app.what.address", { host: hostOf(s.address) }));
 
+/** Which agents get a server, as the shell hands it on (`mcp_servers.rs`, `HandOver::for_agent`): every one of them a program, as one they
+ *  start; an address only the ACP agents that say they take one, besides Claude Code and Codex; none while it is off. */
+const agentsWords = (s: AppServer): string => t(!s.on ? "mcp.app.agents.off" : s.kind === "program" ? "mcp.app.agents.program" : "mcp.app.agents.address");
+
 /** The names of a server's secrets as a row says them: a bearer token has none of its own to show. */
 const secretNames = (s: AppServer, only: (x: AppServer["secrets"][number]) => boolean = () => true): string => {
   const shown = s.secrets.filter(only);
@@ -73,7 +76,8 @@ function Server({ s, keychain, p }: { s: AppServer; keychain: boolean; p: AppSer
       <Row
         title={s.name}
         hint={what(s)}
-        hints={[none ? null : t("mcp.app.secrets", { names: secretNames(s) }), lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
+        // a server missing a value is handed to no agent (the shell hands nothing for an entry it cannot fill), which its missing line says
+        hints={[lost ? null : agentsWords(s), none ? null : t("mcp.app.secrets", { names: secretNames(s) }), lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
         testId={`app-server-${s.name}`}
         attrs={{ "data-on": s.on ? "true" : "false" }}
       >
@@ -282,6 +286,7 @@ function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: App
               onChange={(e) => p.onForm({ ...f, args: e.target.value })}
               data-testid="app-f-args"
             />
+            <span className="as-help">{t("mcp.app.f.argsHint")}</span>
           </label>
         </>
       ) : (
@@ -388,8 +393,11 @@ export function AppServersView(p: AppServersViewProps) {
     <div className="as" data-testid="app-servers">
       <div className="st-gh">{t("mcp.app.title")}</div>
       <div className="st-note">{t("mcp.app.intro")}</div>
-      <div className="st-note" data-testid="app-servers-later">
-        {t("mcp.app.later")}
+      <div className="st-note" data-testid="app-servers-when">
+        {t("mcp.app.when")}
+      </div>
+      <div className="st-note" data-testid="app-servers-acp">
+        {t("mcp.app.acp")}
       </div>
       <Body {...p} />
     </div>
@@ -398,7 +406,9 @@ export function AppServersView(p: AppServersViewProps) {
 
 const stateOf = (o: Outcome): AppServersState => (o.ok ? { kind: "list", list: o.list } : { kind: "failed", refusal: o.refusal });
 
-function AppServersLoaded() {
+/** The section with the shell behind it. `project` is the folder the page has chosen, or "": a save sends it, so a new name must be new to
+ *  that project's own servers as well. */
+export function AppServers({ project }: { project: string }) {
   const [state, setState] = useState<AppServersState>({ kind: "loading" });
   const [form, setForm] = useState<FormState | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
@@ -462,7 +472,7 @@ function AppServersLoaded() {
         if (!form) return;
         setLine(null);
         void run(
-          () => shell.save(toDraft(form)),
+          () => shell.save(toDraft(form), project),
           setRefusal,
           () => {
             setForm(null);
@@ -498,9 +508,4 @@ function AppServersLoaded() {
       }}
     />
   );
-}
-
-/** The section, drawn only while the switch in Settings › Under the hood › Developer is on (`appServersSwitch.ts`). */
-export function AppServers() {
-  return useAppServersOn() ? <AppServersLoaded /> : null;
 }

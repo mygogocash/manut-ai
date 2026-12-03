@@ -86,8 +86,7 @@ export interface McpSkillsViewProps {
   install?: ReactNode;
   /** Other programs (item 103), drawn above "where else these reach" whatever the lists say (absent in a test of the lists) */
   others?: ReactNode;
-  /** Manut AI's own servers (AppServers.tsx, slice a of docs/mcp-servers.md), drawn at the top whatever the lists say, and not at all until its switch
-   *  in Settings › Developer is on (absent in a test of the lists) */
+  /** Manut AI's own servers (AppServers.tsx, docs/mcp-servers.md), drawn at the top whatever the lists say (absent in a test of the lists) */
   appServers?: ReactNode;
 }
 
@@ -294,7 +293,7 @@ export function McpSkillsPage() {
       onClear={() => setProject("")}
       install={<InstallSkills />}
       others={<OtherPrograms />}
-      appServers={<AppServers />}
+      appServers={<AppServers project={project} />}
     />
   );
 }

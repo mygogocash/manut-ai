@@ -323,7 +323,7 @@ describe("the words of this feature", () => {
   it("have no em-dash and no Thai in any language", () => {
     for (const l of LANGS) {
       for (const [k, v] of Object.entries(DICT[l])) {
-        if (!k.startsWith("mcp.app.") && !k.startsWith("dev.appServers")) continue;
+        if (!k.startsWith("mcp.app.")) continue;
         expect(v, `${l} ${k}`).not.toMatch(/—|[฀-๿]/);
       }
     }

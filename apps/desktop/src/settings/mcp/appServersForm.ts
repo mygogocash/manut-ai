@@ -113,8 +113,10 @@ export const REFUSAL_CODES = [
   ["program", "bad"],
   ["program", "relative"],
   ["program", "not_found"],
+  ["program", "reference"],
   ["args", "too_many"],
   ["args", "bad"],
+  ["args", "reference"],
   ["address", "empty"],
   ["address", "bad"],
   ["address", "scheme"],
@@ -128,6 +130,7 @@ export const REFUSAL_CODES = [
   ["secrets", "header_reserved"],
   ["secrets", "value_missing"],
   ["secrets", "value_bad"],
+  ["secrets", "value_reference"],
   ["secrets", "bearer_value"],
   ["form", "unavailable"],
   ["form", "file_unreadable"],
@@ -144,12 +147,14 @@ export const REFUSAL_CODES = [
 export const NAMES_AGENT: ReadonlySet<string> = new Set(["name.agent"]);
 export const NAMES_ROW: ReadonlySet<string> = new Set([
   "args.bad",
+  "args.reference",
   "secrets.env_name",
   "secrets.header_name",
   "secrets.duplicate",
   "secrets.header_reserved",
   "secrets.value_missing",
   "secrets.value_bad",
+  "secrets.value_reference",
 ]);
 
 const known = (k: string): k is Key => k in DICT.en;

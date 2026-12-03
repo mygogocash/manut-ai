@@ -32,6 +32,11 @@ pub(super) struct Seed {
     fork: bool,
     key: String,
     account_home: Option<String>,
+    /// The app's own MCP servers for a Codex lane's threads ([`Codex::with_servers`]), names alone. Not kept in the lane's
+    /// record: only the first start writes a thread's settings to Codex, a replay discards what its adapter writes, and a
+    /// record an older or a newer app reads never has a field it does not know.
+    #[serde(skip)]
+    servers: serde_json::Map<String, Value>,
 }
 
 impl Seed {
@@ -55,7 +60,17 @@ impl Seed {
             fork,
             key: key.into(),
             account_home: None,
+            servers: serde_json::Map::new(),
         })
+    }
+
+    /// The app's own MCP servers for a Codex lane (`mcp_servers::for_codex`'s settings); a Claude Code lane's are in its
+    /// file, named on its command line, so it takes none here.
+    pub(super) fn with_servers(mut self, config: &serde_json::Map<String, Value>) -> Self {
+        if self.agent == "codex" {
+            self.servers = config.clone();
+        }
+        self
     }
 
     pub(super) fn with_account(mut self, env: &[(String, String)]) -> Self {
@@ -88,7 +103,8 @@ impl Seed {
             "codex" => Ok(Box::new(
                 Codex::new(&self.cwd, self.resume.as_deref())
                     .forking(self.fork)
-                    .starting_in(mode.unwrap_or("ask")),
+                    .starting_in(mode.unwrap_or("ask"))
+                    .with_servers(self.servers.clone()),
             )),
             _ => Err("lane adapter has not been audited for replay".into()),
         }

@@ -4,18 +4,22 @@
 //! It exists so a session the app starts as an added account (`accounts.rs`, "What an added account shares") gets the servers
 //! the person added to their own Claude Code with `claude mcp add`. Those live in the person's `.claude.json`, which Claude
 //! Code rewrites while it runs and which holds the account's own identity beside them, so no part of it is shared with an
-//! account. The next item (an app-managed server list) hands its servers to every Claude Code session through this same
-//! module: it takes a set of entries and the folder the session works in, and knows nothing of where the entries came from.
+//! account. The app's own server list (`mcp_servers.rs`, slice b) hands its servers to every Claude Code session through this
+//! same module: it takes a set of entries and the folder the session works in, and knows nothing of where the entries came from.
 //!
 //! What it keeps to:
 //! - One file per session, this user's alone: `~/.manut/mcp-config/<mark>.json`, mode 0600, in a folder made 0700 that is a
 //!   real folder (not a link) and not inside the session's own project. Never the project, never a shared `/tmp`.
 //! - The servers never go on the command line: an argument shows in `ps`, and these entries hold tokens. Only the file's
 //!   path does.
+//! - The app's own servers' secrets are in the file as values, not as `${NAME}` for Claude Code to fill in from its own
+//!   environment: Claude Code passes that environment to every program it starts, so a value there would reach every server
+//!   and every command its agent runs (`docs/decisions/2026-12-03-mcp-servers.md`). This file is read by Claude Code alone.
 //! - The file goes when the session ends ([`McpFile::remove`], and on drop), or at once when the start is refused. One a
 //!   crashed app left behind, or that a session the terminal helper kept past the app had, is cleared by the next write
 //!   once it is a day old and no session of this app holds it.
-//! - The values are never read here, logged or sent to the page: [`Entries`] says how many it holds and nothing else.
+//! - The values are never read here, logged or sent to the page: [`Entries`] says how many it holds and nothing else, and
+//!   wipes them from memory when it goes, as the file's text is wiped once written.
 //! - Neither the person's `.claude.json` nor an account's is ever written, and `--strict-mcp-config` is never passed, so
 //!   the session keeps every other server it would load (its own account's, its plugins').
 //! - Unix only. Elsewhere a file cannot be made this user's alone the same way, so a session there starts as it always did.
@@ -42,14 +46,43 @@ const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 pub const FOLDER: &str = "mcp-config";
 
 /// Server entries by name, each whole as Claude Code keeps it in `mcpServers` (a command with its arguments and environment,
-/// or an address with its headers). The values are written as they are and never read, so a `${VAR}` stays for Claude Code
-/// to fill in. `Debug` says how many and nothing else, so a value can never reach a log.
+/// or an address with its headers). The values are written as they are and never read, so a `${VAR}` in a person's own
+/// server stays for Claude Code to fill in. `Debug` says how many and nothing else, so a value can never reach a log, and every
+/// string is wiped when the entries go.
 #[derive(Clone, Default, PartialEq)]
 pub struct Entries(Map<String, Value>);
 
 impl std::fmt::Debug for Entries {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Entries({} servers)", self.0.len())
+    }
+}
+
+impl Drop for Entries {
+    fn drop(&mut self) {
+        self.0.values_mut().for_each(crate::mcp_servers::wipe);
+    }
+}
+
+/// The file's whole text, `{"mcpServers": {...}}`, written from the entries where they are, with no copy of them made.
+#[derive(serde::Serialize)]
+struct Doc<'a> {
+    #[serde(rename = "mcpServers")]
+    servers: &'a Map<String, Value>,
+}
+
+/// Counts what is written to it, so the file's text can be made in a buffer of exactly its size: a buffer that grew would
+/// leave each smaller copy of the text, values and all, behind in memory it gave back.
+struct Count(usize);
+
+impl std::io::Write for Count {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0 += b.len();
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -138,12 +171,14 @@ impl McpFile {
         if real_home.join(".manut").join(FOLDER).starts_with(&project) {
             return Err("the app's own folder is inside the project".into());
         }
-        let mut doc = Map::new();
-        doc.insert("mcpServers".into(), Value::Object(entries.0.clone()));
-        let body = serde_json::to_string(&Value::Object(doc)).map_err(|e| e.to_string())?;
-        if body.len() > MAX_BYTES {
+        let doc = Doc { servers: &entries.0 };
+        let mut size = Count(0);
+        serde_json::to_writer(&mut size, &doc).map_err(|e| e.to_string())?;
+        if size.0 > MAX_BYTES {
             return Err("too many servers to hand over".into());
         }
+        let mut body = zeroize::Zeroizing::new(Vec::with_capacity(size.0));
+        serde_json::to_writer(&mut *body, &doc).map_err(|e| e.to_string())?;
         if !manut.is_dir() {
             fs::create_dir_all(&manut).map_err(|e| e.to_string())?;
         }
@@ -155,7 +190,7 @@ impl McpFile {
         let path = dir.join(format!("{}.json", mark()));
         let mut f = new_private_file(&path)?;
         use std::io::Write;
-        if let Err(e) = f.write_all(body.as_bytes()) {
+        if let Err(e) = f.write_all(&body) {
             let _ = fs::remove_file(&path);
             return Err(e.to_string());
         }

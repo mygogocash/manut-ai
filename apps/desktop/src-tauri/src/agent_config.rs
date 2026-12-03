@@ -800,6 +800,20 @@ pub fn read(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<St
     vec![claude(home, project, env), codex(home, project, env), gemini(home, project, env), grok(home, project, env)]
 }
 
+/// [`read`] for one agent (`claude`, `codex`, `gemini` or `grok`), for a session about to start in `project`: what it already
+/// has, which the app's own servers are not handed beside under a name of the same (`mcp_servers::taken_for`). `None` for an
+/// agent whose lists are not read here.
+pub fn read_one(agent: &str, home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Option<AgentConfig> {
+    let project = project.filter(|p| p.is_absolute() && p.is_dir());
+    match agent {
+        "claude" => Some(claude(home, project, env)),
+        "codex" => Some(codex(home, project, env)),
+        "gemini" => Some(gemini(home, project, env)),
+        "grok" => Some(grok(home, project, env)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
