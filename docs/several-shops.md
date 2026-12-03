@@ -110,15 +110,26 @@ exactly the sessions it should, in the same write; and the approval routes neede
 
 Nothing did. Now a one-use link code does, with one step for the owner and one for the operator.
 
-1. **The owner** signs in with Apple in the app and asks for a link code (`POST /v1/shops/owner-code`). The app shows
-   it: eight characters, `XXXX-XXXX`, good for 15 minutes. The owner sends it to their operator through the channel
-   they already use for the shop: the shop's LINE chat with the operator, or a call to the owner's known number.
+1. **The owner** signs in with Apple in the app and asks for a link code (`POST /v1/shops/owner-code`): on the desktop,
+   Settings › People, Get a code (item 230). The app shows it: eight characters, `XXXX-XXXX`, good for 15 minutes. The
+   owner sends it to their operator through the channel they already use for the shop: the shop's LINE chat with the
+   operator, or a call to the owner's known number. The screen says that and no more: "Send it in your shop's own LINE
+   chat with Manut AI, or read it out on a call with them. Don't send it anywhere else."
 2. **The operator** checks that the code came from the shop's owner through that channel, then enters it on the shop
    (`POST /v1/admin/shops/owner` with `{ tenant, code }`, behind the admin gate). The code works once and names only the
    account that asked for it. The shop's record links that account as its owner, in one write with an `owner.linked`
    audit entry under the operator's Access identity. The entry names the link by its id, never the account's subject or
    the code.
 3. The owner's app now lists the shop as theirs (`GET /v1/shops`) and opens an owner session for it.
+
+What the desktop's screen holds to (item 230, `apps/desktop/src/pages/ownerCode.ts`): it asks with the person's own sign-in and
+an empty body, never with a shop's session, and sends nothing while only a kept read of the shop is shown. The code is on the
+screen until the API's end time and never past 15 minutes after the app received it, ended by a timer and by a look on every
+tick, focus and visibility change, so a window the system put to sleep ends it on waking. It is held in the one state that shows
+it and nowhere else: not the store, storage, a log, an address, an attribute, a link, the clipboard (there is no Copy button) or
+the words of an error. A new ask drops the shown code first, and Done or leaving the page drops it. A person who signed in by
+email and is in no shop is told why they see none, since their shop, if it is linked at all, is linked to another sign-in, and
+is offered the code there. Practice shows a pretend code and sends nothing. The calls are in `docs/decisions/230-owner-link-code.md`.
 
 Why a code and not an email: the code names the exact account, the Apple subject, so two Apple accounts are never
 joined by an email (the lifted sign-in's rule), an owner who chose "Hide My Email" can be linked, and a mistyped code

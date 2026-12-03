@@ -82,8 +82,12 @@ it says "not on yet" wherever the API has the sign-in off, which is every enviro
   nor the address is kept, logged or put in an error or an address.
 - **Two identities, as decided** (`docs/decisions.md`, 24 Nov 2026). The desktop does not join an email sign-in to an Apple
   one. An owner whose shop is linked to their Apple account, and who signs in by email with the same address, is a person
-  in no shop: the app shows their own empty tenant, as before shops (`docs/several-shops.md`), and no screen says why. A
-  helper invited by that address opens the shop with either sign-in, the second arriving as a new device to the owner.
+  in no shop: the app shows their own empty tenant, as before shops (`docs/several-shops.md`), and Settings › People says
+  why (item 230): each way of signing in is its own account, so a shop linked to Apple does not show under email. The same
+  page offers them the owner's link code, which names the account that asked for it: an operator who enters it links that
+  email sign-in to a shop, and for a shop already linked to the Apple account the operator unlinks that one first, as a shop
+  has one linked owner account at a time (`docs/several-shops.md`). A helper invited by that address opens the shop with
+  either sign-in, the second arriving as a new device to the owner.
 - **Practice.** The same screens on a pretend code, so they can be tried. It says "Practice: your code is 123456. No email
   was sent." and counts as the API does: a code works for ten minutes, a new one waits a minute, and five wrong tries end
   it. "Signed in" there is on the screen only. Nothing is sent or kept, and the module that answers has no network in it.
