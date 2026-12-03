@@ -10,7 +10,8 @@ import { git } from "./git";
 import { gh } from "./gh";
 import { search } from "./search";
 import { CHANGES, DELETES, ONLY_TEXT, OPAQUE_PROGRAMS, READS, RUNS_PROGRAM, RUNTIMES, SAFE_VAR, SED_FLAGS, sedSafe, SENDS, THIS_MAC, UNIQ_VALUES, WRITES_UNNAMED, XXD_VALUES } from "./programs";
-import { JQ_ONE_VALUE, JQ_TWO_VALUES, jqOperands } from "./jq";
+import { JQ_ONE_VALUE, JQ_TWO_VALUES, jqOperands, printsEnv } from "./jq";
+import { LISTED_READS, readOptions } from "./reads";
 import { changeFolder } from "./cd";
 import { guardedPath } from "./protected";
 import { lang, pip, python } from "./languages";
@@ -276,7 +277,7 @@ export function classify(words: string[], where: Where): Verdict {
     // as printenv does, so they are read as it is. A field or a key called env (`.env`, `{env: 1}`) and jq's own `$env`
     // variable are only names. yq's `load` and its kinds (`load_str`, `load_xml`) read any file the expression names,
     // which no word shows as a path (item 116), and yq's `eval` runs an expression built from strings as it runs (item 120).
-    if (looked.some((w) => /(?:^|[^.\w$])(?:env|strenv|envsubst)\b(?!\s*:)|\$ENV\b|\$__prog_args\b/.test(w))) return thisMac();
+    if (looked.some(printsEnv)) return thisMac();
     if (name === "yq" && looked.some((w) => /(?:^|[^.\w$])load(_\w+)?\s*\(/.test(w))) return thisMac();
     if (name === "yq" && looked.some((w) => /(?:^|[^.\w$])eval\s*\(/.test(w))) return unknownProgram(name);
     return (v("read", say("kit.say.read"), undefined, { text: new Set(ops.slice(0, 1)) }));
@@ -293,6 +294,9 @@ export function classify(words: string[], where: Where): Verdict {
   // `-e` alone is every process, outside legacy mode
   if (name === "ps" && words.slice(1).some((w, i) => (w.startsWith("-") ? w.slice(1).includes("E") : i === 0 && /^[a-zA-Z]*e[a-zA-Z]*$/.test(w)))) return thisMac();
   if (ONLY_TEXT.has(name)) return v("read", say("kit.say.read"), undefined, { text: new Set(words.map((_, i) => i).slice(1)) });
+  // cat and ls are read from a list of the options this Mac's manuals give them (item 234): any other option asks, as one
+  // nobody has read may write, run a program or read what the words do not show
+  if (LISTED_READS.has(name) && !readOptions(name, words.slice(1))) return unknownProgram(name);
   if (READS.has(name)) return v("read", say("kit.say.read"));
   if (DELETES.has(name)) return v("delete", say("kit.say.delete"), "exact");
   if (WRITES_UNNAMED.has(name)) return unknownProgram(name);

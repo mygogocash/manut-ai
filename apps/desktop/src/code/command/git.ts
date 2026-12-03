@@ -1,6 +1,7 @@
 // What git does: the read-only and changing subcommands, fetch, branch and tag listings, config reads, and the push that goes live.
 // Its own file because it is the largest family and shares nothing with the others beyond the verdict helpers.
 import { resolve, samePath, SCP_LIKE, URL_LIKE, WIN_ABS } from "./paths";
+import { readOptions, verifiesSignature } from "./reads";
 import { has, hasExactly, hasIn, isOpt, live, operands, say, sends, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
 import { type Say, type Where } from "./types";
 
@@ -201,6 +202,12 @@ function gitStep(words: string[], where: Where): Verdict {
   // log takes `--output` (`git stash show`, `git reflog show`), so it is looked for in all of them.
   if (has(args, "--output") || (["format-patch", "archive"].includes(sub) && has(args, "-o"))) return v("change", say("kit.say.change"), head);
   const history = () => v("read", say("kit.say.history"));
+  // A read whose every option is on its subcommand's list (item 234, `reads.ts`): any other may run a program the person's
+  // settings name, start a viewer, or do what nobody has read. Words that are not options (a commit, a path, `show`) are
+  // left to the rest of the reading.
+  const listed = (key: string): Verdict => (readOptions(key, args) ? history() : unknownProgram("git"));
+  // a log whose format checks a signature runs gpg, or whatever the person's settings name for one (item 234)
+  const logged = (key = "git log"): Verdict => (verifiesSignature(args) ? unknownProgram("git") : listed(key));
   const change = () => v("change", say("kit.say.change"), head);
   const del = (s: Say = say("kit.say.delete")) => v("delete", s, "exact");
   // what may switch, rename or detach the branch checked out, or set where it is pushed (item 120)
@@ -211,38 +218,47 @@ function gitStep(words: string[], where: Where): Verdict {
   switch (sub) {
     case "status":
     case "diff":
-    case "log":
-    case "show":
     case "blame":
     case "rev-parse":
     case "ls-files":
     case "ls-tree":
     case "describe":
-    case "shortlog":
     case "cat-file":
-    case "whatchanged":
     case "help":
     case "version":
     case "merge-base":
     case "name-rev":
     case "check-ignore":
     case "count-objects":
-      return history();
+      return listed(`git ${sub}`);
+    case "log":
+    case "show":
+    case "whatchanged":
+      return logged();
+    case "shortlog":
+      return logged("git shortlog");
     case "var":
       // `-l` lists every setting from every scope, as `git config --list` does
-      return has(args, "-l") ? thisMac() : history();
+      return has(args, "-l") ? thisMac() : listed("git var");
     case "grep":
+      if (!readOptions("git grep", args)) return unknownProgram("git");
       // with `-f` the patterns come from a file, which is checked as any path is, and only the words after `-e` are patterns
       if (hasIn(GIT_GREP_VALUES, args, "-f")) return { ...history(), text: textAfter(words, ["-e"]) };
       return { ...history(), text: new Set(ops.slice(1, 2)) };
     case "fetch":
       return fetch(words, head);
     case "archive":
-      return has(args, "--remote") ? unknownProgram("git") : history();
+      return has(args, "--remote") ? unknownProgram("git") : listed("git archive");
     case "bisect":
       return rest[0] === "run" ? unknownProgram("git") : moving(change());
-    case "reflog":
-      return has(args, "expire", "delete") ? del() : history();
+    case "reflog": {
+      // git 2.54's reflog also drops a ref's whole log and writes an entry of its own (item 234)
+      if (has(args, "expire", "delete", "drop")) return del();
+      if (has(args, "write")) return v("change", say("kit.say.change"), "exact");
+      // with no subcommand of its own it is `reflog show`, which takes a log's options
+      const act = words[head] ?? "";
+      return ["list", "exists"].includes(act) ? listed(`git reflog ${act}`) : logged();
+    }
     case "commit": {
       // the file a message or a template is read from (`-F`, `--file`, `-t`) is a path like any other: a key read into a
       // message would leave with the next push, and no read of the folder sees it (item 120)
@@ -284,7 +300,7 @@ function gitStep(words: string[], where: Where): Verdict {
       return has(args, "--hard", "--keep", "--merge") ? del(say("kit.say.discard")) : change();
     case "clean":
       // `-x` and `-X` take the files git ignores too: the agents' local settings, keys, what the developer keeps out of git
-      if (hasExactly(args, "-n", "--dry-run")) return history();
+      if (hasExactly(args, "-n", "--dry-run")) return listed("git clean");
       return has(args, "-x", "-X") ? unknownProgram("git") : del();
     case "rm":
       return { ...(hasExactly(args, "--cached") ? change() : del()), staged: true };
@@ -303,11 +319,13 @@ function gitStep(words: string[], where: Where): Verdict {
       if (has(args, "-d", "-D", "--delete")) return del();
       // a branch moved to another commit, or another renamed or copied over it, loses its commits as a reset does (item 120)
       if (has(args, "-f", "--force", "-M", "-C")) return moving(del(say("kit.say.discard")));
-      // a branch made, moved, renamed or given another upstream: a rename of the one checked out is what HEAD then names
-      return onlyLists(args, "branch") ? history() : moving(change());
+      // a branch made, moved, renamed or given another upstream: a rename of the one checked out is what HEAD then names.
+      // A listing's `--format` can check each commit's signature, which runs gpg (item 234).
+      if (onlyLists(args, "branch")) return verifiesSignature(args) ? unknownProgram("git") : history();
+      return moving(change());
     case "tag": {
       if (has(args, "-d", "--delete")) return del();
-      if (onlyLists(args, "tag")) return history();
+      if (onlyLists(args, "tag")) return verifiesSignature(args) ? unknownProgram("git") : history();
       // the tag it makes, by its name, for a push of it later (item 120)
       const name = operands(words, head, new Set(["-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup"])).map((i) => words[i])[0];
       return { ...change(), text: textAfter(words, ["-m", "--message"]), ...(name ? { tags: [name] } : {}) };
@@ -317,7 +335,9 @@ function gitStep(words: string[], where: Where): Verdict {
       // word after `-m` is its message (`git stash -m list` stashes the changes away)
       const act = words[head] ?? "";
       if (["drop", "clear"].includes(act)) return del();
-      if (["list", "show"].includes(act)) return history();
+      // `stash list` takes a log's options, and `stash show` a diff's (item 234)
+      if (act === "list") return logged();
+      if (act === "show") return listed("git stash show");
       // `stash branch` makes a branch and checks it out
       const r = { ...change(), text: textAfter(words, ["-m", "--message"]) };
       return act === "branch" ? moving(r) : r;
@@ -326,13 +346,14 @@ function gitStep(words: string[], where: Where): Verdict {
       if (["remove", "prune"].includes(rest[0] ?? "")) return moving(del());
       // `add -B` makes the branch again where it is told, and `--force` checks out one already checked out elsewhere (item 120)
       if (rest[0] === "add" && has(args, "-B", "-f", "--force")) return moving(del(say("kit.say.discard")));
-      return rest[0] === "list" ? history() : moving(change());
+      return rest[0] === "list" ? listed("git worktree list") : moving(change());
     case "submodule":
       if (rest[0] === "foreach") return unknownProgram("git");
-      return rest[0] === "status" || !rest.length ? history() : moving(change());
+      return rest[0] === "status" || !rest.length ? listed("git submodule") : moving(change());
     case "remote":
       if (["remove", "rm"].includes(rest[0] ?? "")) return del();
-      return !rest.length || ["show", "get-url"].includes(rest[0] ?? "") ? history() : change();
+      if (!rest.length) return listed("git remote");
+      return ["show", "get-url"].includes(rest[0] ?? "") ? listed(`git remote ${rest[0]}`) : change();
     case "config": {
       if (has(args, "--global", "--system")) return thisMac();
       // Every setting, or a pattern of them, or one whose name says it holds a key, read from every scope but the

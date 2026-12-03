@@ -37,13 +37,11 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   accounts allow (the owner, 3 Dec: "as we have a lot of claude account please maximize all of it"): sub2, sub4, sub20
   and `it` (another organisation the owner asked to use); sub1 and sub9 are off for Claude Code; never Fronk's. A
   helper stopped by one account's five-hour limit resumes on another, since every account's `projects` links to
-  `~/.claude/projects`. sub4 reached its weekly limit on the night of 2 to 3 Dec (it resets 6 Dec, 5am Bangkok). In
-  flight (3 Dec, 00:15 UTC): 208 (#178, alpha merged in by the lead, in CI), 241 (#193, its helper merging alpha in
-  over three conflicts with 109b), then 197 (#179) after 208, 205 (#197) after 241, 240 (#195) after both, and 192
-  (webhooks on in dev, the owner's yes) after 241; and new from item 220's audit and 207's study: 230, 231, 232, 234,
-  235, 236, 238, 245 and 212 (`docs/briefs/README.md`). The release pull request into `main` is #270, from
-  `release/2026-12-03` (alpha at 4ebec672), so alpha keeps moving; the other lead session runs it. A day scheduler (`/tmp/lead-cc/day-scheduler.py`) resumes a helper stopped by one account's limit
-  on another. Each merges alone on green CI with no
+  `~/.claude/projects`. sub4 reached its weekly limit on the night of 2 to 3 Dec (it resets 6 Dec, 5am Bangkok). Since 3 Dec, about 03:00 UTC, the other lead session
+  (the fork) runs the merges and the helpers' follow-ups at the owner's word ("spawn sub agents to do all of it"), while
+  this session keeps the plan, the handoff and the issues. In flight (3 Dec, 16:45 UTC): #321 (298b, the app's own MCP
+  servers handed to the agents), #320 (250), #318 (238a), #317 (255), #310 (242, the Live Activity), #291 (248), #287
+  (249), #284 (212), #280 (235), and Dependabot's #303 to #306. Each merges alone on green CI with no
   blocker in its review; nothing of Claude's merges into `main`. The other lead session's tickets (195, 201, 200) are all in.
 - `pilot/week-1` is read-only since 3 Dec ("Freeze pilot", ruleset 28602524; `docs/decisions/2026-12-03-pilot-frozen.md`).
   Until the first release, retarget any Dependabot pull request into pilot to `alpha`.
@@ -64,7 +62,15 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   session core study, rows 212 to 224); #192, item 209 (Bun measured, pnpm kept); #196, item 220 (desktop coverage, rows
   230 to 294); #180, item 196a (`ci-wait.sh` also searches the unfiltered run listing); #175, item 202 (CodeQL's
   product alerts); #177, item 204 (Dependabot's two); #161, item 109b (webhooks' review points; 109c holds the rest).
-  The owner's "ok to all" of 3 Dec: `docs/decisions/2026-12-03-owner-answers.md`. Since 3 Dec a pull request may merge without a second CI run
+  The owner's "ok to all" of 3 Dec: `docs/decisions/2026-12-03-owner-answers.md`.
+- Releases into `main` (3 Dec): #270 (`release/2026-12-03`, alpha at 4ebec672) by the owner's click, as a squash
+  (89bcc2f5; `main` then merged back into alpha, `-s ours`); since then promote-alpha opens each release from a green
+  alpha and merges it with a merge commit (#309 at 04:42, f7e955d2; #316; #322 open at 16:45), and Protect main allows
+  only merge commits. Desktop 0.1.2 is published as a pre-release, unsigned (tag `desktop-v0.1.2` at main 48dfb984, 13
+  files; checked by verify-release on all four platforms, the .dmg checked and the Apple silicon app launched once;
+  Windows and Linux never run on a real machine): https://github.com/mygogocash/manut-ai/releases/tag/desktop-v0.1.2.
+  A phone paired to a 0.1.2 Mac shows a general error for `one_preview` and `already_open` on a phone page older than
+  110b; dev's pages were deployed from alpha on 3 Dec (01:30, 01:47 and 02:50 UTC), staging and production are the owner's. Since 3 Dec a pull request may merge without a second CI run
   when alpha moved only in files it does not touch (`docs/decisions/2026-12-03-disjoint-merges.md`).
 - Next: 197 (`CI result` failing when an area is true but its job was skipped), after 195; 110b. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
@@ -995,6 +1001,9 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   of 10" (from 99c): failed on its first try and its retry on 203's push run 46929000141, shard 6, 2 Dec 17:15 UTC, during
   GitHub's Actions outage; the resizer was still sliding in rounds 9 and 1. Row 245.
 - The `CodeMirrorFile` test flaked under load in 211's local runs, before its change (211's report).
+- API suite tests timing out at 5000 ms in workerd under CI load (session-index property, account deletion, chat R1,
+  relay alarm, shop feed): alpha's run went red twice on 3 Dec, and re-running the failed jobs passed (the fork's report).
+  If it keeps happening, those suites want a longer timeout.
 - Rust `local_door::tests::a_failed_start_leaves_no_door_and_closes_the_old_one` (`src/local_door.rs:393`) on CI's
   macOS runner: failed once on 204's run 46935141499 and on 241's first attempt of run 46942572618 (2 Dec), passed on
   re-runs. It checks a closed port with one raw 300 ms connect where its sibling waits through
