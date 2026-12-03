@@ -124,6 +124,10 @@ export type Action =
       /** A message sent in an earlier run that a restored chat shows again (its files read back from this computer): the
        *  row is drawn as any other, but it is not something the person sends now, so the prompt log never learns it. */
       replay?: boolean;
+      /** Posted for the person by the app after they pressed a card (another chat's content, an agent's message sent on, the
+       *  brief a lane starts with), not typed by them: the row is drawn as any other and its chat can walk it, but the prompt
+       *  log never learns it, because the card's scope and approval would not follow its words into another chat's box. */
+      posted?: boolean;
     }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
@@ -703,6 +707,7 @@ export function reduce(state: AppState, a: Action): AppState {
             ...(a.files?.length ? { files: a.files } : {}),
             ...(a.sent !== undefined && a.sent !== a.text ? { sent: a.sent } : {}),
             ...(a.skills?.length ? { skills: a.skills } : {}),
+            ...(a.posted ? { posted: true } : {}),
             ...(a.held ? { held: true } : {}),
             ...(a.held && a.steer ? { autoSteer: true } : {}),
           },

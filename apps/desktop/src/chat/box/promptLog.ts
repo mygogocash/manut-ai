@@ -13,7 +13,10 @@
 //
 // When it learns. From the store's rows, never from the box: a prompt counts once it was sent (promptHistory.ts
 // `wasSent`), so a message held while an answer runs is not history until it goes out, exactly as in its own chat.
-// A message a restored chat shows again (`replay`) is not learned: the person did not send it in this run.
+// A message a restored chat shows again (`replay`) is not learned: the person did not send it in this run. Nor is a row a
+// card posted (`posted`: another chat's content, an agent's message sent on, the brief a lane starts with): its words are
+// not the person's own, and the scope and approval the card checked would not follow them into another chat's box.
+import { folderKey } from "../../state/chatRoutes";
 import type { Action } from "../../state/reducer";
 import type { AppState } from "../../state/types";
 import { changes } from "../../lib/changes";
@@ -165,20 +168,36 @@ function unlearnWaiting(bot: string, state: AppState): void {
   }
 }
 
-/** The store's tap after each action: when a message of the person's has just been sent, keep its words. The actions that
+/** The store's tap after each action: when a message the person typed has just been sent, keep its words. The actions that
  *  change what was sent are a message typed (`local.user`, held or not) and those that let a held one go or take it
  *  away (`queue.take`, `queue.steered`, `queue.drop`) or put one whose steer never got an answer back to waiting
- *  (`queue.resend`); for each the row is read from the new state and asked the same question its own chat asks
- *  (`wasSent`). So a message typed to steer into the running turn is history at once, and leaves it again when the agent
- *  refuses the steer and it waits among the held ones, as in its own chat, with every steer queued behind it. */
+ *  (`queue.resend`), and the chat's own word that Stop threw a waiting one away unread (`message.dropped`, which a coding
+ *  agent's chat says after its queue let the row go); for each the row is read from the new state and asked the same
+ *  question its own chat asks (`wasSent`). So a message typed to steer into the running turn is history at once, and leaves
+ *  it again when the agent refuses the steer and it waits among the held ones, as in its own chat, with every steer queued
+ *  behind it. A row a card posted (`posted`) holds words the person did not type, and is never learned. */
 export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): void {
-  if (a.type === "local.user") {
-    if (a.replay) return;
-  } else if (a.type !== "queue.take" && a.type !== "queue.steered" && a.type !== "queue.drop" && a.type !== "queue.resend") return;
+  let bot: string;
+  let id: string;
+  if (a.type === "event") {
+    if (a.ev.event !== "message.dropped") return;
+    // a folder chat's events carry its session; the reducer keys that chat by it, and so does this
+    bot = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+    id = a.ev.id;
+  } else {
+    if (a.type === "local.user") {
+      if (a.replay || a.posted) return;
+    } else if (a.type !== "queue.take" && a.type !== "queue.steered" && a.type !== "queue.drop" && a.type !== "queue.resend") return;
+    bot = a.bot;
+    id = a.id;
+  }
   // a refusal, or an answer that never came, reached the steers behind the named row too
-  if (a.type === "queue.steered" && !a.ok) unlearnWaiting(a.bot, state);
-  const mark = `${a.bot}\n${a.id}`;
-  const row = rowOf(state.chats[a.bot]?.items, a.id);
+  if (a.type === "queue.steered" && !a.ok) unlearnWaiting(bot, state);
+  const mark = `${bot}\n${id}`;
+  const row = rowOf(state.chats[bot]?.items, id);
+  // a posted row can be held and let go later (a card's message to a chat that is busy): its words are still not the
+  // person's own
+  if (row?.posted) return;
   const made = learned.get(mark);
   if (row?.text?.trim() && wasSent(row)) {
     if (made) return;

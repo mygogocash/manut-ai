@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { initialState, reduce, type Action, type AppState } from "../../state/store";
+import { promptsOf } from "../parts/promptHistory";
 import { HISTORY_KEY, HISTORY_MAX, PROMPT_MAX, keepable, learnPrompt, parsePromptLog, promptLog, recordPrompt, reloadPromptLog, walkable } from "./promptLog";
 
 // a made-up token in the shape the app's masker takes for a GitHub one (`ghp_` and 36 letters and digits); never a real one
@@ -361,6 +362,50 @@ describe("what it learns from the store", () => {
     expect(texts()).toEqual(["start the report", "maybe taken"]);
   });
 
+  it("takes a message back out when Stop throws it away unread: a coding agent's queue lets the row go, and only then does its chat say it was dropped", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "agent:s1", "local-s1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "agent:s1" }, now: 2_000 });
+    s = sent(s, "agent:s1", "local-s2", "then email it", { held: true });
+    s = sent(s, "agent:s1", "local-s3", "and print it", { held: true });
+    s = act(s, { type: "event", ev: { event: "message.queued", bot: "agent:s1", id: "local-s2" }, now: 2_100 });
+    s = act(s, { type: "event", ev: { event: "message.queued", bot: "agent:s1", id: "local-s3" }, now: 2_100 });
+    expect(texts()).toEqual(["start the report"]);
+    // Stop: each row leaves the queue first (it reads as sent for an instant), then the chat says it never reached the agent
+    s = act(s, { type: "queue.take", bot: "agent:s1", id: "local-s2", now: 3_000 });
+    s = act(s, { type: "event", ev: { event: "message.dropped", bot: "agent:s1", id: "local-s2" }, now: 3_000 });
+    expect(texts()).toEqual(["start the report"]);
+    s = act(s, { type: "queue.take", bot: "agent:s1", id: "local-s3", now: 3_000 });
+    s = act(s, { type: "event", ev: { event: "message.dropped", bot: "agent:s1", id: "local-s3" }, now: 3_000 });
+    expect(texts()).toEqual(["start the report"]);
+    // a message sent after Stop is history as any other
+    sent(s, "agent:s1", "local-s4", "start again");
+    expect(texts()).toEqual(["start the report", "start again"]);
+  });
+
+  it("takes a dropped message out in a folder chat too, which the bridge's events name by its session", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "fold:kami:s9", "local-1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami", session: "s9" }, now: 2_000 });
+    s = sent(s, "fold:kami:s9", "local-2", "then email it", { held: true });
+    s = act(s, { type: "queue.take", bot: "fold:kami:s9", id: "local-2", now: 3_000 });
+    expect(texts()).toEqual(["start the report", "then email it"]);
+    s = act(s, { type: "event", ev: { event: "message.dropped", bot: "kami", session: "s9", id: "local-2" }, now: 3_000 });
+    expect(texts()).toEqual(["start the report"]);
+  });
+
+  it("leaves the history as it is for a queued or taken event, and for a dropped one of a row it never held", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "agent:s1", "local-s1", "start the report");
+    s = act(s, { type: "event", ev: { event: "message.queued", bot: "agent:s1", id: "local-s1" }, now: 2_000 });
+    s = act(s, { type: "event", ev: { event: "message.taken", bot: "agent:s1", id: "local-s1" }, now: 2_100 });
+    s = act(s, { type: "event", ev: { event: "message.dropped", bot: "agent:s1", id: "not-a-row" }, now: 2_200 });
+    expect(texts()).toEqual(["start the report"]);
+  });
+
   it("does not keep a message a restored chat shows again, nor a files-only send", () => {
     withStorage();
     let s = initialState();
@@ -369,6 +414,35 @@ describe("what it learns from the store", () => {
     expect(texts()).toEqual([]);
     sent(s, "kami", "local-2", "a real one");
     expect(texts()).toEqual(["a real one"]);
+  });
+
+  it("never keeps the words a card posted: another chat's content, or an agent's message sent on, whether the chat took them at once or held them", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "what the other chat said: the whole of it", { posted: true });
+    expect(texts()).toEqual([]);
+    s = sent(s, "agent:s1", "local-s1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "agent:s1" }, now: 2_000 });
+    // sent on to a chat that is busy: held, and let go when its turn ends
+    s = sent(s, "agent:s1", "local-s2", "Buddy's note to this chat", { held: true, posted: true });
+    s = act(s, { type: "queue.take", bot: "agent:s1", id: "local-s2", now: 3_000 });
+    expect(texts()).toEqual(["start the report"]);
+    // taken by a steer, or let go again: the row still holds the card's words
+    s = sent(s, "agent:s1", "local-s3", "a second note", { held: true, posted: true });
+    s = act(s, { type: "queue.steered", bot: "agent:s1", id: "local-s3", ok: true, now: 3_100 });
+    expect(texts()).toEqual(["start the report"]);
+    // the person's own typing after them is kept as always
+    sent(s, "kami", "local-2", "and what I typed");
+    expect(texts()).toEqual(["start the report", "and what I typed"]);
+  });
+
+  it("keeps the posted row in its own chat: it is drawn as any other, and its chat can still walk it", () => {
+    withStorage();
+    const s = sent(initialState(), "kami", "local-1", "the content a card read", { posted: true });
+    expect(s.chats.kami.items.find((i) => i.kind === "user")).toMatchObject({ kind: "user", text: "the content a card read", posted: true });
+    // the chat's own walk reads its rows, as it did before the log, so the receiving chat still recalls them; the log has none
+    expect(promptsOf(s.chats.kami.items)).toEqual(["the content a card read"]);
+    expect(texts()).toEqual([]);
   });
 
   it("keeps a secret in a sent message masked", () => {

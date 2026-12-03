@@ -1615,7 +1615,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const to = chatTarget(key);
       if (to.session) threadRoute(to.bot, to.session);
       const id = `local-${++localSeq}`;
-      dispatch({ type: "local.user", bot: key, id, text: shown, now: now() });
+      // posted: the words are another conversation's content or Buddy's own, so the prompt history never keeps them
+      dispatch({ type: "local.user", bot: key, id, text: shown, now: now(), posted: true });
       const row = to.session ? (state.threads[to.bot] ?? []).find((r) => r.thread === to.session) : undefined;
       // a conversation the card started reads its first words at once, as the API names it by them: the words alone, since the mark
       // and the note are fields of their own and never part of the text
