@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 33, waiting on another item 7, waiting on the owner 32, later 14, parked 4.
+In flight 8, ready to build 38, waiting on another item 10, waiting on the owner 34, later 14, parked 4.
 
 ## In flight (8)
 
@@ -23,7 +23,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 242 | `feat/live-activity` | The Live Activity on the Dynamic Island (the owner, 3 Dec: live by push, status only): a Swift widget extension (ActivityKit) with the compact, minimal and expanded ... | Opus |
 | 245 | `fix/panel-max-flake` | `e2e/panel-max.spec.ts`'s "restore-slide double-click whose second press lands on bare header background maximises 10 of 10" failed twice on 203's push run (46929000141 ... | Sonnet |
 
-## Ready to build (33)
+## Ready to build (38)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -32,6 +32,11 @@ Everything each depends on is done, and nothing waits on the owner.
 | 205a | What 205 left in masking (`docs/decisions/205-mask-in-rust.md`): key blocks with `\r\n` line ends, which both the package and the core show unmasked today (with the ... | Opus |
 | 215 | approval-core's rules in Rust, with one case file (item 207): a script exports `packages/approval-core`'s contract suite (`test/store-contract.ts`) and model check ... | Opus |
 | 237 | The design canvas against this list: the lead, or a helper given the canvas, reads each board and adds as rows what it draws that no document promises, with this ... | Opus |
+| 238a | Answer Buddy's first-week questions on Connected (`docs/connected-writes.md`, 1): `GET /v1/routines` lists the questions not answered yet, and `POST ... | Sonnet |
+| 238b | Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision ... | Opus |
+| 238d | Text files in Buddy's chat (3): `POST /v1/chat/messages` takes an optional `file`, exactly `{ name, text }` (20,000 characters, one a message, ten a conversation) ... | Opus |
+| 238e | Stop a job, the API (4): `POST /v1/jobs/stop` with exactly `{ taskId }`, an owner session, ending the task's newest live attempt through `cancelAttempt` with the owner ... | Opus |
+| 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 239 | Pause everyone on Connected stops at the next safe point, as the canvas draws it (`docs/runtime-adapter.md:539-543`, `:1316-1317`): today it holds routines only and a ... | Opus |
 | 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
 | 248 | The rest of the chat box (rows 80 and 95): Home's ask box drawn as the chat's box, Buddy's choices kept past a restart, and one prompt history across chats ... | Sonnet |
@@ -63,19 +68,22 @@ Everything each depends on is done, and nothing waits on the owner.
 | 282 | Lane review, Viewed and project-command words in ko, ja and zh (`docs/code-editor.md:1534`; rows 145, 146, 167h): the English copies left in those dictionaries ... | Sonnet |
 | 296 | A release rehearsal before the next desktop release, for Tauri 2.13 (item 204, #177's "Needs the lead"): its bundler adds a pacman target to `"all"` and fetches a ... | Sonnet |
 
-## Waiting on another item (7)
+## Waiting on another item (10)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 213 | Adopt, do not reset: chats (item 207): a page that loads takes up the chats the app's process still runs instead of stopping them (`chat_close_all` in `reset()`). The ... | 212 | Opus |
 | 214 | Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes ... | 213 | Sonnet |
 | 216 | Asks in the core (item 207): each agent ask (`approval.request`, `clarify.request`) is opened as an approval-core record in the core when its adapter emits it, decided ... | 213, 215 | Opus |
+| 238c | The Automations page on Connected (2): New draws Customize's routine form (`RoutineFormView`, `routine.create`), `automations.remove` finds the row's routine as ... | 238b | Sonnet |
+| 238f | Stop a job, the desktop (4): `jobs.stop` in `MissionOps`, Stop on the job view while it runs at a shop the person owns, `chat.interrupt` on a task's thread the same and ... | 238e | Sonnet |
+| 238g | Steer is "Do it again" with a note (5): `POST /v1/jobs/redo` with exactly `{ taskId, note }` runs the job again as a new attempt of its member on the same task, the note ... | 238e | Opus |
 | 257 | What comes into a new lane's folder (`docs/code-editor.md:3319-3320`, `:3334`): the developer's uncommitted changes, or an ask first; other agents' project files ... | 233 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 
-## Waiting on the owner (32)
+## Waiting on the owner (34)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -93,6 +101,8 @@ Everything each depends on is done, and nothing waits on the owner.
 | 198 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
 | 199 | A person's review of every change to `.github/` before it reaches `main` (CodeRabbit's last point on #145, 2 Dec): a pull request that edits CI can shape the very check ... | the owner |
 | 233 | Project files the other coding agents read, held to asks as Claude Code's are (`docs/code-editor.md:2676-2689`): a project's servers, hooks, rules or allow lists in ... | 184 to try each with a real sign-in |
+| 238i | Buddy's model for each shop (7): `GET /v1/chat/model` and `POST /v1/chat/model` with exactly `{ model }`, a model the gateway prices; the chat calls the shop's model ... | the owner's yes to dearer models |
+| 238j | Pictures and PDFs to Buddy (3): first a short design of the gateway carrying the provider's image and document blocks and holding their worst cost against the cap before ... | 238d; the owner's yes |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `xyz.manut.ios` with Push Notifications and Associated ... | the owner |
 | 246 | An agent asking to share a file (row 83, "Open"; `src/runtime/artifactAsks.ts:9-10` already states the rule): a tool a coding chat can call that opens the same ... | the `artifactLinks` switch to try it |
 | 263 | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | 293 for the variables |
