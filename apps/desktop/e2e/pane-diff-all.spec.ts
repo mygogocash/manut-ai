@@ -290,8 +290,9 @@ test.describe("a lane", () => {
     await expect(rows).toHaveCount(3);
     await page.getByTestId("palette-input").fill("Show the Preview");
     const preview = page.locator('[data-testid="palette-row"][data-row="do:lane-pane:preview"]');
-    // the row names the key the person has for the pane's Preview chip, which does what the row does
-    await expect(preview).toHaveAttribute("aria-keyshortcuts", /^Alt\+(Meta|Control)\+P$/);
+    // the row names the key the person has for the pane's Preview chip, which does what the row does (ARIA writes Control, Alt, Shift and
+    // Meta in that order, so the same chord reads Alt+Meta+P on a Mac and Control+Alt+P elsewhere)
+    await expect(preview).toHaveAttribute("aria-keyshortcuts", key === "Meta" ? "Alt+Meta+P" : "Control+Alt+P");
     await preview.click();
     await expect(page.getByTestId("lane-pane")).toBeVisible();
     await expect(page.getByTestId("lane-chip-preview")).toHaveAttribute("aria-pressed", "true");
