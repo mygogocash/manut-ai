@@ -599,7 +599,8 @@ The relay object keeps only what the threat model's section 6 lists: `hostKey`, 
 with its token hash, since item 78d its push address, `webPush`, since item 241 its APNs token
 and environment, `pushToken` and `pushEnv`, and since item 242 its Live Activity tokens, `liveStart`
 and `liveToken`, when that activity began, `liveSince`, when a start went whose activity's token has
-not come, `livePushed`, and the last four tokens the relay is done with, `liveSpent`), `status`,
+not come, `livePushed`, when the Mac took the activity token away, `liveHeld`, and the last four
+tokens the relay is done with, `liveSpent`), `status`,
 `lastHostSeen`,
 `usage:<YYYY-MM-DD>` and, since item 78d, `pushes` (the clock hour and how many `push` messages it
 sent on in it); since item 109, `hooks` (each webhook address's id and kind, never its secret, since item 109a
