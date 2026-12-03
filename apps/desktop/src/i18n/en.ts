@@ -57,6 +57,7 @@ import { home } from "./en/home";
 import { id } from "./en/id";
 import { imp } from "./en/imp";
 import { inbox } from "./en/inbox";
+import { island } from "./en/island";
 import { job } from "./en/job";
 import { jobview } from "./en/jobview";
 import { key } from "./en/key";
@@ -234,6 +235,7 @@ export const en = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,

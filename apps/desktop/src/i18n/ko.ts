@@ -56,6 +56,7 @@ import { home } from "./ko/home";
 import { id } from "./ko/id";
 import { imp } from "./ko/imp";
 import { inbox } from "./ko/inbox";
+import { island } from "./ko/island";
 import { job } from "./ko/job";
 import { jobview } from "./ko/jobview";
 import { key } from "./ko/key";
@@ -233,6 +234,7 @@ export const ko: Record<Key, string> = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,
