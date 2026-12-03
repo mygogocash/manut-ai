@@ -68,15 +68,13 @@ export async function expectMaxed(page: Page) {
  *  the page's clock (Event.timeStamp's): a read between two frames sees the last frame's slide position, and
  *  document.timeline.currentTime is that frame's time, so it stays true however late the runner hands this result back.
  *
- *  `watch` also watches the point, from that same read, for the press the caller sends next (a press at `y`, the row's
- *  middle when left out): every frame until that press, it notes whether the point still shows the row's free space,
- *  and the press's `aim` (see recordPresses) is how long after the last frame that did it landed. A press that lands on
- *  what slid in there is the row's only within the row's aim window (PanelTabs.tsx AIM_MS, 200ms) of that frame. A
- *  loaded runner draws frames ~100ms apart and hands the press over late, so a round whose press came later than that
- *  is not a press aimed at the row (read with a margin, AIMED_MS). The window counts from `seen`, and the watch starts
- *  in this call: each round trip between the read and the press ate into it. Started by a second call, as it was, the
- *  trip back and the second call could outlast the window itself on a loaded runner, and a press 200ms after the row
- *  left read as 90ms aimed (item 245). */
+ *  `watch` also starts watching the point, in the same round trip, for the press the caller sends next (a press at `y`,
+ *  the row's middle when left out): every frame it notes whether the point still shows the row's free space, and the
+ *  press's `aim` (see recordPresses) is how long after the last frame that did it landed. A press on what slid in there
+ *  is the row's only within the row's aim window (PanelTabs.tsx AIM_MS, 200ms) of that frame, so a round whose press
+ *  came later is not a press aimed at the row (read with a margin, AIMED_MS). The window counts from `seen`, and the
+ *  watch starts with the read: from a second call, the round trips between the two outlasted the window on a loaded
+ *  runner, and a press 200ms after the row left read as 90ms aimed (item 245). */
 export const freeRowPoint = (page: Page, opts: { watch?: boolean; y?: number } = {}) =>
   page.getByTestId("panel-tabs").evaluate((e, opts) => {
     const b = e.getBoundingClientRect();
