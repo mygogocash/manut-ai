@@ -31,6 +31,7 @@ import { answerOption, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddre
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
+import { FILES_MS, readFileList, readFileView, type RemoteFile, type RemoteFiles } from "./files";
 import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
@@ -145,7 +146,13 @@ export type AskNote =
   /// The machine shows one preview at a time, whatever its port and whoever opened it, and one is open now (item 110b).
   | "one_preview"
   /// The text has more `%s` than one typing into a phone simulator takes (item 110a): send it in shorter parts.
-  | "too_long";
+  | "too_long"
+  /// The chat is not one of the machine's lanes now (item 278h): its lane ended, or it never had a folder of its own.
+  | "no_lane"
+  /// The machine does not show that file from afar: its lane does not list it now, or it is git's own or ignored (item 278h).
+  | "path_refused"
+  /// The machine could not read the lane's files or that file, or sent something this client cannot show (item 278h).
+  | "unread";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -167,7 +174,25 @@ export interface OpenChat {
   readonly asks: ReadonlyMap<string, AskState>;
   readonly stopping: boolean;
   readonly stopNote: AskNote | null;
+  /// The lane's files (item 278h, files.ts), once the person asked for them: in memory only, and gone with the chat.
+  readonly files?: FilesView;
 }
+
+/// A remote lane's files as the open chat shows them, read only.
+export interface FilesView {
+  /// The lane's paths as the machine last listed them; null before a list came.
+  readonly list: RemoteFiles | null;
+  /// A list on its way.
+  readonly listing: boolean;
+  /// The file shown, and the path on its way.
+  readonly file: RemoteFile | null;
+  readonly reading: string | null;
+  /// Why the last list came to nothing, or a read the machine answered with no file this client can show. A read's refusal
+  /// and its passkey are the operation's (`Operation`), as for every request a passkey answers.
+  readonly note: AskNote | null;
+}
+
+const NO_FILES: FilesView = { list: null, listing: false, file: null, reading: null, note: null };
 
 export type MacView =
   | { readonly phase: "checking" }
@@ -250,6 +275,13 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "no_answer";
     case "uncertain":
       return "uncertain";
+    // A remote lane's files (item 278h): the machine's own fixed words.
+    case "no_lane":
+      return "no_lane";
+    case "path_refused":
+      return "path_refused";
+    case "unread":
+      return "unread";
     default:
       // Every passkey refusal (wrong_credential, no_verification, counter, bad_signature, ...).
       return "passkey_refused";
@@ -292,6 +324,11 @@ export class MacRemote {
   #projectsRead = false;
   #operationGeneration = 0;
   #pendingOperation: (() => void) | null = null;
+  /// Moved on whenever the open chat's files go while that chat can still be on screen (it was opened again, or the level fell
+  /// below Work), so a list or a read on its way lands in none; `#readTurn` when the person leaves one file. Back to the list,
+  /// the greyed view cleared and Forget need neither: with no chat open, `#setFiles` finds none to change.
+  #filesTurn = 0;
+  #readTurn = 0;
   #visible = true;
   #online = true;
   #disposed = false;
@@ -741,6 +778,7 @@ export class MacRemote {
       if (machine && !mayRequest(machine, "projects")) this.#projectsRead = false;
       if (machine && !mayRequest(machine, "term_input")) this.#clearTerminals();
       if (machine && !mayRequest(machine, "view_input")) this.#clearPreviews();
+      if (machine && !mayRequest(machine, "files_list")) this.#clearFiles();
       if (machine) this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
       return;
     }
@@ -761,6 +799,7 @@ export class MacRemote {
     const row = this.#view.chats?.find((r) => r.chat === chat);
     const placeholder: ChatView = { chat, title: row?.title ?? "", state: row?.state ?? "done", step: null, messages: [], asks: [] };
     this.#cursor = null;
+    this.#filesTurn += 1;
     this.#paired((v) => ({ ...v, open: { view: placeholder, asks: new Map(), stopping: false, stopNote: null } }));
     const answer = await this.#ask({ t: "open", chat });
     this.#take(chat, answer);
@@ -910,6 +949,7 @@ export class MacRemote {
     const machine = readMachine(answer);
     if (!machine) return;
     if (!mayRequest(machine, "view_input")) this.#clearPreviews();
+    if (!mayRequest(machine, "files_list")) this.#clearFiles();
     this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
     if (!this.may("projects")) this.#projectsRead = false;
     if (this.may("projects") && !this.#projectsRead) {
@@ -1074,6 +1114,57 @@ export class MacRemote {
   async moveAsk(message: Message, ms?: number): Promise<Message | null> {
     return typeof message.t === "string" && (MOVE_REQUESTS as readonly string[]).includes(message.t) && this.may(message.t, message) ? this.#ask(message, ms) : null;
   }
+  /// A remote lane's files (item 278h, files.ts): the open coding chat's paths, with no passkey, read again each time the
+  /// person asks. Kit's and Buddy's chats have no lane, and the machine says so of one whose lane ended (`no_lane`).
+  async listFiles(): Promise<void> {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    if (!open || !open.view.chat.startsWith("agent:") || open.files?.listing || !this.may("files_list")) return;
+    const chat = open.view.chat, turn = this.#filesTurn;
+    this.#setFiles(chat, turn, { listing: true, note: null });
+    const answer = await this.#ask({ t: "files_list", chat }, FILES_MS);
+    const list = answer?.t === "files_list" ? readFileList(answer.files) : null;
+    if (list) return this.#setFiles(chat, turn, { listing: false, list, note: null });
+    const note = !answer ? "no_answer" : answer.t === "refused" ? noteFor(answer.reason, "files_list") : "unread";
+    // A lane that ended at the machine takes what was read of it, as a read that finds it gone does; any other failure leaves
+    // the last list, which the person may still open files from.
+    this.#setFiles(chat, turn, { listing: false, note, ...(note === "no_lane" ? { list: null, file: null } : {}) });
+  }
+  /// One file the machine listed, read only, through the one path every request a passkey answers takes (the session's
+  /// passkey, as `file_read` asks). A path the list does not hold is never asked for.
+  async openFile(path: string): Promise<void> {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const files = open?.files;
+    if (!open || !files?.list?.paths.includes(path) || files.reading !== null || !this.may("file_read")) return;
+    const chat = open.view.chat, turn = this.#filesTurn, read = ++this.#readTurn;
+    this.#setFiles(chat, turn, { reading: path, note: null });
+    const answer = await this.#operate("file_read", { chat, path }, false, FILES_MS, FILES_MS);
+    if (read !== this.#readTurn) return;
+    // The lane ended at the machine: its files close, and the operation's note says why (part 15, "What fails").
+    if (answer?.t === "refused" && answer.reason === "no_lane") return this.#setFiles(chat, turn, { list: null, file: null, reading: null });
+    const file = answer?.t === "done" ? readFileView(answer.file, path) : null;
+    this.#setFiles(chat, turn, { reading: null, ...(file ? { file } : answer?.t === "done" ? { note: "unread" as const } : {}) });
+  }
+  /// Back to the list: the file shown, or the one on its way, goes from memory.
+  closeFile(): void {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    if (!open?.files) return;
+    this.#readTurn += 1;
+    this.#setFiles(open.view.chat, this.#filesTurn, { file: null, reading: null });
+  }
+  #setFiles(chat: string, turn: number, change: Partial<FilesView>): void {
+    if (turn !== this.#filesTurn) return;
+    this.#paired((v) => (v.open?.view.chat === chat ? { ...v, open: { ...v.open, files: { ...(v.open.files ?? NO_FILES), ...change } } } : v));
+  }
+  /// The machine no longer offers this connection a lane's files (a level below Work): what was read under Work goes.
+  #clearFiles(): void {
+    this.#filesTurn += 1;
+    this.#paired((v) => {
+      if (!v.open?.files) return v;
+      const { files: _gone, ...open } = v.open;
+      return { ...v, open };
+    });
+  }
+
   clearOperation(): void { this.#operationGeneration += 1; this.#pendingOperation?.(); this.#pendingOperation = null; this.#paired((v) => ({ ...v, operation: { busy: false, note: null, confirm: null } })); }
   /// `ms` is how long the answer to the request that does the thing (the one with the passkey) may take, for the few that
   /// work a whole project (a move's bundle, item 108i); the challenge before it is always asked within the usual time.
@@ -1114,7 +1205,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms));
       } catch (error) {
