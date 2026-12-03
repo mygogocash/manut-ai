@@ -79,9 +79,11 @@ const SUBMODULES_MAX: usize = 100;
 /// turn: they only look. A helper lane (`lane_helper.rs`) is made under the same turn.
 pub(crate) static WRITING: Mutex<()> = Mutex::new(());
 
-/// A test's own step at a named moment between one of the app's reads and the write it allows (`added`: a lane's folder made
+/// A test's own step at a named moment between one of the app's reads and the write it allows (`checked`: a workflow's project
+/// looked at, nothing read in it yet; `claimed`: a lane's folder name taken, git not run yet; `added`: a lane's folder made
 /// with nothing checked out yet; `fetched`: the automatic pull's fetch done, its one write still to come), standing in for
-/// another process writing the repository's shared config in that moment. Nothing at all outside a test.
+/// another process writing the repository's shared config, or swapping a folder for a link, in that moment. Nothing at all
+/// outside a test.
 #[cfg(test)]
 pub(crate) mod between {
     use std::cell::RefCell;
@@ -153,6 +155,34 @@ pub struct Start {
     /// An explicit branch or listed request takes precedence over Start from the remote.
     #[serde(default)]
     pub source: Option<crate::lane_source::Source>,
+    /// Item 235: a workflow's lane, the project's real path as its run checked it (workflows.rs `project`); empty for every other
+    /// lane. Set, the lane is made only from that very folder as it still is: `cwd` must be it, the run's check must still say
+    /// so before anything is made, and git must name it as the repository's top folder. Once git has made the lane's folder,
+    /// with nothing checked out yet, the project is checked again and the folder must be a worktree of the repository there
+    /// ([`still_the_project`]). So a folder swapped for a link between the run's check and git making the lane makes no lane,
+    /// and nothing of another repository is written or run in it: the answer is [`SWAPPED`].
+    #[serde(default)]
+    pub checked: String,
+}
+
+/// The refusal of a workflow's lane whose project folder is not, or is no longer, the folder its run checked (item 235).
+pub const SWAPPED: &str = "swapped";
+
+/// Item 235: whether the lane's folder `wt`, which git has just made, belongs to the project its run checked at `checked`, as that
+/// folder is now: the run's own check answers the same real path again (no link on the way, still a repository's top folder),
+/// and the git folder the lane's folder names is the one that project's git folder is. Git writes the real path of the git
+/// folder it used into the lane's folder, so a folder swapped for a link to another repository is seen whether the link is
+/// still there (the check) or was swapped back already (the git folders differ). When it does not belong, the answer carries
+/// the git folder the lane's folder names (None when git cannot say), so the lane can be taken back from the repository it was
+/// really made in.
+fn still_the_project(home: &Path, git: &Git, checked: &str, wt: &Path) -> Result<(), Option<PathBuf>> {
+    let made_in = git.common_dir(wt);
+    let same = made_in.is_some() && crate::workflows::project(home, checked).as_deref() == Ok(checked) && git.common_dir(Path::new(checked)) == made_in;
+    if same {
+        Ok(())
+    } else {
+        Err(made_in)
+    }
 }
 
 /// The app's record of one worktree it made, `<lanes>/<project>/<words>.json`, beside the folder it names.
@@ -1191,6 +1221,13 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
     if !cwd.is_absolute() || !cwd.is_dir() {
         return Err("not_a_repository".into());
     }
+    // Item 235: a workflow's lane only from the very folder its run checked, as the run's check still finds it, before git reads
+    // anything there: a link put in its place since would lead git to another repository
+    if !start.checked.is_empty() && (cwd != Path::new(&start.checked) || crate::workflows::project(home, &start.checked).as_deref() != Ok(start.checked.as_str())) {
+        return Err(SWAPPED.into());
+    }
+    #[cfg(test)]
+    between::at("checked", cwd);
     let git_dir = git_branch::git_dir(cwd).ok_or("not_a_repository")?;
     if in_progress(&git_dir) {
         return Err("busy".into());
@@ -1216,6 +1253,11 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
     let prefix = lines.next().unwrap_or("").trim().trim_end_matches('/').to_string();
     if !top.is_absolute() || prefix.chars().any(char::is_control) || Path::new(&prefix).components().any(|c| !matches!(c, Component::Normal(_))) {
         return Err("not_a_repository".into());
+    }
+    // and git names that folder as the repository's top (it names the folder a link leads to), so the lane's files and the
+    // agent settings copied into it come from there
+    if !start.checked.is_empty() && (top != Path::new(&start.checked) || !prefix.is_empty()) {
+        return Err(SWAPPED.into());
     }
     // a folder the branch does not hold (one git ignores, or only new files) would not be in the lane's folder
     if !prefix.is_empty() && git.line(cwd, &["cat-file", "-t", &format!("{at}:{prefix}")]).as_deref() != Some("tree") {
@@ -1289,7 +1331,9 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         };
         let wt_s = wt.to_string_lossy().into_owned();
         // Sparse folders are set before the first checkout. With nobody there the folder starts empty too (item 118),
-        // so its config can be read from inside it before git writes a file through a filter.
+        // so its config can be read from inside it before git writes a file through a filter; and a workflow's (item 235), so
+        // its project is checked again before anything of another repository is written or run in it.
+        let empty_first = start.unattended || !start.sparse.is_empty() || !start.checked.is_empty();
         let tracking = chosen.as_ref().and_then(|c| c.tracking.as_deref());
         let new_branch = !reuse || tracking.is_some();
         let mut add = if reuse && tracking.is_none() {
@@ -1297,7 +1341,7 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         } else {
             vec!["worktree", "add", if reuse { "--track" } else { "--no-track" }, "-b", name, "--", &wt_s, if reuse { tracking.unwrap() } else { &at }]
         };
-        if start.unattended || !start.sparse.is_empty() {
+        if empty_first {
             add.insert(2, "--no-checkout");
         }
         // whether the branch is already there, read as late as it can be: `git worktree add -b` makes the branch before it
@@ -1312,8 +1356,19 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         // a step after the checkout may fail the command (or a slow one be stopped): what matters is whether the folder is
         // there, on the lane's branch
         if git_branch::branch(&wt) == *name {
+            // Item 235: a workflow's project checked again now that git has made the lane's folder, which is still empty
+            if !start.checked.is_empty() {
+                if let Err(made_in) = still_the_project(home, &git, &start.checked, &wt) {
+                    // taken back from the repository git made it in, which the project's path may no longer lead to; a folder whose
+                    // repository git cannot name stays, with its record, as any folder not shown to be this call's does
+                    if made_in.is_some_and(|repo| undo_make(&git, &repo, &wt, name, &at, new_branch && !branch_before)) {
+                        let _ = fs::remove_file(&rec_path);
+                    }
+                    return Err(SWAPPED.into());
+                }
+            }
             let mut sparse_error = String::new();
-            if start.unattended || !start.sparse.is_empty() {
+            if empty_first {
                 if let Err(e) = check_out_lane(&git, &wt, start).map(|error| sparse_error = error) {
                     // the folder, its branch and its record were made a moment ago and hold nothing of anyone's
                     if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before) {
@@ -2632,6 +2687,126 @@ pub(crate) mod tests {
         assert_eq!(sh(wt, &["status", "--porcelain", "--untracked-files=all"]), "");
         assert_eq!(sh(wt, &["rev-parse", "HEAD"]), sh(&d, &["rev-parse", "HEAD"]));
         assert!(!marker.exists());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235: another repository, `home/elsewhere/shop`, cloned from `d` so it holds the same commits (git can make a lane
+    /// from it at the commit a lane of `d` starts from), whose own config runs a smudge filter on every `.txt`: the marker it
+    /// returns is written when any of its files is checked out.
+    #[cfg(unix)]
+    fn another_repository(home: &Path, d: &Path) -> (PathBuf, PathBuf) {
+        let other = home.join("elsewhere").join("shop");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        sh(home, &["clone", "-q", "--", &d.to_string_lossy(), &other.to_string_lossy()]);
+        let (script, marker) = spy(home, "smudge", false);
+        sh(&other, &["config", "filter.spy.smudge", &script]);
+        fs::create_dir_all(other.join(".git/info")).unwrap();
+        fs::write(other.join(".git/info/attributes"), "*.txt filter=spy\n").unwrap();
+        (other, marker)
+    }
+
+    /// The folder `at` moved aside to `aside` and a link to `to` put in its place, as another process could at any moment.
+    #[cfg(unix)]
+    fn swap_in(at: &Path, aside: &Path, to: &Path) {
+        fs::rename(at, aside).unwrap();
+        std::os::unix::fs::symlink(to, at).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn swap_back(at: &Path, aside: &Path) {
+        fs::remove_file(at).unwrap();
+        fs::rename(aside, at).unwrap();
+    }
+
+    /// Item 235 (issue #215): a workflow's project folder swapped for a link to another repository after its run checked it, in
+    /// the moment before git makes the lane's folder, so git makes that folder in the other repository. The project is checked
+    /// again once the folder is there and before anything is checked out into it: the lane is refused, none of the other
+    /// repository's files is written (its filter never runs), and the folder, its branch and its record are taken back from the
+    /// repository git made them in. The same when the link was swapped back already by then, which only the git folder the
+    /// lane's folder names shows. With nothing swapped, the lane is made from the project as before, its files checked out.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflows_lane_whose_project_is_swapped_for_a_link_as_git_makes_it_is_refused_and_taken_back() {
+        let Some((home, d)) = repo("swapped") else { return };
+        let (other, marker) = another_repository(&home, &d);
+        let aside = home.join("code").join("web-app-aside");
+        let start = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        for back in [false, true] {
+            let (dd, aa, oo) = (d.clone(), aside.clone(), other.clone());
+            between::set(Some(Box::new(move |step, _| match step {
+                "claimed" => swap_in(&dd, &aa, &oo),
+                "added" if back => swap_back(&dd, &aa),
+                _ => {}
+            })));
+            let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+            between::set(None);
+            if !back {
+                swap_back(&d, &aside);
+            }
+            assert_eq!(got, Err(SWAPPED.to_string()), "swapped back: {back}");
+            assert!(!marker.exists(), "swapped back: {back}: a file of the other repository was checked out");
+            assert!(!home.join(".manut/lanes/web-app/nightly").exists(), "swapped back: {back}: the folder stayed");
+            assert!(!home.join(".manut/lanes/web-app/nightly.json").exists(), "swapped back: {back}: the record stayed");
+            for repo in [&d, &other] {
+                assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "swapped back: {back}: a branch stayed in {repo:?}");
+                assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "swapped back: {back}");
+            }
+        }
+        let made = make_with(&home, &d, &names(&["kit/nightly"]), &start).unwrap();
+        let wt = Path::new(&made.worktree);
+        assert_eq!(made.branch, "kit/nightly");
+        assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(wt.join("apps/web/b.txt")).unwrap(), "two\n");
+        assert_eq!(sh(wt, &["status", "--porcelain", "--untracked-files=all"]), "");
+        assert_eq!(Path::new(&sh(wt, &["rev-parse", "--git-common-dir"])).canonicalize().unwrap(), d.join(".git"));
+        assert!(!marker.exists());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235: a workflow's lane is refused before git reads anything when its project is not, as it is now, the folder its
+    /// run checked: a link already in that folder's place (to another repository, or to a folder that is none), or another
+    /// folder (one inside the project, or another repository). And a link swapped in just after that look is seen as git names
+    /// the repository's top folder, before any folder, branch or record is made. The answer says the project was swapped.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflows_lane_is_refused_before_anything_is_made_when_its_project_is_not_the_folder_its_run_checked() {
+        let Some((home, d)) = repo("swapped-before") else { return };
+        let (other, marker) = another_repository(&home, &d);
+        let plain = home.join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        let aside = home.join("code").join("web-app-aside");
+        let start = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let s = steps.clone();
+        between::set(Some(Box::new(move |step, _| s.borrow_mut().push(step.to_string()))));
+        for to in [&other, &plain] {
+            swap_in(&d, &aside, to);
+            let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+            swap_back(&d, &aside);
+            assert_eq!(got, Err(SWAPPED.to_string()), "a link to {to:?}");
+        }
+        for cwd in [d.join("apps/web"), other.clone()] {
+            assert_eq!(make_with(&home, &cwd, &names(&["kit/nightly"]), &start), Err(SWAPPED.to_string()), "{cwd:?}");
+        }
+        assert_eq!(*steps.borrow(), Vec::<String>::new(), "git went on");
+        // swapped in right after the look: git names the other repository's top folder, and nothing is made there either
+        let (dd, aa, oo, s) = (d.clone(), aside.clone(), other.clone(), steps.clone());
+        between::set(Some(Box::new(move |step, _| {
+            s.borrow_mut().push(step.to_string());
+            if step == "checked" {
+                swap_in(&dd, &aa, &oo);
+            }
+        })));
+        let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+        between::set(None);
+        swap_back(&d, &aside);
+        assert_eq!(got, Err(SWAPPED.to_string()));
+        assert_eq!(*steps.borrow(), ["checked"], "a lane's folder was claimed");
+        assert!(!marker.exists());
+        assert!(!home.join(".manut/lanes").exists(), "a lanes folder or record was made");
+        for repo in [&d, &other] {
+            assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "{repo:?}");
+        }
         let _ = fs::remove_dir_all(home);
     }
 
