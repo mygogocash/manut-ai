@@ -1011,7 +1011,14 @@ impl Door {
 /// program's socket may sit on the freed port, and macOS hands ephemeral ports out in sequence.
 #[cfg(test)]
 pub(crate) fn nothing_listens(addr: SocketAddr) -> bool {
-    let until = Instant::now() + Duration::from_secs(5);
+    nothing_listens_within(addr, Duration::from_secs(5))
+}
+
+/// `nothing_listens` with a wait of its own, so that a test can show in a moment that the check still fails for a port that
+/// keeps its listener (item 295): a check that answered true whatever the port held would pass every test that asks it.
+#[cfg(test)]
+fn nothing_listens_within(addr: SocketAddr, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
     loop {
         if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_err() {
             return true;
@@ -1435,6 +1442,40 @@ mod tests {
         assert!(until(|| heard.all().iter().any(|l| l.starts_with("close "))));
         assert_eq!(heard.all().iter().filter(|l| l.starts_with("close ")).count(), 1);
         assert!(nothing_listens(addr), "the door still accepts connections after the switch went off");
+    }
+
+    /// Item 295: the off tests of this door and of the local door (`local_door.rs`) ask `nothing_listens`, so it must still fail
+    /// for a port whose listener stays, and pass once the listener has gone. A door that kept its listener keeps it for good.
+    #[test]
+    fn nothing_listens_fails_for_a_listener_that_stays_and_passes_once_it_is_gone() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let started = Instant::now();
+        assert!(!nothing_listens_within(addr, Duration::from_millis(300)), "a port with a listener on it was taken for a closed one");
+        assert!(started.elapsed() >= Duration::from_millis(300), "it gave up before its wait was over: {:?}", started.elapsed());
+        drop(listener);
+        assert!(nothing_listens(addr), "a port nobody listens on was taken for an open one");
+    }
+
+    /// Item 295, what the local door's off test met on CI's macOS runner (items 204 and 241, 2 Dec 2026). A program another
+    /// test forks holds a copy of every descriptor this process has until it runs its own program, a listener's too, so a
+    /// port whose door has let go still answers for a moment. `try_clone` leaves the same copy here, held for 700 ms: the one
+    /// connect that test used to make found the port open, and `nothing_listens` waits for the copy to go.
+    #[test]
+    fn nothing_listens_waits_out_a_copy_of_the_listener_that_a_forked_program_still_holds() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let copy = listener.try_clone().unwrap();
+        drop(listener);
+        assert!(TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok(), "the copy did not keep the port open");
+        let began = Instant::now();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(700));
+            drop(copy);
+        });
+        assert!(nothing_listens(addr), "the port was still open after the copy went");
+        assert!(began.elapsed() >= Duration::from_millis(700), "the port was taken for closed while the copy was held: {:?}", began.elapsed());
+        letting_go.join().unwrap();
     }
 
     /// Whether the far end of `socket` was ended (end of file or a reset) within three seconds.

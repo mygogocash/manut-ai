@@ -600,7 +600,8 @@ export function createWorkflows(deps: WorkflowDeps) {
     /** A GitHub address's new secret, made here and shown once. It is not confirmed here (item 109b): the old one stops working
      *  at the server only once the page that shows the new one has shown it (WorkflowsPage.tsx `askNewSecret`), since the
      *  page holds the secret, and a page that closed meanwhile shows nobody anything. An answer lost on the way, or one no
-     *  page showed, leaves the address taking the secret GitHub has, and a later new secret is again checked beside it. */
+     *  page showed, leaves the address taking the secret GitHub has, and the Mac then reverts the new one, so the server
+     *  goes back to that one alone (item 109c, remote/host.ts `keepHook`). */
     async newHookSecret(file: string, road: HookRoad): Promise<HookMade> {
       const hit = bindingOf(readHookBindings(), file);
       if (!hit || hookKind(hit.binding.event) !== "github") return { ok: false, why: "gone" };
