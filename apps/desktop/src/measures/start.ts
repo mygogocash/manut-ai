@@ -24,7 +24,9 @@ export function watchFirstPaint(now: Clock = pageClock): void {
   paint = true;
   const told = (ms: number) => once("first_paint", ms);
   try {
-    if (typeof PerformanceObserver !== "undefined") {
+    // An observer asked for an entry type its engine does not support does not throw: it never fires. So the engine is asked
+    // first, and one that does not list paint (or does not list at all) takes the frame below, which would else never be reached.
+    if (typeof PerformanceObserver !== "undefined" && (PerformanceObserver.supportedEntryTypes ?? []).includes("paint")) {
       let seen = false;
       const observer = new PerformanceObserver((entries) => {
         if (seen) return;

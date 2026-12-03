@@ -27,6 +27,8 @@ type Entry = { name: string; startTime: number };
 function paintTiming() {
   const seen: { options?: unknown; made: number; disconnected: boolean; fire?: (entries: Entry[]) => void } = { made: 0, disconnected: false };
   class Observer {
+    /** What the engine says it can observe: paint timing is among it, as WebKit's is. */
+    static supportedEntryTypes = ["navigation", "paint", "resource"];
     constructor(private cb: (list: { getEntries: () => Entry[] }) => void) {
       seen.made++;
       seen.fire = (entries) => this.cb({ getEntries: () => entries });
@@ -92,6 +94,7 @@ describe("the first paint", () => {
     vi.stubGlobal(
       "PerformanceObserver",
       class {
+        static supportedEntryTypes = ["paint"];
         observe() {
           throw new TypeError("paint is not an entry type here");
         }
@@ -104,6 +107,47 @@ describe("the first paint", () => {
     frames.shift()!();
     frames.shift()!();
     expect(told).toEqual([{ kind: "first_paint", ms: 42 }]);
+  });
+});
+
+describe("the first paint where the engine does not observe paint timing", () => {
+  /** An observer that never fires, as one asked for an entry type its engine does not support: it takes the call and says nothing. */
+  const silent = (supported: string[] | undefined) => {
+    const seen = { observed: 0 };
+    vi.stubGlobal(
+      "PerformanceObserver",
+      class {
+        static supportedEntryTypes = supported;
+        observe() {
+          seen.observed++;
+        }
+        disconnect() {}
+      },
+    );
+    return seen;
+  };
+
+  it("takes the second frame when the engine lists entry types and paint is not among them", () => {
+    const seen = silent(["navigation", "resource"]);
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => void frames.push(f));
+    watchFirstPaint(() => 77);
+    frames.shift()!();
+    frames.shift()!();
+    expect(told).toEqual([{ kind: "first_paint", ms: 77 }]);
+    // an observer that cannot fire is not waited on
+    expect(seen.observed).toBe(0);
+  });
+
+  it("takes the second frame when the engine lists no entry types at all", () => {
+    const seen = silent(undefined);
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => void frames.push(f));
+    watchFirstPaint(() => 88);
+    frames.shift()!();
+    frames.shift()!();
+    expect(told).toEqual([{ kind: "first_paint", ms: 88 }]);
+    expect(seen.observed).toBe(0);
   });
 });
 
