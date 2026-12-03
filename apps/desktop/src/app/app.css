@@ -145,6 +145,12 @@
 .window.panel-maxing {
   transition: grid-template-columns var(--move-press) var(--ease-plain);
 }
+/* a drag that begins while that class is still on (it stays 260ms; the handle rides the sliding edge, so a press can land
+   on it mid-slide) follows the pointer at once like every drag: .panel-dragging above has the same weight as
+   .panel-maxing and comes first, so on its own it lost and the slide's easing carried on (item 245) */
+.window.panel-maxing.panel-dragging {
+  transition: none;
+}
 .window.panel-max .main {
   visibility: hidden;
   transition: visibility 0s var(--move-press);

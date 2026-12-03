@@ -1075,7 +1075,21 @@ change (`src/runtime/artifactAsks.ts`).
   published is exactly what the person saw. `artifacts.removal` and `artifacts.removalDecision` separately open and decide
   the server request. `artifacts.remove` takes only that request's id after its explicit yes. Both runtime and server check
   the binding, and the server consumes it transactionally with deletion, so the API itself cannot bypass the ask. An agent that asks to
-  share a file must be shown this same ask; no agent path exists yet.
+  share a file is shown this same ask (item 246, below).
+- **An agent asking to share a file (item 246).** A coding chat's agent asks by ending its answer with a `manut-share` block,
+  `{"path": "...", "title": "..."}` and no other key (`src/jobs/shareBlocks.ts`), and the sessions store turns it into a card under
+  the answer (`src/jobs/shareChats.ts`, `ShareCards.tsx`). The card opens the very ask above (`askToShare`), with the plan read
+  by the shell from the lane's own folder as the file viewer reads it (`lane_file`: git-listed files only, nothing outside the
+  lane), and shows its whole text. A file in which either masker would hide anything is refused before anything is asked, so
+  the text shown is the text published. Publish settles the ask once and only then calls `artifacts.publish` with its id; Don't
+  publish, nobody answering within the 15 minutes, a new message or turn, the chat ending, being stopped or closing, and the
+  switch going off each publish nothing. All but Don't publish and the time running out withdraw the ask as they happen (the
+  switch is read again at the press too, so turning it on again makes no old card answerable), and a request whose file is
+  still being read when one of them happens asks nothing. The agent hears each in words it can act on (at once after a press,
+  else in front of its next message). It is offered only while the switch is on, on Connected, and only in a chat the app runs
+  as its own (Claude Code, Codex, DSH, oh-my-pi, Grok, OpenCode and the ACP agents), never a terminal, an oh-my-hermes folder
+  chat, a draft, a workflow's lane, a helper lane or a chat with no lane folder; the agent is told how to ask in a note in front
+  of each message only while it is offered.
 - **What a change sends.** `{ title, kind, text }` to `POST /v1/artifacts`; removal sends `{ id, title }` to `/removal`,
   `{ approval, seenRevision, approve }` to `/removal/decision`, then `{ id, approval }` to `/remove`, with
   the shop's own owner session. A page the API would refuse (no title, not HTML or Markdown, empty, over 128 KiB, or a body over
