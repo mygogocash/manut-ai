@@ -101,6 +101,9 @@ const TABLE: Record<string, Row[]> = {
     ["git shortlog -sn --group=author", "alone"],
     ["git branch --format='%(refname:short)'", "alone"],
     ["git log -m -p --first-parent", "alone"],
+    ["git branch --sort=-committerdate", "alone"],
+    ["git tag -l --sort=-v:refname", "alone"],
+    ["git log -1 --format='%h%+b'", "alone"],
     // a program the person's settings name for a diff (`diff.external`, a driver's textconv) or a signature (gpg)
     ["git log -p --ext-diff", "ask"],
     ["git show --ext-diff HEAD", "ask"],
@@ -120,6 +123,16 @@ const TABLE: Record<string, Row[]> = {
     ["git shortlog -sn --group=format:%GK", "ask"],
     ["git branch --format='%(signature:grade) %(refname:short)'", "ask"],
     ["git tag -l --format='%(signature)'", "ask"],
+    // the same behind a placeholder's `+`, `-` or space, a tag's dereferenced atom, and a sort key, which git reads as an
+    // atom with its descending `-`, its version `v:` and its `*` (CodeRabbit on #278)
+    ["git log -1 --format='%+G?'", "ask"],
+    ["git log -1 --format='%-G?'", "ask"],
+    ["git log -1 --format='% G?'", "ask"],
+    ["git tag -l --format='%(*signature)'", "ask"],
+    ["git branch --list --sort=signature:grade", "ask"],
+    ["git branch --sort=-signature", "ask"],
+    ["git tag -l --sort='*signature:key'", "ask"],
+    ["git tag -l --sort v:signature", "ask"],
     // a merge redone, which runs the merge driver the person's settings name for a file (`merge.<driver>.driver`)
     ["git log -p --remerge-diff", "ask"],
     ["git log --diff-merges=remerge -p", "ask"],

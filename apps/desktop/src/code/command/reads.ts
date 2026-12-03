@@ -313,11 +313,20 @@ export const readOptions = (key: string, args: readonly string[]) => optionsOf({
 /** The values a read's options `names` take, read with its list (`valuesOf`). */
 export const readValues = (key: string, args: readonly string[], names: string) => valuesOf(READ_OPTIONS[key] ?? {}, args, names);
 
+/** A pretty format's `%G` placeholders (`%G?`, `%GS`, `%GK`, …), with the `+`, `-` or space git lets stand between `%` and a
+ *  placeholder (`%+G?`), and for-each-ref's `%(signature)` atoms, a tag's dereferenced `%(*signature)` among them. */
+const SIGNATURE_FORMAT = /%[+\- ]?G|%\(\*?signature/;
+
+/** A branch or tag listing's sort key that is the signature atom (git-for-each-ref(1)), which git checks to sort by: with
+ *  its descending `-`, its version `v:` or `version:` and its dereferenced `*`, alone or with a field (`signature:grade`). */
+const SIGNATURE_SORT = /^-?(?:v:|version:)?\*?signature(?::|$)/;
+
 /** Whether a git read asks it to check a signature, which runs the program the person's settings name for one
- *  (`gpg.program`, or ssh-keygen for an SSH key): a pretty format's `%G` placeholders (`%G?`, `%GS`, `%GK`, …) in
- *  `--format`, `--pretty` or shortlog's `--group=format:`, or for-each-ref's `%(signature)` atoms in a branch or a tag
- *  listing's `--format`. Every word is looked at, a pattern too, since reading too much into one only asks more. */
-export const verifiesSignature = (args: readonly string[]) => args.some((w) => /%G|%\(signature/.test(w));
+ *  (`gpg.program`, or ssh-keygen for an SSH key): a format's signature placeholders or atoms in `--format`, `--pretty` or
+ *  shortlog's `--group=format:`, or a listing's `--sort` by the signature (CodeRabbit on #278). Every word is looked at for a
+ *  format, a pattern too, since reading too much into one only asks more. */
+export const verifiesSignature = (args: readonly string[]) =>
+  args.some((w, i) => SIGNATURE_FORMAT.test(w) || (w.startsWith("--sort=") && SIGNATURE_SORT.test(w.slice("--sort=".length))) || (w === "--sort" && SIGNATURE_SORT.test(args[i + 1] ?? "")));
 
 /** kubectl's output kinds that read a file and print its text (a template, a JSONPath or columns), from a path behind a
  *  second `=` that no path check reaches (`-o go-template-file=/abs`), or one `--template` names. */

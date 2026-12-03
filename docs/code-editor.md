@@ -493,15 +493,16 @@ which options were left out, and why).
 - **Values looked at beside the lists.** gh's `--jq` is a jq given gh's environment, so a filter with `$ENV` or `env`
   asks, as jq's own does. kubectl's `-o go-template-file`, `templatefile`, `jsonpath-file` and `custom-columns-file`
   print the file they read, named behind a second `=` (`--output=go-template-file=/…`) that no path check reaches. A git
-  format with a `%G` placeholder (a log's, or shortlog's `--group=format:`) or for-each-ref's `%(signature)` (a branch
-  or tag listing) checks a signature with gpg. Each asks.
+  format with a `%G` placeholder (a log's, or shortlog's `--group=format:`, `%+G?` and its `-` and space forms too) or
+  for-each-ref's `%(signature)` or `%(*signature)` (a branch or tag listing), and a listing's `--sort` by the signature
+  (`signature:grade`, `-signature`, `v:signature`, `*signature`), checks a signature with gpg. Each asks.
 - **A `--no-` form counts only as written.** Several are options of their own (`git diff --no-index`), and pflag, which
   gh, docker, kubectl and helm use, takes none it was not given.
 - **git reflog's newer subcommands.** `reflog drop` removes a ref's whole log and `reflog write` adds an entry; only
   `expire` and `delete` were looked for. Now the one is a delete and the other a change.
 
 `command.reads.test.ts` holds a table per program, each command with the verdict Kit's dial must give it at Asks every
-time: each of its 76 ask rows went alone on the deny-lists, and the plain rows beside them read as they did. Each
+time: each of its 84 ask rows went alone on the deny-lists, and the plain rows beside them read as they did. Each
 mutant of the lists fails it: an option dropped, a list that takes any option, a program read by its last word.
 
 #### The folder a session's commands run in (item 116)
