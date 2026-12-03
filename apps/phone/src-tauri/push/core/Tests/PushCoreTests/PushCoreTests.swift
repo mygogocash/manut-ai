@@ -159,3 +159,46 @@ final class PushTokensTests: XCTestCase {
     XCTAssertNil(PushTokens.environment(profile: profile("<key>aps-environment</key><true/><key>x</key><string>development</string>")))
   }
 }
+
+/// Which tokens the app hands the Mac when Apple and ActivityKit give them at times of their own (items 241 and 242).
+final class TokenRulesTests: XCTestCase {
+  func testHandsOnTheFollowedActivitysTokenAlone() {
+    var tokens = ActivityTokens()
+    tokens.follow("old")
+    XCTAssertTrue(tokens.took("old", "aa"))
+    XCTAssertFalse(tokens.took("old", "aa"))
+    // A new activity replaces it: the old one's late token and its end change nothing.
+    tokens.follow("new")
+    XCTAssertFalse(tokens.took("old", "bb"))
+    XCTAssertEqual(tokens.token, "aa")
+    XCTAssertTrue(tokens.took("new", "cc"))
+    XCTAssertFalse(tokens.ended("old"))
+    XCTAssertEqual(tokens.id, "new")
+    XCTAssertEqual(tokens.token, "cc")
+    // Its own token may change while it runs; its end takes it away.
+    XCTAssertTrue(tokens.took("new", "dd"))
+    XCTAssertTrue(tokens.ended("new"))
+    XCTAssertNil(tokens.token)
+    XCTAssertFalse(tokens.ended("new"))
+  }
+
+  func testAnUnfollowedActivityGivesNothing() {
+    var tokens = ActivityTokens()
+    XCTAssertFalse(tokens.took("any", "aa"))
+    XCTAssertNil(tokens.token)
+  }
+
+  func testADeviceTokenGoesToWhoeverWaits() {
+    XCTAssertEqual(DeviceTokenArrival.decide(waiting: true, on: false, known: nil, token: "aa"), .settle)
+    XCTAssertEqual(DeviceTokenArrival.decide(waiting: true, on: true, known: "aa", token: "aa"), .settle)
+  }
+
+  func testALateOrChangedTokenIsToldWhileTheSwitchIsOn() {
+    // The first token, come after the wait gave up, and a token Apple changed: the page hears of both.
+    XCTAssertEqual(DeviceTokenArrival.decide(waiting: false, on: true, known: nil, token: "aa"), .tell)
+    XCTAssertEqual(DeviceTokenArrival.decide(waiting: false, on: true, known: "aa", token: "bb"), .tell)
+    XCTAssertEqual(DeviceTokenArrival.decide(waiting: false, on: true, known: "aa", token: "aa"), .keep)
+    // With the switch off, one nobody waits for is not kept.
+    XCTAssertEqual(DeviceTokenArrival.decide(waiting: false, on: false, known: nil, token: "aa"), .drop)
+  }
+}

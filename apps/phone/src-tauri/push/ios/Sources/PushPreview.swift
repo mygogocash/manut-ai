@@ -11,6 +11,9 @@ import UIKit
 @MainActor
 enum PushPreview {
   private static var observer: NSObjectProtocol?
+  /// The background task that keeps the app awake until the alert is sent, kept here rather than captured, so iOS's
+  /// expiry handler and the send end the same one, once.
+  private static var task = UIBackgroundTaskIdentifier.invalid
 
   static func show(_ state: LiveState) async {
     let running = Activity<ManutActivityAttributes>.activities.first { $0.activityState == .active || $0.activityState == .stale }
@@ -36,9 +39,10 @@ enum PushPreview {
   private static func alertSoon(_ content: ActivityContent<LiveState>) {
     if let observer { NotificationCenter.default.removeObserver(observer) }
     observer = nil
-    var task = UIBackgroundTaskIdentifier.invalid
+    endTask()
+    // iOS calls the expiry handler on the main thread.
     task = UIApplication.shared.beginBackgroundTask(withName: "Live Activity preview") {
-      UIApplication.shared.endBackgroundTask(task)
+      MainActor.assumeIsolated { endTask() }
     }
     Task {
       try? await Task.sleep(for: .seconds(6))
@@ -48,8 +52,14 @@ enum PushPreview {
       // through Tauri's iOS entry point, and is flushed at once, since a pipe would otherwise hold it.
       print("MANUT_TOUR ISLAND-ALERT")
       fflush(stdout)
-      UIApplication.shared.endBackgroundTask(task)
+      endTask()
     }
+  }
+
+  private static func endTask() {
+    guard task != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(task)
+    task = .invalid
   }
 }
 #endif

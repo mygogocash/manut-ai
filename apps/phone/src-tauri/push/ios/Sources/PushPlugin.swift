@@ -125,8 +125,8 @@ final class PushCenter {
   private var waiting: [CheckedContinuation<String?, Never>] = []
   private var attempt = 0
   private var startToken: String?
-  private var activityToken: String?
-  private var activityID: String?
+  /// The followed activity and the token handed on for it (PushCore's `ActivityTokens`).
+  private var tokens = ActivityTokens()
   private var followed: Set<String> = []
   private var onChange: (() -> Void)?
   private var started = false
@@ -189,12 +189,20 @@ final class PushCenter {
     }
   }
 
+  /// Apple's answer, whenever it comes (PushCore's `DeviceTokenArrival`): to whoever waits; or, when it is new and the
+  /// switch is on, to the page, which hands it on now; or nowhere.
   func registered(_ data: Data) {
     let token = PushTokens.hex(data)
-    let changedToken = deviceToken != nil && deviceToken != token
-    deviceToken = token
-    settle(token)
-    if changedToken { onChange?() }
+    switch DeviceTokenArrival.decide(waiting: !waiting.isEmpty, on: defaults.bool(forKey: Self.onKey), known: deviceToken, token: token) {
+    case .settle:
+      deviceToken = token
+      settle(token)
+    case .tell:
+      deviceToken = token
+      onChange?()
+    case .keep, .drop:
+      break
+    }
   }
 
   func failedToRegister() {
@@ -206,6 +214,8 @@ final class PushCenter {
   private func isOn() async -> Bool {
     guard defaults.bool(forKey: Self.onKey) else { return false }
     let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    // Read again: the person may have turned the switch off while iOS answered, and then no target may go out.
+    guard defaults.bool(forKey: Self.onKey) else { return false }
     return status == .authorized || status == .provisional || status == .ephemeral
   }
 
@@ -255,7 +265,7 @@ final class PushCenter {
   /// them the relay has nothing to push to.
   private func target(_ token: String, _ env: String) -> Target {
     let live = ActivityAuthorizationInfo().areActivitiesEnabled
-    return Target(token: token, env: env, start: live ? startToken : nil, activity: live ? activityToken : nil)
+    return Target(token: token, env: env, start: live ? startToken : nil, activity: live ? tokens.token : nil)
   }
 
   private func watchActivities() {
@@ -279,6 +289,8 @@ final class PushCenter {
 
   private func follow(_ activity: Activity<ManutActivityAttributes>) {
     guard followed.insert(activity.id).inserted else { return }
+    // From now on only this one's token is handed on: an older one's, given while it ends, is not.
+    tokens.follow(activity.id)
     // One at a time: an older one, running or ended and waiting for its dismissal, would sit beside this one.
     for other in Activity<ManutActivityAttributes>.activities where other.id != activity.id {
       Task { await other.end(nil, dismissalPolicy: .immediate) }
@@ -289,20 +301,13 @@ final class PushCenter {
     }
     Task {
       for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
-        guard self.activityID == activity.id else { continue }
-        self.activityID = nil
-        self.activityToken = nil
-        self.onChange?()
+        if self.tokens.ended(activity.id) { self.onChange?() }
       }
     }
   }
 
   private func took(_ activity: Activity<ManutActivityAttributes>, _ data: Data) {
-    let token = PushTokens.hex(data)
-    guard activityID != activity.id || activityToken != token else { return }
-    activityID = activity.id
-    activityToken = token
-    onChange?()
+    if tokens.took(activity.id, PushTokens.hex(data)) { onChange?() }
   }
 
   private static func isRunning(_ activity: Activity<ManutActivityAttributes>) -> Bool {
