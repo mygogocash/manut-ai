@@ -342,3 +342,15 @@ each does, since helm is not installed on the Mac that built the lists: its flag
 (`pkg/action/install.go`, against `pkg/engine/funcs.go`). gh's `--jq` is read as gojq with the environment loaded, from
 the symbols of go-gh's `pkg/jq` and gojq's `WithEnvironLoader` in the gh 2.103.3 binary. The other programs' lists come from
 their own manuals and `--help` as installed.
+
+Item 234b (the asking rules' remaining holes, second slice) takes no code either. These were read in their source, through
+`gh api`, for what a read does or which options it takes (coreutils, podman and OpenTofu are not installed on the Mac that
+built the lists): GNU coreutils (GPL-3.0, `coreutils/coreutils` at `v9.12`, `c0f8514d`), the option tables of `src/cat.c` and `src/ls.c`;
+podman (Apache-2.0, `containers/podman` at `v6.2.1`, `3471162e`), the flag definitions of `cmd/podman/containers/ps.go` and
+`logs.go`, `cmd/podman/images/list.go`, `cmd/podman/system/version.go` and `info.go` and `cmd/podman/validate/latest.go`,
+and the template functions of its vendored `go.podman.io/common/pkg/report`; OpenTofu (MPL-2.0, `opentofu/opentofu` at
+`v1.13.11`, `6658f545`), the argument definitions of `internal/command/arguments` (`plan.go`, `validate.go`, `show.go`,
+`view.go`, `extended.go`, `common.go`); Docker Compose (Apache-2.0, `docker/compose` at `v5.7.1`, `fb1fd129`),
+`pkg/remote/git.go` and `oci.go`, for when an `include` is fetched; and helm (Apache-2.0, `helm/helm` at `v4.3.2`,
+`8346aaa5`), `LocateChart` in `pkg/action/install.go`, for when a chart is looked up. gh's `-w` comes from
+`gh help reference` in gh 2.103.3, and OpenCode 2.x's Code Mode and automations from the OpenCode 2.4.2 build installed here.
