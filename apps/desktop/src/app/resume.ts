@@ -22,6 +22,10 @@ const MAX_CHATS = 20;
 const MAX_MESSAGES = 40;
 const MAX_TEXT = 4_000;
 const MAX_DRAFT = 20_000;
+/** The most a waiting issue lane's message may be for the snapshot to keep it. A longer one (a custom template that repeats the
+ *  description) is never cut, since the agent would then be sent less than the person's template says: that lane is not kept as waiting. */
+export const MAX_QUEUED_FIRST = 20_000;
+const MAX_QUEUED_PLACE = 9_999;
 const SESSION_ID = /^s\d{1,9}$/;
 
 export interface SavedMsg {
@@ -29,6 +33,14 @@ export interface SavedMsg {
   role: "user" | "assistant";
   text: string;
   ts: number;
+}
+
+/** An issue lane that was waiting for a place on this Mac when the app closed (item 259): the message its agent is sent first, the name the
+ *  lane takes once it starts, and its place in the queue (0 starts first). The message was masked before it was queued. */
+export interface SavedQueued {
+  first: string;
+  title: string;
+  place: number;
 }
 
 export interface SavedSession {
@@ -47,6 +59,8 @@ export interface SavedSession {
   daemonKept?: boolean;
   /** A New session chat that never started: it comes back as a draft and is never started by the restart. */
   draft?: boolean;
+  /** A draft that was an issue lane waiting for its place (item 259): it comes back waiting, in its place, and starts when one frees. */
+  queued?: SavedQueued;
   /** The terminal helper's name for the program its terminal ran, when the helper kept it (item 153f): the next page load takes
    *  that program up again when the helper still has it, and does what a restart always did when it does not. */
   daemon?: string;
@@ -164,6 +178,17 @@ function parseHelperOf(v: unknown): SavedSession["helperOf"] | null {
   return { lead, job, round, index };
 }
 
+/** A waiting issue lane's wait read back, or null: the message must fit what `MAX_QUEUED_FIRST` keeps and the place be a whole number,
+ *  else the lane comes back as the plain draft it was before item 259 rather than as a wait that would send something other than it said. */
+function parseQueued(v: unknown): SavedQueued | null {
+  if (!isObj(v)) return null;
+  const first = str(v.first, MAX_QUEUED_FIRST);
+  const title = str(v.title, 200);
+  const place = v.place;
+  if (!first?.trim() || !title || typeof place !== "number" || !Number.isInteger(place) || place < 0 || place > MAX_QUEUED_PLACE) return null;
+  return { first, title, place };
+}
+
 function parseSession(v: unknown): SavedSession | null {
   if (!isObj(v)) return null;
   const id = str(v.id, 12);
@@ -188,6 +213,9 @@ function parseSession(v: unknown): SavedSession | null {
   if (v.draft === true) {
     out.draft = true;
     out.running = false;
+    // only a draft can be waiting: a lane that has started is never put back into the queue (item 259)
+    const queued = parseQueued(v.queued);
+    if (queued) out.queued = queued;
   }
   if (typeof v.exitCode === "number" || v.exitCode === null) out.exitCode = v.exitCode;
   const error = str(v.error, MAX_TEXT);
