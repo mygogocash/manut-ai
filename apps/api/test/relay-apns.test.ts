@@ -816,6 +816,11 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     // The old activity is a minute from its eight hours when the app follows a newer one and takes the old token away.
     const since = now - LIVE_LIMIT_SECONDS + 60;
     const taken = liveArrive({ liveStart: S, liveToken: T, liveSince: since }, S, null, now);
+    // The newer one's token comes before the old deadline: counted from when it comes, it is still updated after that
+    // deadline, so the relay neither ends it then nor starts another beside it.
+    const early = liveArrive(taken, S, U, now + 30);
+    expect(early).toEqual({ liveStart: S, liveToken: U, liveSince: now + 30 });
+    expect(liveStep(early, working, now + 120).push).toEqual({ token: U, event: "update", times: { staleAt: now + 120 + 900 } });
     // Its eight hours end: its token is spent, but the hold stays, so no start doubles the newer one.
     const past = liveStep(taken, working, now + 120);
     expect(past).toEqual({ fields: { liveStart: S, liveHeld: now, liveSpent: [T] }, push: null });
