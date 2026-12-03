@@ -1876,7 +1876,7 @@ from afar (278g) are not built.
   the row that guards that request), leaving out a project the machine no longer lists. A change reaches a connected
   device on the status push that already runs every 5 seconds.
 - **Settings** (`src/settings/MachineRole.tsx`, under Run as a machine; the words are the `role` area of the four
-  dictionaries). One switch for the three roles; for These projects only, a checklist of the projects `projects` lists (by
+  dictionaries, English in all four until they are translated). One switch for the three roles; for These projects only, a checklist of the projects `projects` lists (by
   the same function, `knownMachineProjects`), none ticked at first, with this part's notes for a project that is gone and
   for none ticked. The twenty-first box is disabled. A change the storage refuses leaves the role as it was and says so.
 - **Not yet.** A client that does not know `role` says a refused start as a passkey refusal, because `noteFor` in

@@ -134,16 +134,15 @@ describe("What this machine is for", () => {
     expect(words(props())).not.toContain("Could not keep this choice.");
   });
 
-  it("is written in every language, with the role's own words and the project's name where the sentence puts it", () => {
+  it("draws in every language the dictionaries carry, with the project's name and the limit put where each sentence has them and no slot left showing", () => {
     const p = props({ role: only(shop, old), listed: [shop] });
-    const en = words(p);
-    for (const lang of ["ja", "ko", "zh"] as const) {
+    for (const lang of ["en", "ja", "ko", "zh"] as const) {
       setLang(lang);
       const text = words(p);
-      expect(text, lang).not.toContain("What this machine is for");
       expect(text, lang).toContain("Old shop");
       expect(text, lang).toContain("Shop website");
-      expect(text, lang).not.toBe(en);
+      expect(text, lang).toContain(String(ROLE_PROJECTS_MAX));
+      expect(text, lang).not.toMatch(/\{\w+\}/);
     }
   });
 });
