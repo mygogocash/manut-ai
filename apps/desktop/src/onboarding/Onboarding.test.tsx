@@ -28,11 +28,11 @@ const TEAM: TeamIntro[] = [
   { name: "ton", displayName: "Ton", description: "Books", role: "books" },
 ];
 
-function draw(screen: Screen, over: { draft?: ShopProfile; problems?: Problem[]; lang?: Lang; team?: TeamIntro[] } = {}) {
+function draw(screen: Screen, over: { draft?: ShopProfile; problems?: Problem[]; lang?: Lang; team?: TeamIntro[]; connected?: boolean } = {}) {
   const lang = over.lang ?? "en";
   setLang(lang);
   const flow: FlowState = { screen, draft: over.draft ?? BAAN_MALI, problems: over.problems ?? [] };
-  return renderToString(<OnboardingView flow={flow} lang={lang} team={over.team ?? TEAM} onEvent={noop} onLang={noop} onEnd={noop} />);
+  return renderToString(<OnboardingView flow={flow} lang={lang} connected={over.connected} team={over.team ?? TEAM} onEvent={noop} onLang={noop} onEnd={noop} />);
 }
 
 /** The buttons in the row under a step, in order, by their words. */
@@ -42,21 +42,59 @@ const footButtons = (html: string) =>
 describe("Welcome", () => {
   afterEach(() => setLang("en"));
 
-  it("offers one honest way in, says signing in comes later, and keeps the canvas's promise", () => {
+  it("offers two ways in, Connected and Practice, each named with what it means for the shop, and keeps the canvas's promise", () => {
     const html = draw("welcome");
     const text = words(html);
     expect(html).toContain('data-testid="first-run"');
     expect(html).toMatch(/<h1[^>]*>.*Manut AI<\/h1>/s);
     expect(text).toContain("One desktop app with an AI assistant, an AI team and an AI code editor for your shop.");
-    expect(html).toMatch(/<button type="button" class="btn dark big"[^>]*data-testid="frun-continue"[^>]*>Continue on this computer<\/button>/);
-    expect(text).toContain("Signing in comes later. Until then, everything you set up stays on this computer.");
+    // item 231: the choice between signing in and Practice, each with its one line, and no more "comes later"
+    expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-connected"><h2 id="frun-way-connected">Connected<\/h2><p>Your real shop\. What your team does for it shows here, and nothing is sent, posted or paid until you approve it\.<\/p>/);
+    expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-practice"><h2 id="frun-way-practice">Practice<\/h2><p>A sample shop to try the app on this computer\. Nothing in it reaches a real customer\.<\/p>/);
+    expect(text).not.toContain("Signing in comes later");
+    // Practice's button is the one that goes on, inside Practice's own card, with what stays where
+    expect(html).toMatch(/data-testid="frun-way-practice">.*<button type="button" class="btn dark big"[^>]*data-testid="frun-continue"[^>]*>Continue on this computer<\/button><p class="fnote">Everything you set up here stays on this computer\.<\/p><\/section>/s);
+    expect(count(html, 'data-testid="frun-continue"')).toBe(1);
     expect(text).toContain("Nothing is sent, posted or paid until you approve it.");
-    // the canvas's sign-in buttons would do nothing yet, so none is drawn
+    // the canvas's other sign-in buttons would do nothing, so none is drawn
     for (const w of ["Continue with LINE", "Continue with Google", "Use email"]) expect(text, w).not.toContain(w);
     // nothing else to press but the languages, and no steps yet
     expect(count(html, "<button")).toBe(5);
     expect(html).not.toContain('class="stepper"');
     expect(text).not.toContain("Skip for now");
+  });
+
+  it("says that signing in is not set up where the app runs no API, rather than offer a sign-in to nothing", () => {
+    // this suite's app starts on Practice and no API address is saved, as a fresh install does
+    const html = draw("welcome");
+    expect(html).toMatch(/data-testid="signin-noapi"[^>]*>.*Signing in isn&#x27;t set up on this computer yet\. For now, try Practice\./s);
+    // no form: neither Developer's pretend flow nor a real one
+    for (const id of ["dev-email", "dev-email-address", "dev-email-send", "dev-sign-out"]) expect(html, id).not.toContain(`data-testid="${id}"`);
+    // and no pretend code is offered as a sign-in
+    expect(words(html)).not.toContain("pretend code");
+  });
+
+  it("leaves Practice out where the app runs a Connected API, and puts the button to go on in the Connected card", () => {
+    const html = draw("welcome", { connected: true });
+    expect(html).not.toContain('data-testid="frun-way-practice"');
+    expect(words(html)).not.toContain("A sample shop to try the app");
+    // the one way in has the one button, inside its card
+    expect(html).toMatch(/data-testid="frun-way-connected">.*data-testid="frun-continue".*<\/section>/s);
+    expect(count(html, 'data-testid="frun-continue"')).toBe(1);
+    expect(words(html)).toContain("Your real shop.");
+  });
+
+  it("names Practice and Connected in each language the app has, in that language's own dictionary", () => {
+    for (const l of LANGS) {
+      const text = words(draw("welcome", { lang: l }));
+      for (const k of ["signin.practice", "signin.connected", "onb.welcome.stays", "onb.welcome.noApi", "dev.practice", "dev.connected"] as const) {
+        expect(text, `${l} ${k}`).toContain(words(DICT[l][k]).trim());
+      }
+    }
+    // not English standing in for a language that has its own words
+    const ja = words(draw("welcome", { lang: "ja" }));
+    expect(ja).toContain("あなたの本物のお店です。");
+    expect(ja).not.toContain("Your real shop");
   });
 
   it("offers the app's own languages, each in its own words, with the one in use pressed", () => {
@@ -210,7 +248,10 @@ describe("the setup on the app's store", () => {
     setLang("en");
     const store = getStore();
     await store.actions.init();
-    expect(words(renderToString(<Onboarding />))).toContain("Continue on this computer");
+    // the store's own setup, which asks the app what it runs: no API saved, so Practice is a way in
+    const welcome = words(renderToString(<Onboarding />));
+    expect(welcome).toContain("Continue on this computer");
+    expect(welcome).toContain("A sample shop to try the app on this computer.");
     const a = store.actions;
     a.firstRunDo({ type: "next" });
     a.firstRunDo({ type: "edit", field: "shop", value: "Baan Mali" });

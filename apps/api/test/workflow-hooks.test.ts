@@ -2251,3 +2251,208 @@ describe("what CodeRabbit's fourth review of #161 left (item 109b)", () => {
     await bare(await deliverGitHub(id, pullRequest()), 401);
   });
 });
+
+describe("what 109b's reviews left in webhooks (item 109c)", () => {
+  beforeEach(emptyIndex);
+
+  /// A key no other test configures, for a vault that opens neither of an address's seals.
+  const THIRD_KEY = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+  /// A Mac whose address was given a new GitHub secret under version `ask`, kept beside the secret before it, which GitHub
+  /// still signs with.
+  async function macWithNewSecret(fresh = "a-new-secret-nobody-was-shown-0123") {
+    const { host, mac, id } = await macWithHook();
+    const ask = newAsk();
+    expect(await keepHook(mac, id, "github", fresh, ask)).toEqual({ t: "hook", v: 1, id, ask });
+    expect((await claimOf(id)).before).toBeDefined();
+    return { host, mac, id, ask, fresh };
+  }
+
+  /// A Mac whose address was given a new GitHub secret during a rotation of the vault's key: the new secret is sealed under
+  /// the new key, and the secret before it stays under the old one.
+  async function macMidRotation(fresh: string) {
+    const { host, mac, id } = await macWithHook();
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
+    const ask = newAsk();
+    expect(await keepHook(mac, id, "github", fresh, ask)).toEqual({ t: "hook", v: 1, id, ask });
+    const claim = await claimOf(id);
+    expect([claim.sealed.keyTag, (claim.before as SealedSecret).keyTag]).toEqual([await keyTag(NEW_KEY), await keyTag(VAULT_KEY)]);
+    return { host, mac, id, ask };
+  }
+
+  it("reverts a new GitHub secret no page showed: the secret before is the address's one secret again, and the Mac hears so", async () => {
+    const { mac, id, ask, fresh } = await macWithNewSecret();
+    mac.send({ t: "revert", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "reverted", v: 1, id, ask });
+    const claim = await claimOf(id);
+    expect([claim.before, claim.fresh, claim.ask]).toEqual([undefined, undefined, undefined]);
+    // GitHub's secret is the address's own again; the one nobody holds is kept no more
+    await bare(await deliverGitHub(id, pullRequest()), 200);
+    expect(((await mac.next()) as Message).t).toBe("delivery");
+    await bare(await deliverGitHub(id, pullRequest(), { secret: fresh }), 401);
+    // a confirm of the version reverted settles nothing, and the Mac hears it is done all the same
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    await bare(await deliverGitHub(id, pullRequest(), { secret: fresh }), 401);
+  });
+
+  it("undoes nothing a confirm or a newer secret settled first, and refuses a fresh secret with no secret before it", async () => {
+    // confirmed first: nothing of its version is left to undo
+    const confirmed = await macWithNewSecret();
+    confirmed.mac.send({ t: "confirm", v: 1, id: confirmed.id, ask: confirmed.ask });
+    expect(await confirmed.mac.next()).toEqual({ t: "confirmed", v: 1, id: confirmed.id, ask: confirmed.ask });
+    confirmed.mac.send({ t: "revert", v: 1, id: confirmed.id, ask: confirmed.ask });
+    expect(await confirmed.mac.next()).toEqual({ t: "reverted", v: 1, id: confirmed.id, ask: confirmed.ask });
+    await bare(await deliverGitHub(confirmed.id, pullRequest(), { secret: confirmed.fresh }), 200);
+    // a newer secret given since is left as it is
+    const replaced = await macWithNewSecret();
+    const newer = newAsk();
+    expect(await keepHook(replaced.mac, replaced.id, "github", "a-newer-secret-the-page-showed-0123", newer))
+      .toEqual({ t: "hook", v: 1, id: replaced.id, ask: newer });
+    replaced.mac.send({ t: "revert", v: 1, id: replaced.id, ask: replaced.ask });
+    expect(await replaced.mac.next()).toEqual({ t: "reverted", v: 1, id: replaced.id, ask: replaced.ask });
+    expect(await claimOf(replaced.id)).toMatchObject({ fresh: true, ask: newer });
+    // no secret before to go back to (it opened under no key when the new one came): refused, and done all the same
+    const { mac, id } = await macWithHook();
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: undefined });
+    const ask = newAsk();
+    expect(await keepHook(mac, id, "github", "a-new-secret-with-nothing-before-0123", ask)).toEqual({ t: "hook", v: 1, id, ask });
+    mac.send({ t: "revert", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "reverted", v: 1, id, ask });
+    expect(await claimOf(id)).toMatchObject({ fresh: true, ask });
+    // another Mac's address is refused by the object itself
+    const stranger = await freshHost();
+    const answer = await hookStub(replaced.id).fetch(new Request("https://hook/revert", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: stranger.hostID, ask: newer }),
+    }));
+    expect(answer.status).toBe(409);
+    expect(await claimOf(replaced.id)).toMatchObject({ fresh: true, ask: newer });
+  });
+
+  it("passes on a revert only for an address the Mac keeps, counted against hooksPerHour, and closes the socket for one it cannot read", async () => {
+    const original = RelayObject.hooksPerHour;
+    RelayObject.hooksPerHour = 2;
+    try {
+      // the address's first claim is the hour's first ask
+      const { host, mac, id } = await macWithHook();
+      const asked: string[] = [];
+      await standIn(host, async (request, real) => {
+        asked.push(`${request.method} ${new URL(request.url).pathname}`);
+        return real.fetch(request);
+      });
+      const [stranger, ask] = [newAddress(), newAsk()];
+      // one the Mac does not keep has nothing to revert: no object is asked, and the Mac hears it is done
+      mac.send({ t: "revert", v: 1, id: stranger, ask });
+      expect(await mac.next()).toEqual({ t: "reverted", v: 1, id: stranger, ask });
+      // the hour's second ask: the object answered it, so the Mac hears it is done
+      mac.send({ t: "revert", v: 1, id, ask });
+      expect(await mac.next()).toEqual({ t: "reverted", v: 1, id, ask });
+      expect(asked).toEqual(["POST /revert"]);
+      // past the allowance it is neither passed on nor acknowledged: the Mac sends it again later
+      mac.send({ t: "revert", v: 1, id, ask });
+      const other = newAddress();
+      expect(await keepHook(mac, other)).toEqual({ t: "error", v: 1, code: "hook_failed", id: other });
+      expect(asked).toEqual(["POST /revert"]);
+      mac.send({ t: "revert", v: 1, id: "short", ask });
+      await mac.closed;
+    } finally {
+      RelayObject.hooksPerHour = original;
+    }
+  });
+
+  it("acknowledges a confirm or a revert only once the address's object gave an answer no try again changes", async () => {
+    const { host, mac, id, ask } = await macWithNewSecret();
+    let passOn = false;
+    const asked: string[] = [];
+    await standIn(host, async (request, real) => {
+      const path = new URL(request.url).pathname;
+      if (path !== "/confirm" && path !== "/revert") return real.fetch(request);
+      asked.push(path);
+      if (passOn) return real.fetch(request);
+      // A confirm answered 503 (a seal that does not open now), and a revert answered 404 for a path the object does not
+      // know, as one still running code from before item 109c answers.
+      return new Response(null, { status: path === "/confirm" ? 503 : 404 });
+    });
+    mac.send({ t: "confirm", v: 1, id, ask });
+    mac.send({ t: "revert", v: 1, id, ask });
+    // neither is acknowledged: the next thing the Mac hears answers its next hook
+    const other = newAddress();
+    expect(await keepHook(mac, other)).toEqual({ t: "hook", v: 1, id: other });
+    expect(asked).toEqual(["/confirm", "/revert"]);
+    expect(await claimOf(id)).toMatchObject({ fresh: true, ask });
+    // sent again and answered by the object itself: the revert is done, and a confirm sent after it settles nothing
+    passOn = true;
+    mac.send({ t: "revert", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "reverted", v: 1, id, ask });
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    expect((await claimOf(id)).before).toBeUndefined();
+    await bare(await deliverGitHub(id, pullRequest()), 200);
+  });
+
+  it("asks for a secret at a delivery while the secret before a new one nobody confirmed no longer opens", async () => {
+    const fresh = "a-new-secret-whose-page-has-not-shown-it-0123";
+    const { host, mac, id, ask } = await macMidRotation(fresh);
+    // the old key is retired before the secret before was sealed again under the new one
+    await setSwitches(hookStub(id), { CRED_KEY_PREVIOUS: undefined });
+    // GitHub still signs with the secret before, which nothing opens now: refused, and the card asks for a secret
+    await bare(await deliverGitHub(id, pullRequest()), 401);
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "github", unreadable: true } });
+    expect(await mac.next()).toEqual({ t: "unreadable", v: 1, ids: [id] });
+    // the Mac confirms the new one, which opens: settled, and the card stops asking
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "unreadable", v: 1, ids: [] });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    await bare(await deliverGitHub(id, pullRequest(), { secret: fresh }), 200);
+  });
+
+  it("asks for a secret at the daily check too while the secret before a new one nobody confirmed no longer opens", async () => {
+    const { host, mac, id } = await macMidRotation("a-new-secret-on-an-address-that-hears-nothing-0123");
+    await setSwitches(hookStub(id), { CRED_KEY_PREVIOUS: undefined });
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("indexedAt", Date.now() - CLAIM_CHECK_MS));
+    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "github", unreadable: true } });
+    expect(await mac.next()).toEqual({ t: "unreadable", v: 1, ids: [id] });
+  });
+
+  it("takes a delivery signed with the secret before while a vault rolled back cannot open the new one, and 503 only when neither opens", async () => {
+    const fresh = "a-new-secret-sealed-under-the-new-key-0123";
+    const { host, mac, id, ask } = await macMidRotation(fresh);
+    // the vault is rolled back to the key before the rotation: the new secret's seal opens under no configured key
+    await setSwitches(hookStub(id), { CRED_KEY: VAULT_KEY, CRED_KEY_PREVIOUS: undefined });
+    // GitHub still signs with the secret before: taken, the card is not told to ask, and nothing is settled
+    await bare(await deliverGitHub(id, pullRequest()), 200);
+    expect(((await mac.next()) as Message).t).toBe("delivery");
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "github" } });
+    expect(await claimOf(id)).toMatchObject({ fresh: true, ask });
+    // one that may be signed with the new secret, which cannot be checked now, is asked to come again
+    await bare(await deliverGitHub(id, pullRequest(), { secret: fresh }), 503);
+    // under a key that opens neither, nothing can be checked, and the card asks for a secret
+    await setSwitches(hookStub(id), { CRED_KEY: THIRD_KEY });
+    await bare(await deliverGitHub(id, pullRequest()), 503);
+    expect(await mac.next()).toEqual({ t: "unreadable", v: 1, ids: [id] });
+    // the keys put back: the new secret opens, the card stops asking, and a delivery signed with it settles it
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
+    await bare(await deliverGitHub(id, pullRequest(), { secret: fresh }), 200);
+    expect(await mac.next()).toEqual({ t: "unreadable", v: 1, ids: [] });
+    expect(((await mac.next()) as Message).t).toBe("delivery");
+    expect((await claimOf(id)).before).toBeUndefined();
+  });
+
+  it("leaves a confirm unacknowledged while its new secret does not open, and settles it once a key opens it", async () => {
+    const { mac, id, ask } = await macMidRotation("a-new-secret-the-page-showed-0123");
+    await setSwitches(hookStub(id), { CRED_KEY: VAULT_KEY, CRED_KEY_PREVIOUS: undefined });
+    mac.send({ t: "confirm", v: 1, id, ask });
+    // answered 503, so not acknowledged: the next thing the Mac hears answers its next hook, and the secret before stays
+    const other = newAddress();
+    expect(await keepHook(mac, other)).toEqual({ t: "hook", v: 1, id: other });
+    expect(await claimOf(id)).toMatchObject({ fresh: true, ask });
+    await bare(await deliverGitHub(id, pullRequest()), 200);
+    expect(((await mac.next()) as Message).t).toBe("delivery");
+    // the key put back, the same confirm sent again settles it
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    expect((await claimOf(id)).before).toBeUndefined();
+  });
+});

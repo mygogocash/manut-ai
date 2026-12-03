@@ -166,6 +166,9 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
       - run: pnpm --filter @manut/web test
+      # The iPhone and iPad app's tests (item 240) host the web app's pages, so they run with them. Nothing here builds
+      # the app's iOS shell: apps/phone/README.md says why.
+      - run: pnpm --filter @manut/phone test
 
   web-phones:
     # The owner opens the approval page, and sometimes the deletion page, from a LINE message on a phone. This opens every

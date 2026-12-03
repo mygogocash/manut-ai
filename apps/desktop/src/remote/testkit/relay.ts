@@ -123,7 +123,8 @@ export class FakeRelay {
   /** Item 109b: those of `hooks` whose card should ask for a secret, said at `ready` when there is one; a `confirm` takes its
    *  address off, as the real relay's mark goes once the address's object settled the secret the Mac confirmed. */
   unreadable: string[] = [];
-  /** Item 109b: whether a `confirm` is answered `confirmed`, for one lost on the way. */
+  /** Item 109b: whether a `confirm` is answered `confirmed`, and since item 109c a `revert` `reverted`, for one lost on the
+   *  way or one the relay leaves unanswered (past its hour's allowance, or a server that cannot do it yet). */
   answerConfirms = true;
   /** Item 109b: by address, the version of the last `hook` kept, the only one a `confirm` settles. */
   readonly #keptAsks = new Map<string, string>();
@@ -236,6 +237,11 @@ export class FakeRelay {
           socket.deliver(JSON.stringify({ t: "unreadable", v: 1, ids: [...this.unreadable] }));
         }
         socket.deliver(JSON.stringify({ t: "confirmed", v: 1, id: message.id, ask: message.ask }));
+      } else if (message.t === "revert" && typeof message.id === "string" && typeof message.ask === "string" && this.answerConfirms) {
+        // Item 109c: the real address's object puts the secret before back only for the version kept last; either way the
+        // relay acknowledges it.
+        if (this.#keptAsks.get(message.id) === message.ask) this.#keptAsks.delete(message.id);
+        socket.deliver(JSON.stringify({ t: "reverted", v: 1, id: message.id, ask: message.ask }));
       } else if (message.t === "unhook" && typeof message.id === "string" && this.hooks) {
         // Its mark goes with it, as the real relay deletes the address's whole entry and tells the Mac nothing until the
         // list next changes (CodeRabbit on #161).

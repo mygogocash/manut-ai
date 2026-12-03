@@ -1,6 +1,7 @@
 export const dev = {
+  // What Practice and Connected mean for the shop is said once, in signin.practice and signin.connected (item 231), under this
+  // row and in every other place the person chooses.
   "dev.runtime": "Runtime",
-  "dev.runtimeHint": "Practice runs a demo team inside the app and never shows real shop data. Connected reads one shop's work from the Manut AI API and answers what waits for you there; it changes nothing else.",
   "dev.practice": "Practice",
   "dev.connected": "Connected",
   "dev.origin": "API origin",
@@ -62,7 +63,10 @@ export const dev = {
   "dev.mail.ended": "That code has ended. Ask for a new one.",
   "dev.mail.wait": "Too many codes for this address. Try again in {time}.",
   "dev.mail.badAddress": "Type your email address, like name@example.com.",
-  "dev.mail.fail.not_configured": "Signing in by email isn't on yet. For now, use Practice above, or sign in with Apple below.",
+  // Said in Settings › General and on the first run's Welcome as well as here, where the app runs Connected, so there is no
+  // Practice to press on Welcome and no switch for it in General: it says where Practice is chosen, and cannot say "above" or
+  // "below" or point at Apple's rows, which only this page has.
+  "dev.mail.fail.not_configured": "Signing in by email isn't on yet. For now, choose Practice in Settings › Developer.",
   "dev.mail.fail.invalid_request": "The API did not accept that address or code. Check it and try again.",
   "dev.mail.min.one": "1 minute",
   "dev.mail.min.many": "{n} minutes",

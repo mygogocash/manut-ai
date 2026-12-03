@@ -15,12 +15,13 @@ use zeroize::Zeroizing;
 pub fn refused() -> io::Error {
     io::Error::from(io::ErrorKind::PermissionDenied)
 }
-/// A program that could not be started, refused as any other, naming the step that failed in fixed words and the system's
-/// error number when there is one. It never holds a launch plan's words, which can be what a person typed, so a test can
-/// print why an open was refused (item 153m).
+/// A program that could not be started, refused as any other, naming the step that failed in fixed words and, when there is
+/// a system error number, that number and the system's own words for it ("openpty: Too many open files (os error 24)"). It
+/// never holds a launch plan's words, which can be what a person typed, so a test can print why an open was refused (item
+/// 153m); the system's words are the same fixed text for everyone (item 295).
 fn refused_at(step: &'static str, error: Option<io::Error>) -> io::Error {
     match error.as_ref().and_then(io::Error::raw_os_error) {
-        Some(n) => io::Error::new(io::ErrorKind::PermissionDenied, format!("{step} (os error {n})")),
+        Some(n) => io::Error::new(io::ErrorKind::PermissionDenied, format!("{step}: {}", io::Error::from_raw_os_error(n))),
         None => io::Error::new(io::ErrorKind::PermissionDenied, step),
     }
 }
@@ -287,6 +288,20 @@ extern "C" fn stop(_: libc::c_int) {
 }
 pub fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
+}
+
+/// How many descriptors this process holds, of the most it may. A refused open's "Too many open files" is this process's limit,
+/// which every test thread shares, so a test that is refused says both and the next failure names the resource (item 295).
+/// Here, with the other calls into the system, because only this module may use unsafe code.
+#[cfg(test)]
+pub(crate) fn descriptors_held() -> String {
+    let mut files: libc::rlimit = unsafe { std::mem::zeroed() };
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) } != 0 {
+        return format!("an unknown number of descriptors ({})", io::Error::last_os_error());
+    }
+    // A limit of "no limit" is the largest number there is: counting stops at a number no test comes near.
+    let held = (0..files.rlim_cur.min(65_536) as i32).filter(|fd| unsafe { libc::fcntl(*fd, libc::F_GETFD) } != -1).count();
+    format!("{held} of {}", files.rlim_cur)
 }
 
 /// No core file or inherited output stream can contain a key, launch plan or terminal bytes.
@@ -629,6 +644,24 @@ mod tests {
         }
         panic!("no program was seen ending with its output unread in five tries");
     }
+    /// Item 295: the tombstones test's open was refused at `openpty` on CI's macOS runner (run 46936179345) and its message
+    /// named no error number. A refusal names its step and, when the system gave a number, the number and what it means; the
+    /// number is read from portable-pty's errors in `pty_open.rs`.
+    #[test]
+    fn a_refusal_names_its_step_and_the_systems_number_and_what_it_means() {
+        let refusal = refused_at("openpty", Some(io::Error::from_raw_os_error(libc::EMFILE)));
+        assert_eq!(refusal.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(refusal.to_string(), "openpty: Too many open files (os error 24)");
+        // the numbers of a full file table, a device that cannot be made and a resource that is short for now say the same way
+        for (n, meant) in [(libc::ENFILE, "Too many open files in system"), (libc::ENXIO, "Device not configured"), (libc::EAGAIN, "Resource temporarily unavailable")] {
+            assert_eq!(refused_at("openpty", Some(io::Error::from_raw_os_error(n))).to_string(), format!("openpty: {meant} (os error {n})"));
+        }
+        // the kernel's own request to open again, which the helper makes (`pty_open`), is no number the system has words for
+        assert_eq!(refused_at("openpty", Some(io::Error::from_raw_os_error(-6))).to_string(), "openpty: Unknown error: -6 (os error -6)");
+        // an error with no number is the step alone, and so is none
+        assert_eq!(refused_at("openpty", Some(io::Error::other("failed to openpty: out of ptys"))).to_string(), "openpty");
+        assert_eq!(refused_at("master", None).to_string(), "master");
+    }
     /// The look for an ending program reads the same start time, in the same unit, as `running::process_start`, so the
     /// identity it gives an open is the one a later Stop compares; a pid no look describes gets none.
     #[test]
@@ -771,7 +804,7 @@ pub struct Terminal {
 }
 impl Terminal {
     pub fn spawn(request: &super::messages::OpenRequest) -> io::Result<Self> {
-        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        use portable_pty::{CommandBuilder, PtySize};
         let folder = Path::new(&request.folder);
         if !folder.is_absolute() || !folder.is_dir() {
             return Err(refused_at("folder", None));
@@ -789,14 +822,14 @@ impl Terminal {
             cmd.env(k, v);
         }
         cmd.cwd(folder);
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: request.size.rows,
-                cols: request.size.cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|_| refused_at("openpty", None))?;
+        // Made again when the system asks for that, and refused with its own number when it cannot be made (item 295).
+        let pair = crate::pty_open::open(PtySize {
+            rows: request.size.rows,
+            cols: request.size.cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| refused_at("openpty", Some(e)))?;
         let fd = pair.master.as_raw_fd().ok_or_else(|| refused_at("master", None))?;
         // F_DUPFD_CLOEXEC is atomic; no later child can inherit this extra master.
         let io = File::from(
@@ -810,11 +843,11 @@ impl Terminal {
             return Err(refused_at("nonblocking", Some(io::Error::last_os_error())));
         }
         let before = spawn_clock();
-        // portable-pty's error is kept only when it is the system's own: its other errors can name the program.
+        // portable-pty's error is kept only as the system's number (`pty_open::os_error`): its words can name the program.
         let mut child = pair
             .slave
             .spawn_command(cmd)
-            .map_err(|e| refused_at("spawn", e.downcast::<io::Error>().ok()))?;
+            .map_err(|e| refused_at("spawn", crate::pty_open::os_error(&*e)))?;
         drop(pair.slave);
         let pid = child.process_id().ok_or_else(|| refused_at("pid", None))?;
         let (started, reaped) = started_or_ended(pid, before, || {
@@ -1290,6 +1323,32 @@ mod session_tests {
         assert!(output.status.success());
         let seen: Vec<i32> = String::from_utf8_lossy(&output.stdout).split_whitespace().filter_map(|s| s.parse().ok()).collect();
         assert!(!seen.contains(&kq), "the kqueue ({kq}) reached a later program: {seen:?}");
+    }
+    /// Item 295, with the real system: a process that has used up its descriptors cannot start a terminal, and the open's
+    /// refusal says at which step and in the system's own words, number and meaning, through portable-pty's text (`openpty`)
+    /// and through a dup wrapped in filedescriptor's error (`spawn`). The limit is the whole process's, so this runs in a
+    /// copy of the test binary of its own: lowered here it would fail the tests beside it.
+    #[test]
+    fn an_open_in_a_process_out_of_descriptors_is_refused_naming_the_step_and_the_limit() {
+        if super::super::handover::isolate(
+            module_path!(),
+            "an_open_in_a_process_out_of_descriptors_is_refused_naming_the_step_and_the_limit",
+        ) {
+            return;
+        }
+        let mut limit: libc::rlimit = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        // Every number below the first free one is taken, so a new descriptor would be that number or more. The pty takes two
+        // (its two ends), the terminal's own dup of the master a third, and the program's three standard streams, which
+        // portable-pty dups from the slave, come last.
+        let first_free = (0..).find(|fd| unsafe { libc::fcntl(*fd, libc::F_GETFD) } == -1).unwrap();
+        for (spare, step) in [(0, "openpty"), (1, "openpty"), (2, "dup"), (3, "spawn")] {
+            limit.rlim_cur = (first_free + spare) as libc::rlim_t;
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+            let refused = Terminal::spawn(&request(1, "exit 0", false)).err().unwrap_or_else(|| panic!("a terminal started with {spare} descriptors to spare"));
+            assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(refused.to_string(), format!("{step}: Too many open files (os error {})", libc::EMFILE), "with {spare} descriptors to spare");
+        }
     }
     #[test]
     fn prepared_pipe_pool_is_bounded_and_main_prepares_before_any_app_workers() {

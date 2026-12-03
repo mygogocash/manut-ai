@@ -814,6 +814,8 @@ describe("a workflow's webhook address (item 109)", () => {
     const asks: (string | undefined)[] = [];
     const dropped: string[] = [];
     const confirmed: [string, string][] = [];
+    /** Item 109c: the keeps reverted, in order. */
+    const reverted: [string, string][] = [];
     const r: HookRoad = {
       keep: async (id, kind, secret, ask) => {
         kept.push([id, kind, secret]);
@@ -822,8 +824,9 @@ describe("a workflow's webhook address (item 109)", () => {
       },
       drop: (id) => void dropped.push(id),
       confirm: (id, ask) => void confirmed.push([id, ask]),
+      revert: (id, ask) => void reverted.push([id, ask]),
     };
-    return { kept, asks, dropped, confirmed, road: r };
+    return { kept, asks, dropped, confirmed, reverted, road: r };
   }
 
   it("is made only for an allowed workflow that names a webhook, kept by the relay with a secret shown once and stored nowhere", async () => {

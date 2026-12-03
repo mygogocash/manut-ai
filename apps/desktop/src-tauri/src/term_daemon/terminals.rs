@@ -720,17 +720,19 @@ pub(crate) mod tests {
         let request = request(n, script, keep);
         let id = request.id.clone();
         let out = t.command(1, Message::Open { request }, &[], Instant::now());
-        // Names, an error's code and the step that refused only: a message may hold what a person typed (item 153m).
+        // Names, an error's code, the step that refused and the system's own words for it only: a message may hold what a
+        // person typed (item 153m).
         assert!(
             matches!(out[0].message, Message::OpenOk { .. }),
-            "open {n} answered {:?}, refused at {:?}",
+            "open {n} answered {:?}, refused at {:?}; this process holds {} descriptors",
             out.iter()
                 .map(|d| match &d.message {
                     Message::Error { code } => format!("error {code:?}"),
                     message => message.name().to_owned(),
                 })
                 .collect::<Vec<_>>(),
-            t.refusal
+            t.refusal,
+            crate::term_daemon::os::descriptors_held()
         );
         id
     }

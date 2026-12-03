@@ -6,7 +6,10 @@ import {
   forgetTakenForTests,
   hookAddress,
   hookKind,
+  HOOK_SETTLES_MAX,
   HOOKS_MAX,
+  localHookSettleStore,
+  parseHookSettles,
   newGitHubSecret,
   newHookId,
   noteDelivery,
@@ -31,6 +34,40 @@ beforeEach(() => {
     setItem: (k: string, v: string) => void m.set(k, String(v)),
     removeItem: (k: string) => void m.delete(k),
   };
+});
+
+describe("the new secrets whose rotation is left to finish (item 109c)", () => {
+  const ASK = "C".repeat(21) + "w";
+  const LATER = "D".repeat(21) + "g";
+
+  it("are kept in the app's storage by address and version only, so they outlive the app, and go when none is left", () => {
+    const store = localHookSettleStore();
+    const left = { [ID]: [{ ask: ASK, kind: "github" as const, by: "confirm" as const }, { ask: LATER, kind: "github" as const }] };
+    store.write(left);
+    expect(JSON.parse(localStorage.getItem("manut.workflows.hookSettles") ?? "null")).toEqual(left);
+    // a later life of the app reads them back as they were
+    expect(localHookSettleStore().read()).toEqual(left);
+    store.write({});
+    expect(localStorage.getItem("manut.workflows.hookSettles")).toBeNull();
+  });
+
+  it("read back only what is exactly one, at most HOOK_SETTLES_MAX for an address, the newest", () => {
+    const text = JSON.stringify({
+      [ID]: [
+        { ask: ASK, kind: "github", by: "revert" },
+        { ask: "short", kind: "github" },
+        { ask: LATER, kind: "ftp" },
+        { ask: LATER, kind: "stripe", by: "maybe" },
+        "x",
+      ],
+      "not-an-address": [{ ask: ASK, kind: "github" }],
+      [OTHER]: "x",
+    });
+    expect(parseHookSettles(text)).toEqual({ [ID]: [{ ask: ASK, kind: "github", by: "revert" }] });
+    expect([parseHookSettles("{not json"), parseHookSettles(null), parseHookSettles("[]")]).toEqual([{}, {}, {}]);
+    const many = Array.from({ length: HOOK_SETTLES_MAX + 2 }, (_, i) => ({ ask: String.fromCharCode(65 + i).repeat(21) + "w", kind: "stripe" }));
+    expect(parseHookSettles(JSON.stringify({ [ID]: many }))[ID]).toEqual(many.slice(-HOOK_SETTLES_MAX));
+  });
 });
 
 describe("what binds an address to a workflow", () => {
