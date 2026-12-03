@@ -10,7 +10,7 @@
 //! * The browser sign-in happens inside the CLI. manut never sees, asks for or accepts a token or key; from a
 //!   status it keeps only [`LoginStatus`] (signed in, email, plan, method), never the CLI's text.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -21,6 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::platform::Os;
 
@@ -396,6 +397,67 @@ pub fn prepare(home: &Path, agent: &str, account_env: &[(String, String)]) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The person's own Claude Code servers, for an added account's session (item 261)
+// ---------------------------------------------------------------------------------------------
+
+/// The added account of `cli` that a session's environment names as its home (the CLI's home variable, [`home_var`]), as
+/// `(the person's home, the account's id, the account's folder)`. The variable must name exactly `<home>/.manut/accounts/<cli>/<id>`
+/// for a valid id, the one folder [`account_dir`] makes, and the person's home is read from that path, so it is the home
+/// [`session_env_for`] made the variable from. Nothing for "This computer" (no variable, or the person's own folder) or any other.
+pub fn added_account(cli: &str, account_env: &[(String, String)]) -> Option<(PathBuf, String, PathBuf)> {
+    let var = home_var(cli)?;
+    let dir = PathBuf::from(&account_env.iter().find(|(k, _)| k == var)?.1);
+    let id = dir.file_name()?.to_str()?.to_string();
+    let home = dir.parent()?.parent()?.parent()?.parent()?.to_path_buf();
+    (account_dir(&home, cli, &id).ok().as_deref() == Some(dir.as_path())).then_some((home, id, dir))
+}
+
+/// The servers of one `.claude.json` object (`mcpServers`), by name.
+fn servers_of(v: &Value) -> impl Iterator<Item = (&String, &Value)> + '_ {
+    v.get("mcpServers").and_then(Value::as_object).into_iter().flatten()
+}
+
+/// The servers of the person's own Claude Code that a session of the added account in folder `account` is handed, working in
+/// `cwd`: what the person's own Claude Code would load there from its state file (`.claude.json`), its user scope and the local
+/// scope of the folder's repository, a local server replacing a user one of the same name as Claude Code's own order has it
+/// (local, project, user: code.claude.com/docs/en/mcp, "Scope hierarchy and precedence"). The project's `.mcp.json` and the
+/// plugins' servers are not here: the first is read from the folder by whoever starts the session, and the account already
+/// shares the plugins. A name the account's own `.claude.json` has in either of those two places stays the account's own and is
+/// left out: the same page ranks a duplicate among the scopes, but says nowhere where a server given with `--mcp-config` stands.
+/// The person's state file is found where their own Claude Code keeps it: in the home set on Settings › Providers, else the
+/// one `env` (the app's own environment, which "This computer" inherits) names, else `~/.claude.json`. Neither file is written.
+pub fn own_servers(home: &Path, cwd: &Path, account: &Path, env: &dyn Fn(&str) -> Option<String>) -> crate::mcp_file::Entries {
+    use crate::acp_mcp::{claude_state, local_entry, read_json_file, STATE_MAX};
+    let own = own_home_env(home, "claude");
+    let own_env = |k: &str| own.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| env(k));
+    let state = claude_state(home, &own_env);
+    let theirs = read_json_file(&account.join(".claude.json"), STATE_MAX).unwrap_or(Value::Null);
+    let taken: HashSet<&String> = servers_of(&theirs).chain(local_entry(&theirs, home, cwd).into_iter().flat_map(servers_of)).map(|(n, _)| n).collect();
+    let mut out = crate::mcp_file::Entries::new();
+    for (name, entry) in servers_of(&state).chain(local_entry(&state, home, cwd).into_iter().flat_map(servers_of)) {
+        if !taken.contains(name) {
+            out.insert(name, entry);
+        }
+    }
+    out
+}
+
+/// The file that hands the person's own Claude Code servers to a session of `agent` about to start in `cwd` with
+/// `account_env` ([`session_env_for`]'s answer), or `None`: only a Claude Code session that runs as an added account gets one
+/// (never "This computer", whose Claude Code reads the person's own `.claude.json` itself), and only when there is a server to
+/// hand over. Written by [`crate::mcp_file`] (0600, in the app's own folder, never on the command line, gone when the session
+/// ends); the caller names it to Claude Code with [`crate::mcp_file::McpFile::join`] and removes it when the session ends.
+/// Never in the way of the start: a file that cannot be made is the session starting without the servers, as it did before.
+pub fn session_mcp(agent: &str, cwd: &Path, account_env: &[(String, String)]) -> Option<crate::mcp_file::McpFile> {
+    if agent != "claude" {
+        return None;
+    }
+    let (home, _, dir) = added_account("claude", account_env)?;
+    let entries = own_servers(&home, cwd, &dir, &host_env);
+    crate::mcp_file::McpFile::write(&home, cwd, &entries).ok().flatten()
+}
+
+// ---------------------------------------------------------------------------------------------
 // The fixed commands
 // ---------------------------------------------------------------------------------------------
 
@@ -629,13 +691,13 @@ fn host_env(k: &str) -> Option<String> {
 }
 
 #[cfg(unix)]
-fn is_program_file(p: &Path) -> bool {
+pub(crate) fn is_program_file(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
 
 #[cfg(not(unix))]
-fn is_program_file(p: &Path) -> bool {
+pub(crate) fn is_program_file(p: &Path) -> bool {
     p.is_file()
 }
 
@@ -1993,6 +2055,202 @@ trust_level = "trusted"
         let env = session_env_for(&home, "grok", Some("work"));
         prepare(&home, "grok", &env);
         assert!(std::fs::symlink_metadata(gdir.join("commands")).is_ok());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    // ---- The person's own Claude Code servers for an added account (item 261) ----------------------------------------------
+
+    /// A person's home for item 261: the folder `<home>/code/web-app`, an added account `work`, and their own Claude Code's state
+    /// file with servers in its user scope and in the local scope of that folder, and one local to another project. It is
+    /// `~/.claude.json`, or, when `providers` sets it, in a folder set for Claude Code on Settings › Providers (which the
+    /// session's own environment, whatever it holds on the machine running the test, cannot change). Every value is a
+    /// planted secret.
+    fn servers_home(name: &str, providers: bool) -> (PathBuf, PathBuf) {
+        let home = std::env::temp_dir().join(format!("manut-own-servers-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let project = home.join("code/web-app");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(home.join(".manut/accounts/claude/work")).unwrap();
+        let (home, project) = (home.canonicalize().unwrap(), project.canonicalize().unwrap());
+        let state = serde_json::json!({
+            "oauthAccount": {"emailAddress": "me@example.com"},
+            "mcpServers": {
+                "github": {"type": "http", "url": format!("https://x.example/mcp?key={SECRET}"), "headers": {"Authorization": SECRET}},
+                "db": {"command": "psql-mcp", "args": ["--user-scope"], "env": {"PGPASSWORD": SECRET, "HOME_DIR": "${HOME}"}},
+                "shared": {"command": "shared-mcp"},
+                "elsewhere": {"command": "elsewhere-mcp"}
+            },
+            "projects": {
+                project.to_string_lossy(): {"hasTrustDialogAccepted": true, "mcpServers": {"db": {"command": "psql-mcp", "args": ["--local-scope"]}, "local-only": {"type": "sse", "url": "https://l.example/sse"}}},
+                "/Users/someone/other-project": {"mcpServers": {"not-here": {"command": "other-project-only"}}}
+            }
+        });
+        if providers {
+            let mine = home.join("own-claude");
+            std::fs::create_dir_all(&mine).unwrap();
+            std::fs::write(mine.join(".claude.json"), state.to_string()).unwrap();
+            std::fs::write(crate::providers::store_path(&home), serde_json::json!({"version": 1, "agents": {"claude": {"home": mine}}}).to_string()).unwrap();
+        } else {
+            std::fs::write(home.join(".claude.json"), state.to_string()).unwrap();
+        }
+        (home, project)
+    }
+
+    /// The account `work`'s own `.claude.json`.
+    fn account_state(home: &Path, state: &serde_json::Value) {
+        std::fs::write(home.join(".manut/accounts/claude/work/.claude.json"), state.to_string()).unwrap();
+    }
+
+    fn home_env(var: &str, dir: &Path) -> Vec<(String, String)> {
+        vec![(var.to_string(), dir.to_string_lossy().into_owned())]
+    }
+
+    #[test]
+    fn an_added_account_is_named_by_its_home_variable_alone() {
+        let (home, _) = servers_home("named", false);
+        let dir = home.join(".manut/accounts/claude/work");
+        assert_eq!(added_account("claude", &home_env("CLAUDE_CONFIG_DIR", &dir)), Some((home.clone(), "work".to_string(), dir.clone())));
+        // "This computer": no variable, the person's own folder, or the folder set for it on Settings › Providers
+        for none in [vec![], home_env("CLAUDE_CONFIG_DIR", &home.join(".claude")), home_env("CLAUDE_CONFIG_DIR", &home.join("own-claude"))] {
+            assert_eq!(added_account("claude", &none), None, "{none:?}");
+        }
+        // not the folder an account of this CLI has: another CLI's, another variable, an id no account has, a path with `..`, a short one
+        assert_eq!(added_account("claude", &home_env("CLAUDE_CONFIG_DIR", &home.join(".manut/accounts/codex/work"))), None);
+        assert_eq!(added_account("claude", &home_env("CODEX_HOME", &dir)), None);
+        assert_eq!(added_account("claude", &home_env("CLAUDE_CONFIG_DIR", &home.join(".manut/accounts/claude/Work"))), None);
+        assert_eq!(added_account("claude", &home_env("CLAUDE_CONFIG_DIR", &home.join(".manut/accounts/claude/default"))), None);
+        assert_eq!(added_account("claude", &home_env("CLAUDE_CONFIG_DIR", &home.join(".manut/accounts/claude/../claude/work"))), None);
+        assert_eq!(added_account("claude", &home_env("CLAUDE_CONFIG_DIR", &home.join(".manut/accounts/claude"))), None);
+        assert_eq!(added_account("claude", &home_env("CLAUDE_CONFIG_DIR", Path::new("work"))), None);
+        assert_eq!(added_account("claude", &home_env("CLAUDE_CONFIG_DIR", Path::new("/"))), None);
+        // an account of another CLI is found for that CLI, by its own variable
+        let codex = home.join(".manut/accounts/codex/work");
+        assert_eq!(added_account("codex", &home_env("CODEX_HOME", &codex)).map(|(_, id, _)| id), Some("work".to_string()));
+        assert_eq!(added_account("not-a-cli", &home_env("CLAUDE_CONFIG_DIR", &dir)), None);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_persons_servers_for_a_folder_are_their_user_scope_and_its_local_scope_less_the_names_the_account_has() {
+        let (home, project) = servers_home("scopes", false);
+        let acct = home.join(".manut/accounts/claude/work");
+        // the account has `github` of its own, and `shared` in the local scope of this very folder; its `elsewhere` is local to
+        // another project, so its session here does not load it and the person's `elsewhere` is still handed over
+        account_state(
+            &home,
+            &serde_json::json!({
+                "oauthAccount": {"emailAddress": "acct@example.com"},
+                "mcpServers": {"github": {"command": "the-accounts-own"}},
+                "projects": {
+                    project.to_string_lossy(): {"mcpServers": {"shared": {"command": "the-accounts-own-local"}}},
+                    "/Users/someone/other-project": {"mcpServers": {"elsewhere": {"command": "its-own-elsewhere"}}}
+                }
+            }),
+        );
+        let (mine, theirs) = (std::fs::read(home.join(".claude.json")).unwrap(), std::fs::read(acct.join(".claude.json")).unwrap());
+        let got = own_servers(&home, &project, &acct, &|_: &str| None);
+        // a local server replaces a user one of the same name; another project's servers are not here
+        assert_eq!(got.names(), ["db", "elsewhere", "local-only"]);
+        assert_eq!(got.entry("db").unwrap()["args"], serde_json::json!(["--local-scope"]));
+        assert_eq!(got.entry("elsewhere").unwrap()["command"], "elsewhere-mcp");
+        assert_eq!(got.entry("local-only").unwrap()["type"], "sse");
+        // each entry whole and as it was: a variable is left for Claude Code, and nothing is read out of it. In a folder with no
+        // local scope of its own the account's `shared` (local to the project only) is not one its session loads, so the person's
+        // user-scope `shared` is handed over there
+        let user_only = own_servers(&home, &home.join("somewhere-else"), &acct, &|_: &str| None);
+        assert_eq!(user_only.names(), ["db", "elsewhere", "shared"]);
+        assert_eq!(user_only.entry("db").unwrap()["env"]["HOME_DIR"], "${HOME}");
+        assert_eq!(user_only.entry("db").unwrap()["env"]["PGPASSWORD"], SECRET);
+        // neither state file was written
+        assert_eq!((std::fs::read(home.join(".claude.json")).unwrap(), std::fs::read(acct.join(".claude.json")).unwrap()), (mine, theirs));
+        // what a log would show of it: how many, never what
+        assert_eq!(format!("{got:?}"), "Entries(3 servers)");
+        // an account with no state file of its own has nothing to keep
+        std::fs::remove_file(acct.join(".claude.json")).unwrap();
+        assert_eq!(own_servers(&home, &project, &acct, &|_: &str| None).names(), ["db", "elsewhere", "github", "local-only", "shared"]);
+        // a person with no state file has nothing to hand over
+        std::fs::remove_file(home.join(".claude.json")).unwrap();
+        assert!(own_servers(&home, &project, &acct, &|_: &str| None).is_empty());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_persons_state_file_is_found_where_their_own_claude_code_keeps_it() {
+        let (home, project) = servers_home("where", false);
+        let acct = home.join(".manut/accounts/claude/work");
+        // a variable the app runs with moves it into that folder, as it moves Claude Code's own
+        let moved = home.join("moved-config");
+        std::fs::create_dir_all(&moved).unwrap();
+        std::fs::write(moved.join(".claude.json"), r#"{"mcpServers":{"in-the-moved-folder":{"command":"x"}}}"#).unwrap();
+        let env = |k: &str| (k == "CLAUDE_CONFIG_DIR").then(|| moved.to_string_lossy().into_owned());
+        assert_eq!(own_servers(&home, &project, &acct, &env).names(), ["in-the-moved-folder"]);
+        // the folder set on Settings › Providers beats the app's own variable
+        let (home2, project2) = servers_home("where-providers", true);
+        let acct2 = home2.join(".manut/accounts/claude/work");
+        let env = |k: &str| (k == "CLAUDE_CONFIG_DIR").then(|| moved.to_string_lossy().into_owned());
+        assert_eq!(own_servers(&home2, &project2, &acct2, &env).names(), ["db", "elsewhere", "github", "local-only", "shared"]);
+        let _ = std::fs::remove_dir_all(home);
+        let _ = std::fs::remove_dir_all(home2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_claude_code_session_as_an_added_account_is_handed_a_file_of_the_persons_servers() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, project) = servers_home("session", true);
+        let dir = home.join(".manut/accounts/claude/work");
+        let acct_env = home_env("CLAUDE_CONFIG_DIR", &dir);
+        let state = home.join("own-claude/.claude.json");
+        let before = std::fs::read(&state).unwrap();
+        // not for "This computer", whose Claude Code reads the person's file itself, nor for another agent
+        assert!(session_mcp("claude", &project, &[]).is_none());
+        assert!(session_mcp("claude", &project, &home_env("CLAUDE_CONFIG_DIR", &home.join("own-claude"))).is_none());
+        assert!(session_mcp("codex", &project, &home_env("CODEX_HOME", &home.join(".manut/accounts/codex/work"))).is_none());
+        assert!(session_mcp("codex", &project, &acct_env).is_none());
+        assert!(!home.join(".manut/mcp-config").exists(), "nothing was written for any of them");
+        // for an added account: one file, the servers whole, this user's alone
+        let mut f = session_mcp("claude", &project, &acct_env).expect("a file for an added account");
+        let path = f.path().unwrap().to_path_buf();
+        assert!(path.starts_with(home.join(".manut/mcp-config")), "{path:?}");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let names: Vec<&String> = doc["mcpServers"].as_object().unwrap().keys().collect();
+        assert_eq!(names, ["db", "elsewhere", "github", "local-only", "shared"]);
+        assert_eq!(doc["mcpServers"]["github"]["headers"]["Authorization"], SECRET);
+        // the account's own `.claude.json` was never made, and the person's was not written
+        assert!(!dir.join(".claude.json").exists());
+        assert_eq!(std::fs::read(&state).unwrap(), before);
+        f.remove();
+        assert!(!path.exists());
+        // an account that already has every one of the person's names is handed none, and no file is made
+        account_state(&home, &serde_json::json!({"mcpServers": {"github": {}, "db": {}, "shared": {}, "elsewhere": {}, "local-only": {}}}));
+        assert!(session_mcp("claude", &project, &acct_env).is_none());
+        assert_eq!(std::fs::read_dir(home.join(".manut/mcp-config")).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// A lane is a linked worktree: Claude Code keeps its local-scope servers under the repository's first checkout (item 72's
+    /// check with Claude Code 2.1.332), so a session in the lane is handed the developer's folder's local servers.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_in_a_lane_is_handed_the_local_servers_of_the_developers_folder() {
+        let Some((home, d)) = crate::lane::tests::repo("own-servers-lane") else { return };
+        let lane = home.join("lanes").join("one");
+        crate::lane::tests::sh(&d, &["worktree", "add", "-q", "-b", "lane-one", &lane.to_string_lossy()]);
+        let mine = home.join("own-claude");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(
+            mine.join(".claude.json"),
+            serde_json::json!({"mcpServers": {"user-one": {"command": "u"}}, "projects": {d.to_string_lossy(): {"mcpServers": {"local-one": {"command": "l"}}}}}).to_string(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(home.join(".manut")).unwrap();
+        std::fs::write(crate::providers::store_path(&home), serde_json::json!({"version": 1, "agents": {"claude": {"home": mine}}}).to_string()).unwrap();
+        let acct = home.join(".manut/accounts/claude/work");
+        std::fs::create_dir_all(&acct).unwrap();
+        assert_eq!(own_servers(&home, &lane, &acct, &|_: &str| None).names(), ["local-one", "user-one"]);
+        assert_eq!(own_servers(&home, &d, &acct, &|_: &str| None).names(), ["local-one", "user-one"]);
         let _ = std::fs::remove_dir_all(home);
     }
 }

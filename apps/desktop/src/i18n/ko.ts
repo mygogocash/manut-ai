@@ -64,6 +64,7 @@ import { kit } from "./ko/kit";
 import { lane } from "./ko/lane";
 import { lang } from "./ko/lang";
 import { later } from "./ko/later";
+import { linkcode } from "./ko/linkcode";
 import { list } from "./ko/list";
 import { live } from "./ko/live";
 import { lk } from "./ko/lk";
@@ -242,6 +243,7 @@ export const ko: Record<Key, string> = {
   ...lane,
   ...lang,
   ...later,
+  ...linkcode,
   ...list,
   ...live,
   ...lk,

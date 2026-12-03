@@ -65,6 +65,7 @@ import { kit } from "./en/kit";
 import { lane } from "./en/lane";
 import { lang } from "./en/lang";
 import { later } from "./en/later";
+import { linkcode } from "./en/linkcode";
 import { list } from "./en/list";
 import { live } from "./en/live";
 import { lk } from "./en/lk";
@@ -243,6 +244,7 @@ export const en = {
   ...lane,
   ...lang,
   ...later,
+  ...linkcode,
   ...list,
   ...live,
   ...lk,
