@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { propertyOptions } from "../../../../test/property-options";
 import { MARK_ORDER, type FileMark, type FileMarked } from "./fileRead";
-import { buildTree, changedFolders, clickOnTree, foldersAbove, MARK_LETTER, pressOnTree, treeMove, treeOf, treeRows, type TreeFile, type TreeFolder, type TreeNode } from "./fileTree";
+import { buildTree, changedFolders, clickOnTree, foldersAbove, MARK_LETTER, nextLimit, PAGE_ROWS, pressOnTree, treeMove, treeOf, treeRows, type TreeFile, type TreeFolder, type TreeNode } from "./fileTree";
 
 /** The tree as lines: a folder ends in a slash, a mark is its letter, and a folder shows the mark of the strongest file inside it. */
 const lines = (folder: TreeFolder, pad = ""): string[] => folder.children.flatMap((c) => c.kind === "folder"
@@ -83,6 +83,24 @@ describe("the open tree's rows", () => {
     expect([at("Zed.txt").place, at("Zed.txt").of]).toEqual([6, 6]);
     expect([at("ui").place, at("ui").of, at("ui").depth]).toEqual([1, 3, 1]);
     expect([at("main.ts").place, at("main.ts").of]).toEqual([3, 3]);
+  });
+});
+
+describe("how many rows Show more asks for", () => {
+  it("is a page more than the rows on the screen", () => {
+    expect(PAGE_ROWS).toBe(200);
+    expect(nextLimit(200)).toBe(400);
+    expect(nextLimit(0)).toBe(PAGE_ROWS);
+  });
+  it("adds rows even when the open file's row lay past the limit, where a page more than the limit would add none", () => {
+    // the open file's row is the 451st, so 451 rows are drawn under a limit of 200 (the row is never left out)
+    const shown = 451;
+    expect(nextLimit(shown)).toBe(651);
+    expect(nextLimit(shown)).toBeGreaterThan(shown);
+    expect(200 + PAGE_ROWS).toBeLessThan(shown);
+  });
+  it("always asks for more than is shown, whatever is shown", () => {
+    fc.assert(fc.property(fc.integer({ min: 0, max: 100_000 }), (shown) => nextLimit(shown) === shown + PAGE_ROWS && nextLimit(shown) > shown), propertyOptions);
   });
 });
 

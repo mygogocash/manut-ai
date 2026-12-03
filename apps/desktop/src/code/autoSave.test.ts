@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTO_SAVE_DELAY, autoSaveOn, setAutoSave, watchAutoSave } from "./autoSave";
+import { AUTO_SAVE_DELAY, autoSaveOn, forgetAutoSave, setAutoSave, watchAutoSave } from "./autoSave";
 import { FileEditorFlow } from "./fileEdit";
 
 const a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
@@ -139,6 +139,64 @@ describe("the watch that saves a draft a moment after the person stops typing", 
     await later(AUTO_SAVE_DELAY * 3);
     expect(save).toHaveBeenCalledTimes(1);
   });
+  it("on stopping while an auto save is in flight, saves the words typed during it once it is done, with the hash it gave", async () => {
+    let finish!: (v: { status: "saved"; hash: string }) => void;
+    const save = vi.fn().mockImplementationOnce(() => new Promise((r) => { finish = r; })).mockResolvedValue({ status: "saved", hash: c });
+    const { flow } = editor(save);
+    const watch = watchAutoSave(flow, () => true);
+    flow.change("one");
+    await later(AUTO_SAVE_DELAY);
+    expect(flow.get()).toMatchObject({ busy: true, autoSaving: true });
+    flow.change("one two");
+    // the person goes to another file before the save is done: this watch hears the flow no more
+    watch.stop();
+    await later(AUTO_SAVE_DELAY * 3);
+    expect(save).toHaveBeenCalledTimes(1);
+    finish({ status: "saved", hash: b });
+    await later(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith("/lane", "a.txt", "one two", b);
+    expect(flow.get()).toMatchObject({ baseline: "one two", saved: true, hash: c, busy: false });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("on stopping while an auto save is in flight, saves nothing more when nothing was typed, when it is off, or when the save did not go through", async () => {
+    type Answer = { status: "saved" | "conflict"; hash: string };
+    const inFlight = (on: () => boolean) => {
+      let finish!: (v: Answer) => void;
+      const save = vi.fn().mockImplementationOnce(() => new Promise((r) => { finish = r; })).mockResolvedValue({ status: "saved", hash: c });
+      const { flow } = editor(save);
+      const watch = watchAutoSave(flow, on);
+      flow.change("one");
+      return { flow, save, watch, finish: (v: Answer) => finish(v) };
+    };
+    // nothing was typed during it
+    const quiet = inFlight(() => true);
+    await later(AUTO_SAVE_DELAY);
+    quiet.watch.stop();
+    quiet.finish({ status: "saved", hash: b });
+    await later(AUTO_SAVE_DELAY * 3);
+    expect(quiet.save).toHaveBeenCalledTimes(1);
+    // the person turned auto save off before leaving
+    let on = true;
+    const off = inFlight(() => on);
+    await later(AUTO_SAVE_DELAY);
+    off.flow.change("one two");
+    on = false;
+    off.watch.stop();
+    off.finish({ status: "saved", hash: b });
+    await later(AUTO_SAVE_DELAY * 3);
+    expect(off.save).toHaveBeenCalledTimes(1);
+    // the file changed on disk meanwhile: the words typed are not written over it
+    const conflict = inFlight(() => true);
+    await later(AUTO_SAVE_DELAY);
+    conflict.flow.change("one two");
+    conflict.watch.stop();
+    conflict.finish({ status: "conflict", hash: c });
+    await later(AUTO_SAVE_DELAY * 3);
+    expect(conflict.save).toHaveBeenCalledTimes(1);
+    expect(conflict.flow.get()).toMatchObject({ conflict: c, autoPaused: true, text: "one two" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it("on stopping saves nothing when auto save is off or the draft is already saved", async () => {
     const off = editor();
     const stopOff = watchAutoSave(off.flow, () => false);
@@ -155,8 +213,8 @@ describe("the watch that saves a draft a moment after the person stops typing", 
 
 describe("the choice to have auto save", () => {
   afterEach(() => {
-    setAutoSave(false);
     vi.unstubAllGlobals();
+    forgetAutoSave();
   });
   it("is off until the person turns it on, and stays as they left it on this computer", () => {
     const stored = new Map<string, string>();
@@ -176,5 +234,28 @@ describe("the choice to have auto save", () => {
     expect(autoSaveOn()).toBe(true);
     setAutoSave(false);
     expect(autoSaveOn()).toBe(false);
+  });
+  it("holds for this run where storage can be read and not written, so the person can still turn it off and on", () => {
+    // a storage that keeps an older choice and refuses a new one (it is full, or blocked for writes)
+    const stored = new Map<string, string>([["manut.files.autosave", "1"]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: () => { throw new Error("full"); } });
+    expect(autoSaveOn()).toBe(true);
+    setAutoSave(false);
+    expect(autoSaveOn()).toBe(false);
+    setAutoSave(true);
+    expect(autoSaveOn()).toBe(true);
+    // from off to on
+    stored.set("manut.files.autosave", "0");
+    forgetAutoSave();
+    expect(autoSaveOn()).toBe(false);
+    setAutoSave(true);
+    expect(autoSaveOn()).toBe(true);
+    // once a write reaches storage again, storage is the truth again, and a change made elsewhere is read
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); } });
+    setAutoSave(false);
+    expect(stored.get("manut.files.autosave")).toBe("0");
+    expect(autoSaveOn()).toBe(false);
+    stored.set("manut.files.autosave", "1");
+    expect(autoSaveOn()).toBe(true);
   });
 });

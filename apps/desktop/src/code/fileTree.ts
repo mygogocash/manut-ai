@@ -126,6 +126,13 @@ export function treeRows(root: TreeFolder, open: ReadonlySet<string>): TreeRow[]
   return rows;
 }
 
+/** How many rows are drawn at first, and how many more each Show more adds. */
+export const PAGE_ROWS = 200;
+
+/** The limit a Show more asks for when `shown` rows are on the screen: a page more than what is there. That is more than the limit when the open
+ *  file's row lies past it (FolderTree always draws that row), where a page more than the limit would add nothing to the screen. */
+export const nextLimit = (shown: number): number => shown + PAGE_ROWS;
+
 /** What a key does on the row at `at`, as the tree role's keyboard has it: Up and Down move to the row above or below, Home and End to the
  *  first and the last, Right opens a shut folder and then goes into it, Left shuts an open folder and then goes up to its parent, and
  *  Enter or Space opens a file or shuts and opens a folder. Anything else is nothing, so the page's own keys are left alone. */

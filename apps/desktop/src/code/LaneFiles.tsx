@@ -10,6 +10,7 @@ import { showFile, loadFiles, forgetFile, toggleFolder, useFiles, type FilesStat
 import { readFile, type FileSearch } from "./fileRead";
 import { FileEditor } from "./FileEditor";
 import { FolderTree } from "./FolderTree";
+import { PAGE_ROWS } from "./fileTree";
 import { FileActions } from "./fileEdit";
 import { FileActionDialog } from "./FileActions";
 
@@ -46,7 +47,7 @@ function LaneFilesView(p: FilesViewProps) {
   }, [selectedPath]);
   const paths = p.state.files?.paths ?? [];
   // Only a small visible slice of rows is drawn; the shell and Quick open retain the full bounded list.
-  const [limit, setLimit] = useState(200);
+  const [limit, setLimit] = useState(PAGE_ROWS);
   return <div className="lf" data-testid="lane-files">
     <div className="lf-bar">
       <button type="button" className="st-btn" {...keyedProps(t("files.quickOpen"), keyShown(keys, "quick-open", isMacHere()))} onClick={p.onQuickOpen} data-testid="lane-files-quick">{t("files.quickOpen")}</button>
@@ -77,7 +78,7 @@ function LaneFilesView(p: FilesViewProps) {
     </> : <>
       {p.state.files && !paths.length && <p>{t("files.empty")}</p>}
       {p.state.files && !!paths.length && <FolderTree files={p.state.files} open={p.state.open} selected={p.state.selected} limit={limit}
-        onToggle={p.onToggle} onPick={p.onPick} onMore={() => setLimit((n) => n + 200)} />}
+        onToggle={p.onToggle} onPick={p.onPick} onMore={setLimit} />}
     </>}
 
   </div>;

@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import { ChevronDown, ChevronRight } from "../ui";
 import type { FileMark, LaneFiles } from "./fileRead";
-import { clickOnTree, MARK_LETTER, pressOnTree, treeOf, treeRows, type TreeActions, type TreeRow } from "./fileTree";
+import { clickOnTree, MARK_LETTER, nextLimit, pressOnTree, treeOf, treeRows, type TreeActions, type TreeRow } from "./fileTree";
 import "./filetree.css";
 
 /** What a screen reader says for a mark: the letter beside a file is for the eye and is hidden from it. */
@@ -22,7 +22,14 @@ export interface FolderTreeProps {
   limit: number;
   onToggle(folder: string, open: boolean): void;
   onPick(path: string): void;
-  onMore(): void;
+  /** Show more: the limit now asked for, a page past the rows on the screen, so each press adds rows even when the open file's row lay past the old limit. */
+  onMore(limit: number): void;
+}
+
+/** The Show more button, a plain function so its test can press it. */
+export function MoreRows({ shown, total, onMore }: { shown: number; total: number; onMore(limit: number): void }) {
+  if (total <= shown) return null;
+  return <button type="button" className="st-btn" onClick={() => onMore(nextLimit(shown))} data-testid="lane-files-more">{t("files.moreRows", { n: total - shown })}</button>;
 }
 
 function Row({ row, selected, stop, at, rows, actions, onFocus, hold }: {
@@ -67,6 +74,6 @@ export function FolderTree(p: FolderTreeProps) {
       {drawn.map((row, at) => <Row key={row.node.path} row={row} at={at} rows={drawn} actions={actions} selected={row.node.path === p.selected}
         stop={row.node.path === stop} onFocus={setFocused} hold={hold} />)}
     </div>
-    {rows.length > shown && <button type="button" className="st-btn" onClick={p.onMore} data-testid="lane-files-more">{t("files.moreRows", { n: rows.length - shown })}</button>}
+    <MoreRows shown={shown} total={rows.length} onMore={p.onMore} />
   </>;
 }

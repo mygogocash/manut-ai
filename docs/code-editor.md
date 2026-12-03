@@ -1432,12 +1432,14 @@ thing it starts is the lane's preview, when the person presses Start.
     as a word; a shut folder wears a dot, and says "Has changes inside", for the strongest mark below it. The marks come in
     the same shell answer as the list, not a command of their own: `lane_files::list` runs `git status --porcelain=v1 -z
     --no-renames --untracked-files=all --ignore-submodules=all` in the lane's folder through the same runner and budget (no
-    hook, no optional lock, never into a submodule) and keeps the marks of listed paths only, the strongest where git names
+    hook, no optional lock, never into a submodule; the prefix lookup before it takes what is left of the 15 seconds too, so
+    a slow status gives the list with the note and never a later answer) and keeps the marks of listed paths only, the strongest where git names
     a path twice (conflict, then modified, then added, then untracked). A path git calls unmerged (`UU`, `AA`, `DD`, `AU`,
     `UA`, `DU`, `UD`) is a conflict and never a plain change. The marks are against HEAD: work the agent already committed
     is not marked, the Diff's All changes shows that. When git cannot say whole and in time (it fails, its output is cut or
     is not NUL-terminated) `marks` is null, and the page says "Git could not say which files changed, so none are marked."
-    and marks nothing, never some files only. The 200 rows are rows and not paths, and the open file's row is always drawn.
+    and marks nothing, never some files only. The 200 rows are rows and not paths, and the open file's row is always drawn;
+    Show more adds 200 to the rows on the screen, so it adds rows even when the open file's row lay past the 200.
   - **Quick open.** Command+P (Ctrl+P elsewhere), settable as `quick-open` in Settings > Shortcuts and shown on the
     key sheet, opens a file list inside the existing palette. It is offered only for the open lane, including while its pane
     is hidden; Return opens the selected file and reveals Files, Esc returns focus. With no query the last successful opens
@@ -3756,14 +3758,15 @@ sentence, since it is no line of the layout.
 
 **Auto save (item 255).** A checkbox beside Save, off until the person turns it on: one choice for every file of every
 lane, kept on this computer (`manut.files.autosave`, as the Diff's layout is, and held in memory for the run where storage
-can keep nothing). On, a draft that has stayed as it is for a second is saved once (`code/autoSave.ts`). It is the editor's
+can keep nothing or cannot be written, so the person can still turn it off there). On, a draft that has stayed as it is for a second is saved once (`code/autoSave.ts`). It is the editor's
 ordinary Save with the hash of the version the editor holds, never an Overwrite, so a file that changed on disk is left as
 it is: the banner appears as for a Save of the person's own, and auto save pauses ("Auto save is paused because the last
 save did not go through. Save once yourself and it starts again.") after any save that did not go through (a conflict, an
 error, a file too large) until a save of the person's own goes through or they begin editing again. Keep editing answers
 the banner and does not ask for another try. The person may go on typing while an auto save is in flight; the words typed
 meanwhile are the next save's, and the draft is not marked saved. Nothing is saved while the discard question is open, and
-words typed just before the person goes to another file or closes the pane are saved on the way out. Auto save is a watch
+words typed just before the person goes to another file or closes the pane are saved on the way out (when an auto save is
+then in flight, those typed during it are saved as soon as it is done). Auto save is a watch
 around the editor in the main window and is not part of the buffer the lane's second window shares, so that window keeps
 its own Save as before and draws neither the comparison nor the checkbox. Saves into the lane's own folder remain the
 person's own local things (decision 175): auto save adds no approval-core request and no way to write that Save does not have.

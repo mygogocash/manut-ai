@@ -223,8 +223,10 @@ fn parse_marks(out: &str, prefix: &str, listed: &HashSet<&str>) -> Vec<Marked> {
 /// marks some files and leaves the rest looking unchanged. Work the lane's agent already committed is not marked: the Diff's
 /// All changes shows that.
 fn marks(git: &Git, dir: &Path, listed: &[String], began: Instant) -> Option<Vec<Marked>> {
+    // The prefix is a git call like the status, so it too gets only what is left of the list's budget: with the runner's own limit a
+    // slow one could carry the whole answer past the time the page was promised.
     let root = git
-        .run(dir, &["rev-parse", "--show-prefix"])
+        .run_for(dir, &["rev-parse", "--show-prefix"], left(began).ok()?)
         .ok()
         .filter(|r| r.code == Some(0))?;
     let prefix = root.out.strip_suffix('\n').unwrap_or(&root.out);
@@ -1096,8 +1098,10 @@ mod tests {
         fs::write(home.join("big"), "a\0".repeat(crate::tasks::MAX_OUT as usize / 2)).unwrap();
         crate::test_programs::write_program(&spy, program(&format!("cat '{}'", home.join("big").display())), 0o755);
         assert_eq!(marks(&git, &home, &held, Instant::now()), None);
-        // no time left
+        // no time left: git is not asked at all, not even for the prefix, since each of its calls is held to what the budget has left
+        let asked = fs::read_to_string(&log).unwrap();
         assert_eq!(marks(&git, &home, &held, Instant::now() - BUDGET), None);
+        assert_eq!(fs::read_to_string(&log).unwrap(), asked);
         fs::remove_dir_all(home).unwrap();
     }
 

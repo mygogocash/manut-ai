@@ -13,9 +13,13 @@ const AUTO_SAVE_KEY = "manut.files.autosave";
 const listeners = changes();
 // the choice as of this run: where storage cannot keep it (none, or full) it still holds until the app closes
 let held = false;
+// the last write did not reach storage, so what storage holds is an older choice and the one above is the person's latest: a storage that
+// can be read and not written would otherwise bring the old choice back, and the person could not turn auto save off (or on)
+let stale = false;
 
 /** Whether auto save is on, for every file of every lane: one choice, kept on this computer like the Diff's layout (diffPrefs.ts). */
 export function autoSaveOn(): boolean {
+  if (stale) return held;
   try {
     const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(AUTO_SAVE_KEY);
     return stored === null ? held : stored === "1";
@@ -28,10 +32,18 @@ export function setAutoSave(on: boolean): void {
   held = on;
   try {
     localStorage.setItem(AUTO_SAVE_KEY, on ? "1" : "0");
+    stale = false;
   } catch {
-    /* no storage, or full: the choice holds for this run only */
+    /* no storage, or full: the choice holds for this run only, and what storage still says is no longer read */
+    stale = true;
   }
   listeners.emit();
+}
+
+/** Tests: the choice is as at the app's start, with nothing held. */
+export function forgetAutoSave(): void {
+  held = false;
+  stale = false;
 }
 
 /** The choice, read by a view that draws it. */
@@ -43,7 +55,8 @@ export interface AutoSaveWatch {
   /** Look at the draft again now, after something the flow does not tell the watch about (the choice turned on or off). */
   poke(): void;
   /** Stop watching. A draft still waiting for its moment is saved now when auto save is on, so words typed just before the person
-   *  switched to another file are on disk and not only in memory. */
+   *  switched to another file are on disk and not only in memory. When an auto save is in flight, the words typed during it are saved
+   *  as soon as it is done, with the hash it gave. */
   stop(): void;
 }
 
@@ -83,7 +96,20 @@ export function watchAutoSave(flow: FileEditorFlow, on: () => boolean, delay = A
     stop() {
       unsubscribe();
       clear();
-      if (due()) void flow.autoSave();
+      if (due()) {
+        void flow.autoSave();
+        return;
+      }
+      // An auto save is in flight and the person typed on during it: this watch no longer hears the flow, so the words typed meanwhile
+      // are taken up once the save is done (its hash is the flow's by then), and not left in memory until the file is opened again.
+      // Nothing waits for a Save of the person's own, which they cannot type during, or for a save that is not an auto save's.
+      const s = flow.get();
+      if (!on() || !s.busy || !s.autoSaving) return;
+      const off = flow.subscribe(() => {
+        if (flow.get().busy) return;
+        off();
+        if (due()) void flow.autoSave();
+      });
     },
   };
 }

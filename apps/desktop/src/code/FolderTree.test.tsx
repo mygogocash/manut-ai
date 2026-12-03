@@ -1,8 +1,9 @@
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { FolderTree, type FolderTreeProps } from "./FolderTree";
+import { FolderTree, MoreRows, type FolderTreeProps } from "./FolderTree";
 import type { LaneFiles } from "./fileRead";
+import { nextLimit, PAGE_ROWS } from "./fileTree";
 
 const files: LaneFiles = {
   paths: ["README.md", "src/main.ts", "src/App.tsx", "src/ui/Button.tsx", "docs/guide.md", "a.txt", "src/ui/icons/a.svg"],
@@ -84,10 +85,56 @@ describe("the lane's files drawn as a tree", () => {
     expect(last).not.toContain("lane-files-more");
     expect(draw()).not.toContain("lane-files-more");
   });
+  it("counts the rows left from the rows drawn, not from the limit, when the open file's row lies past the limit", () => {
+    // README.md is the last of 9 rows and src/App.tsx the sixth: a limit of 3 draws 6, so 3 are left
+    expect(text(draw({ limit: 3, selected: "src/App.tsx" }))).toContain("Show more (3 left)");
+  });
   it("never draws a path as markup", () => {
     const html = draw({ files: { paths: ['x"><img src=x onerror=1>.ts'], cut: false } });
     expect(html).not.toContain("<img");
     expect(rowsOf(html)).toHaveLength(1);
     expect(text(html)).toContain("x&quot;&gt;&lt;img src=x onerror=1&gt;.ts");
+  });
+});
+
+describe("Show more", () => {
+  /** The button as the page would draw it, and what pressing it asks for. MoreRows has no hooks, so it is called as a plain function. */
+  const press = (shown: number, total: number) => {
+    const asked: number[] = [];
+    const button = MoreRows({ shown, total, onMore: (limit) => asked.push(limit) }) as ReactElement<{ onClick(): void; "data-testid": string }> | null;
+    button?.props.onClick();
+    return { button, asked };
+  };
+  it("asks for a page more than the rows on the screen", () => {
+    const { button, asked } = press(200, 900);
+    expect(button?.props["data-testid"]).toBe("lane-files-more");
+    expect(asked).toEqual([nextLimit(200)]);
+    expect(asked).toEqual([400]);
+  });
+  it("is drawn only while rows are left", () => {
+    expect(press(9, 9)).toEqual({ button: null, asked: [] });
+    expect(press(10, 9).button).toBeNull();
+    expect(press(8, 9).button).not.toBeNull();
+    expect(text(renderToStaticMarkup(createElement(MoreRows, { shown: 8, total: 9, onMore: none })))).toBe("Show more (1 left)");
+    expect(renderToStaticMarkup(createElement(MoreRows, { shown: 9, total: 9, onMore: none }))).toBe("");
+  });
+  it("adds rows on every press even when the open file's row lies past the limit, up to the last row", () => {
+    // 900 files in one folder; the open one is the 451st row, past the first page of 200
+    const many: LaneFiles = { paths: Array.from({ length: 900 }, (_, i) => `f${String(i).padStart(4, "0")}.ts`), cut: false };
+    const selected = "f0450.ts";
+    let limit = PAGE_ROWS;
+    let drawn = rowsOf(draw({ files: many, open: new Set(), selected, limit })).length;
+    expect(drawn).toBe(451);
+    const sizes = [drawn];
+    while (drawn < 900) {
+      const { asked } = press(drawn, 900);
+      expect(asked).toHaveLength(1);
+      limit = asked[0];
+      drawn = rowsOf(draw({ files: many, open: new Set(), selected, limit })).length;
+      sizes.push(drawn);
+    }
+    // each press showed more than the one before it, and the last page stops at the last row
+    expect(sizes).toEqual([451, 651, 851, 900]);
+    expect(sizes.every((n, i) => i === 0 || n > sizes[i - 1])).toBe(true);
   });
 });

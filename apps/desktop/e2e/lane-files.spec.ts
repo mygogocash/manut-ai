@@ -161,3 +161,33 @@ test("a long list is drawn 200 rows at a time, and says how many are left", asyn
   await expect(tree.locator("[data-path]")).toHaveCount(300);
   await expect(more).toHaveCount(0);
 });
+
+test("Show more adds rows on every press when the open file's row lies past the first 200", async ({ page }) => {
+  await page.evaluate(() => {
+    const staged = (window as any).__manutLaneFolder["*"];
+    staged.files = { paths: Array.from({ length: 700 }, (_, i) => `f${String(i).padStart(3, "0")}.txt`), cut: false };
+    // the file is found by its words, as it is when it comes from Quick open or a found line, and so is opened from past the first page
+    staged.contents["f450.txt"] = { path: "f450.txt", kind: "text", content: "four hundred and fifty", cut: false };
+    staged.search = { f450: { hits: [{ path: "f450.txt", row: 1, text: "four hundred and fifty" }], cut: false } };
+  });
+  await lane(page);
+  await page.getByTestId("lane-chip-files").click();
+  const query = page.getByTestId("lane-files-query");
+  await query.fill("f450");
+  await query.press("Enter");
+  await page.getByTestId("lane-files-results").getByRole("button").first().click();
+  await expect(page.getByTestId("lane-file-view")).toBeVisible();
+  await query.fill("");
+  const tree = page.getByTestId("lane-files-list");
+  const more = page.getByTestId("lane-files-more");
+  // the open file's row is always drawn, so 451 rows are on the screen under a limit of 200, and a page more than the limit would add none
+  await expect(tree.locator("[data-path]")).toHaveCount(451);
+  await expect(tree.locator('[data-path="f450.txt"]')).toHaveAttribute("aria-selected", "true");
+  await expect(more).toHaveText("Show more (249 left)");
+  await more.click();
+  await expect(tree.locator("[data-path]")).toHaveCount(651);
+  await expect(more).toHaveText("Show more (49 left)");
+  await more.click();
+  await expect(tree.locator("[data-path]")).toHaveCount(700);
+  await expect(more).toHaveCount(0);
+});
