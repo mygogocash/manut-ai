@@ -185,6 +185,21 @@ fn still_the_project(home: &Path, git: &Git, checked: &str, wt: &Path) -> Result
     }
 }
 
+/// Item 235: the record at `rec_path` made to name `repo`, the git folder its lane's folder was really made in, when that folder
+/// could not be taken back. The record is written before git runs, with the repository the project's path led to then, and a
+/// workflow's project swapped for a link in between leads git to another ([`still_the_project`]). Naming the repository git
+/// used, the lane is listed with that repository's lanes and removed from there with its branch ([`list`], [`remove`]), as a
+/// lane whose taking back failed in its own project is (CodeRabbit on #280). Its `project` stays the folder the run started
+/// from: whoever swapped the folder does not get a repository the person never opened put among their projects.
+fn record_made_in(rec_path: &Path, repo: &Path) {
+    if let Some(rec) = read_record(rec_path) {
+        let rec = Record { repo: repo.to_string_lossy().into_owned(), ..rec };
+        if let Ok(bytes) = serde_json::to_vec(&rec) {
+            let _ = crate::lane_land::write_private(rec_path, &bytes);
+        }
+    }
+}
+
 /// The app's record of one worktree it made, `<lanes>/<project>/<words>.json`, beside the folder it names.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub(crate) struct Record {
@@ -1359,10 +1374,15 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             // Item 235: a workflow's project checked again now that git has made the lane's folder, which is still empty
             if !start.checked.is_empty() {
                 if let Err(made_in) = still_the_project(home, &git, &start.checked, &wt) {
-                    // taken back from the repository git made it in, which the project's path may no longer lead to; a folder whose
-                    // repository git cannot name stays, with its record, as any folder not shown to be this call's does
-                    if made_in.is_some_and(|repo| undo_make(&git, &repo, &wt, name, &at, new_branch && !branch_before)) {
-                        let _ = fs::remove_file(&rec_path);
+                    // taken back from the repository git made it in, which the project's path may no longer lead to. A folder
+                    // that stays keeps its record, which then names that repository ([`record_made_in`]); one whose repository
+                    // git cannot name stays with its record as written, as any folder not shown to be this call's does
+                    if let Some(repo) = made_in {
+                        if undo_make(&git, &repo, &wt, name, &at, new_branch && !branch_before) {
+                            let _ = fs::remove_file(&rec_path);
+                        } else {
+                            record_made_in(&rec_path, &repo);
+                        }
                     }
                     return Err(SWAPPED.into());
                 }
@@ -2760,6 +2780,52 @@ pub(crate) mod tests {
         assert_eq!(sh(wt, &["status", "--porcelain", "--untracked-files=all"]), "");
         assert_eq!(Path::new(&sh(wt, &["rev-parse", "--git-common-dir"])).canonicalize().unwrap(), d.join(".git"));
         assert!(!marker.exists());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): the lane's folder git made in the other repository cannot be taken back (it is locked
+    /// there, as `git worktree lock` leaves a folder, so `git worktree remove --force` refuses it), and the link is gone again
+    /// by then. The folder stays with its record, which names the repository git made it in rather than the project's: that
+    /// repository lists the lane, and once nothing holds it the lane is removed from there with its branch, while the project,
+    /// whose lane it is not, does not list it. Nothing of the other repository is checked out meanwhile.
+    #[cfg(unix)]
+    #[test]
+    fn a_swapped_workflows_lane_that_cannot_be_taken_back_is_recorded_in_the_repository_git_made_it_in() {
+        let Some((home, d)) = repo("swapped-stays") else { return };
+        let (other, marker) = another_repository(&home, &d);
+        let aside = home.join("code").join("web-app-aside");
+        let start = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        let (dd, aa, oo) = (d.clone(), aside.clone(), other.clone());
+        between::set(Some(Box::new(move |step, wt| match step {
+            "claimed" => swap_in(&dd, &aa, &oo),
+            "added" => {
+                swap_back(&dd, &aa);
+                sh(&oo, &["worktree", "lock", &wt.to_string_lossy()]);
+            }
+            _ => {}
+        })));
+        let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+        between::set(None);
+        assert_eq!(got, Err(SWAPPED.to_string()));
+        assert!(!marker.exists(), "a file of the other repository was checked out");
+        let wt = home.join(".manut/lanes/web-app/nightly");
+        let wt_s = wt.to_string_lossy().into_owned();
+        let rec = read_record(&home.join(".manut/lanes/web-app/nightly.json")).expect("the record stayed with the folder");
+        assert_eq!(Path::new(&rec.repo), other.join(".git").canonicalize().unwrap());
+        assert_eq!(rec.project, d.to_string_lossy());
+        assert_eq!(list(&home, &other).unwrap().into_iter().map(|k| k.worktree).collect::<Vec<_>>(), [wt_s.clone()]);
+        assert!(list(&home, &d).unwrap().is_empty(), "the project lists a lane that is not its own");
+        // the person sees what is there (its files, none checked out, read as deleted) and removes it, its branch too
+        sh(&other, &["worktree", "unlock", &wt_s]);
+        let seen = remove(&home, &wt_s, &RemoveAsk { branch: true, ..RemoveAsk::default() }).unwrap();
+        assert!(!seen.removed && seen.changed.is_some_and(|n| n > 0), "{seen:?}");
+        let removed = remove(&home, &wt_s, &RemoveAsk { changed: seen.changed.unwrap(), branch: true, ahead: seen.ahead }).unwrap();
+        assert!(removed.removed && removed.deleted, "{removed:?}");
+        assert!(!wt.exists());
+        for repo in [&d, &other] {
+            assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "{repo:?}");
+            assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "{repo:?}");
+        }
         let _ = fs::remove_dir_all(home);
     }
 

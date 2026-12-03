@@ -3174,7 +3174,8 @@ record in its web storage (`localStorage` `manut.workflows.allowed`), which any 
 does. What is found there is dropped unread, as the app starts and at each read of the folder, and every workflow waits to be
 allowed again; when it held an allowance, Settings › Workflows says once, above the list and until OK, why ("Manut AI now keeps
 what you allow where only the app itself can write it ..."), naming no workflow, since anything in the page could have written
-that record. Allow and Stop allowing say "The app could not save that. Try again." when the shell could not change its record.
+that record. The notice is kept before the record goes, so a notice web storage would not take leaves the record, still allowing
+nothing, for the next start to tell the person from. Allow and Stop allowing say "The app could not save that. Try again." when the shell could not change its record.
 A new file, a renamed one, one that took another workflow's name (`0-x.json` sorting first makes the allowed file a duplicate,
 which runs neither) and one whose text changed in any way, a space included, are not allowed: Run now cannot be pressed, the card
 says "Not allowed to run yet ..." or "This workflow's file changed. Look at it again.", and the palette does not offer it. The
@@ -3196,7 +3197,9 @@ project once more: the run's check must still answer the same real path, and the
 folder (git writes the real path of the git folder it used into it, so a link swapped back already is seen too). Otherwise the
 folder and its branch are taken back from the repository git made them in, nothing of that repository is checked out or run in
 it, and the run is kept as skipped: "Its project folder was replaced by a link while its lane was being made, so nothing ran."
-(`swapped`).
+(`swapped`). A folder git will not let go of there (one locked meanwhile, say) stays with its record, which then names the
+repository git made it in (`record_made_in`): the lane is listed with that repository's lanes and removed from there with its
+branch, not listed with the project's, and that repository is not added to the person's projects.
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in

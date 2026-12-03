@@ -11,6 +11,7 @@ import { resetKitAsks } from "../code/kitAsks";
 import { addRule, resetKitProjects, setLevel, updateKitProjects } from "../code/project";
 import { resetLanes } from "../code/laneStore";
 import { createWorkflows } from "./runner";
+import { askAgain, dropWebAllowances } from "./allow";
 import { allowWhy, type ShellFile, type WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
 import { forgetTakenForTests, HOOK_ASK, type HookAnswer, type HookRoad } from "./hooks";
@@ -559,6 +560,24 @@ describe("an allowance in the page's web storage is never trusted (item 235)", (
       expect(t.storage.has(WEB), web).toBe(false);
       expect(t.wf.getState().askAgain, web).toBe(false);
     }
+  });
+
+  it("goes only once the notice is kept, so a notice web storage would not take is given at the next start (CodeRabbit on #280)", () => {
+    const m = memory();
+    m.set(WEB, planted());
+    const storage = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void };
+    const set = storage.setItem;
+    // web storage full: the notice is not kept, so the record stays, allowing nothing as before, for the next start to read
+    storage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+    expect(dropWebAllowances()).toBe(false);
+    expect(m.has(WEB)).toBe(true);
+    expect(askAgain()).toBe(false);
+    storage.setItem = set;
+    expect(dropWebAllowances()).toBe(true);
+    expect(m.has(WEB)).toBe(false);
+    expect(askAgain()).toBe(true);
   });
 });
 

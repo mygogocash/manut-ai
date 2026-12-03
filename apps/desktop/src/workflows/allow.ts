@@ -74,17 +74,19 @@ export function standingOf(wf: Pick<Workflow, "file" | "digest">, allowed: Allow
  *  without reading one as allowing anything. When at least one was exactly an allowance, the person is to be told once that
  *  the workflows they allowed must be allowed again (`askAgain`), so nothing they allowed is lost without a word. The notice
  *  names no workflow: what web storage held could have been written by anything in the page, and the app does not vouch for it.
- *  True when it was told to tell them. */
+ *  The notice is kept before the record goes (CodeRabbit on #280): a record dropped first, by an app that then stopped or a
+ *  notice that could not be written, would leave nothing for the next start to tell the person from. True when it was told
+ *  to tell them. */
 export function dropWebAllowances(): boolean {
   try {
     const old = localStorage.getItem(WEB_KEY);
     if (old === null) return false;
+    const tell = Object.keys(parseAllowances(old)).length > 0;
+    if (tell) localStorage.setItem(ASK_AGAIN_KEY, "1");
     localStorage.removeItem(WEB_KEY);
-    if (Object.keys(parseAllowances(old)).length === 0) return false;
-    localStorage.setItem(ASK_AGAIN_KEY, "1");
-    return true;
+    return tell;
   } catch {
-    // no storage: nothing was kept there, so nothing is dropped
+    // no storage, or a notice it would not keep: the record stays for the next start, and allows nothing meanwhile
     return false;
   }
 }
