@@ -82,7 +82,7 @@
 Grab the latest `.dmg` from [Releases](https://github.com/mygogocash/manut-ai/releases): `aarch64` for Apple silicon, `x64` for Intel.
 
 > [!NOTE]
-> 0.1.1 is a pre-release and it's **unsigned** for now, so macOS will side-eye it on first open. Go to System Settings, Privacy & Security, and press **Open Anyway**. A signed build is next.
+> 0.1.1 is a pre-release and it's **unsigned** for now, so macOS will side-eye it on first open. Go to System Settings, Privacy & Security, and press **Open Anyway**. The next version, 0.1.2, is unsigned too; a signed build comes after it.
 
 ## Run it locally
 

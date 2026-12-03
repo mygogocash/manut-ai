@@ -41,6 +41,8 @@ mod machine_keys;
 mod machine_passkey;
 mod machine_project;
 mod mask;
+mod mcp_file;
+mod mcp_servers;
 mod move_project;
 mod omp_asks;
 mod outside_use;
@@ -1405,6 +1407,40 @@ async fn skill_install_withdraw(installs: State<'_, Arc<skill_links::Installs>>,
     Ok(())
 }
 
+/// Settings › MCP and Skills, "Manut AI's servers" (mcp_servers.rs, slice a of docs/mcp-servers.md): the app's own list of MCP
+/// servers, each secret by name and by whether the keychain holds a value, never the value. Reads `~/.manut/mcp/servers.json` and
+/// asks the keychain whether an item is there; it runs no program and hands the list to no agent yet.
+#[tauri::command]
+async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::list(&mcp_servers::Context::system(home))).await.map_err(|_| mcp_servers::Refusal::failed())
+}
+
+/// Adds a server to the list or changes one (`adding` says which) after the shell's own checks. A refusal names the part of the
+/// form and a code, never a word of what was typed. Secret values go straight to the keychain and are written to no file, log or
+/// answer. The draft arrives as bare JSON so that one that does not read is refused by `read_draft` with no echo: serde's own error
+/// names the value that did not fit, and a key can be typed into the wrong box.
+#[tauri::command]
+async fn mcp_servers_save(draft: serde_json::Value) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    let draft = mcp_servers::read_draft(draft)?;
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&mcp_servers::Context::system(home), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// Switches server `name` of the app's own list on or off for every agent. The keychain is not asked.
+#[tauri::command]
+async fn mcp_servers_switch(name: String, on: bool) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::switch(&mcp_servers::Context::system(home), &name, on)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// Removes server `name` from the app's own list, and every keychain item of its secrets first.
+#[tauri::command]
+async fn mcp_servers_remove(name: String) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::remove(&mcp_servers::Context::system(home), &name)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
 /// Settings › Workflows (item 77b): the workflow files in `~/.manut/workflows/`, read now (workflows.rs). Only reads: a file
 /// the shell cannot read is listed with why, never changed.
 #[tauri::command]
@@ -2655,6 +2691,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         skill_install_ask,
         skill_install_settle,
         skill_install_withdraw,
+        mcp_servers_list,
+        mcp_servers_save,
+        mcp_servers_switch,
+        mcp_servers_remove,
         lane_release,
         lane_clean_merged,
         source_pull,
