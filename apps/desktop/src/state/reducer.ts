@@ -423,7 +423,15 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       });
     case "clarify.request":
       return touchChat(state, bot, (c) => {
-        if (c.items.some((i) => i.kind === "clarify" && i.request_id === ev.request_id)) return c;
+        // chat.open replays questions that are still waiting; the card is already there. A question that comes again in other words
+        // (one of several shops, told with its shop's name now that the person has a second shop, or without it once they are down to
+        // one) is read by its open card as it says now, so a card never names a shop the others do not. A card already answered or
+        // over keeps what it said when it was, and an interview keeps its questions.
+        const known = c.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
+        if (known) {
+          const reworded = ev.question.trim() !== "" && ev.question !== known.question && known.answer === undefined && !known.expired && !known.questions;
+          return reworded ? withItems(c, c.items.map((i) => (i === known ? { ...known, question: ev.question } : i))) : c;
+        }
         // The words written right before the question are its context. Hermes asks through a tool call, and the
         // commentary beside a tool call is dropped (`cut`, see tool.start), so the card used to arrive alone with
         // the explanation the person was supposed to read gone. Keep that commentary as a row above the card.

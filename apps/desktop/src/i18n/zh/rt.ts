@@ -134,6 +134,11 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ask.noReply": "API 没有回应。正在确认你的回复是否已送达",
   "rt.ask.removed": "店主已在 {date} 把你移出了这家店。如果弄错了，请问问店主",
   "rt.ask.removedNoDate": "店主已把你移出了这家店。如果弄错了，请问问店主",
+  // Buddy's first-week questions on the connected runtime (src/runtime/http/questions.ts, item 238a)
+  "rt.question.forShop": "关于{shop}的问题：{question}",
+  "rt.question.already_answered": "已经回答过了。",
+  "rt.question.already_known": "团队已经知道完全相同的内容了。",
+  "rt.question.full": "团队已经记住了 {max} 条。请先在自定义 › 记忆与定时任务 里忘掉一条。",
   // Mission Control: the job view, the activity log and Pause everyone (src/pages/Job*, Activity*, Pause*)
   "rt.notYetShow": "暂时还不行：连接模式目前无法显示这些内容。之后的版本会提供。",
   // Buddy's chat on the connected runtime (item 102l-2, src/runtime/http/chat.ts): a refused message is marked not sent with these
