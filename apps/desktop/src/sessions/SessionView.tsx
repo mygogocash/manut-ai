@@ -55,7 +55,7 @@ import { SplitView, useSplit, useSplitKeys } from "./SplitView";
 import { groupOf } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
-import { LanePane } from "../code/LanePane";
+import { LanePane, ownFolderOf } from "../code/LanePane";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { usePane } from "../code/paneState";
@@ -307,7 +307,8 @@ function LaneSplit({ rec, chatKey, chat, slot }: { rec: SessionRec; chatKey: str
         {!pane.hidden && !away && <>
           <PaneEdge width={drag ?? pane.width} onDrag={setDrag} />
           {/* A lane keeps its selected chip; a preview runs only in the lane's own folder. */}
-          <LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} width={drag ?? pane.width} />
+          {/* A session with no lane of its own works in the developer's folder: its Diff is read there with git, by when it began (item 249). */}
+          <LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? pane.width} />
         </>}
       </div>
     </div>

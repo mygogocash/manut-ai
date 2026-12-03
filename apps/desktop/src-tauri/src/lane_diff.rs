@@ -27,6 +27,13 @@
 //! base's work as the lane's. It is the same read through the same runner, so every rule above holds for it, and its caps are
 //! shared across the sections: `MAX_FILES` files, `MAX_TOTAL` bytes of text and `BUDGET` in all, `REVIEW_COMMITS` commits (the
 //! rest are counted), and a commit git cannot read or that the budget did not reach is said to be unread.
+//!
+//! A session in the developer's own folder (item 249) is read by the same code, `read_at` and `review_at`, through the same
+//! runner and every rule above; only the opening differs (`opened_own`). It has no record to say where it started, so the start
+//! is the newest commit older than the session (`start_since`), and the folder is the repository's top folder, so the paths git
+//! prints are the paths the page opens. It never reads a lane's folder (those have their own commands and their own record),
+//! and a folder that is no repository, or a machine with no git, answers `None` rather than an error: the pane then shows what
+//! the chat's events say, as for a plain browser.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -74,7 +81,9 @@ pub struct LaneFile {
 }
 
 /// What the lane's folder says: where it started from (a short commit id), the files, and how many more there were than
-/// `MAX_FILES`; and, when asked (a push about to go, item 120), what the commits it would send hold.
+/// `MAX_FILES`; and, when asked (a push about to go, item 120), what the commits it would send hold. `root` is only set for
+/// the developer's own folder (item 249): the repository's top folder, which every `path` is relative to, since the session may
+/// work in a subfolder of it. A lane's paths are relative to its worktree, which the page already knows.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct LaneDiff {
     pub start: String,
@@ -82,6 +91,8 @@ pub struct LaneDiff {
     pub more_files: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<History>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
 }
 
 /// A list of changed files and how many more there were than the review had room to read (`MAX_FILES` in all, shared by every
@@ -432,12 +443,81 @@ pub fn read_with(home: &Path, dir: &str, with_history: bool) -> Result<LaneDiff,
     let (git, wt, rec) = opened(home, dir)?;
     let begun = Instant::now();
     let start = start_commit(&git, &wt, &rec).ok_or("unread")?;
-    let Part { files, more_files } = part(&git, &wt, &Span::Worktree(&start), begun, &mut Spent::default())?;
+    read_at(&git, &wt, &start, begun, with_history)
+}
+
+/// The folder `wt` against the commit `start` as the pane's whole list: every file that differs from it, uncommitted work, files
+/// git has not seen and the commits made since included. A lane's read and the developer's own folder's (item 249) both end
+/// here, so the caps, the masking and the runner's rules are one set of code.
+fn read_at(git: &Git, wt: &Path, start: &str, begun: Instant, with_history: bool) -> Result<LaneDiff, String> {
+    let Part { files, more_files } = part(git, wt, &Span::Worktree(start), begun, &mut Spent::default())?;
     let history = with_history.then(|| match BUDGET.checked_sub(begun.elapsed()) {
-        Some(left) => history(&git, &wt, left, MAX_COMMITS),
+        Some(left) => history(git, wt, left, MAX_COMMITS),
         None => History { files: Vec::new(), unread: true },
     });
-    Ok(LaneDiff { start: start.chars().take(12).collect(), files, more_files, history })
+    Ok(LaneDiff { start: start.chars().take(12).collect(), files, more_files, history, root: None })
+}
+
+/// The runner and the repository's top folder for the developer's own folder `dir`, once every check a read of it needs has
+/// passed (item 249). `None` is not an error: the folder is not there, is no repository (or is a bare one), or this machine has no
+/// git, and the pane then shows what the chat's events say. `Err` is a short code, as a lane's read gives: `a_lane` (the folder
+/// is a lane's own, or inside one, which has commands and a record of its own), `config:<setting>` (the repository's own config
+/// names a program git would run, item 86, so it is not read by itself).
+fn opened_own(home: &Path, dir: &str) -> Result<Option<(Git, PathBuf)>, String> {
+    let at = Path::new(dir);
+    if !at.is_absolute() || !at.is_dir() {
+        return Ok(None);
+    }
+    let git = match Git::automatic(home) {
+        Ok(git) => git,
+        Err(e) if e == "git_missing" => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // Looked at before git runs in it, and again for the top folder git names, so a link into a lane's folder is no way in.
+    if lane::in_a_lane(home, &real(at)) {
+        return Err("a_lane".into());
+    }
+    // The top folder, so every later call runs from it and the paths git prints are relative to it (`LaneDiff::root`).
+    let Some(top) = git.line(at, &["rev-parse", "--show-toplevel"]).filter(|l| !l.is_empty()) else { return Ok(None) };
+    let top = real(Path::new(&top));
+    if lane::in_a_lane(home, &top) {
+        return Err("a_lane".into());
+    }
+    if let Some(setting) = git.config_risk(&top) {
+        return Err(format!("config:{setting}"));
+    }
+    Ok(Some((git, top)))
+}
+
+/// Where a session in the developer's own folder started, as a full commit id: the newest commit on HEAD older than `since`
+/// (seconds since 1970, the session's start), so the commits the session made, and the developer's own since, are in its Diff
+/// as a lane's own are. When no commit is older (a repository made after the session began) HEAD stands in, and only the work
+/// not committed yet shows. None when HEAD names no commit (a repository with none yet).
+fn start_since(git: &Git, wt: &Path, since: u64) -> Option<String> {
+    let full = |id: String| (id.len() >= 40 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id);
+    let head = git.line(wt, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).and_then(full)?;
+    // git's own date form, `<seconds> <offset>`: digits and a sign only, never read as an option or a revision
+    let before = format!("--before={since} +0000");
+    Some(git.line(wt, &["rev-list", "-1", &before, "HEAD", "--"]).and_then(full).unwrap_or(head))
+}
+
+/// What changed in the developer's own folder `dir` since the session that began at `since` started (item 249), for the Diff of
+/// a session that works there, read as a lane's is. `None`: nothing to read (see `opened_own`); `Err`: as `read`'s codes.
+pub fn read_own(home: &Path, dir: &str, since: u64) -> Result<Option<LaneDiff>, String> {
+    let Some((git, top)) = opened_own(home, dir)? else { return Ok(None) };
+    let begun = Instant::now();
+    let Some(start) = start_since(&git, &top, since) else { return Ok(None) };
+    let mut got = read_at(&git, &top, &start, begun, false)?;
+    got.root = Some(top.to_string_lossy().into_owned());
+    Ok(Some(got))
+}
+
+/// `review` for the developer's own folder (item 249): the work not committed yet and the commits made since the session began.
+pub fn review_own(home: &Path, dir: &str, since: u64) -> Result<Option<LaneReview>, String> {
+    let Some((git, top)) = opened_own(home, dir)? else { return Ok(None) };
+    let begun = Instant::now();
+    let Some(start) = start_since(&git, &top, since) else { return Ok(None) };
+    review_at(&git, &top, &start, begun).map(Some)
 }
 
 /// The lane's own commits, newest first, from `start` to HEAD, each with its full id and its subject: at most `REVIEW_COMMITS`
@@ -481,13 +561,18 @@ pub fn review(home: &Path, dir: &str) -> Result<LaneReview, String> {
     let (git, wt, rec) = opened(home, dir)?;
     let begun = Instant::now();
     let start = start_commit(&git, &wt, &rec).ok_or("unread")?;
+    review_at(&git, &wt, &start, begun)
+}
+
+/// The review of the folder `wt` from the commit `start`: shared by a lane's read and the developer's own folder's (item 249).
+fn review_at(git: &Git, wt: &Path, start: &str, begun: Instant) -> Result<LaneReview, String> {
     let mut spent = Spent::default();
-    let uncommitted = part(&git, &wt, &Span::Worktree("HEAD"), begun, &mut spent)?;
-    let list = commits(&git, &wt, &start)?;
+    let uncommitted = part(git, wt, &Span::Worktree("HEAD"), begun, &mut spent)?;
+    let list = commits(git, wt, start)?;
     // the list holds one more than is read, only to know there are more: how many more is one cheap count (and at least one if
     // git does not give it)
     let more_commits = if list.len() > REVIEW_COMMITS {
-        let total = git.line(&wt, &["rev-list", "--count", "--no-merges", &format!("{start}..HEAD"), "--"]).and_then(|n| n.parse::<usize>().ok());
+        let total = git.line(wt, &["rev-list", "--count", "--no-merges", &format!("{start}..HEAD"), "--"]).and_then(|n| n.parse::<usize>().ok());
         total.map_or(1, |n| n.saturating_sub(REVIEW_COMMITS).max(1)) as u32
     } else {
         0
@@ -495,7 +580,7 @@ pub fn review(home: &Path, dir: &str) -> Result<LaneReview, String> {
     let mut out = Vec::new();
     for (id, subject) in list.into_iter().take(REVIEW_COMMITS) {
         let parent = format!("{id}^");
-        let read = if BUDGET.checked_sub(begun.elapsed()).is_some() { part(&git, &wt, &Span::Commits(&parent, &id), begun, &mut spent).ok() } else { None };
+        let read = if BUDGET.checked_sub(begun.elapsed()).is_some() { part(git, wt, &Span::Commits(&parent, &id), begun, &mut spent).ok() } else { None };
         let unread = read.is_none();
         let Part { files, more_files } = read.unwrap_or_default();
         out.push(CommitPart { id: id.chars().take(12).collect(), subject: subject_of(&subject), files, more_files, unread });
@@ -1001,6 +1086,199 @@ mod tests {
         fs::write(wt.join("fresh.txt"), "new\n").unwrap();
         let r = reviewed(&home, &wt);
         assert!(r.uncommitted.files.iter().any(|f| f.path == "a.txt" && f.diff.contains("+changed")), "{r:?}");
+        assert!(r.commits[0].files[0].diff.contains("+kept"), "{r:?}");
+        assert!(!marker.exists(), "a program ran: {}", fs::read_to_string(&marker).unwrap_or_default());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    // Item 249: a session in the developer's own folder is read by the same code as a lane, through `read_own` and `review_own`.
+
+    /// When the sessions of these tests began (seconds since 1970): after `old.txt`'s commit, which is dated a little before.
+    const SESSION: u64 = 1_700_000_100;
+    /// Far enough on that every commit is older than the session: the start is then HEAD itself.
+    const LATER: u64 = 32_503_680_000;
+
+    /// A commit in `dir` dated `at` (seconds since 1970), for the tests that say where a session started.
+    fn commit_at(dir: &Path, file: &str, text: &str, at: u64) {
+        fs::write(dir.join(file), text).unwrap();
+        sh(dir, &["add", file]);
+        let date = format!("{at} +0000");
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", file])
+            .current_dir(dir)
+            .env("GIT_COMMITTER_DATE", &date)
+            .env("GIT_AUTHOR_DATE", &date)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The developer's own folder: the test repository, with `old.txt` committed before `SESSION`, the commit the session started from.
+    fn own(name: &str) -> Option<(PathBuf, PathBuf)> {
+        let (home, d) = repo(name)?;
+        commit_at(&d, "old.txt", "old\n", 1_700_000_000);
+        Some((home, d))
+    }
+
+    fn own_read(home: &Path, dir: &Path, since: u64) -> LaneDiff {
+        read_own(home, &dir.to_string_lossy(), since).unwrap().expect("a repository is read")
+    }
+
+    fn sorted(d: &LaneDiff) -> Vec<&str> {
+        let mut v = paths(d);
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn a_session_in_the_developers_own_folder_is_read_as_a_lane_is() {
+        let Some((home, d)) = own("ld-own-read") else { return };
+        // since the session began: a commit, a change not committed, and a file git has not seen
+        commit_in(&d, "mine.txt", "mine\n");
+        fs::write(d.join("a.txt"), "one\nchanged\n").unwrap();
+        fs::write(d.join("fresh.txt"), "hello\n").unwrap();
+        let got = own_read(&home, &d, SESSION);
+        assert_eq!(sorted(&got), vec!["a.txt", "fresh.txt", "mine.txt"], "{got:?}");
+        let a = find(&got, "a.txt");
+        assert!(a.state == "changed" && a.diff.contains("+changed"), "{a:?}");
+        assert!(find(&got, "fresh.txt").state == "new" && find(&got, "mine.txt").state == "new");
+        // what the session started from is not its work, and the answer names the top folder its paths are relative to
+        assert!(got.files.iter().all(|f| f.path != "old.txt"));
+        assert_eq!(got.root.as_deref(), Some(real(&d).to_string_lossy().as_ref()));
+        assert_eq!(got.start.len(), 12);
+        // the same caps and masking as a lane's: a key never leaves
+        let key = format!("ghp_{}", "a".repeat(36));
+        fs::write(d.join("a.txt"), format!("token={key}\n")).unwrap();
+        let masked = own_read(&home, &d, SESSION);
+        let a = find(&masked, "a.txt");
+        assert!(!a.diff.contains(&key) && a.diff.contains("••••"), "{a:?}");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_start_is_the_newest_commit_older_than_the_session() {
+        let Some((home, d)) = own("ld-own-start") else { return };
+        commit_in(&d, "mine.txt", "mine\n");
+        fs::write(d.join("a.txt"), "one\nchanged\n").unwrap();
+        // a session that began before the commit has it in its Diff; one that began after it has only the work not committed
+        assert_eq!(sorted(&own_read(&home, &d, SESSION)), vec!["a.txt", "mine.txt"]);
+        assert_eq!(sorted(&own_read(&home, &d, LATER)), vec!["a.txt"]);
+        // with no commit older than the session (it began before the repository did), HEAD stands in
+        assert_eq!(sorted(&own_read(&home, &d, 0)), vec!["a.txt"]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_file_changed_several_times_is_one_file_with_its_total() {
+        let Some((home, d)) = own("ld-own-total") else { return };
+        // three changes to one file, two committed and one not: git says what the file differs by in all, once
+        commit_in(&d, "a.txt", "one\ntwo\n");
+        commit_in(&d, "a.txt", "one\ntwo\nthree\n");
+        fs::write(d.join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+        let got = own_read(&home, &d, SESSION);
+        assert_eq!(got.files.iter().filter(|f| f.path == "a.txt").count(), 1, "{got:?}");
+        let added: Vec<&str> = find(&got, "a.txt").diff.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).collect();
+        assert_eq!(added, vec!["+two", "+three", "+four"]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_folder_inside_the_repository_is_read_at_the_repository_s_top() {
+        let Some((home, d)) = own("ld-own-sub") else { return };
+        fs::write(d.join("apps/web/b.txt"), "two\nedited\n").unwrap();
+        fs::write(d.join("a.txt"), "one\nchanged\n").unwrap();
+        let got = read_own(&home, &d.join("apps/web").to_string_lossy(), SESSION).unwrap().unwrap();
+        // the whole repository, as a lane's is, with paths from its top: what the page opens them against
+        assert_eq!(sorted(&got), vec!["a.txt", "apps/web/b.txt"], "{got:?}");
+        assert_eq!(got.root.as_deref(), Some(real(&d).to_string_lossy().as_ref()));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_own_folder_review_has_the_work_not_committed_and_each_commit_since_the_session() {
+        let Some((home, d)) = own("ld-own-review") else { return };
+        commit_in(&d, "kept.txt", "kept\n");
+        commit_in(&d, "a.txt", "one\nchanged\n");
+        fs::write(d.join("fresh.txt"), "fresh\n").unwrap();
+        let r = review_own(&home, &d.to_string_lossy(), SESSION).unwrap().expect("a repository is read");
+        assert_eq!(files_of(&r.uncommitted), vec!["fresh.txt"], "{r:?}");
+        // newest first, and the commit the session started from is not one of them
+        let subjects: Vec<&str> = r.commits.iter().map(|c| c.subject.as_str()).collect();
+        assert_eq!(subjects, vec!["a.txt", "kept.txt"], "{r:?}");
+        assert!(r.commits[0].files[0].diff.contains("+changed") && r.commits.iter().all(|c| !c.unread));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_lane_s_folder_is_refused_and_the_lane_commands_still_refuse_the_developer_s() {
+        let Some((home, d)) = repo("ld-own-lane") else { return };
+        let made = lane::make(&home, &d, &names(&["kit/x"])).unwrap();
+        // the lane's folder, and a folder inside it, have their own commands and a record that says where they started
+        for p in [made.worktree.clone(), format!("{}/apps", made.worktree)] {
+            assert_eq!(read_own(&home, &p, SESSION).unwrap_err(), "a_lane", "{p}");
+            assert_eq!(review_own(&home, &p, SESSION).unwrap_err(), "a_lane", "{p}");
+        }
+        assert_eq!(read(&home, &d.to_string_lossy()).unwrap_err(), "not_a_lane");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn nothing_to_read_answers_none_and_not_an_error() {
+        let Some((home, d)) = repo("ld-own-none") else { return };
+        let plain = home.join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        fs::write(plain.join("x.txt"), "x\n").unwrap();
+        // a repository with no commit yet, and a bare one
+        let empty = home.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        sh(&empty, &["init", "-q"]);
+        let bare = home.join("bare.git");
+        fs::create_dir_all(&bare).unwrap();
+        sh(&bare, &["init", "-q", "--bare"]);
+        let file = d.join("a.txt");
+        for p in [String::new(), "web-app".into(), "/no/such/folder".into(), plain.to_string_lossy().into_owned(), empty.to_string_lossy().into_owned(), bare.to_string_lossy().into_owned(), file.to_string_lossy().into_owned()] {
+            assert_eq!(read_own(&home, &p, SESSION), Ok(None), "{p}");
+            assert_eq!(review_own(&home, &p, SESSION), Ok(None), "{p}");
+        }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn an_own_folder_whose_repository_names_a_clean_filter_is_not_read_by_itself() {
+        let Some((home, d)) = own("ld-own-filter") else { return };
+        let marker = crate::lane::tests::filter_in(&home, &d, &d);
+        assert_eq!(read_own(&home, &d.to_string_lossy(), SESSION).unwrap_err(), "config:filter.spy.clean");
+        assert_eq!(review_own(&home, &d.to_string_lossy(), SESSION).unwrap_err(), "config:filter.spy.clean");
+        assert!(!marker.exists(), "a program ran: {}", fs::read_to_string(&marker).unwrap_or_default());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_program_the_repository_names_runs_to_read_the_developer_s_own_folder() {
+        let Some((home, d)) = own("ld-own-programs") else { return };
+        // the commit is made first: git run by the test itself would run the hooks below, and only the app's own read is on trial
+        commit_in(&d, "kept.txt", "kept\n");
+        let marker = home.join("ran");
+        let script = home.join("spy.sh");
+        crate::test_programs::write_program(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat \"$@\" 2>/dev/null\n", marker.display()), 0o755);
+        let s = script.to_string_lossy().into_owned();
+        sh(&d, &["config", "diff.external", &s]);
+        sh(&d, &["config", "diff.spy.textconv", &s]);
+        sh(&d, &["config", "core.fsmonitor", &s]);
+        fs::write(d.join(".gitattributes"), "*.txt diff=spy\n").unwrap();
+        for hook in ["post-index-change", "reference-transaction", "post-checkout"] {
+            let h = d.join(".git/hooks").join(hook);
+            fs::create_dir_all(h.parent().unwrap()).unwrap();
+            crate::test_programs::write_program(&h, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display()), 0o755);
+        }
+        fs::write(d.join("a.txt"), "one\nchanged\n").unwrap();
+        fs::write(d.join("fresh.txt"), "new\n").unwrap();
+        let got = own_read(&home, &d, SESSION);
+        assert!(find(&got, "a.txt").diff.contains("+changed"), "{got:?}");
+        let r = review_own(&home, &d.to_string_lossy(), SESSION).unwrap().unwrap();
         assert!(r.commits[0].files[0].diff.contains("+kept"), "{r:?}");
         assert!(!marker.exists(), "a program ran: {}", fs::read_to_string(&marker).unwrap_or_default());
         let _ = fs::remove_dir_all(home);

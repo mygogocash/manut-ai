@@ -1,10 +1,10 @@
-// The files a coding session changed, for the Diff beside its lane (src/code/changes.ts): the newest change to each file, from the
-// `tool.diff` events the chat keeps on the steps of its turns. The last tests drive the chat's own reducer, so what the pane
-// lists is what a session's events and a rewind leave in the chat.
+// The files a coding session changed, for the Diff beside its lane (src/code/changes.ts): each file once, with the total of its changes
+// (item 249), from the `tool.diff` events the chat keeps on the steps of its turns. The last tests drive the chat's own reducer, so what
+// the pane lists is what a session's events and a rewind leave in the chat.
 import { describe, expect, it } from "vitest";
 import type { BridgeEvent, DiffFile } from "../lib/protocol";
 import { initialState, reduce, type Action, type ActivityItem, type AppState, type ChatItem, type Step } from "../state/store";
-import { changedFiles, diffsOf, newestFirst, sameDiffs } from "./changes";
+import { changedFiles, diffsOf, newestFirst, sameDiffs, TOTAL_LINES } from "./changes";
 
 const file = (path: string, added: number, removed = 0, kind: DiffFile["kind"] = "update"): DiffFile => ({
   path,
@@ -33,27 +33,72 @@ describe("the files a session changed", () => {
     expect(files[1]).toMatchObject({ added: 38, removed: 0 });
   });
 
-  it("keeps only the newest change to a file, and lists the file that changed last first", () => {
+  it("totals a file's several changes, not only the newest, and lists the file that changed last first", () => {
     const a1 = file("src/a.ts", 2);
     const b1 = file("src/b.ts", 3);
     const a2 = file("src/a.ts", 5, 4);
-    const files = changedFiles({ items: [user("u1"), turn("t1", step("s1", [a1]), step("s2", [b1])), user("u2"), turn("t2", step("s3", [a2]))] });
-    // a changed again after b: its newest change is the last one, and it leads
-    expect(files).toEqual([a2, b1]);
+    const a3 = file("src/a.ts", 1);
+    const files = changedFiles({ items: [user("u1"), turn("t1", step("s1", [a1]), step("s2", [b1])), user("u2"), turn("t2", step("s3", [a2]), step("s4", [a3]))] });
+    // a changed again after b: it leads, and it is all three of its changes, so its counts are their sums and not the last one's
+    expect(files.map((f) => `${f.path}:${f.added}:${f.removed}`)).toEqual(["src/a.ts:8:4", "src/b.ts:3:0"]);
+    // the lines it draws are the three changes' lines, oldest first, so the counts say what is drawn
+    expect(files[0].lines).toEqual([...a1.lines, ...a2.lines, ...a3.lines]);
+    expect(files[0].lines.filter((l) => l.startsWith("+")).length).toBe(files[0].added);
+    expect(files[0].kind).toBe("update");
+    // a file changed once is that very change
+    expect(files[1]).toBe(b1);
   });
 
-  it("keeps the later of two changes to a file in one step", () => {
+  it("totals two changes to a file in one step, in the place of the file's first", () => {
     const first = file("src/a.ts", 1);
     const second = file("src/a.ts", 9);
-    expect(changedFiles({ items: [turn("t1", step("s1", [first, file("src/b.ts", 1), second]))] }).map((f) => `${f.path}:${f.added}`)).toEqual(["src/a.ts:9", "src/b.ts:1"]);
+    expect(changedFiles({ items: [turn("t1", step("s1", [first, file("src/b.ts", 1), second]))] }).map((f) => `${f.path}:${f.added}`)).toEqual(["src/a.ts:10", "src/b.ts:1"]);
   });
 
-  it("lists a file taken out as deleted, and a file made again after that as new", () => {
+  it("sets a change with no hunk header of its own off with a bare one, so its lines take no number from the change before it", () => {
+    const first: DiffFile = { path: "src/a.ts", kind: "update", lines: ["@@ -3,1 +3,2 @@", "+one", " two"], added: 1, removed: 0 };
+    const bare: DiffFile = { path: "src/a.ts", kind: "update", lines: ["+three", "-four"], added: 1, removed: 1 };
+    const [total] = changedFiles({ items: [turn("t1", step("s1", [first]), step("s2", [bare]))] });
+    expect(total.lines).toEqual([...first.lines, "@@", ...bare.lines]);
+    expect(total).toMatchObject({ added: 2, removed: 1 });
+  });
+
+  it("keeps a file the session made as new, with every line written to it and taken out of it", () => {
+    const made = file("src/new.ts", 4, 0, "add");
+    const edited = file("src/new.ts", 2, 1);
+    const [total] = changedFiles({ items: [turn("t1", step("s1", [made]), step("s2", [edited]))] });
+    expect(total).toMatchObject({ path: "src/new.ts", kind: "add", added: 6, removed: 1 });
+  });
+
+  it("leaves out a file the session made and took out again, and lists a file made again after that as that making alone", () => {
     const made = file("src/new.ts", 4, 0, "add");
     const gone = file("src/new.ts", 0, 4, "delete");
     const again = file("src/new.ts", 2, 0, "add");
-    expect(changedFiles({ items: [turn("t1", step("s1", [made]), step("s2", [gone]))] })).toEqual([gone]);
+    const more = file("src/new.ts", 1);
+    // it is no change to the folder, so no file is listed
+    expect(changedFiles({ items: [turn("t1", step("s1", [made]), step("s2", [gone]))] })).toEqual([]);
     expect(changedFiles({ items: [turn("t1", step("s1", [made]), step("s2", [gone]), step("s3", [again]))] })).toEqual([again]);
+    // and what was done to it after is its total, from its making
+    expect(changedFiles({ items: [turn("t1", step("s1", [made]), step("s2", [gone]), step("s3", [again]), step("s4", [more]))] }).map((f) => `${f.kind}:${f.added}`)).toEqual(["add:3"]);
+  });
+
+  it("lists a file that was there and is taken out as its removal alone, and one taken out and put back as changed", () => {
+    const edited = file("src/old.ts", 3, 1);
+    const gone = file("src/old.ts", 0, 7, "delete");
+    const back = file("src/old.ts", 5, 0, "add");
+    expect(changedFiles({ items: [turn("t1", step("s1", [edited]), step("s2", [gone]))] })).toEqual([gone]);
+    // it was there before the session, so it is changed (replaced), not new, and the counts are what was taken out and put in
+    const [replaced] = changedFiles({ items: [turn("t1", step("s1", [gone]), step("s2", [back]))] });
+    expect(replaced).toMatchObject({ kind: "update", added: 5, removed: 7 });
+  });
+
+  it("keeps a file's total to a bounded number of lines and counts the rest", () => {
+    const big = (n: number) => file("src/big.ts", n);
+    const [total] = changedFiles({ items: [turn("t1", step("s1", [big(300)]), step("s2", [big(300)]), step("s3", [big(300)]))] });
+    expect(total.lines).toHaveLength(TOTAL_LINES);
+    expect(total.added).toBe(900);
+    // three changes of 301 lines (a header and 300) are 903 lines, and 903 less what is kept is what is counted
+    expect(total.more).toBe(903 - TOTAL_LINES);
   });
 
   it("leaves out an item that is no turn", () => {
@@ -100,7 +145,8 @@ describe("the files a session's events and a rewind leave in its chat", () => {
     const a2 = file("src/a.ts", 6, 1);
     let s = turn1(initialState(), [a1, b1]);
     s = run(send(s, "u2"), [{ event: "turn.start", bot }, ...edit("e2", [a2]), { event: "turn.end", bot, outcome: "done" }], T0 + 10_000);
-    expect(changedFiles(s.chats[bot])).toEqual([a2, b1]);
+    // a changed in both turns, so it is both its changes
+    expect(changedFiles(s.chats[bot]).map((f) => `${f.path}:${f.added}:${f.removed}`)).toEqual(["src/a.ts:8:1", "src/b.ts:3:0"]);
     // Rewind to before the second message: its turn and its change leave the chat, and the first turn's stay
     s = run(s, [{ event: "rewound", bot, id: "u2" } as BridgeEvent], T0 + 20_000);
     expect(changedFiles(s.chats[bot])).toEqual([a1, b1]);
