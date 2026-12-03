@@ -1,5 +1,6 @@
 // The mock session host for the browser and e2e: echoes terminal typing and answers chats with the same events as the shell. Split out of host.ts (item 125c); host.ts re-exports it.
 import { readFiles, readFile, readSearch, relativeFile } from "../code/fileRead";
+import { MASK, maskSecrets } from "../lib/secrets";
 import { AGENTS, acpRow, agentDef, asksFirst, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
 import mockAcpAgents from "./mockAcpAgents.json";
@@ -1424,11 +1425,18 @@ export class MockHost implements SessionHost, BuddyHost {
     return staged?.diff ? readLaneFolder(staged.diff) : null;
   }
   async laneFiles(worktree: string) { return readFiles(this.stagedFolder(worktree)?.files); }
+  /** Staged `contents` and `search` hold a file's text as it is on disk. The shell masks a view and every found line
+   *  before they leave it, and the page shows them as they arrive (item 205), so this stand-in masks as the shell does
+   *  (lane_files.rs `view_of` and `parse_hits`): a view gets a hash only when nothing in it was masked, and a found line of
+   *  a file that needs masking is withheld whole. */
   async laneFile(worktree: string, path: string) {
     if (!relativeFile(path)) throw new Error("path_refused");
     const raw = this.stagedFolder(worktree)?.contents?.[path];
-    const file = readFile(raw);
-    if (!file.cut && (file.kind === "text" || file.kind === "markdown") && (raw as { content?: unknown })?.content === file.content && new TextEncoder().encode(file.content).length <= 256 * 1024) {
+    const staged = raw && typeof raw === "object" ? raw as { kind?: unknown; content?: unknown } : null;
+    const text = staged && (staged.kind === "text" || staged.kind === "markdown") && typeof staged.content === "string" ? staged.content : null;
+    // A staged hash (a save leaves one) is dropped: the hash is this stand-in's to give, below, as it is the shell's.
+    const file = readFile(text === null ? raw : { ...staged, content: maskSecrets(text), hash: undefined });
+    if (!file.cut && (file.kind === "text" || file.kind === "markdown") && text === file.content && new TextEncoder().encode(file.content).length <= 256 * 1024) {
       file.hash = await mockFileHash(file.content);
     }
     return file;
@@ -1475,7 +1483,21 @@ export class MockHost implements SessionHost, BuddyHost {
     staged.files = { paths: (files?.paths ?? []).filter((p) => p !== path), cut: files?.cut ?? false };
     this.log({ op: "lane.file.remove", cwd: worktree, path });
   }
-  async laneFindFiles(worktree: string, query: string) { return readSearch(this.stagedFolder(worktree)?.search?.[query] ?? { hits: [], cut: false }); }
+  async laneFindFiles(worktree: string, query: string) {
+    const staged = this.stagedFolder(worktree);
+    const raw = staged?.search?.[query] ?? { hits: [], cut: false };
+    const hits = (raw as { hits?: unknown }).hits;
+    if (!Array.isArray(hits)) return readSearch(raw);
+    const needs = (text: string) => maskSecrets(text) !== text;
+    const hidden = (path: unknown, text: string) => {
+      const file = typeof path === "string" ? (staged?.contents?.[path] as { content?: unknown } | undefined)?.content : undefined;
+      return typeof file === "string" ? needs(file) : needs(text);
+    };
+    return readSearch({ ...(raw as object), hits: hits.map((h: unknown) => {
+      const hit = h && typeof h === "object" ? h as { path?: unknown; text?: unknown } : null;
+      return hit && typeof hit.text === "string" ? { ...hit, text: hidden(hit.path, hit.text) ? MASK : maskSecrets(hit.text) } : h;
+    }) });
+  }
   async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
     if (!relativeFile(path)) throw new Error("path_refused");
     await this.openInEditor(worktree, editor, { path, row });

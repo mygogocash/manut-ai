@@ -736,6 +736,30 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
+    /// What the page gets of a lane's file is the command's answer as JSON, as Tauri carries it, and since item 205 the page
+    /// shows that as it arrives, with no masking of its own. So the core must mask every key the package would, here in
+    /// the forms the core missed before it read the package's patterns as JavaScript does: a password on a classic Mac
+    /// file's line (lone carriage returns), a value broken by U+0085, and `--password` after U+2028. The values are made up.
+    #[test]
+    fn a_file_read_or_found_through_the_core_reaches_the_page_masked() {
+        let (home, wt) = lane("files-masked");
+        let lane = wt.to_str().unwrap();
+        let run = "q".repeat(12);
+        fs::write(wt.join("mac.yml"), format!("name: shop\rpassword: hunter{run}\rport: 1\r")).unwrap();
+        fs::write(wt.join("env.txt"), format!("export DB_PASSWORD=abc\u{85}{run}\nx\u{2028}--password hunter{run}\n")).unwrap();
+        for (path, masks) in [("mac.yml", 1), ("env.txt", 2)] {
+            let sent = serde_json::to_string(&read(&home, lane, path).unwrap()).unwrap();
+            assert!(!sent.contains(&run), "{path}: part of a key reached the page");
+            assert_eq!(sent.matches("••••").count(), masks, "{path}");
+            let view: serde_json::Value = serde_json::from_str(&sent).unwrap();
+            assert!(view["hash"].is_null(), "{path}: a masked view must never become the source of a save");
+        }
+        // find in files withholds every line of a file that needs masking, so a line alone never shows a key
+        let found = serde_json::to_string(&search(&home, lane, "shop").unwrap()).unwrap();
+        assert!(!found.contains(&run) && found.contains("••••"), "find in files sent part of a key");
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn a_large_valid_utf8_file_cut_inside_a_character_is_still_text() {
         let text = "文".repeat(MAX_SOURCE / 3 + 3);

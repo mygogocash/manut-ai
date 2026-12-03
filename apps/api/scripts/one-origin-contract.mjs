@@ -19,7 +19,8 @@ import { SAMPLES, turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
 //      used twice in any of them (item 143);
 //   5. turning on (docs/turning-on.md, "Turning on for Cohort A"): the committed dev block keeps email sign-in off, and the
 //      dev lines that page gives, added with nothing else, give a Worker that sends a sign-in code through Resend;
-//   6. no environment sets HOOKS_ENABLED, so webhook addresses stay switched off until the owner turns them on (item 109);
+//   6. webhook addresses (items 109 and 192): dev alone turns them on, with the relay on beside them, and staging and
+//      production leave HOOKS_ENABLED unset until the owner turns them on there;
 //   7. real answers (item 102l-4): dev alone turns Buddy's chat on and caps each shop's month at the owner's $100, staging and
 //      production set neither, and no environment holds the model key or the stand-in provider as a var.
 // Nothing leaves this machine: Worker fetches to the internet are refused, but for part 5's one email, which this
@@ -73,12 +74,23 @@ for (const env of [undefined, "dev", "staging", "prod"]) {
   }
   checked++;
 }
-// 6. Webhook addresses (item 109, src/hooks.ts) ship switched off: no environment of the deployed config sets HOOKS_ENABLED,
-// dev included, so every /v1/inbound/hook/<id> answers what a path that does not exist answers until the owner turns them on.
-// Turning them on is then a change to this check too, which the owner makes.
+// 6. Webhook addresses (item 109, src/hooks.ts), turned on in dev only by the owner's decision of 3 Dec 2026 (item 192; the lead
+// asked "turn on webhooks?" and the owner answered "Yes, dev first"). `hooksEnabled` in src/hooks.ts, not `featureFlags`, reads the
+// switch, and it takes exactly the string "1" as on ("on" or "true" would leave every address closed without a word), and only
+// while RELAY_ENABLED is "1" too, since a delivery reaches a Mac only through its relay object. So dev's block sets both: the relay
+// has been on there since 27 Nov 2026 (item 78d), and this check holds it, so a later change to the relay cannot quietly close the
+// addresses. The value is compared as a string: a bare JSON 1 would reach the Worker as a number and read as off. Staging and
+// production leave HOOKS_ENABLED unset, so there every /v1/inbound/hook/<id> answers what a path that does not exist answers until
+// the owner turns webhooks on there, which is then a change to this check too.
 for (const env of [undefined, "dev", "staging", "prod"]) {
-  const api = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true });
-  assert.equal(api.vars?.HOOKS_ENABLED, undefined, `${env ?? "top level"}: HOOKS_ENABLED stays unset until the owner turns webhooks on`);
+  const where = env ?? "top level";
+  const vars = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true }).vars ?? {};
+  if (env === "dev") {
+    assert.equal(vars.HOOKS_ENABLED, "1", `${where}: webhook addresses are on in dev, and only the string "1" turns them on`);
+    assert.equal(vars.RELAY_ENABLED, "1", `${where}: HOOKS_ENABLED opens nothing without the relay, so RELAY_ENABLED must be "1" beside it`);
+  } else {
+    assert.equal(vars.HOOKS_ENABLED, undefined, `${where}: HOOKS_ENABLED stays unset until the owner turns webhooks on here`);
+  }
   checked++;
 }
 
