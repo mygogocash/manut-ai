@@ -362,6 +362,25 @@ describe("Buddy's chat box (item 80)", () => {
     expect(agent.sent()).toEqual(["Attached file (a copy Manut AI saved; open it with your tools): /home/you/.manut/buddy/files/2-receipt.png\n\nwhat is the total?"]);
   });
 
+  it("holds nothing for a later message when a Home send fails after attaching some of its files: a file goes only in the message that names it", async () => {
+    // CodeRabbit on #291 (item 248): no op takes an attached file back. None is needed here, since the attach keeps a copy
+    // and answers the line that names it, and only the message that carries the line hands the file on
+    const { rt, agent } = await open();
+    const store = createStore(rt, { now: () => T0 * 1000, firstRoster: "all" });
+    await store.actions.init();
+    const receipt = { name: "receipt.png", size: 5, kind: "image" as const, attach: "image" as const, url: null, read: async () => "aGVsbG8=" };
+    const moved = { ...receipt, name: "moved.png", read: () => Promise.reject(new Error("the file is not there any more")) };
+    await expect(store.actions.sendTo("buddy", "what is the total?", [receipt, moved])).rejects.toThrow("Couldn't attach moved.png");
+    // the first file was attached, so its copy was kept, and nothing was sent
+    expect(agent.files.map((f) => f.name)).toEqual(["receipt.png"]);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(agent.sent()).toEqual([]);
+    // the next message, from Home or from the chat, goes with its own words and nothing of the failed one
+    await store.actions.sendTo("buddy", "and the tax?");
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(agent.sent()).toEqual(["and the tax?"]);
+  });
+
   it("in the app's store, a box read once follows what the agent lists, and a refused choice says why and changes nothing", async () => {
     const agent = new StandInBuddyHost();
     agent.answer = null;
