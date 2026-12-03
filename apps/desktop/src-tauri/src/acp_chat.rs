@@ -848,9 +848,11 @@ struct Tool {
 }
 
 impl Tool {
-    /// What the call printed now: the text of its content blocks, and when it has none, the agent's `rawOutput` text.
+    /// What the call printed now: the text of its content blocks, and when it has none, the agent's `rawOutput` text. Blank text is
+    /// none, as it is for the end (`command_end` leaves blank output out): a `content` of one newline, or of two empty text blocks
+    /// (which are joined by one), chosen over a `rawOutput` that holds the summary would hide it.
     fn printed(&self) -> &str {
-        if self.content.is_empty() {
+        if self.content.trim().is_empty() {
             &self.raw
         } else {
             &self.content
@@ -2080,6 +2082,30 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         let events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}))).events;
         let out = s(of(&events, "tool.end")[0], "output");
         assert!(out.ends_with(&after) && !out.contains("PRIVATE KEY") && out.len() <= TAIL);
+    }
+
+    /// A `content` of blank text says nothing, as an empty list does: the end leaves blank output out, so choosing it over a
+    /// `rawOutput` that holds the summary would hide the summary from the page. Text that says something is still preferred.
+    #[test]
+    fn a_content_of_blank_text_leaves_the_raw_output_to_the_end() {
+        let said = "      Tests  14 passed (14)\n";
+        let block = |t: &str| json!({"type": "content", "content": {"type": "text", "text": t}});
+        let end_of = |content: Value| {
+            let mut a = opencode_turn();
+            let last = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": content, "rawOutput": {"output": said}});
+            of(&opencode_command(&mut a, "pnpm test", last), "tool.end")[0].clone()
+        };
+        // a lone newline, other blank text, and two empty text blocks (which join into one newline)
+        for blank in [json!([block("\n")]), json!([block("  \n\t")]), json!([block(""), block("")])] {
+            assert_eq!(s(&end_of(blank.clone()), "output"), said, "{blank}");
+        }
+        // a blank content that replaces one that said something, in a later update, leaves the raw output in the same way
+        let mut a = opencode_turn();
+        opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "content": [block("old content")], "rawOutput": {"output": said}}));
+        let events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [block("\n")]}))).events;
+        assert_eq!(s(of(&events, "tool.end")[0], "output"), said);
+        // text that says something is the output, whatever the raw output says
+        assert_eq!(s(&end_of(json!([block("from content")])), "output"), "from content");
     }
 
     /// A call the person denied has the end of a command even when no update of it ever gave its line: its step's start was

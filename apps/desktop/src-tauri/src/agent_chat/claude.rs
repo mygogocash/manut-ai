@@ -1961,6 +1961,28 @@ mod tests {
         assert_eq!(s(&end, "command").len(), COMMAND_MAX);
     }
 
+    /// The line that goes with a step's end is the line the agent ran, which can carry a key (a token in an assignment or a header),
+    /// so it is masked as the output is, whole and then cut: a cut that falls inside a key leaves a part that no masker can tell
+    /// from other text. The page masks the line it keeps once more, which changes nothing in a line that is masked already.
+    #[test]
+    fn a_command_with_a_key_in_it_goes_with_its_end_masked_before_it_is_cut() {
+        // made up, in the shape of a GitHub token (`ghp_` and 36 letters and digits)
+        let key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let end = command_end("t", true, 0, &format!("GITHUB_TOKEN={key} pnpm test"), "", false);
+        let command = s(&end, "command");
+        assert!(!command.contains(key) && !command.contains("ghp_") && command.contains("••••") && command.ends_with("pnpm test"), "{command}");
+        // a line whose cut falls inside the key: twelve of the key's characters stand before the limit, so a cut first would leave
+        // `ghp_abcdefgh` for a masker that wants all 40
+        let before = COMMAND_MAX - 12;
+        let long = format!("{}{key} pnpm test", "# ".repeat(before / 2));
+        assert!(long.chars().take(COMMAND_MAX).collect::<String>().ends_with("ghp_abcdefgh"), "the cut must fall inside the key");
+        let command = s(&command_end("t", true, 0, &long, "", false), "command");
+        assert!(!command.contains("ghp_") && command.contains("••••"), "{}", command.chars().skip(before - 20).collect::<String>());
+        assert!(command.chars().count() <= COMMAND_MAX);
+        // a line with no key in it is as it was, up to the limit
+        assert_eq!(s(&command_end("t", true, 0, "cd /w && pnpm test", "", false), "command"), "cd /w && pnpm test");
+    }
+
     #[test]
     fn a_command_with_no_output_sends_none() {
         let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!("  \n"), false));

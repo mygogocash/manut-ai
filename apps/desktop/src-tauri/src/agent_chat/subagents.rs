@@ -653,13 +653,14 @@ pub(super) fn result_text(block: &Value) -> String {
 pub(super) const COMMAND_MAX: usize = 4 * 1024;
 
 /// The `tool.end` of a step that ran a command. `command` is its whole line (the step's start cut it to one short line),
-/// for the page to tell a test run by; `output` is what it printed, when there was something and it is not the shell's own
-/// refusal, with any key in it hidden before the end of it is cut ([`printed_tail`]); `declined`: the person said no, so the
-/// command never ran.
+/// for the page to tell a test run by, with any key in it hidden before it is cut to `COMMAND_MAX` (the order the output goes
+/// in, for the same reason: a cut inside a key leaves a part that no masker can tell from other text); `output` is what it
+/// printed, when there was something and it is not the shell's own refusal, with any key in it hidden before the end of it is
+/// cut ([`printed_tail`]); `declined`: the person said no, so the command never ran.
 pub(crate) fn command_end(tool_id: &str, ok: bool, ms: u64, command: &str, output: &str, declined: bool) -> Value {
     let mut end = json!({"tool_id": tool_id, "name": "", "ok": ok, "ms": ms});
     if !command.trim().is_empty() {
-        end["command"] = json!(command.chars().take(COMMAND_MAX).collect::<String>());
+        end["command"] = json!(mask_secrets(command).chars().take(COMMAND_MAX).collect::<String>());
     }
     if declined {
         end["declined"] = json!(true);

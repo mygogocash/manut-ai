@@ -768,20 +768,31 @@ describe("a test run's output", () => {
       expect(readTestOutput(prefixed)).toEqual(read("ava-fail"));
     });
 
-    it("gives a test the account whose title is its own, though the title of another test's account begins its name", () => {
+    it("gives a test the lines of an account only when its name could be the mark of that account alone", () => {
       // a test titled `checkout` that threw (ava adds the message to the name on the `✘` line), and one titled `checkout rejects empty carts`
       const account = (title: string, place: string, code: string, said: string[]) => ["  ─", "", `  ${title}`, "", `  ${place}`, "", `    ${code}`, "", ...said, "", `  › file://${place}:5`, ""];
       const threw = account("checkout", "tests/cart.js:3", '3: test("checkout", async () => { throw new Error("Boom"); });', ["  Error: Boom"]);
       const differs = account("checkout rejects empty carts", "tests/cart.js:7", '7: test("checkout rejects empty carts", (t) => { t.is(1, 2); });', ["  Difference (- actual, + expected):", "", "  - 1", "  + 2"]);
       const out = (...marks: string[]) => text("", ...marks.map((m) => `  ✘ [fail]: ${m}`), ...threw, ...differs, "  2 tests failed", "");
-      const read = readTestOutput(out("checkout Boom", "checkout rejects empty carts"));
-      expect(read).toMatchObject({ kind: "failed", names: ["checkout Boom", "checkout rejects empty carts"] });
-      expect(read.kind === "failed" ? read.wrong : null).toEqual([
-        { name: "checkout Boom", lines: ["Error: Boom"] },
-        { name: "checkout rejects empty carts", lines: ["Difference (- actual, + expected):", "- 1", "+ 2"] },
-      ]);
+      const wrongOf = (output: string) => {
+        const read = readTestOutput(output);
+        return read.kind === "failed" ? (read.wrong ?? []) : null;
+      };
+      // `checkout Boom` can be the mark of the first account alone
+      expect(wrongOf(out("checkout Boom", "checkout rejects empty carts"))).toEqual([{ name: "checkout Boom", lines: ["Error: Boom"] }]);
+      // `checkout rejects empty carts` is the second test's title, and also the first's title with the message "rejects empty carts" that it
+      // might have thrown: the name is kept, its lines are not
+      expect(readTestOutput(out("checkout Boom", "checkout rejects empty carts"))).toMatchObject({ names: ["checkout Boom", "checkout rejects empty carts"] });
+      // so for the test that did throw "rejects empty carts", whose mark is the same line as the other's
+      expect(wrongOf(out("checkout rejects empty carts", "checkout rejects empty carts"))).toEqual([]);
       // a name that two titles begin, and no title is, belongs to neither
-      expect(readTestOutput(out("checkout rejects empty carts Boom"))).not.toHaveProperty("wrong");
+      expect(wrongOf(out("checkout rejects empty carts Boom"))).toEqual([]);
+      // a name that no title is or begins has no account
+      expect(wrongOf(out("cart Boom"))).toEqual([]);
+      // one title in two files is one name for two accounts
+      const other = account("checkout", "tests/other.js:3", '3: test("checkout", () => { throw new Error("Other"); });', ["  Error: Other"]);
+      const twice = text("", "  ✘ [fail]: checkout Boom", "  ✘ [fail]: checkout Other", ...threw, ...other, "  2 tests failed", "");
+      expect(wrongOf(twice)).toEqual([]);
     });
 
     it("reads a run of skipped tests alone as no test run, a failed lifecycle function as a failure, and a pass with an uncaught exception as no pass", () => {
@@ -817,6 +828,40 @@ describe("a test run's output", () => {
     it("counts tests and not steps, and names a failed step after its test", () => {
       expect(read("deno-steps")).toEqual({ kind: "passed", passed: 1 });
       expect(read("deno-step-fail")).toMatchObject({ kind: "failed", failed: 1, total: 1, names: ["promptpay > steps that fail > locks the amount into the QR"] });
+    });
+
+    it("reads a run with a flaky test as the pass it is, the flaky one counted among the passes and not beside them", () => {
+      // `--retry 1`: the test failed once and passed on its retry. The footer says `1 flaky` before `1 ignored`, and its `2 passed`
+      // already holds that test: the file has two tests besides the ignored one.
+      expect(read("deno-flaky")).toEqual({ kind: "passed", passed: 2 });
+      expect(read("deno-flaky", false)).toEqual({ kind: "unknown", why: "exit" });
+      // the field in the other places it can stand, with steps counted beside it
+      expect(readTestOutput("ok | 3 passed | 0 failed | 1 flaky (11ms)\n", { runner: "deno" })).toEqual({ kind: "passed", passed: 3 });
+      expect(readTestOutput("ok | 2 passed (1 step) | 0 failed | 1 ignored | 1 flaky (11ms)\n", { runner: "deno" })).toEqual({ kind: "passed", passed: 2 });
+      // and a failed run that has one is still a failure, its total the tests it ran and skipped without the flaky one twice
+      expect(readTestOutput("FAILED | 2 passed | 1 failed | 1 flaky | 1 ignored (11ms)\n", { runner: "deno" })).toEqual({ kind: "failed", failed: 1, total: 4, names: [] });
+    });
+
+    it("reads a test that failed again on its retry as any failure, the `retrying` lines before the report no part of it", () => {
+      const name = "promptpay > locks the amount into the QR";
+      expect(read("deno-retry-fails")).toEqual({
+        kind: "failed",
+        failed: 1,
+        total: 1,
+        names: [name],
+        wrong: [{ name, lines: ["error: AssertionError: Values are not equal.", "[Diff] Actual / Expected", "-   59.00", "+   590.00"] }],
+      });
+    });
+
+    it("names a failed test from a tail that begins at FAILURES and quotes nothing for it: what follows its name there is the summary", () => {
+      // The shell hands on the last 64 KiB, so a long report can lose the ERRORS above it. The lines after a name under FAILURES are the
+      // summary and `error: Test failed`, which are not what the test did wrong.
+      const whole = fixture("deno-fail");
+      const tail = whole.slice(whole.indexOf(" FAILURES "));
+      expect(tail).toContain("FAILED | 1 passed | 1 failed");
+      expect(readTestOutput(tail, { runner: "deno" })).toEqual({ kind: "failed", failed: 1, total: 3, names: ["promptpay > locks the amount into the QR"] });
+      // with the ERRORS in the tail it is quoted from there, once
+      expect(readTestOutput(whole, { runner: "deno" })).toMatchObject({ wrong: [{ name: "promptpay > locks the amount into the QR", lines: expect.arrayContaining(["+   590.00"]) }] });
     });
 
     it("says nothing of tests when all were filtered out or no module was found", () => {
@@ -1003,6 +1048,65 @@ describe("a test run's output", () => {
       // one that failed fails the output, before the canceled run or after it, and the canceled run's own spec is not counted twice
       expect(readTestOutput(`${MOCHA_FAIL}${canceled}`)).toMatchObject({ kind: "failed", failed: 2, total: 6 });
       expect(readTestOutput(`${canceled}${MOCHA_FAIL}`)).toMatchObject({ kind: "failed", failed: 2, total: 6 });
+    });
+
+    /** A run that was cut off: its banner and what the specs that ran printed, and neither the `(Run Finished)` header nor the table. */
+    const cyCutOff = (epilogue: string): string => `${CY_BANNER}${epilogue}`;
+
+    it("never reads a run whose banner no table followed as a pass, whatever its specs printed, with the runner named or not", () => {
+      // a wrapper that handles the process's end and goes on can exit well, so the command's own status is no help
+      const cut = cyCutOff(cyEpilogue(2));
+      for (const runner of [undefined, "cypress"] as const) {
+        expect(readTestOutput(cut, { runner }), String(runner)).toEqual({ kind: "unknown", why: "errors" });
+        expect(readTestOutput(cut, { runner, ok: true }), String(runner)).toEqual({ kind: "unknown", why: "errors" });
+      }
+      // a banner alone is as much a run that did not finish
+      expect(readTestOutput(CY_BANNER, { runner: "cypress" })).toEqual({ kind: "unknown", why: "errors" });
+    });
+
+    it("keeps a mocha run beside a run that was cut off as a run of its own, and a spec that failed before the cut as a failure", () => {
+      const cut = cyCutOff(cyEpilogue(2));
+      // one that passed is no pass of the whole; one that failed fails it, before the cut run or after it
+      expect(readTestOutput(`${MOCHA_PASS}${cut}`)).toEqual({ kind: "unknown", why: "errors" });
+      expect(readTestOutput(`${cut}${MOCHA_PASS}`)).toEqual({ kind: "unknown", why: "errors" });
+      expect(readTestOutput(`${MOCHA_FAIL}${cut}`)).toMatchObject({ kind: "failed", failed: 2, total: 6 });
+      // a spec that failed before the cut is a failure of the run, which its epilogue names
+      const name = "promptpay > locks the amount into the QR";
+      expect(readTestOutput(cyCutOff(CY_EPILOGUE_FAIL))).toMatchObject({ kind: "failed", failed: 1, total: 2, names: [name] });
+    });
+
+    it("reads a run that was cut off before another one began as no pass of the whole, whichever came first", () => {
+      const cut = cyCutOff(cyEpilogue(2));
+      expect(readTestOutput(`${cut}${cyRun(cyEpilogue(3), cyPassed(3))}`)).toEqual({ kind: "unknown", why: "errors" });
+      expect(readTestOutput(`${cyRun(cyEpilogue(3), cyPassed(3))}${cut}`)).toEqual({ kind: "unknown", why: "errors" });
+    });
+
+    it("keeps reading a run whose `(Run Finished)` header came but whose row it cannot read as it did, by the specs' own lines", () => {
+      // Cypress was not run for these tests: a row in a layout it may print some day is no reason to call the run one that was cut off
+      const drift = `${CY_BANNER}${cyEpilogue(2)}${cyTable("    ok  every spec passed                        00:02        2        2        -        -        -  ")}`;
+      expect(readTestOutput(drift)).toEqual({ kind: "passed", passed: 2 });
+    });
+
+    describe("under pnpm --stream, which mixes the lines of the packages that run at once", () => {
+      const prefixed = (pkg: string, output: string): string[] => output.replace(/\n$/, "").split("\n").map((l) => `${pkg} test: ${l}`);
+      /** `into` with the lines `other` put in before its line `at`. */
+      const among = (into: string[], other: string[], at: number): string => `${[...into.slice(0, at), ...other, ...into.slice(at)].join("\n")}\n`;
+      const e2e = prefixed("apps/e2e", cyRun(cyEpilogue(2), cyPassed(2)));
+      // after e2e's banner and before its spec's epilogue, which is where another package's lines can come
+      const epilogueAt = e2e.findIndex((l) => l.endsWith("  promptpay"));
+
+      it("keeps the mocha counts of another package that printed between a Cypress run's banner and its table", () => {
+        expect(epilogueAt).toBeGreaterThan(0);
+        // the api package's five passes stand beside e2e's two, which its own table counts and its epilogue does not count again
+        expect(readTestOutput(among(e2e, prefixed("apps/api", MOCHA_PASS), epilogueAt))).toEqual({ kind: "passed", passed: 7 });
+        // and its failures fail the whole
+        expect(readTestOutput(among(e2e, prefixed("apps/api", MOCHA_FAIL), epilogueAt))).toMatchObject({ kind: "failed", failed: 2, total: 6 });
+      });
+
+      it("follows each package's run on its own: two that run at once are both whole, and one that was cut off is not made whole by another's table", () => {
+        expect(readTestOutput(among(e2e, prefixed("apps/web", cyRun(cyEpilogue(3), cyPassed(3))), epilogueAt))).toEqual({ kind: "passed", passed: 5 });
+        expect(readTestOutput(among(e2e, prefixed("apps/web", cyCutOff(cyEpilogue(3))), epilogueAt))).toEqual({ kind: "unknown", why: "errors" });
+      });
     });
 
     it("reads a table whose tests were all pending as no test run, and a row of a spec in its box as no total", () => {
