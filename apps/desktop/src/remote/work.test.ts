@@ -172,7 +172,8 @@ it("answers status with the device's own grant, the requests served and the chan
   for (const grant of grants) {
     s.levels.set(A, grant);
     const status = await s.send({ t: "status" });
-    expect(status).toMatchObject({ t: "status", grant, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]) });
+    // `compact` says this machine answers a catch-up with a chat's changes when asked (item 278a).
+    expect(status).toMatchObject({ t: "status", grant, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]), compact: true });
     expect(status.requests).toEqual([...REQUESTS]);
   }
   s.levels.set(A, grants[2]);

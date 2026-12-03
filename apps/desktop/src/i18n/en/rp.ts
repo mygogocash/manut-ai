@@ -2,7 +2,7 @@ export const rp = {
   "rp.lead": "This gathers what is wrong on this computer, so you can hand it to your own coding agent or draft an issue. Nothing leaves this Mac unless you choose it.",
   "rp.what": "The report",
   "rp.reading": "Reading this computer…",
-  "rp.never": "It holds versions, which agents are installed and signed in, the last problems and a few switches. It never holds accounts, emails, chats, prompts or file contents, and keys and your home folder are hidden.",
+  "rp.never": "It holds versions, which agents are installed and signed in, the last problems, a few switches and a few counts of how Manut AI started and reloaded on this Mac. It never holds accounts, emails, chats, prompts or file contents, and keys and your home folder are hidden.",
   "rp.copy.title": "Copy",
   "rp.copy.hint": "Put the report on the clipboard.",
   "rp.copied": "Copied",
