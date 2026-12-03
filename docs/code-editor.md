@@ -75,19 +75,19 @@ run by this helper.
 
 ### The first visit to Code (item 167j)
 
-The first visit asks three things on the Code page, one card at a time: a project (Add a folder or item 100b's New
-project), the preferred agent, and how much Kit does alone. Next and Skip move to the next card; Skip all ends the
-visit. Finishing or skipping the last card ends it too. The visit then gives way to item 167g's existing "What should
+The first visit asks four things on the Code page, one card at a time: a project (Add a folder or item 100b's New
+project), the preferred agent, how much Kit does alone and what to see of Kit's work. Next and Skip move to the next card;
+Skip all ends the visit. Finishing or skipping the last card ends it too. The visit then gives way to item 167g's existing "What should
 Kit build?" box wherever the page is empty. Each new card's heading receives keyboard focus. There is no setup modal.
 
 The record (`manut.code.visit`) and preferred project and agent (`manut.code.preferences`) stay in this Mac's local
 storage beside the shop's first-run state. A quit partway through resumes at that card; a completed or skipped visit
-never returns. Settings › Under the hood › Code keeps all three choices available without restarting the visit. Its
+never returns. Settings › Under the hood › Code keeps the first three choices available without restarting the visit. Its
 entry follows Terminal, uses the set's laptop icon, and is also reached by the command palette's Settings › Code row.
 Each card says "You can change this later in Settings". The Code page and side menu share the preferred project's fallback
 after a restart. A folder is added to the Code page's existing list, and New project
 opens its existing panel. Bring over Claude Code and Codex work opens item 101e's existing offer, with its own picks
-and confirmation; opening it does not bring anything over.
+and confirmation; opening it does not bring anything over. Settings holds the fourth as the row "Show the code" (item 251a).
 
 The agent list and each status line reuse Settings › Providers' discovery and wording, including an agent that is
 off, missing or signed out. Reading sign-in checks the active account, including Grok's, before any provider fallback;
@@ -2373,6 +2373,16 @@ refused helper cannot justify starting duplicate work), so the place stays held 
 with its line saying the helper could not be reached when that was the case. Closing the row gives the place back, and a
 Resume asks the helper again. A kept lane whose first turn had already ended holds none, as before the restart.
 
+A Resume that fails partway (item 259b) keeps the place too. Resume clears the pause before it asks the helper, so a helper
+that fails partway leaves the row failed, not paused, and still with its flag: the agent may still be working. The snapshot
+keeps `placeHeld` for such a row (`parseSession` in `app/resume.ts` reads it on a row that ran or one that is `failed` with
+the flag), and the next restart holds its place again, so no waiting lane starts beside it, however many restarts come
+between. That row is not taken up at boot, since a failed row never starts by itself; its place goes back on the same
+proofs as any held place: the person closes it, or presses Restart and the helper then hands the lane back (idle, a
+finished turn replayed, or its turn ending later). A Restart that finds the helper keeps no lane of it starts the
+conversation again with no first turn to end, so that gives the place back as well (`handleAgentEvent`: the agent's first
+event is not the helper's `session.kept`, the same word as an adoption's `KEPT_GONE`).
+
 **Written ahead of the delay.** The snapshot is written a short moment after anything changes. It is also written at once
 (`flushResume` in `app/resume.ts`) when a queued lane's turn comes, before its agent exists and with that lane no longer
 called waiting, and when a waiting lane is closed, so a crash in that moment neither starts a lane a second time nor brings
@@ -3886,7 +3896,7 @@ The Playwright spec is left for CI after the lead commits; no local browser or a
 ## The owner's view of Kit's work (item 251)
 
 The design for row 251 of `docs/plan.md` (issue #225), from item 220's coverage audit (`docs/desktop-coverage.md:348`), written 3 Dec
-2026. It is a design only: nothing here is built yet, and the rows at the end are the order to build it in, one slice each. The top
+2026. It is a design, built one slice at a time: the rows at the end are the order, and the last section says which are built. The top
 of this file sums up the canvas's boards in one line, "A shop owner sees a note and a button; a developer sees the lanes, the diff,
 the tests and the terminal", and the Code board ends on its own, "A shop owner sees only the note on the left. A developer gets the
 diff, the preview and the tests.", which the desktop does not draw until there is an owner's view (`docs/decisions/archive.md:541`).
@@ -4095,3 +4105,34 @@ A developer who wants to see what an owner sees turns "Show the code" off.
 | next | 251f. Asking Kit from Home on Connected (open question 3): Home's Make mode offered on Connected while this Mac has the project and a signed-in agent chosen on Code's first visit, its words starting a lane through `startNextLane` (`src/code/NextStep.tsx:85`) in that project with that agent, and the lane opened in the person's view; Practice's Kit unchanged. Tests: `offeredModes` and `askRoute` with and without the project and the agent, one lane started with exactly the box's words, nothing sent to the API | 251a; the owner's yes (open question 3) | Sonnet |
 | next | 251g. What the host has said of one request, kept as said (`docs/code-editor.md`, "The owner's view of Kit's work", "The one button"): a read-only read of one request by number, `pulls_ready` beside `pulls_board` and `pulls_view` (`src-tauri/src/lib.rs:1162`, `:1170`; `src-tauri/src/pulls.rs`), asked for the fields under "How a request is known to be ready" and answering each as the host says it, a field the answer lacks as unknown and never as none; its call on the page's task host (`src/tasks/host.ts`) and the stand-in; and `src/tasks/pulls.ts` keeping for each request its last such read with the time it was made (`readAt`) and the time the app first saw that head commit with that update time (`headSince`, started again by a new head or a new update time), set only by this read and never by a list or by the note `src/code/Review.tsx` makes of a request it has just opened, and read through the same limit as `readPulls` (once for a request in `PULLS_MAX_AGE`, a failed read not tried again within it). Nothing else changes: `LanePull`'s `checks`, `review` and `conflict` stay as the lists say them, and no screen is drawn from it yet. Tests: a field missing from the answer reads as unknown, and an empty `reviewDecision` is carried as none; `UNKNOWN` mergeability and `UNSTABLE` are carried as the host said them; a skipped check counts as passed as `tasks.rs` counts it; `headSince` holds across reads of one head with one update time, and starts again on a new head and on a new update time with the head unchanged (a head that goes from A to B and back to A between two reads); a note sets no read; a second read inside the limit does not call the host and one outside it does; a request no list shows is read; GitLab's statuses; the Rust tests run in `src-tauri` | 251; the owner's word on Merge (open question 2) | Sonnet |
 | next | 251h. The shell applies the owner's rule to a merge asked from the owner's view (`docs/code-editor.md`, "The one button", "The shell asks the same question again"): `review_ask_merge` takes a mark, the head commit the app judged ready and, when it judged on an empty list of checks, the request's update time as that read said it (`src-tauri/src/lib.rs:1545`; `reviewMerge`, `src/sessions/host.tauri.ts:271`), kept in the merge's plan (`Plan::Merge`, `src-tauri/src/review.rs`), and `ask_merge` refuses a read that shows another head than the mark's, or another update time where the mark has one (`changed`), and a rebase on GitLab, whose merge command has no commit to match (`merge_argv`), with its own word; `run` finds the head and the update time again just before the merge; with the mark `view_argv` also asks GitHub for `reviewDecision` and `statusCheckRollup`, and `read_pull` counts as unable to merge `UNSTABLE`, a failed or pending check, `CHANGES_REQUESTED` and `REVIEW_REQUIRED` (an empty decision counts as none, and `BLOCKED` is refused there as it is today), in both of its reads (`ask_merge`, and `run` just before the merge), each refusal with its own word on the card in the owner's words, in the four dictionaries; a merge without the mark is read exactly as today, and the owner's view passes the mark and the developer's does not. Tests (Rust in `src-tauri`, with the stand-in `gh` that `review.rs`'s tests use, and the page's): each refusal under the mark at the ask and at the Yes (a request that fails after its ask was opened is refused and nothing merges), the same request passing without the mark, a missing field refused under the mark, an empty `reviewDecision` passing with `CLEAN` and refused with `BLOCKED`, an empty list of checks passing under the mark with the head and the update time unchanged, a changed head still refused, a head that went from A to B and back to A (the head the mark's, the update time later) refused at the ask and at the Yes, a push between the button appearing and the ask opening (the shell's read shows another head than the mark's) refused at the ask with nothing asked, a marked GitLab rebase refused with its own word, and the merge command of every other marked case carrying the head (`--match-head-commit` on GitHub for each method, `--sha` on GitLab for merge and squash); the mark passed from the owner's view only, and a switch of view after the ask leaving it as it was; each guard removed once to see its test fail | 251; the owner's word on Merge (open question 2) | Opus |
+
+### Row 251a, built
+
+Built on 3 Dec 2026, with its calls in `docs/decisions/251a-code-view.md`. `src/code/codeView.ts` keeps the choice and
+`src/code/FirstVisit.tsx` offers it. Nothing draws from it yet; the rows after 251a read it through `useCodeView()`.
+
+- **The key.** `manut.code.view` is `owner` or `developer`, in this Mac's local storage beside Code's other choices. It is a view and
+  never a role: it changes what is drawn and nothing that may be done, it is never sent to the API, and approval-core keeps its two
+  roles. `setCodeView` is the one way to set it, and only a person's press calls it.
+- **The default** is open question 1, answered by the owner on 3 Dec 2026 as recommended. The first read that finds no valid choice
+  decides from what this Mac already keeps and writes it at once: the developer's view if there is a session in
+  `manut.sessions.recent` (a terminal counts as one), a project entry in `manut.kit.projects`, or a project or an agent chosen on the
+  first visit in `manut.code.preferences`, and the owner's view otherwise. It reads only this Mac's own storage and never waits on the
+  sessions the shell lists, so a session started after the first read changes nothing. A stored value that is neither view is no
+  choice and is decided over. Where a key could not be read (storage that throws) and no fact was found, nothing is written, since a
+  written default cannot be told from the person's own choice, and the next run decides again; a fact that was found settles it.
+- **The first read** is the first draw of any screen that reads the view. Code's choices read it before they draw a card, so a person
+  new to Code is decided as an owner before the project, agent or level they choose could show them to be a developer. Nothing reads
+  it at the app's start, since nothing else draws from it yet; row 251b, the first to draw it outside these two places, can read it
+  there if its screen must not wait on Code's.
+- **The fourth card and the row.** `VISIT_STEPS` ends in `"view"`, "What do you want to see of Kit's work?", with Kit's note and its
+  one button, or the code too, as two buttons; its hint says that Kit asks first whichever is chosen. A visit kept at the dial goes on
+  to it, and a finished or skipped visit never returns for it. The same choice is the row "Show the code" in Settings › Under the hood
+  › Code, a switch that is off for the owner's view. The visit draws the card; Settings draws the first three cards and the row, never
+  the fourth card, and Settings' search finds the row by its name and its hint. Settings' Code page is an `.st-page` like each Settings
+  page with rows, which is what lets the search hide the cards while it shows only the row.
+- **Tests.** `code/codeView.test.tsx` (the default for each fact and for none, decided once, storage that throws or is missing, a
+  stored value that is no view, the setter and its listeners, the hook), `code/FirstVisit.test.tsx` (the card's order and words, resume,
+  Skip and Skip all, the row's switch, the first read before the first choice, Settings' search finding the row),
+  `settings/search/coverage.test.tsx` (the index holds the row) and `e2e/code-first-visit.spec.ts`. Each guard was removed once and a
+  test failed, and the code was put back after each.

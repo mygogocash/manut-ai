@@ -180,7 +180,8 @@ export function ReportPage() {
 
   const read = useCallback(() => {
     setInput(null);
-    void gather().then(setInput, () => setInput({ app: "", edition: "github", macos: "", chip: "", agents: [], git: { installed: false, version: "" }, errors: [], switches: [], home: "" }));
+    // this page is where a person reads the counters before anything is sent, so it asks for them (a failed gather has none)
+    void gather({ measures: true }).then(setInput, () => setInput({ app: "", edition: "github", macos: "", chip: "", agents: [], git: { installed: false, version: "" }, errors: [], switches: [], home: "", measures: null }));
   }, []);
   useEffect(read, [read]);
   useEffect(() => {

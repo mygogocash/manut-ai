@@ -76,6 +76,7 @@ mod running;
 mod session_files;
 mod sessions;
 mod terminal_scripts;
+mod measures;
 mod report_system;
 mod source_tools;
 mod shop_cache;
@@ -2391,11 +2392,17 @@ pub fn run() {
             })
             .build(),
     );
+    // item 212: a webview's content process ended. A handler of the app's takes the place of Tauri's own, which reloads the
+    // webview, so measures.rs counts main's and then reloads every webview as Tauri did (WebKit tells nobody else; macOS only).
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(measures::on_content_process_end);
     let app = builder
         // The process plugin does the restart that follows an update.
         .plugin(tauri_plugin_process::init())
         // The app's window keeps to the app's own pages and this computer's addresses, frames included (preview.rs)
         .plugin(app_window_guard())
+        // item 212: how often main's page loads again, counted on this computer only (measures.rs)
+        .plugin(measures::plugin())
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             // Close Window goes to the window that has the keyboard, as a request of its own that it takes once, and to no other
@@ -2420,6 +2427,8 @@ pub fn run() {
         // Custom commands need a caller allowlist in addition to Tauri's plugin and origin checks.
         .invoke_handler(move |invoke| app_invoke(invoke, commands))
         .setup(move |app| {
+            // item 212's counters, made before the first page begins to load so that its load is counted (measures.rs)
+            app.manage(Arc::new(measures::Measures::start(user_home().ok().as_deref())));
             // Build the configured main window once, with only the credential-free picker added to all frames.
             design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
@@ -2793,6 +2802,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         gh_accounts,
         source_tools,
         report_system,
+        measures::measures_mark,
+        measures::measures_ask,
+        measures::measures_read,
         tasks_me,
         gh_login_start,
         window_close,

@@ -66,6 +66,8 @@ function world(list: ShopJson[] = [SHOP_A, SHOP_B], opts: { origin?: string; app
     return { host, session, release };
   }
   /** The session the socket's ticket was minted with. */
+  // Every socket in this suite is a FakeSocket its own dial made; FeedSocket is the type the host keeps.
+  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
   const sessionOf = (socket: FeedSocket) => tickets.get((socket as FakeSocket).ticket ?? "");
   return {
     api, shops, route, sockets, start, events, tickets, minting, sessionOf,

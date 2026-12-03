@@ -28,6 +28,8 @@ function fakeTerm() {
 describe("engine-hidden", () => {
   it("finds xterm 6's render service only when it has every member it needs", () => {
     expect(renderServiceOf(fakeTerm().term)).not.toBeNull();
+    // An empty stand-in is the case under test: a terminal with none of the members it looks for.
+    // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
     expect(renderServiceOf({} as Terminal)).toBeNull();
     expect(renderServiceOf({ _core: {} } as unknown as Terminal)).toBeNull();
     for (const drop of ["handleSelectionChanged", "_selectionState", "_needsSelectionRefresh"] as const) {
