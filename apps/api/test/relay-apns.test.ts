@@ -786,25 +786,53 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
     // A new token is a new activity.
     expect(liveArrive({ liveStart: S, liveToken: T, liveSince: now - 50 }, S, U, now)).toEqual({ liveStart: S, liveToken: U, liveSince: now });
     // None handed on where one was held: the app follows a newer activity whose token is still to come, or the old one
-    // ended or was dismissed. The token goes, and the next start is held back as if one had been sent when its activity
-    // began, so no second activity starts: until a token comes, counted from then, or eight hours are over.
+    // ended or was dismissed. The token is kept, held from now: its activity is not updated, nor another one started,
+    // until a token comes or eight hours from now are over.
     const taken = liveArrive({ liveStart: S, liveToken: T, liveSince: now - 50 }, S, null, now);
-    expect(taken).toEqual({ liveStart: S, livePushed: now - 50 });
+    expect(taken).toEqual({ liveStart: S, liveToken: T, liveSince: now - 50, liveHeld: now });
     expect(liveStep(taken, working, now + 10)).toEqual({ fields: taken, push: null });
-    expect(liveArrive(taken, S, U, now + 20)).toEqual({ liveStart: S, liveToken: U, liveSince: now - 50 });
-    // The same token handed again is the same activity, still counted from its start.
+    expect(liveArrive(taken, S, null, now + 10)).toEqual(taken);
+    // A newer token is counted from when it comes, not from the old one's start; the same token again is that
+    // activity again.
+    expect(liveArrive(taken, S, U, now + 20)).toEqual({ liveStart: S, liveToken: U, liveSince: now + 20 });
     expect(liveArrive(taken, S, T, now + 20)).toEqual({ liveStart: S, liveToken: T, liveSince: now - 50 });
-    expect(liveStep(taken, working, now - 50 + LIVE_LIMIT_SECONDS).push).toEqual({ token: S, event: "start", times: {} });
-    // Without a push-to-start token nothing could start one, so nothing is held; and a start still waiting for its
+    // The work's end still ends the old one, and the hold stays for a newer one whose token is still to come.
+    const ended = liveStep(taken, done, now + 30);
+    expect(ended.push).toMatchObject({ token: T, event: "end" });
+    expect(ended.fields).toEqual({ liveStart: S, liveHeld: now, liveSpent: [T] });
+    expect(liveStep(ended.fields, working, now + 40).push).toBeNull();
+    // Without a push-to-start token nothing could start a second one, and the token goes; a start still waiting for its
     // activity's token keeps its own hold.
     expect(liveArrive({ liveToken: T, liveSince: now - 50 }, null, null, now)).toEqual({});
     expect(liveArrive({ liveStart: S, livePushed: now - 50 }, null, null, now)).toEqual({ livePushed: now - 50 });
-    expect(liveArrive({ liveStart: S, liveToken: T, liveSince: now - 50, livePushed: now - 9 }, S, null, now)).toEqual({ liveStart: S, livePushed: now - 9 });
     // A spent start token is not taken again either, and the list of spent tokens stays short.
     expect(liveArrive({ liveSpent: [S] }, S, null, now)).toEqual({ liveSpent: [S] });
     let fields: LiveFields = {};
     for (let i = 0; i < MAX_SPENT_TOKENS + 2; i++) fields = liveStep(liveArrive(fields, null, String(i).padStart(64, "0"), now), done, now).fields;
     expect(fields.liveSpent).toHaveLength(MAX_SPENT_TOKENS);
+  });
+
+  it("holds a token taken away for eight hours from then, not from the old activity's start, and apart from a start's own hold", () => {
+    // The old activity is a minute from its eight hours when the app follows a newer one and takes the old token away.
+    const since = now - LIVE_LIMIT_SECONDS + 60;
+    const taken = liveArrive({ liveStart: S, liveToken: T, liveSince: since }, S, null, now);
+    // Its eight hours end: its token is spent, but the hold stays, so no start doubles the newer one.
+    const past = liveStep(taken, working, now + 120);
+    expect(past).toEqual({ fields: { liveStart: S, liveHeld: now, liveSpent: [T] }, push: null });
+    // The newer one's token comes after the old deadline: counted from when it comes, it is updated, not expired.
+    const newer = liveArrive(past.fields, S, U, now + 180);
+    expect(newer).toEqual({ liveStart: S, liveToken: U, liveSince: now + 180, liveSpent: [T] });
+    expect(liveStep(newer, working, now + 240).push).toEqual({ token: U, event: "update", times: { staleAt: now + 240 + 900 } });
+    // With no token, the hold ends eight hours after the token was taken away, and only then may a start go.
+    expect(liveStep(past.fields, working, now + LIVE_LIMIT_SECONDS - 1).push).toBeNull();
+    expect(liveStep(past.fields, working, now + LIVE_LIMIT_SECONDS).push).toEqual({ token: S, event: "start", times: {} });
+    // A start whose token came before its failure was settled, and whose activity was then dismissed: settling the
+    // start ends the start's own hold, never the hold of the token taken away.
+    const started = liveStep({ liveStart: S }, working, now);
+    const dismissed = liveArrive(liveArrive(started.fields, S, T, now + 5), S, null, now + 10);
+    const settled = liveMissed(dismissed, started.push!, "failed", now);
+    expect(settled).toEqual({ liveStart: S, liveToken: T, liveSince: now, liveHeld: now + 10 });
+    expect(liveStep(settled, working, now + 20).push).toBeNull();
   });
 
   it("forgets a token APNs says is gone", () => {
@@ -856,7 +884,7 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
       expect(liveDispatch(end, D, changed, now)).toBe(end);
     }
     // The activity token taken away or replaced: no update to it, while a start for the same registration still goes.
-    for (const taken of [{ pushToken: D, liveStart: S, livePushed: now - 50 }, { ...device, liveToken: U }]) {
+    for (const taken of [{ pushToken: D, liveStart: S, livePushed: now - 50 }, { ...device, liveToken: U }, { ...device, liveHeld: now - 5 }]) {
       expect(liveDispatch(update, D, taken, now)).toBeNull();
       expect(liveDispatch(start, D, taken, now)).toBe(start);
     }
@@ -1198,13 +1226,16 @@ describe("the Live Activity through the relay", () => {
     await settle(mac, phone.device);
     expect(mine()).toHaveLength(0);
     const held = (await stored(host.hostID)).devices![phone.device]!;
-    expect(held).toMatchObject({ liveStart: start, livePushed: since });
-    expect(held.liveToken).toBeUndefined();
-    // The newer one's token comes: it is the activity updated from then on, counted from the held time.
+    expect(held).toMatchObject({ liveStart: start, liveToken: old, liveSince: since });
+    expect(held.liveHeld).toBeGreaterThan(nowSeconds() - 5);
+    expect(held.livePushed).toBeUndefined();
+    // The newer one's token comes: it is the activity updated from then on, counted from when it came.
+    const before = nowSeconds();
     await giveLive(mac, phone.device, token, { start, activity: replacement });
     const kept = (await stored(host.hostID)).devices![phone.device]!;
-    expect(kept).toMatchObject({ liveToken: replacement, liveSince: since });
-    expect(kept.livePushed).toBeUndefined();
+    expect(kept).toMatchObject({ liveToken: replacement });
+    expect(kept.liveSince).toBeGreaterThanOrEqual(before);
+    expect(kept.liveHeld).toBeUndefined();
     mac.send({ t: "activity", v: 1, needsYou: 1, working: 2 });
     await vi.waitFor(() => expect(mine()).toHaveLength(1));
     expect(mine()[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${replacement}`);
