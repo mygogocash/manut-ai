@@ -750,3 +750,67 @@ describe("in every language", () => {
     }
   });
 });
+
+// Link a shop to your account (OwnerCodePane.tsx, ownerCode.ts): which of the page's states offer the code, and who is told why they
+// see no shop. The section's own states are OwnerCodePane.test.tsx's. It has hooks, so these draw the page with react-dom/server only.
+describe("the link code on the page", () => {
+  const apple = { email: false, practice: false };
+  const email = { email: true, practice: false };
+  const noShop = (over: Partial<PeopleProps> = {}) => props({ state: { kind: "unavailable", code: "no_shop", message: "x" }, link: apple, ...over });
+  const here = (html: string) => html.includes('data-testid="people-code"');
+  const only = helperShopWords({ name: "Ran Pa Noi", owner: "Noi" });
+
+  it("is last on a shop's page, in the words for another shop, with no explanation of a missing shop", () => {
+    const html = view(props({ link: email }));
+    expect(here(html)).toBe(true);
+    expect(html.indexOf('data-testid="people-code"')).toBeGreaterThan(html.indexOf('data-testid="people-safety"'));
+    expect(words(html)).toContain(t("linkcode.leadMore"));
+    expect(words(html)).not.toContain(t("linkcode.whyEmail"));
+  });
+
+  it("is on the page of a shop the person only helps at, below the line that says so", () => {
+    const html = view(props({ only, link: apple }));
+    expect(words(html)).toContain(only);
+    expect(here(html)).toBe(true);
+    expect(html.indexOf('data-testid="people-code"')).toBeGreaterThan(html.indexOf('data-testid="people-only"'));
+  });
+
+  it("is on the page of a person in no shop, and tells a person who signed in by email why they see none", () => {
+    const withEmail = words(view(noShop({ link: email })));
+    expect(withEmail).toContain(t("people.err.noShop"));
+    expect(withEmail).toContain(t("linkcode.whyEmail"));
+    expect(withEmail).toContain(t("linkcode.lead"));
+    expect(withEmail).not.toContain(t("linkcode.leadMore"));
+    // an Apple sign-in is not an email's: it is offered the code without that explanation
+    const withApple = words(view(noShop()));
+    expect(withApple).toContain(t("linkcode.lead"));
+    expect(withApple).not.toContain(t("linkcode.whyEmail"));
+  });
+
+  it("is not drawn while the list loads or when the list could not be read, where a retry is what the person needs", () => {
+    expect(here(view(props({ state: LOADING, link: email })))).toBe(false);
+    expect(here(view(props({ state: { kind: "unavailable", code: "unavailable", message: "x" }, link: email })))).toBe(false);
+  });
+
+  it("is not drawn where the page gives no link, as the page's other tests draw it", () => {
+    expect(here(view(props()))).toBe(false);
+    expect(here(view(props({ only })))).toBe(false);
+    expect(here(view(noShop({ link: undefined })))).toBe(false);
+  });
+
+  it("says in Practice that the code is pretend", () => {
+    expect(words(view(props({ link: { email: false, practice: true } })))).toContain(t("linkcode.practice"));
+    expect(words(view(props({ link: apple })))).not.toContain(t("linkcode.practice"));
+  });
+
+  it("is drawn in every language with no key missing and no slot left open", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      for (const [n, p] of [props({ link: email }), props({ only, link: apple }), noShop({ link: email }), noShop()].entries()) {
+        const html = words(view(p));
+        expect(html, `${lang} state ${n}`).not.toMatch(/\{\w+\}|undefined|\[object/);
+        expect(html, `${lang} state ${n}`).toContain(DICT[lang]["linkcode.title"]);
+      }
+    }
+  });
+});

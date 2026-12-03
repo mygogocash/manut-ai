@@ -1,0 +1,157 @@
+// The owner's link code on Settings › People (docs/several-shops.md, "What links an owner's account to a pilot shop"), without the
+// screen: asking for the code, how long it stays on the screen, and what is left once it ends. OwnerCodePane.tsx draws it.
+//
+// What it asks goes through a `CodeMaker`: the runtime this page runs, through its `shops.ownerCode` op. Connected's asks the API
+// with the person's sign-in; Practice's gives a pretend code and sends nothing.
+//
+// The code is a credential until it ends: whoever gets it can ask the operator to link a shop to the account that made it. The
+// rules this module keeps, each with a test that fails without it:
+// - The code is held in one place, the `showing` state, and nowhere else: not the store (which is partly saved for a restart), not
+//   storage, not a log, not an address and not the words of an error. Every other state holds none, so "gone" is gone and never
+//   only hidden.
+// - A code is on the screen while it lasts and no longer: until the API's end time, and never past the 15 minutes the API gives a
+//   code, whatever this computer's clock makes of that time (`codeEndsAt`). At the end the state becomes `ended` and the code is
+//   dropped, by a timer and, for a window the system slowed or put to sleep, by `check`, which the screen's clock calls.
+// - One request at a time, and a new request drops the code on the screen first: what is shown is only ever the newest answer,
+//   since a new code replaces the last one on the API.
+// - Putting it away (`done`) and leaving the page (`dispose`) drop the code, and an answer still on its way is never shown.
+import { dayTime } from "../app/time";
+import { t } from "../i18n";
+import { isBridgeError } from "../lib/protocol";
+import type { SignInState } from "../runtime/http/session";
+import { OWNER_CODE_LIFE_MS } from "../runtime/ownerCode";
+
+/** Whether the person signed in with a code sent to their email: that sign-in's tenant is `email:` and a hash of the address
+ *  (docs/sign-in-options.md), and Apple's is `apple:` and the account's subject. Settings › Developer words the row the same way. */
+export const signedInByEmail = (signIn: SignInState | null): boolean => signIn?.kind === "signed_in" && signIn.tenant.startsWith("email:");
+
+/** What the page needs from a runtime: ask for a code, or throw its refusal (`{ code, message }`). */
+export interface CodeMaker {
+  ask(): Promise<{ code: string; expiresAt: number }>;
+}
+
+/** What the section is showing. Only `showing` holds the code. */
+export type OwnerCodeState =
+  /** nothing asked yet, or the code put away */
+  | { kind: "idle" }
+  /** a request is on its way */
+  | { kind: "asking" }
+  /** the code, and when it stops being shown (ms since the epoch) */
+  | { kind: "showing"; code: string; endsAt: number }
+  /** the code ended: nothing of it is kept */
+  | { kind: "ended" }
+  /** the runtime did not give a code: its refusal's code, and its own words for a code the page has none for */
+  | { kind: "failed"; code: string; message: string };
+
+const IDLE: OwnerCodeState = { kind: "idle" };
+
+/** When a code received at `receivedAt` (ms) stops being shown: when the API says it ends (`expiresAt`, seconds), and never later
+ *  than the 15 minutes the API gives a code. A clock that runs behind cannot keep a code on the screen after it has ended on the
+ *  API; one that runs ahead only ends it sooner, which is safe, since the person asks again. */
+export function codeEndsAt(receivedAt: number, expiresAt: number): number {
+  return Math.min(expiresAt * 1000, receivedAt + OWNER_CODE_LIFE_MS);
+}
+
+/** The flow's state and what it does, outside React: `useSyncExternalStore` reads `get` and `subscribe`, and a test drives it with a
+ *  fake maker and a fake clock. Every method is safe to call at any time: one that does not apply does nothing. */
+export class OwnerCodeFlow {
+  private state: OwnerCodeState = IDLE;
+  private readonly listeners = new Set<() => void>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Counts the asks and the dropped ones, so the answer to an ask that was put away is never shown. */
+  private round = 0;
+
+  constructor(
+    private readonly maker: CodeMaker,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** The state as of now; the same object until something changes. An arrow, so it can be handed to React as it is. */
+  readonly get = (): OwnerCodeState => this.state;
+
+  readonly subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  /** Get a code, or Get a new code: drops the code on the screen, asks once, and shows the answer until it ends. */
+  readonly ask = async (): Promise<void> => {
+    if (this.state.kind === "asking") return;
+    this.drop();
+    const mine = ++this.round;
+    this.set({ kind: "asking" });
+    try {
+      const { code, expiresAt } = await this.maker.ask();
+      if (mine !== this.round) return;
+      const endsAt = codeEndsAt(this.now(), expiresAt);
+      // An end that has already passed (a clock far ahead of the API's) is never shown, not even for a moment.
+      if (endsAt <= this.now()) return this.set({ kind: "ended" });
+      this.set({ kind: "showing", code, endsAt });
+      this.check();
+    } catch (e) {
+      if (mine !== this.round) return;
+      this.set({ kind: "failed", code: isBridgeError(e) ? e.code : "internal", message: isBridgeError(e) && typeof e.message === "string" ? e.message : "" });
+    }
+  };
+
+  /** Ends the code if its time has come, and otherwise waits out what is left with the one timer there is. The timer calls it, and
+   *  so does the screen's clock, since a window the system slowed or put to sleep may have run the timer late, and a timer may
+   *  fire a moment before the clock agrees. */
+  readonly check = (): void => {
+    const s = this.state;
+    if (s.kind !== "showing") return;
+    this.drop();
+    const left = s.endsAt - this.now();
+    if (left > 0) {
+      this.timer = setTimeout(this.check, left);
+      return;
+    }
+    this.set({ kind: "ended" });
+  };
+
+  /** Done: puts the code away before it ends. An answer still on its way is not shown. */
+  readonly done = (): void => {
+    this.drop();
+    this.round++;
+    this.set(IDLE);
+  };
+
+  /** The page was left: nothing of the code is kept, and an answer still on its way is not shown. No one is told, since no one is
+   *  looking; and the flow stays usable, since a page can be mounted again (React's checks mount, leave and mount a page once). */
+  readonly dispose = (): void => {
+    this.drop();
+    this.round++;
+    this.state = IDLE;
+  };
+
+  private drop(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private set(next: OwnerCodeState): void {
+    this.state = next;
+    for (const fn of [...this.listeners]) fn();
+  }
+}
+
+// ---- the words ---------------------------------------------------------------------------------------------------------------------
+
+/** How long the code has left, as a quiet line says it: "14 minutes left", and in its last minute "Less than a minute left". Minutes
+ *  are rounded up, so a code just made reads 15 and not 14, and "2 minutes left" holds until a single minute is left, which the last
+ *  line takes: no line ever says "1 minute", so none of the dictionaries needs a singular. */
+export function leftWords(msLeft: number): string {
+  const minutes = Math.ceil(msLeft / 60_000);
+  return minutes <= 1 ? t("linkcode.left.soon") : t("linkcode.left.many", { n: minutes });
+}
+
+/** When the code ends, as the screen says it: "It works once, and it ends at 14:20." */
+export const endsWords = (endsAt: number, now: number): string => t("linkcode.ends", { time: dayTime(endsAt, now) });
+
+/** What a refusal says, by its code, in the page's words. A code the page has no words for is said in the runtime's own. */
+export function failureWords(code: string, message: string): string {
+  if (code === "signed_out") return t("rt.signedOut");
+  if (code === "offline") return t("rt.offline");
+  if (code === "unavailable") return t("linkcode.fail.unavailable");
+  return message || t("linkcode.failed");
+}
