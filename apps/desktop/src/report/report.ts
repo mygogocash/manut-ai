@@ -31,7 +31,8 @@ export interface ReportInput {
   switches: { label: string; on: boolean }[];
   /** The person's home folder, replaced by `~` wherever it appears. */
   home: string;
-  /** Item 212's counters, kept on this computer only (src/measures/): numbers, never a name. Absent or null where none are kept. */
+  /** Item 212's counters, kept on this computer only (src/measures/): numbers, never a name. Absent: not part of this report, which
+   *  is what the report a paired phone is sent is (it is not looked at on this Mac first). null: asked for, and none are kept. */
   measures?: MeasuresSnapshot | null;
 }
 
@@ -76,9 +77,11 @@ function startOf(p: MeasuresPage, first: boolean): string {
 }
 
 /** Item 212's counters as report lines, all numbers and fixed words (src/measures/, docs/session-core-rust.md). They are the
- *  person's own, kept on this computer only; they are in the report, which they read before it goes anywhere. */
+ *  person's own, kept on this computer only; they are in the report they read before it goes anywhere, and in no other: none
+ *  given (`undefined`) is no lines at all, and none kept (`null`) is a line that says so. */
 export function measuresLines(m: MeasuresSnapshot | null | undefined): string[] {
-  if (!m) return ["Measures: not kept in this build"];
+  if (m === undefined) return [];
+  if (m === null) return ["Measures: not kept in this build"];
   const out = [`Measures (kept on this computer only, counted since ${stamp(m.since)}):`];
   const now = m.launches[m.launches.length - 1];
   if (!now) return out;
@@ -120,8 +123,11 @@ export function buildReport(i: ReportInput): string {
   out.push("Switches:");
   for (const s of i.switches) out.push(`- ${clean(s.label, home).slice(0, 60)}: ${s.on ? "on" : "off"}`);
   out.push("");
-  for (const line of measuresLines(i.measures)) out.push(clean(line, home));
-  out.push("");
+  const counters = measuresLines(i.measures);
+  if (counters.length) {
+    for (const line of counters) out.push(clean(line, home));
+    out.push("");
+  }
   const errors = i.errors.slice(0, MAX_ERRORS);
   out.push(errors.length ? `Last problems (newest first, ${errors.length}):` : "Last problems: none since this run started");
   for (const e of errors) out.push(`- ${stamp(e.at)} ${clean(e.source, home).slice(0, 12)}: ${clean(e.text, home).slice(0, 200)}`);

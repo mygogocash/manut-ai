@@ -188,8 +188,18 @@ describe("the counters in the report (item 212)", () => {
 
   it("says plainly when no counters are kept, as a plain browser has none", () => {
     expect(measuresLines(null)).toEqual(["Measures: not kept in this build"]);
-    expect(measuresLines(undefined)).toEqual(["Measures: not kept in this build"]);
-    expect(buildReport(base())).toContain("Measures: not kept in this build");
+    expect(buildReport(base({ measures: null }))).toContain("Measures: not kept in this build");
+  });
+
+  it("leaves the section out whole when none were given, as in the report a paired phone is sent, and leaves no gap in its place", () => {
+    expect(measuresLines(undefined)).toEqual([]);
+    const without = buildReport(base());
+    expect(without).not.toContain("Measures");
+    expect(without).not.toMatch(/\n\n\n/);
+    // the lines around it stay where they were
+    expect(without.indexOf("Last problems")).toBeGreaterThan(without.indexOf("- Automatically pull: off"));
+    // and a report built with them has the same number of blank lines around the section as one built without
+    expect(buildReport(base({ measures: reading() })).split("\n\n").length).toBe(without.split("\n\n").length + 1);
   });
 
   it("puts them in the report between the switches and the last problems", () => {

@@ -76,7 +76,8 @@ async function everyCounter() {
   personAnswered("agent:1", "r1");
   personAnswered("agent:1", "r2");
   personAnswered("agent:1", "r3");
-  const report = buildReport(await gather());
+  // as Report a problem's page gathers it, the one place that asks for the counters
+  const report = buildReport(await gather({ measures: true }));
   // the tells are not awaited by their callers: let them finish
   await new Promise((r) => setTimeout(r, 0));
   return report;
@@ -93,6 +94,22 @@ describe("no counter leaves the computer", () => {
     // it did all of it: the counters are in the report the person reads
     expect(report).toContain("- Asks you answered that Kit's dial was never given: 2; its rules would have allowed 1 and refused 1 by themselves");
     expect(shell.calls.length).toBeGreaterThan(5);
+  });
+
+  // The report a paired phone with Manage access is sent (remote/state.ts) comes from the same builder and is not looked at on this Mac
+  // first, so a counter in it would leave the computer unread. It is gathered with no asking: nothing is read for it, and nothing of
+  // the counters is in what it says, whatever the shell holds.
+  it("puts no counter in the report a paired phone is sent, and reads none for it", async () => {
+    const shell = new RecordingShell();
+    shell.answer = (c) => (c === "measures_read" ? reading : undefined);
+    setMeasures(shell);
+    await everyCounter();
+    const reads = () => shell.calls.filter((c) => c.command === "measures_read").length;
+    const before = reads();
+    expect(before).toBeGreaterThan(0);
+    const forAPhone = buildReport(await gather());
+    expect(reads()).toBe(before);
+    expect(forAPhone).not.toMatch(/Measures|page loaded again|content process ended|Kit's dial/);
   });
 
   it("gives the shell only its three commands, each carrying numbers and fixed words and nothing else", async () => {
@@ -181,5 +198,26 @@ describe("the page's counters hold nothing that could reach out", () => {
     const shell = code.find((c) => c.f === "shell.ts")!.text;
     const commands = [...shell.matchAll(/invoke\(\s*"([^"]+)"/g)].map((m) => m[1]);
     expect(commands.sort()).toEqual(["measures_ask", "measures_mark", "measures_read"]);
+  });
+});
+
+// The other half of the phone's report: which code gathers it. A call of `gather` anywhere in the remote code that asks for the
+// counters would send them to a paired phone, so none may name them, and the call that makes the phone's report must still be there.
+describe("the report a paired phone is sent is gathered without the counters", () => {
+  const remote = fileURLToPath(new URL("../remote", import.meta.url));
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
+  const calls = walk(remote)
+    .filter((f) => /\.tsx?$/.test(f) && !/\.test\.|\/testkit\//.test(f))
+    .flatMap((f) => {
+      const text = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+      return [...text.matchAll(/\bgather\(([^)]*)\)/g)].map((m) => ({ f: f.slice(remote.length + 1), args: m[1]! }));
+    });
+
+  it("still has the call that gathers the phone's report", () => {
+    expect(calls.map((c) => c.f)).toContain("state.ts");
+  });
+
+  it("names the counters in no call of gather in the remote code", () => {
+    for (const c of calls) expect([c.f, /measures/.test(c.args)]).toEqual([c.f, false]);
   });
 });

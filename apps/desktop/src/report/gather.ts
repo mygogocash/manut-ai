@@ -49,14 +49,17 @@ function switches(): { label: string; on: boolean }[] {
   ];
 }
 
-/** Everything the report is built from, read now. Agent versions are read one at a time (each starts a program). */
-export async function gather(): Promise<ReportInput> {
+/** Everything the report is built from, read now. Agent versions are read one at a time (each starts a program). Item 212's counters
+ *  are kept on this computer only, so they are read only for a caller that says `measures`, and the one that does is Report a
+ *  problem's page, where the person reads the report before anything is sent. The report a paired phone is sent (remote/state.ts) is
+ *  not looked at on this Mac first, so it is gathered without them, and a new caller leaves them out unless it asks. */
+export async function gather(opts: { measures?: boolean } = {}): Promise<ReportInput> {
   const host = getHost();
   const [facts, tools, measures] = await Promise.all([
     systemFacts().catch(() => ({ app: "", macos: "", chip: "" })),
     host.sourceTools?.().catch(() => null) ?? Promise.resolve(null),
-    // item 212's counters: read from the shell only, and null where none are kept
-    getMeasures().read().catch(() => null),
+    // item 212's counters: read from the shell only, null where none are kept, and not read at all unless asked for
+    opts.measures ? getMeasures().read().catch(() => null) : Promise.resolve(undefined),
   ]);
   await reloadAccounts().catch(() => undefined);
   const acc = accountsNow();
@@ -88,6 +91,6 @@ export async function gather(): Promise<ReportInput> {
     errors: recentErrors(),
     switches: switches(),
     home: getSessions().getState().home ?? "",
-    measures,
+    ...(measures === undefined ? {} : { measures }),
   };
 }
