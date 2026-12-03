@@ -2,7 +2,6 @@ import type { dev as en } from "../en/dev";
 
 export const dev: Record<keyof typeof en, string> = {
   "dev.runtime": "런타임",
-  "dev.runtimeHint": "연습은 앱 안의 데모 팀으로 돌아가며 실제 가게 데이터를 보여 주지 않아요. 연결은 Manut AI API에서 한 가게의 작업을 읽고 나를 기다리는 요청에 답해요. 그 밖에는 아무것도 바꾸지 않아요.",
   "dev.practice": "연습",
   "dev.connected": "연결",
   "dev.origin": "API 주소",
@@ -16,6 +15,8 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.restart": "다시 시작해서 적용",
   "dev.secondWindow": "레인과 터미널을 별도의 창에서",
   "dev.secondWindowHint": "이 Mac에서 확인을 마칠 때까지 꺼져 있습니다. 켜면 레인의 더보기 메뉴와 머리글, 팔레트, 터미널 메뉴에 '별도의 창에서 열기'가 나타나고, 키보드에서 키를 정할 수 있습니다.",
+  "dev.appServers": "Manut AI 자체 MCP 서버",
+  "dev.appServersHint": "기본값은 꺼짐이에요. 켜면 설정 › MCP와 스킬에 서버를 추가, 변경, 켜고 끄기, 삭제할 수 있는 목록이 나타나요. 아직 어떤 에이전트도 받지 않으니, 목록을 시험해 볼 때가 아니면 꺼 두세요.",
   "dev.restartHint": "앱은 시작할 때 런타임을 정해요. 다시 시작하면 앱에서 실행 중인 터미널과 코딩 세션이 멈춰요.",
   "dev.signInTitle": "로그인",
   "dev.signInHint": "앱이 직접 Apple에 물어볼 수 있을 때까지는 ID 토큰과 그 토큰을 만들 때 쓴 nonce를 붙여 넣으세요.",
@@ -63,7 +64,7 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.mail.ended": "이 코드는 끝났어요. 새 코드를 받으세요.",
   "dev.mail.wait": "이 주소로 보낸 코드가 너무 많아요. {time} 뒤에 다시 해 보세요.",
   "dev.mail.badAddress": "name@example.com처럼 이메일 주소를 입력하세요.",
-  "dev.mail.fail.not_configured": "이메일 로그인은 아직 켜져 있지 않아요. 지금은 위의 연습을 쓰거나 아래에서 Apple로 로그인하세요.",
+  "dev.mail.fail.not_configured": "이메일 로그인은 아직 켜져 있지 않아요. 지금은 설정 › 개발자에서 연습을 선택하세요.",
   "dev.mail.fail.invalid_request": "API가 그 주소나 코드를 받아들이지 않았어요. 확인하고 다시 해 보세요.",
   "dev.mail.min.one": "1분",
   "dev.mail.min.many": "{n}분",

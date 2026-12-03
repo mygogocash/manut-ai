@@ -58,13 +58,27 @@ writer does the Thai.
 
 ## The desktop
 
-Settings › Developer has the screen for codes by email (`apps/desktop/src/settings/EmailSignIn.tsx`, its rules in
-`emailFlow.ts`, and the two calls `requestCode` and `signInWithCode` in `src/runtime/http/session.ts`). It is built, and
-it says "not on yet" wherever the API has the sign-in off, which is every environment today. What a person sees:
+One screen takes the codes by email (`apps/desktop/src/settings/EmailSignIn.tsx`, its rules in `emailFlow.ts`, and the two
+calls `requestCode` and `signInWithCode` in `src/runtime/http/session.ts`), and since item 231 it is drawn in three places:
+the first run's Welcome, Settings › General and Settings › Developer. It is built, and it says "not on yet" wherever the API
+has the sign-in off, which is every environment today. What a person sees:
 
-- **Where.** Under Sign-in, above Apple's rows (the identity token and its nonce), which are as they were. Practice has no
-  API, so it shows only this, on a pretend code (below). The first run does not sign in at all (its Welcome says signing in
-  comes later), so it has no screen for this; the web's join page has its own (`docs/people.md`, "Invites").
+- **Where.** The same component in each, not a copy (`src/settings/SignInPanel.tsx` draws it for Welcome and General;
+  Developer draws it itself, with Apple's rows):
+  - the first run's Welcome, in the Connected card, beside the Practice card. Each card says in one line what it means for
+    the shop ("A sample shop to try the app on this computer" and "Your real shop"), in the words Settings › General and
+    Settings › Developer's Runtime rows use;
+  - Settings › General, in a Sign in group between Your shop and Account, which marks the one running ("On now");
+  - Settings › Developer, under Sign-in, above Apple's rows (the identity token and its nonce), which are as they were.
+
+  The real screen is drawn only where the app started on a Connected API address, the rule the Account group already
+  follows. A fresh install runs Practice and has no address (none is built in: it is typed in Settings › Developer, and the
+  app restarts), so there Welcome and General say in one line that signing in is not set up on this computer, and send
+  nothing. They do not draw Developer's pretend flow, because an owner who "signed in" there would be signed in to nothing.
+  An address saved but not yet started shows the restart row Developer has. Where the app runs Connected, Welcome leaves the
+  Practice card out, since its button would not lead to Practice; the one button to go on is in the Connected card, and
+  signing in is not a step the first run waits for, so a person can go on and sign in later in General. The web's join page
+  has its own screen (`docs/people.md`, "Invites").
 - **Type an email, then Send code.** The address is read as the API reads it (trimmed, lower-cased), and a box that holds
   no address says so before anything is asked. The code box then takes six digits: typed, pasted (a paste of the whole line
   from the email is read as the six digits in it), or filled in by the system's one-time-code autofill where the webview
@@ -75,18 +89,25 @@ it says "not on yet" wherever the API has the sign-in off, which is every enviro
 - **Each answer has its words.** A wrong code says how many tries are left, and the fifth ends it. A code that has ended says
   to ask for a new one. Too many codes says "Try again in 3 minutes", in hours when the wait is long. Offline, and the API
   not answering, say so. The API's own `invalid_request` says it did not accept that address or code. And the API having it
-  off says "Signing in by email isn't on yet. For now, use Practice above, or sign in with Apple below." No answer shows the
-  code, and the words name the address only where the person typed it.
+  off says "Signing in by email isn't on yet. For now, choose Practice in Settings › Developer." The same screen is now in
+  three places, and this answer comes only from a real API, so only where the app runs Connected: Welcome has no Practice
+  card then and General no switch for it. The words say where the choice is made, and never "above" or "below". No answer
+  shows the code, and the words name the address only where the person typed it.
 - **Signed in.** The row reads "Signed in by email", not the tenant, which is `email:` and a hash of the address. The
   session is kept in the one keychain item and refreshed as an Apple sign-in's is, with its shop sessions. Neither the code
   nor the address is kept, logged or put in an error or an address.
 - **Two identities, as decided** (`docs/decisions.md`, 24 Nov 2026). The desktop does not join an email sign-in to an Apple
   one. An owner whose shop is linked to their Apple account, and who signs in by email with the same address, is a person
-  in no shop: the app shows their own empty tenant, as before shops (`docs/several-shops.md`), and no screen says why. A
-  helper invited by that address opens the shop with either sign-in, the second arriving as a new device to the owner.
-- **Practice.** The same screens on a pretend code, so they can be tried. It says "Practice: your code is 123456. No email
-  was sent." and counts as the API does: a code works for ten minutes, a new one waits a minute, and five wrong tries end
-  it. "Signed in" there is on the screen only. Nothing is sent or kept, and the module that answers has no network in it.
+  in no shop: the app shows their own empty tenant, as before shops (`docs/several-shops.md`), and Settings › People says
+  why (item 230): each way of signing in is its own account, so a shop linked to Apple does not show under email. The same
+  page offers them the owner's link code, which names the account that asked for it: an operator who enters it links that
+  email sign-in to a shop, and for a shop already linked to the Apple account the operator unlinks that one first, as a shop
+  has one linked owner account at a time (`docs/several-shops.md`). A helper invited by that address opens the shop with
+  either sign-in, the second arriving as a new device to the owner.
+- **Practice.** Settings › Developer draws the same screens on a pretend code, so they can be tried (Welcome and General do
+  not: see Where). It says "Practice: your code is 123456. No email was sent." and counts as the API does: a code works for
+  ten minutes, a new one waits a minute, and five wrong tries end it. "Signed in" there is on the screen only. Nothing is
+  sent or kept, and the module that answers has no network in it.
 
 ## What needs the owner
 
@@ -96,6 +117,9 @@ it says "not on yet" wherever the API has the sign-in off, which is every enviro
   which is what Sign in with Apple needs.
 - For codes by email, which are built and off: the owner's yes to turn them on, a Resend account and its plan, and a
   domain to send from, verified in Resend (the sender's name and address are what owners see).
+- An API address a build starts on. None is built in, so an owner signs in from Welcome or General only where an address
+  was first saved in Settings › Developer; on a fresh install they say signing in is not set up and offer Practice. Whether
+  a release carries the shop's address, and which, is a call for the owner and the lead (`docs/decisions/231-sign-in-where.md`).
 - For LINE Login: resuming LINE work, and a LINE Login channel.
 
 ## Sources

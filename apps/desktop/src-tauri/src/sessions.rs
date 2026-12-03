@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 
 use crate::acp_agents::{self, AcpEntry};
@@ -1180,7 +1180,9 @@ impl Sessions {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("not a folder: {}", cwd.display()));
         }
-        let pair = native_pty_system().openpty(clamp_size(cols, rows)).map_err(|e| e.to_string())?;
+        // Opened again where macOS asks for that, and refused with the system's own error number where it cannot be made
+        // (item 295, `pty_open.rs`): the helper's start does the same.
+        let pair = crate::pty_open::open(clamp_size(cols, rows)).map_err(|e| format!("openpty: {e}"))?;
         // the App Store edition's sandbox refuses a terminal its controlling terminal: said plainly (app_store.rs)
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| crate::app_store::spawn_refusal(crate::app_store::APP_STORE, e.to_string()))?;
         drop(pair.slave); // only the child holds the terminal side, so its exit ends our reads
@@ -1310,6 +1312,20 @@ impl Sessions {
         home_env.retain(|(k, _)| k != crate::terminal_status::ENV);
         home_env.extend(env.iter().filter(|(k, _)| k == crate::terminal_status::ENV).cloned());
         argv.extend(crate::claude_usage::terminal_args(agent_id, cwd, &home_env, &crate::claude_usage::RelayHost::current()));
+        // An added Claude Code account lacks the servers the person added to their own Claude Code (item 261): they go in a file
+        // of the app's own for this session, named on the command line, which goes when the session ends (or with the sink, when
+        // the start is refused below). Never for "This computer", whose Claude Code reads that file itself.
+        let mut own_servers = crate::accounts::session_mcp(agent_id, cwd, account_env);
+        if let Some(f) = own_servers.as_mut() {
+            f.join(&mut argv, through_cmd);
+        }
+        let mut sink = sink;
+        let sink = move |ev: Output| {
+            if let (Output::Exit(_), Some(f)) = (&ev, own_servers.as_mut()) {
+                f.remove();
+            }
+            sink(ev)
+        };
         // the person's own arguments, last
         argv.extend(crate::providers::extra_args(agent_id, mine, through_cmd)?);
         self.spawn_kept(agent_id, command_for(argv, cwd, Some(path_env), &env), cwd, &env, cols, rows, sink)
@@ -2501,6 +2517,90 @@ mod tests {
         assert!(s.terminal_state(a, &dir).is_none());
         s.close_all();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Item 261. A terminal session of an added Claude Code account is handed the servers the person added to their own
+    /// Claude Code: in one file of the app's own, named by the one `--mcp-config` on the command line, never as their text
+    /// there (arguments show in `ps`). The file is private, outside the project, holds the person's servers less the one name
+    /// the account already has, and goes when the session ends, or at once when the start fails after it was made. "This
+    /// computer" gets no flag at all, and `--strict-mcp-config` is never passed. Held on the app's own backend and, on macOS,
+    /// on the terminal helper's.
+    #[cfg(unix)]
+    #[test]
+    fn an_added_claude_accounts_terminal_is_handed_the_persons_servers_in_a_private_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, project, _acct, account_env) = crate::mcp_file::testing::account_home("terminal");
+        let secret = crate::mcp_file::testing::SECRET;
+        // a stand-in Claude Code: it writes its arguments and a copy of the file `--mcp-config` names, then waits for input
+        let prog = home.join("stand-in");
+        let seen = home.join("seen");
+        let copy = home.join("mcp.copy");
+        let body = format!(
+            "#!/bin/sh\nprev=\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; if [ \"$prev\" = --mcp-config ]; then cat \"$a\" > '{c}'; fi; prev=$a; done > '{s}.tmp'\nmv '{s}.tmp' '{s}'\nread line\n",
+            s = seen.display(),
+            c = copy.display()
+        );
+        crate::test_programs::write_program(&prog, body, 0o755);
+        let mine = crate::providers::Stored { path: prog.to_string_lossy().into_owned(), ..Default::default() };
+        let folder = crate::mcp_file::folder(&home);
+        let files_left = || std::fs::read_dir(&folder).map(|d| d.count()).unwrap_or(0);
+        let lines = |p: &Path| -> Vec<String> {
+            assert!(wait_for(|| p.exists()), "{} never ran", p.display());
+            std::fs::read_to_string(p).unwrap().lines().map(str::to_string).collect()
+        };
+        for s in test_backends() {
+            let _ = std::fs::remove_file(&seen);
+            let _ = std::fs::remove_file(&copy);
+            let id = s.start_agent_mine("claude", &project, None, None, None, &account_env, &mine, 80, 24, |_| {}).unwrap();
+            let argv = lines(&seen);
+            let at: Vec<usize> = argv.iter().enumerate().filter(|(_, a)| *a == "--mcp-config").map(|(i, _)| i).collect();
+            assert_eq!(at.len(), 1, "{argv:?}");
+            let file = PathBuf::from(&argv[at[0] + 1]);
+            assert!(file.starts_with(&folder), "{file:?}");
+            assert!(!file.starts_with(&project), "{file:?}");
+            assert!(file.exists(), "kept while the session runs");
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+            // nothing of a server reaches the command line, and no flag takes the session's other servers away
+            for word in ["psql-mcp", "x.example", "l.example", "PGPASSWORD", secret, "--strict-mcp-config"] {
+                assert!(!argv.iter().any(|a| a.contains(word)), "{word}: {argv:?}");
+            }
+            assert!(wait_for(|| copy.exists()));
+            let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&copy).unwrap()).unwrap();
+            let mut names: Vec<&str> = written["mcpServers"].as_object().unwrap().keys().map(String::as_str).collect();
+            names.sort();
+            assert_eq!(names, ["db", "local-only"], "{written}");
+            assert_eq!(written["mcpServers"]["db"], serde_json::json!({"command": "psql-mcp", "env": {"PGPASSWORD": secret}}));
+            // the session ends: its file goes with it
+            s.close(id);
+            assert!(wait_for(|| !file.exists()), "{file:?} outlived its session");
+
+            // "This computer": no flag, no file
+            let _ = std::fs::remove_file(&seen);
+            let id = s.start_agent_mine("claude", &project, None, None, None, &[], &mine, 80, 24, |_| {}).unwrap();
+            let argv = lines(&seen);
+            assert!(!argv.iter().any(|a| a.starts_with("--mcp-config") || a.starts_with("--strict-mcp-config")), "{argv:?}");
+            s.close(id);
+            assert_eq!(files_left(), 0);
+            s.close_all();
+        }
+
+        // a start the person's own arguments refuse makes no file; and a program that cannot run (its interpreter is not there)
+        // ends its session at once, or is refused, and either way its file does not outlive it
+        let s = Sessions::default();
+        let worse = crate::providers::Stored { args: vec!["--dangerously-skip-permissions".into()], ..mine.clone() };
+        assert!(s.start_agent_mine("claude", &project, None, None, None, &account_env, &worse, 80, 24, |_| {}).is_err());
+        assert_eq!(files_left(), 0);
+        let broken = home.join("broken-claude");
+        crate::test_programs::write_program(&broken, "#!/nonexistent/interpreter\n", 0o755);
+        let broken = crate::providers::Stored { path: broken.to_string_lossy().into_owned(), ..Default::default() };
+        let started = s.start_agent_mine("claude", &project, None, None, None, &account_env, &broken, 80, 24, |_| {});
+        assert!(wait_for(|| files_left() == 0), "the file of a session that never ran was kept");
+        if let Ok(id) = started {
+            s.close(id);
+        }
+        s.close_all();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Item 170 (the seventh security read): pi and OmO are refused in [`launch_with`], the one place every start of an agent

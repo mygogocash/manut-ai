@@ -561,8 +561,9 @@ pub fn inert_for_opencode(t: &str) -> String {
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
-/// A mark the repository's text cannot know in advance: it is made when the chat starts, after the files were written.
-fn mark() -> String {
+/// A mark the repository's text cannot know in advance: it is made when the chat starts, after the files were written. Also
+/// the name of each file `mcp_file.rs` writes for a session (item 261), which keeps its files the same way.
+pub(crate) fn mark() -> String {
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{:x}-{:x}-{:x}", nanos, std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst))
 }
@@ -614,20 +615,20 @@ pub fn write(home: &Path, text: &str, project: &Path) -> Result<PathBuf, String>
 
 /// Makes folder `dir` (its parent exists) open to this user alone.
 #[cfg(unix)]
-fn make_private_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn make_private_dir(dir: &Path) -> Result<(), String> {
     use std::os::unix::fs::DirBuilderExt;
     fs::DirBuilder::new().mode(0o700).create(dir).or_else(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { Ok(()) } else { Err(e.to_string()) })
 }
 
 #[cfg(not(unix))]
-fn make_private_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn make_private_dir(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())
 }
 
 /// `dir` is a real folder of this user's, which only this user may open: its mode is set to that, and anything else
 /// (a link, another user's folder) refuses the write.
 #[cfg(unix)]
-fn private_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn private_dir(dir: &Path) -> Result<(), String> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let m = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
     if m.file_type().is_symlink() || !m.is_dir() || m.uid() != unsafe { libc::geteuid() } {
@@ -640,7 +641,7 @@ fn private_dir(dir: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn private_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn private_dir(dir: &Path) -> Result<(), String> {
     let m = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
     if m.file_type().is_symlink() || !m.is_dir() {
         return Err(format!("{} is not this user's own folder", dir.display()));
@@ -650,13 +651,13 @@ fn private_dir(dir: &Path) -> Result<(), String> {
 
 /// A new file at `path`, never one already there, readable and writable by this user alone.
 #[cfg(unix)]
-fn new_private_file(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn new_private_file(path: &Path) -> Result<fs::File, String> {
     use std::os::unix::fs::OpenOptionsExt;
     fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path).map_err(|e| e.to_string())
 }
 
 #[cfg(not(unix))]
-fn new_private_file(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn new_private_file(path: &Path) -> Result<fs::File, String> {
     fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| e.to_string())
 }
 

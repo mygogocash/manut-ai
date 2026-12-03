@@ -77,6 +77,7 @@ import { DeviceWatch, readDevices } from "./devices";
 import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type Look, type OpenSocket } from "./feed";
 import { memoryHandlers } from "./memory";
 import { addPage, askOlder, dropOlder, forgetAsk, keepOlder, nextCursor, olderOf, type TaskList } from "./older";
+import { ownerCodeHandlers } from "./ownerCode";
 import { peopleHandlers } from "./people";
 import { artifactHandlers } from "./artifacts";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
@@ -1525,6 +1526,8 @@ export class HttpHost {
       ...googleHandlers(this.ownerLink(), { asked: () => this.refresh() }),
       // Settings › People: who can use Manut AI for the shop, invites, removal and cover, with the owner's session (people.ts).
       ...peopleHandlers(this.ownerLink()),
+      // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).
+      ...ownerCodeHandlers(this.ownerLink()),
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing
       // at all while Settings › Artifacts is off (artifacts.ts).
       ...artifactHandlers(this.ownerLink()),

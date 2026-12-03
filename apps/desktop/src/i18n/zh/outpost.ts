@@ -27,7 +27,7 @@ export const outpost: Record<keyof typeof en, string> = {
   "outpost.windowTitle": "Manut AI：这台 Mac 的浏览器",
   "outpost.err.ownerOnly": "只有店主才能添加这台 Mac。",
   "outpost.err.tooMany": "你的店铺已有 20 个前哨。请让运营人员删除一个。",
-  "outpost.err.signedOut": "已退出登录。请在 设置 › 开发者 中登录。",
+  "outpost.err.signedOut": "已退出登录。请在 设置 › 通用 中登录。",
   "outpost.err.offline": "离线：无法连接 Manut AI API。",
   "outpost.err.keychain": "无法把这台 Mac 的密钥保存在钥匙串中，所以尚未设置。请重试。",
   "outpost.err.failed": "没有成功。请重试。",

@@ -569,6 +569,18 @@ pub(crate) fn read_json_file(path: &Path, max: u64) -> Option<Value> {
     read_json(path, max)
 }
 
+/// Claude Code's own entry for `cwd` in its state file `state` (`projects["<root>"]`, where its "local" servers live): the one
+/// under the root of the repository `cwd` is in, written as git names it or resolved, else `None`. Settings › MCP and Skills
+/// lists these servers by it, and an added account's session is handed them by it (item 261).
+pub(crate) fn local_entry<'a>(state: &'a Value, home: &Path, cwd: &Path) -> Option<&'a Value> {
+    let root = repository_root(home, cwd);
+    let keys: Vec<String> = [root.clone(), root.canonicalize().unwrap_or_else(|_| root.clone())].iter().map(|r| r.to_string_lossy().into_owned()).collect();
+    state.get("projects").and_then(Value::as_object).and_then(|ps| keys.iter().find_map(|k| ps.get(k)))
+}
+
+/// The largest `.claude.json` read, for a module that reads one of its own (an added account's state file, item 261).
+pub(crate) const STATE_MAX: u64 = MAX_STATE;
+
 /// Every server of a `.mcp.json` body as if approved, for another module's test.
 #[cfg(test)]
 pub(crate) fn all_of(mcp: &Value, env: &dyn Fn(&str) -> Option<String>) -> Approved {

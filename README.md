@@ -82,7 +82,7 @@
 Grab the latest `.dmg` from [Releases](https://github.com/mygogocash/manut-ai/releases): `aarch64` for Apple silicon, `x64` for Intel.
 
 > [!NOTE]
-> 0.1.1 is a pre-release and it's **unsigned** for now, so macOS will side-eye it on first open. Go to System Settings, Privacy & Security, and press **Open Anyway**. A signed build is next.
+> 0.1.1 is a pre-release and it's **unsigned** for now, so macOS will side-eye it on first open. Go to System Settings, Privacy & Security, and press **Open Anyway**. The next version, 0.1.2, is unsigned too; a signed build comes after it.
 
 ## Run it locally
 
@@ -103,13 +103,14 @@ The desktop app has its own guide: [`apps/desktop/README.md`](apps/desktop/READM
 
 ## What's in the box
 
-A pnpm monorepo. Three apps, a stack of small shared packages.
+A pnpm monorepo. Four apps, a stack of small shared packages.
 
 | Path | What it is |
 | --- | --- |
 | [`apps/desktop`](apps/desktop) | The Mac app: Tauri 2 shell in Rust, React 19 front end. Chat, Needs you, Kit, terminals and the coding-agent adapters. |
 | [`apps/api`](apps/api) | The backend on Cloudflare Workers and Durable Objects: shops, people, tasks with exact-action approvals, an encrypted credential vault, schedules, retention. |
 | [`apps/web`](apps/web) | The owner's approval page, invite links, the phone web app and the operator console, served from the API's own origin. |
+| [`apps/phone`](apps/phone) | The iPhone and iPad app: Tauri 2's iOS target hosting the web app's Your Mac pages as they are, with the paired Macs in the Keychain behind Face ID. Watch and Answer only; Practice mode without a Mac. |
 | [`packages/*`](packages) | The shared rules: approvals that settle once, one event contract for every agent, money and time formatting, the one masker for keys, notification rules, PromptPay QR, the phone's encrypted channel, the design tokens, and more. |
 
 The plan lives in [`docs/plan.md`](docs/plan.md) and the current state in [`docs/handoff.md`](docs/handoff.md). Every call we made and why is in [`docs/decisions/`](docs/decisions/): [`archive.md`](docs/decisions/archive.md) up to 26 Nov 2026, then one file per item.
@@ -134,7 +135,7 @@ The longer reads: [`docs/code-editor.md`](docs/code-editor.md), [`docs/remote-ac
 
 ## Credits
 
-Manut AI stands on good open-source shoulders: GoSpark (our own), Oh My Hermes, Orca, T3 Code, Paradev, dtinth/promptpay-qr, Lobe Icons and more. Every one, with what we took and its licence, is in [`CREDITS.md`](CREDITS.md). Item 151's pull review adapts Paradev's repair prompt shape and caps at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`. Item 159's stacked requests lift Paradev's `pull-request-stack` module and its tests at the same commit. Item 110's phone simulators port T3 Code's `extractPng` and `androidShellWord` at `1194aa4d`.
+Manut AI stands on good open-source shoulders: GoSpark (our own), Oh My Hermes, Orca, T3 Code, Paradev, dtinth/promptpay-qr, Lobe Icons and more. Every one, with what we took and its licence, is in [`CREDITS.md`](CREDITS.md). Item 151's pull review adapts Paradev's repair prompt shape and caps at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`. Item 159's stacked requests lift Paradev's `pull-request-stack` module and its tests at the same commit. Item 110's phone simulators port T3 Code's `extractPng` and `androidShellWord` at `1194aa4d`. Item 240's Keychain plugin follows the layout of Tauri's own `tauri-plugin-dialog` 2.9.0 (Apache-2.0 or MIT), with no code copied.
 
 Manut AI's own code is MIT-licensed ([`LICENSE`](LICENSE), the owner's call of 27 Nov 2026). The code we borrowed keeps its own licence, which `CREDITS.md` names.
 

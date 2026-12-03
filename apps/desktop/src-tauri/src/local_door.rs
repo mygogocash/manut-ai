@@ -403,7 +403,12 @@ mod tests {
         // a second start that fails (no private address) closes the first and leaves nothing running
         assert!(switch.on(CONSENT_VERSION, |_| Err("no private address for the local door".into())).is_err());
         assert!(switch.with(|_| ()).is_none());
-        assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_err(), "the old door's port is closed");
+        // Closed means nothing accepts a connection any more, and `nothing_listens` waits for that as the next test does. One
+        // connect of 300 ms failed on CI's macOS runner (items 204 and 241, 2 Dec 2026): a program another test forks holds a
+        // copy of every descriptor this process has until it runs its own, a listener's too, so the old port answered for a
+        // moment after the door let go. A door that kept its listener would keep it for good, and still fails this at five
+        // seconds.
+        assert!(crate::remote_door::nothing_listens(addr), "the old door's port is closed");
     }
 
     #[test]

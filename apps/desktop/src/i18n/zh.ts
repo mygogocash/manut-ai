@@ -64,6 +64,7 @@ import { kit } from "./zh/kit";
 import { lane } from "./zh/lane";
 import { lang } from "./zh/lang";
 import { later } from "./zh/later";
+import { linkcode } from "./zh/linkcode";
 import { list } from "./zh/list";
 import { live } from "./zh/live";
 import { lk } from "./zh/lk";
@@ -133,6 +134,7 @@ import { setfind } from "./zh/setfind";
 import { several } from "./zh/several";
 import { shops } from "./zh/shops";
 import { side } from "./zh/side";
+import { signin } from "./zh/signin";
 import { sims } from "./zh/sims";
 import { skills } from "./zh/skills";
 import { skl } from "./zh/skl";
@@ -241,6 +243,7 @@ export const zh: Record<Key, string> = {
   ...lane,
   ...lang,
   ...later,
+  ...linkcode,
   ...list,
   ...live,
   ...lk,
@@ -310,6 +313,7 @@ export const zh: Record<Key, string> = {
   ...several,
   ...shops,
   ...side,
+  ...signin,
   ...sims,
   ...skills,
   ...skl,

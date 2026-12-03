@@ -169,6 +169,15 @@ describe("sharing skills as a link (item 84)", () => {
     ] }])).toEqual([{ agent: "claude", folder: "promptpay", name: "promptpay" }]);
   });
 
+  it("offers only Claude Code's and Codex's skills: the shell reads no other agent's for sharing, whatever folder one names", () => {
+    const skills = [{ name: "alpha", from: "home" as const, state: "on" as const, folder: "alpha" }];
+    expect(ownSkills([
+      { agent: "gemini", found: true, servers: [], skills },
+      { agent: "grok", found: true, servers: [], skills },
+      { agent: "codex", found: true, servers: [], skills },
+    ])).toEqual([{ agent: "codex", folder: "alpha", name: "alpha" }]);
+  });
+
   it("names every file that stops the publish (a link, a binary, a key) and never shows the key", () => {
     const made = planFromReads([read({ refused: [{ path: "linked.txt", why: "link" }, { path: "logo.png", why: "binary" }] }),
       read({ name: "deploy", files: [{ path: "SKILL.md", text: `push with ${KEY}`, bytes: 50, exec: false }], leftOut: [".env"] })], "pilot:shop-a");
