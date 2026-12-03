@@ -147,8 +147,9 @@ describe("no answer from the API", () => {
       expect(outcomeOf(answer, ctx()), JSON.stringify(answer)).toEqual({ ok: false, code: "unknown", words: "No reply from the API. Checking whether your answer arrived" });
   });
 
-  it("says the session is over when the API ended it", () => {
-    expect(outcomeOf({ kind: "signed_out" }, ctx())).toEqual({ ok: false, code: "signed_out", words: "Signed out. Sign in under Settings › Developer." });
+  it("says the session is over when the API ended it, and sends the person to where an owner looks for the sign-in", () => {
+    // Settings › General (item 231), not Developer, which is under "Under the hood": General has the same sign-in
+    expect(outcomeOf({ kind: "signed_out" }, ctx())).toEqual({ ok: false, code: "signed_out", words: "Signed out. Sign in under Settings › General." });
   });
 });
 

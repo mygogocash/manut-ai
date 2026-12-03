@@ -998,11 +998,11 @@ Every switch that turns a built part on, and what each needs from the owner, is 
 - Rust `local_door::tests::a_failed_start_leaves_no_door_and_closes_the_old_one` (`src/local_door.rs:393`) on CI's
   macOS runner: failed once on 204's run 46935141499 and on 241's first attempt of run 46942572618 (2 Dec), passed on
   re-runs. It checks a closed port with one raw 300 ms connect where its sibling waits through
-  `remote_door::nothing_listens`. Row 295.
+  `remote_door::nothing_listens`. Fixed by row 295 (#290, 3 Dec).
 - Rust `terminal_daemon`'s 3-second SIGTERM exit check: failed once on an earlier head of 207 (2 Dec), passed on a re-run.
-  Row 295.
+  Fixed by row 295 (#290, 3 Dec): the limit is 30 s.
 - Rust tombstones test failing at `openpty` on CI's macOS runner (209's run 46936179345, 2 Dec), passed on a re-run;
-  `term_daemon/os.rs` drops that error, so the log names no error number. Row 295.
+  The refusal is errno -6 (EREDRIVEOPEN), now retried and named. Fixed by row 295 (#290, 3 Dec).
 - Rust `preview_view::tests::probe::the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else`
   (item 108m): on CI's macOS runner (run 46724927412, 2 Dec, on 153m's branch) the test's own shadow server could not bind
   `127.0.0.1:36000` ("is taken"). Passed in 108m's and train 20's runs. Likely a socket a child of another test kept for a
