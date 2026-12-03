@@ -94,9 +94,11 @@ export {
   MAX_PUSH_ADDRESS,
   MIN_APNS_TOKEN,
   PUSH_HOSTS,
+  apnsTargetOf,
   apnsTargetOk,
   apnsTokenOk,
   pushAddressOk,
+  sameApnsTarget,
 } from "./push";
 
 export * from "./levels";

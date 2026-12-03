@@ -51,8 +51,16 @@ export function pushAddressOk(value: unknown): value is string {
 export type ApnsEnvironment = "sandbox" | "production";
 export const APNS_ENVIRONMENTS: readonly ApnsEnvironment[] = ["sandbox", "production"];
 
-/// Where the relay wakes an iPhone app: its device token, and the environment that token belongs to.
-export type ApnsTarget = { readonly token: string; readonly env: ApnsEnvironment };
+/// Where the relay wakes an iPhone app: its device token, and the environment that token belongs to. Since item 242 it
+/// may carry the app's Live Activity tokens as well (docs/remote-access.md, "The Live Activity"): `start`, the token that
+/// lets the relay start an activity (iOS 17.2 and later), and `activity`, the token of the activity running now; each
+/// absent or null for none. They belong to the device token's environment and go wherever it goes.
+export type ApnsTarget = {
+  readonly token: string;
+  readonly env: ApnsEnvironment;
+  readonly start?: string | null;
+  readonly activity?: string | null;
+};
 
 /// The shortest and longest device token taken, in hex characters. Apple's tokens are 32 bytes today and Apple asks
 /// providers not to count on a fixed length, so up to 255 bytes are taken. Only lower-case hex, so what is kept and
@@ -66,9 +74,27 @@ export function apnsTokenOk(value: unknown): value is string {
     value.length % 2 === 0 && /^[0-9a-f]+$/.test(value);
 }
 
-/// Whether `value` is a whole APNs target: a token `apnsTokenOk` takes and one of the two environments.
+/// Whether `value` is a whole APNs target: a token `apnsTokenOk` takes, one of the two environments, and Live Activity
+/// tokens that are absent, null, or taken by the same rule.
 export function apnsTargetOk(value: unknown): value is ApnsTarget {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const { token, env } = value as Record<string, unknown>;
-  return apnsTokenOk(token) && APNS_ENVIRONMENTS.includes(env as ApnsEnvironment);
+  const { token, env, start, activity } = value as Record<string, unknown>;
+  const live = (t: unknown) => t === undefined || t === null || apnsTokenOk(t);
+  return apnsTokenOk(token) && APNS_ENVIRONMENTS.includes(env as ApnsEnvironment) && live(start) && live(activity);
+}
+
+/// The target as it is kept and handed on: the device token, its environment and the Live Activity tokens it has, and
+/// nothing else, so a field a phone added never reaches the Mac's store or the relay.
+export function apnsTargetOf(target: ApnsTarget): ApnsTarget {
+  return {
+    token: target.token,
+    env: target.env,
+    ...(target.start ? { start: target.start } : {}),
+    ...(target.activity ? { activity: target.activity } : {}),
+  };
+}
+
+/// Whether two APNs targets name the same tokens, a missing Live Activity token and a null one being the same.
+export function sameApnsTarget(a: ApnsTarget, b: ApnsTarget): boolean {
+  return a.token === b.token && a.env === b.env && (a.start ?? null) === (b.start ?? null) && (a.activity ?? null) === (b.activity ?? null);
 }

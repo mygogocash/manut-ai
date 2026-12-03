@@ -556,6 +556,7 @@ describe("a shop the person owns", () => {
     attention: [],
     team: { paused: true, since: NOW - 120_000, members: ["pim", "ton"] },
     routines: [{ id: "rt-1", name: "Weekly post", action: "send", member: "pim", when: "Every Monday at 10:00", timeZone: "Asia/Bangkok", asksFirst: true, paused: false, next: NOW + 3_600_000, trigger: { kind: "weekly", weekdays: [1], at: "10:00", extra: "RAW-TRIGGER-SECRET" } }],
+    questions: [{ id: "q1", text: "What is the one thing customers ask you most?" }],
   });
   const owned = (): ShopSnapshot => ({
     ...snapshot(),
@@ -577,6 +578,10 @@ describe("a shop the person owns", () => {
     expect(s.shops?.[0].work?.tasks[0]).toEqual({ ...work().tasks[0], raw: null });
     expect(s.shops?.[0].work?.routines[0].trigger).toEqual({ kind: "weekly", weekdays: [1], at: "10:00" });
     expect(s.shops?.[1].work).toBeUndefined();
+    // Buddy's questions are never kept for offline (item 238a): nothing offline could answer one, and a kept one would be asked again
+    // after it was answered on another device. Their words are not in the file, and a read from it lists none.
+    expect(text).not.toContain(work().questions[0].text);
+    expect(s.shops?.[0].work?.questions).toEqual([]);
     // the viewed shop's work is the pages' own, as the host shows it
     expect(s.tasks.map((x) => x.id)).toEqual(["worker-task-1"]);
     expect(s.team).toEqual({ paused: true, since: NOW - 120_000, members: ["pim", "ton"] });

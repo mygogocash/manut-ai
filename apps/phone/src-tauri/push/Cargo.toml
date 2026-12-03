@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-manut-push"
+version = "0.1.0"
+description = "The iPhone app's notifications and Live Activity (items 241 and 242): Apple's registration and device token, and the Live Activity's push-to-start and update tokens, handed to the page for the Mac."
+edition = "2021"
+publish = false
+# Tauri's plugin build links the Swift package under this name.
+links = "tauri-plugin-manut-push"
+
+[lib]
+name = "tauri_plugin_manut_push"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
