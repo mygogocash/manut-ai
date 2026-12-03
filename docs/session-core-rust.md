@@ -526,7 +526,9 @@ list, continuing chats' first events", in milliseconds.
 
 **4. A phone with the window hidden.** With the stand-in phone, over the local door, with the window hidden for 1, 15 and 60
 minutes. Allow settles an ask, so three asks have to be waiting one after another: the stand-in agent holds a message sent while
-an ask waits and asks again when it has its turn.
+an ask waits and asks again when it has its turn. The stand-in phone signs Allow only for an ask of the stand-in agent (its id
+begins `standin-ask-`) and opens the first chat that waits for a person, so **leave no other work waiting on this Mac**: any other
+open ask is left alone, and the table says so in that visit's Allow cell, but the visit then times that other chat.
 
 1. In Settings, Sharing and access, turn on **Reach this Mac from your phone** (it needs the app connected to the shop first,
    in Settings, Developer) and then **Reach this machine over the local network** ("Agree and turn on").
@@ -538,7 +540,8 @@ an ask waits and asks again when it has its turn.
    ```
 
    The link works once and for two minutes, so a shell's history that keeps it holds nothing. It prints four digits: type them into the app where it says "Type the four digits your phone shows." and press **Pair**
-   (one try). It then asks you to close the app's window (with **When the window closes** set to **Keep running**, closing
+   (one try). With the digits it prints a reminder to unpair the desktop it leaves, and prints it again if it stops early, since
+   the Mac keeps the device however the run ends. It then asks you to close the app's window (with **When the window closes** set to **Keep running**, closing
    hides it) and, after thirty seconds, visits at 1, 15 and 60 minutes, each time with a new session, and prints the table.
    `STANDIN_PHONE_MARKS="0.2,0.5"` is a dry run of the same code. It never prints the link or a key.
 4. Afterwards the note should hold three `answered ... allow` lines (each Allow reached the agent), then **Unpair** the
