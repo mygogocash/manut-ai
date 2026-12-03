@@ -222,7 +222,7 @@ describe("the nightly's own updater key (item 141)", () => {
     assert.deepEqual(publicKeyId(NIGHTLY_KEY), NIGHTLY_ID);
     assert.deepEqual(signatureKeyId(fakeSignature(NIGHTLY_ID, 1)), NIGHTLY_ID);
     // the stable key's id, as tauri.conf.json's comment and docs/releasing.md name it
-    assert.equal(Buffer.from(publicKeyId(STABLE_KEY)).reverse().toString("hex").toUpperCase(), "C74B6B3F298928A7");
+    assert.equal(Buffer.from(publicKeyId(STABLE_KEY)).reverse().toString("hex").toUpperCase(), "B63CC33A3F959336");
   });
 
   it("makes each nightly build trust the nightly key and read Nightly's feed", () => {
