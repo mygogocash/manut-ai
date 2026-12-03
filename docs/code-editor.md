@@ -3192,9 +3192,11 @@ nothing. A project whose real path is not the one allowed does not run (`moved`)
 
 The lane is made only from the folder the run checked (item 235, `lane.rs` `Start::checked`): the page sends that real path with
 a workflow's lane, and the shell refuses the lane before git reads anything when the folder is not that one as the run's check
-finds it now, and again when git names another top folder. It adds the lane's folder with nothing checked out and then checks the
-project once more: the run's check must still answer the same real path, and the lane's folder must name that project's git
-folder (git writes the real path of the git folder it used into it, so a link swapped back already is seen too). Otherwise the
+finds it now, and again when git names another top folder. It adds the lane's folder with nothing checked out and then reads the
+project once more, with one git process started in it: that process must name the project's real path as its top folder, and the
+lane's folder must name the git folder that process names (git writes the real path of the git folder it used into the lane's
+folder, so a link swapped back already is seen too; and one read leaves no moment between two looks for a link to come and go,
+which CodeRabbit found on #280). Otherwise the
 folder and its branch are taken back from the repository git made them in, nothing of that repository is checked out or run in
 it, and the run is kept as skipped: "Its project folder was replaced by a link while its lane was being made, so nothing ran."
 (`swapped`). A folder git will not let go of there (one locked meanwhile, say) stays with its record, which then names the

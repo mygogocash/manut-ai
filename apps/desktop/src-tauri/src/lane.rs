@@ -169,20 +169,40 @@ pub struct Start {
 pub const SWAPPED: &str = "swapped";
 
 /// Item 235: whether the lane's folder `wt`, which git has just made, belongs to the project its run checked at `checked`, as that
-/// folder is now: the run's own check answers the same real path again (no link on the way, still a repository's top folder),
-/// and the git folder the lane's folder names is the one that project's git folder is. Git writes the real path of the git
-/// folder it used into the lane's folder, so a folder swapped for a link to another repository is seen whether the link is
-/// still there (the check) or was swapped back already (the git folders differ). When it does not belong, the answer carries
-/// the git folder the lane's folder names (None when git cannot say), so the lane can be taken back from the repository it was
+/// folder is now: the project is still that real path, a repository's top folder, and the git folder the lane's folder names is
+/// that project's git folder, both read at once ([`project_git_dir`]). Git writes the real path of the git folder it used into
+/// the lane's folder, so a folder swapped for a link to another repository is seen whether the link is still there (git names
+/// another top folder) or was swapped back already (the git folders differ). When it does not belong, the answer carries the
+/// git folder the lane's folder names (None when git cannot say), so the lane can be taken back from the repository it was
 /// really made in.
-fn still_the_project(home: &Path, git: &Git, checked: &str, wt: &Path) -> Result<(), Option<PathBuf>> {
+fn still_the_project(git: &Git, checked: &str, wt: &Path) -> Result<(), Option<PathBuf>> {
     let made_in = git.common_dir(wt);
-    let same = made_in.is_some() && crate::workflows::project(home, checked).as_deref() == Ok(checked) && git.common_dir(Path::new(checked)) == made_in;
-    if same {
+    #[cfg(test)]
+    between::at("rechecked", Path::new(checked));
+    if made_in.is_some() && project_git_dir(git, checked) == made_in {
         Ok(())
     } else {
         Err(made_in)
     }
+}
+
+/// Item 235: the git folder of the project at `checked` (a real path, as its run checked it), read by one git process: the top
+/// folder it names must be `checked` as written, and the git folder is made whole from that same answer, never by reading the
+/// path again. A process starts in the folder the path leads to as it starts, and names that folder's real path as its top,
+/// so a link in the project's place gives another top and no answer. The project is read only this once after git made the
+/// lane's folder: two reads of the path, one to check it and one for its git folder, could each find another folder, and a
+/// link swapped back in between would lead the second to the repository the lane was really made in and pass it (CodeRabbit
+/// on #280). None when git cannot say. A `.git` that is itself a link gives a path that is not real, so its project's workflow
+/// lanes are refused, which only ever errs on the side of no lane.
+fn project_git_dir(git: &Git, checked: &str) -> Option<PathBuf> {
+    let ran = git.run(Path::new(checked), &["rev-parse", "--show-toplevel", "--git-common-dir"]).ok().filter(|r| r.code == Some(0))?;
+    let mut lines = ran.out.lines().map(str::trim);
+    let (top, common) = (lines.next()?, lines.next()?);
+    if top.is_empty() || common.is_empty() || Path::new(top) != Path::new(checked) {
+        return None;
+    }
+    let common = Path::new(common);
+    Some(if common.is_absolute() { common.to_path_buf() } else { Path::new(checked).join(common) })
 }
 
 /// Item 235: the record at `rec_path` made to name `repo`, the git folder its lane's folder was really made in, when that folder
@@ -1373,7 +1393,7 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         if git_branch::branch(&wt) == *name {
             // Item 235: a workflow's project checked again now that git has made the lane's folder, which is still empty
             if !start.checked.is_empty() {
-                if let Err(made_in) = still_the_project(home, &git, &start.checked, &wt) {
+                if let Err(made_in) = still_the_project(&git, &start.checked, &wt) {
                     // taken back from the repository git made it in, which the project's path may no longer lead to. A folder
                     // that stays keeps its record, which then names that repository ([`record_made_in`]); one whose repository
                     // git cannot name stays with its record as written, as any folder not shown to be this call's does
@@ -2825,6 +2845,45 @@ pub(crate) mod tests {
         for repo in [&d, &other] {
             assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "{repo:?}");
             assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "{repo:?}");
+        }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): the link is swapped back as git finishes, so the project is its own folder again, and in
+    /// again just before its git folder is read, so a read of the git folder by the path alone would find the repository the
+    /// lane was really made in and pass it. The git folder is read by one git process that must name the project as its top
+    /// folder, so the link is seen there: the lane is refused and taken back, and none of the other repository's files is
+    /// checked out. The same when the link leads to a linked worktree of that repository, whose git folder git names as a
+    /// whole real path, which the top folder alone tells from the project's.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflows_lane_is_refused_when_its_project_is_swapped_back_and_in_again_before_its_git_folder_is_read() {
+        let Some((home, d)) = repo("swapped-between") else { return };
+        let (other, marker) = another_repository(&home, &d);
+        // with nothing checked out, so its filter has not run
+        let linked = home.join("elsewhere").join("shop-linked");
+        sh(&other, &["worktree", "add", "-q", "--no-checkout", "--detach", &linked.to_string_lossy()]);
+        let aside = home.join("code").join("web-app-aside");
+        let start = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        let worktrees = |repo: &Path| sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count();
+        let before = [worktrees(&d), worktrees(&other)];
+        for to in [&other, &linked] {
+            let (dd, aa, oo) = (d.clone(), aside.clone(), to.clone());
+            between::set(Some(Box::new(move |step, _| match step {
+                "claimed" | "rechecked" => swap_in(&dd, &aa, &oo),
+                "added" => swap_back(&dd, &aa),
+                _ => {}
+            })));
+            let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+            between::set(None);
+            swap_back(&d, &aside);
+            assert_eq!(got, Err(SWAPPED.to_string()), "a link to {to:?}");
+            assert!(!marker.exists(), "a link to {to:?}: a file of the other repository was checked out");
+            assert!(!home.join(".manut/lanes/web-app/nightly").exists() && !home.join(".manut/lanes/web-app/nightly.json").exists(), "{to:?}");
+            for repo in [&d, &other] {
+                assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "a link to {to:?}: {repo:?}");
+            }
+            assert_eq!([worktrees(&d), worktrees(&other)], before, "a link to {to:?}");
         }
         let _ = fs::remove_dir_all(home);
     }
