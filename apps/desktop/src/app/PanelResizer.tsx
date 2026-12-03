@@ -14,7 +14,8 @@ export function PanelResizer({ open, tab, max = false }: { open: boolean; tab: s
   const [widths, setWidths] = useState(readPanelWidths);
   const [drag, setDrag] = useState<number | null>(null);
   const [winW, setWinW] = useState(() => window.innerWidth);
-  const start = useRef<{ x: number; w: number; kind: PanelKind } | null>(null);
+  // `asked`: the width the pointer's travel has asked for since the press, before the limits (null until it moves)
+  const start = useRef<{ x: number; w: number; kind: PanelKind; asked: number | null } | null>(null);
   const kind = panelKind(tab);
   const sideW = () => el("sidebar")?.getBoundingClientRect().width ?? 196;
   const fit = (w: number) => clampPanel(w, window.innerWidth, sideW());
@@ -57,9 +58,10 @@ export function PanelResizer({ open, tab, max = false }: { open: boolean; tab: s
   const end = () => {
     const s = start.current;
     start.current = null;
-    // only a drag that changed the width keeps it (widthToKeep): a press that lands on the handle while the panel
-    // slides starts at the width the slide had reached, and letting go without a move must not save that
-    const keep = s ? widthToKeep(s.w, drag) : null;
+    // only a width the pointer asked for is kept (widthToKeep): a press that lands on the handle while the panel
+    // slides starts at the width the slide had reached, which can be past the limits, and letting go after no move, or
+    // after a move that only the limits turned into another width, must not save that
+    const keep = s ? widthToKeep(s.w, s.asked, drag) : null;
     if (s && keep !== null) set(s.kind, keep);
     setDrag(null);
   };
@@ -79,13 +81,15 @@ export function PanelResizer({ open, tab, max = false }: { open: boolean; tab: s
         if (e.button !== 0) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
-        start.current = { x: e.clientX, w: panelW(), kind };
+        start.current = { x: e.clientX, w: panelW(), kind, asked: null };
         setDrag(Math.round(panelW()));
       }}
       onPointerMove={(e: PointerEvent<HTMLDivElement>) => {
         const s = start.current;
+        if (!s) return;
         // the handle is on the panel's left edge: moving left makes the panel wider
-        if (s) setDrag(fit(s.w + (s.x - e.clientX)));
+        s.asked = s.w + (s.x - e.clientX);
+        setDrag(fit(s.asked));
       }}
       onPointerUp={end}
       onPointerCancel={end}

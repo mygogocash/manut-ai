@@ -41,13 +41,19 @@ export function shownPanelWidth(max: boolean, saved: number | undefined, windowW
 }
 
 /** What letting go of the drag handle keeps. A press on the handle starts a drag at whatever width the panel is drawn at
- *  that moment, and while the panel slides (maximise, restore) that is only where the slide had got to: the handle rides
- *  the sliding edge, so a press can land on it. A release that left the width where the press found it keeps nothing, or
- *  a click on the moving handle would save a width nobody chose and keep it for good (item 245: 586px for Plans' 560).
- *  A drag that ended on another width keeps that one. `pressed` is the width at the press, `dragged` the drag's last
- *  width (null: no drag). */
-export function widthToKeep(pressed: number, dragged: number | null): number | null {
-  if (dragged === null || Math.round(dragged) === Math.round(pressed)) return null;
+ *  that moment, and while the panel slides (maximise, restore, open) that is only where the slide had got to: the handle
+ *  rides the sliding edge, so a press can land on it. A drag keeps a width only when the pointer's own travel asked for
+ *  one, or a click on the moving handle would save a width nobody chose and keep it for good (item 245: 586px for Plans'
+ *  560).
+ *
+ *  `pressed` is the width drawn at the press, `asked` the width the pointer's travel since asked for, before the limits
+ *  (`pressed` plus the horizontal travel; null: the pointer never moved), and `dragged` the width the drag drew (`asked`
+ *  held to the limits; null: no drag). The limits are not the pointer's choice: a press mid-slide at 1244px, which a
+ *  1440px window does not allow (884px), followed by a move straight down, asks for 1244px and draws 884px, and that
+ *  keeps nothing. A drag that asked for more than the limit and ended on it is the person's, so `dragged` is never
+ *  compared with the limits applied to `pressed`. */
+export function widthToKeep(pressed: number, asked: number | null, dragged: number | null): number | null {
+  if (dragged === null || asked === null || Math.round(asked) === Math.round(pressed)) return null;
   return dragged;
 }
 

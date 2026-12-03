@@ -4,7 +4,7 @@
 // dialog, no second header. Set MANUT_SHOTS=<dir> to also write the panelmax-*.png shots.
 // The restore slide's real-click cases are in panel-max.ts and run from the four panel-max-slide-*.spec.ts files, so
 // that CI's shards, which take whole files, can run them side by side (item 180).
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -281,15 +281,10 @@ test("a person's double-click on the tab row during the restore slide still maxi
   expect(maxed).toBe(10);
 });
 
-// The panel's left edge is its drag handle, and it rides the sliding column while the panel restores, so a press can land
-// on it mid-slide (item 245: on a loaded runner the first double-click case above aimed where the handle comes to rest).
-// The slide is made 100 s long and held half way (the progress 100ms of its 200 has, the handle 26px short of its place),
-// so the press needs no luck with timing. Letting go without a move used to save the width the slide had reached (586px
-// for Plans' 560) and keep it for good; it keeps nothing now, and the slide finishes at the panel's own width.
-test("a press on the panel's edge during the restore slide, let go without a move, saves no width: the panel ends at its own", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openPanel(page, "runs");
-  const own = await panelW(page);
+// Restores the maximised panel and holds the slide where `at` ms of it have run: the slide is made 100 s long and paused
+// there, so a press on the handle needs no luck with timing. Returns the handle's middle (at a height clear of the tab
+// row) and the width the panel is held at.
+async function holdRestoreSlide(page: Page, at: number) {
   await maxForRound(page);
   await recordPresses(page);
   await page.evaluate(() => document.documentElement.style.setProperty("--move-press", "100s"));
@@ -297,15 +292,27 @@ test("a press on the panel's edge during the restore slide, let go without a mov
   await page.waitForFunction(() => document.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "grid-template-columns"), undefined, {
     polling: "raf",
   });
-  const held = await page.evaluate(() => {
+  return page.evaluate((at) => {
     const slide = document.getAnimations().find((a) => a instanceof CSSTransition && a.transitionProperty === "grid-template-columns")!;
     slide.pause();
-    slide.currentTime = 50_000;
+    slide.currentTime = at;
     // the slide keeps the time it began with; what the release starts afterwards runs at the usual speed
     document.documentElement.style.removeProperty("--move-press");
     const r = document.querySelector('[data-testid="panel-resizer"]')!.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + 300, panel: Math.round(document.querySelector('[data-testid="details"]')!.getBoundingClientRect().width) };
-  });
+  }, at);
+}
+
+// The panel's left edge is its drag handle, and it rides the sliding column while the panel restores, so a press can land
+// on it mid-slide (item 245: on a loaded runner the first double-click case above aimed where the handle comes to rest).
+// The slide is held half way (the progress 100ms of its 200 has, the handle 26px short of its place). Letting go without a
+// move used to save the width the slide had reached (586px for Plans' 560) and keep it for good; it keeps nothing now,
+// and the slide finishes at the panel's own width.
+test("a press on the panel's edge during the restore slide, let go without a move, saves no width: the panel ends at its own", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openPanel(page, "runs");
+  const own = await panelW(page);
+  const held = await holdRestoreSlide(page, 50_000);
   expect(held.panel, "held mid-slide, wider than the panel's own").toBeGreaterThan(own + 20);
   await page.mouse.move(held.x, held.y);
   await page.mouse.down();
@@ -313,6 +320,27 @@ test("a press on the panel's edge during the restore slide, let go without a mov
   expect(hit, "the press landed on the handle while the slide ran").toMatchObject({ id: "panel-resizer", sliding: true });
   await page.mouse.up();
   await expect.poll(() => panelW(page)).toBe(own);
+  expect(await page.evaluate(() => localStorage.getItem("manut.panelWidth")), "no width saved").toBeNull();
+});
+
+// A drag holds the panel to the limits (a 1440px window with a 196px sidebar allows 260 to 884px), and a restore slide
+// just begun is still about 1244px wide. A press on the handle then and a move straight down asks for no width at all,
+// and only the limit turns the panel's 1000-odd pixels into 884: nobody chose that width, so letting go keeps nothing
+// (CodeRabbit on #289). The slide is held 5 s into its 100 s, where the panel is about 1080px wide.
+test("a press on the panel's edge while the slide has it wider than a drag allows, moved straight down and let go, saves no width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openPanel(page, "runs");
+  const own = await panelW(page);
+  const held = await holdRestoreSlide(page, 5_000);
+  expect(held.panel, "held wider than the 884px a drag may make the panel").toBeGreaterThan(900);
+  await page.mouse.move(held.x, held.y);
+  await page.mouse.down();
+  const [hit] = await presses(page);
+  expect(hit, "the press landed on the handle while the slide ran").toMatchObject({ id: "panel-resizer", sliding: true });
+  await page.mouse.move(held.x, held.y + 20);
+  await expect.poll(() => panelW(page), { message: "the move held the drag to the limit" }).toBe(884);
+  await page.mouse.up();
+  await expect.poll(() => panelW(page), { message: "the slide finishes at the panel's own width" }).toBe(own);
   expect(await page.evaluate(() => localStorage.getItem("manut.panelWidth")), "no width saved").toBeNull();
 });
 
