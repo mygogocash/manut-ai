@@ -86,6 +86,15 @@ impl std::io::Write for Count {
     }
 }
 
+/// The bytes `v` is written as in the file, counted with nothing of it kept. What cannot be written is taken for too big.
+fn size_of(v: &impl serde::Serialize) -> usize {
+    let mut n = Count(0);
+    match serde_json::to_writer(&mut n, v) {
+        Ok(()) => n.0,
+        Err(_) => usize::MAX,
+    }
+}
+
 impl Entries {
     pub fn new() -> Entries {
         Entries::default()
@@ -95,12 +104,42 @@ impl Entries {
     /// folder's own server win over the person's everywhere). `false`, and nothing added, for an entry that is not an
     /// object, a name that is empty, long or not one line, and a full set.
     pub fn insert(&mut self, name: &str, entry: &Value) -> bool {
-        let usable = !name.is_empty() && name.chars().count() <= MAX_NAME && !name.chars().any(char::is_control) && entry.is_object();
-        if !usable || (self.0.len() >= MAX_SERVERS && !self.0.contains_key(name)) {
+        if !self.takes(name, entry) {
             return false;
         }
         self.0.insert(name.to_string(), entry.clone());
         true
+    }
+
+    /// Whether [`Entries::insert`] would add `entry` under `name`.
+    fn takes(&self, name: &str, entry: &Value) -> bool {
+        let usable = !name.is_empty() && name.chars().count() <= MAX_NAME && !name.chars().any(char::is_control) && entry.is_object();
+        usable && (self.0.len() < MAX_SERVERS || self.0.contains_key(name))
+    }
+
+    /// Adds the entries of `more` in the order given, each whole or not at all, while the file [`McpFile::write`] would make
+    /// of them stays within its mebibyte and its [`MAX_SERVERS`], and gives back the names of those it left out, in that
+    /// order. Nothing here already is pushed out or replaced to make room, so a name this holds is left out too: a session as
+    /// an added account keeps its own servers whole, and the app's own go in what is left (`accounts::session_mcp`), where
+    /// before one entry too many refused the whole file and the session had none of either. Each entry is taken, not copied,
+    /// and one left out is wiped where it is.
+    pub fn add_what_fits(&mut self, more: Vec<(String, Value)>) -> Vec<String> {
+        // The file's text is `{"mcpServers":{...}}`, the entries joined by commas, each `"name":entry`: what one entry adds is
+        // its name and its value as they are written, the colon between them, and a comma when another entry is already there.
+        // Counted entry by entry, so the whole file is counted once and not again for each entry.
+        let mut size = size_of(&Doc { servers: &self.0 });
+        let mut left = Vec::new();
+        for (name, mut entry) in more {
+            let grows = size_of(&name).saturating_add(1).saturating_add(size_of(&entry)).saturating_add(usize::from(!self.0.is_empty()));
+            if self.0.contains_key(&name) || !self.takes(&name, &entry) || size.saturating_add(grows) > MAX_BYTES {
+                crate::mcp_servers::wipe(&mut entry);
+                left.push(name);
+                continue;
+            }
+            size += grows;
+            self.0.insert(name, entry);
+        }
+        left
     }
 
     pub fn is_empty(&self) -> bool {
@@ -453,6 +492,48 @@ mod tests {
         for d in [project, elsewhere, home, home2, home3, home4, home5] {
             let _ = fs::remove_dir_all(d);
         }
+    }
+
+    /// What is here stays whole, and what is added goes in while the file still fits, to the very byte: an entry that makes the
+    /// file exactly a mebibyte goes in and is written, one a byte longer is left out and named, and one after it that fits still
+    /// goes in. A name already here, an entry that is not an object, and a new name past a full set are left out too.
+    #[cfg(unix)]
+    #[test]
+    fn entries_added_while_they_fit_keep_what_is_there_and_name_what_is_left_out() {
+        let home = tmp("fits");
+        let project = tmp("fits-project");
+        let filled = |pad: usize| {
+            let mut e = entries();
+            let base = size_of(&Doc { servers: &e.0 });
+            // what `"b":{"command":"..."}` and its comma add, with `pad` bytes of command
+            let room = MAX_BYTES - base - size_of(&"b") - 1 - 1 - size_of(&json!({"command": ""}));
+            let left = e.add_what_fits(vec![("b".into(), json!({"command": "x".repeat(room + pad)})), ("small".into(), json!({"command": "s"}))]);
+            (e, left)
+        };
+        // exactly a mebibyte with `b`: it goes in, and the file is written at that size
+        let (exact, left) = filled(0);
+        assert_eq!((left, exact.names()), (vec!["small".to_string()], vec!["b", "db", "github"]), "the small one after it no longer fits");
+        let f = McpFile::write(&home, &project, &exact).unwrap().expect("a file of exactly a mebibyte");
+        assert_eq!(fs::metadata(f.path().unwrap()).unwrap().len(), MAX_BYTES as u64);
+        drop(f);
+        // a byte longer: `b` is left out and named, what was there stays whole, and the small one after it goes in
+        let (over, left) = filled(1);
+        assert_eq!(left, ["b"]);
+        assert_eq!(over.names(), ["db", "github", "small"]);
+        assert_eq!(over.entry("github").unwrap()["headers"]["Authorization"], format!("Bearer {SECRET}"));
+        assert!(McpFile::write(&home, &project, &over).unwrap().is_some());
+        // a name already here is not replaced, and an entry that is not an object is not taken
+        let mut e = entries();
+        assert_eq!(e.add_what_fits(vec![("db".into(), json!({"command": "another"})), ("list".into(), json!(["x"])), ("ok".into(), json!({}))]), ["db", "list"]);
+        assert_eq!((e.entry("db").unwrap()["command"].as_str(), e.names()), (Some("psql-mcp"), vec!["db", "github", "ok"]));
+        // a full set takes no new name
+        let mut full = Entries::new();
+        for i in 0..MAX_SERVERS {
+            assert!(full.insert(&format!("s{i}"), &json!({})));
+        }
+        assert_eq!(full.add_what_fits(vec![("one-more".into(), json!({}))]), ["one-more"]);
+        let _ = fs::remove_dir_all(&home);
+        let _ = fs::remove_dir_all(&project);
     }
 
     #[cfg(unix)]

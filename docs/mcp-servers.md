@@ -182,6 +182,16 @@ project's; and for an ACP agent the project's approved servers that it is handed
 that takes one, so an agent that takes none gets the list's server of that name instead). A save checks the agents' own
 lists, and the project chosen on the page, so this is rare.
 
+**Room.** The list can hold more than an agent can start with: 16 values of 8 KiB and 64 arguments of 4 KiB for each of 50
+servers. Claude Code's file is at most a mebibyte: an added account's own servers go in first and stay whole, and the
+list's follow in its order while they fit, counted exactly as the file is written (`mcp_file::Entries::add_what_fits`).
+Codex's values take at most 256 KiB of its environment (`mcp_servers::CODEX_ENV_ROOM`, a quarter of this Mac's
+`ARG_MAX`, which bounds a program's arguments and environment together), since past the system's limit Codex would not
+start at all; a server whose values would not fit is handed neither its settings nor any value. In both a shorter server
+after one that did not fit still goes in, and a chat or a lane's chat says once which of the list's it was not handed
+(`ss.mcpAppLeft`, from the shell's `mcp_app_left` note). A terminal and Buddy's chat have no line for it: there the servers
+that fit are handed, and nothing says which were not.
+
 In a lane the list is handed as in any chat. It is the app's own file, outside the lane, so nothing the lane's agent
 writes can change a server, unlike a lane's own `.mcp.json` (item 89); and a lane's `.mcp.json` server of the same name
 neither replaces one of the list's nor hides it (tests start an ACP chat and a Codex lane's thread with one there). A
@@ -191,9 +201,11 @@ program named by a relative path is refused when it is added, so a lane's files 
 (every buffer of the app's own is); a backup taken while a Claude Code session runs (Time Machine) can hold its 0600 file,
 and a file a crash leaves is removed by item 261's sweep of files over a day old; Codex's hooks and `notify` program get its
 environment (the blanking covers its agent's shell commands); a variable the shell keeps read-only (`UID`, `EUID`, `PPID`)
-cannot be a program's variable under Codex, whose `/bin/sh` cannot set it; and a managed Codex `requirements.toml` that
-allows servers by their command may refuse one started through `/bin/sh`. The seal's own limits, each of which keeps a
-value from an agent and never sends one anywhere: after a save that failed part of the way the row can show a server as
+cannot be a program's variable under Codex, whose `/bin/sh` cannot set it; a managed Codex `requirements.toml` that allows
+servers by their command may refuse one started through `/bin/sh`; a terminal and Buddy's chat do not say which of the
+list's servers they had no room for; and Codex's room was chosen for macOS and Linux, and Windows' limits were not checked.
+The seal's own limits, each of which keeps a value from an agent and never sends one anywhere: after a save that failed
+part of the way the row can show a server as
 ready while no agent gets it until it is saved again, since the page never reads a value; an edit outside the app that
 writes the file's note again too is not shown on the row, though no agent gets that server; a value changed by hand in
 Keychain Access is not handed on; and each value slice a saved is typed once more.
@@ -235,6 +247,9 @@ Each slice is its own pull request, with its tests.
     slice a saved with one, holding that server back;
   - seals each value to the server it was saved for (CodeRabbit's review of #321), so an edit of the file outside the
     app, a save that fails part of the way or one that runs during a hand-over never sends a value anywhere else;
+  - hands each agent only what it has room for (CodeRabbit's review of #321): an added account keeps its own servers in
+    Claude Code's file whatever the list holds, Codex is always started within its system's limit, and a chat says which
+    of the list's servers it was not handed;
   - adds the servers the project chosen on the page has of its own to what a name must be new to;
   - took up slice a's known limits: a presence lookup that does not fetch the value, and a lock across processes; the
     sweep of keychain items that no entry names is still a later change, and "Where it is kept" says why.

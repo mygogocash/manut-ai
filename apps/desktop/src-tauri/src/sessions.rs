@@ -1320,8 +1320,9 @@ impl Sessions {
         // servers the person added to their own Claude Code (item 261): they go in a file of the app's own for this session,
         // named on the command line, which goes when the session ends (or with the sink, when the start is refused below).
         // Codex in a terminal is handed none: it would take them only as words on its command line (docs/decisions/2026-12-03-mcp-servers.md).
+        // A terminal has no line of the shell's in it, so a server of the app's the file had no room for is left out without one.
         let app = if agent_id == "claude" { crate::mcp_servers::hand_over_from(self.app_servers.as_ref()) } else { crate::mcp_servers::HandOver::default() };
-        let mut own_servers = crate::accounts::session_mcp(agent_id, cwd, account_env, &env, &app);
+        let (mut own_servers, _left) = crate::accounts::session_mcp(agent_id, cwd, account_env, &env, &app);
         if let Some(f) = own_servers.as_mut() {
             f.join(&mut argv, through_cmd);
         }

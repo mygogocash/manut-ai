@@ -114,6 +114,8 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.newConversation": "以前の会話が見つからなかったため、ここで新しい会話を始めました。",
   "ss.mcpDiffers": "このレーンでは起動しませんでした: {names}。レーンの .mcp.json の内容が、プロジェクトフォルダで承認したものと異なります。",
   "ss.mcpLaneFiles": "このレーンでは起動しませんでした: {names}。レーン自身のフォルダにあるファイルを実行するためで、そのファイルはレーンのエージェントが変更できます。プロジェクトフォルダのチャットでは起動します。",
+  // Manut AI's own servers a chat was not handed because there was no room for them as its agent started (agent_chat/live.rs, `left_note`)
+  "ss.mcpAppLeft": "このチャットには渡していません: {names}。エージェントの起動時に、これらを入れる余地がありませんでした。不要なサーバーは 設定 › MCP とスキル でオフにしてください。",
   "ss.notes.read": "このプロジェクトの {names} を読みました。",
   "ss.notes.left": "読まなかったファイル: {items}。",
   "ss.notes.more": "ほか {n} 件",

@@ -1388,14 +1388,23 @@ pub fn claude_entry(h: &Handed) -> Value {
 /// The start of every variable a Codex session's values go under: `MANUT_MCP_<n>`, names the app makes.
 pub const CODEX_VAR: &str = "MANUT_MCP_";
 
+/// The most room the app's own variables take in a Codex chat's environment, each counted as its `NAME=value`, the byte that
+/// ends it and the pointer to it. A program starts with its arguments and its whole environment in one area the system bounds
+/// (`ARG_MAX`: a mebibyte on this Mac, `getconf ARG_MAX`), and the list can hold more values than that (16 of 8 KiB for each of
+/// 50 servers), past which Codex would not start at all. A quarter of it leaves the rest for the variables Codex is started
+/// with anyway and for its command line.
+pub const CODEX_ENV_ROOM: usize = 256 * 1024;
+
 /// What a Codex session is handed (`agent_chat/codex.rs`): `config`, the settings its threads start with (`ThreadStartParams.config`,
 /// `ThreadResumeParams.config`, `ThreadForkParams.config` in `codex app-server generate-json-schema`, 0.173.0), which hold names and
-/// never a value; and `env`, the values, each under a name the app makes ([`CODEX_VAR`]), for Codex's own environment alone.
-/// `Debug` says how many.
+/// never a value; `env`, the values, each under a name the app makes ([`CODEX_VAR`]), for Codex's own environment alone; and
+/// `left`, the names of the servers not handed because their values would not fit in it ([`CODEX_ENV_ROOM`]), for the chat to
+/// say. `Debug` says how many.
 #[derive(Default)]
 pub struct ForCodex {
     pub config: Map<String, Value>,
     pub env: Vec<(String, Zeroizing<String>)>,
+    pub left: Vec<String>,
 }
 
 impl std::fmt::Debug for ForCodex {
@@ -1424,9 +1433,14 @@ impl std::fmt::Debug for ForCodex {
 ///   says otherwise (`ignore_default_excludes` is true by default in 0.173.0). So each of the app's variables is also set to
 ///   nothing for those commands (`shell_environment_policy.set.<name>`, a table Codex adds to the person's own by key).
 ///
+/// - The values of all the servers together take at most [`CODEX_ENV_ROOM`]. A server whose values would take more than is
+///   left is not handed at all, neither its settings nor its values, and its name is in `left`; a later one that fits still
+///   is, in the list's order.
+///
 /// `avoid` is every name that may not be used for a variable: the session's own variables and the servers' secret names.
 pub fn for_codex(servers: &[&Handed], avoid: &dyn Fn(&str) -> bool) -> ForCodex {
     let mut out = ForCodex::default();
+    let mut room = CODEX_ENV_ROOM;
     let mut n = 0usize;
     let mut next_var = |taken: &dyn Fn(&str) -> bool| loop {
         n += 1;
@@ -1444,6 +1458,7 @@ pub fn for_codex(servers: &[&Handed], avoid: &dyn Fn(&str) -> bool) -> ForCodex 
         .collect();
     let taken = |v: &str| avoid(v) || secret_names.iter().any(|s| s == v);
     for h in servers {
+        let before = out.env.len();
         let entry = match &h.how {
             How::Program { program, args, env, folder } if env.is_empty() => json!({"command": program, "args": args, "cwd": folder}),
             How::Program { program, args, env, folder } => {
@@ -1485,6 +1500,15 @@ pub fn for_codex(servers: &[&Handed], avoid: &dyn Fn(&str) -> bool) -> ForCodex 
                 entry
             }
         };
+        // what this server's values take in Codex's environment; one that would not fit takes its values back out (wiped as
+        // they go) and is not handed at all, as a server with a value missing would not work
+        let needs = out.env[before..].iter().fold(0usize, |sum, (k, v)| sum.saturating_add(k.len() + v.len() + 2 + std::mem::size_of::<usize>()));
+        if needs > room {
+            out.env.truncate(before);
+            out.left.push(h.name.clone());
+            continue;
+        }
+        room -= needs;
         out.config.insert(format!("mcp_servers.{}", h.name), entry);
     }
     for (var, _) in &out.env {
@@ -3175,6 +3199,39 @@ mod tests {
         }
         assert_eq!(c.config.len(), 5 + 4);
         assert_eq!(format!("{c:?}"), "ForCodex(9 settings, 4 values)");
+        assert!(c.left.is_empty());
+    }
+
+    /// The list can hold more values than Codex could be started with (16 of 8 KiB for each server). The servers whose values fit
+    /// go in, in the list's order; one that would take Codex's environment past its room is not handed at all, neither its
+    /// settings nor any of its values, and is named; and a short one after it still goes in.
+    #[test]
+    fn a_codex_chat_is_handed_only_the_servers_whose_values_fit_in_its_environment_and_names_the_rest() {
+        let home = crate::lane::tests::tmp("mcpsrv-codex-room");
+        let full = |name: &str, fill: char| Handed {
+            name: name.into(),
+            how: How::Program {
+                program: "/usr/local/bin/shop-mcp".into(),
+                args: Vec::new(),
+                env: (0..MAX_SECRETS).map(|i| (format!("K{i}"), Zeroizing::new(fill.to_string().repeat(MAX_VALUE)))).collect(),
+                folder: testing::folder(&home),
+            },
+        };
+        let short = Handed { name: "short".into(), how: How::Address { url: "https://mcp.shop.example/mcp".into(), headers: Vec::new(), bearer: Some(Zeroizing::new(TOKEN.into())) } };
+        let h = HandOver::of(&home, vec![full("full-a", 'a'), full("full-b", 'b'), full("full-c", 'c'), short]);
+        let c = for_codex(&h.for_agent(&[]), &|_| false);
+        assert_eq!(c.left, ["full-b", "full-c"]);
+        let servers: Vec<&String> = c.config.keys().filter(|k| k.starts_with("mcp_servers.")).collect();
+        assert_eq!(servers, ["mcp_servers.full-a", "mcp_servers.short"]);
+        // the values of the first and the short one, and nothing of the two left out
+        assert_eq!(c.env.len(), MAX_SECRETS + 1);
+        assert!(c.env.iter().all(|(_, v)| v.as_str() == TOKEN || v.chars().all(|ch| ch == 'a')), "a value of a server left out was handed");
+        assert_eq!(c.env.last().map(|(_, v)| v.as_str()), Some(TOKEN));
+        let took: usize = c.env.iter().map(|(k, v)| k.len() + v.len() + 2 + std::mem::size_of::<usize>()).sum();
+        assert!(took <= CODEX_ENV_ROOM, "{took}");
+        // each value handed is still set to nothing for the commands Codex's agent runs, and none left out is named there
+        assert_eq!(c.config.len(), 2 + c.env.len());
+        assert!(c.env.iter().all(|(k, _)| c.config.contains_key(&format!("shell_environment_policy.set.{k}"))));
     }
 
     /// The script Codex starts a program through, run for real: the program gets each value under its own name, none of the

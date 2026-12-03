@@ -454,26 +454,31 @@ pub fn own_servers(home: &Path, cwd: &Path, account: &Path, env: &dyn Fn(&str) -
 /// Written by [`crate::mcp_file`] (0600, in the app's own folder, never on the command line, gone when the session ends); the
 /// caller names it to Claude Code with [`crate::mcp_file::McpFile::join`] and removes it when the session ends. Never in the
 /// way of the start: a file that cannot be made is the session starting without the servers, as it did before.
-pub fn session_mcp(agent: &str, cwd: &Path, account_env: &[(String, String)], env: &[(String, String)], app: &crate::mcp_servers::HandOver) -> Option<crate::mcp_file::McpFile> {
+///
+/// The file has room for so much ([`crate::mcp_file::Entries::add_what_fits`]): the person's own servers go in first and stay
+/// whole, and the app's own fill what is left, in the list's order. The second part of the answer names the app's servers that
+/// did not fit, for the chat to say so ([`crate::agent_chat`]); before, one too many refused the whole file, and an added
+/// account lost its own servers with the app's.
+pub fn session_mcp(agent: &str, cwd: &Path, account_env: &[(String, String)], env: &[(String, String)], app: &crate::mcp_servers::HandOver) -> (Option<crate::mcp_file::McpFile>, Vec<String>) {
     if agent != "claude" {
-        return None;
+        return (None, Vec::new());
     }
     let added = added_account("claude", account_env);
-    let home = added.as_ref().map(|(home, _, _)| home.clone()).or_else(|| app.home().map(Path::to_path_buf))?;
+    let Some(home) = added.as_ref().map(|(home, _, _)| home.clone()).or_else(|| app.home().map(Path::to_path_buf)) else {
+        return (None, Vec::new());
+    };
     let mut entries = match &added {
         Some((home, _, dir)) => own_servers(home, cwd, dir, &host_env),
         None => crate::mcp_file::Entries::new(),
     };
+    let mut left = Vec::new();
     if !app.is_empty() {
         let mut taken = crate::mcp_servers::taken_for("claude", &home, cwd, &crate::mcp_servers::session_lookup(env));
         taken.extend(entries.names().into_iter().map(str::to_string));
-        for server in app.for_agent(&taken) {
-            let mut entry = crate::mcp_servers::claude_entry(server);
-            entries.insert(&server.name, &entry);
-            crate::mcp_servers::wipe(&mut entry);
-        }
+        let more = app.for_agent(&taken).into_iter().map(|server| (server.name.clone(), crate::mcp_servers::claude_entry(server))).collect();
+        left = entries.add_what_fits(more);
     }
-    crate::mcp_file::McpFile::write(&home, cwd, &entries).ok().flatten()
+    (crate::mcp_file::McpFile::write(&home, cwd, &entries).ok().flatten(), left)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2224,7 +2229,7 @@ trust_level = "trusted"
         // not for "This computer", whose Claude Code reads the person's file itself, nor for another agent (the app's own list
         // is empty here: `every_claude_code_session_is_handed_the_apps_servers_and_what_it_already_has_wins` has it)
         let none = crate::mcp_servers::HandOver::default();
-        let mcp = |agent: &str, account_env: &[(String, String)]| session_mcp(agent, &project, account_env, account_env, &none);
+        let mcp = |agent: &str, account_env: &[(String, String)]| session_mcp(agent, &project, account_env, account_env, &none).0;
         assert!(mcp("claude", &[]).is_none());
         assert!(mcp("claude", &home_env("CLAUDE_CONFIG_DIR", &home.join("own-claude"))).is_none());
         assert!(mcp("codex", &home_env("CODEX_HOME", &home.join(".manut/accounts/codex/work"))).is_none());
@@ -2268,7 +2273,7 @@ trust_level = "trusted"
         };
         // "This computer", with its Claude Code's own folder set on Settings › Providers (where `db` is its own): the app's two
         let app = list(&home, "/usr/local/bin/shop-mcp", true);
-        let f = session_mcp("claude", &project, &[], &mine, &app).expect("a file for the app's servers");
+        let f = session_mcp("claude", &project, &[], &mine, &app).0.expect("a file for the app's servers");
         assert_eq!(names(&f), ["shop-api", "shop-db"]);
         let text = std::fs::read_to_string(f.path().unwrap()).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -2282,19 +2287,45 @@ trust_level = "trusted"
         let mut state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&own).unwrap()).unwrap();
         state["mcpServers"]["Shop_DB"] = serde_json::json!({"command": "the-persons-own"});
         std::fs::write(&own, state.to_string()).unwrap();
-        assert_eq!(names(&session_mcp("claude", &project, &[], &mine, &app).unwrap()), ["shop-api"]);
+        assert_eq!(names(&session_mcp("claude", &project, &[], &mine, &app).0.unwrap()), ["shop-api"]);
         // an added account: the person's own servers and the app's, the person's `Shop_DB` winning over the app's `shop-db`
         let acct_env = home_env("CLAUDE_CONFIG_DIR", &home.join(".manut/accounts/claude/work"));
-        let f = session_mcp("claude", &project, &acct_env, &acct_env, &app).expect("a file for an account");
+        let (f, left) = session_mcp("claude", &project, &acct_env, &acct_env, &app);
+        let f = f.expect("a file for an account");
         assert_eq!(names(&f), ["Shop_DB", "db", "elsewhere", "github", "local-only", "shared", "shop-api"]);
+        assert!(left.is_empty(), "a server another wins over is not one left out for room: {left:?}");
         // one the account has of its own wins too
         account_state(&home, &serde_json::json!({"mcpServers": {"shop-api": {"command": "the-accounts-own"}}}));
-        assert!(!names(&session_mcp("claude", &project, &acct_env, &acct_env, &app).unwrap()).contains(&"shop-api".to_string()));
+        assert!(!names(&session_mcp("claude", &project, &acct_env, &acct_env, &app).0.unwrap()).contains(&"shop-api".to_string()));
         // a list with nothing on, for "This computer": no file
         drop(f);
-        assert!(session_mcp("claude", &project, &[], &mine, &crate::mcp_servers::HandOver::of(&home, Vec::new())).is_none());
+        assert!(session_mcp("claude", &project, &[], &mine, &crate::mcp_servers::HandOver::of(&home, Vec::new())).0.is_none());
         // never for another agent
-        assert!(session_mcp("codex", &project, &[], &[], &app).is_none());
+        assert!(session_mcp("codex", &project, &[], &[], &app).0.is_none());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// The file has room for a mebibyte, and the app's list can hold more than that (64 arguments of 4 KiB each for a server):
+    /// an added account keeps its own servers whole, the app's go in while they fit, in the list's order, and the ones that did
+    /// not are named, so the chat can say so. Before, the whole file was refused, and the account lost its own servers too.
+    #[cfg(unix)]
+    #[test]
+    fn an_added_account_keeps_its_own_servers_when_the_apps_would_not_all_fit() {
+        use crate::mcp_servers::{Handed, How, HandOver};
+        let (home, project) = servers_home("room", true);
+        let acct_env = home_env("CLAUDE_CONFIG_DIR", &home.join(".manut/accounts/claude/work"));
+        // four servers as long as the list lets one be, and a short one after them
+        let program = |name: &str, args: Vec<String>| Handed { name: name.into(), how: How::Program { program: "/usr/local/bin/shop-mcp".into(), args, env: Vec::new(), folder: crate::mcp_servers::testing::folder(&home) } };
+        let long = || vec!["x".repeat(4096); 64];
+        let mut servers: Vec<Handed> = (1..=4).map(|n| program(&format!("long-{n}"), long())).collect();
+        servers.push(program("short", vec!["--ro".into()]));
+        let (f, left) = session_mcp("claude", &project, &acct_env, &acct_env, &HandOver::of(&home, servers));
+        let f = f.expect("a file, with what fits");
+        let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.path().unwrap()).unwrap()).unwrap();
+        let names: Vec<&String> = doc["mcpServers"].as_object().unwrap().keys().collect();
+        assert_eq!(names, ["db", "elsewhere", "github", "local-only", "long-1", "long-2", "long-3", "shared", "short"]);
+        assert_eq!(doc["mcpServers"]["github"]["headers"]["Authorization"], SECRET, "the account's own, whole");
+        assert_eq!(left, ["long-4"]);
         let _ = std::fs::remove_dir_all(home);
     }
 
