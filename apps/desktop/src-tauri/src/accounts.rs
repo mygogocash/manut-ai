@@ -691,13 +691,13 @@ fn host_env(k: &str) -> Option<String> {
 }
 
 #[cfg(unix)]
-fn is_program_file(p: &Path) -> bool {
+pub(crate) fn is_program_file(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
 
 #[cfg(not(unix))]
-fn is_program_file(p: &Path) -> bool {
+pub(crate) fn is_program_file(p: &Path) -> bool {
     p.is_file()
 }
 

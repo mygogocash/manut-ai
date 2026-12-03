@@ -15,6 +15,7 @@ import { getHost } from "../../sessions/host";
 import { agentLabel } from "../../sessions/agents";
 import { Row } from "../DevRow";
 import { mcpSeen, useMcpSeenVersion, type AgentConfig, type ConfigItem, type SeenStatus } from "./agentConfig";
+import { AppServers } from "./AppServers";
 import { InstallSkills } from "./InstallSkills";
 import { OtherPrograms } from "./OtherPrograms";
 
@@ -85,6 +86,9 @@ export interface McpSkillsViewProps {
   install?: ReactNode;
   /** Other programs (item 103), drawn above "where else these reach" whatever the lists say (absent in a test of the lists) */
   others?: ReactNode;
+  /** Manut AI's own servers (AppServers.tsx, slice a of docs/mcp-servers.md), drawn at the top whatever the lists say, and not at all until its switch
+   *  in Settings › Developer is on (absent in a test of the lists) */
+  appServers?: ReactNode;
 }
 
 function fromWords(i: { from: ConfigItem["from"] | "seen"; plugin?: string }): string {
@@ -198,6 +202,7 @@ export function McpSkillsView(p: McpSkillsViewProps) {
     <div className="st-page" data-testid="mcp-page">
       <div className="st-gh st-gh0">{t("set.mcp")}</div>
       <div className="st-note">{t("mcp.intro")}</div>
+      {p.appServers}
       {list === null ? (
         <div className="st-note" data-testid="mcp-browser">
           {t("mcp.browser")}
@@ -289,6 +294,7 @@ export function McpSkillsPage() {
       onClear={() => setProject("")}
       install={<InstallSkills />}
       others={<OtherPrograms />}
+      appServers={<AppServers />}
     />
   );
 }
