@@ -76,6 +76,9 @@ import { restoreRounds, saveRounds, type SavedRounds } from "../jobs/helperResto
 import { createHelperRuns, type StartHelper } from "../jobs/helperRuns";
 import type { LaneMade } from "../code/laneBranch";
 import { createReach, type OpenLane } from "../jobs/reachChats";
+import { createShare } from "../jobs/shareChats";
+import { artifactSettings, onArtifactSettings } from "../lib/artifactLinks";
+import { runtimeKind } from "../runtime";
 import { appReader } from "../chat/box/contextReader";
 import { chatScope } from "../chat/box/scope";
 import type { ThreadRef } from "../chat/box/threadContext";
@@ -188,6 +191,30 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     openLane: (p) => startOpenedLane(p),
     laneScope: (agent) => chatScope("agent:", null, { agent: agent as AgentId, status: "draft" }, accounts()),
   });
+  /** An agent asking to share a file of its lane as a public link (item 246, src/jobs/shareChats.ts): offered only while Settings ›
+   *  Artifacts › Allow publishing public artifact links is on, on the Connected runtime, in a chat the app runs as its own. Its card
+   *  is the Artifacts page's own ask, and nothing is published but by the person's yes on it. */
+  const share = createShare({
+    rec,
+    chatKey: (id) => keys.get(id),
+    store: () => store(),
+    agents: () => state.agents,
+    // read at the moment it is asked, never kept: turning the switch off stops the next note, card and press
+    allowed: () => artifactSettings().publish,
+    connected: () => runtimeKind() === "http",
+    readFile: (dir, path) => (host.laneFile ? host.laneFile(dir, path) : Promise.reject(new Error("unread"))),
+    list: () => store().actions.artifactsList(),
+    publish: (ask) => store().actions.artifactsPublish(ask),
+    // the answer goes at once only to an idle chat with nothing of the person's waiting; else it waits for the next message
+    sendFromApp: (id, text) => {
+      const key = keys.get(id);
+      if (working(id) || (key && chatOf(key)?.queue?.length)) return Promise.resolve(false);
+      return sendFromApp(id, text);
+    },
+  });
+  // the switch turned off takes back every open share card at that moment, so turning it on again makes none answerable; it lives
+  // as long as the store, as the bridge's listeners below do
+  onArtifactSettings(() => share.switched());
   /** Helper lanes (item 102h, src/jobs/helperRuns.ts): each round the person approved with Start helpers starts its helper lanes as
    *  this Mac has room (`startHelperLane`), each in its agent's Ask mode, and runs their budgets, their Stop and their end. Nothing of
    *  it answers an ask: a helper's asks are its own cards. */
@@ -575,6 +602,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  shell sends the turn's end before the exit when its adapter knew of the turn; this covers the rest (manut
    *  stopped it, so its last events are dropped). */
   const endLiveTurn = (id: string, outcome: "interrupted" | "ended") => {
+    // every way a chat's program ends or is stopped passes here (Stop, Stop for a missing history once its close went, a sign-in
+    // that ended it, a refused copy, its own exit), so its open share cards are taken back here, at once: the agent that asked is
+    // gone, and a yes must publish nothing for a chat that stopped (item 246). A stopped program's late exit does not come here,
+    // so it cannot take back the cards of the program that replaced it.
+    share.ended(id);
     const key = keys.get(id);
     if (!key) return;
     if (store().getState().chats[key]?.turn) store().dispatch({ type: "event", ev: { event: "turn.end", bot: key, outcome } as BridgeEvent, now: Date.now() });
@@ -817,6 +849,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       case "exit": {
         if (procs.get(id) === proc) procs.delete(id);
         rewinding.get(id)?.fail(tr("ss.agentNotRunning", { agent: agentDef(rec(id)?.agent ?? "claude").label }));
+        // a stopped program's share cards went when it was stopped (`endLiveTurn`); its exit may come after a new program of the
+        // session's has opened cards of its own, which stay
         if (proc.stopping) return;
         endLiveTurn(id, "ended");
         const code = typeof ev.code === "number" ? ev.code : null;
@@ -858,6 +892,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a chat with chats on its "Kit may reach" list: its turn is marked so the chat hides its reach blocks, and what it writes is
         // kept for its end to read (item 102k)
         ev = reach.before(id, ev);
+        // a chat where sharing a file is offered: its turn is marked so the chat hides its share block, and what it writes is kept
+        // for its end to read (item 246)
+        ev = share.before(id, ev);
         // Kit's dial: the card is added either way, so the chat says what was done; its answer goes through the card
         const kit = kitAsk(id, ev);
         dispatchChat(id, ev, !!kit);
@@ -866,6 +903,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         void leads.after(id, ev);
         // and a reach block becomes its card, or a line saying why not (item 102k)
         void reach.after(id, ev);
+        // and a share block becomes its card, or a line saying why not (item 246)
+        void share.after(id, ev);
         if (ev.event === "tool.diff" && Array.isArray(ev.files)) noteChange(keys.get(id) ?? "", ev.files as DiffFile[]);
         // what the lane's work has shown: its test runs read from their output, and the files that changed
         noteLaneEvent(keys.get(id) ?? "", ev, Date.now(), laneWhere(id));
@@ -1087,20 +1126,24 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
       if (i.kind === "send" && i.id && REWINDS.includes(r.agent) && !(key && store().getState().chats[key]?.turn)) await turns.beforeSend(id, workDir(r), i.id);
-      if (i.kind === "send") {
-        // a message of the person's reaches the agent: it gets its own rounds of helper lanes, and while Helpers is on the lead's
-        // note goes in front of it, never into the bubble (item 102e). The app's own report (item 102j) is not the person's: it
-        // gives no new rounds (R4), and carries the lead's note only while one more round is open.
-        const app = !!i.id && fromApp.delete(i.id);
-        if (!app) leads.personSpoke(id);
-        // and while chats are on its "Kit may reach" list, the note naming them goes in front too (item 102k)
-        const reached = reach.wire(id, i.text);
-        i = { ...i, text: !app || leads.roundsLeft(id) ? leads.wire(id, reached) : reached };
-      }
-      // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
-      if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
-      const release = i.kind === "send" && key ? beginMachineInput(store().actions, key, i.id) : null;
+      let shareMessage: ReturnType<typeof share.wire> | undefined;
+      let release: (() => void) | null = null;
       try {
+        if (i.kind === "send") {
+          // a message of the person's reaches the agent: it gets its own rounds of helper lanes, and while Helpers is on the lead's
+          // note goes in front of it, never into the bubble (item 102e). The app's own report (item 102j) is not the person's: it
+          // gives no new rounds (R4), and carries the lead's note only while one more round is open.
+          const app = !!i.id && fromApp.delete(i.id);
+          if (!app) leads.personSpoke(id);
+          // and while chats are on its "Kit may reach" list, the note naming them goes in front too (item 102k), and while sharing a
+          // file is offered there, the note on how to ask, with what became of its earlier requests (item 246)
+          shareMessage = share.wire(id, i.text);
+          const reached = reach.wire(id, shareMessage.text);
+          i = { ...i, text: !app || leads.roundsLeft(id) ? leads.wire(id, reached) : reached };
+        }
+        // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
+        if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
+        if (i.kind === "send" && key) release = beginMachineInput(store().actions, key, i.id);
         if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
@@ -1108,7 +1151,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, "answer", () => host.chatInput(proc.hostId!, answer));
         } else await host.chatInput(proc.hostId, i);
-      } catch (error) { release?.(); throw error; }
+      } catch (error) {
+        shareMessage?.finish(false);
+        release?.();
+        throw error;
+      }
+      shareMessage?.finish(true);
       return;
     }
     const a = store().actions;
@@ -2768,6 +2816,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     holding.delete(id);
     leads.forget(id);
     reach.forget(id);
+    // its share cards' asks are taken back with it, so nothing of them can be published (item 246)
+    share.forget(id);
     const key = keys.get(id);
     if (key) {
       // a title being written for it stops with it (item 96): nobody is left to read it, and it is the person's own use
@@ -3020,6 +3070,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     /** The person's yes (`yes`) or no on reach card `askId` of session `id`: checked again, settled once in approval-core, and only
      *  then read, sent or opened (item 102k). */
     answerReach: (id: string, askId: string, yes: boolean) => reach.answer(id, askId, yes),
+    /** Sharing a file of its lane as a public link is offered in session `id`'s chat now (item 246): its agent is told how to ask. */
+    shareOffered: (id: string): boolean => share.offered(id),
+    /** The person's Publish (`yes`) or Don't publish on share card `askId` of session `id`: the switch read again, the card's ask
+     *  settled once in approval-core, and only after a yes published by the runtime, by the ask's id alone (item 246). */
+    answerShare: (id: string, askId: string, yes: boolean) => share.answer(id, askId, yes),
     /** Session `id` may show the Helpers switch (item 102e). */
     helpersOffered: (id: string): boolean => leads.offered(id),
     /** The person's Start helpers (`start`) or Not now on the card `askId` of session `id`: settled once in approval-core; no agent
