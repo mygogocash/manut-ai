@@ -1519,7 +1519,8 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
 /// the config is read again from inside it, where the lane's branch and git folder are what an `includeIf` condition tests and
 /// whatever was written to the shared config since the first read shows, and only then are its files written, by the command
 /// `git worktree add` runs for its own checkout (`reset --hard --no-recurse-submodules --quiet` in the new folder, which holds
-/// nothing yet; seen with `GIT_TRACE` on git 2.54). Err is `config:<setting>`, or git's own line.
+/// nothing yet; seen with `GIT_TRACE` on git 2.54). A lane with no sparse folders of its own holds the whole committed tree,
+/// whatever sparse folders git copied into it ([`clear_copied_sparse_folders`]). Err is `config:<setting>`, or git's own line.
 fn check_out_lane(git: &Git, wt: &Path, start: &Start) -> Result<String, String> {
     if start.unattended {
         if let Some(setting) = git.config_risk(wt) {
@@ -1527,7 +1528,9 @@ fn check_out_lane(git: &Git, wt: &Path, start: &Start) -> Result<String, String>
         }
     }
     let mut sparse_error = String::new();
-    if !start.sparse.is_empty() {
+    if start.sparse.is_empty() {
+        clear_copied_sparse_folders(git, wt)?;
+    } else {
         let mut args = vec!["sparse-checkout", "set", "--cone", "--"];
         args.extend(start.sparse.iter().map(String::as_str));
         let set = git.run_for(wt, &args, SLOW);
@@ -1553,6 +1556,25 @@ fn check_out_lane(git: &Git, wt: &Path, start: &Start) -> Result<String, String>
         return Err(tasks::error_line(&ran.err));
     }
     Ok(sparse_error)
+}
+
+/// Item 235: removes the sparse folders `git worktree add` copied into the new lane `wt`'s own git folder, before its first
+/// checkout. git copies them from the worktree it runs in (`info/sparse-checkout`, with `core.sparseCheckout` in the lane's
+/// `config.worktree`; git 2.54, with `--no-checkout` too), and for a workflow's lane that can be another worktree of the
+/// project's repository, at the project's path only while git ran, which every look after git passes (CodeRabbit on #280).
+/// git checks out every file of a worktree that has no such file, whatever that setting says (`unpack_trees`), so the lane
+/// then holds the whole tree, as [`Start::sparse`] says an empty list keeps. The file is the one git names for the lane
+/// (`rev-parse --git-path`, which keeps it per worktree), so nothing of another worktree is touched. Err when git cannot name it
+/// or it cannot be removed, so no lane is checked out with part of its tree.
+fn clear_copied_sparse_folders(git: &Git, wt: &Path) -> Result<(), String> {
+    let named = git.line(wt, &["rev-parse", "--git-path", "info/sparse-checkout"]).filter(|l| !l.is_empty());
+    let named = named.ok_or("git could not name the lane's sparse folders")?;
+    // git names a linked worktree's file by its whole path; `join` keeps such a path as it is
+    match fs::remove_file(wt.join(named)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("the sparse folders git copied into the lane could not be removed: {e}")),
+    }
 }
 
 /// Whether git's last line in `err` refuses a lane's folder `wt` or its branch `name` as already there, in the words of `git
@@ -1597,30 +1619,71 @@ fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str, created: bo
 }
 
 /// Deletes the branch `name` that one try of `git worktree add -b` made, only while it is still at the commit `at` that try
-/// used (a branch that has moved since is someone else's work) and no worktree has it checked out. The caller has checked the
-/// branch was not there before the try. True only when git says the branch is gone; false while it is still there, at `at` or
-/// moved since by another git, or git cannot say, so a caller that keeps the lane's record for it keeps the branch in sight
-/// (item 235).
+/// used (a branch that has moved since is someone else's work) and no worktree uses it ([`in_use`]). The caller has checked
+/// the branch was not there before the try. True only when git says the branch is gone; false while it is still there, at
+/// `at` or moved since by another git, or git cannot say, so a caller that keeps the lane's record for it keeps the branch in
+/// sight (item 235).
 pub(crate) fn take_back_branch(git: &Git, cwd: &Path, name: &str, at: &str) -> bool {
     let ref_name = format!("refs/heads/{name}");
     #[cfg(test)]
     between::at("taking-back", cwd);
     // `update-ref -d` given the commit the branch must still be at checks that under git's own lock of the ref, so a branch
     // another git moves meanwhile is never deleted: `branch -D` deleted whatever the branch was by then, after a separate look
-    // (CodeRabbit on #280). Unlike `branch -D`, it does not refuse a branch a worktree has checked out, so git's list of
-    // worktrees is read for that first
-    if checked_out(git, cwd, &ref_name) == Some(false) {
+    // (CodeRabbit on #280). Unlike `branch -D`, it does not refuse a branch a worktree uses, so that is read first, as `branch
+    // -D` reads it. A worktree that starts using the branch after that read and before the deletion is not seen, as `branch
+    // -D` does not see one between its own read and its deletion
+    if in_use(git, cwd, &ref_name) == Some(false) {
         let _ = git.run(cwd, &["update-ref", "--no-deref", "-d", &ref_name, at]);
     }
     branch_missing(git, cwd, name) == Some(true)
 }
 
-/// Whether a worktree of the repository `cwd` is in has the branch `ref_name` (`refs/heads/<name>`) checked out, as git lists
-/// its worktrees; None when git cannot say. git's own `branch -D` also refuses a branch a worktree is partway through rebasing
-/// or bisecting, which this list does not show (by git's source, `branch.c`).
-fn checked_out(git: &Git, cwd: &Path, ref_name: &str) -> Option<bool> {
+/// Whether a worktree of the repository `cwd` is in uses the branch `ref_name` (`refs/heads/<name>`) as git's own `branch -D`
+/// counts it, refusing to delete it (git's `branch.c`): checked out, as git lists its worktrees, or used by a rebase or a
+/// bisect there ([`used_mid_rebase_or_bisect`]), which leaves that worktree detached, so the list does not show it (CodeRabbit
+/// on #280). None when git cannot list its worktrees or a file that says so cannot be read.
+fn in_use(git: &Git, cwd: &Path, ref_name: &str) -> Option<bool> {
     let ran = git.run(cwd, &["worktree", "list", "--porcelain"]).ok().filter(|r| r.code == Some(0))?;
-    Some(ran.out.lines().any(|l| l.strip_prefix("branch ") == Some(ref_name)))
+    if ran.out.lines().any(|l| l.strip_prefix("branch ") == Some(ref_name)) {
+        return Some(true);
+    }
+    used_mid_rebase_or_bisect(&git.common_dir(cwd)?, ref_name)
+}
+
+/// Whether a worktree of the repository whose common git folder is `common` is partway through a rebase or a bisect that uses
+/// the branch `ref_name`, read from the files git keeps for that in each worktree's own git folder (`common` itself for the
+/// main worktree, `common/worktrees/<id>` for each other): the branch a rebase is rebasing (`rebase-merge/head-name` or
+/// `rebase-apply/head-name`, a full ref), the branches a rebase with `--update-refs` moves at its end (`rebase-merge/update-refs`,
+/// a full ref then two commits each), and the branch a bisect started from (`BISECT_START`, its name without `refs/heads/`).
+/// git's `branch -D` refuses all three (seen with git 2.54). A line naming the branch either way counts in any of them, which
+/// errs on the side of keeping it. None when a folder or file of these cannot be read.
+fn used_mid_rebase_or_bisect(common: &Path, ref_name: &str) -> Option<bool> {
+    let short = ref_name.strip_prefix("refs/heads/").unwrap_or(ref_name);
+    let mut folders = vec![common.to_path_buf()];
+    match fs::read_dir(common.join("worktrees")) {
+        Ok(entries) => {
+            for entry in entries {
+                folders.push(entry.ok()?.path());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    for folder in folders {
+        for file in ["rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs", "BISECT_START"] {
+            match fs::read(folder.join(file)) {
+                Ok(text) => {
+                    if String::from_utf8_lossy(&text).lines().map(str::trim).any(|l| l == ref_name || l == short) {
+                        return Some(true);
+                    }
+                }
+                // no such state there; a `worktrees` entry that is a file holds none either
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(false)
 }
 
 /// Whether git, run in `cwd`, says the branch `name` is missing: Some(true) when `show-ref --exists` answers that its ref is
@@ -1918,7 +1981,19 @@ pub(crate) mod tests {
     /// tests write a branch's ref or its lock beside it, and the shell reads a folder's branch from its `HEAD` file, which a
     /// repository kept in reftable leaves as a stand-in (CodeRabbit on #280). A git without that choice ignores the setting.
     pub(crate) fn sh(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
+        let out = sh_ran(dir, args);
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// [`sh`] for a command meant to stop partway, as a rebase whose `--exec` fails does (it ends with 1).
+    fn sh_stopped(dir: &Path, args: &[&str]) {
+        let out = sh_ran(dir, args);
+        assert_eq!(out.status.code(), Some(1), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn sh_ran(dir: &Path, args: &[&str]) -> std::process::Output {
+        Command::new("git")
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
             .args(["-c", "init.defaultRefFormat=files"])
             .args(args)
@@ -1927,9 +2002,7 @@ pub(crate) mod tests {
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_DEFAULT_REF_FORMAT")
             .output()
-            .expect("git runs");
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+            .expect("git runs")
     }
 
     /// A home folder and, in it, a repository `web-app` on `main` with one commit, a tracked `a.txt` and `apps/web/b.txt`,
@@ -2886,9 +2959,11 @@ pub(crate) mod tests {
     }
 
     /// Item 235 (CodeRabbit on #280): the branch of a lane git could not finish making is taken back only while it is still at
-    /// the commit the lane started from, which git checks as it deletes the ref, and while no worktree has it checked out. A
-    /// branch another git moves, or checks out, at that moment stays, and so does the lane's record, which keeps it in sight;
-    /// with nothing in between, the branch and the record go.
+    /// the commit the lane started from, which git checks as it deletes the ref, and while no worktree uses it as git's own
+    /// `branch -D` counts that. A branch another git moves at that moment stays, as does one it checks out, rebases (in another
+    /// worktree or the project's own folder, which a rebase leaves detached), moves at a rebase's end (`--update-refs`), or
+    /// started a bisect from, the worktree detached; and so does the lane's record, which keeps the branch in sight. With
+    /// nothing in between, the branch and the record go.
     #[test]
     fn a_branch_is_taken_back_only_while_it_is_where_the_lane_left_it_and_no_worktree_has_it() {
         let Some((home, d)) = repo("take-back") else { return };
@@ -2898,18 +2973,52 @@ pub(crate) mod tests {
         let elsewhere = home.join("elsewhere-wt");
         let record = home.join(".manut/lanes/web-app/nightly.json");
         // what another git does as the branch is taken back, and where the branch is after (None: gone)
-        for (doing, left) in [("nothing", None), ("moves it", Some(theirs.clone())), ("checks it out", Some(at.clone()))] {
+        let cases = [
+            ("nothing", None),
+            ("moves it", Some(theirs.clone())),
+            ("checks it out", Some(at.clone())),
+            ("rebases it", Some(at.clone())),
+            ("rebases it in the project", Some(at.clone())),
+            ("rebases what it is on", Some(at.clone())),
+            ("bisects from it", Some(at.clone())),
+        ];
+        for (doing, left) in cases {
             let (dd, ee, tt) = (d.clone(), elsewhere.clone(), theirs.clone());
             between::set(Some(Box::new(move |step, _| match step {
                 // found by the second read of the config, from inside the lane's folder, so the lane is taken back
                 "added" => {
                     sh(&dd, &["config", "include.path", "spy.conf"]);
                 }
-                "taking-back" if doing == "moves it" => {
-                    sh(&dd, &["update-ref", "refs/heads/kit/nightly", &tt]);
-                }
-                "taking-back" if doing == "checks it out" => {
-                    sh(&dd, &["worktree", "add", "-q", &ee.to_string_lossy(), "kit/nightly"]);
+                "taking-back" => {
+                    let e = ee.to_string_lossy().into_owned();
+                    match doing {
+                        "moves it" => {
+                            sh(&dd, &["update-ref", "refs/heads/kit/nightly", &tt]);
+                        }
+                        "checks it out" => {
+                            sh(&dd, &["worktree", "add", "-q", &e, "kit/nightly"]);
+                        }
+                        // a rebase stopped by its `--exec`, which leaves the worktree detached
+                        "rebases it" => {
+                            sh(&dd, &["worktree", "add", "-q", &e, "kit/nightly"]);
+                            sh_stopped(&ee, &["rebase", "--exec", "false", "--root"]);
+                        }
+                        "rebases it in the project" => {
+                            sh(&dd, &["checkout", "-q", "kit/nightly"]);
+                            sh_stopped(&dd, &["rebase", "--exec", "false", "--root"]);
+                        }
+                        "rebases what it is on" => {
+                            sh(&dd, &["worktree", "add", "-q", "-b", "below", &e, "kit/nightly"]);
+                            sh(&ee, &["commit", "-q", "--allow-empty", "-m", "more"]);
+                            sh_stopped(&ee, &["rebase", "--update-refs", "--exec", "false", "--root"]);
+                        }
+                        "bisects from it" => {
+                            sh(&dd, &["worktree", "add", "-q", &e, "kit/nightly"]);
+                            sh(&ee, &["bisect", "start"]);
+                            sh(&ee, &["checkout", "-q", "--detach"]);
+                        }
+                        _ => {}
+                    }
                 }
                 _ => {}
             })));
@@ -2921,8 +3030,24 @@ pub(crate) mod tests {
             assert_eq!(Some(now).filter(|s| !s.is_empty()), left, "{doing}");
             assert_eq!(record.exists(), left.is_some(), "{doing}: the record does not keep the branch in sight");
             assert!(!home.join(".manut/lanes/web-app/nightly").exists(), "{doing}: the lane's folder stayed");
-            if doing == "checks it out" {
+            match doing {
+                "rebases it" | "rebases what it is on" => {
+                    sh(&elsewhere, &["rebase", "--abort"]);
+                }
+                "bisects from it" => {
+                    sh(&elsewhere, &["bisect", "reset"]);
+                }
+                "rebases it in the project" => {
+                    sh(&d, &["rebase", "--abort"]);
+                    sh(&d, &["checkout", "-q", "main"]);
+                }
+                _ => {}
+            }
+            if elsewhere.exists() {
                 sh(&d, &["worktree", "remove", "--force", &elsewhere.to_string_lossy()]);
+            }
+            if doing == "rebases what it is on" {
+                sh(&d, &["branch", "-D", "below"]);
             }
             if left.is_some() {
                 sh(&d, &["branch", "-D", "kit/nightly"]);
@@ -3242,6 +3367,40 @@ pub(crate) mod tests {
             }
             assert_eq!([worktrees(&d), worktrees(&other)], before, "a link to {to:?}");
         }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): the project's path leads, only while git makes the lane, to another worktree of the same
+    /// repository, one with sparse folders. git copies the sparse folders of the worktree it runs in into the new lane, and
+    /// every look after git passes: the lane is the project's repository's, and the path leads to the project again by then. A
+    /// lane with no sparse folders of its own still holds the whole committed tree. The project is a linked worktree here, so
+    /// moving it aside leaves the repository's git folder, which the sparse worktree names, where it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflows_lane_holds_the_whole_tree_though_git_made_it_in_a_sparse_worktree_of_its_repository() {
+        let Some((home, d)) = repo("swapped-sparse") else { return };
+        let project = home.join("code").join("web-app-wt");
+        sh(&d, &["worktree", "add", "-q", "-b", "wt", &project.to_string_lossy()]);
+        let sparse = home.join("code").join("web-app-sparse");
+        sh(&d, &["worktree", "add", "-q", "--detach", &sparse.to_string_lossy()]);
+        // the files at the top are in every cone; `apps/web/b.txt` is outside this one
+        sh(&sparse, &["sparse-checkout", "set", "--cone", "docs"]);
+        assert!(!sparse.join("apps/web/b.txt").exists(), "the other worktree is not sparse");
+        let aside = home.join("code").join("web-app-wt-aside");
+        let start = Start { checked: project.to_string_lossy().into_owned(), ..Start::default() };
+        let (pp, aa, ss) = (project.clone(), aside.clone(), sparse.clone());
+        between::set(Some(Box::new(move |step, _| match step {
+            "branch-read" => swap_in(&pp, &aa, &ss),
+            "added" => swap_back(&pp, &aa),
+            _ => {}
+        })));
+        let made = make_with(&home, &project, &names(&["kit/nightly"]), &start);
+        between::set(None);
+        let wt = PathBuf::from(made.unwrap().worktree);
+        assert_eq!(Path::new(&sh(&wt, &["rev-parse", "--git-common-dir"])).canonicalize().unwrap(), d.join(".git"));
+        assert_eq!(fs::read_to_string(wt.join("apps/web/b.txt")).unwrap(), "two\n", "the lane holds part of the tree");
+        assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(sh(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
         let _ = fs::remove_dir_all(home);
     }
 

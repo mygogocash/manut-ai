@@ -1961,8 +1961,11 @@ another's files or the developer's folder.
     no session still works in it. The branch
     stays. Each folder it leaves is listed with why (not merged, not in the default branch yet, changes of its own, ...).
   - *For one project: Folders for new lanes* (item 164). Add or remove folders relative to the repository, kept on this Mac
-    with that project's other Worktrees choices. An empty list means the whole checkout. New lanes use git's cone mode:
-    selected folders and their descendants, plus files at the repository's top and along the selected folders' parents.
+    with that project's other Worktrees choices. An empty list means the whole checkout: a lane that starts empty with no
+    folders of its own (a workflow's, or one made with nobody there) drops the sparse folders `git worktree add` copies from
+    the worktree it runs in, so it is the whole checkout even in a project that is sparse itself (item 235). New lanes use
+    git's cone mode: selected folders and their descendants, plus files at the repository's top and along the selected
+    folders' parents.
     Existing lanes stay as they are. Settings and the shell refuse absolute paths (including drive and network paths), a
     `..` segment, a leading `-`, control characters, more than 50 folders or a folder over 200 UTF-8 bytes, with a reason in
     Settings. The shell validates before running git. Through the same `Git` runner as every lane operation, the new
@@ -3380,9 +3383,10 @@ its branch; a branch git still will not delete, or cannot say anything about, ke
 the lane stays listed to try again. For any lane, a branch is gone only when git says its ref is missing (`branch_missing`,
 with `show-ref --exists`): a ref git cannot read fails `branch -D` and answers `rev-parse` as a missing one does, though it is
 still there (CodeRabbit on #280). A branch is taken back only while it is still at the commit the lane left it on, which git
-checks under its own lock of the ref (`update-ref -d` given that commit), and only while no worktree has it checked out
-(`take_back_branch`, for a helper's lane too): one another git moved meanwhile, or checked out somewhere, stays, as a branch
-git will not delete does. And a folder git refuses as already there, put in the lane's place by another process in the
+checks under its own lock of the ref (`update-ref -d` given that commit), and only while no worktree uses it as git's own
+`branch -D` counts that: checked out, or partway through a rebase or a bisect of it, which leaves that worktree detached
+(`take_back_branch`, `in_use`). One another git moved meanwhile, or uses, stays, as a branch git will not delete does. A
+helper's lane takes its branch back the same way, though it drops its record either way (item 102f). And a folder git refuses as already there, put in the lane's place by another process in the
 moment before git ran, is neither taken as the lane nor taken back, even on the lane's branch: git's own last line says so
 (`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters. A folder in
 the lane's place is taken back by force only when git said it made it, its `worktree add` having ended well (`undo_make`):
@@ -3391,7 +3395,12 @@ anything written in it: a lane that starts empty (a workflow's, a sparse one, or
 once git said it made the folder, since the checkout is a `reset --hard` that writes the branch's files over whatever the folder
 holds, and a worktree another process put there on the lane's branch would lose its changes (CodeRabbit on #280). The lane is
 then not made, and git's own line says why. With `--no-checkout`, git takes back by itself a folder it could not finish making,
-so only a git the app stopped leaves one of its own there (git's `builtin/worktree.c`).
+so only a git the app stopped leaves one of its own there (git's `builtin/worktree.c`). And a lane that starts empty with no
+sparse folders of its own holds the whole committed tree: `git worktree add` copies the sparse folders of the worktree it runs
+in into the new lane's own git folder, `--no-checkout` or not, and for a workflow's lane that can be another worktree of the
+project's repository, at the project's path only while git ran, which every look after git passes. So the lane's own copy
+goes before its checkout (`clear_copied_sparse_folders`, CodeRabbit on #280); `git sparse-checkout disable` there would
+write `extensions.worktreeConfig` into the repository's shared config instead (git 2.54).
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3557,9 +3566,10 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   was stopped stays the same way, for the person to remove, rather than being taken back. A post-checkout hook whose last
   line is git's refusal is taken at its word, which leaves the folder git made with no record. A git older than 2.43, without
   `show-ref --exists`, has a branch missing only when `rev-parse` cannot find it and no loose ref of its name is there; a
-  packed ref it cannot read is the one case it cannot tell (untried). A lane's branch taken back while another worktree is
-  partway through a rebase or a bisect of it is deleted, though `branch -D` would refuse it (git's `branch.c`): git's list of
-  worktrees, read for a branch checked out, does not show those, and the branch was made by the same call a moment before.
+  packed ref it cannot read is the one case it cannot tell (untried). A worktree that starts using a lane's branch between
+  the read of what uses it and its deletion is not seen, as `branch -D` does not see one between its own read and its
+  deletion. A helper's lane whose branch stays (moved meanwhile, in use, or not deleted by git) drops its record and its
+  snapshot all the same: `lane_helper.rs` `take_back` does not read `take_back_branch`'s answer (item 102f).
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):
