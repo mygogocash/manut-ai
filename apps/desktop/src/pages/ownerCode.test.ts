@@ -26,9 +26,9 @@ function hand() {
   return { maker, asked };
 }
 
-function start(now?: () => number) {
+function start(now?: () => number, steady?: () => number) {
   const { maker, asked } = hand();
-  const flow = new OwnerCodeFlow(maker, now);
+  const flow = new OwnerCodeFlow(maker, now, steady);
   const seen: OwnerCodeState["kind"][] = [];
   flow.subscribe(() => seen.push(flow.get().kind));
   return { flow, asked, seen };
@@ -190,6 +190,73 @@ describe("how long the code stays on the screen", () => {
     expect(s.flow.get().kind).toBe("showing");
     await vi.advanceTimersByTimeAsync(1);
     expect(s.flow.get()).toEqual({ kind: "ended" });
+  });
+
+  describe("when the computer's clock is set back while the code shows", () => {
+    // The wall clock is set back an hour ten minutes in, so by it the code has most of an hour left. The flow's other clock, which
+    // only goes forward, is driven by hand here, as the timers are: it is what ends the code on time.
+    function setBack() {
+      let steady = 0;
+      const pass = async (ms: number) => {
+        steady += ms;
+        await vi.advanceTimersByTimeAsync(ms);
+      };
+      return { pass, s: start(undefined, () => steady) };
+    }
+
+    it("ends the code when its 15 minutes have passed on the clock that only goes forward, and not when the wall clock says", async () => {
+      const { pass, s } = setBack();
+      await showing(s);
+      await pass(10 * MIN);
+      vi.setSystemTime(Date.now() - 60 * MIN);
+      expect(s.flow.get().kind).toBe("showing");
+      await pass(5 * MIN - 1);
+      expect(s.flow.get().kind).toBe("showing");
+      await pass(1);
+      expect(s.flow.get()).toEqual({ kind: "ended" });
+      expect(held(s.flow)).not.toMatch(/K7M|9QXA/);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("ends a code the API ends sooner by the time it had when it arrived, and not by the 15 minutes", async () => {
+      const { pass, s } = setBack();
+      await showing(s, CODE, NOW + 5 * MIN);
+      await pass(MIN);
+      vi.setSystemTime(Date.now() - 60 * MIN);
+      await pass(4 * MIN - 1);
+      expect(s.flow.get().kind).toBe("showing");
+      await pass(1);
+      expect(s.flow.get()).toEqual({ kind: "ended" });
+    });
+
+    it("ends the code on a look too, with no timer: the look is what a window that was slowed has", async () => {
+      const { pass, s } = setBack();
+      await showing(s);
+      await pass(LIFE - 1);
+      vi.setSystemTime(Date.now() - 60 * MIN);
+      s.flow.check();
+      expect(s.flow.get().kind).toBe("showing");
+      await pass(1);
+      s.flow.check();
+      expect(s.flow.get()).toEqual({ kind: "ended" });
+    });
+
+    it("counts that time on performance.now when no clock is given, which setting the wall clock back does not move", async () => {
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+      vi.setSystemTime(NOW);
+      const { maker, asked } = hand();
+      const flow = new OwnerCodeFlow(maker);
+      const p = flow.ask();
+      asked[0]!.give(gives(CODE, NOW + LIFE));
+      await p;
+      await vi.advanceTimersByTimeAsync(10 * MIN);
+      vi.setSystemTime(Date.now() - 60 * MIN);
+      await vi.advanceTimersByTimeAsync(5 * MIN - 1);
+      expect(flow.get().kind).toBe("showing");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(flow.get()).toEqual({ kind: "ended" });
+    });
   });
 
   it("does nothing on a look while no code is shown", async () => {

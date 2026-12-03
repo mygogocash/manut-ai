@@ -10,9 +10,11 @@
 //   storage, not a log, not an address and not the words of an error. Every other state holds none, so "gone" is gone and never
 //   only hidden.
 // - A code is on the screen while it lasts and no longer: until the API's end time, and never past the 15 minutes the API gives a
-//   code, whatever this computer's clock makes of that time (`codeEndsAt`). At the end the state becomes `ended` and the code is
-//   dropped, by a timer and, for a window the system slowed or put to sleep, by `check`, which `watchCode` calls on every tick of
-//   the screen's clock, on focus and when the page becomes visible.
+//   code, whatever this computer's clock makes of that time (`codeEndsAt`), and not longer for a clock that is set back while the
+//   code shows: the code's time from its receipt is also counted on a clock that only goes forward (`steady`), and the code ends at
+//   whichever end comes first. At the end the state becomes `ended` and the code is dropped, by a timer and, for a window the system
+//   slowed or put to sleep, by `check`, which `watchCode` calls on every tick of the screen's clock, on focus and when the page
+//   becomes visible.
 // - One request at a time, and a new request drops the code on the screen first: what is shown is only ever the newest answer,
 //   since a new code replaces the last one on the API.
 // - Putting it away (`done`) and leaving the page (`dispose`) drop the code, and an answer still on its way is never shown.
@@ -48,7 +50,8 @@ const IDLE: OwnerCodeState = { kind: "idle" };
 
 /** When a code received at `receivedAt` (ms) stops being shown: when the API says it ends (`expiresAt`, seconds), and never later
  *  than the 15 minutes the API gives a code. A clock that runs behind cannot keep a code on the screen after it has ended on the
- *  API; one that runs ahead only ends it sooner, which is safe, since the person asks again. */
+ *  API; one that runs ahead only ends it sooner, which is safe, since the person asks again. (A clock that is set back after the
+ *  code arrived is the flow's `steady` clock's to answer, since this end is a time on the clock that moved.) */
 export function codeEndsAt(receivedAt: number, expiresAt: number): number {
   return Math.min(expiresAt * 1000, receivedAt + OWNER_CODE_LIFE_MS);
 }
@@ -61,10 +64,15 @@ export class OwnerCodeFlow {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Counts the asks and the dropped ones, so the answer to an ask that was put away is never shown. */
   private round = 0;
+  /** When the code on the screen ends on `steady`: how long it had when it arrived, counted from then. Read only while `showing`. */
+  private steadyEnd = 0;
 
   constructor(
     private readonly maker: CodeMaker,
     private readonly now: () => number = Date.now,
+    /** A clock that only goes forward, in ms from some start, as `performance.now` gives it. `now` is the wall clock, which the
+     *  person or the system can set back while a code shows, and a code must not stay on the screen longer for that. */
+    private readonly steady: () => number = () => performance.now(),
   ) {}
 
   /** The state as of now; the same object until something changes. An arrow, so it can be handed to React as it is. */
@@ -84,9 +92,11 @@ export class OwnerCodeFlow {
     try {
       const { code, expiresAt } = await this.maker.ask();
       if (mine !== this.round) return;
-      const endsAt = codeEndsAt(this.now(), expiresAt);
+      const received = this.now();
+      const endsAt = codeEndsAt(received, expiresAt);
       // An end that has already passed (a clock far ahead of the API's) is never shown, not even for a moment.
-      if (endsAt <= this.now()) return this.set({ kind: "ended" });
+      if (endsAt <= received) return this.set({ kind: "ended" });
+      this.steadyEnd = this.steady() + (endsAt - received);
       this.set({ kind: "showing", code, endsAt });
       this.check();
     } catch (e) {
@@ -97,12 +107,13 @@ export class OwnerCodeFlow {
 
   /** Ends the code if its time has come, and otherwise waits out what is left with the one timer there is. The timer calls it, and
    *  so does the screen's clock, since a window the system slowed or put to sleep may have run the timer late, and a timer may
-   *  fire a moment before the clock agrees. */
+   *  fire a moment before the clock agrees. The time is up when either clock says so: a computer that slept moves the wall clock on
+   *  and not the steady one, and a wall clock that was set back leaves the code more time by it than it has had. */
   readonly check = (): void => {
     const s = this.state;
     if (s.kind !== "showing") return;
     this.drop();
-    const left = s.endsAt - this.now();
+    const left = Math.min(s.endsAt - this.now(), this.steadyEnd - this.steady());
     if (left > 0) {
       this.timer = setTimeout(this.check, left);
       return;

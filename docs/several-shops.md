@@ -110,11 +110,12 @@ exactly the sessions it should, in the same write; and the approval routes neede
 
 Nothing did. Now a one-use link code does, with one step for the owner and one for the operator.
 
-1. **The owner** signs in with Apple in the app and asks for a link code (`POST /v1/shops/owner-code`): on the desktop,
-   Settings › People, Get a code (item 230). The app shows it: eight characters, `XXXX-XXXX`, good for 15 minutes. The
-   owner sends it to their operator through the channel they already use for the shop: the shop's LINE chat with the
-   operator, or a call to the owner's known number. The screen says that and no more: "Send it in your shop's own LINE
-   chat with Manut AI, or read it out on a call with them. Don't send it anywhere else."
+1. **The owner** signs in to the app, with Apple or by a code sent to their email, and asks for a link code
+   (`POST /v1/shops/owner-code`): on the desktop, Settings › People, Get a code (item 230). The app shows it: eight
+   characters, `XXXX-XXXX`, good for 15 minutes. The owner sends it to their operator through the channel they already
+   use for the shop: the shop's LINE chat with the operator, or a call to the owner's known number. The screen says that
+   and no more: "Send it in your shop's own LINE chat with Manut AI, or read it out on a call with them. Don't send it
+   anywhere else."
 2. **The operator** checks that the code came from the shop's owner through that channel, then enters it on the shop
    (`POST /v1/admin/shops/owner` with `{ tenant, code }`, behind the admin gate). The code works once and names only the
    account that asked for it. The shop's record links that account as its owner, in one write with an `owner.linked`
@@ -124,19 +125,20 @@ Nothing did. Now a one-use link code does, with one step for the owner and one f
 
 What the desktop's screen holds to (item 230, `apps/desktop/src/pages/ownerCode.ts`): it asks with the person's own sign-in and
 an empty body, never with a shop's session, and sends nothing while only a kept read of the shop is shown. The code is on the
-screen until the API's end time and never past 15 minutes after the app received it, ended by a timer and by a look on every
-tick, focus and visibility change, so a window the system put to sleep ends it on waking. It is held in the one state that shows
+screen until the API's end time and never past 15 minutes after the app received it, by the wall clock and by a clock that
+cannot be set back, ended by a timer and by a look on every tick, focus and visibility change, so a window the system put to
+sleep ends it on waking. It is held in the one state that shows
 it and nowhere else: not the store, storage, a log, an address, an attribute, a link, the clipboard (there is no Copy button) or
 the words of an error. A new ask drops the shown code first, and Done or leaving the page drops it. A person who signed in by
 email and is in no shop is told why they see none, since their shop, if it is linked at all, is linked to another sign-in, and
 is offered the code there. Practice shows a pretend code and sends nothing. The calls are in `docs/decisions/230-owner-link-code.md`.
 
-Why a code and not an email: the code names the exact account, the Apple subject, so two Apple accounts are never
-joined by an email (the lifted sign-in's rule), an owner who chose "Hide My Email" can be linked, and a mistyped code
-links nobody. AuthObject keeps only the code's SHA-256, and asking for a new code replaces the last. A code proves that
-whoever sent it was signed in as that account in the last 15 minutes. It does not prove they are the shop's owner: that
-check is the operator's, through the channel they already trust, as it is for every change the operator makes on the
-owner's word.
+Why a code and not an email: the code names the exact account (an Apple sign-in's subject, or an email sign-in's own
+account, `docs/sign-in-options.md`), so two accounts are never joined by an email (the lifted sign-in's rule), an owner
+who chose "Hide My Email" can be linked, and a mistyped code links nobody. AuthObject keeps only the code's SHA-256, and
+asking for a new code replaces the last. A code proves that whoever sent it was signed in as that account in the last 15
+minutes. It does not prove they are the shop's owner: that check is the operator's, through the channel they already
+trust, as it is for every change the operator makes on the owner's word.
 
 A shop has one linked owner account at a time. Linking a second answers 409 `already_linked` until the operator
 unlinks the first (`POST /v1/admin/shops/owner/unlink`), which ends that account's owner sessions at once and writes
