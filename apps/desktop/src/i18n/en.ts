@@ -28,6 +28,7 @@ import { cn } from "./en/cn";
 import { codevisit } from "./en/codevisit";
 import { computer } from "./en/computer";
 import { conn } from "./en/conn";
+import { consent } from "./en/consent";
 import { cont } from "./en/cont";
 import { copy } from "./en/copy";
 import { ctl } from "./en/ctl";
@@ -66,6 +67,7 @@ import { kit } from "./en/kit";
 import { lane } from "./en/lane";
 import { lang } from "./en/lang";
 import { later } from "./en/later";
+import { linkcode } from "./en/linkcode";
 import { list } from "./en/list";
 import { live } from "./en/live";
 import { lk } from "./en/lk";
@@ -135,6 +137,7 @@ import { setfind } from "./en/setfind";
 import { several } from "./en/several";
 import { shops } from "./en/shops";
 import { side } from "./en/side";
+import { signin } from "./en/signin";
 import { sims } from "./en/sims";
 import { skills } from "./en/skills";
 import { skl } from "./en/skl";
@@ -206,6 +209,7 @@ export const en = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,
@@ -244,6 +248,7 @@ export const en = {
   ...lane,
   ...lang,
   ...later,
+  ...linkcode,
   ...list,
   ...live,
   ...lk,
@@ -313,6 +318,7 @@ export const en = {
   ...several,
   ...shops,
   ...side,
+  ...signin,
   ...sims,
   ...skills,
   ...skl,

@@ -2,7 +2,6 @@ import type { dev as en } from "../en/dev";
 
 export const dev: Record<keyof typeof en, string> = {
   "dev.runtime": "ランタイム",
-  "dev.runtimeHint": "練習はアプリ内のデモチームで動き、実際のお店のデータは表示しません。接続は Manut AI API からひとつのお店の作業を読み取り、あなたを待っている依頼に返答します。それ以外は何も変更しません。",
   "dev.practice": "練習",
   "dev.connected": "接続",
   "dev.origin": "API のオリジン",
@@ -16,6 +15,8 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.restart": "再起動して適用",
   "dev.secondWindow": "レーンとターミナルを専用のウインドウで",
   "dev.secondWindowHint": "このMacでの確認が終わるまでオフです。オンにすると、レーンのその他メニューと見出し、パレット、ターミナルのメニューに「専用のウインドウで開く」が出て、キーボードでキーを設定できます。",
+  "dev.appServers": "Manut AI 自身の MCP サーバー",
+  "dev.appServersHint": "初期設定ではオフです。オンにすると、設定 › MCP とスキル に、サーバーを追加、変更、切り替え、削除できる一覧が表示されます。まだどのエージェントも受け取らないので、一覧を試すとき以外はオフのままにしてください。",
   "dev.restartHint": "アプリは起動時にランタイムを選びます。再起動すると、アプリで動いているターミナルとコーディングセッションは停止します。",
   "dev.signInTitle": "サインイン",
   "dev.signInHint": "アプリが自分で Apple に問い合わせられるようになるまでは、ID トークンと、その作成に使った nonce を貼り付けてください。",
@@ -63,7 +64,7 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.mail.ended": "このコードは無効になりました。新しいコードを送ってください。",
   "dev.mail.wait": "このアドレスへのコードが多すぎます。{time}後にもう一度お試しください。",
   "dev.mail.badAddress": "name@example.com のように、メールアドレスを入力してください。",
-  "dev.mail.fail.not_configured": "メールでのサインインはまだ有効になっていません。今は上の練習を使うか、下で Apple でサインインしてください。",
+  "dev.mail.fail.not_configured": "メールでのサインインはまだ有効になっていません。今のところは、設定 › 開発者 で「練習」を選んでください。",
   "dev.mail.fail.invalid_request": "API がそのアドレスまたはコードを受け付けませんでした。確認してもう一度お試しください。",
   "dev.mail.min.one": "1 分",
   "dev.mail.min.many": "{n} 分",

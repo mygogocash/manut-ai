@@ -39,13 +39,15 @@ import { type ResealCount, resealStore, type ResealStore, sameSeal } from "./res
 /// comes. The Mac shows a new GitHub secret only once the relay's answer reached it in time, and confirms it only once its
 /// page showed it, so a new secret whose answer was lost, or came while no page could show it, is one nobody holds, while
 /// GitHub still signs with the one before; deliveries signed with that one are taken meanwhile, so the card's Ready stays
-/// true.
+/// true. The Mac then reverts it (`revert`, item 109c): the claim goes back to the secret before as its only one, so the
+/// rotation does not stay half done with a secret nobody holds.
 ///
 /// `fresh` marks a secret that replaced another and that nothing has shown its sender holds yet (item 109b): set by every
-/// claim but an address's first, and gone with `before` at the confirm or the first delivery signed with it. A fresh secret
-/// with no `before` beside it (the one it replaced opened under no configured key) is one the sender may not sign with,
-/// so the address tells its relay object, as it tells a seal that does not open, and the Mac's card goes on asking for a
-/// secret (`unshown`). `ask` is the version the Mac's `hook` named (hooks.ts HOOK_ASK), which its `confirm` must name.
+/// claim but an address's first, and gone with `before` at the confirm, the revert or the first delivery signed with it.
+/// While it is fresh the secret its sender is known to hold is the one before, so the address tells its relay object, as
+/// it tells a seal that does not open, when no `before` is kept beside it (the one it replaced opened under no configured
+/// key) or the one kept no longer opens (item 109c), and the Mac's card goes on asking for a secret (`asksFor`). `ask` is
+/// the version the Mac's `hook` named (hooks.ts HOOK_ASK), which its `confirm` or `revert` must name.
 type Claim = {
   id: string; host: string; kind: HookKind; sealed: SealedSecret; before?: SealedSecret; fresh?: true; ask?: string; at: number;
 };
@@ -230,10 +232,18 @@ function keptBefore(held: Claim, open: ReadonlySet<string>): SealedSecret | unde
   return last !== undefined && open.has(last.keyTag) ? last : undefined;
 }
 
-/// Whether the claim's secret is fresh with no secret before it kept (item 109b): its sender may well sign with neither, so
-/// the Mac's card asks for a secret, as for a seal that does not open.
-function unshown(claim: Claim): boolean {
-  return claim.fresh === true && claim.before === undefined;
+/// The claim's secrets as the configured keys open them (item 109c): the secret now, and the one before it while that is
+/// kept, each null when no configured key opens its seal.
+type Opened = { secret: string | null; previous: string | null };
+
+/// Whether the Mac's card should ask for a secret (items 109b, 109c): the secret the address's sender is known to hold does
+/// not open. Once the secret is settled that is the secret itself. While it is fresh nothing has shown that the sender
+/// holds it, so it is the secret before: a fresh secret with no secret before kept, or with one no configured key opens
+/// any more, asks, as a settled secret whose seal does not open does. A fresh secret whose own seal does not open while the
+/// one before does asks nothing (a vault rolled back past the key the new one was sealed under): deliveries signed with
+/// the one before are taken meanwhile (`take`).
+function asksFor(claim: Claim, opened: Opened): boolean {
+  return claim.fresh === true ? opened.previous === null : opened.secret === null;
 }
 
 /// Whether a check found the delivery signed with the secret it was given: every answer but 401 comes after the
@@ -289,13 +299,15 @@ export class HookObject extends DurableObject {
     return this.env as unknown as HookEnv;
   }
 
-  /// Five internal routes, which only this Worker's own code can reach (a Durable Object has no public address): the
-  /// relay object's claim, confirmation and release, the Worker's delivery, and the operator's re-seal (hooks-reseal.ts).
+  /// Six internal routes, which only this Worker's own code can reach (a Durable Object has no public address): the relay
+  /// object's claim, confirmation, revert (item 109c) and release, the Worker's delivery, and the operator's re-seal
+  /// (hooks-reseal.ts).
   override async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/claim" && request.method === "PUT") return this.claim(request);
     if (pathname === "/claim" && request.method === "DELETE") return this.release(request);
     if (pathname === "/confirm" && request.method === "POST") return this.confirm(request);
+    if (pathname === "/revert" && request.method === "POST") return this.revert(request);
     if (pathname === "/delivery" && request.method === "POST") return this.deliver(request);
     if (pathname === "/reseal" && request.method === "POST") return this.resealNow(request);
     return empty(404);
@@ -339,14 +351,15 @@ export class HookObject extends DurableObject {
 
   /// The daily check's calls out (items 109a and 109b). The relay object of the address's Mac says whether it still keeps
   /// the address: an address whose release never arrived (the relay forgot the Mac, or the release failed) is forgotten
-  /// within a day, so none wakes daily for ever or stays in the index (threat model RT-1). It hears too whether the seal
-  /// opens, so the Mac's card asks for the secret again while it does not, or while the secret is one nobody may hold
-  /// (`unshown`). A relay that does not answer leaves the address as it is, to ask again the next day. Then the address
-  /// writes itself into the index of addresses again, unless it was let go since the alarm began (`forgets`, the count it
-  /// noted then).
+  /// within a day, so none wakes daily for ever or stays in the index (threat model RT-1). It hears too whether the card
+  /// should ask for the secret again: the secret its sender is known to hold does not open (`asksFor`). A relay that does
+  /// not answer leaves the address as it is, to ask again the next day. Then the address writes itself into the index of
+  /// addresses again, unless it was let go since the alarm began (`forgets`, the count it noted then).
   private async dailyCheck(claim: Claim, count: ResealCount | null, now: number, forgets: number): Promise<void> {
-    // With no key to seal under, the vault cannot say whether the seal opens, so the relay is told what it was told last.
-    const asks = count === null ? null : count.unreadable.includes("sealed") || unshown(claim);
+    // With no key to seal under, the vault cannot say whether a seal opens, so the relay is told what it was told last.
+    // Otherwise the claim as it is stored now is opened (item 109c), not read from the re-seal's count, which names only a
+    // seal under another key than the current one, and was taken before the claim was read again.
+    const asks = count === null ? null : asksFor(claim, await this.openClaim(claim));
     const heard = await this.tellRelay(claim, asks, true);
     if (heard === "gone") {
       await this.forgetIfStill(claim);
@@ -526,6 +539,15 @@ export class HookObject extends DurableObject {
     return empty(200);
   }
 
+  /// The claim's secrets, each opened with the configured keys, or null where none opens it (item 109c).
+  private async openClaim(claim: Claim): Promise<Opened> {
+    const env = this.hookEnv;
+    const open = (seal: SealedSecret | undefined): Promise<string | null> => seal === undefined
+      ? Promise.resolve(null)
+      : openSecret(seal, env.CRED_KEY ?? "", env.CRED_KEY_PREVIOUS).catch(() => null);
+    return { secret: await open(claim.sealed), previous: await open(claim.before) };
+  }
+
   /// The tags of the configured keys, current and previous: the seals the vault can open now.
   private async openTags(): Promise<Set<string>> {
     const tags = new Set<string>();
@@ -545,7 +567,9 @@ export class HookObject extends DurableObject {
   /// otherwise stop a card that must go on asking (CodeRabbit on #161). The seal is opened, not only matched by the tag
   /// of its key (CodeRabbit's third review): one whose stored bytes no longer open under the key its tag names fails every
   /// delivery just the same. Nor is a seal that does not open settled, so the secret before it stays while it may be the
-  /// only one that opens.
+  /// only one that opens; that confirm is answered 503 rather than 409 (item 109c), since a key put back opens the seal,
+  /// and the relay acknowledges no 503, so the Mac sends it again later and it settles then. A claim settled already has
+  /// nothing left to settle, so a confirm sent again to one whose seal does not open is still 409.
   private async confirm(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => null)) as { host?: unknown; ask?: unknown } | null;
     if (typeof body?.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.ask !== "string" ||
@@ -562,11 +586,42 @@ export class HookObject extends DurableObject {
     // own, and a re-seal meanwhile keeps both the version and the secret.
     const now = await this.ctx.storage.get<StoredClaim>("claim");
     if (!now || !isSealedClaim(now)) return empty(404);
-    if (now.host !== body.host || now.ask !== body.ask || !opens) return empty(409);
-    if (now.before !== undefined || now.fresh) await this.ctx.storage.put("claim", settled(now));
+    if (now.host !== body.host || now.ask !== body.ask) return empty(409);
+    const unsettled = now.before !== undefined || now.fresh === true;
+    if (!opens) return empty(unsettled ? 503 : 409);
+    if (unsettled) await this.ctx.storage.put("claim", settled(now));
     // The relay object lifts its mark at this 200, so what it was last told goes too: a seal that stops opening later is
     // told again at its next delivery.
     await this.ctx.storage.delete(SEAL_TOLD);
+    return empty(200);
+  }
+
+  /// The Mac gave the address a new secret that no page showed (item 109c): the relay's answer to its `hook` was lost, or
+  /// came after the Mac stopped waiting, or the page that asked closed before it could show it, or the app quit first.
+  /// Nobody holds that secret, so no delivery will ever be signed with it to settle it, while GitHub goes on signing with
+  /// the one before. The Mac's relay object passes on the Mac's `revert`, and the claim goes back to the secret before as
+  /// its one secret, settled, so the rotation does not stay half done: the secret nobody holds is no longer kept, nor is
+  /// the one before kept beside it for ever. Answers 200 once nothing of that `ask` is left to undo: put back now, or none
+  /// there to begin with (no claim, a claim settled already, or one a newer `hook` gave, whose own confirm or revert
+  /// settles it). 409 for another Mac's address, and for a fresh secret of that ask with no secret before kept to go back
+  /// to (it opened under no configured key when the new one came): the card asks for a secret then (`asksFor`). 400 for a
+  /// body it cannot read. Nothing is opened: the secret before goes back as it is sealed, and one that no longer opens is
+  /// told to the relay at the address's next delivery or daily check, as any seal is. The version goes with the new
+  /// secret, so a confirm of it sent later settles nothing.
+  private async revert(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as { host?: unknown; ask?: unknown } | null;
+    if (typeof body?.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.ask !== "string" ||
+        !HOOK_ASK.test(body.ask)) {
+      return empty(400);
+    }
+    // From this read to the write only storage is awaited, so nothing changes the claim in between.
+    const held = await this.ctx.storage.get<StoredClaim>("claim");
+    if (!held || !isSealedClaim(held)) return empty(200);
+    if (held.host !== body.host) return empty(409);
+    if (held.ask !== body.ask || held.fresh !== true) return empty(200);
+    if (held.before === undefined) return empty(409);
+    const { before, fresh: _fresh, ask: _ask, ...rest } = held;
+    await this.ctx.storage.put("claim", { ...rest, sealed: before } satisfies Claim);
     return empty(200);
   }
 
@@ -621,8 +676,8 @@ export class HookObject extends DurableObject {
     return true;
   }
 
-  /// Tells the Mac's relay object whether the address's card should ask for a secret (item 109b): its seal opens under no
-  /// configured key, or its secret is one nobody may hold (`unshown`). It hears back whether the relay still keeps the
+  /// Tells the Mac's relay object whether the address's card should ask for a secret (items 109b, 109c): the secret its
+  /// sender is known to hold opens under no configured key (`asksFor`). It hears back whether the relay still keeps the
   /// address: `listed`, `gone` (410, the relay's own word that the Mac no longer keeps it), or `unknown` (no answer, 503
   /// while webhooks are off there, or any other answer, such as the 404 a relay object answers for a path it does not
   /// know, which one still running code from before `/hook-check` gives: it says nothing of the address, so it never lets
@@ -672,9 +727,11 @@ export class HookObject extends DurableObject {
       await this.forget();
       return empty(401);
     }
-    const secret = await openSecret(claim.sealed, env.CRED_KEY ?? "", env.CRED_KEY_PREVIOUS).catch(() => null);
-    if (secret === null) {
-      // No vault key, or a seal neither configured key opens: nothing can be checked now. The claim stays as it is (a key
+    // Both secrets are opened first (item 109c): the one before is checked too when the secret now does not open (a vault
+    // rolled back past the key the new one was sealed under), and whether the card asks depends on both (`asksFor`).
+    const opened = await this.openClaim(claim);
+    if (opened.secret === null && opened.previous === null) {
+      // No vault key, or seals neither configured key opens: nothing can be checked now. The claim stays as it is (a key
       // put back opens it), and the sender tries again. A seal no configured key opens is told to the Mac's relay object
       // once (item 109b), so the Mac's card asks for the secret again rather than saying Ready while every delivery is
       // refused; with no vault key at all the person can do nothing, so nothing is told.
@@ -685,15 +742,14 @@ export class HookObject extends DurableObject {
       }
       return empty(503);
     }
-    // A seal that opens again (a key put back) is told too, so the card stops asking; but not while the secret is one
-    // nobody may hold (`unshown`): the card goes on asking until the Mac confirms it, or a delivery signed with it comes,
-    // which the next delivery tells.
-    if ((await this.tellRelay(claim, unshown(claim))) === "gone") {
+    // A seal that opens again (a key put back) is told too, so the card stops asking; but not while the secret its sender
+    // is known to hold does not open (`asksFor`): a fresh secret goes on asking while the one before is missing or shut,
+    // until the Mac confirms it or a delivery signed with it comes, which the next delivery tells.
+    if ((await this.tellRelay(claim, asksFor(claim, opened))) === "gone") {
       await this.forgetIfStill(claim);
       return empty(401);
     }
-    const previous = claim.before ? await openSecret(claim.before, env.CRED_KEY ?? "", env.CRED_KEY_PREVIOUS).catch(() => null) : null;
-    const answer = await this.take(claim, secret, previous, request);
+    const answer = await this.take(claim, opened.secret, opened.previous, request);
     // A seal that opened only under the previous key is sealed again under the current one now (item 109a), so every
     // address that hears anything after a rotation is mended at once, not only at its daily check; the secret before it
     // too, while that is kept (item 109b).
@@ -704,16 +760,19 @@ export class HookObject extends DurableObject {
 
   /// Checks one delivery with the address's open secret, or with the one before it while that is kept (`previous`), and
   /// hands it to the Mac's relay object. A delivery signed with the secret now shows that its sender holds it, so the
-  /// secret is settled: no longer fresh, and the one before it no longer kept (item 109b).
-  private async take(claim: Claim, secret: string, previous: string | null, request: Request): Promise<Response> {
+  /// secret is settled: no longer fresh, and the one before it no longer kept (item 109b). The secret now is null when no
+  /// configured key opens it (item 109c, a vault rolled back past the key the new secret was sealed under): a delivery
+  /// signed with the one before is still taken then, and one signed with neither is answered 503, as when nothing opens,
+  /// since it may be signed with the secret that could not be opened, and its sender tries again once a key opens it.
+  private async take(claim: Claim, secret: string | null, previous: string | null, request: Request): Promise<Response> {
     const env = this.hookEnv;
     const raw = await request.arrayBuffer();
     const now = HookObject.clock();
     const check = (key: string) => claim.kind === "github"
       ? checkGitHub(key, raw, request.headers, now)
       : checkStripe(key, raw, request.headers, now);
-    let checked = await check(secret);
-    const current = signedWith(checked);
+    let checked = secret === null ? null : await check(secret);
+    const current = checked !== null && signedWith(checked);
     // The secret the delivery was signed with, and the seal it was opened from, which the claim must still keep when the
     // delivery is taken.
     let signed = secret;
@@ -723,8 +782,10 @@ export class HookObject extends DurableObject {
       signed = previous;
       matched = claim.before;
     }
+    // Neither secret opened, which `deliver` answers before it gets here.
+    if (checked === null || signed === null) return empty(503);
     // Signed with neither secret, or with the one before and answered without being taken: nothing to settle or take.
-    if ("answer" in checked && !current) return empty(checked.answer);
+    if ("answer" in checked && !current) return empty(secret === null && !signedWith(checked) ? 503 : checked.answer);
     const kept = await this.keeps(matched, signed);
     // Signed with the secret the claim holds now, which settles it, however the delivery is answered (GitHub's ping too).
     // The secret is followed, not its seal, so one sealed again while the delivery was checked is settled as well

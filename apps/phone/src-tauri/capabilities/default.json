@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The app's one window: Tauri's core, and the vault's Keychain item of paired Macs. Nothing else is reachable from the page.",
+  "windows": ["main"],
+  "permissions": ["core:default", "manut-vault:default"]
+}

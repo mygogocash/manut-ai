@@ -27,6 +27,7 @@ import { cn } from "./ja/cn";
 import { codevisit } from "./ja/codevisit";
 import { computer } from "./ja/computer";
 import { conn } from "./ja/conn";
+import { consent } from "./ja/consent";
 import { cont } from "./ja/cont";
 import { copy } from "./ja/copy";
 import { ctl } from "./ja/ctl";
@@ -65,6 +66,7 @@ import { kit } from "./ja/kit";
 import { lane } from "./ja/lane";
 import { lang } from "./ja/lang";
 import { later } from "./ja/later";
+import { linkcode } from "./ja/linkcode";
 import { list } from "./ja/list";
 import { live } from "./ja/live";
 import { lk } from "./ja/lk";
@@ -134,6 +136,7 @@ import { setfind } from "./ja/setfind";
 import { several } from "./ja/several";
 import { shops } from "./ja/shops";
 import { side } from "./ja/side";
+import { signin } from "./ja/signin";
 import { sims } from "./ja/sims";
 import { skills } from "./ja/skills";
 import { skl } from "./ja/skl";
@@ -205,6 +208,7 @@ export const ja: Record<Key, string> = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,
@@ -243,6 +247,7 @@ export const ja: Record<Key, string> = {
   ...lane,
   ...lang,
   ...later,
+  ...linkcode,
   ...list,
   ...live,
   ...lk,
@@ -312,6 +317,7 @@ export const ja: Record<Key, string> = {
   ...several,
   ...shops,
   ...side,
+  ...signin,
   ...sims,
   ...skills,
   ...skl,

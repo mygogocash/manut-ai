@@ -14,7 +14,9 @@
 // the server takes no addresses. The secret is held in this page's state only while it is shown, and never stored.
 // Item 109b: an address whose secret the server can no longer open (the relay says so) turns every delivery away, so its
 // card says so and asks for a secret again: a new one for GitHub, Stripe's own pasted again. A new GitHub secret is
-// confirmed to the server only once this page has shown it (`askNewSecret`).
+// confirmed to the server only once this page has shown it (`askNewSecret`). Item 109c: it is confirmed from an effect,
+// once its panel has committed it to the screen (`ShownSecret`), and one this page was handed but never showed (it closed
+// first) is reverted, so the server goes back to the secret GitHub has.
 //
 // `WorkflowsView` draws a given state so a test can draw each one; `WorkflowsPage` reads the workflows store and acts.
 import { useEffect, useId, useRef, useState } from "react";
@@ -41,19 +43,47 @@ import { Icon } from "../ui/icons";
 /** How many runs each workflow shows; the rest stay kept, within the history's bounds. */
 const HISTORY_SHOWN = 10;
 
-/** What a card's webhook panel says now (item 109): GitHub's secret to show once, why a press did not work, or a press under
- *  way. */
-export type HookNote = { secret: string } | { why: HookRefusal } | { busy: true };
+/** Item 109c: the keep that gave a new GitHub secret, by address and version, which the panel confirms once it has shown it. */
+export type HookShown = { id: string; ask: string };
+
+/** What a card's webhook panel says now (item 109): GitHub's secret to show once (with the keep that gave it, for a new
+ *  secret: item 109c), why a press did not work, or a press under way. */
+export type HookNote = { secret: string; shown?: HookShown } | { why: HookRefusal } | { busy: true };
+
+/** Item 109c: the new GitHub secrets this page was handed and has not yet shown, by version. Each is confirmed once, when its
+ *  panel says it has shown it, however often that is said (an effect runs again, or twice under React's strict mode), and
+ *  those left when the page closes are reverted: nobody was shown them. */
+export class HandedSecrets {
+  readonly #waiting = new Map<string, HookShown>();
+
+  hand(shown: HookShown): void {
+    this.#waiting.set(shown.ask, shown);
+  }
+
+  /** Whether `shown` was still waiting, which it no longer is: true once for each keep. */
+  shown(shown: HookShown): boolean {
+    return this.#waiting.delete(shown.ask);
+  }
+
+  /** Those never shown, which wait no more. */
+  left(): HookShown[] {
+    const out = [...this.#waiting.values()];
+    this.#waiting.clear();
+    return out;
+  }
+}
 
 /** The relay link as webhooks need it: not up ("down": Sharing and access is off, or the link is not connected), up and taking
  *  no addresses (null), or up with the addresses it keeps. */
 export type RelayHooks = readonly string[] | null | "down";
 
 /** Item 109b: "New secret" on a GitHub address's card. The secret lives only in this page's state, so the server is told the
- *  person holds it (`confirm`), and stops taking the secret before it, only once this page has shown it: when the answer
- *  comes while the page is still open (`open`). A person who opened another Settings page while the server answered was
- *  shown nothing, so nothing is confirmed, and the address goes on taking the secret GitHub has, which keeps the card's
- *  Ready true. The confirm names the version this secret was kept under (`ask`), so it never settles a later one. */
+ *  person holds it (`confirm`), and stops taking the secret before it, only once this page has shown it. Item 109c: the
+ *  note hands the panel the keep that gave it (`shown`), and the panel confirms it from an effect once it has committed
+ *  the secret to the screen (`ShownSecret`), not here, as the update that would show it is only being made. A person who
+ *  opened another Settings page while the server answered was shown nothing, so the keep is reverted (`revert`): the
+ *  address goes back to the secret GitHub has, which keeps the card's Ready true, and the rotation is not left half done.
+ *  Both name the version this secret was kept under (`ask`), so neither touches a later one. */
 export function askNewSecret(
   file: string,
   deps: {
@@ -65,11 +95,27 @@ export function askNewSecret(
 ): Promise<void> {
   deps.note(file, { busy: true });
   return deps.newHookSecret(file, deps.road).then((made) => {
-    if (!deps.open()) return;
-    if (!made.ok || !made.secret) return deps.note(file, { why: made.ok ? "hook_failed" : made.why });
-    deps.note(file, { secret: made.secret });
-    if (made.ask !== undefined) deps.road.confirm(made.id, made.ask);
+    const shown = made.ok && made.ask !== undefined ? { id: made.id, ask: made.ask } : undefined;
+    if (!deps.open() || !made.ok || !made.secret) {
+      // kept, but no page will show it
+      if (shown) deps.road.revert(shown.id, shown.ask);
+      if (deps.open()) deps.note(file, { why: made.ok ? "hook_failed" : made.why });
+      return;
+    }
+    deps.note(file, { secret: made.secret, ...(shown ? { shown } : {}) });
   });
+}
+
+/** Item 109c (CodeRabbit on #161): says, once the panel has committed a new GitHub secret to the screen, that the person was
+ *  shown it, so the server stops taking the secret before it. An effect runs only after its commit: a render that React
+ *  throws away, or that a closing page never commits, says nothing. The page confirms each keep once, however often this
+ *  says so (`HandedSecrets`). */
+function ShownSecret(props: { shown: HookShown; onShown: (shown: HookShown) => void }) {
+  const { shown, onShown } = props;
+  useEffect(() => {
+    onShown(shown);
+  }, [shown, onShown]);
+  return null;
 }
 
 export interface WorkflowsViewProps {
@@ -109,6 +155,8 @@ export interface WorkflowsViewProps {
   hookNotes: Record<string, HookNote>;
   onMakeHook: (file: string) => void;
   onNewHookSecret: (file: string) => void;
+  /** item 109c: a panel has shown the new secret of this keep */
+  onHookShown: (shown: HookShown) => void;
   onStripeSecret: (file: string, secret: string) => void;
   onStopHook: (id: string, file: string) => void;
   onHookNoteDone: (file: string) => void;
@@ -261,6 +309,7 @@ function HookPanel(props: {
       )}
       {note && "secret" in note && (
         <div className="wf-hook-once" data-testid="workflow-hook-secret-once">
+          {note.shown && <ShownSecret shown={note.shown} onShown={p.onHookShown} />}
           <HookLine label={t("wf.hook.secret")} value={note.secret} testId="workflow-hook-secret" onCopy={p.onCopy} />
           <p className="wf-sub">{t("wf.hook.github.steps")}</p>
           <button type="button" className="st-btn" onClick={() => p.onHookNoteDone(wf.file)} data-testid="workflow-hook-done">
@@ -532,23 +581,29 @@ export function WorkflowsPage() {
   const [hookNotes, setHookNotes] = useState<Record<string, HookNote>>({});
   // item 109b: whether this page is still open, so a secret whose answer came after it closed is neither shown nor confirmed
   const open = useRef(true);
+  // item 109c: the new secrets handed to a panel and not yet shown; those left as the page closes are reverted
+  const handed = useRef(new HandedSecrets());
   useEffect(() => {
     open.current = true;
+    const waiting = handed.current;
     return () => {
       open.current = false;
+      for (const left of waiting.left()) remoteMac().hookRoad().revert(left.id, left.ask);
     };
   }, []);
   const setting = readRuntimeSetting();
   const origin = setting.mode === "connected" ? setting.origin : null;
   const relayHooks: RelayHooks = remote.link === "ready" && remote.hooks !== undefined ? remote.hooks : "down";
   const unreadableHooks = remote.unreadableHooks ?? [];
-  const note = (file: string, next: HookNote | null) =>
+  const note = (file: string, next: HookNote | null) => {
+    if (next && "shown" in next && next.shown) handed.current.hand(next.shown);
     setHookNotes((all) => {
       const out = { ...all };
       if (next) out[file] = next;
       else delete out[file];
       return out;
     });
+  };
   const road = () => remoteMac().hookRoad();
   const asks = selectAsks(app);
   const waiting = Object.entries(wf.live).flatMap(([file, l]) => {
@@ -605,6 +660,9 @@ export function WorkflowsPage() {
       }}
       onNewHookSecret={(file) =>
         void askNewSecret(file, { newHookSecret: (f, r) => getWorkflows().newHookSecret(f, r), road: road(), open: () => open.current, note })}
+      onHookShown={(shown) => {
+        if (handed.current.shown(shown)) road().confirm(shown.id, shown.ask);
+      }}
       onStripeSecret={(file, secret) => {
         note(file, { busy: true });
         void getWorkflows()

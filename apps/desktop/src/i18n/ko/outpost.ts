@@ -27,7 +27,7 @@ export const outpost: Record<keyof typeof en, string> = {
   "outpost.windowTitle": "Manut AI: 이 Mac의 브라우저",
   "outpost.err.ownerOnly": "가게 주인만 이 Mac을 추가할 수 있어요.",
   "outpost.err.tooMany": "가게에 이미 아웃포스트가 20개 있어요. 운영자에게 하나를 지워 달라고 하세요.",
-  "outpost.err.signedOut": "로그아웃됐어요. 설정 › 개발자에서 로그인하세요.",
+  "outpost.err.signedOut": "로그아웃됐어요. 설정 › 일반에서 로그인하세요.",
   "outpost.err.offline": "오프라인: Manut AI API에 연결할 수 없어요.",
   "outpost.err.keychain": "이 Mac의 키를 키체인에 보관하지 못해서 설정되지 않았어요. 다시 해 보세요.",
   "outpost.err.failed": "잘 되지 않았어요. 다시 해 보세요.",
