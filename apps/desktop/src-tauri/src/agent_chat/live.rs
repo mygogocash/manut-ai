@@ -2048,15 +2048,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A message whose whole text is `control_request` is a message. The stand-in told a request from a message by the words
-    /// `"control_request"` anywhere in the line, and the app writes that text as `"text":"control_request"`, which has the same words:
-    /// sent with nothing running, the message was answered as a request with no id, so no turn began; sent while an ask waited, it was
-    /// answered the same way and dropped where it should have been held. A request is told by its `"type":"control_request"` now, which
-    /// no text can make (a quote in a text is escaped), and the requests the app really makes are still answered: `initialize`'s
-    /// answer is what makes the app list the models.
+    /// A message made of the protocol's own words is a message. The stand-in told a request, and the answer to its ask, by words that
+    /// a message's text can hold: the app writes a message whose whole text is `control_request` as `"text":"control_request"`, and one
+    /// whose whole text is the ask's id as `"text":"standin-ask-..."`, so the first was answered as a request with no id (no turn
+    /// began, or, while an ask waited, it was dropped where it should be held) and the second was taken for the answer to the ask, and
+    /// denied it. Each kind of line is told by its type (and, for the answer, by the ask's id as its `request_id`), which no text can
+    /// make, since a quote in a text is escaped. The requests and the answers the app really makes are still taken as they were:
+    /// `initialize`'s answer is what makes the app list the models, and each ask here ends on the app's own answer.
     #[cfg(unix)]
     #[test]
-    fn the_standin_agent_takes_a_message_that_says_control_request_as_a_message() {
+    fn the_standin_agent_takes_a_message_made_of_protocol_words_as_a_message() {
         use crate::providers::{Stored, Var};
         let base = std::env::temp_dir().join(format!("manut-standin-word-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -2082,38 +2083,122 @@ mod tests {
         let ids = |name: &str| -> Vec<String> { named(name).iter().map(|e| crate::agent_chat::s(e, "id")).collect() };
         let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
         let answer = |request_id: &str| c.input(id, Input::Approve { request_id: request_id.into(), choice: "once".into() }).unwrap();
+        let ask_id = |n: usize| crate::agent_chat::s(&named("approval.request")[n], "request_id");
 
         // the requests the app makes at its start are still answered
         assert!(wait_for(|| !named("session.models").is_empty(), 10), "{:?}", events.lock().unwrap());
 
-        // while an ask waits, such a message is held as any message is, and runs after the turn, with an ask of its own
+        // while an ask waits, a message made of those words is held as any message is: it is not answered as a request, and the one
+        // that is the ask's own id is not taken for its answer, so the ask goes on waiting for the app's
         send("write note.txt", "local-1");
         assert!(wait_for(|| named("approval.request").len() == 1, 10), "{:?}", events.lock().unwrap());
-        let first_id = crate::agent_chat::s(&named("approval.request")[0], "request_id");
+        let first_id = ask_id(0);
         send("control_request", "local-2");
-        assert_eq!(ids("message.queued"), ["local-2"]);
+        send(&first_id, "local-3");
+        assert_eq!(ids("message.queued"), ["local-2", "local-3"]);
         thread::sleep(Duration::from_millis(300));
         assert!(named("message.taken").is_empty(), "held while the ask waits");
+        assert!(named("turn.end").is_empty(), "a message that only said the ask's id answered it: {:?}", events.lock().unwrap());
+        // the app's own answer, and then the held messages run in order, each with an ask of its own
         answer(&first_id);
         assert!(wait_for(|| named("approval.request").len() == 2, 10), "the held message never ran: {:?}", events.lock().unwrap());
-        assert_eq!(ids("message.taken"), ["local-2"]);
-        answer(&crate::agent_chat::s(&named("approval.request")[1], "request_id"));
-        assert!(wait_for(|| named("turn.end").len() == 2, 10), "{:?}", events.lock().unwrap());
-
-        // sent with nothing running, it begins a turn
-        send("control_request", "local-3");
-        assert!(wait_for(|| named("approval.request").len() == 3, 10), "no turn began: {:?}", events.lock().unwrap());
-        answer(&crate::agent_chat::s(&named("approval.request")[2], "request_id"));
+        answer(&ask_id(1));
+        assert!(wait_for(|| named("approval.request").len() == 3, 10), "the second held message never ran: {:?}", events.lock().unwrap());
+        assert_eq!(ids("message.taken"), ["local-2", "local-3"]);
+        answer(&ask_id(2));
         assert!(wait_for(|| named("turn.end").len() == 3, 10), "{:?}", events.lock().unwrap());
 
-        // the note: each of the three was taken as a message, the one sent mid-ask was held, and no answer came when none waited
+        // sent with nothing running, each begins a turn as any message does
+        send("control_request", "local-4");
+        assert!(wait_for(|| named("approval.request").len() == 4, 10), "no turn began: {:?}", events.lock().unwrap());
+        answer(&ask_id(3));
+        assert!(wait_for(|| named("turn.end").len() == 4, 10), "{:?}", events.lock().unwrap());
+        send("control_response", "local-5");
+        assert!(wait_for(|| named("approval.request").len() == 5, 10), "no turn began: {:?}", events.lock().unwrap());
+        answer(&ask_id(4));
+        assert!(wait_for(|| named("turn.end").len() == 5, 10), "{:?}", events.lock().unwrap());
+
+        // the note: each of the five was taken as a message, the two sent mid-ask were held, and every answer was the app's allow
         let lines: Vec<String> = std::fs::read_to_string(&note).unwrap().lines().map(String::from).collect();
         let said = |what: &str| lines.iter().filter(|l| l.contains(what)).count();
-        assert_eq!(said(" took message "), 3, "{lines:?}");
-        assert_eq!(said(" held a message while waiting"), 1);
-        assert_eq!(said(" sent standin-ask-"), 3);
+        assert_eq!(said(" took message "), 5, "{lines:?}");
+        assert_eq!(said(" held a message while waiting"), 2);
+        assert_eq!(said(" sent standin-ask-"), 5);
+        assert_eq!(said(" answered standin-ask-"), 5);
+        assert!(lines.iter().filter(|l| l.contains(" answered ")).all(|l| l.ends_with(" allow")), "{lines:?}");
         assert_eq!(said("no ask waited"), 0);
         c.close(id);
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The stand-in's ask goes on only on the answer to that ask. The app answers only asks it holds, so no turn of the app's can
+    /// show a line that answers another one; this drives the script over a pipe as the app's adapter would and writes one by hand. An
+    /// answer that names some other ask is nobody's while this one waits, and the ask's own answer then ends the turn.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_takes_only_the_answer_to_the_ask_that_waits() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+        use std::sync::mpsc;
+        let base = std::env::temp_dir().join(format!("manut-standin-pipe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let mut child = Command::new(&prog)
+            .current_dir(dir.join("project"))
+            .env("STANDIN_CLAUDE_NOTE", dir.join("agent.note"))
+            .env("TMPDIR", dir.join("tmp"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let (lines, heard) = mpsc::channel::<String>();
+        let out = child.stdout.take().unwrap();
+        thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let write = |input: &mut std::process::ChildStdin, v: Value| writeln!(input, "{v}").unwrap();
+        // everything it says up to a line `done` accepts, as text
+        let until = |done: &dyn Fn(&str) -> bool| -> Option<String> {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+                match heard.recv_timeout(left) {
+                    Ok(line) if done(&line) => return Some(line),
+                    Ok(_) => {}
+                    Err(_) => return None,
+                }
+            }
+            None
+        };
+        let answer = |request_id: &str| json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": {"behavior": "allow", "updatedInput": {}}}});
+
+        write(&mut input, json!({"type": "user", "session_id": "", "parent_tool_use_id": null, "message": {"role": "user", "content": [{"type": "text", "text": "write note.txt"}]}}));
+        let ask = until(&|l| l.contains("can_use_tool")).expect("it never asked");
+        let ask_id = crate::agent_chat::s(&serde_json::from_str::<Value>(&ask).unwrap(), "request_id");
+        assert!(ask_id.starts_with("standin-ask-"), "{ask_id}");
+
+        // an answer to some other ask: nobody's, so nothing follows it
+        write(&mut input, answer("standin-ask-some-other"));
+        assert!(heard.recv_timeout(Duration::from_millis(400)).is_err(), "an answer that named another ask went on with this one");
+
+        // its own answer ends the turn
+        write(&mut input, answer(&ask_id));
+        assert!(until(&|l| l.contains("\"type\":\"result\"") || l.contains("\"type\": \"result\"")).is_some(), "the ask's own answer did not end the turn");
+        drop(input);
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
+        let note = std::fs::read_to_string(dir.join("agent.note")).unwrap();
+        assert_eq!(note.lines().filter(|l| l.contains(" answered standin-ask-")).count(), 1, "{note}");
+        assert!(note.contains(&format!(" answered {ask_id} allow")), "{note}");
         assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
         let _ = std::fs::remove_dir_all(&dir);
     }

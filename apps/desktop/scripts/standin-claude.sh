@@ -123,18 +123,25 @@ EOF
 wait_for_answer() {
   verdict=
   while IFS= read -r l; do
-    # A request is told by its type. The words "control_request" alone are not enough: a message whose whole text is control_request
-    # is written as "text":"control_request", which has them, and was taken for a request (here that dropped a message that should
-    # be held, and in the main loop below it kept a first message from beginning a turn). No text can make "type":"control_request",
-    # since a quote inside a text is escaped, and every request the app makes writes that pair with nothing between its parts.
+    # Each kind of line is told by its type, and not by words that a message's text can hold. A message whose whole text is
+    # control_request is written as "text":"control_request", and one whose whole text is the ask's id as "text":"standin-ask-...":
+    # both have the words a looser match looked for, and were taken for what they name (the first as a request, which dropped a
+    # message that should be held and, in the main loop below, kept a first message from beginning a turn; the second as the answer
+    # to the ask, which was denied). No text can make "type":"control_request", "type":"control_response" or "request_id":"..." as the
+    # app writes them with nothing between their parts, since a quote inside a text is escaped.
     case $l in
-      *"\"standin-ask-$tag\""*)
+      *'"type":"control_response"'*)
+        # the answer to the ask that waits names its id as the request_id; an answer to any other ask is nobody's now
         case $l in
-          *'"behavior":"allow"'*) verdict=allow ;;
-          *) verdict=deny ;;
+          *"\"request_id\":\"standin-ask-$tag\""*)
+            case $l in
+              *'"behavior":"allow"'*) verdict=allow ;;
+              *) verdict=deny ;;
+            esac
+            note "answered standin-ask-$tag $verdict"
+            return 0
+            ;;
         esac
-        note "answered standin-ask-$tag $verdict"
-        return 0
         ;;
       *'"subtype":"interrupt"'*)
         reply "$l"
@@ -220,7 +227,7 @@ while IFS= read -r line; do
       take "$line"
       drain
       ;;
-    *'"control_response"'*) note "an answer came when no ask waited: $(id_of "$line")" ;;
+    *'"type":"control_response"'*) note "an answer came when no ask waited: $(id_of "$line")" ;;
   esac
 done
 note "input closed"
