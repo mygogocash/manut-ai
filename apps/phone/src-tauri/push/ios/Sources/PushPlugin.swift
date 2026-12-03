@@ -289,8 +289,9 @@ final class PushCenter {
 
   private func follow(_ activity: Activity<ManutActivityAttributes>) {
     guard followed.insert(activity.id).inserted else { return }
-    // From now on only this one's token is handed on: an older one's, given while it ends, is not.
-    tokens.follow(activity.id)
+    // From now on only this one's token is handed on: an older one's, given while it ends, is not, and the one handed
+    // on until now goes at once, which the page hears.
+    if tokens.follow(activity.id) { onChange?() }
     // One at a time: an older one, running or ended and waiting for its dismissal, would sit beside this one.
     for other in Activity<ManutActivityAttributes>.activities where other.id != activity.id {
       Task { await other.end(nil, dismissalPolicy: .immediate) }

@@ -13,9 +13,15 @@ public struct ActivityTokens: Equatable, Sendable {
 
   public init() {}
 
-  /// The app follows `id` from now on: the one before it no longer gives a token that counts.
-  public mutating func follow(_ id: String) {
+  /// The app follows `id` from now on: the one before it no longer gives a token that counts, and its token, if it is
+  /// the one handed on, is taken away at once (true then), so the relay stops updating an activity being ended while the
+  /// new one's token is still to come.
+  public mutating func follow(_ id: String) -> Bool {
     followed = id
+    guard let current = self.id, current != id else { return false }
+    self.id = nil
+    token = nil
+    return true
   }
 
   /// Activity `id` gave `token`: true when that changes what the app hands on.

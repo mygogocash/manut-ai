@@ -164,13 +164,18 @@ final class PushTokensTests: XCTestCase {
 final class TokenRulesTests: XCTestCase {
   func testHandsOnTheFollowedActivitysTokenAlone() {
     var tokens = ActivityTokens()
-    tokens.follow("old")
+    XCTAssertFalse(tokens.follow("old"))
     XCTAssertTrue(tokens.took("old", "aa"))
     XCTAssertFalse(tokens.took("old", "aa"))
-    // A new activity replaces it: the old one's late token and its end change nothing.
-    tokens.follow("new")
-    XCTAssertFalse(tokens.took("old", "bb"))
+    // Following it again changes nothing.
+    XCTAssertFalse(tokens.follow("old"))
     XCTAssertEqual(tokens.token, "aa")
+    // A new activity replaces it: the old token goes at once, before the new one's comes, and the old one's late token
+    // and its end change nothing.
+    XCTAssertTrue(tokens.follow("new"))
+    XCTAssertNil(tokens.token)
+    XCTAssertFalse(tokens.took("old", "bb"))
+    XCTAssertNil(tokens.token)
     XCTAssertTrue(tokens.took("new", "cc"))
     XCTAssertFalse(tokens.ended("old"))
     XCTAssertEqual(tokens.id, "new")
