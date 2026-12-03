@@ -132,11 +132,13 @@ it("shows a file read only with Back, and hides the list while it is shown", () 
 });
 
 it("shows what a machine sent and never runs it: markdown as plain text, a picture as its data, nothing of a binary file", () => {
-  const markdown = renderToString(<RemoteFileView file={{ path: "README.md", kind: "markdown", content: "[pay](https://pay.test) <script>alert(1)</script> <a href=\"https://pay.test\">x</a>", cut: false }} />);
+  const markdown = renderToString(<RemoteFileView file={{ path: "README.md", kind: "markdown", content: "[pay](https://pay.test) <script>alert(1)</script> <SCRIPT>alert(2)</SCRIPT> <ScRiPt>alert(3)</ScRiPt> <a href=\"https://pay.test\">x</a>", cut: false }} />);
   expect(markdown).toContain("<pre");
   expect(markdown).toContain("[pay](https://pay.test)");
-  expect(markdown).not.toMatch(/<a[\s>]|<script/);
+  expect(markdown).not.toMatch(/<a[\s>]|<script/i);
   expect(markdown).toContain("&lt;script&gt;");
+  expect(markdown).toContain("&lt;SCRIPT&gt;");
+  expect(markdown).toContain("&lt;ScRiPt&gt;");
   const picture = renderToString(<RemoteFileView file={{ path: "logo.png", kind: "image", content: "data:image/png;base64,AAAA", cut: false }} />);
   expect(picture).toContain("<img src=\"data:image/png;base64,AAAA\"");
   const binary = renderToString(<RemoteFileView file={{ path: "a.bin", kind: "binary", content: "", cut: false }} />);
