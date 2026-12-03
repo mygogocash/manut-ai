@@ -5,8 +5,12 @@
 //
 // Where the canvas draws what the app cannot do yet, the setup says what happens instead rather than show a button that
 // does nothing or a state that is not true:
-// - Welcome's LINE, Google and email sign-in: the desktop has no backend to sign in to until the runtime adapter comes
-//   (later in Phase 3), so Welcome offers one way in, on this computer, and says signing in comes later.
+// - Welcome's sign-in (item 231): two ways in, each named in an owner's words. Connected is the email sign-in of Settings ›
+//   Developer and Settings › General, the one component (settings/SignInPanel.tsx). It is real only while the app runs a
+//   Connected API, and no API origin is built in, so on a fresh install it says signing in is not set up yet and Practice,
+//   on this computer, is the way in. Where the app does run a Connected API, Practice is not offered, since the button
+//   would not take the person to it. The canvas's LINE and Google buttons stay out: the pilot signs in by a code sent by
+//   email (docs/sign-in-options.md).
 // - One channel's Connect buttons and Connected tags: the demo runtime connects nothing, so the step asks which channel
 //   matters most and says connecting happens later in Customize.
 // - The person's name: the canvas takes it from sign-in, so Your shop asks for it, and it may stay empty.
@@ -15,6 +19,8 @@ import { useEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
 import "./onboarding.css";
 import { LANG_NAMES, LANG_TAG, LANGS, listText, t, type Key, type Lang } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
+import { startedOrigin } from "../runtime/link";
+import { SignInPanel } from "../settings/SignInPanel";
 import { selectSidebarBots, useStore } from "../state/store";
 import { BrandMark } from "../sidebar/menuIcons";
 import { Avatar } from "../ui";
@@ -66,6 +72,8 @@ export interface OnboardingViewProps {
   flow: FlowState;
   /** the language the app speaks now, which Welcome's choice shows pressed */
   lang: Lang;
+  /** the app runs a Connected API, so Practice is not a way in here and Welcome leaves its card out (item 231) */
+  connected?: boolean;
   team: TeamIntro[];
   onEvent: (e: FlowEvent) => void;
   onLang: (l: Lang) => void;
@@ -91,7 +99,19 @@ function FieldLabel({ id, label, optional }: { id: string; label: Key; optional?
   );
 }
 
-function Welcome({ lang, onEvent, onLang }: Pick<OnboardingViewProps, "lang" | "onEvent" | "onLang">) {
+/** Welcome: the brand, then the two ways in, each with its name and what it means for the shop in one line (the same words
+ *  every place that offers the choice says, src/i18n/en/signin.ts): Connected, the real shop, which signs in with the one
+ *  sign-in the app has (SignInPanel.tsx, as Settings › General and Developer draw it), and Practice, a sample shop on this
+ *  computer, whose button goes on to Your shop. */
+export function Welcome({ lang, connected, onEvent, onLang }: Pick<OnboardingViewProps, "lang" | "connected" | "onEvent" | "onLang">) {
+  const go = (
+    <>
+      <button type="button" className="btn dark big" onClick={() => onEvent({ type: "next" })} data-testid="frun-continue">
+        {t("onb.welcome.continue")}
+      </button>
+      <p className="fnote">{t("onb.welcome.stays")}</p>
+    </>
+  );
   return (
     <div className="hero">
       <h1 className="wlock" id="frun-title" tabIndex={-1}>
@@ -100,10 +120,20 @@ function Welcome({ lang, onEvent, onLang }: Pick<OnboardingViewProps, "lang" | "
       </h1>
       <p className="tagline">{t("onb.welcome.tagline")}</p>
       <div className="ways">
-        <button type="button" className="btn dark big" onClick={() => onEvent({ type: "next" })} data-testid="frun-continue">
-          {t("onb.welcome.continue")}
-        </button>
-        <p className="fnote">{t("onb.welcome.later")}</p>
+        <section className="way" aria-labelledby="frun-way-connected" data-testid="frun-way-connected">
+          <h2 id="frun-way-connected">{t("dev.connected")}</h2>
+          <p>{t("signin.connected")}</p>
+          <SignInPanel noApi="onb.welcome.noApi" />
+          {/* Where the app runs a Connected API, this is the only way in, so the button to go on is here. */}
+          {connected && go}
+        </section>
+        {!connected && (
+          <section className="way" aria-labelledby="frun-way-practice" data-testid="frun-way-practice">
+            <h2 id="frun-way-practice">{t("dev.practice")}</h2>
+            <p>{t("signin.practice")}</p>
+            {go}
+          </section>
+        )}
       </div>
       <div className="langs" role="group" aria-label={t("lang.title")}>
         {LANGS.map((l) => (
@@ -287,7 +317,7 @@ function TeamStep({ d, team }: { d: ShopProfile; team: TeamIntro[] }) {
   );
 }
 
-export function OnboardingView({ flow, lang, team, onEvent, onLang, onEnd }: OnboardingViewProps) {
+export function OnboardingView({ flow, lang, connected, team, onEvent, onLang, onEnd }: OnboardingViewProps) {
   const { screen, draft: d, problems } = flow;
   const bad = (p: Problem) => problems.includes(p);
   // A new screen takes the keyboard to its heading, so a screen reader reads where the person now is and Tab starts
@@ -302,7 +332,7 @@ export function OnboardingView({ flow, lang, team, onEvent, onLang, onEnd }: Onb
   if (screen === "welcome") {
     return (
       <div className="frun welcome" data-testid="first-run" data-screen="welcome" lang={lang}>
-        <Welcome lang={lang} onEvent={onEvent} onLang={onLang} />
+        <Welcome lang={lang} connected={connected} onEvent={onEvent} onLang={onLang} />
       </div>
     );
   }
@@ -394,6 +424,7 @@ export function Onboarding() {
     <OnboardingView
       flow={flow}
       lang={s.ui.lang}
+      connected={startedOrigin() !== null}
       team={teamIntros(selectSidebarBots(s))}
       onEvent={s.firstRunDo}
       onLang={s.setLanguage}

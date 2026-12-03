@@ -1,0 +1,13 @@
+import type { signin as en } from "../en/signin";
+
+export const signin: Record<keyof typeof en, string> = {
+  // Practice and Connected in an owner's words, one line each: what each means for the shop. They are said wherever the person
+  // chooses between them (item 231): the first run's Welcome, Settings › General and Settings › Developer's Runtime. The
+  // palette's Runtime row only flips the choice, in the titles alone, and is left as it was.
+  "signin.practice": "可以在这台电脑上试用应用的示例店铺。这里的任何内容都不会发给真实的顾客。",
+  "signin.connected": "你的真实店铺。团队为它所做的工作会显示在这里，在你批准之前，不会发送、发帖或付款。",
+  // Settings › General's Sign in group (src/settings/SignInPanel.tsx)
+  "signin.group": "登录",
+  "signin.on": "当前使用",
+  "signin.noApi": "这台电脑还没有设置登录。要使用你的真实店铺，请在「设置 › 开发者」中选择「连接」。",
+};

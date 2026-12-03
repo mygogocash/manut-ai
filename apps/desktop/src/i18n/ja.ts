@@ -133,6 +133,7 @@ import { setfind } from "./ja/setfind";
 import { several } from "./ja/several";
 import { shops } from "./ja/shops";
 import { side } from "./ja/side";
+import { signin } from "./ja/signin";
 import { sims } from "./ja/sims";
 import { skills } from "./ja/skills";
 import { skl } from "./ja/skl";
@@ -310,6 +311,7 @@ export const ja: Record<Key, string> = {
   ...several,
   ...shops,
   ...side,
+  ...signin,
   ...sims,
   ...skills,
   ...skl,

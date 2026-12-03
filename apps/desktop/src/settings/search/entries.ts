@@ -62,6 +62,8 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
     label: "set.general",
     rows: () => [
       { as: "onb.set.hint", hint: "onb.set.hint", group: "onb.set.title" },
+      // Practice and Connected in an owner's words (item 231); the sign-in below them comes with a state, so it has no line
+      ...under("signin.group", ["dev.practice", "signin.practice"], ["dev.connected", "signin.connected"]),
       ...under("acct.group", ["acct.delete"]),
       ...under(
         "set.appearance",
@@ -219,7 +221,7 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
     label: "set.developer",
     words: ["dev.signInTitle", "editor.title", "make.title"],
     rows: () => [
-      ...under(undefined, ["dev.runtime", "dev.runtimeHint"]),
+      ...under(undefined, ["dev.runtime"], ["dev.practice", "signin.practice"], ["dev.connected", "signin.connected"]),
       ...under("dev.signInTitle", ["dev.mail.email", "dev.mail.hint"]),
       { group: "editor.title", title: "editor.title" },
       ...under("make.title", ["make.name", "make.nameHint"], ["make.owner", "make.ownerHint"]),
