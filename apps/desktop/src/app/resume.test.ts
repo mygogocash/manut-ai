@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildResume, continuesItself, forBots, parseResume, RESUME_VERSION, type ResumeInput, type ResumeSnap } from "./resume";
+import { buildResume, continuesItself, forBots, MAX_QUEUED_FIRST, parseResume, RESUME_VERSION, type ResumeInput, type ResumeSnap } from "./resume";
 import { allDrafts, clearDrafts, getDraft, loadDrafts, setDraft } from "./drafts";
 import { createSessions } from "../sessions/sessions";
 import { MockHost } from "../sessions/host";
@@ -135,6 +135,40 @@ describe("resume snapshot", () => {
     expect(parseResume(JSON.stringify(good))!.sessions[0].workflow).toBe("Nightly tests");
     expect(parseResume(JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], workflow: 7 }] }))!.sessions[0].workflow).toBeUndefined();
     expect(parseResume(JSON.stringify(buildResume(input(), T)))!.sessions[0].workflow).toBeUndefined();
+  });
+
+  it("keeps an issue lane's wait for a place with its message, name and place, only on a draft and only when it can be sent whole (item 259)", () => {
+    const waiting = { id: "s6", agent: "codex" as const, cwd: "/w/till", startedAt: T, view: "chat" as const, running: false, draft: true, queued: { first: "https://github.com/o/r/issues/6\n\n#6 Receipt\n\nWork on this issue.", title: "#6 Receipt", place: 2 } };
+    const good = buildResume(input({ sessions: [waiting] }), T);
+    expect(parseResume(JSON.stringify(good))!.sessions[0].queued).toEqual(waiting.queued);
+    const back = (s: Record<string, unknown>) => parseResume(JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], ...s }] }))!.sessions[0].queued;
+    // a lane that started is never put back in the queue, whatever its row still says
+    expect(back({ draft: undefined, running: true })).toBeUndefined();
+    expect(back({ draft: false })).toBeUndefined();
+    // a message that is more than the snapshot keeps is not cut: the lane comes back as the plain draft it was, never as a wait that
+    // would send the agent less than the person's template said
+    expect(back({ queued: { ...waiting.queued, first: "x".repeat(MAX_QUEUED_FIRST) } })?.first).toHaveLength(MAX_QUEUED_FIRST);
+    expect(back({ queued: { ...waiting.queued, first: "x".repeat(MAX_QUEUED_FIRST + 1) } })).toBeUndefined();
+    // each part is checked: nothing to send, no name, and a place that is not a whole number from 0 are no wait
+    for (const bad of [{ first: "" }, { first: "  \n" }, { first: 7 }, { title: "" }, { title: 7 }, { place: -1 }, { place: 1.5 }, { place: "1" }, { place: 10_000 }, { place: undefined }]) {
+      expect(back({ queued: { ...waiting.queued, ...bad } }), JSON.stringify(bad)).toBeUndefined();
+    }
+    expect(back({ queued: "later" })).toBeUndefined();
+    // the draft itself stays: a wait that cannot be read leaves the draft the person had
+    expect(parseResume(JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], queued: { ...waiting.queued, place: -1 } }] }))!.sessions[0]).toMatchObject({ id: "s6", draft: true });
+    expect(parseResume(JSON.stringify(buildResume(input(), T)))!.sessions[0].queued).toBeUndefined();
+  });
+
+  it("keeps that an issue lane held its place, only on a lane that ran and that the terminal helper kept (item 259)", () => {
+    const held = { id: "s6", agent: "codex" as const, cwd: "/w/till", startedAt: T, view: "chat" as const, running: true, daemonKept: true, placeHeld: true as const };
+    const good = buildResume(input({ sessions: [held] }), T);
+    expect(parseResume(JSON.stringify(good))!.sessions[0].placeHeld).toBe(true);
+    const back = (s: Record<string, unknown>) => parseResume(JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], ...s }] }))!.sessions[0].placeHeld;
+    // a lane the helper does not keep, or one that was not running, can never be taken up again to hold the place
+    expect(back({ daemonKept: undefined })).toBeUndefined();
+    expect(back({ running: false })).toBeUndefined();
+    expect(back({ placeHeld: "yes" })).toBeUndefined();
+    expect(parseResume(JSON.stringify(buildResume(input(), T)))!.sessions[0].placeHeld).toBeUndefined();
   });
 
   it("keeps the Helpers switch of a lane with a folder of its own, and of nothing else (item 102e)", () => {
