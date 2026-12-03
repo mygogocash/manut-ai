@@ -17,7 +17,9 @@
 //   becomes visible.
 // - One request at a time, and a new request drops the code on the screen first: what is shown is only ever the newest answer,
 //   since a new code replaces the last one on the API.
-// - Putting it away (`done`) and leaving the page (`dispose`) drop the code, and an answer still on its way is never shown.
+// - Putting it away (`done`) and leaving the page (`dispose`) drop the code, and an answer still on its way is never shown. A
+//   session that ends while the page stays open, or a sign-in as someone else, leaves the page for this rule's purposes: the page
+//   keys the section by who is signed in (`linkOf`), so React starts it afresh and disposes the old one.
 import { dayTime } from "../app/time";
 import { t } from "../i18n";
 import { isBridgeError } from "../lib/protocol";
@@ -27,6 +29,16 @@ import { OWNER_CODE_LIFE_MS } from "../runtime/ownerCode";
 /** Whether the person signed in with a code sent to their email: that sign-in's tenant is `email:` and a hash of the address
  *  (docs/sign-in-options.md), and Apple's is `apple:` and the account's subject. Settings › Developer words the row the same way. */
 export const signedInByEmail = (signIn: SignInState | null): boolean => signIn?.kind === "signed_in" && signIn.tenant.startsWith("email:");
+
+/** What the page knows about the person, for the section that asks for the code: whether they signed in by email, whether this is
+ *  Practice, and who they are signed in as ("" when no one is). The section starts afresh when the account changes, so a code never
+ *  outlives the sign-in it was asked with: a session that ended while the page stayed open takes the code with it, and so does a
+ *  sign-in as someone else. */
+export const linkOf = (signIn: SignInState | null, practice: boolean): { email: boolean; practice: boolean; account: string } => ({
+  email: signedInByEmail(signIn),
+  practice,
+  account: signIn?.kind === "signed_in" ? signIn.tenant : "",
+});
 
 /** What the page needs from a runtime: ask for a code, or throw its refusal (`{ code, message }`). */
 export interface CodeMaker {

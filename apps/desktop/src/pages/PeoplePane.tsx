@@ -20,7 +20,7 @@ import { formKeys } from "./formKeys";
 import { LOADING, load, type Load } from "./load";
 import { Loading } from "./Loading";
 import { OwnerCodePane } from "./OwnerCodePane";
-import { signedInByEmail } from "./ownerCode";
+import { linkOf } from "./ownerCode";
 import {
   canText,
   contactKind,
@@ -71,8 +71,9 @@ export interface PeopleProps {
   onRetry: () => void;
   /** What only the page knows about the person, for the section that links a shop to their account (OwnerCodePane.tsx): whether
    *  they signed in by email, and whether this is Practice. Absent where the runtime has no link code (the page is not drawn
-   *  there at all, so this is for the tests that draw the view alone). */
-  link?: { email: boolean; practice: boolean };
+   *  there at all, so this is for the tests that draw the view alone). `account` is who they are signed in as: the section is keyed by
+   *  it, so a code is gone when the sign-in it was asked with ends or changes. */
+  link?: { email: boolean; practice: boolean; account?: string };
 }
 
 /** The pastel behind a person's initial, as the board gives each person one of their own. */
@@ -559,7 +560,7 @@ export function PeopleView({ p }: { p: PeopleProps }) {
       )}
       {/* Linking a shop to the person's account is theirs to ask for at any shop the page shows, and at none: an owner whose shop is
           linked to another sign-in sees no shop at all, and this is how they get one (docs/several-shops.md). */}
-      {p.link && (ready || p.only || noShop) && <OwnerCodePane more={!noShop} why={noShop && p.link.email} practice={p.link.practice} />}
+      {p.link && (ready || p.only || noShop) && <OwnerCodePane key={p.link.account} more={!noShop} why={noShop && p.link.email} practice={p.link.practice} />}
     </div>
   );
 }
@@ -734,5 +735,5 @@ export function PeoplePage() {
   // How the person signed in, for the link code's words: only Connected has a sign-in (Practice has none).
   const started = startedRuntime();
   const signIn = useSignIn(started.mode === "connected" && runtimeKind(started) === "http" ? started.origin : null);
-  return p ? <PeopleView p={{ ...p, link: { email: signedInByEmail(signIn), practice: runtimeKind(started) === "mock" } }} /> : null;
+  return p ? <PeopleView p={{ ...p, link: linkOf(signIn, runtimeKind(started) === "mock") }} /> : null;
 }

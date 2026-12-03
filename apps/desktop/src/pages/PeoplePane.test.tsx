@@ -9,6 +9,7 @@ import { renderToString } from "react-dom/server";
 import { DICT, LANGS, setLang, t } from "../i18n";
 import type { ShopAway, ShopHelper, ShopInvite, ShopPeople } from "../runtime/people";
 import { LOADING } from "./load";
+import { OwnerCodePane } from "./OwnerCodePane";
 import {
   canText,
   contactKind,
@@ -796,6 +797,28 @@ describe("the link code on the page", () => {
     expect(here(view(props()))).toBe(false);
     expect(here(view(props({ only })))).toBe(false);
     expect(here(view(noShop({ link: undefined })))).toBe(false);
+  });
+
+  it("starts the section afresh for another account, so a code never outlives the sign-in it was asked with", () => {
+    // `PeopleView` has no hooks, so the page's tree can be read as it is: the section's key is what React starts it afresh on
+    const keyFor = (account: string | undefined): string | null => {
+      const found: { key: string | null }[] = [];
+      const walk = (node: unknown): void => {
+        if (Array.isArray(node)) node.forEach(walk);
+        else if (isValidElement<{ children?: unknown }>(node)) {
+          if (node.type === OwnerCodePane) found.push(node);
+          walk(node.props.children);
+        }
+      };
+      walk(PeopleView({ p: props({ link: { email: false, practice: false, account } }) }));
+      expect(found).toHaveLength(1);
+      return found[0]!.key;
+    };
+    expect(keyFor("apple:owner-1")).toBe("apple:owner-1");
+    expect(keyFor("apple:owner-1")).toBe(keyFor("apple:owner-1"));
+    expect(keyFor("apple:owner-2")).not.toBe(keyFor("apple:owner-1"));
+    // signed out is a key of its own, not the last account's
+    expect(keyFor("")).not.toBe(keyFor("apple:owner-1"));
   });
 
   it("says in Practice that the code is pretend", () => {

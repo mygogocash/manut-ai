@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { OWNER_CODE_LIFE_MS } from "../runtime/ownerCode";
 import type { SignInState } from "../runtime/http/session";
-import { codeEndsAt, endsWords, failureWords, leftWords, OwnerCodeFlow, signedInByEmail, watchCode, type CodeMaker, type OwnerCodeState } from "./ownerCode";
+import { codeEndsAt, endsWords, failureWords, leftWords, linkOf, OwnerCodeFlow, signedInByEmail, watchCode, type CodeMaker, type OwnerCodeState } from "./ownerCode";
 
 const NOW = Date.UTC(2026, 11, 3, 3, 0, 0);
 const MIN = 60_000;
@@ -459,6 +459,17 @@ describe("how the person signed in", () => {
     for (const s of [null, { kind: "loading" }, { kind: "no_keychain" }, { kind: "signing_in" }, { kind: "signed_out" }] as const) expect(signedInByEmail(s)).toBe(false);
     // a signed-out state is never read as an email's, whatever else it holds
     expect(signedInByEmail({ kind: "signed_out", failure: "keychain" })).toBe(false);
+  });
+
+  it("names who the person is signed in as, and no one when they are not, so the section starts afresh when that changes", () => {
+    const signedIn = (tenant: string): SignInState => ({ kind: "signed_in", tenant, signedInAt: NOW });
+    expect(linkOf(signedIn("apple:owner-1"), false)).toEqual({ email: false, practice: false, account: "apple:owner-1" });
+    expect(linkOf(signedIn("email:3f2a9c"), true)).toEqual({ email: true, practice: true, account: "email:3f2a9c" });
+    // another account is another key, and so is no account: a session that ended, a sign-in still going, a computer with no keychain
+    expect(linkOf(signedIn("apple:owner-2"), false).account).not.toBe(linkOf(signedIn("apple:owner-1"), false).account);
+    for (const s of [null, { kind: "loading" }, { kind: "no_keychain" }, { kind: "signing_in" }, { kind: "signed_out" }, { kind: "signed_out", ended: "expired" }] as const) {
+      expect(linkOf(s, false).account).toBe("");
+    }
   });
 });
 
