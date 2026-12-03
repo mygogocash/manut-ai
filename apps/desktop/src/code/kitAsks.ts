@@ -165,6 +165,23 @@ export function savesAlone(ev: EventOf<"approval.request">, ctx: AskContext, now
   return decideAsk(read, projectFor(ctx), keysIn(ctx.chat), now).answer === "alone";
 }
 
+/** What Kit's dial's rules say of ask `ev`, for item 212's count of asks the dial would have answered that a person did instead.
+ *  Worked out as `savesAlone` works one out (`readIn`, then `decideAsk`) and never through `kitAnswer`, which records the chat's
+ *  folders, its branch and the ask's own reading as it reads: this changes nothing the dial keeps, so it can be asked of an ask the
+ *  dial was never given, and its answer is never used to answer anything. "allow": the dial would let it go by itself (a step that
+ *  saves or sends the change counts as `savesAlone` counts it, were nothing found in what it saves); "refuse": a step outside the
+ *  project, which the dial refuses by itself; "ask": it waits for the person, as does an ask the dial cannot read or one whose
+ *  choices do not offer the answer the dial would give. */
+export function dialVerdict(ev: EventOf<"approval.request">, ctx: AskContext, now: number = Date.now()): "ask" | "allow" | "refuse" {
+  const read = readIn(ev, ctx, folders.get(ctx.chat) ?? []);
+  // a save no read could see asks without one (item 120), as in `savesAlone` and `kitAnswer`
+  if (!read || (read.saves && read.unseen)) return "ask";
+  const d = decideAsk(read, projectFor(ctx), keysIn(ctx.chat), now);
+  if (d.answer === "alone" && ev.choices.includes("once")) return "allow";
+  if (d.answer === "blocked" && ev.choices.includes("deny")) return "refuse";
+  return "ask";
+}
+
 /** The files a read of what is saved found a key in, added to session `chat`'s own count so its card names them. Nothing is
  *  taken away. */
 function noteSaved(chat: string, files: readonly string[]): void {
