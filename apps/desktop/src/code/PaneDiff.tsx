@@ -6,7 +6,8 @@
 // (chat/box/SelectionNote.tsx, which reads the lines back from the attributes `DiffView` draws): the note carries the file and the
 // line range, and nothing is sent. Where the Diff was read from git and an editor is installed, the number of each line opens the file in the
 // person's editor at that line (item 249, `openFileInEditor`), by the same shell path as Open in an editor: the page names the editor
-// from the shell's fixed list and the file inside its folder, never a command.
+// from the shell's fixed list and the file inside its folder, never a command. A commit's section is the one place it does not, since its
+// numbers are the file's as it was when the commit was made.
 //
 // `PaneDiffView` takes everything it shows as props, as `LanePaneView` does, so a test can draw it. The one thing it keeps is whether
 // a commit's section is open. What a press on a line's number does is not kept here either: `useOpenLine` makes it, for `LanePane`
@@ -119,7 +120,7 @@ function Heading({ s }: { s: Section }) {
 }
 
 interface ReadingFiles {
-  controls: (section: string) => DiffFileControls;
+  controls: (section: Section) => DiffFileControls;
   folds: DiffFolds;
   onFolds: (folds: DiffFolds) => void;
   retry?: () => void;
@@ -148,7 +149,7 @@ function SectionFiles({ s, layout, reading, tall = false }: { s: Section; layout
   const open = reading.folds.expandedGroups.has(s.id);
   return (
     <>
-      {tall && regular[0] ? <One file={regular[0]} layout={layout} controls={reading.controls(s.id)} /> : <Files files={regular} layout={layout} controls={reading.controls(s.id)} />}
+      {tall && regular[0] ? <One file={regular[0]} layout={layout} controls={reading.controls(s)} /> : <Files files={regular} layout={layout} controls={reading.controls(s)} />}
       {generated.length > 0 && (
         <div className="pd-generated" data-testid="lane-diff-generated">
           <button type="button" className="pd-sec-h" aria-expanded={open} data-testid="lane-diff-generated-head" onClick={() => {
@@ -160,7 +161,7 @@ function SectionFiles({ s, layout, reading, tall = false }: { s: Section; layout
             <span className="pd-chev" aria-hidden="true"><ChevronRight /></span>
             {t(generated.length === 1 ? "lane.pane.diff.generatedOne" : "lane.pane.diff.generatedMany", { n: generated.length })}
           </button>
-          {open && (tall ? <One file={generated[0]} layout={layout} controls={reading.controls(s.id)} /> : <Files files={generated} layout={layout} controls={reading.controls(s.id)} />)}
+          {open && (tall ? <One file={generated[0]} layout={layout} controls={reading.controls(s)} /> : <Files files={generated} layout={layout} controls={reading.controls(s)} />)}
         </div>
       )}
       {s.moreFiles > 0 && (
@@ -217,11 +218,13 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
     onFolds,
     retry,
     busy,
-    controls: (section) => ({
-      open,
-      collapsed: (file) => folds.collapsed.has(`${section}\u0000${file.path}`),
+    controls: (s) => ({
+      // A commit's lines are numbered as the file was when the commit was made, which the commits after it and the work not committed
+      // yet may have moved, so its numbers stay plain: only the lists of the folder as it is now open the file at a line.
+      open: s.commit ? undefined : open,
+      collapsed: (file) => folds.collapsed.has(`${s.id}\u0000${file.path}`),
       header: (file) => {
-        const key = `${section}\u0000${file.path}`;
+        const key = `${s.id}\u0000${file.path}`;
         const collapsed = folds.collapsed.has(key);
         return <span className="pd-file-acts">
           <label className="pd-viewed">

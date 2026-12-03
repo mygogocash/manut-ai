@@ -1057,6 +1057,18 @@ describe("a line of the Diff opens its file in the editor (item 249)", () => {
     expect(presses(p).map((b) => b.props["aria-label"])).toEqual([12, 13, 13].map((n) => `Open src/checkout.tsx at line ${n} in Visual Studio Code`));
   });
 
+  it("offers no button in a commit's section, whose numbers are the file's as it was then, and keeps them in the lists of the folder as it is now", () => {
+    const review: LaneReview = { uncommitted: { files: [CHECKOUT], moreFiles: 0 }, commits: [{ id: "3f2a1bcd9e01", subject: "Add the QR", files: [CHECKOUT], moreFiles: 0, unread: false }], moreCommits: 0 };
+    const scoped = (scope: PaneScopes["scope"]) => html(diff({ scopes: { scope, onScope: vi.fn(), review, failed: false } }));
+    // the commit is drawn, open, its lines numbered, and none of the numbers presses: later commits and uncommitted work may have moved them
+    expect(scoped("commits")).toContain('data-commit="3f2a1bcd9e01"');
+    expect(scoped("commits")).toContain('data-kind="add" data-row="3" data-new="13"');
+    expect(scoped("commits")).not.toContain("lane-diff-open-line");
+    // the work not committed yet and the whole list are the file as it is now
+    expect(scoped("uncommitted")).toContain("lane-diff-open-line");
+    expect(scoped("all")).toContain("lane-diff-open-line");
+  });
+
   it("says why the last press opened nothing, in the words it was given, and says nothing before", () => {
     expect(byId(diff(), "lane-diff-open-failed")).toHaveLength(0);
     const failed = byId(diff({ openFailed: "No editor was found on this computer, so nothing was opened." }), "lane-diff-open-failed");

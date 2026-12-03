@@ -32,7 +32,12 @@ const NEW_FILE = file("src/promptpay.ts", patch("src/promptpay.ts", ["@@ -0,0 +1
 
 const OWN = {
   diff: { start: "abc123abc123", root: ROOT, files: [CHECKOUT, SHIFTED, NEW_FILE], more_files: 0 },
-  review: { start: "abc123abc123", uncommitted: { files: [NEW_FILE], more_files: 0 }, commits: [], more_commits: 0 },
+  review: {
+    start: "abc123abc123",
+    uncommitted: { files: [NEW_FILE], more_files: 0 },
+    commits: [{ id: "3f2a1bcd9e01", subject: "Add the PromptPay QR", files: [CHECKOUT], more_files: 0, unread: false }],
+    more_commits: 0,
+  },
 };
 const LANE = {
   diff: { start: "abc123abc123", files: [CHECKOUT, SHIFTED], more_files: 0 },
@@ -108,6 +113,20 @@ test.describe("a session in the developer's own folder", () => {
     await expect(page.getByTestId("lane-diff-file")).toHaveCount(1);
     await expect.poll(async () => (await reads(page)).filter((r) => r.op === "review").length).toBeGreaterThan(0);
     expect((await reads(page)).find((r) => r.op === "review")).toMatchObject({ dir: ROOT, since: first.since });
+  });
+
+  test("a commit's lines are plain numbers, since they are the file as it was when the commit was made", async ({ page }) => {
+    const id = await startIn(page, ROOT, "Add a PromptPay QR to the checkout.");
+    await ready(page, id);
+    // the whole list is the folder as it is now: its numbers press
+    await expect(numbered(checkout(page)).first()).toBeVisible();
+    await page.getByTestId("lane-diff-scope").getByRole("radio", { name: "Commits" }).click();
+    await expect(page.getByTestId("lane-diff-commit")).toHaveCount(1);
+    await expect(checkout(page)).toHaveCount(1);
+    await expect(checkout(page).locator(".dv-l.add")).toHaveCount(2);
+    await expect(page.getByTestId("lane-diff-open-line")).toHaveCount(0);
+    // looking opened nothing
+    expect(await edits(page)).toEqual([]);
   });
 
   test("where the folder holds no repository the pane keeps what the chat says, and shows no reading error", async ({ page }) => {
@@ -196,7 +215,8 @@ test("with no editor installed a number in the Diff is plain text", async ({ pag
   await ready(page, id);
   await expect(page.getByTestId("lane-diff-file")).toHaveCount(3);
   await expect(page.getByTestId("lane-diff-open-line")).toHaveCount(0);
-  await expect(checkout(page).locator(".dv-l.add .dv-n").nth(1)).toHaveText("13");
+  // the second added line is numbered 14 on its new side, and the number is plain text
+  await expect(checkout(page).locator(".dv-l.add").nth(1).locator(".dv-n").last()).toHaveText("14");
 });
 
 test.describe("a lane", () => {
