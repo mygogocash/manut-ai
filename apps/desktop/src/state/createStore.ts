@@ -623,8 +623,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     return results;
   };
-  /** A message with files to `bot`'s main chat (the open one, or one Home sends to without opening it). */
-  const sendFilesIn = async (bot: string, text: string, files: OutFile[], how?: FollowUp): Promise<void> => {
+  /** A message with files to `bot`'s main chat (the open one, or one Home sends to without opening it). `attached` is what
+   *  attaching them already gave, for a caller that did it first (`sendTo`); without it they are attached here. A message
+   *  that must wait attaches its own files when it goes out, whatever was passed. */
+  const sendFilesIn = async (bot: string, text: string, files: OutFile[], how?: FollowUp, attached?: AttachResult[]): Promise<void> => {
     if (!files.length) return sendIn(bot, text, how);
     if (mustHold(state, bot)) {
       // held with its files: they are attached when it goes out (an attach stages for the very next send)
@@ -634,7 +636,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       holdIfBusy(bot, id, { text, wire: toWire(t, skillNames.get(bot) ?? []), files }, { type: "local.user", bot, id, text: t, now: now(), files: shown, skills: tokenNames(t, bot) });
       return;
     }
-    const results = await attachAll(bot, files);
+    const results = attached ?? (await attachAll(bot, files));
     const sent = toWire(promptText(text, results), skillNames.get(bot) ?? []);
     const id = `local-${++localSeq}`;
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
@@ -1298,8 +1300,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
     async sendTo(bot, text, files) {
       if (!text.trim() && !files?.length) return;
+      // The files are attached before the chat opens (item 248): one that cannot be sends nothing and opens nothing, so Home,
+      // which still holds the words and the pictures, says why. The chat is read first when it never was, because whether an
+      // answer runs there decides if the message goes now or waits, and a message that waits attaches its files when it goes out.
+      let attached: AttachResult[] | undefined;
+      if (files?.length) {
+        if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
+        if (!mustHold(state, bot)) attached = await attachAll(bot, files);
+      }
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
-      await (files?.length ? actions.sendWithFiles(text, files) : actions.send(text));
+      await (files?.length ? sendFilesIn(bot, text, files, undefined, attached) : actions.send(text));
     },
     async automationDo(bot, job, action) {
       await bridge.request(`automations.${action}` as "automations.pause", { bot, job });
