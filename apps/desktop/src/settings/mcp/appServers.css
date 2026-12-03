@@ -1,0 +1,99 @@
+/* Settings › MCP and Skills › Manut AI's servers (AppServers.tsx, slice a of docs/mcp-servers.md): the form that adds or changes a server, and the
+   line that asks once before one is removed. The rows, buttons, fields and tags are Settings' own (.st-row, .st-btn, .dev-in, .st-tag), so this is
+   only what is laid out beside them. Nothing here moves, and a line of text is the muted grey, never the placeholder's (theme/quietRule.test.ts). */
+/* an address, a program's path and a name are long words that break anywhere rather than leave their row */
+.as .st-k span {
+  overflow-wrap: anywhere;
+}
+.as-foot {
+  margin: 8px 10px 0;
+}
+.as-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 8px 0 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.as-head {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.as-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.as-field .dev-in {
+  width: 100%;
+  box-sizing: border-box;
+}
+.as-field .dev-in[aria-invalid="true"] {
+  border-color: var(--aui-danger);
+}
+.as-help {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--aui-muted);
+}
+.as-mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.as-args {
+  padding: 8px 12px;
+  line-height: 1.4;
+  resize: vertical;
+}
+/* a secret's name and value side by side, and wrapping under each other when the page is narrow */
+.as-secret {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.as-secret .dev-in {
+  flex: 1 1 150px;
+  width: auto;
+  min-width: 0;
+}
+.as-err {
+  margin: 4px 10px 8px;
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  background: var(--errbg);
+  color: var(--aui-danger);
+  font-size: 13px;
+}
+.as-form .as-err {
+  margin: 0;
+}
+.as-acts {
+  display: flex;
+  gap: 8px;
+}
+/* the one question before a removal, under the row it is about */
+.as-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  font-size: 13px;
+  color: var(--body);
+}
+.as-confirm > span {
+  flex: 1;
+  min-width: 0;
+}
