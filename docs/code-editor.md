@@ -3196,12 +3196,14 @@ finds it now, and again when git names another top folder. It adds the lane's fo
 project once more, with one git process started in it: that process must name the project's real path as its top folder, and the
 lane's folder must name the git folder that process names (git writes the real path of the git folder it used into the lane's
 folder, so a link swapped back already is seen too; and one read leaves no moment between two looks for a link to come and go,
-which CodeRabbit found on #280). Otherwise the
-folder and its branch are taken back from the repository git made them in, nothing of that repository is checked out or run in
-it, and the run is kept as skipped: "Its project folder was replaced by a link while its lane was being made, so nothing ran."
-(`swapped`). A folder git will not let go of there (one locked meanwhile, say) stays with its record, which then names the
-repository git made it in (`record_made_in`): the lane is listed with that repository's lanes and removed from there with its
-branch, not listed with the project's, and that repository is not added to the person's projects.
+which CodeRabbit found on #280). Otherwise the folder and its branch are taken back from the repository git made them in,
+nothing of that repository is checked out or run in it, and the run is kept as skipped: "Its project folder was replaced by a
+link while its lane was being made, so nothing ran." (`swapped`). A folder git will not let go of there (one locked meanwhile,
+say) stays with its record, which then names the repository git made it in (`record_made_in`): the lane is listed with that
+repository's lanes and removed from there with its branch, not listed with the project's, and that repository is not added to
+the person's projects. A branch git will not delete there (another git process holding its lock) keeps the record too, the
+folder gone, as for any lane git could not finish making (`undo_make`): the lane is listed there without its folder, and
+removing it deletes the branch.
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
