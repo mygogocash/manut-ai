@@ -1901,7 +1901,7 @@ project's id, as `term_open` does, never a folder:
 | Request | Fields | Level | Passkey |
 | --- | --- | --- | --- |
 | `files_list` | `chat` | Work | none, as `projects` and `move_list` |
-| `file_read` | `chat`, `path` | Work | the session's, as `view_open` |
+| `file_read` | `chat`, `path`, `passkey` | Work | the session's, as `view_open` |
 | `file_save` | `chat`, `path`, `content`, `hash`, `passkey` | Work and Terminal | the session's |
 | `editor_open` | `chat` or `project`, `editor`, `passkey` | Work and Terminal | each time, naming the lane or project and the editor |
 
