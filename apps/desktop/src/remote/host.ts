@@ -57,6 +57,7 @@ import type { MachineViews } from "./views";
 import type { MachineSimulators } from "./simulators";
 import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
 import type { MachineMoves } from "./moves";
+import type { MachineFiles } from "./files";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
 import { machineText } from "./manage";
@@ -105,6 +106,8 @@ export interface RemoteMacDeps {
   /** This Mac's phone simulators for a device with Work (item 110, simulators.ts). */
   readonly simulators?: MachineSimulators;
   readonly moves?: MachineMoves;
+  /** A remote lane's files, read only, for a device with Work (item 278h, files.ts). */
+  readonly files?: MachineFiles;
   readonly manage?: MachineManagement;
   now(): number;
   readonly timers?: Timers;
@@ -664,6 +667,7 @@ export class RemoteMac {
       terminals: this.#deps.terminals,
       views: this.#deps.views,
       simulators: this.#deps.simulators,
+      files: this.#deps.files,
       revoke: (deviceId) => this.unpair(deviceId),
       manage: this.#deps.manage,
       devices: {
