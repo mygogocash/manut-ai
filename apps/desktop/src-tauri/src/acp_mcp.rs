@@ -28,6 +28,12 @@
 //! person added to Claude Code or Codex themselves are not handed on: their headers and environment hold secrets those
 //! agents were given, not this one.
 //!
+//! Beside them go Manut AI's own servers (`mcp_servers.rs`, docs/mcp-servers.md, slice b), which the person added for every
+//! agent on Settings › MCP and Skills, with their values from the keychain ([`Approved::with_app`]): a program as stdio,
+//! started through `/bin/sh` in the closed folder beside the list (`~/.manut/mcp/run`, `mcp_servers::IN_FOLDER`), so no
+//! file the agent can write runs with them; an address as HTTP with its headers, to an agent that takes HTTP only. A name the person approved here, or one the
+//! agent has in its own settings, keeps its server, and the app's of an alike name is not handed to that session.
+//!
 //! Shapes (agentclientprotocol.com, "Session Setup"): stdio `{name, command, args, env: [{name, value}]}`, which every agent
 //! takes; HTTP `{type: "http", name, url, headers: [{name, value}]}` and SSE the same with `"sse"`, only to an agent whose
 //! `agentCapabilities.mcpCapabilities` says it takes them. The servers' values go only into that one line to the agent:
