@@ -37,7 +37,7 @@ export function RoleView({ role, listed, failed, onKind, onTick }: RoleViewProps
   const none = choosing && role.projects.length === 0;
   const full = ticked >= ROLE_PROJECTS_MAX;
   const current = KINDS.find((k) => k.kind === role.kind) ?? KINDS[0];
-  return <section data-testid="machine-role" aria-label={t("role.title")}>
+  return <section className="rm-role" data-testid="machine-role" aria-label={t("role.title")}>
     <div className="st-gh">{t("role.title")}</div>
     <div className="st-grp">
       <Row title={t("role.title")} hint={t(current.hint, { n: ROLE_PROJECTS_MAX })}>
