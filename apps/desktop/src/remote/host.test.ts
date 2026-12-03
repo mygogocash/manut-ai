@@ -7,8 +7,8 @@ import { settle } from "./testkit/clock";
 import { PLAIN } from "./testkit/chats";
 import { macHarness, pairPhone, turnOn, waitFor } from "./testkit/harness";
 import type { DoorShell } from "./door";
-import { HOOK_ANSWER_MS } from "./host";
-import { HOOK_ASK, newHookAsk, type HookDelivery, type HookDesk } from "../workflows/hooks";
+import { HOOK_ANSWER_MS, SETTLE_RETRY_MAX_MS, SETTLE_RETRY_MS } from "./host";
+import { HOOK_ASK, memoryHookSettleStore, newHookAsk, type HookDelivery, type HookDesk } from "../workflows/hooks";
 
 describe("switched off", () => {
   it("opens no socket and makes no key until the switch is turned on", async () => {
@@ -790,5 +790,176 @@ describe("webhook addresses (item 109)", () => {
     h.remote.hookRoad().confirm(B, ask);
     // the list the relay says once B's mark is lifted holds neither: A's went with its address
     await waitFor(() => h.remote.snapshot().unreadableHooks === undefined);
+  });
+
+  describe("what 109b's reviews left (item 109c)", () => {
+    const said = (h: ReturnType<typeof macHarness>) => h.relay.fromMacText.filter((m) => m.t === "confirm" || m.t === "revert");
+    /** Cuts the link and lets it come back, as a short drop of the network does. */
+    async function reconnect(h: ReturnType<typeof macHarness>) {
+      h.relay.cut();
+      await waitFor(() => h.remote.snapshot().link === "waiting");
+      h.clock.advance(1_000);
+      await waitFor(() => h.remote.snapshot().link === "ready");
+      await settle();
+    }
+
+    it("keeps a confirm the relay has not acknowledged where it outlives the app, and the next life sends it at its first ready", async () => {
+      const settles = memoryHookSettleStore();
+      const h = macHarness({ hooks: desk([A]).desk, settles });
+      h.relay.hooks = [A];
+      h.relay.answerConfirms = false;
+      await turnOn(h);
+      const ask = newHookAsk();
+      expect(await h.remote.keepHook(A, "github", SECRET, ask)).toBe("kept");
+      // kept in time and not yet shown: noted with nothing decided
+      expect(settles.read()).toEqual({ [A]: [{ ask, kind: "github" }] });
+      h.remote.hookRoad().confirm(A, ask);
+      await waitFor(() => said(h).length === 1);
+      expect(settles.read()).toEqual({ [A]: [{ ask, kind: "github", by: "confirm" }] });
+      // the app quits before the relay acknowledged it, and starts again
+      h.remote.turnOff();
+      const next = macHarness({ hooks: desk([A]).desk, settles });
+      next.relay.hooks = [A];
+      await turnOn(next);
+      await waitFor(() => said(next).length === 1);
+      expect(said(next)).toEqual([{ t: "confirm", v: 1, id: A, ask }]);
+      // acknowledged, it is kept no more
+      expect(settles.read()).toEqual({});
+    });
+
+    it("finishes as its kind is a keep an earlier life left undecided: a GitHub secret nobody can be shown now is reverted, a pasted Stripe one confirmed", async () => {
+      const [askA, askB] = [newHookAsk(), newHookAsk()];
+      const settles = memoryHookSettleStore({ [A]: [{ ask: askA, kind: "github" }], [B]: [{ ask: askB, kind: "stripe" }] });
+      const h = macHarness({ hooks: desk([A, B]).desk, settles });
+      expect(settles.read()).toEqual({ [A]: [{ ask: askA, kind: "github", by: "revert" }], [B]: [{ ask: askB, kind: "stripe", by: "confirm" }] });
+      h.relay.hooks = [A, B];
+      await turnOn(h);
+      await waitFor(() => said(h).length === 2);
+      expect(said(h)).toEqual([{ t: "revert", v: 1, id: A, ask: askA }, { t: "confirm", v: 1, id: B, ask: askB }]);
+      await waitFor(() => Object.keys(settles.read()).length === 0);
+    });
+
+    it("reverts a GitHub keep whose answer was lost and confirms a Stripe one, and finishes nothing the relay refused", async () => {
+      const settles = memoryHookSettleStore();
+      const h = macHarness({ hooks: desk([A, B, C]).desk, settles });
+      h.relay.hooks = [A, B, C];
+      h.relay.answerHooks = false;
+      h.relay.answerConfirms = false;
+      await turnOn(h);
+      const [github, stripe, refused] = [newHookAsk(), newHookAsk(), newHookAsk()];
+      const one = h.remote.keepHook(A, "github", SECRET, github);
+      const two = h.remote.keepHook(B, "stripe", SECRET, stripe);
+      await settle();
+      h.clock.advance(HOOK_ANSWER_MS);
+      expect([await one, await two]).toEqual(["timeout", "timeout"]);
+      await settle();
+      // the server may have kept either all the same: nobody was shown GitHub's, and Stripe's is the one the person pasted
+      expect(said(h)).toEqual([{ t: "revert", v: 1, id: A, ask: github }, { t: "confirm", v: 1, id: B, ask: stripe }]);
+      // a keep the relay refused left nothing at the server to finish
+      const three = h.remote.keepHook(C, "github", SECRET, refused);
+      await settle();
+      h.relay.tellMac({ t: "error", v: 1, code: "hook_taken", id: C, ask: refused });
+      expect(await three).toBe("hook_taken");
+      await settle();
+      expect(said(h)).toHaveLength(2);
+      expect(Object.keys(settles.read())).toEqual([A, B]);
+      // the switch going off ends a wait: that keep may have reached the server too, so it is finished at the next ready
+      const four = h.remote.keepHook(C, "github", SECRET, refused);
+      h.remote.turnOff();
+      expect(await four).toBe("down");
+      expect(settles.read()[C]).toEqual([{ ask: refused, kind: "github", by: "revert" }]);
+    });
+
+    it("reverts a kept secret no page showed, and then neither confirms nor reverts that keep again", async () => {
+      const settles = memoryHookSettleStore();
+      const h = macHarness({ hooks: desk([A]).desk, settles });
+      h.relay.hooks = [A];
+      await turnOn(h);
+      const ask = newHookAsk();
+      expect(await h.remote.keepHook(A, "github", SECRET, ask)).toBe("kept");
+      h.remote.hookRoad().revert(A, ask);
+      await waitFor(() => said(h).length === 1);
+      expect(said(h)).toEqual([{ t: "revert", v: 1, id: A, ask }]);
+      await waitFor(() => Object.keys(settles.read()).length === 0);
+      h.remote.hookRoad().confirm(A, ask);
+      h.remote.hookRoad().revert(A, ask);
+      await settle();
+      expect(said(h)).toHaveLength(1);
+    });
+
+    it("sends again what the relay left unanswered on a timer that waits a minute, then twice as long each time up to an hour", async () => {
+      const h = macHarness({ hooks: desk([A]).desk });
+      h.relay.hooks = [A];
+      h.relay.answerConfirms = false;
+      await turnOn(h);
+      const ask = newHookAsk();
+      expect(await h.remote.keepHook(A, "github", SECRET, ask)).toBe("kept");
+      h.remote.hookRoad().confirm(A, ask);
+      await waitFor(() => said(h).length === 1);
+      let sent = 1;
+      for (const wait of [1, 2, 4, 8, 16, 32, 60, 60].map((minutes) => minutes * 60_000)) {
+        h.clock.advance(wait - 1);
+        await settle();
+        expect(said(h)).toHaveLength(sent);
+        h.clock.advance(1);
+        sent += 1;
+        await waitFor(() => said(h).length === sent);
+      }
+      expect(said(h).every((m) => m.t === "confirm" && m.ask === ask)).toBe(true);
+      expect([SETTLE_RETRY_MS, SETTLE_RETRY_MAX_MS]).toEqual([60_000, 3_600_000]);
+      // acknowledged at last: nothing more is sent, however long the link stays up
+      h.relay.answerConfirms = true;
+      h.clock.advance(SETTLE_RETRY_MAX_MS);
+      await waitFor(() => said(h).length === sent + 1);
+      h.clock.advance(3 * SETTLE_RETRY_MAX_MS);
+      await settle();
+      expect(said(h)).toHaveLength(sent + 1);
+    });
+
+    it("sends one of each at a ready however long the link was down or however often it came back, and starts the waits over", async () => {
+      const h = macHarness({ hooks: desk([A, B]).desk });
+      h.relay.hooks = [A, B];
+      h.relay.answerConfirms = false;
+      await turnOn(h);
+      const [askA, askB] = [newHookAsk(), newHookAsk()];
+      expect(await h.remote.keepHook(A, "github", SECRET, askA)).toBe("kept");
+      expect(await h.remote.keepHook(B, "github", SECRET, askB)).toBe("kept");
+      h.remote.hookRoad().confirm(A, askA);
+      h.remote.hookRoad().revert(B, askB);
+      await waitFor(() => said(h).length === 2);
+      // the timer has doubled its wait twice by now
+      h.clock.advance(3 * 60_000);
+      await waitFor(() => said(h).length === 6);
+      // down for six hours: nothing goes meanwhile
+      h.relay.reachable = false;
+      h.relay.cut();
+      await waitFor(() => h.remote.snapshot().link !== "ready");
+      h.clock.advance(6 * 3_600_000);
+      await settle();
+      expect(said(h)).toHaveLength(6);
+      // back: one of each, not one for every wait missed. The clock moves a second at a time, so the link's own wait for
+      // the relay's hello does not run out before the relay's words reach it.
+      h.relay.reachable = true;
+      for (let i = 0; i < 120 && h.remote.snapshot().link !== "ready"; i++) {
+        h.clock.advance(1_000);
+        await settle();
+      }
+      expect(h.remote.snapshot().link).toBe("ready");
+      await settle();
+      expect(said(h)).toHaveLength(8);
+      // and twice more in quick succession, one of each every time
+      await reconnect(h);
+      await reconnect(h);
+      expect(said(h)).toHaveLength(12);
+      // the waits started over: the next try is a minute after the last ready, and sends one of each
+      h.clock.advance(60_000 - 1);
+      await settle();
+      expect(said(h)).toHaveLength(12);
+      h.clock.advance(1);
+      await waitFor(() => said(h).length === 14);
+      await settle();
+      expect(said(h)).toHaveLength(14);
+      expect(said(h).slice(-2)).toEqual([{ t: "confirm", v: 1, id: A, ask: askA }, { t: "revert", v: 1, id: B, ask: askB }]);
+    });
   });
 });

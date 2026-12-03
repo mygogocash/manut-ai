@@ -75,10 +75,17 @@ export function pendingRestart(saved: RuntimeSetting, started: RuntimeSetting = 
 
 const none = () => () => {};
 
+/** The origin of the API this page started on, or null on any other runtime (Practice, or the e2e suite's WebSocket). The
+ *  account the running app holds is the one at this origin; a choice saved since applies at the next start. */
+export function startedOrigin(): string | null {
+  const setting = startedRuntime();
+  return setting.mode === "connected" && runtimeKind(setting) === "http" ? setting.origin : null;
+}
+
 /** The connected host this page started with, or null on any other runtime. */
 function startedHost(): HttpHost | null {
-  const setting = startedRuntime();
-  return runtimeKind(setting) === "http" && setting.mode === "connected" ? sharedHttpHost(setting.origin) : null;
+  const origin = startedOrigin();
+  return origin ? sharedHttpHost(origin) : null;
 }
 
 /** The mode line for the runtime this page started with, following the connected host's link, and what stands in for the

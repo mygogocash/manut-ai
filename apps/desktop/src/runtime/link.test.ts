@@ -2,14 +2,21 @@
 // Developer must offer a restart for a choice saved since the start.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
-import { leavesShop, modeLine, pendingRestart, readTime, saveRuntimeChoice } from "./link";
+import { forgetStartedRuntime } from "./index";
+import { leavesShop, modeLine, pendingRestart, readTime, saveRuntimeChoice, startedOrigin } from "./link";
+import { RUNTIME_KEY } from "./setting";
 
 const CONNECTED = { mode: "connected", origin: "https://dev.manut.xyz" } as const;
 const text = (v: ReturnType<typeof modeLine>) => (v ? t(v.key, v.vars) : null);
 
-afterEach(() => setLang("en"));
+afterEach(() => {
+  setLang("en");
+  vi.unstubAllGlobals();
+  forgetStartedRuntime();
+  delete (globalThis as { window?: unknown }).window;
+});
 
 describe("the mode line", () => {
   it("says Practice mode for the demo runtime, never a host", () => {
@@ -160,5 +167,36 @@ describe("saving the choice has one way", () => {
       .sort();
     // only its definition: saveRuntimeChoice hands it on as its default writer without calling it itself
     expect(writers).toEqual(["runtime/setting.ts"]);
+  });
+});
+
+describe("the API the app started on", () => {
+  const saved = (value: unknown) => vi.stubGlobal("localStorage", { getItem: (k: string) => (k === RUNTIME_KEY ? JSON.stringify(value) : null), setItem: () => {} });
+
+  it("is the saved Connected origin, which is what the sign-in on Welcome and in General asks about (item 231)", () => {
+    saved(CONNECTED);
+    expect(startedOrigin()).toBe("https://dev.manut.xyz");
+  });
+
+  it("is none in Practice, the default, where there is no API to sign in to", () => {
+    expect(startedOrigin()).toBeNull();
+    forgetStartedRuntime();
+    saved({ mode: "practice" });
+    expect(startedOrigin()).toBeNull();
+  });
+
+  it("is none for the WebSocket runtime the e2e suite configures, whatever was saved", () => {
+    saved(CONNECTED);
+    (globalThis as { window?: unknown }).window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:5308/?token=e2e" };
+    expect(startedOrigin()).toBeNull();
+  });
+
+  it("reads the choice once, as the page started: one saved since waits for the next start", () => {
+    saved(CONNECTED);
+    expect(startedOrigin()).toBe("https://dev.manut.xyz");
+    saved({ mode: "practice" });
+    expect(startedOrigin()).toBe("https://dev.manut.xyz");
+    forgetStartedRuntime();
+    expect(startedOrigin()).toBeNull();
   });
 });

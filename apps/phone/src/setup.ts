@@ -1,0 +1,112 @@
+// What the app runs on (item 240): the live backend for a real Mac, and Practice mode's pretend Mac. Both are the shared
+// client the web app's Your Mac pages use (`@manut/machine-client`), with the app's own parts in place of the
+// browser's: the Keychain vault (keychain.ts), the passkey seam until item 243 (passkeys.ts), no push until item 241,
+// and the Watch and Answer floor under every session (answerOnly.ts).
+import { browserConnect, healthOf, liveBackend, phoneName, type MacBackend, type PhoneConnect } from "@manut/machine-client";
+import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
+import { answerOnly } from "./answerOnly";
+import { keychainVault, nativeKeychain, type KeychainItem, type VaultRefusal } from "./keychain";
+import { noPasskeysYet } from "./passkeys";
+
+/** The API the app was built for (`VITE_API_ORIGIN`), when it is one the app's content policy lets it reach: https,
+ *  manut.xyz or a name under it, the default port, and nothing but the origin. Anything else is no API, and the app
+ *  shows practice only, as the web app does with none. */
+export function apiOriginOf(text: string | undefined): string | null {
+  if (!text?.trim()) return null;
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  const ours = url.hostname === "manut.xyz" || url.hostname.endsWith(".manut.xyz");
+  if (url.protocol !== "https:" || !ours || url.port !== "" || url.username || url.password) return null;
+  if (url.pathname !== "/" || url.search || url.hash) return null;
+  return url.origin;
+}
+
+/** The name this phone pairs by, in the Mac's list of devices: the kind of device and the app ("iPhone, Manut AI app").
+ *  Never the desktop's name, which a Mac reads as a paired desktop (`DESKTOP_NAME`). */
+export function appName(userAgent: string): string {
+  return `${phoneName(userAgent).split(",")[0] ?? "Phone"}, Manut AI app`;
+}
+
+/** What the vault said last, for the app's frame: how many Macs it keeps, and why it could not be read. */
+export interface VaultState {
+  readonly machines: number | null;
+  readonly refusal: VaultRefusal | null;
+}
+
+/** The vault's last word, kept where the app's frame can watch it (`useSyncExternalStore`). */
+export class VaultWatch {
+  #state: VaultState = { machines: null, refusal: null };
+  readonly #listeners = new Set<() => void>();
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+  readonly get = (): VaultState => this.#state;
+  #set(state: VaultState): void {
+    this.#state = state;
+    for (const listener of this.#listeners) listener();
+  }
+  machines(count: number): void {
+    this.#set({ machines: count, refusal: null });
+  }
+  refused(refusal: VaultRefusal): void {
+    this.#set({ machines: null, refusal });
+  }
+  /** Before the frame asks again: the last refusal is no longer the news. */
+  retry(): void {
+    this.#set({ machines: null, refusal: null });
+  }
+}
+
+export interface PhoneSetup {
+  /** The real Mac's backend, or null when the app was built with no API to reach. */
+  readonly live: MacBackend | null;
+  /** A new pretend Mac, forgotten when practice ends. */
+  practice(): { backend: MacBackend; practice: PracticeBackend };
+}
+
+export function phoneSetup(options: {
+  apiOrigin: string | undefined;
+  /** The passkey's name in the phone's passwords (the pages' `passkeyName`). */
+  label: string;
+  /** The Face ID sheet's words. */
+  reason: string;
+  userAgent: string;
+  watch: VaultWatch;
+  /** The Keychain item and the relay's socket: the plugin and the web view's own, except in tests. */
+  keychain?: KeychainItem;
+  connect?: PhoneConnect;
+}): PhoneSetup {
+  const origin = apiOriginOf(options.apiOrigin);
+  const watch = options.watch;
+  const practice = () => {
+    const pretend = practiceBackend({ relay: "on" });
+    // Practice shows what the app does. The app has no notifications until item 241, so the pretend Mac's switch for them
+    // is left out, as the live backend leaves out the real one; the pages show the switch only where there is a push.
+    const { push: _push, pushKey: _pushKey, ...asTheAppIs } = pretend;
+    return { backend: answerOnly(asTheAppIs), practice: pretend };
+  };
+  if (!origin) return { live: null, practice };
+  const vault = keychainVault(options.keychain ?? nativeKeychain(), {
+    reason: options.reason,
+    onRefused: (refusal) => watch.refused(refusal),
+    onMachines: (count) => watch.machines(count),
+  });
+  const live = liveBackend({
+    origin,
+    connect: options.connect ?? browserConnect,
+    vault,
+    passkeys: noPasskeysYet(),
+    // The relay's switch is the API's public health answer, as the web app reads it. The API answers it without CORS for
+    // the app's own origin yet, so here it reads as unknown until item 243 (apps/phone/README.md); before then no phone
+    // can pair, so nothing waits on it.
+    relay: async () => (await healthOf(origin)).relay,
+    name: appName(options.userAgent),
+    label: options.label,
+  });
+  return { live: answerOnly(live), practice };
+}
