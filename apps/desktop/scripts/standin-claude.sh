@@ -5,7 +5,7 @@
 # permission, then "done"), stops at the ask, and goes on only when the person's answer comes back.
 #
 # What it is for: the steps that need an agent held on an ask while the page reloads, the app's process is measured or a phone's
-# Allow is timed, without spending a model's time or money. Set Settings > Providers > Claude Code > Path to this file, start a
+# Allow is timed, without spending a model's time or money. Set Claude Code's Program path (Settings, Providers) to this file, start a
 # chat in a scratch folder and send anything. It never writes to the folder: an allowed Write is only told as done, as the
 # recording tells it.
 #
@@ -17,6 +17,9 @@
 #
 # Each turn's ask has an id of its own (and its tool call's and its messages'), so a second turn's ask is never taken for the
 # first one's, as two real asks never are. The recording's folder, `/w/t14`, is made the folder this process runs in.
+#
+# A message with `fill 2000` in it is another kind of turn: 2000 short messages of text, each as the recording's "done" is told,
+# and then the turn's end, with no ask. It is for the steps that need chats with a long history (at most 20000 a message).
 #
 # Only sh and the programs every Mac and Linux has: the Rust tests start it through the app's own Claude Code adapter, and CI's
 # Rust jobs have no Node.
@@ -86,6 +89,12 @@ if [ -z "$ask_at" ]; then
 fi
 rec_ask=$(id_of "$(sed -n "${ask_at}p" "$run")")
 
+# `fill` repeats the recording's second request, the one that ends in text only, from its `requesting` status to the line before
+# the result. A recording without one cannot fill.
+total=$(wc -l < "$run" | tr -d ' ')
+fill_from=$(grep -n '"status": "requesting"' "$run" | sed -n 2p | cut -d: -f1)
+FILL_MAX=20000
+
 # A sed script that makes the recording this turn's own.
 make_turn() {
   turns=$((turns + 1))
@@ -137,12 +146,44 @@ wait_for_answer() {
   exit 0
 }
 
+# How many messages a `fill 2000` in this line asks for, or nothing when it asks for none: kept to FILL_MAX, and only where the
+# recording has a text-only request to repeat.
+fill_count() {
+  [ -n "$fill_from" ] || return 0
+  n=$(printf '%s' "$1" | sed -n 's/.*[^A-Za-z0-9]fill \([0-9]\{1,9\}\).*/\1/p' | head -n 1)
+  if [ -n "$n" ] && [ "$n" -gt "$FILL_MAX" ]; then n=$FILL_MAX; fi
+  printf '%s' "$n"
+}
+
+# The turn of `fill`: $1 messages, each its own with an id and a number in its text, then the recording's result.
+fill() {
+  sed -n "${fill_from},$((total - 1))p" "$run" | sed -f "$work/turn.sed" | awk -v n="$1" -v from="msg_standin_${tag}_b" -v pre="msg_standin_${tag}_f" '
+    function lit(s, a, b,   out, at) {
+      out = ""
+      while ((at = index(s, a)) > 0) { out = out substr(s, 1, at - 1) b; s = substr(s, at + length(a)) }
+      return out s
+    }
+    { unit[NR] = $0 }
+    END {
+      for (i = 1; i <= n; i++)
+        for (j = 1; j <= NR; j++) print lit(lit(unit[j], from, pre i), "\"text\": \"done\"", "\"text\": \"filler " i "\"")
+    }'
+  sed -n "${total}p" "$run" | sed -f "$work/turn.sed"
+}
+
 # A message the app wrote: it is taken (echoed back, as `--replay-user-messages` has Claude Code do), the recording runs to its ask,
-# and the turn waits there.
+# and the turn waits there. A message that asks to fill is the other kind of turn: the messages, and its end.
 take() {
   make_turn
   note "took message $turns"
   printf '%s\n' "$1" | sed 's/^{/{"isReplay":true,/'
+  count=$(fill_count "$1")
+  if [ -n "$count" ]; then
+    note "filling $count messages"
+    fill "$count"
+    note "ended turn $turns"
+    return 0
+  fi
   sed -n "2,${ask_at}p" "$run" | sed -f "$work/turn.sed"
   note "sent standin-ask-$tag"
   wait_for_answer

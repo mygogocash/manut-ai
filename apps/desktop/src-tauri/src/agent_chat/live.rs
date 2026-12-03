@@ -1955,6 +1955,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The stand-in agent's other kind of turn (`fill 40`), which the memory steps use for chats with a long history: that many short
+    /// messages, each its own, then the turn's end, and no ask. A word that only ends in "fill" is an ordinary message, and asks.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_fills_a_chat_with_messages_when_asked_and_asks_nothing() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-standin-fill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let got = events.clone();
+        let id = c
+            .start_agent_mine("claude", &project, None, &[], None, false, &mine, move |out| {
+                if let ChatOut::Event(e) = out {
+                    got.lock().unwrap().push(e);
+                }
+            })
+            .unwrap();
+        let named = |name: &str| -> Vec<Value> { events.lock().unwrap().iter().filter(|e| crate::agent_chat::s(e, "event") == name).cloned().collect() };
+        let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
+
+        send("please fill 40 now", "local-1");
+        assert!(wait_for(|| named("turn.end").len() == 1, 20), "{:?}", events.lock().unwrap());
+        assert_eq!(crate::agent_chat::s(&named("turn.end")[0], "outcome"), "done");
+        // forty messages, each its own and numbered in its text, and nothing that waits on anyone
+        let texts = text_of(&events.lock().unwrap(), "message");
+        assert_eq!(texts.len(), 40, "{texts:?}");
+        assert_eq!(texts[0], "filler 1");
+        assert_eq!(texts[39], "filler 40");
+        assert!(named("approval.request").is_empty() && named("tool.start").is_empty());
+
+        // "refill" is not "fill": an ordinary message, whose ask waits as the other test's does
+        send("refill 5", "local-2");
+        assert!(wait_for(|| named("approval.request").len() == 1, 10), "{:?}", events.lock().unwrap());
+        assert_eq!(text_of(&events.lock().unwrap(), "message").len(), 41, "the ordinary turn says one message before its ask");
+
+        let lines: Vec<String> = std::fs::read_to_string(&note).unwrap().lines().map(String::from).collect();
+        assert_eq!(lines.iter().filter(|l| l.ends_with(" filling 40 messages")).count(), 1, "{lines:?}");
+        assert_eq!(lines.iter().filter(|l| l.contains(" filling ")).count(), 1);
+        c.close(id);
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A stand-in `codex app-server` at `<dir>/<name>`: it answers `initialize` and writes every later line it is sent to
     /// `<dir>/<name>.seen`, so a test reads the conversation's start exactly as Codex would get it.
     #[cfg(unix)]
