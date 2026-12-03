@@ -437,7 +437,160 @@ What row 212 measures, on a built app, with the same steps before and after each
   shipped; row 223 shares the cases a port would need.
 
 These numbers need the built app. Helpers do not open the app's window on the owner's Mac (the helper's rules), so row 212
-builds the counters and the stand-ins, and the owner runs the steps, or lets a helper run them on the Paradev Mac.
+builds the counters and the stand-ins, and the owner runs the steps, or lets a helper run them on the Paradev Mac. The steps,
+and the tables for the numbers, are the next section.
+
+### Row 212's steps, and the table for the numbers
+
+Who runs them: the owner, or a helper on the Paradev Mac with the owner's go. A helper does not open the app's window on the
+owner's Mac and does not make a release build there, so row 212's helper wrote the tools below and ran none of these steps on a
+built app. Each step says what it records, and the list after them says what only a built app can show (**to verify**). Run
+every step on the build before row 213 and again on the build after each later row that moves something into the core (rows
+213 to 222), and write the build's commit and whether it is a release or a debug build in the first column of each table.
+
+What row 212 built for the steps:
+
+| Tool | Where | What it does |
+| --- | --- | --- |
+| The counters | Settings, Report a problem: the "Measures" lines of the report | How often main's page loaded again in this launch and in all launches kept, how often main's content process ended, the start (first paint, session list drawn, each continuing chat's first event) and the asks a person answered that Kit's dial was never given. Numbers only, kept in `~/.manut/measures.json` on this computer (the last 30 launches), never sent anywhere. Nothing leaves this Mac unless the person chooses to copy or send the report |
+| The stand-in agent | `apps/desktop/scripts/standin-claude.sh` | Stands in for Claude Code. A message makes it do what a recorded run did: stop at an ask (a Write that needs permission) and go on only when the answer comes back. A message with `fill 2000` in it makes the turn 2,000 short messages and no ask. It keeps a note of what it saw, one line each, in the file named by `STANDIN_CLAUDE_NOTE` |
+| The stand-in phone | `apps/desktop/src/remote/testkit/standinPhone.ts`, run against a built app by `standinPhone.live.test.ts` | A paired desktop that comes to the Mac by the local door after the window has been hidden for 1, 15 and 60 minutes and times the session's start, the list, opening a chat, catching up and Allow (both steps, with a passkey), then prints the rows as the table below |
+
+**Before the first step.**
+
+1. Quit the app and start the build. Keep the Mac on power and awake for the whole run (`caffeinate -i` in front of the long
+   command does it for that command).
+2. In Settings, Providers, Claude Code, set **Program path** to the full path of `apps/desktop/scripts/standin-claude.sh`
+   (it is executable). Under **Environment variables** add `STANDIN_CLAUDE_NOTE` with the value
+   `/tmp/manut-standin-claude.log` so the note is where a shell can read it. Providers should now name the version
+   `2.1.319 (Claude Code stand-in for Manut AI item 212)` (**to verify**).
+3. Make an empty folder (`mkdir /tmp/standin-shop`) and start a Claude Code chat in it. Leave Kit's dial for that project as
+   a new project has it: the stand-in's ask waits for a person only while the dial leaves that ask to them. The stand-in
+   never writes in the folder.
+4. Steps 2 and 3 want Settings, Terminal, **Keep terminals running** on, and **When I quit** set to **Ask me**, so that the
+   chats are kept lanes held by the daemon and a quit can be **Keep running and quit**; write which way it was in the Build
+   column. Steps 1 and 4 run with it off, as an ordinary session. That the stand-in works as a kept lane is **to verify**.
+5. Before each step, `rm -f /tmp/manut-standin-claude.log`. After it, `cat` the file: each line says the time, the agent's
+   process id (`pid=`) and one thing the agent saw: `started in`, `took message N`, `sent standin-ask-...`, `answered
+   standin-ask-... allow` (or `deny`), `held a message while waiting on ...`, `filling N messages`, `ended turn N`,
+   `an answer came when no ask waited` (the app answered twice), `input closed`.
+
+**1. A reload mid-turn.** Today a reload stops the agent (`sessions/host.ts` `reset`), so the "before" column will say so; the
+point is that the same steps say what the move changed.
+
+1. Send `one` in the chat. The card "Allow Write to change note.txt?" shows and the agent waits. Note the agent's process id
+   (the last `started in` line of the note) and its start time (`ps -o lstart= -p <pid>`).
+2. Send `two` and `three` while the ask waits (the note says `held a message`).
+3. In Settings, Report a problem, press **Read again** and note "main's page loaded again N times" and "main's content
+   process ended N times" for this launch.
+4. Reload the page the way a person can: in Settings, Developer, pick the other **Runtime** and press **Restart to apply**
+   (it is `window.location.reload()`, `runtime/link.ts` `restartApp`), or Command+R if the build answers it (**to verify**;
+   write which one you used). Start a stopwatch as you press it.
+5. Record: the seconds until the chat shows its history and takes a message; the same agent process or a new one (`ps -p
+   <pid>` and the note's `started in` lines: a second line with another `pid=` is a new process; `input closed` on the first is
+   the old one stopped); whether the ask shows once, twice or not at all; press Allow once and see that the note says
+   `answered standin-ask-...-1 allow` once and never `an answer came when no ask waited`; whether `two` and `three` are taken
+   after the Allow, in order, or are gone or back in the box; and, in Report a problem after **Read again**, that "main's page
+   loaded again" went up by one and "main's content process ended" did not. The same report's line "The latest load, a reload"
+   gives the first paint, the session list and each continuing chat's first event from the reload's own start, which is the
+   page's own reading of the time to a usable chat.
+
+**2. Memory.** Physical footprint, in MB, of three processes, in three states.
+
+- *The app's process:* on the Code page, Kit's panel shows **What keeps running**, and **Machine resources** in it has a row
+  **Manut AI** with "CPU x, Memory y". It is read with `running.rs`'s counters (`ri_phys_footprint`), only while the panel
+  shows.
+- *Main's content process* and *the daemon* are not in that panel (the app does not know the content process's id, and the
+  daemon is not one of the panel's roots), so read them from outside, as the same quantity: Activity Monitor's **Memory** column
+  for the process, or `footprint <pid>` and its `phys_footprint` line. Main's content process shows as "Manut AI Web Content"
+  (`docs/second-window-checks.md` 5.7 tells main's from another window's: with only main open there is one; with
+  more, run the busy loop that check gives in main's console and take the one near 100% CPU). The daemon is `manut
+  --terminal-daemon`, the same program with no window (`docs/terminal-daemon.md`); it exists only when **Keep terminals running**
+  is on, and holds the kept terminals and lanes. Find it with `ps -ax -o pid,command | grep -- --terminal-daemon`, and write
+  "none" when there is none.
+- *Idle:* the app just started on the Code page with no chat open, one minute after the window drew. *5 chats:* five Claude
+  Code chats in the folder, each sent `fill 2000` (the stand-in answers in about a second). *20 chats:* the same with twenty.
+  Leave the window open on the Code page, and take the three readings once the last chat has ended its turn and the numbers
+  have stopped moving (wait a minute).
+
+**3. Start time.** Read it in Settings, Report a problem: "This launch's start, from the process's start: first paint, session
+list, continuing chats' first events", in milliseconds.
+
+- Have the five chats of step 2 first, with **Keep terminals running** on, and quit with **Keep running and quit**: on the next
+  start the app takes the five kept lanes up again, and each is a continuing chat whose first event gets a number. That they
+  all continue, and which others do, is **to verify**, and "none continued" is a result.
+- *Cold:* log out and back in (or restart the Mac), start the app, open the Code page, wait ten seconds, read the line. *Warm:*
+  quit with **Keep running and quit** and start the app again, three times, and write all three.
+- The session list is told when the Code page draws it, so leave the app on the Code page when you quit, if it opens where it
+  was left (**to verify**). Otherwise the list's number is the time until a person opened Code, and means nothing.
+
+**4. A phone with the window hidden.** With the stand-in phone, over the local door, with the window hidden for 1, 15 and 60
+minutes. Allow settles an ask, so three asks have to be waiting one after another: the stand-in agent holds a message sent while
+an ask waits and asks again when it has its turn.
+
+1. In Settings, Sharing and access, turn on **Reach this Mac from your phone** (it needs the app connected to the shop first,
+   in Settings, Developer) and then **Reach this machine over the local network** ("Agree and turn on").
+2. In the stand-in chat send `one`, `two` and `three`: the first asks, the others are held and ask in turn, one for each Allow.
+3. Press **Pair a phone** and **Copy link**, and within two minutes, in a terminal in this repository:
+
+   ```sh
+   caffeinate -i env STANDIN_PHONE_LINK='<the link>' pnpm --filter @manut/desktop exec vitest run src/remote/testkit/standinPhone.live.test.ts
+   ```
+
+   The link works once and for two minutes, so a shell's history that keeps it holds nothing. It prints four digits: type them into the app where it says "Type the four digits your phone shows." and press **Pair**
+   (one try). It then asks you to close the app's window (with **When the window closes** set to **Keep running**, closing
+   hides it) and, after thirty seconds, visits at 1, 15 and 60 minutes, each time with a new session, and prints the table.
+   `STANDIN_PHONE_MARKS="0.2,0.5"` is a dry run of the same code. It never prints the link or a key.
+4. Afterwards the note should hold three `answered ... allow` lines (each Allow reached the agent), then **Unpair** the
+   desktop the run left, in Settings, Sharing and access. Run check 5.2 of `docs/second-window-checks.md` beside it: how often a
+   hidden page's timers run is what the numbers here depend on.
+
+**5. A week of use.** Once a day for a week, read the Measures lines in Report a problem and write the "All N launches counted"
+and the asks line in the last table. If the page loaded again or the content process ended almost never, section 5's first risk
+applies.
+
+**What only a built app can show, and no helper checked** (**to verify**):
+
+1. That the handler for main's content process ending (macOS only, `lib.rs`) counts the end and then reloads the page as
+   Tauri's own did: do check 5.7 and read "main's content process ended 1 time" and one more page load.
+2. That the page's paint timing, the session list's mark and a continuing chat's first event are told on a real WebKit page. The
+   page's side is tested with stand-ins and in a browser (`e2e/report-problem.spec.ts`).
+3. That the stand-in phone's real sockets work: the relay's and the door's, the wait for the four digits, and the address the Mac
+   tells a paired desktop. Everything it is made of is tested in memory against the real Mac side on both roads
+   (`remote/testkit/standinPhone.test.ts`); the file that dials is skipped unless a link is given.
+4. Command+R in a release build; which of the stand-in's chats continue at start; and that the stand-in works as a kept lane.
+
+**The numbers.** One row for each build and run; leave a cell blank when a step was not run.
+
+*Reload mid-turn* (step 1)
+
+| Build | Reloaded by | Agent process: same or new | Turn went on | Ask shown | Allow settled once | `two` and `three` | Seconds to a usable chat | Page loads again, content ends |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | | |
+
+*Memory, MB* (step 2)
+
+| Build | Idle: app, content, daemon | 5 chats: app, content, daemon | 20 chats of 2,000: app, content, daemon | Sum, 20 chats |
+| --- | --- | --- | --- | --- |
+| | | | | |
+
+*Start, ms from the process's start* (step 3)
+
+| Build | Cold or warm | First paint | Session list | Continuing chats' first events |
+| --- | --- | --- | --- | --- |
+| | | | | |
+
+*A phone with the window hidden* (step 4; paste the printed table)
+
+| Build | Window hidden | Connect | List | Open | Catch-up | Allow |
+| --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | |
+
+*A week of use* (step 5)
+
+| Day | Page loads again (all launches) | Content process ends (all launches) | Asks answered without the dial: answered, would allow, would refuse |
+| --- | --- | --- | --- |
+| | | | |
 
 ## 5. Risks, and what would make the move not worth it
 
