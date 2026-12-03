@@ -34,6 +34,7 @@ function doneWords(ask: ShareAsk, done: NonNullable<ShareAskItem["done"]>, why: 
     if (failed) return t("ashare.failed", { error: failed });
     return url ? t("ashare.yesUrl", { title, url }) : t("ashare.yes", { title });
   }
+  if (done === "unknown") return t("art.err.publishUnknown");
   if (done === "no") return t("ashare.no", { title });
   return t(`ashare.gone.${why ?? "closed"}` as Key);
 }
@@ -66,7 +67,7 @@ export function ShareCardView({ ask, done, why, url, failed, expired, busy, erro
     const ok = settled === "yes" && !failed;
     return (
       <div className={`line card-line${ok ? " ok" : ""}`} data-testid="share-line" data-done={settled}>
-        <span className="line-ic">{ok ? "✓" : settled === "yes" ? "!" : "–"}</span>
+        <span className="line-ic">{ok ? "✓" : (settled === "yes" || settled === "unknown") ? "!" : "–"}</span>
         <span className={`line-t${url ? " sh-url" : ""}`}>{doneWords(ask, settled, done ? why : "expired", url, failed)}</span>
       </div>
     );

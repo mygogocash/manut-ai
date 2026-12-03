@@ -327,14 +327,14 @@ export type ReachAskItem = {
 /** A share card (item 246, src/jobs/ShareCards.tsx): a coding chat's agent asks the owner to publish one file of its lane as a public
  *  link. It is the ask the Artifacts page opens (src/runtime/artifactAsks.ts), one approval settled once through approval-core, and
  *  shows the file's whole text as the ask holds it. `done`: what became of it here (`yes` pressed, `no` pressed, `gone` taken back
- *  unanswered, and `why`); after a yes, the link's address (`url`, null while the API has none) or what went wrong (`error`). Never
+ *  unanswered, and `why`; `unknown` after a yes whose outcome is unclear); after a yes, the link's address (`url`, null while the API has none) or what went wrong (`error`). Never
  *  saved: after a restart the card is gone, and its ask with it, so nothing of it is published. */
 export type ShareAskItem = {
   kind: "shareAsk";
   id: string;
   ts: number;
   ask: ShareAsk;
-  done?: "yes" | "no" | "gone";
+  done?: "yes" | "no" | "gone" | "unknown";
   why?: ShareGone;
   url?: string | null;
   error?: string;

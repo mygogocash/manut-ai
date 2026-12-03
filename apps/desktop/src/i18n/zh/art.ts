@@ -50,6 +50,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.err.kind": "只有 HTML 或 Markdown 文件可以分享为链接。",
   "art.err.empty": "这个文件是空的。",
   "art.err.read": "无法读取这个文件。",
+  "art.err.publishUnknown": "无法确认是否已发布。请先查看成果页面，再重试。",
   "art.err.unavailable": "现在无法读取你的链接。",
   "art.err.unreadable": "返回的链接格式是这个版本无法读取的。",
   "art.err.practice": "Manut AI 连接到你的店铺后才能创建公开链接。",

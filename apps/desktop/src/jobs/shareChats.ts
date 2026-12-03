@@ -174,24 +174,26 @@ export function createShare(deps: ShareDeps) {
   const now = () => deps.now?.() ?? Date.now();
   const said = new Map<string, Said>();
   /** What each session's agent is still to be told about its requests, in front of its next message. */
-  const heard = new Map<string, string[]>();
+  const heard = new Map<string, { text: string; pending: boolean }[]>();
   /** The cards whose press is on its way: nothing takes them back meanwhile. */
   const pressing = new Set<string>();
   /** Where each session's conversation is: a new mark each time something moves it on (a message to its agent, a turn that starts,
    *  its agent ending or being stopped, publishing turned off), with what did, and none once its chat is closed. A turn's end that
    *  is still reading its file opens its card only while the mark is the one it ended at, so a request is never asked after what
    *  overtook it, even once the overtaking turn has ended too. `why` is null on a first mark, which nothing made. */
-  const moments = new Map<string, { n: number; why: Overtaken | null }>();
+  const moments = new Map<string, { n: number; why: Overtaken | null; chat: symbol }>();
   let lastMoment = 0;
   const moveOn = (id: string, why: Overtaken | null) => {
     lastMoment += 1;
-    moments.set(id, { n: lastMoment, why });
+    const moment = { n: lastMoment, why, chat: moments.get(id)?.chat ?? Symbol() };
+    moments.set(id, moment);
+    return moment;
   };
 
   const cardsOf = (key: string): ShareAskItem[] => (deps.store().getState().chats[key]?.items ?? []).filter((i): i is ShareAskItem => i.kind === "shareAsk");
   const note = (key: string, text: string) => deps.store().dispatch({ type: "system.note", bot: key, text, now: now() });
   const settle = (key: string, id: string, what: Omit<Extract<Action, { type: "share.done" }>, "type" | "bot" | "id">) => deps.store().dispatch({ type: "share.done", bot: key, id, ...what });
-  const hear = (id: string, h: ShareHeard) => heard.set(id, [...(heard.get(id) ?? []), heardText(h)]);
+  const hear = (id: string, h: ShareHeard) => heard.set(id, [...(heard.get(id) ?? []), { text: heardText(h), pending: false }]);
 
   /** Sharing is offered in session `id`'s chat now: the switch on, the Connected runtime, and a started chat the app runs as its own,
    *  in a lane folder of its own, that is neither a workflow's lane nor a helper lane. */
@@ -230,8 +232,7 @@ export function createShare(deps: ShareDeps) {
   /** The turn ended: a share block becomes its card, or a line that says why there is none. */
   const turnEnded = async (id: string, outcome: unknown) => {
     // where the conversation was as the turn ended, taken before anything is awaited
-    if (!moments.has(id)) moveOn(id, null);
-    const mark = moments.get(id)?.n;
+    const moment = moments.get(id) ?? moveOn(id, null);
     const s = said.get(id);
     said.delete(id);
     const r = deps.rec(id);
@@ -241,7 +242,9 @@ export function createShare(deps: ShareDeps) {
     const at = shareReply(texts);
     if (at === null) return;
     const asked = shareOutcome(texts[at]);
+    const sameChat = () => moments.get(id)?.chat === moment.chat && deps.chatKey(id) === key;
     const refuse = (path: string | null, why: Why) => {
+      if (!sameChat()) return;
       // the path is the agent's words: shown as the app shows text, a character that hides or reorders it marked, and cut short
       note(key, path ? tr("ashare.notShared", { path: shownPath(path), why: why.person }) : why.person);
       hear(id, { kind: "refused", path, why: why.agent });
@@ -287,8 +290,8 @@ export function createShare(deps: ShareDeps) {
     // turn, which may have ended too), the agent ended or was stopped, or publishing went off, even if it is on again now
     const overtaken = (): Overtaken | "off" | "closed" | null => {
       const m = moments.get(id);
-      if (!m || deps.chatKey(id) !== key) return "closed";
-      if (m.n !== mark) return m.why ?? "moved_on";
+      if (!m || !sameChat()) return "closed";
+      if (m.n !== moment.n) return m.why ?? "moved_on";
       if (offered(id)) return null;
       return deps.allowed() ? "off" : "switched_off";
     };
@@ -311,12 +314,25 @@ export function createShare(deps: ShareDeps) {
     offered,
     /** The text that goes to session `id`'s agent: what became of its earlier requests, then the note while sharing is offered, then
      *  what was sent. A message moves the conversation on, so a card still open is taken back first, and the agent hears that too. */
-    wire(id: string, text: string): string {
+    wire(id: string, text: string) {
       moveOn(id, "moved_on");
       closeOpen(id, "moved_on");
-      const lines = heard.get(id) ?? [];
-      heard.delete(id);
-      return withShareNote(text, lines, offered(id));
+      // Leave the lines in their original order until the host accepts them. Concurrent sends skip reserved lines.
+      const batch = new Set(heard.get(id)?.filter((line) => !line.pending));
+      const message = withShareNote(text, [...batch].map((line) => line.text), offered(id));
+      for (const line of batch) line.pending = true;
+      return {
+        text: message,
+        finish(accepted: boolean) {
+          if (!accepted) {
+            for (const line of batch) line.pending = false;
+          } else if (batch.size) {
+            const remaining = heard.get(id)?.filter((line) => !batch.has(line));
+            if (remaining?.length) heard.set(id, remaining);
+            else heard.delete(id);
+          }
+        },
+      };
     },
     /** An event of session `id`'s agent, before the chat takes it: a turn that starts while sharing is offered is marked so (the chat
      *  then hides its share block), and what the turn writes is kept as the agent sent it, for its end to read. */
@@ -400,8 +416,14 @@ export function createShare(deps: ShareDeps) {
           settle(key, askId, { done: "yes", url: made.link.url });
           heardOf = { kind: "published", path, url: made.link.url };
         } catch (e) {
-          settle(key, askId, { done: "yes", error: messageOf(e) });
-          heardOf = { kind: "failed", path, why: agentWhy(codeOf(e)) };
+          const code = codeOf(e);
+          if (code === "publish_outcome_unknown") {
+            settle(key, askId, { done: "unknown" });
+            heardOf = { kind: "unknown", path };
+          } else {
+            settle(key, askId, { done: "yes", error: messageOf(e) });
+            heardOf = { kind: "failed", path, why: agentWhy(code) };
+          }
         }
         await tell(id, key, heardOf);
         return { ok: true };

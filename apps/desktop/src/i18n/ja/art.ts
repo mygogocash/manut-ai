@@ -50,6 +50,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.err.kind": "リンクで共有できるのは HTML または Markdown ファイルだけです。",
   "art.err.empty": "このファイルは空です。",
   "art.err.read": "このファイルを読み込めませんでした。",
+  "art.err.publishUnknown": "公開できたかどうか確認できませんでした。もう一度試す前に、成果物ページを確認してください。",
   "art.err.unavailable": "今はリンクを読み込めませんでした。",
   "art.err.unreadable": "リンクがこのバージョンでは読めない形で返ってきました。",
   "art.err.practice": "公開リンクは Manut AI がお店に接続されてから作れます。",

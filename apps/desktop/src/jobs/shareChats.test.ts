@@ -15,6 +15,7 @@ import { resetLanes } from "../code/laneStore";
 import { resetKitProjects } from "../code/project";
 import { resetKitAsks } from "../code/kitAsks";
 import type { LaneMade } from "../code/laneBranch";
+import { reserveMachineUpdate } from "../remote/updateGate";
 import { forgetStartedRuntime } from "../runtime";
 import { artifactAskRecord, ASK_WAITS_MS, resetArtifactAsks } from "../runtime/artifactAsks";
 import { utf8Bytes } from "../runtime/artifacts";
@@ -142,7 +143,12 @@ async function rig(over: { rec?: Partial<SessionRec>; files?: Record<string, Fil
   /** What was published: each POST to the API's links. */
   const posts = () => api.to("POST", "/v1/artifacts");
   const linkCalls = () => api.calls.filter((c) => c.path.startsWith("/v1/artifacts")).map((c) => `${c.method} ${c.path}`);
-  return { api, store, recs, files, reads, lists, asked, told, env, share, hold, turn, chat, cards, lines, answers, posts, linkCalls };
+  const wire = (id: string, text: string) => {
+    const message = share.wire(id, text);
+    message.finish(true);
+    return message.text;
+  };
+  return { api, store, recs, files, reads, lists, asked, told, env, share, wire, hold, turn, chat, cards, lines, answers, posts, linkCalls };
 }
 type Rig = Awaited<ReturnType<typeof rig>>;
 
@@ -188,7 +194,7 @@ describe("1. the agent's ask is the Artifacts page's own, with the file's whole 
     expect(r.reads).toEqual([]);
     expect(r.linkCalls()).toEqual([]);
     expect(r.lines().at(-1)).toBe(`Kit asked to share a file, and its request could not be read: ${person} Nothing was asked or published.`);
-    const wire = r.share.wire("s1", "Try again");
+    const wire = r.wire("s1", "Try again");
     expect(wire.startsWith(`${SHARE_ANSWER} Your request to share the file was not shown to the owner:`)).toBe(true);
     expect(wire).toContain(agent);
   });
@@ -210,7 +216,7 @@ describe("1. the agent's ask is the Artifacts page's own, with the file's whole 
       "Kit asked to share pages/keys.html, and it cannot be: It holds something that looks like a key, and a key is never published. Nothing was asked or published.",
       "Kit asked to share pages/config.html, and it cannot be: It holds something that looks like a key, and a key is never published. Nothing was asked or published.",
     ]);
-    expect(r.share.wire("s1", "ok")).toContain("it holds something that looks like a key, which is never published; take it out and ask again");
+    expect(r.wire("s1", "ok")).toContain("it holds something that looks like a key, which is never published; take it out and ask again");
     expect(r.posts()).toEqual([]);
   });
 
@@ -244,7 +250,7 @@ describe("1. the agent's ask is the Artifacts page's own, with the file's whole 
     expect(r.cards()).toEqual([]);
     expect(r.reads).toEqual([]);
     expect(r.lines().at(-1)).toBe("Kit asked to share pages/menu.html, and it cannot be: Public links are not turned on for Manut AI yet. Nothing was asked or published.");
-    expect(r.share.wire("s1", "ok")).toContain("public links are not turned on for Manut AI yet");
+    expect(r.wire("s1", "ok")).toContain("public links are not turned on for Manut AI yet");
   });
 
   it("asks nothing for a turn that did not finish, or that asked twice", async () => {
@@ -307,7 +313,7 @@ describe("2. nothing is published until the person's yes", () => {
     expect(r.posts()).toEqual([]);
     // not a turn of its own: it hears it in front of the person's next message
     expect(r.told).toEqual([]);
-    const wire = r.share.wire("s1", "Is it shared?");
+    const wire = r.wire("s1", "Is it shared?");
     expect(wire.startsWith(`${SHARE_ANSWER} Nobody answered your request to share "pages/menu.html" in time, so it was closed. Nothing was published.`)).toBe(true);
     expect(withoutShareNote(wire)).toBe("Is it shared?");
   });
@@ -316,7 +322,7 @@ describe("2. nothing is published until the person's yes", () => {
     const r = await rig();
     await r.turn(asking({ path: "pages/menu.html" }));
     const [card] = r.cards();
-    const wire = r.share.wire("s1", "Actually, change the price first");
+    const wire = r.wire("s1", "Actually, change the price first");
     expect(r.cards()[0]).toMatchObject({ done: "gone", why: "moved_on" });
     expect((await artifactAskRecord(card.id))?.status).toBe("withdrawn");
     expect(wire).toContain('Your request to share "pages/menu.html" was closed because the conversation moved on before anyone answered it. Nothing was published.');
@@ -340,7 +346,7 @@ describe("2. nothing is published until the person's yes", () => {
     expect((await artifactAskRecord(ended.id))?.status).toBe("withdrawn");
     expect(await r.share.answer("s1", ended.id, true)).toEqual({ ok: false, refused: "already_decided" });
     // resumed, the agent hears it with its next message
-    expect(r.share.wire("s1", "Go on")).toContain("was closed because the chat ended before anyone answered it. Nothing was published.");
+    expect(r.wire("s1", "Go on")).toContain("was closed because the chat ended before anyone answered it. Nothing was published.");
     await r.turn(asking({ path: "pages/menu.html" }));
     const closed = r.cards()[1];
     r.share.forget("s1");
@@ -379,7 +385,7 @@ describe("2. nothing is published until the person's yes", () => {
     setArtifactSettings({ publish: true });
     r.share.switched();
     for (const card of opened) expect(await r.share.answer(card.ask.asker, card.id, true)).toEqual({ ok: false, refused: "already_decided" });
-    expect(r.share.wire("s2", "Is it shared?")).toContain('Your request to share "pages/menu.html" was closed because the owner turned off publishing public links. Nothing was published.');
+    expect(r.wire("s2", "Is it shared?")).toContain('Your request to share "pages/menu.html" was closed because the owner turned off publishing public links. Nothing was published.');
     expect(r.asked).toEqual([]);
     expect(r.posts()).toEqual([]);
   });
@@ -399,7 +405,7 @@ describe("2. nothing is published until the person's yes", () => {
   });
 
   it.each<[string, (r: Rig) => unknown, string, string]>([
-    ["a message goes to the agent, which reaches no turn yet", (r) => r.share.wire("s1", "Change the price first"), "The chat moved on before you could be asked.", "the conversation moved on before the owner could be asked"],
+    ["a message goes to the agent, which reaches no turn yet", (r) => r.wire("s1", "Change the price first"), "The chat moved on before you could be asked.", "the conversation moved on before the owner could be asked"],
     ["another turn starts and ends", (r) => r.turn("The price is changed."), "The chat moved on before you could be asked.", "the conversation moved on before the owner could be asked"],
     ["the agent ends or is stopped", (r) => r.share.ended("s1"), "The chat ended before you could be asked.", "the chat ended before the owner could be asked"],
     [
@@ -424,9 +430,29 @@ describe("2. nothing is published until the person's yes", () => {
     await ending;
     expect(r.cards()).toEqual([]);
     expect(r.lines().at(-1)).toBe(`Kit asked to share pages/menu.html, and it cannot be: ${person} Nothing was asked or published.`);
-    expect(r.share.wire("s1", "Go on")).toContain(`Your request to share "pages/menu.html" was not shown to the owner: ${agent}. Nothing was published.`);
+    expect(r.wire("s1", "Go on")).toContain(`Your request to share "pages/menu.html" was not shown to the owner: ${agent}. Nothing was published.`);
     expect(r.asked).toEqual([]);
     expect(r.posts()).toEqual([]);
+  });
+
+  it.each(["current", "forgotten", "replaced"] as const)("reports a rejected read only to its original chat (%s)", async (state) => {
+    const r = await rig({ files: { "pages/menu.html": "time_limit" } });
+    const release = r.hold();
+    const ending = r.turn(asking({ path: "pages/menu.html" }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(r.reads).toHaveLength(1);
+    if (state !== "current") r.share.forget("s1");
+    if (state === "replaced") await r.turn("This is a new chat with the same key.");
+    release();
+    await ending;
+    const reply = r.wire("s1", "Go on");
+    if (state === "current") {
+      expect(r.lines().at(-1)).toContain("Nothing was asked or published.");
+      expect(reply).toContain("reading it took too long");
+    } else {
+      expect(r.lines()).toEqual([]);
+      expect(reply).not.toContain(SHARE_ANSWER);
+    }
   });
 
   it("the app closing publishes nothing: its asks live in memory, and a card is never kept with the chat", async () => {
@@ -460,13 +486,24 @@ describe("2. nothing is published until the person's yes", () => {
     expect(r.told[0]).toContain("publishing failed (the shop holds the most links it can). Nothing was published.");
   });
 
+  it("reports a lost publish reply as unknown to the owner and the agent", async () => {
+    const r = await rig();
+    r.api.on("POST", "/v1/artifacts", "offline");
+    await r.turn(asking({ path: "pages/menu.html" }));
+    expect(await r.share.answer("s1", r.cards()[0].id, true)).toEqual({ ok: true });
+    expect(r.posts()).toHaveLength(1);
+    expect(r.cards()[0].done).toBe("unknown");
+    expect(r.told[0]).toContain("the publishing outcome is unknown. Tell the owner to check the Artifacts page before asking again.");
+    expect(r.told[0]).not.toContain("Nothing was published");
+  });
+
   it("an agent that is busy hears the answer in front of its next message instead", async () => {
     const r = await rig();
     await r.turn(asking({ path: "pages/menu.html" }));
     r.env.idle = false;
     expect(await r.share.answer("s1", r.cards()[0].id, false)).toEqual({ ok: true });
     expect(r.told).toEqual([]);
-    expect(r.share.wire("s1", "Next").startsWith(`${SHARE_ANSWER} The owner said no to sharing "pages/menu.html".`)).toBe(true);
+    expect(r.wire("s1", "Next").startsWith(`${SHARE_ANSWER} The owner said no to sharing "pages/menu.html".`)).toBe(true);
   });
 });
 
@@ -476,7 +513,7 @@ describe("3. offered only with the switch on, on Connected, in a chat the app ru
     const r = await rig();
     // MUTANT 3 (offered with the switch off): the note goes in front of the message and the block is read
     expect(r.share.offered("s1")).toBe(false);
-    expect(r.share.wire("s1", "Make the menu page")).toBe("Make the menu page");
+    expect(r.wire("s1", "Make the menu page")).toBe("Make the menu page");
     const block = asking({ path: "pages/menu.html" });
     expect(r.share.before("s1", { event: "turn.start" })).toEqual({ event: "turn.start" });
     await r.turn(block);
@@ -492,7 +529,7 @@ describe("3. offered only with the switch on, on Connected, in a chat the app ru
   it("turned on, the note goes in front of each message; turned off again, it stops, and a block of a turn that began before is not read", async () => {
     setArtifactSettings({ publish: true });
     const r = await rig();
-    const wire = r.share.wire("s1", "Make the menu page");
+    const wire = r.wire("s1", "Make the menu page");
     expect(wire.startsWith(SHARE_HEAD)).toBe(true);
     expect(withoutShareNote(wire)).toBe("Make the menu page");
     r.share.before("s1", { event: "turn.start" });
@@ -503,7 +540,7 @@ describe("3. offered only with the switch on, on Connected, in a chat the app ru
     expect(r.cards()).toEqual([]);
     expect(r.reads).toEqual([]);
     expect(r.lines()).toEqual(["Kit asked to share a file, but sharing is no longer offered in this chat, so nothing was asked or published."]);
-    expect(r.share.wire("s1", "ok")).not.toContain(SHARE_HEAD);
+    expect(r.wire("s1", "ok")).not.toContain(SHARE_HEAD);
   });
 
   it("not on Practice, which makes no links", async () => {
@@ -511,7 +548,7 @@ describe("3. offered only with the switch on, on Connected, in a chat the app ru
     const r = await rig();
     r.env.connected = false;
     expect(r.share.offered("s1")).toBe(false);
-    expect(r.share.wire("s1", "Hello")).toBe("Hello");
+    expect(r.wire("s1", "Hello")).toBe("Hello");
   });
 
   it.each<[string, Partial<SessionRec>, boolean]>([
@@ -534,7 +571,7 @@ describe("3. offered only with the switch on, on Connected, in a chat the app ru
     setArtifactSettings({ publish: true });
     const r = await rig({ rec });
     expect(r.share.offered("s1")).toBe(offered);
-    expect(r.share.wire("s1", "Hi").startsWith(SHARE_HEAD)).toBe(offered);
+    expect(r.wire("s1", "Hi").startsWith(SHARE_HEAD)).toBe(offered);
   });
 });
 
@@ -555,7 +592,9 @@ describe("in the sessions store", () => {
     const hostOf = new Map<number, string>();
     const inputs: { id: string; kind: string; text?: string }[] = [];
     const reads: string[] = [];
-    const env = { closeRefused: false };
+    const env: { closeRefused: boolean; send: Promise<void> | null; snapshot: Promise<void> | null } = {
+      closeRefused: false, send: null, snapshot: null,
+    };
     const host = {
       kind: "mock",
       reset: async () => {},
@@ -568,7 +607,14 @@ describe("in the sessions store", () => {
         hostOf.set(sinks.size, session ?? "");
         return sinks.size;
       },
-      chatInput: async (h: number, i: { kind: string; text?: string }) => void inputs.push({ id: hostOf.get(h) ?? "?", kind: i.kind, ...(i.text !== undefined ? { text: i.text } : {}) }),
+      chatInput: async (h: number, i: { kind: string; text?: string }) => {
+        inputs.push({ id: hostOf.get(h) ?? "?", kind: i.kind, ...(i.text !== undefined ? { text: i.text } : {}) });
+        if (env.send) await env.send;
+      },
+      turnFiles: { take: async () => {
+        if (env.snapshot) await env.snapshot;
+        return { n: 0 };
+      } },
       // as the shell's close, which returns before the program has gone (it stops it on a thread of its own, with a grace period),
       // so an exit, if one comes, comes later: this one sends none. Refused here when `closeRefused` says so
       chatClose: async () => {
@@ -637,6 +683,58 @@ describe("in the sessions store", () => {
     const told = t.inputs.filter((i) => i.kind === "send").at(-1)!.text!;
     expect(told).toContain(`is published as a public link: ${LINK}`);
     expect((t.chat()?.items ?? []).filter((i) => i.kind === "user")).toHaveLength(1);
+  });
+
+  it("retries rejected outcome lines in order, then clears them when the host accepts them", async () => {
+    setArtifactSettings({ publish: true });
+    const t = await setup();
+    await t.ask();
+    let rejectSend!: (error: Error) => void;
+    t.env.send = new Promise<void>((_resolve, reject) => { rejectSend = reject; });
+    const sending = t.ss.send(t.id, "Change the menu");
+    await vi.advanceTimersByTimeAsync(10);
+    const closed = 'Your request to share "pages/menu.html" was closed';
+    const refused = 'Your request to share "pages/later.txt" was not shown';
+    expect(t.inputs.at(-1)?.text).toContain(closed);
+
+    t.emit({ event: "turn.start" });
+    t.emit({ event: "message", id: "later", text: asking({ path: "pages/later.txt" }) });
+    t.emit({ event: "turn.end", outcome: "done" });
+    await vi.advanceTimersByTimeAsync(10);
+    rejectSend(new Error("The shell did not accept the send"));
+    expect(await sending).toBe(false);
+
+    t.env.send = null;
+    expect(await t.ss.send(t.id, "Try again")).toBe(true);
+    const retry = t.inputs.at(-1)?.text ?? "";
+    expect(retry).toContain(closed);
+    expect(retry).toContain(refused);
+    expect(retry.indexOf(closed)).toBeLessThan(retry.indexOf(refused));
+    expect(await t.ss.send(t.id, "One more thing")).toBe(true);
+    expect(t.inputs.at(-1)?.text).not.toContain(SHARE_ANSWER);
+  });
+
+  it("keeps queued outcomes if an update is reserved while the send snapshots", async () => {
+    setArtifactSettings({ publish: true });
+    const t = await setup();
+    await t.ask();
+    t.emit({ event: "turn.start" });
+    t.emit({ event: "turn.end", outcome: "done" });
+    let finishSnapshot!: () => void;
+    t.env.snapshot = new Promise<void>((resolve) => { finishSnapshot = resolve; });
+    const count = t.inputs.length;
+    const sending = t.ss.send(t.id, "Change the menu");
+    const release = reserveMachineUpdate()!;
+    try {
+      finishSnapshot();
+      expect(await sending).toBe(false);
+      expect(t.inputs).toHaveLength(count);
+    } finally {
+      release();
+    }
+    t.env.snapshot = null;
+    expect(await t.ss.send(t.id, "Try again")).toBe(true);
+    expect(t.inputs.at(-1)?.text).toContain('Your request to share "pages/menu.html" was closed');
   });
 
   it("closing the chat takes its open card's ask back", async () => {

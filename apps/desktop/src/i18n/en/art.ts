@@ -48,6 +48,7 @@ export const art = {
   "art.err.kind": "Only an HTML or Markdown file can be shared as a link.",
   "art.err.empty": "This file is empty.",
   "art.err.read": "This file could not be read.",
+  "art.err.publishUnknown": "Publishing outcome unknown. Check the Artifacts page before trying again.",
   "art.err.unavailable": "Your links could not be read just now.",
   "art.err.unreadable": "Your links came back in a form this version cannot read.",
   "art.err.practice": "Public links can be made only once Manut AI is connected to your shop.",

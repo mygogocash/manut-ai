@@ -172,6 +172,8 @@ export type ShareHeard =
   | { readonly kind: "published"; readonly path: string; readonly url: string | null }
   /** the owner said yes, and publishing failed: nothing was published */
   | { readonly kind: "failed"; readonly path: string; readonly why: string }
+  /** the owner said yes, but it is unknown whether the file was published */
+  | { readonly kind: "unknown"; readonly path: string }
   /** the owner said no */
   | { readonly kind: "no"; readonly path: string }
   /** nobody answered within the ask's time */
@@ -181,7 +183,7 @@ export type ShareHeard =
   /** the request was never shown to the owner, and why */
   | { readonly kind: "refused"; readonly path: string | null; readonly why: string };
 
-/** The line the agent is told for `h`: what happened, that nothing was published unless it was, and what it may do next. */
+/** The line the agent is told for `h`: what is known about the request and what the agent may do next. */
 export function heardText(h: ShareHeard): string {
   const file = h.path ? `"${h.path}"` : "the file";
   switch (h.kind) {
@@ -189,6 +191,8 @@ export function heardText(h: ShareHeard): string {
       return `${SHARE_ANSWER} The owner said yes: ${file} is published as a public link${h.url ? `: ${h.url}` : " (it has no web address yet; the owner sees it on the Artifacts page)"}. Anyone with the link can open it until the owner removes it on the Artifacts page. Tell the owner the link if it helps.`;
     case "failed":
       return `${SHARE_ANSWER} The owner said yes to sharing ${file}, but publishing failed (${h.why}). Nothing was published. Tell the owner; do not ask again unless they ask you to.`;
+    case "unknown":
+      return `${SHARE_ANSWER} The owner said yes to sharing ${file}, but the publishing outcome is unknown. Tell the owner to check the Artifacts page before asking again.`;
     case "no":
       return `${SHARE_ANSWER} The owner said no to sharing ${file}. Nothing was published. Do not ask again unless the owner asks you to.`;
     case "expired":

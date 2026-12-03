@@ -1117,21 +1117,24 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
       if (i.kind === "send" && i.id && REWINDS.includes(r.agent) && !(key && store().getState().chats[key]?.turn)) await turns.beforeSend(id, workDir(r), i.id);
-      if (i.kind === "send") {
-        // a message of the person's reaches the agent: it gets its own rounds of helper lanes, and while Helpers is on the lead's
-        // note goes in front of it, never into the bubble (item 102e). The app's own report (item 102j) is not the person's: it
-        // gives no new rounds (R4), and carries the lead's note only while one more round is open.
-        const app = !!i.id && fromApp.delete(i.id);
-        if (!app) leads.personSpoke(id);
-        // and while chats are on its "Kit may reach" list, the note naming them goes in front too (item 102k), and while sharing a
-        // file is offered there, the note on how to ask, with what became of its earlier requests (item 246)
-        const reached = reach.wire(id, share.wire(id, i.text));
-        i = { ...i, text: !app || leads.roundsLeft(id) ? leads.wire(id, reached) : reached };
-      }
-      // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
-      if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
-      const release = i.kind === "send" && key ? beginMachineInput(store().actions, key, i.id) : null;
+      let shareMessage: ReturnType<typeof share.wire> | undefined;
+      let release: (() => void) | null = null;
       try {
+        if (i.kind === "send") {
+          // a message of the person's reaches the agent: it gets its own rounds of helper lanes, and while Helpers is on the lead's
+          // note goes in front of it, never into the bubble (item 102e). The app's own report (item 102j) is not the person's: it
+          // gives no new rounds (R4), and carries the lead's note only while one more round is open.
+          const app = !!i.id && fromApp.delete(i.id);
+          if (!app) leads.personSpoke(id);
+          // and while chats are on its "Kit may reach" list, the note naming them goes in front too (item 102k), and while sharing a
+          // file is offered there, the note on how to ask, with what became of its earlier requests (item 246)
+          shareMessage = share.wire(id, i.text);
+          const reached = reach.wire(id, shareMessage.text);
+          i = { ...i, text: !app || leads.roundsLeft(id) ? leads.wire(id, reached) : reached };
+        }
+        // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
+        if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
+        if (i.kind === "send" && key) release = beginMachineInput(store().actions, key, i.id);
         if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
@@ -1139,7 +1142,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, "answer", () => host.chatInput(proc.hostId!, answer));
         } else await host.chatInput(proc.hostId, i);
-      } catch (error) { release?.(); throw error; }
+      } catch (error) {
+        shareMessage?.finish(false);
+        release?.();
+        throw error;
+      }
+      shareMessage?.finish(true);
       return;
     }
     const a = store().actions;

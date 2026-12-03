@@ -50,6 +50,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.err.kind": "HTML 또는 Markdown 파일만 링크로 공유할 수 있어요.",
   "art.err.empty": "이 파일은 비어 있어요.",
   "art.err.read": "이 파일을 읽을 수 없어요.",
+  "art.err.publishUnknown": "게시 여부를 확인할 수 없어요. 다시 시도하기 전에 결과물 페이지를 확인하세요.",
   "art.err.unavailable": "지금은 링크를 읽을 수 없어요.",
   "art.err.unreadable": "링크가 이 버전에서 읽을 수 없는 형식으로 왔어요.",
   "art.err.practice": "Manut AI가 가게에 연결되어야 공개 링크를 만들 수 있어요.",
