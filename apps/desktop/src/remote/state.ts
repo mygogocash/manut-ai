@@ -22,7 +22,9 @@ import { machineSimulators } from "./simulators";
 import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
+import { readRole } from "./role";
 import { localMoves } from "./localMoves";
+import { machineFiles } from "./filesHost";
 import { MachineUpdater, machineUpdateHost } from "./update";
 import { reserveMachineUpdate } from "./updateGate";
 import { holdResumeForMachineUpdate } from "../app/resumeBoot";
@@ -236,6 +238,9 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       ...(inTauri() ? { views: new MachineViews(viewHosts(previewViewHost(), simulatorViewHost()), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
       ...(inTauri() ? { simulators: machineSimulators() } : {}),
       ...(localMoves() ? { moves: localMoves()! } : {}),
+      // A remote lane's files, read only (item 278h): the same host commands the local Files pane reads with, so a shell
+      // without them answers `not_offered` rather than the list being left out.
+      files: machineFiles({ sessions, host: getHost() }),
       chats: fromStore(store),
       actions: storeActions(store),
       manage: {
@@ -244,6 +249,8 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       },
       work: fromMachine({
         sessions, store, host: getHost(),
+        // What this machine is for (part 14, item 278e): set in Settings, kept in page storage as `manut.remote.role`, and read at each use.
+        role: () => readRole(),
         telemetry: async () => {
           // A slow release feed must not hold status past the client's request timeout.
           void updater.refresh();

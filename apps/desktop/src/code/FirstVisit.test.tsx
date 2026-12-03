@@ -5,8 +5,13 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KIT_LEVELS, kitDecide, newConnection } from "@manut/member-grants";
 import { CodePage } from "../pages/CodePage";
-import { CodePreferences, CodeChoiceView } from "./FirstVisit";
-import { advanceCodeVisit, chooseCodeAgent, chooseCodeLevel, chooseCodeProject, CODE_PREFS_KEY, CODE_VISIT_KEY, codePreferences, readVisitProviders, resetCodeVisit, visitAgents } from "./codeVisitState";
+import { Toggle } from "../pages/kit";
+import { forgetIndex, hasLine, pageWhole, rowShown, searchSettings } from "../settings/search/find";
+import { clearSettingsQuery, scopeTo, setSettingsQuery } from "../settings/search/state";
+import { CodePreferences, CodeChoiceView, ShowCodeRow } from "./FirstVisit";
+import { advanceCodeVisit, chooseCodeAgent, chooseCodeLevel, chooseCodeProject, CODE_PREFS_KEY, CODE_VISIT_KEY, codePreferences, readVisitProviders, resetCodeVisit, visitAgents, VISIT_STEPS } from "./codeVisitState";
+import { CODE_VIEW_KEY, codeView, resetCodeView, setCodeView, type CodeView } from "./codeView";
+import { RECENT_KEY } from "../sessions/agents";
 import { emptyProject, KIT_KEY, projectOf, kitProjects, resetKitProjects } from "./project";
 import { getCodeProject, setCodeProject, shownProject } from "./codeProject";
 import { setLang, t } from "../i18n";
@@ -27,11 +32,12 @@ beforeEach(() => {
     setItem: (key: string, value: string) => { saved.set(key, value); written.push(key); },
   });
   resetCodeVisit();
+  resetCodeView();
   resetKitProjects();
   setCodeProject(null);
   setLang("en");
 });
-afterEach(() => { vi.unstubAllGlobals(); resetCodeVisit(); resetKitProjects(); });
+afterEach(() => { vi.unstubAllGlobals(); resetCodeVisit(); resetCodeView(); resetKitProjects(); });
 
 const provider = (id: string, patch: Partial<ProviderView> = {}): ProviderView => ({
   id, label: id, kind: "builtin", mode: "chat", off: false, name: "", found: `/bin/${id}`, path: "", path_ok: true,
@@ -47,9 +53,9 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 }
 const choiceProps = (over: Partial<Parameters<typeof CodeChoiceView>[0]> = {}): Parameters<typeof CodeChoiceView>[0] => ({
   step: "dial", project: ROOT, projects: [ROOT], agent: null, providers: { views: visitAgents(providers), signins: {} },
-  failed: false, level: projectOf(kitProjects(), ROOT).level, canNew: true, canBring: true,
+  failed: false, level: projectOf(kitProjects(), ROOT).level, view: "owner", canNew: true, canBring: true,
   onProject: chooseCodeProject, onFolder: vi.fn(), onNew: vi.fn(), onAgent: (id) => chooseCodeAgent(id, providers),
-  onBring: vi.fn(), onLevel: (level) => chooseCodeLevel(ROOT, level), onRetry: vi.fn(), ...over,
+  onBring: vi.fn(), onLevel: (level) => chooseCodeLevel(ROOT, level), onView: setCodeView, onRetry: vi.fn(), ...over,
 });
 const press = (p: Parameters<typeof CodeChoiceView>[0], id: string) => {
   const button = elements(CodeChoiceView(p)).find((e) => e.props["data-testid"] === id)!;
@@ -63,13 +69,16 @@ it("offers the project card instead of the build box on the first Code visit", (
   expect(html).not.toContain('data-testid="next-step"');
 });
 
+/** The cards in the order they are asked: the view is the fourth (item 251a), after the three that set Code up. */
+const ORDER = ["project", "agent", "dial", "view"] as const;
+
 describe("the visit", () => {
   it("asks one thing at a time, in order; Next or Skip advances and the last step ends it for good", () => {
-    for (const step of ["project", "agent", "dial"] as const) {
+    for (const step of ORDER) {
       expect(codePreferences().stage).toBe(step);
       const html = renderToString(<CodePreferences visit />);
       expect(html).toContain(`data-step="${step}"`);
-      for (const other of ["project", "agent", "dial"].filter((s) => s !== step)) expect(html).not.toContain(`data-testid="code-choice-${other}"`);
+      for (const other of ORDER.filter((s) => s !== step)) expect(html).not.toContain(`data-testid="code-choice-${other}"`);
       expect(html).toContain("You can change this later in Settings");
       expect(html).toContain('data-testid="code-visit-skip"');
       expect(html).toContain('data-testid="code-visit-skip-all"');
@@ -82,7 +91,7 @@ describe("the visit", () => {
     expect(saved.get(CODE_VISIT_KEY)).toBe("done");
   });
 
-  it.each([0, 1, 2])("Skip all at step %s survives a quit, and repeated advances never reopen it", (n) => {
+  it.each([0, 1, 2, 3])("Skip all at step %s survives a quit, and repeated advances never reopen it", (n) => {
     for (let i = 0; i < n; i++) advanceCodeVisit();
     advanceCodeVisit(true);
     resetCodeVisit();
@@ -92,10 +101,14 @@ describe("the visit", () => {
     expect(written.every((k) => k === CODE_VISIT_KEY)).toBe(true);
   });
 
-  it("Settings keeps all three choices available without reopening the visit", () => {
+  it("Settings keeps the three choices as cards, and the fourth as its row, without reopening the visit", () => {
     advanceCodeVisit(true);
     const html = renderToString(<CodePreferences />);
     for (const step of ["project", "agent", "dial"]) expect(html).toContain(`data-testid="code-choice-${step}"`);
+    // the same choice is one row there and never also a card beside it
+    expect(html).not.toContain('data-testid="code-choice-view"');
+    expect(html).toContain('data-testid="code-view-row"');
+    expect(html).toContain("Show the code");
     expect(html).not.toContain('data-testid="code-visit-next"');
     expect(codePreferences().stage).toBe("done");
   });
@@ -132,6 +145,187 @@ describe("the visit", () => {
     resetCodeVisit();
     advanceCodeVisit(true);
     expect(codePreferences().stage).toBe("done");
+  });
+});
+
+/** The words of a drawn page, as a person reads them. */
+const said = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
+
+describe("the fourth card: what to see of Kit's work (item 251a)", () => {
+  it("comes fourth and last, straight after the dial", () => {
+    expect([...VISIT_STEPS]).toEqual([...ORDER]);
+    expect(VISIT_STEPS.indexOf("view")).toBe(VISIT_STEPS.indexOf("dial") + 1);
+    expect(VISIT_STEPS.at(-1)).toBe("view");
+  });
+
+  it("asks the question with its two answers, marks the view held, and says the one promise beside them", () => {
+    for (const [view, owner, developer] of [["owner", "true", "false"], ["developer", "false", "true"]] as const) {
+      const html = renderToString(<CodeChoiceView {...choiceProps({ step: "view", view })} />);
+      expect(html).toContain('data-testid="code-choice-view"');
+      for (const key of ["codevisit.view", "codevisit.viewHint", "codevisit.viewOwner", "codevisit.viewDeveloper", "codevisit.later"] as const) expect(said(html)).toContain(t(key));
+      expect(said(html)).toContain("Kit asks before anything public, costly or irreversible, whichever you choose.");
+      expect(html).toMatch(new RegExp(`aria-pressed="${owner}"[^>]*data-testid="code-visit-view-owner"`));
+      expect(html).toMatch(new RegExp(`aria-pressed="${developer}"[^>]*data-testid="code-visit-view-developer"`));
+    }
+  });
+
+  it("keeps the view that is pressed, writes only that key, and moves the visit nowhere", () => {
+    press(choiceProps({ step: "view" }), "code-visit-view-developer");
+    expect(codeView()).toBe("developer");
+    expect(written).toEqual([CODE_VIEW_KEY]);
+    expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
+    press(choiceProps({ step: "view", view: "developer" }), "code-visit-view-owner");
+    expect(codeView()).toBe("owner");
+    expect(codePreferences().stage).toBe("project");
+    expect(saved.has(CODE_VISIT_KEY)).toBe(false);
+  });
+
+  it("is the card whose Next says Done, and the three before it say Next", () => {
+    for (const step of ORDER) {
+      const next = /data-testid="code-visit-next">([^<]*)</.exec(renderToString(<CodePreferences visit />))?.[1];
+      expect(next, step).toBe(step === "view" ? "Done" : "Next");
+      advanceCodeVisit();
+      resetCodeVisit();
+    }
+  });
+
+  it("is where a visit kept at the dial goes on to, and a visit kept at the card resumes at it", () => {
+    saved.set(CODE_VISIT_KEY, "dial");
+    expect(codePreferences().stage).toBe("dial");
+    advanceCodeVisit();
+    expect(codePreferences().stage).toBe("view");
+    resetCodeVisit();
+    expect(codePreferences().stage).toBe("view");
+    const html = renderToString(<CodePreferences visit />);
+    expect(html).toContain('data-step="view"');
+    expect(html).toContain('data-testid="code-choice-view"');
+    advanceCodeVisit();
+    resetCodeVisit();
+    expect(codePreferences().stage).toBe("done");
+    expect(saved.get(CODE_VISIT_KEY)).toBe("done");
+  });
+
+  it("is never asked of a person whose visit is finished: the choice is in Settings", () => {
+    saved.set(CODE_VISIT_KEY, "done");
+    expect(renderToString(<CodePreferences visit />)).toBe("");
+    expect(renderToString(<CodePage />)).not.toContain("code-choice-view");
+  });
+
+  it("is left by Skip all from the card too, with the view as it was", () => {
+    saved.set(CODE_VISIT_KEY, "view");
+    renderToString(<CodePreferences visit />);
+    expect(saved.get(CODE_VIEW_KEY)).toBe("owner");
+    written.length = 0;
+    advanceCodeVisit(true);
+    expect(codePreferences().stage).toBe("done");
+    expect(written).toEqual([CODE_VISIT_KEY]);
+    expect(codeView()).toBe("owner");
+  });
+
+  it("is reached with the view already decided at the first card, before the project, the agent and the level that are asked there can show a new person to be a developer", () => {
+    renderToString(<CodePreferences visit />);
+    expect(saved.get(CODE_VIEW_KEY)).toBe("owner");
+    chooseCodeProject(ROOT);
+    chooseCodeAgent("codex", providers);
+    chooseCodeLevel(ROOT, "edits_alone");
+    resetCodeView();
+    expect(codeView()).toBe("owner");
+  });
+
+  it("shows a person who used Code before the developer's view pressed, decided at the first card as well", () => {
+    saved.set(RECENT_KEY, JSON.stringify([{ agent: "claude", cwd: ROOT, at: 1 }]));
+    renderToString(<CodePreferences visit />);
+    expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
+    saved.set(CODE_VISIT_KEY, "view");
+    resetCodeVisit();
+    expect(renderToString(<CodePreferences visit />)).toMatch(/aria-pressed="true"[^>]*data-testid="code-visit-view-developer"/);
+  });
+
+  it("is decided at Settings' first draw too, when the person never met the visit", () => {
+    saved.set(CODE_VISIT_KEY, "done");
+    renderToString(<CodePreferences />);
+    expect(saved.get(CODE_VIEW_KEY)).toBe("owner");
+  });
+});
+
+describe("the row Show the code in Settings (item 251a)", () => {
+  const toggleOf = (view: CodeView) => {
+    const onView = vi.fn();
+    return { onView, toggle: elements(ShowCodeRow({ view, onView })).find((e) => e.type === Toggle)! };
+  };
+
+  it("is off for the owner's view and on for the developer's, with its name and its note", () => {
+    const off = renderToString(<ShowCodeRow view="owner" onView={vi.fn()} />);
+    const on = renderToString(<ShowCodeRow view="developer" onView={vi.fn()} />);
+    expect(off).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-label="Show the code"/);
+    expect(on).toMatch(/role="switch"[^>]*aria-checked="true"[^>]*aria-label="Show the code"/);
+    expect(off).toContain("<b>Show the code</b>");
+    expect(said(off)).toContain(t("codevisit.showCodeHint"));
+    expect(off).toContain('data-testid="code-view-toggle"');
+  });
+
+  it("a press of the switch asks for the other view, and nothing else", () => {
+    const owner = toggleOf("owner");
+    (owner.toggle.props.onChange as (on: boolean) => void)(true);
+    expect(owner.onView.mock.calls).toEqual([["developer"]]);
+    const developer = toggleOf("developer");
+    (developer.toggle.props.onChange as (on: boolean) => void)(false);
+    expect(developer.onView.mock.calls).toEqual([["owner"]]);
+  });
+
+  it("is on the Settings page after its cards, wired to the one choice, and is not on the visit", () => {
+    saved.set(RECENT_KEY, JSON.stringify([{ agent: "claude", cwd: ROOT, at: 1 }]));
+    const settings = renderToString(<CodePreferences />);
+    expect(settings).toMatch(/aria-checked="true"[^>]*aria-label="Show the code"/);
+    expect(settings.indexOf('data-testid="code-choice-dial"')).toBeLessThan(settings.indexOf('data-testid="code-view-row"'));
+    setCodeView("owner");
+    expect(renderToString(<CodePreferences />)).toMatch(/aria-checked="false"[^>]*aria-label="Show the code"/);
+    expect(renderToString(<CodePreferences visit />)).not.toContain("code-view-row");
+  });
+
+  it("makes Settings' Code page a page of Settings (`st-page`), so that a search for its row hides the cards, and leaves the visit's layout as it was", () => {
+    expect(renderToString(<CodePreferences />)).toContain('class="code-preferences st-page"');
+    const visit = renderToString(<CodePreferences visit />);
+    expect(visit).toContain('class="code-preferences"');
+    expect(visit).not.toContain("st-page");
+  });
+
+  describe("and Settings' search", () => {
+    afterEach(() => { clearSettingsQuery(); scopeTo(null); forgetIndex(); });
+
+    it("finds it by its name, by its note and by its page's name, and counts it once on the Code page", () => {
+      for (const query of ["show the code", "kit's note", "never what Kit may do", "code show"]) {
+        expect(searchSettings(query).counts.code, query).toBe(1);
+        expect(searchSettings(query).pages, query).toContain("code");
+        expect(rowShown("code", t("codevisit.showCode"), query), query).toBe(true);
+      }
+      expect(hasLine("code", t("codevisit.showCode"))).toBe(true);
+    });
+
+    it("holds it back for a query that its words do not hold, and shows it whole when only the page's name is typed", () => {
+      expect(rowShown("code", t("codevisit.showCode"), "volume")).toBe(false);
+      expect(rowShown("code", t("codevisit.showCode"), t("codevisit.settings"))).toBe(true);
+      // a word only a card says finds the page as a whole, which then shows the row beside its cards
+      expect(pageWhole("code", t("codevisit.agentHint").split(" ").slice(0, 3).join(" "))).toBe(true);
+    });
+
+    it("draws it with its words marked while a search is on, and nothing of it when the query is not its", () => {
+      scopeTo("code");
+      setSettingsQuery("show the code");
+      const found = renderToString(<ShowCodeRow view="owner" onView={vi.fn()} />);
+      expect(found).toContain('data-find-row=""');
+      expect(found).toContain('<mark class="st-mark">Show the code</mark>');
+      setSettingsQuery("volume");
+      expect(renderToString(<ShowCodeRow view="owner" onView={vi.fn()} />)).not.toContain("st-row");
+    });
+
+    it.each([["ja", "コードを表示"], ["ko", "코드 보기"], ["zh", "显示代码"]] as const)("finds it by its own words in %s", (lang, name) => {
+      setLang(lang);
+      expect(t("codevisit.showCode")).toBe(name);
+      expect(searchSettings(name).counts.code).toBe(1);
+      expect(rowShown("code", name, name)).toBe(true);
+      setLang("en");
+    });
   });
 });
 
@@ -276,5 +470,22 @@ describe("provider states and words", () => {
       expect(renderToString(<CodeChoiceView {...choiceProps()} />)).toContain(t("codevisit.later"));
       expect(t("codevisit.project")).not.toBe("codevisit.project");
     }
+  });
+
+  it("has the fourth card's and the row's words in every language, each in its own and none an em-dash", () => {
+    const keys = ["codevisit.view", "codevisit.viewHint", "codevisit.viewOwner", "codevisit.viewDeveloper", "codevisit.showCode", "codevisit.showCodeHint"] as const;
+    // The dash is spelled as an escape so that this file, which looks for one, holds none itself.
+    const emDash = "—";
+    const english = keys.map((k) => t(k, undefined, "en"));
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      keys.forEach((k, i) => {
+        expect(t(k, undefined, lang), `${lang} ${k}`).not.toBe(english[i]);
+        expect(t(k, undefined, lang), `${lang} ${k}`).not.toContain(emDash);
+      });
+      // the pane's own names stay as the lane's pane writes them: Diff is English everywhere, and Kit is never translated
+      expect(t("codevisit.viewHint", undefined, lang)).toContain("Diff");
+      expect(t("codevisit.viewHint", undefined, lang)).toContain("Kit");
+    }
+    for (const k of keys) expect(t(k, undefined, "en")).not.toContain(emDash);
   });
 });

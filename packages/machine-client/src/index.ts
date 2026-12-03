@@ -10,7 +10,8 @@
 /// - The roads and the session (`relay.ts`, `session.ts`): the relay's socket, the tailnet's door, one encrypted session
 ///   with the machine's own K, and the requests inside it.
 /// - Pairing (`pair.ts`) and the answers a passkey signs (`decision.ts`).
-/// - What a machine sends (`wire.ts`, `work.ts`), each read as `unknown` and kept only if it has its shape.
+/// - What a machine sends (`wire.ts`, `work.ts`, and a remote lane's files in `files.ts`), each read as `unknown` and kept
+///   only if it has its shape.
 /// - One machine's state (`remote.ts`: the chats, an open chat, the grant it holds, each action only at its level) and
 ///   the list of them (`machines.ts`), with New thread's machine chip (`threads.ts`).
 /// - The request table and the freest-machine rule are `@manut/remote-channel`'s (`levels.ts`, `machinePick.ts`).
@@ -32,5 +33,6 @@ export * from "./work";
 
 export * from "./terminal";
 export * from "./preview";
+export * from "./files";
 export * from "./simulators";
 export * from "./terminalIo";

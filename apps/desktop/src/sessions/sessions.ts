@@ -687,7 +687,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       proc.spoke = true;
       // item 212: a chat that continued by itself at this start has spoken (src/measures/start.ts)
       chatSpoke(id);
-      if (ev.event !== "session.kept" && rec(id)?.daemonKept) patchRec(id, { daemonKept: undefined });
+      if (ev.event !== "session.kept" && rec(id)?.daemonKept) {
+        patchRec(id, { daemonKept: undefined });
+        // The shell asks the helper first, and starts the agent itself only when the helper keeps no running lane of the session
+        // (`try_attach_lane`): the agent a place was held for is gone, as the `KEPT_GONE` of an adoption says at boot. This one has no first
+        // turn to end, so nothing else would give that place back, whether the row was paused or a failed Resume had left it failed (item 259b)
+        giveBack(id);
+      }
     }
     if (ev.event === "exit") replayVerdicts.clear();
     if (ev.event === "session.kept") {
@@ -2619,11 +2625,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     set({ list: [...list, ...state.list] });
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
     // chat lanes the terminal helper kept running through the restart are taken up again below, once the helper is asked
-    const kept = saved.filter((s) => !manual && s.running && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat");
+    const keptLane = (s: SavedSession) => !manual && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat";
+    const kept = saved.filter((s) => s.running && keptLane(s));
     // an issue lane among them that was still in its first turn holds the place it held, until the helper says otherwise or its turn ends,
-    // so the waiting lanes below do not start over the cap beside it (item 259)
-    for (const s of kept) {
-      if (!s.placeHeld) continue;
+    // so the waiting lanes below do not start over the cap beside it (item 259). So does one whose Resume failed partway before the app
+    // closed: its row is failed and keeps the helper's flag, so its agent may still be working. It is not taken up here, since a failed
+    // row never starts by itself, but its place is held until the person's Restart or close, or the helper's word, gives it back (item 259b)
+    for (const s of saved) {
+      if (!s.placeHeld || !keptLane(s)) continue;
       holding.add(s.id);
       runs.holdPlace(s.id);
     }
