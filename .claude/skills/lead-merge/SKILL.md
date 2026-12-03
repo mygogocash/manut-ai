@@ -42,7 +42,7 @@ that for short work, or an item that blocks every merge.
 
 When an item is large, the lead settles the design first and hands a lighter model the plan, rather than a strong model
 the whole thing. The Mac was the limit while every item's gate ran on it, one at a time; since item 126 CI checks each
-helper's push on GitHub, several at once (one full run is 18 jobs, and the organisation's free plan runs 20 at a
+helper's push on GitHub, several at once (one full run is 19 jobs since item 208 added Lint, and the organisation's free plan runs 20 at a
 time), so the lead's own review is the queue. Helpers still share the Mac for their own tests: keep heavy local runs to
 one or two at once.
 
@@ -99,7 +99,7 @@ Read its report for what it did NOT do or could not check, then:
    another; each merge moves the lead's branch, so the next item merges it in, pushes and waits once more. A full run
    takes about 10 minutes when runners are free (1 Dec, item 180: eight Playwright shards of 4.5 to 7.5 minutes, with
    `panel-max` split in four; the macOS Rust tests in two halves, 4.5 minutes on an M2 Pro runner and 9 on an M1, now the
-   long pole), and a docs-only push a few. A full run is 18 jobs, so when the organisation's 20 job places are taken (a
+   long pole), and a docs-only push a few. A full run is 19 jobs, so when the organisation's 20 job places are taken (a
    burst of helpers' pushes, or of Dependabot pull requests, which held one run queued for 30 minutes on 26 Nov), a run
    waits for places.
 
