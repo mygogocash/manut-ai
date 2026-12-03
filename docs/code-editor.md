@@ -3798,8 +3798,10 @@ stored choice, so an older yes does not return at the next start unless storage 
 ordinary Save with the hash of the version the editor holds, never an Overwrite, so a file that changed on disk is left as
 it is: the banner appears as for a Save of the person's own, and auto save pauses ("Auto save is paused because the last
 save did not go through. Save once yourself and it starts again.") after any save that did not go through (a conflict, an
-error, a file too large) until a save of the person's own goes through or they begin editing again. Keep editing answers
-the banner and does not ask for another try. The person may go on typing while an auto save is in flight; the words typed
+error, a file too large). The pause ends when a save of the person's own goes through (Save, or Overwrite on the banner),
+when they Discard changes, when they Load from disk, and when the editor is closed and opened again. Typing does not end
+it, and nor does Keep editing, which only answers the banner and keeps the draft: after a conflict the person saves once
+themselves. The person may go on typing while an auto save is in flight; the words typed
 meanwhile are the next save's, and the draft is not marked saved. Nothing is saved while the discard question is open, and
 words typed just before the person goes to another file or closes the pane are saved on the way out (when an auto save is
 then in flight, those typed during it are saved as soon as it is done, unless the person has turned auto save off by then, in
