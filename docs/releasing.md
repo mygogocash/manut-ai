@@ -68,15 +68,17 @@ them and that `latest.json` names `linux-x86_64` and `windows-x86_64`.
 
 ## The nightly channel
 
-`.github/workflows/nightly-desktop.yml` builds `pilot/week-1` every night it changed since the last nightly (its first
-job compares the branch with the commit named in the feed release's body). It builds Apple silicon, Intel, Linux and
+`.github/workflows/nightly-desktop.yml` builds `alpha`, the early-access branch, every night it changed since the last
+nightly (its first job compares the branch with the commit named in the feed release's body). Until 2 Dec 2026 it built
+`pilot/week-1`, which alpha replaced (item 195); the file reads `BRANCH: alpha`, but see "When it runs" below for the
+copy a schedule uses. It builds Apple silicon, Intel, Linux and
 Windows, one after another, into a published prerelease `nightly-<date>`, with the version `<next patch>-nightly.<date>`
 (so each nightly is newer than the stable version it follows). Only when all four built does a last job copy that release's `latest.json` into
 `nightly.json` (checked by `.github/scripts/nightly.mjs`), upload it to the fixed prerelease tagged `nightly`, and write
 the commit into that release's body.
 
 The updater files are signed with the nightly's own key (item 141), never the stable one: the nightly builds whatever
-`pilot/week-1` holds, Dependabot bumps merged on a green run included, and the build runs with the key in its
+`alpha` holds, Dependabot bumps merged on a green run included, and the build runs with the key in its
 environment. The key is `NIGHTLY_SIGNING_PRIVATE_KEY` and its password, secrets of the `nightly` environment. Each
 nightly build is made with the public half (the repository variable `NIGHTLY_UPDATER_PUBKEY`, checked by `nightly.mjs
 updater`) and the nightly feed as its updater config, so it trusts only nightly files and reads only `nightly.json`.
@@ -103,8 +105,10 @@ another key. Nothing else is signed: no Apple secret is read, the Mac app is ad 
   a nightly's files, which its key did not sign, and a nightly build reads only `nightly.json`, whichever choice its
   Settings row shows. Join Nightly from the newest `nightly-<date>` release; leave it by installing the stable release.
 - **When it runs.** A `schedule` trigger runs only from the default branch, so the workflow does nothing nightly until it
-  is on `main`. "Run workflow" works from `main` only, since the `nightly` environment lets no other branch reach the
-  key, and its `force` box builds an unchanged branch.
+  is on `main`, and it runs the copy that `main` holds. That copy still reads `BRANCH: pilot/week-1` (checked on `main`
+  at `2bee13b6`, the 2 Dec 2026 pilot release), so until the first release pull request carries alpha's file to `main` a
+  scheduled night builds the frozen `pilot/week-1`, not alpha. "Run workflow" works from `main` only, since the
+  `nightly` environment lets no other branch reach the key, and its `force` box builds an unchanged branch.
 - **Cost.** A changed night is four builds, two of them on macOS. Nothing deletes old `nightly-<date>` releases.
 - **Never stable.** A prerelease is never GitHub's `latest`, so `releases/latest/download/latest.json` is untouched.
   Any other release in this repository must still be a prerelease or a draft.
@@ -175,7 +179,7 @@ available to public repositories.
    - Save protection rules.
 2. **`nightly`.** New environment, `nightly`. Deployment branches and tags: Selected branches and tags, one rule, Ref
    type Branch, `main`. That is the branch the nightly's schedule runs from: a `schedule` runs on the default branch,
-   and the rule is matched against the run's ref (`GITHUB_REF`), not the `pilot/week-1` commit the nightly checks out.
+   and the rule is matched against the run's ref (`GITHUB_REF`), not the `alpha` commit the nightly checks out.
    No reviewer: it runs at 02:17 in Bangkok.
 3. **Move the secrets.** In `release`, Environment secrets, Add secret, once for each: `TAURI_SIGNING_PRIVATE_KEY` and
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from your password manager's copy (GitHub never shows a secret again), and the
