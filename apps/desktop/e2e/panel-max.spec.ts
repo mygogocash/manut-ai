@@ -304,6 +304,25 @@ test("a press on the panel's edge during the restore slide, let go without a mov
   expect(await page.evaluate(() => localStorage.getItem("manut.panelWidth")), "no width saved").toBeNull();
 });
 
+// While the handle is dragged the columns follow the pointer at once (app.css .panel-dragging). A maximise or restore
+// leaves .panel-maxing, with its 0.2s easing, on the window for 260ms, and it came later at the same weight, so a drag
+// that began in that time kept the easing: the held slide crept on instead of stopping where it was pressed (item 245).
+test("a drag that starts on the panel's edge while the slide's class is still on has no easing", async ({ page }) => {
+  await openPanel(page, "runs");
+  const win = page.getByTestId("window");
+  const easing = () => win.evaluate((e) => getComputedStyle(e).transitionProperty);
+  // what a maximise or restore leaves on the window for 260ms
+  await win.evaluate((e) => e.classList.add("panel-maxing"));
+  expect(await easing(), "the slide's own easing is on").toBe("grid-template-columns");
+  const h = (await page.getByTestId("panel-resizer").boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + 300);
+  await page.mouse.down();
+  await expect(win).toHaveClass(/\bpanel-dragging\b/);
+  expect(await easing(), "a drag has none").toBe("none");
+  await page.mouse.up();
+  await expect(win).not.toHaveClass(/\bpanel-dragging\b/);
+});
+
 test("tab row: a settled double-click toggles once; one click, or two clicks 800ms apart, never toggles", async ({ page }) => {
   await openPanel(page, "runs");
   const p = await freeRowPoint(page);
