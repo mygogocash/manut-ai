@@ -1426,7 +1426,8 @@ thing it starts is the lane's preview, when the person presses Start.
     reader. What differs is the folder and the start. *The folder:* the commands refuse a folder the app made (`a_lane`, which has
     commands and a record of its own; the lane's commands refuse the developer's folder in turn, each tested), and say nothing
     (`None`, not an error) for a folder that is no repository, a bare one, a computer with no git, or a repository with no commit,
-    so the pane keeps the chat's events there and does not show an error for ever. A repository whose own config names a program
+    so the pane keeps the chat's events there and does not show an error for ever (and goes back to them when a folder it had read
+    stops being one; a read that fails keeps what was shown, as a lane's does). A repository whose own config names a program
     git would run (item 86) is not read, with the setting named, as for a lane. The read is at the repository's top (`root` in
     the answer), so every path is relative to one folder even when the session works in a subfolder. *The start:* the newest
     commit older than the session (`git rev-list -1 --before=<seconds> HEAD`), so the commits the session made show as a lane's
@@ -1450,8 +1451,9 @@ thing it starts is the lane's preview, when the person presses Start.
     removed line, which is no longer in the file, the line that follows its run in the same hunk, else the line before it. Side
     by side, the number on the left of a removed line and the number on the right of any other line are the buttons. No button
     for a deleted file, for a line no hunk header placed (a number is never guessed), for the chat's events (their paths name no
-    folder) or with no editor installed. A refusal is said under the list in the app's own words (`lane-diff-open-failed`), never
-    the shell's.
+    folder), in a commit's section (its numbers are the file's as it was when the commit was made, which later commits and
+    uncommitted work may have moved) or with no editor installed. A refusal is said under the list in the app's own words
+    (`lane-diff-open-failed`), never the shell's.
 - **Files (item 149).** The fourth chip lists the lane's tracked and new files from its own shell runner's
   `git ls-files --cached --others --exclude-standard -z`. Ignored files, metadata under `.git`, missing files and links
   outside are absent. A link inside the lane is shown only when its resolved target is listed too, so an ignored file
