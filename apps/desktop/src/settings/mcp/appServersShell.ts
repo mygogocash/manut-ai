@@ -1,0 +1,278 @@
+// The page's side of Manut AI's own MCP servers (slice a of docs/mcp-servers.md; the shell's side is src-tauri/src/mcp_servers.rs): the four
+// commands that list, save, switch and remove, and what comes back.
+//
+// What comes back is read here and nowhere else, and keeps only what the page may hold: each server's words as the person typed them, its
+// secrets by name and whether the keychain has a value, never a value. `readList` drops anything else even if the shell sent it, as
+// `readAgentConfig` does for the agents' own lists. A refusal is a field of the form and a short code (`readRefusal`), which
+// `appServersForm.ts` turns into words in the person's language; it never carries text the person typed.
+//
+// In the browser specs, `window.__manutAppServersMock` stands in for the shell, as the other pages' do: the list is `window.__manutAppServers.list`,
+// every call the page made is in `calls` (with the draft as it was sent, so a spec can see that a value went in a save and nowhere else), and a
+// spec makes the next save, switch or removal refuse by setting `refuse`.
+import { inTauri } from "../../lib/tauri";
+
+export type ServerKind = "program" | "address";
+export type RefusalField = "name" | "kind" | "program" | "args" | "address" | "secrets" | "form";
+const FIELDS: readonly RefusalField[] = ["name", "kind", "program", "args", "address", "secrets", "form"];
+
+/** A secret as the page is told of it: its name, and whether the keychain holds a value. Never the value. */
+export interface AppSecret {
+  name: string;
+  kept: boolean;
+}
+
+/** One server (`mcp_servers::Shown`). The program, its arguments and the address are the person's own words, for their Edit form. */
+export interface AppServer {
+  name: string;
+  kind: ServerKind;
+  program: string;
+  args: string[];
+  address: string;
+  /** An address that signs in with one bearer token (its one secret is named `bearer`) and not with headers. */
+  bearer: boolean;
+  secrets: AppSecret[];
+  /** On for every agent, or off. */
+  on: boolean;
+  /** When it was added and last changed, in seconds since 1970. */
+  added: number;
+  changed: number;
+}
+
+/** The whole list (`mcp_servers::Listing`). */
+export interface AppServersList {
+  /** This build keeps the list: the Mac app. */
+  available: boolean;
+  /** The file could be read. When it could not, nothing changes it. */
+  readable: boolean;
+  /** The keychain answered every time it was asked, so a secret shown as not kept is one that is not. */
+  keychain: boolean;
+  servers: AppServer[];
+}
+
+/** One secret as the form sends it: the value goes to the keychain once. An empty value keeps the one that is kept. */
+export interface AppSecretIn {
+  name: string;
+  value: string;
+}
+
+/** A server to add or change (`mcp_servers::Draft`). `adding` says which. */
+export interface AppDraft {
+  adding: boolean;
+  name: string;
+  kind: ServerKind;
+  program: string;
+  args: string[];
+  address: string;
+  bearer: boolean;
+  secrets: AppSecretIn[];
+}
+
+/** Why a command did nothing (`mcp_servers::Refusal`): the part of the form it is about, a short code, and what the code names (an agent, or the
+ *  1-based number of a secret's row). */
+export interface Refusal {
+  field: RefusalField;
+  why: string;
+  with?: string;
+}
+
+export type Outcome = { ok: true; list: AppServersList } | { ok: false; refusal: Refusal };
+
+export interface AppServersShell {
+  list(): Promise<Outcome>;
+  /** Adds a server, or changes one (`draft.adding` says which). */
+  save(draft: AppDraft): Promise<Outcome>;
+  switch(name: string, on: boolean): Promise<Outcome>;
+  remove(name: string): Promise<Outcome>;
+}
+
+const MAX_SERVERS = 50;
+const MAX_ARGS = 64;
+const MAX_SECRETS = 16;
+
+const str = (v: unknown, max: number): string | null => (typeof v === "string" && v.length <= max ? v : null);
+const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+
+function readServer(raw: unknown): AppServer | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const name = str(r.name, 80);
+  const kind: ServerKind | null = r.kind === "program" || r.kind === "address" ? r.kind : null;
+  if (!name || !kind) return null;
+  const args = Array.isArray(r.args) ? r.args.slice(0, MAX_ARGS).flatMap((a) => str(a, 4096) ?? []) : [];
+  const secrets = Array.isArray(r.secrets)
+    ? r.secrets.slice(0, MAX_SECRETS).flatMap((s): AppSecret[] => {
+        if (!s || typeof s !== "object") return [];
+        // only the name and whether a value is kept: anything else the shell sent is not read
+        const n = str((s as Record<string, unknown>).name, 64);
+        return n ? [{ name: n, kept: (s as Record<string, unknown>).kept === true }] : [];
+      })
+    : [];
+  return {
+    name,
+    kind,
+    program: str(r.program, 1024) ?? "",
+    args,
+    address: str(r.address, 2048) ?? "",
+    bearer: r.bearer === true,
+    secrets,
+    on: r.on === true,
+    added: count(r.added),
+    changed: count(r.changed),
+  };
+}
+
+/** The shell's answer to any of the four commands. A malformed answer reads as a build that keeps no list, which offers nothing. */
+export function readList(raw: unknown): AppServersList {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { available: false, readable: true, keychain: true, servers: [] };
+  const r = raw as Record<string, unknown>;
+  return {
+    available: r.available === true,
+    readable: r.readable === true,
+    keychain: r.keychain !== false,
+    servers: Array.isArray(r.servers) ? r.servers.slice(0, MAX_SERVERS).flatMap((s) => readServer(s) ?? []) : [],
+  };
+}
+
+/** A refusal as the shell sent it, or the plain "did not work" when what came is anything else (a string from the bridge, which may hold
+ *  words the person typed, is never read or shown). */
+export function readRefusal(raw: unknown): Refusal {
+  if (raw && typeof raw === "object") {
+    const r = raw as Record<string, unknown>;
+    const field = FIELDS.find((f) => f === r.field);
+    if (field && typeof r.why === "string" && /^[a-z_]{1,32}$/.test(r.why)) {
+      const named = typeof r.with === "string" && /^[A-Za-z0-9_.-]{1,40}$/.test(r.with) ? r.with : undefined;
+      return { field, why: r.why, ...(named ? { with: named } : {}) };
+    }
+  }
+  return { field: "form", why: "failed" };
+}
+
+type Core = () => Promise<{ invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> }>;
+
+/** The desktop app's shell. `core` is the Tauri bridge, given in so a test can stand in for it. */
+export function tauriAppServersShell(core: Core = () => import("@tauri-apps/api/core")): AppServersShell {
+  const call = async (cmd: string, args?: Record<string, unknown>): Promise<Outcome> => {
+    try {
+      const { invoke } = await core();
+      return { ok: true, list: readList(await invoke<unknown>(cmd, args)) };
+    } catch (e) {
+      return { ok: false, refusal: readRefusal(e) };
+    }
+  };
+  return {
+    list: () => call("mcp_servers_list"),
+    save: (draft) => call("mcp_servers_save", { draft }),
+    switch: (name, on) => call("mcp_servers_switch", { name, on }),
+    remove: (name) => call("mcp_servers_remove", { name }),
+  };
+}
+
+export interface MockCall {
+  op: "list" | "save" | "switch" | "remove";
+  draft?: AppDraft;
+  name?: string;
+  on?: boolean;
+}
+
+interface MockState {
+  list: AppServersList;
+  calls: MockCall[];
+  /** The next save, switch or removal is refused with this, once. */
+  refuse?: Refusal;
+}
+
+export interface MockGlobals {
+  __manutAppServersMock?: boolean;
+  __manutAppServers?: MockState;
+}
+
+/** A shell of the page's own, keeping the list in `g.__manutAppServers`. It does what the real one does with the list (an empty value keeps a
+ *  kept one, a new secret needs a value, a name is new) and keeps no value at all, so nothing it answers could carry one. */
+export function mockAppServersShell(g: MockGlobals): AppServersShell {
+  const m: MockState = (g.__manutAppServers ??= { list: { available: true, readable: true, keychain: true, servers: [] }, calls: [] });
+  const refuse = (field: RefusalField, why: string, named?: string): Outcome => ({ ok: false, refusal: { field, why, ...(named ? { with: named } : {}) } });
+  const answer = (): Outcome => ({ ok: true, list: structuredClone(m.list) });
+  const refused = (): Outcome | null => {
+    const r = m.refuse;
+    m.refuse = undefined;
+    return r ? { ok: false, refusal: r } : null;
+  };
+  return {
+    async list() {
+      m.calls.push({ op: "list" });
+      return answer();
+    },
+    async save(draft) {
+      m.calls.push({ op: "save", draft: structuredClone(draft) });
+      const no = refused();
+      if (no) return no;
+      const at = m.list.servers.findIndex((s) => s.name === draft.name);
+      if (draft.adding && at >= 0) return refuse("name", "listed");
+      if (!draft.adding && at < 0) return refuse("form", "not_listed");
+      const old = at >= 0 ? m.list.servers[at]! : null;
+      const names = draft.bearer ? ["bearer"] : draft.secrets.map((s) => s.name);
+      const keptBefore = old && old.bearer === draft.bearer ? old.secrets.filter((s) => s.kept).map((s) => s.name) : [];
+      for (const [i, s] of draft.secrets.entries()) {
+        if (s.value === "" && !keptBefore.includes(names[i]!)) return refuse("secrets", "value_missing", String(i + 1));
+      }
+      const now = Math.floor(Date.now() / 1000);
+      const next: AppServer = {
+        name: draft.name,
+        kind: draft.kind,
+        program: draft.kind === "program" ? draft.program : "",
+        args: draft.kind === "program" ? draft.args : [],
+        address: draft.kind === "address" ? draft.address : "",
+        bearer: draft.bearer,
+        secrets: names.map((name, i) => ({ name, kept: (draft.secrets[i]?.value ?? "") !== "" || keptBefore.includes(name) })),
+        on: old ? old.on : true,
+        added: old ? old.added : now,
+        changed: now,
+      };
+      if (at >= 0) m.list.servers[at] = next;
+      else m.list.servers.push(next);
+      return answer();
+    },
+    async switch(name, on) {
+      m.calls.push({ op: "switch", name, on });
+      const no = refused();
+      if (no) return no;
+      const s = m.list.servers.find((x) => x.name === name);
+      if (!s) return refuse("form", "not_listed");
+      s.on = on;
+      return answer();
+    },
+    async remove(name) {
+      m.calls.push({ op: "remove", name });
+      const no = refused();
+      if (no) return no;
+      if (!m.list.servers.some((x) => x.name === name)) return refuse("form", "not_listed");
+      m.list.servers = m.list.servers.filter((x) => x.name !== name);
+      return answer();
+    },
+  };
+}
+
+const mockOn = () => typeof window !== "undefined" && !!(window as unknown as MockGlobals).__manutAppServersMock;
+
+/** A shell that offers nothing: a plain browser with no stand-in. */
+const noShell: AppServersShell = {
+  async list() {
+    return { ok: true, list: { available: false, readable: true, keychain: true, servers: [] } };
+  },
+  async save() {
+    return { ok: false, refusal: { field: "form", why: "unavailable" } };
+  },
+  async switch() {
+    return { ok: false, refusal: { field: "form", why: "unavailable" } };
+  },
+  async remove() {
+    return { ok: false, refusal: { field: "form", why: "unavailable" } };
+  },
+};
+
+let shell: AppServersShell | null = null;
+/** The shell the page uses, made once. */
+export function getAppServersShell(): AppServersShell {
+  shell ??= inTauri() ? tauriAppServersShell() : mockOn() ? mockAppServersShell(window as unknown as MockGlobals) : noShell;
+  return shell;
+}

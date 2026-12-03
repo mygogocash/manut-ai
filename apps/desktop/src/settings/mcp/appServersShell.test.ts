@@ -1,0 +1,182 @@
+// The page's side of Manut AI's own MCP servers: what is read from the shell's answers (names and whether a value is kept, never a value),
+// how a refusal is read (a field and a code, never words the person typed), the four commands the desktop shell is called with, and the
+// browser stand-in the specs drive.
+import { describe, expect, it, vi } from "vitest";
+import { getAppServersShell, mockAppServersShell, readList, readRefusal, tauriAppServersShell, type AppDraft, type MockGlobals } from "./appServersShell";
+
+// A made-up value in every place a real one could come from, so a leak says where it was.
+const SECRET = "sk-SECRET-never-on-the-page";
+
+const SERVER = {
+  name: "shop-db",
+  kind: "program",
+  program: "npx",
+  args: ["-y", "shop-mcp"],
+  address: "",
+  bearer: false,
+  secrets: [{ name: "SHOP_KEY", kept: true }],
+  on: true,
+  added: 1000,
+  changed: 1001,
+};
+
+function draft(over: Partial<AppDraft> = {}): AppDraft {
+  return { adding: true, name: "shop-db", kind: "program", program: "npx", args: ["-y"], address: "", bearer: false, secrets: [], ...over };
+}
+
+describe("reading the shell's list", () => {
+  it("keeps each server's words, its secrets' names and whether each is kept, and nothing else", () => {
+    const list = readList({
+      available: true,
+      readable: true,
+      keychain: true,
+      servers: [{ ...SERVER, secrets: [{ name: "SHOP_KEY", kept: true, value: SECRET }], env: { SHOP_KEY: SECRET }, token: SECRET }],
+      extra: SECRET,
+    });
+    expect(list).toEqual({ available: true, readable: true, keychain: true, servers: [SERVER] });
+    expect(JSON.stringify(list)).not.toContain(SECRET);
+  });
+
+  it("leaves out a server with no name or no kind, a secret with no name, and an argument that is not a string", () => {
+    const list = readList({
+      available: true,
+      readable: true,
+      keychain: true,
+      servers: [{ ...SERVER, name: "" }, { ...SERVER, kind: "other" }, null, 7, { ...SERVER, args: ["ok", 5, null], secrets: [{ kept: true }, { name: "A", kept: "yes" }, null] }],
+    });
+    expect(list.servers).toHaveLength(1);
+    expect(list.servers[0]!.args).toEqual(["ok"]);
+    expect(list.servers[0]!.secrets).toEqual([{ name: "A", kept: false }]);
+  });
+
+  it("reads a malformed answer as a build that keeps no list, and an unreadable file or a keychain that did not answer as it says", () => {
+    for (const raw of [null, undefined, "x", 5, []]) expect(readList(raw)).toEqual({ available: false, readable: true, keychain: true, servers: [] });
+    expect(readList({ available: true, readable: false, keychain: true, servers: [] })).toMatchObject({ readable: false });
+    expect(readList({ available: true, servers: [] })).toMatchObject({ readable: false });
+    expect(readList({ available: true, readable: true, keychain: false, servers: [] })).toMatchObject({ keychain: false });
+  });
+
+  it("keeps at most fifty servers, whatever came", () => {
+    const many = Array.from({ length: 80 }, (_, i) => ({ ...SERVER, name: `s${i}` }));
+    expect(readList({ available: true, readable: true, keychain: true, servers: many }).servers).toHaveLength(50);
+  });
+});
+
+describe("reading a refusal", () => {
+  it("keeps the field, the code and what the code names", () => {
+    expect(readRefusal({ field: "name", why: "agent", with: "claude" })).toEqual({ field: "name", why: "agent", with: "claude" });
+    expect(readRefusal({ field: "secrets", why: "env_name", with: "2" })).toEqual({ field: "secrets", why: "env_name", with: "2" });
+    expect(readRefusal({ field: "form", why: "file" })).toEqual({ field: "form", why: "file" });
+  });
+
+  it("reads anything else as the plain did-not-work, and never repeats a word of it", () => {
+    for (const raw of [`invalid args \`name\` for command: ${SECRET}`, { field: "other", why: "x" }, { field: "name", why: `bad ${SECRET}` }, null, 5]) {
+      expect(readRefusal(raw)).toEqual({ field: "form", why: "failed" });
+    }
+    // a name for the code that is not a short plain word is dropped, the rest stands
+    expect(readRefusal({ field: "name", why: "agent", with: `x ${SECRET}` })).toEqual({ field: "name", why: "agent" });
+  });
+});
+
+describe("the desktop shell's four commands", () => {
+  const seen = () => {
+    const invoke = vi.fn(async (cmd: string) => (cmd === "mcp_servers_remove" ? Promise.reject({ field: "form", why: "keychain" }) : { available: true, readable: true, keychain: true, servers: [{ ...SERVER, value: SECRET }] }));
+    return { invoke, shell: tauriAppServersShell(async () => ({ invoke: invoke as never })) };
+  };
+
+  it("asks for the list, saves a draft, switches and removes by name, and reads each answer", async () => {
+    const { invoke, shell } = seen();
+    const listed = await shell.list();
+    expect(listed.ok && listed.list.servers.map((s) => s.name)).toEqual(["shop-db"]);
+    const sent = draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] });
+    await shell.save(sent);
+    await shell.switch("shop-db", false);
+    expect(invoke.mock.calls).toEqual([["mcp_servers_list", undefined], ["mcp_servers_save", { draft: sent }], ["mcp_servers_switch", { name: "shop-db", on: false }]]);
+    expect(JSON.stringify(listed)).not.toContain(SECRET);
+  });
+
+  it("answers a refusal as one, and anything else the bridge says as the plain did-not-work", async () => {
+    const { shell } = seen();
+    expect(await shell.remove("shop-db")).toEqual({ ok: false, refusal: { field: "form", why: "keychain" } });
+    const broken = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject(new Error(`bad args: ${SECRET}`))) as never }));
+    const out = await broken.save(draft());
+    expect(out).toEqual({ ok: false, refusal: { field: "form", why: "failed" } });
+    expect(JSON.stringify(out)).not.toContain(SECRET);
+    const gone = tauriAppServersShell(async () => Promise.reject(new Error("no bridge")));
+    expect(await gone.list()).toEqual({ ok: false, refusal: { field: "form", why: "failed" } });
+  });
+});
+
+describe("the browser stand-in", () => {
+  const fresh = (): { g: MockGlobals; shell: ReturnType<typeof mockAppServersShell> } => {
+    const g: MockGlobals = {};
+    return { g, shell: mockAppServersShell(g) };
+  };
+
+  it("keeps a list: a server is added, changed, switched and removed, and every call is noted", async () => {
+    const { g, shell } = fresh();
+    const added = await shell.save(draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
+    expect(added.ok && added.list.servers.map((s) => [s.name, s.on, s.secrets])).toEqual([["shop-db", true, [{ name: "SHOP_KEY", kept: true }]]]);
+    // an empty value keeps the one that is kept
+    const kept = await shell.save(draft({ adding: false, args: ["--other"], secrets: [{ name: "SHOP_KEY", value: "" }] }));
+    expect(kept.ok && kept.list.servers[0]).toMatchObject({ args: ["--other"], secrets: [{ name: "SHOP_KEY", kept: true }] });
+    await shell.switch("shop-db", false);
+    const off = await shell.list();
+    expect(off.ok && off.list.servers[0]!.on).toBe(false);
+    // a change keeps the switch as it was
+    const again = await shell.save(draft({ adding: false, secrets: [{ name: "SHOP_KEY", value: "" }] }));
+    expect(again.ok && again.list.servers[0]!.on).toBe(false);
+    const removed = await shell.remove("shop-db");
+    expect(removed.ok && removed.list.servers).toEqual([]);
+    expect(g.__manutAppServers!.calls.map((c) => c.op)).toEqual(["save", "save", "switch", "list", "save", "remove"]);
+  });
+
+  it("refuses as the real one does: a name already listed, a name not listed, a new secret with no value", async () => {
+    const { shell } = fresh();
+    await shell.save(draft());
+    expect(await shell.save(draft())).toEqual({ ok: false, refusal: { field: "name", why: "listed" } });
+    expect(await shell.save(draft({ adding: false, name: "nobody" }))).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
+    expect(await shell.save(draft({ adding: false, secrets: [{ name: "NEW_ONE", value: "" }] }))).toEqual({ ok: false, refusal: { field: "secrets", why: "value_missing", with: "1" } });
+    expect(await shell.switch("nobody", true)).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
+    expect(await shell.remove("nobody")).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
+  });
+
+  it("changes how an address signs in with nothing kept across the change, and a bearer token is the one secret named bearer", async () => {
+    const { shell } = fresh();
+    await shell.save(draft({ name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", secrets: [{ name: "bearer", value: "header" }] }));
+    // the header named bearer was not the bearer token: with no value there is nothing to keep
+    expect(await shell.save(draft({ adding: false, name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", bearer: true, secrets: [{ name: "", value: "" }] }))).toEqual({
+      ok: false,
+      refusal: { field: "secrets", why: "value_missing", with: "1" },
+    });
+    const ok = await shell.save(draft({ adding: false, name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", bearer: true, secrets: [{ name: "anything", value: "tok.en" }] }));
+    expect(ok.ok && ok.list.servers[0]).toMatchObject({ bearer: true, secrets: [{ name: "bearer", kept: true }] });
+  });
+
+  it("refuses the next call with what a spec set, once", async () => {
+    const { g, shell } = fresh();
+    g.__manutAppServers!.refuse = { field: "name", why: "agent", with: "claude" };
+    expect(await shell.save(draft())).toEqual({ ok: false, refusal: { field: "name", why: "agent", with: "claude" } });
+    expect((await shell.save(draft())).ok).toBe(true);
+  });
+
+  it("never answers with a value, however many a save carried", async () => {
+    const { g, shell } = fresh();
+    const out = await shell.save(draft({ secrets: [{ name: "A", value: SECRET }, { name: "B", value: `${SECRET}-2` }] }));
+    expect(JSON.stringify(out)).not.toContain(SECRET);
+    expect(JSON.stringify((await shell.list()))).not.toContain(SECRET);
+    // the spec can see what the page sent: the value is in the save and in no list
+    expect(JSON.stringify(g.__manutAppServers!.calls)).toContain(SECRET);
+    expect(JSON.stringify(g.__manutAppServers!.list)).not.toContain(SECRET);
+  });
+});
+
+describe("the shell the page uses", () => {
+  it("offers nothing in a plain browser with no stand-in, and refuses every change", async () => {
+    const shell = getAppServersShell();
+    expect(await shell.list()).toEqual({ ok: true, list: { available: false, readable: true, keychain: true, servers: [] } });
+    for (const out of [await shell.save(draft()), await shell.switch("x", true), await shell.remove("x")]) {
+      expect(out).toEqual({ ok: false, refusal: { field: "form", why: "unavailable" } });
+    }
+  });
+});

@@ -1,0 +1,506 @@
+// Settings › MCP and Skills › Manut AI's servers (slice a of docs/mcp-servers.md; the shell's side is src-tauri/src/mcp_servers.rs): the list of
+// servers a person adds from the app once, for every agent, and the form that adds or changes one. Each row says what the server is, has its
+// switch (on for every agent, or off), Edit (the form with everything but the secret values) and Remove (asks once).
+//
+// A secret value is typed into the form and goes to the shell in one save; it is never read back. The shell tells the page only a secret's name
+// and whether the keychain holds a value, so a kept value shows as "Kept" and typing a new one replaces it. A refusal is a part of the form and
+// a code, which `appServersForm.ts` turns into words in the person's language (it carries no word the person typed).
+//
+// Off until slice b (`appServersSwitch.ts`): nothing hands a server to an agent yet, so a person on this build is not offered a list that
+// nothing uses. While the switch in Settings › Under the hood › Developer is off this draws nothing and asks the shell nothing.
+//
+// `AppServersView` draws from props alone, so a test renders each state; `AppServers` asks the shell and keeps the form.
+import { useEffect, useRef, useState } from "react";
+import { listText, t, tx } from "../../i18n";
+import { holdImeEnter } from "../../lib/ime";
+import { Toggle } from "../../pages/kit";
+import { Icon } from "../../ui/icons";
+import { Modes } from "../../ui/Modes";
+import { Row } from "../DevRow";
+import { addRow, answers, dropRow, emptyForm, formFrom, isKept, MAX_ROWS, refusalRow, refusalWords, setRow, toDraft, withBearer, withKind, type FormState } from "./appServersForm";
+import { getAppServersShell, type AppServer, type AppServersList, type Outcome, type Refusal, type ServerKind } from "./appServersShell";
+import { useAppServersOn } from "./appServersSwitch";
+import "./appServers.css";
+
+/** What the section shows of the list: being read, the shell's answer, or why the first read failed. */
+export type AppServersState = { kind: "loading" } | { kind: "list"; list: AppServersList } | { kind: "failed"; refusal: Refusal };
+
+export interface AppServersViewProps {
+  state: AppServersState;
+  /** The form, when one is open: adding a server, or changing one. */
+  form: FormState | null;
+  /** Why the last save was refused. */
+  refusal: Refusal | null;
+  /** Why the last switch or removal was refused. */
+  line: Refusal | null;
+  /** The server Remove was pressed for, waiting for its one yes. */
+  removing: string | null;
+  /** A command is under way. */
+  busy: boolean;
+  onAdd: () => void;
+  onEdit: (name: string) => void;
+  onForm: (next: FormState) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onSwitch: (name: string, on: boolean) => void;
+  onAskRemove: (name: string | null) => void;
+  onRemove: (name: string) => void;
+}
+
+/** The host of an address, for a row: never its path or query, which may hold what the person should have given as a header. */
+function hostOf(address: string): string {
+  try {
+    return new URL(address).host;
+  } catch {
+    return "";
+  }
+}
+
+const what = (s: AppServer): string => (s.kind === "program" ? t("mcp.app.what.program", { program: s.program }) : t("mcp.app.what.address", { host: hostOf(s.address) }));
+
+/** The names of a server's secrets as a row says them: a bearer token has none of its own to show. */
+const secretNames = (s: AppServer, only: (x: AppServer["secrets"][number]) => boolean = () => true): string => {
+  const shown = s.secrets.filter(only);
+  return s.bearer ? t("mcp.app.bearerName") : listText(shown.map((x) => x.name));
+};
+
+function Server({ s, keychain, p }: { s: AppServer; keychain: boolean; p: AppServersViewProps }) {
+  const none = s.secrets.length === 0;
+  // a value the keychain does not hold is said only when the keychain answered: when it did not, none is known to be missing
+  const lost = keychain && s.secrets.some((x) => !x.kept);
+  return (
+    <>
+      <Row
+        title={s.name}
+        hint={what(s)}
+        hints={[none ? null : t("mcp.app.secrets", { names: secretNames(s) }), lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
+        testId={`app-server-${s.name}`}
+        attrs={{ "data-on": s.on ? "true" : "false" }}
+      >
+        <span className="st-pair">
+          <Toggle on={s.on} label={t("mcp.app.switch", { name: s.name })} onChange={(on) => p.onSwitch(s.name, on)} disabled={p.busy} testId={`app-switch-${s.name}`} />
+          <button type="button" className="st-btn" aria-label={t("mcp.app.editLabel", { name: s.name })} disabled={p.busy} onClick={() => p.onEdit(s.name)} data-testid={`app-edit-${s.name}`}>
+            {t("mcp.app.edit")}
+          </button>
+          <button type="button" className="st-btn" aria-label={t("mcp.app.removeLabel", { name: s.name })} disabled={p.busy} onClick={() => p.onAskRemove(s.name)} data-testid={`app-remove-${s.name}`}>
+            {t("mcp.app.remove")}
+          </button>
+        </span>
+      </Row>
+      {p.removing === s.name && (
+        <div className="as-confirm" role="alertdialog" aria-label={t("mcp.app.removeLabel", { name: s.name })} data-testid="app-remove-confirm">
+          <span>{tx("mcp.app.removeConfirm", { name: <b>{s.name}</b> })}</span>
+          <button type="button" className="st-btn danger" disabled={p.busy} onClick={() => p.onRemove(s.name)} data-testid="app-remove-yes">
+            {t("mcp.app.remove")}
+          </button>
+          <button type="button" className="st-btn" onClick={() => p.onAskRemove(null)} data-testid="app-remove-no">
+            {t("mcp.app.cancel")}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** One secret row: a name and a value. A value the keychain holds shows as kept, and left empty it stays. */
+function SecretRowFields({ f, i, env, refusal, p }: { f: FormState; i: number; env: boolean; refusal: Refusal | null; p: AppServersViewProps }) {
+  const row = f.secrets[i]!;
+  const kept = isKept(f, row);
+  const bad = refusal?.field === "secrets" && refusalRow(refusal) === i;
+  return (
+    <div className="as-secret" data-testid="app-secret" data-n={i + 1}>
+      <input
+        className="dev-in as-mono"
+        value={row.name}
+        placeholder={t(env ? "mcp.app.f.envName" : "mcp.app.f.headerName")}
+        aria-label={t(env ? "mcp.app.f.envName" : "mcp.app.f.headerName")}
+        aria-invalid={bad || undefined}
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={64}
+        onChange={(e) => p.onForm(setRow(f, i, { name: e.target.value }))}
+        data-testid={`app-secret-name-${i}`}
+      />
+      {/* A password field: a value is not on the screen for anyone looking over a shoulder, and the page never has one to show again. */}
+      <input
+        type="password"
+        className="dev-in"
+        value={row.value}
+        placeholder={kept ? t("mcp.app.keptPh") : t("mcp.app.f.value")}
+        aria-label={t("mcp.app.f.value")}
+        aria-invalid={bad || undefined}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => p.onForm(setRow(f, i, { value: e.target.value }))}
+        data-testid={`app-secret-value-${i}`}
+      />
+      {kept && row.value === "" && (
+        <span className="st-tag" data-testid={`app-secret-kept-${i}`}>
+          {t("mcp.app.kept")}
+        </span>
+      )}
+      <button type="button" className="st-btn as-drop" aria-label={t("mcp.app.f.dropRow", { n: i + 1 })} onClick={() => p.onForm(dropRow(f, i))} data-testid={`app-secret-drop-${i}`}>
+        <Icon name="x" />
+      </button>
+    </div>
+  );
+}
+
+function Secrets({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: AppServersViewProps }) {
+  const env = f.kind === "program";
+  const row = f.secrets[0];
+  return (
+    <div className="as-field" role="group" aria-label={t("mcp.app.f.secrets")} data-testid="app-f-secrets">
+      <span>{t("mcp.app.f.secrets")}</span>
+      <span className="as-help">{t(env ? "mcp.app.f.keyHere.program" : "mcp.app.f.keyHere.address")}</span>
+      {!env && (
+        <Modes
+          label={t("mcp.app.f.auth")}
+          value={f.bearer ? "bearer" : "headers"}
+          options={[
+            { value: "headers", label: t("mcp.app.f.auth.headers") },
+            { value: "bearer", label: t("mcp.app.f.auth.bearer") },
+          ]}
+          onChange={(v) => p.onForm(withBearer(f, v === "bearer"))}
+          testId="app-f-auth"
+        />
+      )}
+      {!env && f.bearer && row ? (
+        <div className="as-secret" data-testid="app-secret" data-n={1}>
+          <input
+            type="password"
+            className="dev-in"
+            value={row.value}
+            placeholder={isKept(f, row) ? t("mcp.app.keptPh") : t("mcp.app.f.bearer")}
+            aria-label={t("mcp.app.f.bearer")}
+            aria-invalid={refusal?.field === "secrets" || undefined}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => p.onForm(setRow(f, 0, { value: e.target.value }))}
+            data-testid="app-secret-value-0"
+          />
+          {isKept(f, row) && row.value === "" && (
+            <span className="st-tag" data-testid="app-secret-kept-0">
+              {t("mcp.app.kept")}
+            </span>
+          )}
+        </div>
+      ) : (
+        <>
+          {f.secrets.map((_, i) => (
+            <SecretRowFields key={i} f={f} i={i} env={env} refusal={refusal} p={p} />
+          ))}
+          {f.secrets.length < MAX_ROWS && (
+            <span>
+              <button type="button" className="st-btn" onClick={() => p.onForm(addRow(f))} data-testid="app-f-add-secret">
+                <Icon name="plus" />
+                {t(env ? "mcp.app.f.addEnv" : "mcp.app.f.addHeader")}
+              </button>
+            </span>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: AppServersViewProps }) {
+  const bad = (field: Refusal["field"]) => (refusal?.field === field ? true : undefined);
+  const program = f.kind === "program";
+  return (
+    <form
+      className="as-form"
+      noValidate
+      aria-label={f.adding ? t("mcp.app.form.add") : t("mcp.app.form.edit", { name: f.name })}
+      onKeyDown={holdImeEnter}
+      onSubmit={(e) => {
+        e.preventDefault();
+        p.onSave();
+      }}
+      data-testid="app-form"
+    >
+      <div className="as-head">{f.adding ? t("mcp.app.form.add") : t("mcp.app.form.edit", { name: f.name })}</div>
+
+      <label className="as-field">
+        <span>{t("mcp.app.f.name")}</span>
+        <input
+          className="dev-in"
+          value={f.name}
+          disabled={!f.adding}
+          maxLength={40}
+          autoFocus={f.adding}
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={bad("name")}
+          onChange={(e) => p.onForm({ ...f, name: e.target.value })}
+          data-testid="app-f-name"
+        />
+        <span className="as-help">{t(f.adding ? "mcp.app.f.nameHint" : "mcp.app.f.nameFixed")}</span>
+      </label>
+
+      <div className="as-field">
+        <span>{t("mcp.app.f.kind")}</span>
+        <Modes
+          label={t("mcp.app.f.kind")}
+          value={f.kind}
+          options={[
+            { value: "program", label: t("mcp.app.f.kind.program") },
+            { value: "address", label: t("mcp.app.f.kind.address") },
+          ]}
+          disabled={!f.adding}
+          onChange={(v) => p.onForm(withKind(f, v as ServerKind))}
+          testId="app-f-kind"
+        />
+        {!f.adding && <span className="as-help">{t("mcp.app.f.kindFixed")}</span>}
+      </div>
+
+      {program ? (
+        <>
+          <label className="as-field">
+            <span>{t("mcp.app.f.program")}</span>
+            <input
+              className="dev-in as-mono"
+              value={f.program}
+              autoFocus={!f.adding}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={bad("program")}
+              onChange={(e) => p.onForm({ ...f, program: e.target.value })}
+              data-testid="app-f-program"
+            />
+            <span className="as-help">{t("mcp.app.f.programHint")}</span>
+          </label>
+          <label className="as-field">
+            <span>{t("mcp.app.f.args")}</span>
+            <textarea
+              className="dev-in as-mono as-args"
+              rows={3}
+              value={f.args}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={bad("args")}
+              onChange={(e) => p.onForm({ ...f, args: e.target.value })}
+              data-testid="app-f-args"
+            />
+          </label>
+        </>
+      ) : (
+        <label className="as-field">
+          <span>{t("mcp.app.f.address")}</span>
+          <input
+            className="dev-in"
+            inputMode="url"
+            value={f.address}
+            autoFocus={!f.adding}
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={bad("address")}
+            onChange={(e) => p.onForm({ ...f, address: e.target.value })}
+            data-testid="app-f-address"
+          />
+          <span className="as-help">{t("mcp.app.f.addressHint")}</span>
+        </label>
+      )}
+
+      <Secrets f={f} refusal={refusal} p={p} />
+
+      {refusal && (
+        <div className="as-err" role="alert" data-testid="app-f-refusal" data-field={refusal.field} data-why={refusal.why}>
+          {refusalWords(refusal)}
+        </div>
+      )}
+      <div className="as-acts">
+        <button type="submit" className="st-btn dark" disabled={p.busy} aria-busy={p.busy || undefined} data-testid="app-f-save">
+          {p.busy ? t("mcp.app.saving") : t("mcp.app.save")}
+        </button>
+        <button type="button" className="st-btn" onClick={p.onCancel} data-testid="app-f-cancel">
+          {t("mcp.app.cancel")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Body(p: AppServersViewProps) {
+  const { state } = p;
+  if (state.kind === "loading") return <div className="st-note">{t("mcp.app.loading")}</div>;
+  if (state.kind === "failed") {
+    return (
+      <div className="st-note" role="status" data-testid="app-servers-failed">
+        {refusalWords(state.refusal)}
+      </div>
+    );
+  }
+  const { list } = state;
+  if (!list.available) {
+    return (
+      <div className="st-note" data-testid="app-servers-nothere">
+        {t("mcp.app.notHere")}
+      </div>
+    );
+  }
+  if (!list.readable) {
+    return (
+      <div className="st-note" role="status" data-testid="app-servers-unreadable">
+        {t("mcp.app.unreadable")}
+      </div>
+    );
+  }
+  return (
+    <>
+      {!list.keychain && (
+        <div className="st-note" role="status" data-testid="app-servers-keychain">
+          {t("mcp.app.keychainSilent")}
+        </div>
+      )}
+      {p.line && (
+        <div className="as-err" role="alert" data-testid="app-servers-line" data-field={p.line.field} data-why={p.line.why}>
+          {refusalWords(p.line)}
+        </div>
+      )}
+      {list.servers.length === 0 ? (
+        <div className="st-note" data-testid="app-servers-none">
+          {t("mcp.app.none")}
+        </div>
+      ) : (
+        <div className="st-grp" data-testid="app-servers-list">
+          {list.servers.map((s) => (
+            <Server key={s.name} s={s} keychain={list.keychain} p={p} />
+          ))}
+        </div>
+      )}
+      {p.form ? (
+        <Form f={p.form} refusal={p.refusal} p={p} />
+      ) : (
+        <div className="as-foot">
+          <button type="button" className="st-btn" onClick={p.onAdd} data-testid="app-add">
+            <Icon name="plus" />
+            {t("mcp.app.add")}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function AppServersView(p: AppServersViewProps) {
+  return (
+    <div className="as" data-testid="app-servers">
+      <div className="st-gh">{t("mcp.app.title")}</div>
+      <div className="st-note">{t("mcp.app.intro")}</div>
+      <div className="st-note" data-testid="app-servers-later">
+        {t("mcp.app.later")}
+      </div>
+      <Body {...p} />
+    </div>
+  );
+}
+
+const stateOf = (o: Outcome): AppServersState => (o.ok ? { kind: "list", list: o.list } : { kind: "failed", refusal: o.refusal });
+
+function AppServersLoaded() {
+  const [state, setState] = useState<AppServersState>({ kind: "loading" });
+  const [form, setForm] = useState<FormState | null>(null);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [line, setLine] = useState<Refusal | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const live = useRef(true);
+
+  useEffect(() => {
+    live.current = true;
+    void getAppServersShell()
+      .list()
+      .then((o) => live.current && setState(stateOf(o)));
+    return () => {
+      live.current = false;
+    };
+  }, []);
+
+  /** One command: the list it answers with replaces the one shown, and a refusal goes to where the person is looking. */
+  const run = async (go: () => Promise<Outcome>, refused: (r: Refusal) => void, done: () => void) => {
+    setBusy(true);
+    const o = await go();
+    if (!live.current) return;
+    setBusy(false);
+    if (o.ok) {
+      setState({ kind: "list", list: o.list });
+      done();
+    } else {
+      refused(o.refusal);
+    }
+  };
+
+  const servers = state.kind === "list" ? state.list.servers : [];
+  const shell = getAppServersShell();
+  return (
+    <AppServersView
+      state={state}
+      form={form}
+      refusal={refusal}
+      line={line}
+      removing={removing}
+      busy={busy}
+      onAdd={() => {
+        setForm(emptyForm());
+        setRefusal(null);
+        setRemoving(null);
+      }}
+      onEdit={(name) => {
+        const s = servers.find((x) => x.name === name);
+        if (!s) return;
+        setForm(formFrom(s));
+        setRefusal(null);
+        setRemoving(null);
+      }}
+      onForm={(next) => {
+        // a refusal goes once the part of the form it was about is changed, so a field put right is not left marked
+        setRefusal((r) => (r && form && answers(r, form, next) ? null : r));
+        setForm(next);
+      }}
+      onSave={() => {
+        if (!form) return;
+        setLine(null);
+        void run(
+          () => shell.save(toDraft(form)),
+          setRefusal,
+          () => {
+            setForm(null);
+            setRefusal(null);
+          },
+        );
+      }}
+      onCancel={() => {
+        setForm(null);
+        setRefusal(null);
+      }}
+      onSwitch={(name, on) => {
+        setLine(null);
+        void run(() => shell.switch(name, on), setLine, () => undefined);
+      }}
+      onAskRemove={(name) => {
+        setLine(null);
+        setRemoving(name);
+      }}
+      onRemove={(name) => {
+        void run(
+          () => shell.remove(name),
+          (r) => {
+            setRemoving(null);
+            setLine(r);
+          },
+          () => {
+            setRemoving(null);
+            // a form open for the server that is gone has nothing left to change
+            setForm((f) => (f && f.name === name ? null : f));
+          },
+        );
+      }}
+    />
+  );
+}
+
+/** The section, drawn only while the switch in Settings › Under the hood › Developer is on (`appServersSwitch.ts`). */
+export function AppServers() {
+  return useAppServersOn() ? <AppServersLoaded /> : null;
+}
