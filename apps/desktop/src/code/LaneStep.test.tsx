@@ -10,11 +10,11 @@ import { resetPulls } from "../tasks/pulls";
 import type { LaneStatus } from "./lane";
 import { HEAD_TAGGED, laneMarkOf } from "./laneMark";
 import { LaneHeadTags, LaneHeadTagsView, LaneStepView, nextStep, pressStep, requestWords, type NextStep, type NextStepInput } from "./LaneStep";
-import { MockHost, type MockGlobals } from "../sessions/host";
+import { MockHost, type MockCall, type MockGlobals } from "../sessions/host";
 import { setProjectSource, setSourceSettings } from "../lib/sourceControl";
-import { ReviewFlow, type FlowHost } from "./Review";
+import { ReviewFlow, useReviewFlow, type FlowHost } from "./Review";
 import { resetReviewAsks, reviewAskRecord } from "./reviewAsk";
-import type { ReviewAsk, ReviewDone } from "./source";
+import type { MergeMark, ReviewAsk, ReviewDone } from "./source";
 
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
@@ -284,6 +284,153 @@ describe("a press opens exactly item 75's ask, and nothing is sent until it is s
     expect(flow.get()).toMatchObject({ at: "draft", why: "not_signed_in" });
     expect(await reviewAskRecord(ASK.id)).toBeUndefined();
     expect(h.reviewSettle).not.toHaveBeenCalled();
+  });
+});
+
+describe("a merge asked from the owner's view carries the view's mark, and the ask keeps it (item 251h)", () => {
+  const HEAD = "c".repeat(40);
+  const T1 = "2026-12-03T10:00:00Z";
+  const MARK: MergeMark = { head: HEAD, updated: T1 };
+
+  /** The app's stand-in shell with one lane whose request is at `HEAD`, updated at `T1`; `review` is what the host says now. */
+  function standIn() {
+    const review: { source?: "github" | "gitlab"; head?: string; updated?: string; owner?: string } = { head: HEAD, updated: T1 };
+    const g = { __manutLanes: [{ worktree: WT, dir: WT, branch: "kit/promptpay-qr", base: "main", project: "/home/you/code/shop", made: 1 }], __manutSessionCalls: [], __manutReview: { [WT]: review } } as unknown as MockGlobals;
+    const asked = () => (g.__manutSessionCalls as MockCall[]).filter((c) => c.op === "review.ask");
+    /** A lane's flow as a view draws it: `mark` is the owner's view's, null the developer's. */
+    const flow = (mark: MergeMark | null) => {
+      const f = new ReviewFlow(new MockHost(g), WT);
+      f.pull = PULL;
+      f.mark = mark;
+      f.mergeStart();
+      return f;
+    };
+    return { review, asked, flow };
+  }
+
+  it("the owner's view's flow sends its mark with the ask, and the developer's sends exactly today's four arguments", async () => {
+    const h = shell();
+    const owner = new ReviewFlow(h, WT);
+    owner.pull = PULL;
+    owner.mark = MARK;
+    pressStep(owner, "merge");
+    await owner.mergeAsk();
+    expect(h.reviewMerge.mock.calls).toEqual([[WT, 12, "merge", false, MARK]]);
+    owner.close();
+
+    const d = shell();
+    const developer = new ReviewFlow(d, WT);
+    developer.pull = PULL;
+    pressStep(developer, "merge");
+    await developer.mergeAsk();
+    expect(d.reviewMerge.mock.calls).toEqual([[WT, 12, "merge", false]]);
+    // not even an empty fifth one
+    expect(d.reviewMerge.mock.calls[0]).toHaveLength(4);
+    developer.close();
+  });
+
+  it("a switch of view after the ask leaves the ask as it was: nothing is asked again or taken back, and the Yes settles it once by its id", async () => {
+    const h = shell();
+    const flow = new ReviewFlow(h, WT);
+    flow.pull = PULL;
+    flow.mark = MARK;
+    pressStep(flow, "merge");
+    await flow.mergeAsk();
+    expect(flow.get()).toMatchObject({ at: "ask", ask: MERGE });
+    // the person switches to the developer's view, which draws the same flow with no mark
+    flow.mark = null;
+    await settle();
+    expect(h.reviewWithdraw).not.toHaveBeenCalled();
+    expect(h.reviewMerge).toHaveBeenCalledTimes(1);
+    expect((await reviewAskRecord(MERGE.id))?.status).toBe("pending");
+    await flow.answer(true);
+    expect(h.reviewSettle.mock.calls).toEqual([[MERGE.id, true]]);
+  });
+
+  it("with the app's stand-in shell: the owner's rule stops the ask, the same request is asked without the mark, and the stand-in writes the mark down", async () => {
+    const { review, asked, flow } = standIn();
+    review.owner = "checks_failed";
+    const marked = flow(MARK);
+    await marked.mergeAsk();
+    expect(marked.get()).toMatchObject({ at: "method", why: "cannot_merge:checks_failed" });
+    expect(asked()).toEqual([]);
+
+    const plain = flow(null);
+    await plain.mergeAsk();
+    expect(plain.get()).toMatchObject({ at: "ask", ask: { kind: "merge", number: 12, head: HEAD } });
+    await plain.answer(true);
+    expect(plain.get()).toMatchObject({ at: "closed", kind: "merge", done: { outcome: "merged", number: 12 } });
+
+    review.owner = undefined;
+    const ok = flow(MARK);
+    await ok.mergeAsk();
+    expect(ok.get()).toMatchObject({ at: "ask" });
+    // the developer's ask carries no mark, the owner's carries the view's
+    expect(asked().map((c) => c.mark)).toEqual([undefined, MARK]);
+    expect("mark" in asked()[0]!).toBe(false);
+    ok.close();
+  });
+
+  it("with the app's stand-in shell: the Yes reads the request by the owner's rule again, whatever the view is by then", async () => {
+    const { review, flow } = standIn();
+    // asked from the owner's view, then a check failed and the person switched to the developer's view: nothing is merged
+    const owner = flow(MARK);
+    await owner.mergeAsk();
+    expect(owner.get()).toMatchObject({ at: "ask" });
+    owner.mark = null;
+    review.owner = "checks_failed";
+    await owner.answer(true);
+    expect(owner.get()).toMatchObject({ at: "closed", kind: "merge", done: { outcome: "failed", step: "check", error: "cannot_merge:checks_failed" } });
+
+    // asked from the developer's view, then the person switched to the owner's: it merges by today's rule, as it was asked
+    const developer = flow(null);
+    await developer.mergeAsk();
+    developer.mark = MARK;
+    await developer.answer(true);
+    expect(developer.get()).toMatchObject({ at: "closed", kind: "merge", done: { outcome: "merged" } });
+  });
+
+  it("with the app's stand-in shell: a push after the view judged, a changed update time, a GitLab rebase and an unreadable mark are refused, with nothing asked", async () => {
+    const { review, asked, flow } = standIn();
+    // a push between the button and the ask
+    review.head = "d".repeat(40);
+    const pushed = flow({ head: HEAD });
+    await pushed.mergeAsk();
+    expect(pushed.get()).toMatchObject({ at: "method", why: "changed" });
+    // back at the mark's head, but updated since the view judged it on no checks
+    review.head = HEAD;
+    review.updated = "2026-12-03T10:07:00Z";
+    const later = flow(MARK);
+    await later.mergeAsk();
+    expect(later.get()).toMatchObject({ at: "method", why: "changed" });
+    // a mark with no update time holds the head only
+    const headOnly = flow({ head: HEAD });
+    await headOnly.mergeAsk();
+    expect(headOnly.get()).toMatchObject({ at: "ask" });
+    headOnly.close();
+    const before = asked().length;
+
+    review.source = "gitlab";
+    const rebase = flow({ head: HEAD });
+    rebase.method("rebase");
+    await rebase.mergeAsk();
+    expect(rebase.get()).toMatchObject({ at: "method", why: "owner_rebase" });
+    const unread = flow({ head: "not-a-commit" });
+    await unread.mergeAsk();
+    expect(unread.get()).toMatchObject({ at: "method", why: "bad_mark" });
+    expect(asked()).toHaveLength(before);
+  });
+
+  it("the view gives the flow its mark as it draws it: what it is given, and none when it is given none (useReviewFlow)", () => {
+    const seen: { flow?: ReviewFlow } = {};
+    function View({ mark }: { mark?: MergeMark }) {
+      seen.flow = useReviewFlow(WT, "PromptPay QR", PULL, "/home/you/code/shop", mark);
+      return null;
+    }
+    renderToString(<View />);
+    expect(seen.flow?.mark).toBeNull();
+    renderToString(<View mark={MARK} />);
+    expect(seen.flow?.mark).toEqual(MARK);
   });
 });
 
