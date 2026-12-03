@@ -424,8 +424,8 @@ pub fn check_name(name: &str) -> Checked {
 }
 
 /// The start of a reference to a variable (`${NAME}`), which Claude Code fills in from its own environment wherever a server's
-/// program, argument, variable or header holds one (2.1.335, read in its package and seen on this Mac:
-/// `docs/decisions/2026-12-03-mcp-servers.md`), and which Codex and the ACP agents pass on as written. A key the person keeps in
+/// program, argument, variable or header holds one (2.1.335, read in its installed bundle and not run, since that would send a
+/// message to a model: `docs/decisions/2026-12-03-mcp-servers.md`), and which Codex and the ACP agents pass on as written. A key the person keeps in
 /// their own variables would then land on a command line, where `ps` shows it, and one server would mean a different thing to
 /// each agent, so nothing of the list holds one.
 const REFERENCE: &str = "${";
@@ -1003,7 +1003,8 @@ impl HandOver {
         self.servers.is_empty()
     }
 
-    /// The servers' names, never their values.
+    /// The servers' names, for a test; never their values.
+    #[cfg(test)]
     pub fn names(&self) -> Vec<&str> {
         self.servers.iter().map(|h| h.name.as_str()).collect()
     }
@@ -2716,7 +2717,7 @@ mod tests {
     /// this app reads no list of.
     #[test]
     fn each_agent_counts_the_names_it_will_have_in_that_session() {
-        let Some((home, d)) = crate::lane::tests::repo("mcpsrv-taken") else { return };
+        let Some((home, d)) = crate::lane::tests::repo("mcpsrv-names-per-agent") else { return };
         let put = |dir: &Path, rel: &str, text: &str| {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
