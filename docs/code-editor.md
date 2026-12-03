@@ -3361,7 +3361,8 @@ nothing. A project whose real path is not the one allowed does not run (`moved`)
 
 The lane is made only from the folder the run checked (item 235, `lane.rs` `Start::checked`): the page sends that real path with
 a workflow's lane, and the shell refuses the lane before git reads anything when the folder is not that one as the run's check
-finds it now, and again when git names another top folder. It adds the lane's folder with nothing checked out and then reads the
+finds it now (a link leading nowhere is refused as `swapped` too, where a person's own lane there finds no repository), and
+again when git names another top folder. It adds the lane's folder with nothing checked out and then reads the
 project once more, with one git process started in it: that process must name the project's real path as its top folder, and the
 lane's folder must name the git folder that process names (git writes the real path of the git folder it used into the lane's
 folder, so a link swapped back already is seen too; and one read leaves no moment between two looks for a link to come and go,
@@ -3378,7 +3379,10 @@ since whoever put the link in the project's place chose it, not the person. Ther
 its branch; a branch git still will not delete, or cannot say anything about, keeps the record (`remove`, for any lane), so
 the lane stays listed to try again. For any lane, a branch is gone only when git says its ref is missing (`branch_missing`,
 with `show-ref --exists`): a ref git cannot read fails `branch -D` and answers `rev-parse` as a missing one does, though it is
-still there (CodeRabbit on #280). And a folder git refuses as already there, put in the lane's place by another process in the
+still there (CodeRabbit on #280). A branch is taken back only while it is still at the commit the lane left it on, which git
+checks under its own lock of the ref (`update-ref -d` given that commit), and only while no worktree has it checked out
+(`take_back_branch`, for a helper's lane too): one another git moved meanwhile, or checked out somewhere, stays, as a branch
+git will not delete does. And a folder git refuses as already there, put in the lane's place by another process in the
 moment before git ran, is neither taken as the lane nor taken back, even on the lane's branch: git's own last line says so
 (`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters. A folder in
 the lane's place is taken back by force only when git said it made it, its `worktree add` having ended well (`undo_make`):
@@ -3553,7 +3557,9 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   was stopped stays the same way, for the person to remove, rather than being taken back. A post-checkout hook whose last
   line is git's refusal is taken at its word, which leaves the folder git made with no record. A git older than 2.43, without
   `show-ref --exists`, has a branch missing only when `rev-parse` cannot find it and no loose ref of its name is there; a
-  packed ref it cannot read is the one case it cannot tell (untried).
+  packed ref it cannot read is the one case it cannot tell (untried). A lane's branch taken back while another worktree is
+  partway through a rebase or a bisect of it is deleted, though `branch -D` would refuse it (git's `branch.c`): git's list of
+  worktrees, read for a branch checked out, does not show those, and the branch was made by the same call a moment before.
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):

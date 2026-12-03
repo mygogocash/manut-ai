@@ -1289,6 +1289,11 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         return Err("bad_name".into());
     }
     if !cwd.is_absolute() || !cwd.is_dir() {
+        // a workflow's project that is now a link leading nowhere was swapped as surely as one leading to another repository,
+        // and its run says so (CodeRabbit on #280)
+        if !start.checked.is_empty() && is_link(cwd) {
+            return Err(SWAPPED.into());
+        }
         return Err("not_a_repository".into());
     }
     // Item 235: a workflow's lane only from the very folder its run checked, as the run's check still finds it, before git reads
@@ -1592,24 +1597,30 @@ fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str, created: bo
 }
 
 /// Deletes the branch `name` that one try of `git worktree add -b` made, only while it is still at the commit `at` that try
-/// used (a branch that has moved since is someone else's work). The caller has checked the branch was not there before the
-/// try. `-D` is needed because the branch holds nothing merged anywhere; nothing else is forced. True when that branch is
-/// gone or has moved; false while git still has it at `at`, or cannot say, so a caller that keeps the lane's record for it
-/// keeps the branch in sight (item 235).
+/// used (a branch that has moved since is someone else's work) and no worktree has it checked out. The caller has checked the
+/// branch was not there before the try. True only when git says the branch is gone; false while it is still there, at `at` or
+/// moved since by another git, or git cannot say, so a caller that keeps the lane's record for it keeps the branch in sight
+/// (item 235).
 pub(crate) fn take_back_branch(git: &Git, cwd: &Path, name: &str, at: &str) -> bool {
     let ref_name = format!("refs/heads/{name}");
-    // whether the branch is there at `at`: `--verify --quiet` answers 1 for a name that is no branch and for a ref git could
-    // not read alike, so only a branch git says is missing is gone, and anything else but 0 means git could not say (seen
-    // with git 2.54)
-    let still_at = || match git.run(cwd, &["rev-parse", "--verify", "--quiet", &ref_name]) {
-        Ok(r) if r.code == Some(0) => Some(r.out.lines().next().unwrap_or("").trim() == at),
-        Ok(r) if r.code == Some(1) && branch_missing(git, cwd, name) == Some(true) => Some(false),
-        _ => None,
-    };
-    if still_at() == Some(true) {
-        let _ = git.run(cwd, &["branch", "-D", "--", name]);
+    #[cfg(test)]
+    between::at("taking-back", cwd);
+    // `update-ref -d` given the commit the branch must still be at checks that under git's own lock of the ref, so a branch
+    // another git moves meanwhile is never deleted: `branch -D` deleted whatever the branch was by then, after a separate look
+    // (CodeRabbit on #280). Unlike `branch -D`, it does not refuse a branch a worktree has checked out, so git's list of
+    // worktrees is read for that first
+    if checked_out(git, cwd, &ref_name) == Some(false) {
+        let _ = git.run(cwd, &["update-ref", "--no-deref", "-d", &ref_name, at]);
     }
-    still_at() == Some(false)
+    branch_missing(git, cwd, name) == Some(true)
+}
+
+/// Whether a worktree of the repository `cwd` is in has the branch `ref_name` (`refs/heads/<name>`) checked out, as git lists
+/// its worktrees; None when git cannot say. git's own `branch -D` also refuses a branch a worktree is partway through rebasing
+/// or bisecting, which this list does not show (by git's source, `branch.c`).
+fn checked_out(git: &Git, cwd: &Path, ref_name: &str) -> Option<bool> {
+    let ran = git.run(cwd, &["worktree", "list", "--porcelain"]).ok().filter(|r| r.code == Some(0))?;
+    Some(ran.out.lines().any(|l| l.strip_prefix("branch ") == Some(ref_name)))
 }
 
 /// Whether git, run in `cwd`, says the branch `name` is missing: Some(true) when `show-ref --exists` answers that its ref is
@@ -2874,6 +2885,53 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(home);
     }
 
+    /// Item 235 (CodeRabbit on #280): the branch of a lane git could not finish making is taken back only while it is still at
+    /// the commit the lane started from, which git checks as it deletes the ref, and while no worktree has it checked out. A
+    /// branch another git moves, or checks out, at that moment stays, and so does the lane's record, which keeps it in sight;
+    /// with nothing in between, the branch and the record go.
+    #[test]
+    fn a_branch_is_taken_back_only_while_it_is_where_the_lane_left_it_and_no_worktree_has_it() {
+        let Some((home, d)) = repo("take-back") else { return };
+        let unattended: Start = serde_json::from_value(serde_json::json!({ "unattended": true })).unwrap();
+        let at = sh(&d, &["rev-parse", "HEAD"]);
+        let theirs = sh(&d, &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "theirs"]);
+        let elsewhere = home.join("elsewhere-wt");
+        let record = home.join(".manut/lanes/web-app/nightly.json");
+        // what another git does as the branch is taken back, and where the branch is after (None: gone)
+        for (doing, left) in [("nothing", None), ("moves it", Some(theirs.clone())), ("checks it out", Some(at.clone()))] {
+            let (dd, ee, tt) = (d.clone(), elsewhere.clone(), theirs.clone());
+            between::set(Some(Box::new(move |step, _| match step {
+                // found by the second read of the config, from inside the lane's folder, so the lane is taken back
+                "added" => {
+                    sh(&dd, &["config", "include.path", "spy.conf"]);
+                }
+                "taking-back" if doing == "moves it" => {
+                    sh(&dd, &["update-ref", "refs/heads/kit/nightly", &tt]);
+                }
+                "taking-back" if doing == "checks it out" => {
+                    sh(&dd, &["worktree", "add", "-q", &ee.to_string_lossy(), "kit/nightly"]);
+                }
+                _ => {}
+            })));
+            let got = make_with(&home, &d, &names(&["kit/nightly"]), &unattended);
+            between::set(None);
+            sh(&d, &["config", "--unset", "include.path"]);
+            assert_eq!(got, Err("config:include.path".to_string()), "{doing}");
+            let now = sh(&d, &["for-each-ref", "--format=%(objectname)", "refs/heads/kit/nightly"]);
+            assert_eq!(Some(now).filter(|s| !s.is_empty()), left, "{doing}");
+            assert_eq!(record.exists(), left.is_some(), "{doing}: the record does not keep the branch in sight");
+            assert!(!home.join(".manut/lanes/web-app/nightly").exists(), "{doing}: the lane's folder stayed");
+            if doing == "checks it out" {
+                sh(&d, &["worktree", "remove", "--force", &elsewhere.to_string_lossy()]);
+            }
+            if left.is_some() {
+                sh(&d, &["branch", "-D", "kit/nightly"]);
+                fs::remove_file(&record).unwrap();
+            }
+        }
+        let _ = fs::remove_dir_all(home);
+    }
+
     /// Item 235: another repository, `home/elsewhere/shop`, cloned from `d` so it holds the same commits (git can make a lane
     /// from it at the commit a lane of `d` starts from), whose own config runs a smudge filter on every `.txt`: the marker it
     /// returns is written when any of its files is checked out.
@@ -3013,7 +3071,8 @@ pub(crate) mod tests {
             "claimed" => swap_in(&dd, &aa, &oo),
             "added" => {
                 swap_back(&dd, &aa);
-                assert_eq!(sh(&oo, &["rev-parse", "--show-ref-format"]), "files", "the lock below is a files backend's");
+                // a loose ref, as the lock below is a files backend's (a check every git answers, 2.45's `--show-ref-format` not)
+                assert!(oo.join(".git/refs/heads/kit/nightly").is_file(), "the branch is no loose ref");
                 fs::write(&ll, "").unwrap();
             }
             _ => {}
@@ -3421,9 +3480,10 @@ pub(crate) mod tests {
     }
 
     /// Item 235: a workflow's lane is refused before git reads anything when its project is not, as it is now, the folder its
-    /// run checked: a link already in that folder's place (to another repository, or to a folder that is none), or another
-    /// folder (one inside the project, or another repository). And a link swapped in just after that look is seen as git names
-    /// the repository's top folder, before any folder, branch or record is made. The answer says the project was swapped.
+    /// run checked: a link already in that folder's place (to another repository, to a folder that is none, or to nothing at
+    /// all, where a person's own lane still finds no repository), or another folder (one inside the project, or another
+    /// repository). And a link swapped in just after that look is seen as git names the repository's top folder, before any
+    /// folder, branch or record is made. The answer says the project was swapped.
     #[cfg(unix)]
     #[test]
     fn a_workflows_lane_is_refused_before_anything_is_made_when_its_project_is_not_the_folder_its_run_checked() {
@@ -3442,6 +3502,12 @@ pub(crate) mod tests {
             swap_back(&d, &aside);
             assert_eq!(got, Err(SWAPPED.to_string()), "a link to {to:?}");
         }
+        // a link to nothing (CodeRabbit on #280)
+        swap_in(&d, &aside, &home.join("nowhere"));
+        let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+        let own = make_with(&home, &d, &names(&["kit/nightly"]), &Start::default());
+        swap_back(&d, &aside);
+        assert_eq!((got, own), (Err(SWAPPED.to_string()), Err("not_a_repository".to_string())));
         for cwd in [d.join("apps/web"), other.clone()] {
             assert_eq!(make_with(&home, &cwd, &names(&["kit/nightly"]), &start), Err(SWAPPED.to_string()), "{cwd:?}");
         }
