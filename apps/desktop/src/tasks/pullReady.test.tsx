@@ -295,8 +295,10 @@ describe("which requests are read", () => {
 });
 
 describe("telling those who watch the cache", () => {
-  const Probe = () => <i>{usePullsVersion()}</i>;
-  const version = () => Number(renderToString(<Probe />).replace(/<[^>]*>/g, ""));
+  // The number is taken from an attribute by a pattern that matches only it, so no markup is stripped to find it
+  // (a tag-stripping pattern is what code scanning calls incomplete sanitization, and nothing here needs one).
+  const Probe = () => <i data-version={usePullsVersion()} />;
+  const version = () => Number(/data-version="(\d+)"/.exec(renderToString(<Probe />))?.[1]);
 
   it("wakes them when a read lands or fails, and not when the limit stops an ask", async () => {
     const v0 = version();
