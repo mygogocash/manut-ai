@@ -156,6 +156,42 @@ function schedule(): void {
   }, DEBOUNCE_MS);
 }
 
+/** Before the store has resumed the snapshot cannot be written whole (it would hold the store's empty start), but the issue lanes the
+ *  restore put back may start in that time, and the old snapshot still calls them waiting: a crash then would start each a second time,
+ *  or bring back a lane the person closed (item 259). So the lanes whose wait has ended leave the old snapshot's queue, and nothing else
+ *  of it is rewritten. A lane that does not wait any more keeps its row as the plain draft it is when its turn comes, and a lane that is
+ *  gone leaves altogether. */
+function forgetEndedWaits(): void {
+  const old = previous;
+  if (!old) return;
+  const ss = getSessions();
+  const listed = new Set(ss.getState().list.map((r) => r.id));
+  let ended = false;
+  const sessions = old.sessions.flatMap((s) => {
+    if (!s.queued || ss.savedTaskLane(s.id)) return [s];
+    ended = true;
+    if (!listed.has(s.id)) return [];
+    const { queued: _, ...rest } = s;
+    return [rest];
+  });
+  if (!ended) return;
+  try {
+    const next = { ...old, sessions };
+    localStorage.setItem(RESUME_KEY, JSON.stringify(next));
+    previous = next;
+  } catch {
+    /* the whole snapshot, once the store has resumed, says it */
+  }
+}
+
+/** What the queue of issue lanes calls ahead of the snapshot's delay when a lane's wait ends (item 259). It is set right after the
+ *  restore, not once the store has resumed: the first lanes start as soon as this Mac's limit is read, and the store waits for the bridge
+ *  to connect and for every bot's chat, which can take long or not end, while a lane's start waits for neither. */
+function flushNow(): void {
+  if (live) saveResumeNow();
+  else forgetEndedWaits();
+}
+
 /** Once per page load, before the app renders. */
 export function bootResume(): void {
   if (booted) return;
@@ -171,10 +207,10 @@ export function bootResume(): void {
   } else {
     getSessions().restore([]);
   }
+  // the lanes the restore put back may start from here on, and each asks for the snapshot when its wait ends
+  onResumeFlush(flushNow);
   void getStore().resumed.then(() => {
     live = true;
-    // the queue of issue lanes writes the snapshot ahead of its delay when a lane's wait ends (item 259)
-    onResumeFlush(saveResumeNow);
     getStore().subscribe(schedule);
     getSessions().subscribe(schedule);
     onDraftChange(schedule);
