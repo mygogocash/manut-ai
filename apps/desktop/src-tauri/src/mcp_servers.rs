@@ -705,6 +705,53 @@ fn store(cx: &Context, servers: &[Entry]) -> Checked {
     written().map_err(|_| no("form", "file"))
 }
 
+/// The name of the file whose lock every command that changes the list holds ([`across_processes`]).
+const LOCK: &str = "servers.lock";
+
+/// The list's lock across processes: an exclusive lock (`flock`) on `~/.manut/mcp/servers.lock`, held with [`WRITE`] by every
+/// command that changes the list. macOS opens a running app instead of starting a second copy, but `open -n`, or the binary run
+/// by hand, starts one, and two copies would otherwise each publish a list made from an older read over the other's (a server
+/// one saved could go missing, or one it removed come back). The lock goes with the open file, so a copy that crashes lets it go.
+/// The folders are made and closed to others as [`store`] does, and the lock file is never opened through a link nor used when
+/// another account owns it; any failure is `form.file`, and the command changes nothing.
+fn across_processes(cx: &Context) -> Checked<std::fs::File> {
+    let taken = || -> Result<std::fs::File, String> {
+        let root = cx.home.join(".manut");
+        crate::lane::own_dir(&root)?;
+        let folder = dir(&cx.home);
+        crate::lane::own_dir(&folder)?;
+        private(cx, &root)?;
+        private(cx, &folder)?;
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true).write(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let f = o.open(folder.join(LOCK)).map_err(|e| e.to_string())?;
+        let meta = f.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_file() || !(cx.mine)(&meta) {
+            return Err("not this account's own file".to_string());
+        }
+        f.lock().map_err(|e| e.to_string())?;
+        Ok(f)
+    };
+    taken().map_err(|_| no("form", "file"))
+}
+
+/// What every command that changes the list does first: [`WRITE`] in this process, the list read as the account's own (a folder
+/// or file of another account's is `form.file_unreadable`, with nothing made), then the lock [`across_processes`], and the list
+/// read again under it, so what the command changes is what another copy of the app last wrote. The guards are held while the
+/// list is in hand.
+fn for_a_change(cx: &Context) -> Checked<(std::sync::MutexGuard<'static, ()>, std::fs::File, Vec<Entry>)> {
+    let here = WRITE.lock_or_recover();
+    load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
+    let across = across_processes(cx)?;
+    let servers = load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
+    Ok((here, across, servers))
+}
+
 fn account(server: &str, secret: &str) -> String {
     format!("{server}/{secret}")
 }
@@ -752,8 +799,7 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
     if !cx.available {
         return Err(no("form", "unavailable"));
     }
-    let _one_at_a_time = WRITE.lock_or_recover();
-    let mut servers = load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
+    let (_one_at_a_time, _across, mut servers) = for_a_change(cx)?;
 
     check_name(&draft.name)?;
     let at = servers.iter().position(|e| e.name == draft.name);
@@ -889,8 +935,7 @@ pub fn switch(cx: &Context, name: &str, on: bool) -> Checked<Listing> {
     if !cx.available {
         return Err(no("form", "unavailable"));
     }
-    let _one_at_a_time = WRITE.lock_or_recover();
-    let mut servers = load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
+    let (_one_at_a_time, _across, mut servers) = for_a_change(cx)?;
     let entry = servers.iter_mut().find(|e| e.name == name).ok_or_else(|| no("form", "not_listed"))?;
     if entry.on != on {
         entry.on = on;
@@ -906,8 +951,7 @@ pub fn remove(cx: &Context, name: &str) -> Checked<Listing> {
     if !cx.available {
         return Err(no("form", "unavailable"));
     }
-    let _one_at_a_time = WRITE.lock_or_recover();
-    let mut servers = load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
+    let (_one_at_a_time, _across, mut servers) = for_a_change(cx)?;
     let entry = servers.iter().find(|e| e.name == name).cloned().ok_or_else(|| no("form", "not_listed"))?;
     for secret in &entry.secrets {
         cx.vault.clear(&account(&entry.name, secret)).map_err(keychain_refusal)?;
@@ -1639,8 +1683,11 @@ mod tests {
             assert_eq!(mode(&file(&f.home)), 0o600);
             assert_eq!(mode(&dir(&f.home)), 0o700);
         }
-        let left: Vec<_> = std::fs::read_dir(dir(&f.home)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!(left, vec!["servers.json"]);
+        // the list and the lock every change holds (`across_processes`), which stays, empty, as a lock file does
+        let mut left: Vec<_> = std::fs::read_dir(dir(&f.home)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, vec!["servers.json", "servers.lock"]);
+        assert_eq!(std::fs::metadata(dir(&f.home).join(LOCK)).unwrap().len(), 0);
     }
 
     #[test]
@@ -1970,6 +2017,61 @@ mod tests {
         let cx = g.cx.in_project(Some(PathBuf::from("shop-site")));
         assert_eq!(cx.project, None, "a relative path is no project");
         save(&cx, &program("shop-db", vec![])).unwrap();
+    }
+
+    /// Slice a's known limit, taken up: a second copy of the app (`open -n`) holds `servers.lock` while it changes the list, and
+    /// a save here waits for it, then reads the list that copy wrote, so neither publishes over the other.
+    #[test]
+    fn a_change_waits_for_another_copy_of_the_app_and_keeps_what_that_copy_wrote() {
+        let f = fixture("across");
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        let other = std::fs::OpenOptions::new().read(true).write(true).open(dir(&f.home).join(LOCK)).unwrap();
+        other.lock().unwrap();
+        std::thread::scope(|s| {
+            let waiting = s.spawn(|| save(&f.cx, &program("shop-crm", vec![])));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!waiting.is_finished(), "a save went ahead while another copy held the lock");
+            // the other copy adds a server of its own, then lets go
+            let mut theirs = load(&f.cx).unwrap();
+            let mut web = theirs[0].clone();
+            web.name = "shop-web".into();
+            theirs.push(web);
+            store(&f.cx, &theirs).unwrap();
+            other.unlock().unwrap();
+            waiting.join().unwrap().unwrap();
+        });
+        assert_eq!(list(&f.cx).servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["shop-db", "shop-web", "shop-crm"]);
+        // the lock file is the account's own, closed to others like the list's
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dir(&f.home).join(LOCK)).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    /// A lock file that is a link, or that another account owns, is not used, and the command changes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_file_that_is_a_link_or_another_accounts_is_refused_and_nothing_changes() {
+        let f = fixture("lock-link");
+        save(&f.cx, &program("shop-db", vec![])).unwrap();
+        let lock = dir(&f.home).join(LOCK);
+        std::fs::remove_file(&lock).unwrap();
+        let elsewhere = f.home.join("elsewhere");
+        std::fs::write(&elsewhere, "").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &lock).unwrap();
+        assert_eq!(refused(save(&f.cx, &program("shop-crm", vec![]))), ("form", "file", None));
+        assert_eq!(refused(switch(&f.cx, "shop-db", false)), ("form", "file", None));
+        assert_eq!(refused(remove(&f.cx, "shop-db")), ("form", "file", None));
+        assert_eq!(list(&f.cx).servers.len(), 1);
+        assert!(list(&f.cx).servers[0].on);
+
+        // another account's: the lock file is the one empty file there, which this stand-in says is not the account's own
+        let mut g = fixture("lock-theirs");
+        save(&g.cx, &program("shop-db", vec![])).unwrap();
+        g.cx.mine = Box::new(|m: &std::fs::Metadata| !(m.is_file() && m.len() == 0));
+        assert_eq!(refused(save(&g.cx, &program("shop-crm", vec![]))), ("form", "file", None));
+        assert_eq!(list(&g.cx).servers.len(), 1);
     }
 
     #[test]
