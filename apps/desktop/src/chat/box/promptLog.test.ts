@@ -227,6 +227,62 @@ describe("what it learns from the store", () => {
     expect(texts()).toEqual(["start the report", "in between", "steer me"]);
   });
 
+  it("takes back every steer a refusal sends back to waiting, not only the one refused: the ones queued behind it stop steering on their own", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    s = sent(s, "kami", "local-2", "first steer", { held: true, steer: true });
+    s = sent(s, "kami", "local-3", "second steer", { held: true, steer: true });
+    expect(texts()).toEqual(["start the report", "first steer", "second steer"]);
+    s = act(s, { type: "queue.steered", bot: "kami", id: "local-2", ok: false, now: 3_000 });
+    expect(texts()).toEqual(["start the report"]);
+    // each goes out in its turn, and is history again then
+    s = act(s, { type: "queue.take", bot: "kami", id: "local-2", now: 4_000 });
+    s = act(s, { type: "queue.take", bot: "kami", id: "local-3", now: 5_000 });
+    expect(texts()).toEqual(["start the report", "first steer", "second steer"]);
+  });
+
+  it("takes the steers behind one whose answer never came back out too, though that one stays, as its own chat's history keeps it", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    s = sent(s, "kami", "local-2", "maybe taken", { held: true, steer: true });
+    s = sent(s, "kami", "local-3", "behind it", { held: true, steer: true });
+    act(s, { type: "queue.steered", bot: "kami", id: "local-2", ok: false, unknown: true, now: 3_000 });
+    expect(texts()).toEqual(["start the report", "maybe taken"]);
+  });
+
+  it("takes a steer whose answer never came out again when the person sends it again, and keeps it once it goes out", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    s = sent(s, "kami", "local-2", "maybe taken", { held: true, steer: true });
+    s = act(s, { type: "queue.steered", bot: "kami", id: "local-2", ok: false, unknown: true, now: 3_000 });
+    expect(texts()).toEqual(["start the report", "maybe taken"]);
+    // Send on it: it goes out next as a normal message, so it waits among the held ones until it does
+    s = act(s, { type: "queue.resend", bot: "kami", id: "local-2" });
+    expect(texts()).toEqual(["start the report"]);
+    act(s, { type: "queue.take", bot: "kami", id: "local-2", now: 4_000 });
+    expect(texts()).toEqual(["start the report", "maybe taken"]);
+  });
+
+  it("leaves alone a sent row the chat no longer lists (it was read again) when a refusal reconciles the others", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "start the report");
+    s = sent(s, "kami", "local-2", "an older message");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    s = sent(s, "kami", "local-3", "steer me", { held: true, steer: true });
+    // the chat is read again and its rows come back under other ids: local-2 is no longer in the list, and it was sent
+    const kami = s.chats.kami;
+    s = { ...s, chats: { ...s.chats, kami: { ...kami, items: kami.items.filter((i) => !(i.kind === "user" && i.id === "local-2")) } } };
+    act(s, { type: "queue.steered", bot: "kami", id: "local-3", ok: false, now: 3_000 });
+    expect(texts()).toEqual(["start the report", "an older message"]);
+  });
+
   it("takes a steer out when the person deletes it before the agent answered", () => {
     withStorage();
     let s = initialState();

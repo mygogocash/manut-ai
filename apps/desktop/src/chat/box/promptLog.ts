@@ -151,15 +151,32 @@ function rowOf(items: AppState["chats"][string]["items"] | undefined, id: string
   return undefined;
 }
 
+/** A refused steer stops every steer queued behind it steering on its own (state/queue.ts), so rows other than the one the
+ *  action names go back to waiting too. Those the log took for sent are taken back out, as the refused one is, and each goes
+ *  in again when it goes out. A row no longer in the chat's list (the chat was read again) is left alone: it was sent. */
+function unlearnWaiting(bot: string, state: AppState): void {
+  const items = state.chats[bot]?.items;
+  for (const [mark, entry] of [...learned]) {
+    if (!mark.startsWith(`${bot}\n`)) continue;
+    const row = rowOf(items, mark.slice(bot.length + 1));
+    if (!row || wasSent(row)) continue;
+    learned.delete(mark);
+    if (!standsFor(entry)) forget(entry);
+  }
+}
+
 /** The store's tap after each action: when a message of the person's has just been sent, keep its words. The actions that
  *  change what was sent are a message typed (`local.user`, held or not) and those that let a held one go or take it
- *  away (`queue.take`, `queue.steered`, `queue.drop`); for each the row is read from the new state and asked the same
- *  question its own chat asks (`wasSent`). So a message typed to steer into the running turn is history at once, and
- *  leaves it again when the agent refuses the steer and it waits among the held ones, as in its own chat. */
+ *  away (`queue.take`, `queue.steered`, `queue.drop`) or put one whose steer never got an answer back to waiting
+ *  (`queue.resend`); for each the row is read from the new state and asked the same question its own chat asks
+ *  (`wasSent`). So a message typed to steer into the running turn is history at once, and leaves it again when the agent
+ *  refuses the steer and it waits among the held ones, as in its own chat, with every steer queued behind it. */
 export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): void {
   if (a.type === "local.user") {
     if (a.replay) return;
-  } else if (a.type !== "queue.take" && a.type !== "queue.steered" && a.type !== "queue.drop") return;
+  } else if (a.type !== "queue.take" && a.type !== "queue.steered" && a.type !== "queue.drop" && a.type !== "queue.resend") return;
+  // a refusal, or an answer that never came, reached the steers behind the named row too
+  if (a.type === "queue.steered" && !a.ok) unlearnWaiting(a.bot, state);
   const mark = `${a.bot}\n${a.id}`;
   const row = rowOf(state.chats[a.bot]?.items, a.id);
   const made = learned.get(mark);
