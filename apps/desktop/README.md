@@ -32,16 +32,29 @@ answers it through `src/runtime`:
 | `src/runtime/index.ts` | `createRuntime()` picks the adapter from the choice this page started with; `can(feature)` asks what the runtime has |
 | `src/runtime/setting.ts` | Settings › Developer's choice, kept in `manut.runtime`: Practice or Connected with an API origin |
 | `src/runtime/mock/` | The in-process runtime: Buddy and a small team, scripted turns, approvals that settle once. The default, called Practice |
-| `src/runtime/http/` | Connected: a read-only runtime over `apps/api` at one origin, signed in through the backend's own sign-in, with the session in the macOS keychain and requests through the shell's `api_request` command (`src-tauri/src/api_link.rs`). Every write answers "not yet". See `docs/runtime-adapter.md` |
+| `src/runtime/http/` | Connected: a runtime over `apps/api` at one origin, signed in through the backend's own sign-in (a code sent by email, or Apple's), with the session in the macOS keychain and requests through the shell's `api_request` command (`src-tauri/src/api_link.rs`). It reads a shop's work and makes only the writes `docs/runtime-adapter.md` lists (answering an approval is the first); every other write answers "not yet". See `docs/runtime-adapter.md` |
 | `src/lib/bridge.ts` | The WebSocket adapter (omher's original transport). Used only when `VITE_MANUT_BRIDGE` or the page's `__MANUT_BRIDGE_URL__` names a URL, which is how the Playwright suite reaches `e2e/mock-bridge.mjs`. A page that sets `__MANUT_IN_PROCESS__` to `true` before it loads gets the in-process runtime whatever is configured, so a spec can walk Practice (`e2e/people.spec.ts`) |
 
 In the demo runtime, type anything for a sample answer, or `/approve`, `/clarify`, `/interview`, `/delegate`.
 
 Feature groups a runtime lacks are declared in its `RuntimeCapabilities` (`elsewhere`, `automations`, `plugins`,
 `restart`, `accounts`); the app hides those screens instead of showing ones that cannot work. The in-process
-runtime has none of them; Connected has `automations` (read-only). A quiet line above the account row says which
-runtime the app runs on. **A release build runs on the demo runtime by default**, and Connected only reads and needs a
-developer to sign it in: do not ship this build to an owner.
+runtime has none of them; Connected has `automations`. A quiet line above the account row says which runtime the app
+runs on.
+
+**What a build is ready for (item 231).** A release build runs on Practice by default, a sample shop that reaches no
+network and no customer, and no API address is built in. An owner signs in by a code sent to their email from the first
+run's Welcome or from Settings › General, with the one `EmailSignIn` that Settings › Developer also keeps
+(`src/settings/SignInPanel.tsx`; Developer is where the pretend code for trying the screens lives, too). That sign-in is
+real only once the app runs Connected, and two things stand between a fresh install and that:
+
+- the API's address is still typed in Settings › Developer, which an owner does not open (it is under "Under the hood"), so
+  until a build carries one, or the owner's helper sets it, Welcome and General say that signing in is not set up yet
+  and Practice is the way in;
+- the API has the email sign-in off until it is turned on there, with Resend as the sender (`docs/turning-on.md`, "Email
+  sign-in (E1)").
+
+So a build is fit to give to an owner for Practice today, and for a real shop once both are done for that owner.
 
 ## What was removed from omher, and why
 
