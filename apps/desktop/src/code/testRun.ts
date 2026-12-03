@@ -76,6 +76,11 @@ function nameOf(raw: string): string {
 // at once. The readers that match whole lines from their start take it off first; a line that has none is as it was.
 const PNPM_PREFIX = /^[\w@./-]+ \S+: /;
 const unprefixed = (line: string): string => line.replace(PNPM_PREFIX, "");
+/** The package prefix pnpm puts before a line of a package's run (`apps/web test: `), or nothing. Two lines are one package's when
+ *  it is the same: `pnpm -r --stream` mixes the lines of packages that run at once, and a reader that follows one state through
+ *  them (a mocha summary, a Cypress run, a Deno report) keeps a state for each prefix, so one package's line is never read as part
+ *  of another's. One command's lines have no prefix and are one package. */
+const prefixOf = (line: string): string => PNPM_PREFIX.exec(line)?.[0] ?? "";
 
 // A line that ends what a runner says about one failure: a stack frame, a numbered line of source with the caret under it, the
 // rule of a report, and the notes a runner adds after its message.
@@ -478,31 +483,42 @@ function mocha(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
   const wrong = new Map<string, string[]>();
-  let block: { passing: number; pending: number; failing: number; at: number } | null = null;
-  // the number of the next failure the list names, once a line has said there are some: 0 until then, and no failure is numbered 0
-  let next = 0;
-  const close = () => {
+  // Each package's counts are followed on its own, by the prefix pnpm puts on its lines (`prefixOf`): `pnpm -r --stream` mixes the
+  // lines of packages that run at once, and one package's `1 failing` is no part of the `2 passing` another printed before it. One
+  // command's lines have no prefix and are one package. `next` is the number of the next failure the list names, once a line has
+  // said there are some: 0 until then, and no failure is numbered 0.
+  interface Block {
+    passing: number;
+    pending: number;
+    failing: number;
+    at: number;
+    next: number;
+  }
+  const blocks = new Map<string, Block>();
+  const close = (key: string) => {
+    const block = blocks.get(key);
     if (block) parts.push(part({ ran: block.passing + block.failing > 0, passed: block.passing, failed: block.failing, total: block.passing + block.pending + block.failing, broke: block.failing > 0, at: block.at }));
-    block = null;
-    next = 0;
+    blocks.delete(key);
   };
   for (let i = 0; i < lines.length; i++) {
+    const key = prefixOf(lines[i]);
     const line = unprefixed(lines[i]);
     const passing = MOCHA_PASSING.exec(line);
     if (passing) {
-      close();
-      block = { passing: num(passing[1]), pending: 0, failing: 0, at: i };
+      close(key);
+      blocks.set(key, { passing: num(passing[1]), pending: 0, failing: 0, at: i, next: 0 });
       continue;
     }
+    const block = blocks.get(key);
     if (!block) continue;
     const count = MOCHA_COUNT.exec(line);
     if (count) {
       block[count[2] as "pending" | "failing"] = num(count[1]);
-      if (count[2] === "failing" && block.failing > 0) next = 1;
+      if (count[2] === "failing" && block.failing > 0) block.next = 1;
       continue;
     }
     const failure = MOCHA_FAILURE.exec(line);
-    if (failure && num(failure[1]) === next) {
+    if (failure && num(failure[1]) === block.next) {
       const title = mochaTitle(lines, i, failure[2]);
       if (title) {
         names.push(nameOf(title.title));
@@ -510,10 +526,12 @@ function mocha(lines: string[]): Found {
         keep(wrong, nameOf(title.title), messageFrom(lines, title.end + 1, /^ {2}\d+\) /));
         i = title.end;
       }
-      next++;
+      block.next++;
     }
   }
-  close();
+  for (const key of [...blocks.keys()]) close(key);
+  // in the order the output printed them: a package's block is closed by its next summary or the end, not by where it began
+  parts.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
   return found(parts, names, wrong);
 }
 
@@ -705,10 +723,6 @@ const CY_CANCELED = new RegExp(`^\\s*-\\s+(The run was canceled)${CY_COUNTS}`);
 const CY_STARTING = /^\s*\(Run Starting\)\s*$/;
 const CY_FINISHED = /^\s*\(Run Finished\)\s*$/;
 
-/** The package prefix pnpm puts before a line of a package's run (`apps/web test: `), or nothing. Two lines are one package's when
- *  it is the same: `pnpm -r --stream` mixes the lines of packages that run at once. */
-const prefixOf = (line: string): string => PNPM_PREFIX.exec(line)?.[0] ?? "";
-
 function cypress(lines: string[]): Found {
   const parts: Part[] = [];
   const n = (s: string): number => (s === "-" ? 0 : num(s));
@@ -758,9 +772,9 @@ function cypress(lines: string[]): Found {
   // they say (a failing spec is a failure; a passing one is no pass of a run that did not finish). A `(Run Finished)` with no row that
   // can be read after it is not this: the format may have changed, and the specs' own lines are all there is.
   if (cutOff) parts.push(part({ ran: true, passed: 0, failed: 0, total: 0, fault: true }));
-  if (!parts.length) return nothing;
-  const named = mocha(lines);
-  return { parts, names: named.names, wrong: named.wrong };
+  // The specs' own epilogues are mocha's lines, read by the mocha reader (`readTestOutput` reads them for a command that names
+  // Cypress, too): the names of the failing tests and what was wrong with them come from there.
+  return found(parts, []);
 }
 
 // ---- ava -----------------------------------------------------------------------------------------------------------
@@ -771,11 +785,14 @@ function cypress(lines: string[]): Found {
 // `✘ [fail]: title`, and told in full after a rule: its title, its place, the code around it, and what was wrong.
 const AVA_LINE = /^ {2}(\d+) (lifecycle functions? failed|tests? failed|tests? passed|known failures?|tests? skipped|tests? todo|snapshots? updated|snapshots? removed|unhandled rejections?|uncaught exceptions?|tests? remained pending after a timeout|previous failures? in test files that were not rerun)(?: \[\d{2}:\d{2}:\d{2}\])?$/;
 const AVA_NAME = /^ {2}✘ \[(?:fail|unexpected pass|postcondition failure[^\]]*)\]: (\S.*)$/;
-const AVA_KINDS: [RegExp, "hooks" | "failed" | "passed" | "other" | "faults"][] = [
+const AVA_KINDS: [RegExp, "hooks" | "failed" | "passed" | "other" | "faults" | "snapshots"][] = [
   [/^lifecycle/, "hooks"],
   [/^tests? failed/, "failed"],
   [/^tests? passed/, "passed"],
   [/^(?:unhandled|uncaught|tests? remained|previous)/, "faults"],
+  // what a run did to its snapshot files (`1 snapshot updated`, `2 snapshots removed`) says nothing of how many tests there were
+  [/^snapshots? /, "snapshots"],
+  // known failures, skipped and todo tests: tests all the same, which the total counts
   [/./, "other"],
 ];
 
@@ -838,18 +855,26 @@ function ava(lines: string[]): Found {
 const DENO_STEPS = "(?: \\(\\d+ steps?\\))?";
 const DENO_SUMMARY = new RegExp(`^(ok|FAILED) \\| (\\d+ passed${DENO_STEPS} \\| \\d+ failed${DENO_STEPS}(?: \\| \\d+ (?:ignored|measured|filtered out|flaky)${DENO_STEPS})*) \\(\\d[^()]*\\)$`);
 const DENO_SECTION = /^ (ERRORS|FAILURES) $/;
-const DENO_FAILED = /^(\S.*?) => \S+:\d+:\d+$/;
+const DENO_FAILED = /^(\S.*?) => (\S+:\d+:\d+)$/;
 
 function deno(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
   const wrong = new Map<string, string[]>();
-  let section: "errors" | "failures" | null = null;
+  // The part of its report each package is in, by the prefix pnpm puts on its lines (`prefixOf`): `pnpm -r --stream` mixes the lines
+  // of packages that run at once, and one package's summary ends its own section and no other's.
+  const sections = new Map<string, "errors" | "failures">();
+  // The places (`./a_test.ts:9:6`) each name was printed at, in either section, and what ERRORS said under each name. A test is one
+  // place: its entries under ERRORS and under FAILURES are one failure. A name at two places is two tests, and what was wrong with the
+  // one is no account of the other, so the excerpt of such a name is left out (the names and the counts are right all the same).
+  const places = new Map<string, Set<string>>();
+  const told: [name: string, message: string[]][] = [];
   for (let i = 0; i < lines.length; i++) {
+    const key = prefixOf(lines[i]);
     const line = unprefixed(lines[i]);
     const heading = DENO_SECTION.exec(line);
     if (heading) {
-      section = heading[1] === "ERRORS" ? "errors" : "failures";
+      sections.set(key, heading[1] === "ERRORS" ? "errors" : "failures");
       continue;
     }
     const summary = DENO_SUMMARY.exec(line);
@@ -862,19 +887,24 @@ function deno(lines: string[]): Found {
       const total = passed + failed + (c.ignored ?? 0) + (c.measured ?? 0) + (c.filtered ?? 0);
       // "0 tests" is no total to keep beside a run that failed
       parts.push(part({ ran: passed + failed > 0 || broke, passed, failed: failed > 0 || !broke ? failed : null, total: total > 0 ? total : null, broke }));
-      section = null;
+      sections.delete(key);
       continue;
     }
+    const section = sections.get(key);
     const failed = section ? DENO_FAILED.exec(line) : null;
     if (failed) {
       const name = nameOf(failed[1].replace(/ \.\.\. /g, " > "));
       names.push(name);
+      const at = places.get(name) ?? new Set<string>();
+      at.add(failed[2]);
+      places.set(name, at);
       // Only ERRORS has a message under a name. What follows a name under FAILURES is the summary line and `error: Test failed`, which a
       // tail that begins inside FAILURES (the ERRORS above it cut off) would otherwise give as what the test did wrong. The message ends
       // where the source line begins (`throw new AssertionError(message);`) or the next heading does.
-      if (section === "errors") keep(wrong, name, messageFrom(lines, i + 1, /^\s*throw |^\S.* => \S+:\d+:\d+$|^ (?:ERRORS|FAILURES) $/));
+      if (section === "errors") told.push([name, messageFrom(lines, i + 1, /^\s*throw |^\S.* => \S+:\d+:\d+$|^ (?:ERRORS|FAILURES) $/)]);
     }
   }
+  for (const [name, message] of told) if (places.get(name)?.size === 1) keep(wrong, name, message);
   return found(parts, names, wrong);
 }
 
@@ -956,9 +986,18 @@ export function readTestOutput(output: string | undefined, opts: { ok?: boolean;
   if (typeof output !== "string") return { kind: "unknown", why: "no_output" };
   const text = stripAnsi(output.length > TAIL_MAX ? output.slice(-TAIL_MAX) : output).replace(/\r\n?/g, "\n");
   const lines = text.split("\n").filter((l) => l.length <= LINE_MAX);
-  const runners = opts.runner ? [opts.runner] : (Object.keys(PARSERS) as Runner[]);
+  // A command that names Cypress has no mocha run of its own, so every mocha epilogue in its output is a spec's: they are read here
+  // for the names and the wrong lines of a failing spec and, outside a run whose table counted them, for the failure it says.
+  const runners: Runner[] = opts.runner === "cypress" ? ["cypress", "mocha"] : opts.runner ? [opts.runner] : (Object.keys(PARSERS) as Runner[]);
   const read = new Map(runners.map((r) => [r, PARSERS[r](lines)] as const));
   withoutCypressSpecs(read, lines);
+  const specs = read.get("mocha");
+  if (opts.runner === "cypress" && specs) {
+    // A spec that failed is a failure of the run, whether the run was cut off or its table could not be read; a spec that passed is
+    // no pass of a run whose table did not say so, which is the table's to say. (With no runner named, a mocha summary outside a
+    // Cypress run may be a run of mocha's own, and counts as one.)
+    read.set("mocha", { ...specs, parts: specs.parts.filter((p) => p.broke) });
+  }
   const all = [...read.values()];
   const parts = all.flatMap((f) => f.parts);
   if (!parts.length) return { kind: "unknown", why: "no_summary" };

@@ -1983,6 +1983,30 @@ mod tests {
         assert_eq!(s(&command_end("t", true, 0, "cd /w && pnpm test", "", false), "command"), "cd /w && pnpm test");
     }
 
+    /// The line is read by the masker as the output is: without colour codes, and with `\n` line ends. A key in a command of several
+    /// lines (a heredoc that writes one) whose lines end in `\r\n`, or each stand between a colour code and its reset, is no key to a
+    /// masker that has not done that, and it would go with the end as it was written.
+    #[test]
+    fn a_command_with_a_key_over_lines_that_end_in_crlf_goes_with_its_end_masked() {
+        // made up, as in the tests below: the base64 of a repeated "ABC", which is all that the lines of a key are to the masker
+        let body = ["QUJD".repeat(16), "REVG".repeat(16), "R0hJ".repeat(16)];
+        let lines = ["-----BEGIN PRIVATE KEY-----".to_string(), body[0].clone(), body[1].clone(), body[2].clone(), "-----END PRIVATE KEY-----".to_string()];
+        let key = lines.iter().map(|l| format!("\u{1b}[32m{l}\u{1b}[39m")).collect::<Vec<_>>().join("\r\n");
+        let command = format!("cat > key.pem <<'EOF'\r\n{key}\r\nEOF\r\npnpm test");
+        let line = s(&command_end("t", true, 0, &command, "", false), "command");
+        for part in &body {
+            assert!(!line.contains(part.as_str()), "{part}");
+        }
+        assert!(line.contains("••••") && !line.contains("PRIVATE KEY") && line.ends_with("pnpm test"), "{line}");
+        // what the end carries has neither colour codes nor carriage returns, as the output does not
+        assert!(!line.contains('\u{1b}') && !line.contains('\r'), "{line:?}");
+        // and a token with a colour code in the middle of it is no token to a masker that has not taken the codes out
+        let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let split = format!("echo {}\u{1b}[0m{} && pnpm test", &token[..16], &token[16..]);
+        let line = s(&command_end("t", true, 0, &split, "", false), "command");
+        assert!(!line.contains("ghp_") && !line.contains(&token[16..]) && line.contains("••••"), "{line:?}");
+    }
+
     #[test]
     fn a_command_with_no_output_sends_none() {
         let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!("  \n"), false));

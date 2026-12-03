@@ -38,7 +38,7 @@ use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
-use crate::agent_chat::{command_end, last_line, printed_tail, Adapter, Event, Input, Step};
+use crate::agent_chat::{command_end, last_line, printed_tail, says_nothing, Adapter, Event, Input, Step};
 use crate::ask_tool::acp_tool;
 
 fn ev(name: &str, fields: Value) -> Event {
@@ -843,6 +843,9 @@ struct Tool {
     /// than a tail is kept.
     content: String,
     raw: String,
+    /// whether the newest `content` said anything, asked of all of it and not of the copy kept (`says_nothing`): that copy is a tail,
+    /// and the tail of a text that ends in more blank lines than it holds is blank when the text is not
+    says: bool,
     /// the exit code it gave, as the newest update that said one did
     exit: Option<i64>,
 }
@@ -850,12 +853,14 @@ struct Tool {
 impl Tool {
     /// What the call printed now: the text of its content blocks, and when it has none, the agent's `rawOutput` text. Blank text is
     /// none, as it is for the end (`command_end` leaves blank output out): a `content` of one newline, or of two empty text blocks
-    /// (which are joined by one), chosen over a `rawOutput` that holds the summary would hide it.
+    /// (which are joined by one), chosen over a `rawOutput` that holds the summary would hide it. A `content` that says something
+    /// is chosen even when the tail kept of it does not, so that an earlier `rawOutput` (a summary the content has replaced) is not
+    /// what the end carries in its place.
     fn printed(&self) -> &str {
-        if self.content.trim().is_empty() {
-            &self.raw
-        } else {
+        if self.says {
             &self.content
+        } else {
+            &self.raw
         }
     }
 }
@@ -1274,6 +1279,7 @@ impl Acp {
                 tool.command = line;
             }
             if let Some(content) = out.content {
+                tool.says = !says_nothing(&content);
                 tool.content = printed_tail(&content);
             }
             if let Some(raw) = out.raw {
@@ -1313,7 +1319,7 @@ impl Acp {
                 let title = s(u, "title");
                 let name = Acp::kind_of(&Acp::call_kind(u), &title);
                 let skill = self.agent.skill_tool.is_some_and(|t| t == title);
-                self.tools.insert(id.clone(), Tool { started: Instant::now(), name, skill, shown: false, command: String::new(), content: String::new(), raw: String::new(), exit: None });
+                self.tools.insert(id.clone(), Tool { started: Instant::now(), name, skill, shown: false, command: String::new(), content: String::new(), raw: String::new(), says: false, exit: None });
                 self.show(st, &id, u);
             }
             "tool_call_update" => {
@@ -2106,6 +2112,30 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(s(of(&events, "tool.end")[0], "output"), said);
         // text that says something is the output, whatever the raw output says
         assert_eq!(s(&end_of(json!([block("from content")])), "output"), "from content");
+    }
+
+    /// The copy of a call's `content` that is kept is cut to the shell's last 64 KiB, and that tail is blank when the text ends in more
+    /// blank lines than it holds, though the text is not. Whether the content says anything is read from all of it: an earlier
+    /// update's `rawOutput` (a passing summary that the newer content replaced) must not be chosen over content that failed.
+    #[test]
+    fn a_content_that_ends_in_more_blank_lines_than_the_tail_holds_still_says_something() {
+        const TAIL: usize = 64 * 1024;
+        let said = "      Tests  14 passed (14)\n";
+        let block = |t: &str| json!({"type": "content", "content": {"type": "text", "text": t}});
+        let end_of = |content: String| {
+            let mut a = opencode_turn();
+            // an earlier update printed the passing summary as raw output
+            opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "rawOutput": {"output": said}}));
+            let events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [block(&content)]}))).events;
+            of(&events, "tool.end")[0].clone()
+        };
+        // the newer content says the run failed and ends in more newlines than the tail holds: the tail is blank, and the end carries
+        // no output, which the page reads as Not confirmed, and not the earlier summary as a pass
+        let end = end_of(format!("      Tests  1 failed | 13 passed (14)\n{}", "\n".repeat(TAIL + 10)));
+        assert!(end.get("output").is_none(), "{end}");
+        // content that is blank in all of it still leaves the raw output to the end, as it did
+        assert_eq!(s(&end_of("\n".repeat(TAIL + 10)), "output"), said);
+        assert_eq!(s(&end_of("\n".into()), "output"), said);
     }
 
     /// A call the person denied has the end of a command even when no update of it ever gave its line: its step's start was

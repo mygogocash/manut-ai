@@ -636,8 +636,20 @@ pub(crate) fn output_tail(text: &str) -> &str {
 /// themselves). A key whose lines each stand between a colour code and its reset, or end in `\r\n`, is no key to a masker that
 /// has not done that, and the cut would then leave its body to a masker that cannot see where it began.
 pub(crate) fn printed_tail(text: &str) -> String {
-    let plain = strip_ansi(text).replace("\r\n", "\n").replace('\r', "\n");
-    output_tail(&mask_secrets(&plain)).to_string()
+    output_tail(&mask_secrets(&plain(text))).to_string()
+}
+
+/// `text` as the page's masker reads it: without colour codes, and with every line end made `\n` (`masked` in `src/code/lane.ts`).
+/// What a text holds that a masker must see whole (a key's lines, a token) is only seen once this is done, so everything that
+/// masks text before it leaves the shell, the output of a command and its line alike, does it first.
+fn plain(text: &str) -> String {
+    strip_ansi(text).replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Whether `text` says nothing once it is [`plain`]: blank. Asked of a whole text, and not of the tail [`printed_tail`] kept of it:
+/// a text that ends in more blank lines than a tail holds has a blank tail and is not blank.
+pub(crate) fn says_nothing(text: &str) -> bool {
+    plain(text).trim().is_empty()
 }
 
 /// A tool result's text: its `content` when that is a string, else the text of each of its blocks, one to a line.
@@ -654,13 +666,14 @@ pub(super) const COMMAND_MAX: usize = 4 * 1024;
 
 /// The `tool.end` of a step that ran a command. `command` is its whole line (the step's start cut it to one short line),
 /// for the page to tell a test run by, with any key in it hidden before it is cut to `COMMAND_MAX` (the order the output goes
-/// in, for the same reason: a cut inside a key leaves a part that no masker can tell from other text); `output` is what it
+/// in, for the same reason: a cut inside a key leaves a part that no masker can tell from other text), and made [`plain`] first,
+/// as the output is, so that a key with a colour code or a carriage return in it is seen as the page sees it; `output` is what it
 /// printed, when there was something and it is not the shell's own refusal, with any key in it hidden before the end of it is
 /// cut ([`printed_tail`]); `declined`: the person said no, so the command never ran.
 pub(crate) fn command_end(tool_id: &str, ok: bool, ms: u64, command: &str, output: &str, declined: bool) -> Value {
     let mut end = json!({"tool_id": tool_id, "name": "", "ok": ok, "ms": ms});
     if !command.trim().is_empty() {
-        end["command"] = json!(mask_secrets(command).chars().take(COMMAND_MAX).collect::<String>());
+        end["command"] = json!(mask_secrets(&plain(command)).chars().take(COMMAND_MAX).collect::<String>());
     }
     if declined {
         end["declined"] = json!(true);
