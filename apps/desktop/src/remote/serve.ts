@@ -16,9 +16,11 @@
 //             but the phone that asked, and only an address on a known push service is taken (`push_address`). The
 //             iPhone app sends its APNs device token with its environment instead (`apns`, item 241), taken only by the
 //             relay's own rule (`push_token`).
-//   status    selected machine state and agent readiness, with no paths or credentials
+//   status    selected machine state and agent readiness, with no paths or credentials, and what the machine is kept for (its role,
+//             item 278e), whose project ids go only to a connection that may read `projects`
 //   projects  known project ids and their cross-machine identity, with Work
-//   start     an ordinary Ask-mode lane through openLane and the shared waiting list, with Work
+//   start     an ordinary Ask-mode lane through openLane and the shared waiting list, with Work, in a project the machine's role
+//             takes: one outside it is refused as `role` before any passkey challenge, and again just before the lane opens
 //   send      words to an existing coding chat through route, with Work
 //   picture   a raster attached to a chat, selected by bubble and index, with Watch
 //   revoke    the host's Unpair, at any level; a passkey each time unless removing itself
@@ -70,6 +72,7 @@ import {
 } from "@manut/remote-channel";
 import { type Cursor, EventJournal } from "./journal";
 import { type Grant, type Rule, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayGive } from "./levels";
+import { ANYTHING, roleTakes } from "./role";
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatEvents, chatRow } from "./project";
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
@@ -220,6 +223,16 @@ export function laneOf(request: Message): Lane {
   if (request.t !== "view_input") return "line";
   const action = request.action;
   return action !== null && typeof action === "object" && (action as Message).kind === "picture" ? "look" : "line";
+}
+
+/** What a connection needs to read `projects`, from the levels table itself. Null only if the table lost the row, which no connection then passes. */
+const READS_PROJECTS: Rule | null = ruleFor("projects", {});
+
+/** A role as `status` tells it to a connection that may not read `projects`: its kind, without the project ids (part 14). */
+function kindOnly(role: unknown): unknown {
+  if (role === null || typeof role !== "object") return role;
+  const { projects: _ids, ...kind } = role as Record<string, unknown>;
+  return kind;
 }
 
 function cursorOf(value: unknown): Cursor | null {
@@ -406,6 +419,12 @@ export class Server {
       }
       if (!mayGive(this.#deps.phones.grant(device)!, grant, name === "set_level" && request.device === device)) return refuse("level");
     }
+    // A machine's role narrows the new work it takes on from afar (docs/multi-machine.md, part 14): a start in a project outside it is refused
+    // here as `role`, after the level was checked (`#dispatch`) and before any passkey challenge, so that no passkey is spent on a start that
+    // cannot happen. The role is read at every message, the passkey's own step too, so one changed while the person used their passkey is
+    // refused at once and that step's challenge is spent (`#answer`); `fromMachine.start` asks once more just before the lane opens. `send` and
+    // every other request are about work already here, and a start at the machine itself or by its webhooks never comes this way.
+    if (name === "start" && !roleTakes(work!.role?.() ?? ANYTHING, (payload as WorkStart).project)) return refuse("role");
     // What a view request does to the person's authority: a picture, a release and a close never ask for a passkey (item 108l).
     const quiet = viewQuiet(name, name === "view_input" ? (payload as { action: ViewAction }).action : undefined);
     const sessionKey = JSON.stringify([device, sessionId]);
@@ -709,8 +728,14 @@ export class Server {
 
   #statusFor(device: string, status: unknown): unknown {
     if (!status || typeof status !== "object") return status;
-    const { pairing, ...row } = status as Record<string, unknown>;
-    return this.#deps.phones.grant(device)?.manage && pairing ? { ...row, pairing } : row;
+    const { pairing, role, ...row } = status as Record<string, unknown>;
+    const grant = this.#deps.phones.grant(device);
+    const out: Record<string, unknown> = { ...row };
+    if (grant?.manage && pairing) out.pairing = pairing;
+    // The project ids of a role go only to a connection that may read `projects` (part 14), by the same table row that guards that request,
+    // so no connection learns from `status` what it could not read from `projects`; any other is told the kind alone.
+    if (role !== undefined) out.role = grant && READS_PROJECTS && covers(grant, READS_PROJECTS) ? role : kindOnly(role);
+    return out;
   }
 
   #watchStatus(device: string, session: string, reply: Message): void {

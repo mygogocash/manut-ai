@@ -22,6 +22,7 @@ import { machineSimulators } from "./simulators";
 import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
+import { readRole } from "./role";
 import { localMoves } from "./localMoves";
 import { MachineUpdater, machineUpdateHost } from "./update";
 import { reserveMachineUpdate } from "./updateGate";
@@ -244,6 +245,8 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       },
       work: fromMachine({
         sessions, store, host: getHost(),
+        // What this machine is for (part 14, item 278e): set in Settings, kept in page storage as `manut.remote.role`, and read at each use.
+        role: () => readRole(),
         telemetry: async () => {
           // A slow release feed must not hold status past the client's request timeout.
           void updater.refresh();
