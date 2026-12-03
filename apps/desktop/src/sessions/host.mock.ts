@@ -22,7 +22,7 @@ import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type La
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
-import { readPulled, readTools, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
+import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
@@ -164,6 +164,8 @@ export interface MockCall {
   yes?: boolean;
   title?: string;
   body?: string;
+  /** review.ask: a merge asked from the owner's view carries its mark (item 251h); the developer's view's carries none */
+  mark?: MergeMark;
 }
 
 const BANNER: Record<string, string> = {
@@ -318,7 +320,9 @@ export type MockGlobals = MockTurnGlobals & {
   __manutTitleRun?: Partial<TitleWords> | { error: string };
   /** e2e: what each lane would go up for review with, by worktree: its repository, its commits' subjects, a code its ask is
    *  refused with, or the step its Yes fails at */
-  __manutReview?: Record<string, { source?: "github" | "gitlab"; repo?: string; commits?: string[]; refuse?: string; fail?: { step: string; error: string }; cannot?: string; title?: string }>;
+  /** `head` and `updated`: the request's head commit and update time as the host says them now (a marked merge must find the
+   *  mark's); `owner`: why the owner's rule refuses it now (`checks_failed`, ...), read only for a merge asked with a mark. */
+  __manutReview?: Record<string, { source?: "github" | "gitlab"; repo?: string; commits?: string[]; refuse?: string; fail?: { step: string; error: string }; cannot?: string; title?: string; head?: string; updated?: string; owner?: string }>;
   /** e2e: what the Pull requests list's Merge asks (item 100), by `<source>:<repo>:<number>`: why it cannot merge, a code it is
    *  refused with, the branch it is from and its title; none: it can merge, from `change/<number>` */
   __manutPullMerge?: Record<string, { cannot?: string; refuse?: string; branch?: string; title?: string; base?: string }>;
@@ -1242,10 +1246,10 @@ export class MockHost implements SessionHost, BuddyHost {
     this.log({ op: "source.pull", cwd });
     return readPulled(this.g.__manutPulled?.[cwd] ?? { done: false, why: "current", branch: this.g.__manutBranches?.[cwd] ?? "main", remote: "origin", from: "", to: "", count: 0 });
   }
-  /** The mock's asks, by id, as review.rs keeps them: each answered once. */
-  private asks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: ReviewAsk }>();
+  /** The mock's asks, by id, as review.rs keeps them: each answered once, a merge's with the owner's view's mark when it had one. */
+  private asks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: ReviewAsk; mark?: MergeMark }>();
   /** What e2e says a lane would go up with (`__manutReview`, by worktree); none: one commit, on github.com/you/<project>. */
-  private reviewOf(worktree: string): { source: "github" | "gitlab"; repo: string; commits: string[]; refuse?: string; fail?: { step: string; error: string }; cannot?: string; title?: string } {
+  private reviewOf(worktree: string): { source: "github" | "gitlab"; repo: string; commits: string[]; refuse?: string; fail?: { step: string; error: string }; cannot?: string; title?: string; head?: string; updated?: string; owner?: string } {
     const lane = (this.g.__manutLanes ?? []).find((l) => l.worktree === worktree);
     if (!lane) return { source: "github", repo: "", commits: [], refuse: "not_a_lane" };
     const name = lane.project.split("/").filter(Boolean).pop() ?? "project";
@@ -1281,12 +1285,19 @@ export class MockHost implements SessionHost, BuddyHost {
     return ask;
   }
   /** As the shell: a merge is asked only for a pull request that can merge (`__manutReview[worktree].merge`: why it cannot, or
-   *  the title it has), with GitHub's own messages. */
-  async reviewMerge(worktree: string, number: number, method: MergeMethod, credits = false): Promise<ReviewAsk> {
+   *  the title it has), with GitHub's own messages. With the owner's view's `mark` (item 251h), as review.rs `ask_merge_with`: a
+   *  mark it cannot read, a GitLab rebase, another head or update time than the mark's, and what the owner's rule refuses are each
+   *  refused with the shell's own code, and the mark is kept with the ask for the Yes. */
+  async reviewMerge(worktree: string, number: number, method: MergeMethod, credits = false, mark?: MergeMark): Promise<ReviewAsk> {
     const lane = (this.g.__manutLanes ?? []).find((l) => l.worktree === worktree);
     const r = this.reviewOf(worktree);
+    // the shell's own reading of a mark (review.rs `Mark::checked`): a commit id, and an update time of a timestamp's characters
+    if (mark && (!/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(mark.head) || (mark.updated !== undefined && !/^[A-Za-z0-9:.+-]{1,64}$/.test(mark.updated)))) throw new Error("bad_mark");
     if (!lane || r.refuse) throw new Error(r.refuse ?? "not_a_lane");
+    if (mark && r.source === "gitlab" && method === "rebase") throw new Error("owner_rebase");
+    if (mark && !this.markHolds(r, mark)) throw new Error("changed");
     if (r.cannot) throw new Error(`cannot_merge:${r.cannot}`);
+    if (mark && r.owner) throw new Error(`cannot_merge:${r.owner}`);
     const title = r.title ?? "Work in this lane";
     const [subject, full] = method === "rebase" ? ["", ""] : method === "squash" ? [`${title} (#${number})`, r.commits.map((c) => `* ${c}`).join("\n\n")] : [`Merge pull request #${number} from ${lane.branch}`, title];
     // a browser has no shell to take the credit lines out: it takes out the one line Kit's stand-in agent signs with, so a walk
@@ -1296,10 +1307,14 @@ export class MockHost implements SessionHost, BuddyHost {
     const message = kept.join("\n");
     const dropped = lines.length - kept.length;
     const id = Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
-    const ask: ReviewAsk = { id, kind: "merge", source: r.source, repo: r.repo, remote: "origin", from: r.repo, branch: lane.branch, base: lane.base, head: "0".repeat(40), commits: r.commits.length, uncommitted: 0, title, body: "", number, url: `https://github.com/${r.repo}/pull/${number}`, method, subject, message, dropped };
-    this.asks.set(id, { state: "waiting", ask });
-    this.log({ op: "review.ask", path: worktree, branch: lane.branch });
+    const ask: ReviewAsk = { id, kind: "merge", source: r.source, repo: r.repo, remote: "origin", from: r.repo, branch: lane.branch, base: lane.base, head: r.head ?? "0".repeat(40), commits: r.commits.length, uncommitted: 0, title, body: "", number, url: `https://github.com/${r.repo}/pull/${number}`, method, subject, message, dropped };
+    this.asks.set(id, { state: "waiting", ask, ...(mark ? { mark } : {}) });
+    this.log({ op: "review.ask", path: worktree, branch: lane.branch, ...(mark ? { mark } : {}) });
     return ask;
+  }
+  /** Whether the stand-in's request is where the owner's view judged it: the mark's head, and its update time where it has one. */
+  private markHolds(r: { head?: string; updated?: string }, mark: MergeMark): boolean {
+    return (r.head ?? "0".repeat(40)) === mark.head && (mark.updated === undefined || r.updated === mark.updated);
   }
   /** As the shell: the request must be of the project's own repository and able to merge (`__manutPullMerge`), and the ask names its
    *  repository and branch with GitHub's own message. */
@@ -1364,7 +1379,14 @@ export class MockHost implements SessionHost, BuddyHost {
     e.state = "decided";
     this.log({ op: "review.settle", path: e.ask.branch, yes, ...(yes ? (e.ask.kind === "merge" ? { title: e.ask.subject, body: e.ask.message } : { title: e.ask.title, body: e.ask.body }) : {}) });
     if (!yes) return { outcome: "declined", pushed: false, url: "", number: 0, step: "", error: "" };
-    const fail = this.reviewOf((this.g.__manutLanes ?? []).find((l) => l.branch === e.ask.branch)?.worktree ?? "").fail;
+    const now = this.reviewOf((this.g.__manutLanes ?? []).find((l) => l.branch === e.ask.branch)?.worktree ?? "");
+    // a marked merge reads the request again by the owner's rule just before it would merge, as review.rs `run` does: whatever
+    // the view is now, since the mark belongs to the ask
+    if (e.mark) {
+      const why = !this.markHolds(now, e.mark) ? "changed" : now.cannot ? `cannot_merge:${now.cannot}` : now.owner ? `cannot_merge:${now.owner}` : "";
+      if (why) return { outcome: "failed", pushed: false, url: "", number: 0, step: "check", error: why };
+    }
+    const fail = now.fail;
     if (fail) return { outcome: "failed", pushed: fail.step === "create", url: "", number: 0, step: fail.step, error: fail.error };
     if (e.ask.kind === "merge") return { outcome: "merged", pushed: false, url: e.ask.url, number: e.ask.number, step: "", error: "" };
     const number = 100 + this.asks.size;

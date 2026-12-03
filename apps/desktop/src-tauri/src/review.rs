@@ -43,6 +43,15 @@
 //! any other is asked the same way without a lane's tip to check, bound to the head commit shown and read again before it runs,
 //! with a method the repository allows. No other write is added.
 //!
+//! A merge asked from the owner's view carries a [`Mark`] (item 251h; `docs/code-editor.md`, "The shell asks the same question
+//! again"): the head commit the app judged ready and, when it judged on an empty list of checks, the request's update time as that
+//! read said it. The mark is kept in the merge's plan, so it belongs to the ask, and a switch of view after the ask changes nothing
+//! about it. With it, both reads of the request (when the ask is made, and just before a Yes merges) also ask GitHub for
+//! `reviewDecision`, `statusCheckRollup` and `updatedAt`, and refuse what the owner's rule refuses beside today's rule: `UNSTABLE`,
+//! a failed or pending check, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, and a field the answer lacks. The ask is also refused for a
+//! head other than the mark's, or an update time other than the mark's where it has one (`changed`), and for a rebase on GitLab,
+//! whose merge command takes no commit to match (`owner_rebase`). A merge asked without the mark is read exactly as before.
+//!
 //! A new project made on GitHub too (item 100b, `Ledger::ask_repo`) is the third write, through the same ask: the shell checks the
 //! project's folder (in the person's home, a repository of its own with no `origin` yet), the name and the CLI, and writes down
 //! `gh repo create <name> --private --source <folder> --remote origin` (or `--public`, when the person chose it). The ask shows
@@ -56,7 +65,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::lane::{self, real, safe_rev, Git};
 use crate::lane_clean::remote_name;
@@ -145,13 +154,46 @@ pub struct Draft {
     pub count: u32,
 }
 
+/// What a merge asked from the owner's view carries (item 251h): the head commit the app judged ready and, only when it judged on
+/// an empty list of checks, the request's update time as that read said it (GitHub's `updatedAt`, GitLab's `updated_at`). The
+/// update time is there because a head can go from A to B and back to A between two reads, which the head alone shows as no
+/// change, while the host moves the update time on any update to a request; a rewind to A can start workflows its first push did
+/// not, so a list of no checks says nothing once it moved.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Mark {
+    pub head: String,
+    #[serde(default)]
+    pub updated: Option<String>,
+}
+
+impl Mark {
+    /// The mark as the page sent it, or `bad_mark`: a head that is not a commit id, or an update time that is empty or not one a
+    /// host writes (ISO 8601's digits and letters with `-`, `:`, `.` and `+`). A mark the shell cannot read is refused, never
+    /// dropped, since dropping it would read an owner's merge by the developer's rule.
+    fn checked(&self) -> Result<&Mark, String> {
+        let time = |t: &str| !t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b':' | b'.' | b'+'));
+        if !commit_id(&self.head) || self.updated.as_deref().is_some_and(|t| !time(t)) {
+            return Err("bad_mark".into());
+        }
+        Ok(self)
+    }
+
+    /// Whether a fresh read shows the request as the app judged it: at the mark's head, and at its update time where it has one.
+    /// Both are compared as the host wrote them, so a time written another way reads as a change, which costs only another read.
+    fn holds(&self, p: &Pull) -> bool {
+        p.head == self.head && self.updated.as_deref().is_none_or(|t| p.updated == t)
+    }
+}
+
 /// What a Yes runs, written down when the ask was made.
 #[derive(Clone, Debug)]
 enum Plan {
     Open { home: PathBuf, dir: PathBuf, branch: String, head: String, push: Vec<String>, cli: PathBuf, create: Vec<String> },
     /// `lane`: the home folder and the lane's folder, when the request is a lane's (its tip is read again before the merge); none
     /// for a request of the project's that no lane of the app's made (item 100), which is bound to the head commit shown alone.
-    Merge { source: Source, cli: PathBuf, view: Vec<String>, lane: Option<(PathBuf, PathBuf)>, branch: String, base: String, head: String, number: u64, url: String, merge: Vec<String> },
+    /// `mark`: the owner's view's, when the merge was asked from it (item 251h): the read just before the merge applies the owner's
+    /// rule too, and finds the mark's head and update time again.
+    Merge { source: Source, cli: PathBuf, view: Vec<String>, lane: Option<(PathBuf, PathBuf)>, branch: String, base: String, head: String, number: u64, url: String, merge: Vec<String>, mark: Option<Mark> },
     /// A new project's repository on GitHub (item 100b): the project's folder, and `gh repo create`'s argv.
     Repo { home: PathBuf, dir: PathBuf, cli: PathBuf, create: Vec<String> },
 }
@@ -382,21 +424,28 @@ pub struct Pull {
     /// The commits' headlines and bodies, oldest first (GitHub; GitLab's view lists none).
     pub commits: Vec<(String, String)>,
     pub url: String,
+    /// When the host last updated the request, as it wrote it (GitHub's `updatedAt`, asked for only with a [`Mark`]; GitLab's
+    /// `updated_at`), "" when it did not say. Compared with a mark's, never read as a time.
+    pub updated: String,
 }
 
 /// The fields `gh pr view` is asked for.
 const GH_VIEW: &str = "number,title,body,state,isDraft,mergeable,mergeStateStatus,headRefName,headRefOid,baseRefName,headRepositoryOwner,headRepository,isCrossRepository,commits,url";
+/// The fields a merge asked with a [`Mark`] adds (item 251h): the review decision and the head commit's checks, which the owner's
+/// rule reads, and the update time a mark may carry.
+const GH_VIEW_OWNER: &str = "reviewDecision,statusCheckRollup,updatedAt";
 
 /// The argv (after `gh` or `glab`) that reads pull request `number` of `repo`. A read: tasks.rs's view, with the fields a merge
-/// needs.
-pub fn view_argv(source: Source, repo: &str, number: u64) -> Result<Vec<String>, String> {
+/// needs, and with `owner` (a merge asked with a [`Mark`]) those the owner's rule reads too. GitLab's answer is the request's
+/// whole object either way.
+pub fn view_argv(source: Source, repo: &str, number: u64, owner: bool) -> Result<Vec<String>, String> {
     let repo = tasks::check_repo(source, repo)?;
     if number == 0 || number > 100_000_000 {
         return Err("bad_number".into());
     }
     let s = |x: &str| x.to_string();
     Ok(match source {
-        Source::Github => vec![s("pr"), s("view"), number.to_string(), s("--repo"), repo, s("--json"), s(GH_VIEW)],
+        Source::Github => vec![s("pr"), s("view"), number.to_string(), s("--repo"), repo, s("--json"), if owner { format!("{GH_VIEW},{GH_VIEW_OWNER}") } else { s(GH_VIEW) }],
         Source::Gitlab => vec![s("mr"), s("view"), number.to_string(), s("--repo"), repo, s("--output"), s("json")],
     })
 }
@@ -415,10 +464,51 @@ fn pr_text(v: &serde_json::Value, k: &str) -> String {
     t.trim_end().to_string()
 }
 
+/// Why the owner's rule refuses a GitHub request that today's rule lets merge, or none (item 251h; `docs/code-editor.md`, "How a
+/// request is known to be ready"). A field the answer lacks is unknown and refused (`unknown`), never read as none, and so is a
+/// review decision GitHub's schema does not list. An empty `reviewDecision` (GraphQL's null, which gh prints as "") is the host
+/// saying that no review rule gave a decision, and passes: a request still held for an approval is `BLOCKED`, which today's rule
+/// already refuses. Checks are counted as Tasks counts them (`tasks::gh_checks`: a skipped one passed). An empty list can only
+/// pass when the mark carries the same update time: if checks disappeared since the owner's view judged the request, it must
+/// judge it again. A failed check and asked changes are said before a wait, since they need someone to act.
+fn owner_refusal(v: &serde_json::Value, state: &str, mark: &Mark) -> Option<&'static str> {
+    let Some((checks, _)) = tasks::gh_checks(v) else { return Some("unknown") };
+    let decision = match v.get("reviewDecision") {
+        None => return Some("unknown"),
+        Some(serde_json::Value::Null) => String::new(),
+        Some(d) => match d.as_str() {
+            Some(d) => d.to_ascii_uppercase(),
+            None => return Some("unknown"),
+        },
+    };
+    if !matches!(decision.as_str(), "" | "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED") {
+        return Some("unknown");
+    }
+    if checks.failed > 0 {
+        Some("checks_failed")
+    } else if decision == "CHANGES_REQUESTED" {
+        Some("changes_requested")
+    } else if checks.pending > 0 {
+        Some("checks_pending")
+    } else if decision == "REVIEW_REQUIRED" {
+        Some("review_required")
+    } else if state == "UNSTABLE" {
+        // GitHub's word for a request mergeable with non-passing commit status that no listed check shows
+        Some("unstable")
+    } else if checks.total == 0 && mark.updated.as_deref().is_none_or(|t| v.get("updatedAt").and_then(serde_json::Value::as_str) != Some(t)) {
+        Some("changed")
+    } else {
+        None
+    }
+}
+
 /// A pull request out of the CLI's answer. GitHub's `mergeable` and `mergeStateStatus` are its GraphQL enums: it can merge now
 /// only when `mergeable` is `MERGEABLE` and the state is `CLEAN`, `HAS_HOOKS` or `UNSTABLE` (non-required checks failing); `BLOCKED`
-/// would make gh turn on auto-merge instead, so it is refused. GitLab's `detailed_merge_status` must be `mergeable`.
-pub fn read_pull(source: Source, out: &str) -> Result<Pull, String> {
+/// would make gh turn on auto-merge instead, so it is refused. GitLab's `detailed_merge_status` must be `mergeable`. With a
+/// [`Mark`] (whose view asked for the fields it reads), a GitHub request today's rule lets merge must also
+/// pass the owner's rule ([`owner_refusal`]); GitLab's is today's, since `detailed_merge_status` already says `mergeable` only for
+/// a request its project's rules let merge.
+pub fn read_pull(source: Source, out: &str, mark: Option<&Mark>) -> Result<Pull, String> {
     let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| "unread".to_string())?;
     if !v.is_object() {
         return Err("unread".into());
@@ -442,6 +532,8 @@ pub fn read_pull(source: Source, out: &str) -> Result<Pull, String> {
                 Some("blocked")
             } else if mergeable != "MERGEABLE" || !matches!(state.as_str(), "CLEAN" | "HAS_HOOKS" | "UNSTABLE") {
                 Some("checking")
+            } else if let Some(mark) = mark {
+                owner_refusal(&v, &state, mark)
             } else {
                 None
             };
@@ -468,6 +560,7 @@ pub fn read_pull(source: Source, out: &str) -> Result<Pull, String> {
                 from,
                 commits,
                 url,
+                updated: word("updatedAt"),
             }
         }
         Source::Gitlab => {
@@ -504,6 +597,7 @@ pub fn read_pull(source: Source, out: &str) -> Result<Pull, String> {
                 from: String::new(),
                 commits: vec![],
                 url: tasks::web_url(&word("web_url")),
+                updated: word("updated_at"),
             }
         }
     };
@@ -593,14 +687,14 @@ fn lane_holds(l: &Lane, head: &str) -> Result<(), String> {
 }
 
 /// Pull request `number` of `repo`, read now for a merge's ask: the view's argv (kept in the plan to read it again) and what it
-/// answered.
-fn read_for_merge(source: Source, repo: &str, cli: &Path, number: u64) -> Result<(Vec<String>, Pull), String> {
-    let view = view_argv(source, repo, number)?;
+/// answered, by the owner's rule too when the merge was asked with a [`Mark`].
+fn read_for_merge(source: Source, repo: &str, cli: &Path, number: u64, mark: Option<&Mark>) -> Result<(Vec<String>, Pull), String> {
+    let view = view_argv(source, repo, number, mark.is_some())?;
     let ran = tasks::run_env_for(cli, &view, true, &[], &[], CLI_LIMIT)?;
     if ran.code != Some(0) {
         return Err(tasks::error_line(&ran.err));
     }
-    let p = read_pull(source, &ran.out)?;
+    let p = read_pull(source, &ran.out, mark)?;
     Ok((view, p))
 }
 
@@ -744,9 +838,24 @@ impl Ledger {
     /// `credits`: the person turned on Remove agent credits when merging, so the proposed message has the recognised agent credit
     /// lines taken out (credits.rs), every human co-author kept. The ask shows the message after that, which is the message sent.
     pub fn ask_merge(&self, home: &Path, worktree: &str, number: u64, method: &str, credits: bool) -> Result<Ask, String> {
+        self.ask_merge_with(home, worktree, number, method, credits, None)
+    }
+
+    /// [`Ledger::ask_merge`], asked from the owner's view when `mark` is given (item 251h): the read also applies the owner's rule
+    /// (`cannot_merge:<why>`), the ask is refused for a head or an update time other than the mark's (`changed`, so the owner's view
+    /// reads again and waits as for any new head) and for a rebase on GitLab (`owner_rebase`), and the mark is kept in the plan, so
+    /// the read just before a Yes merges applies the same rule and finds both again. A mark the shell cannot read is `bad_mark`.
+    /// Without a mark it is [`Ledger::ask_merge`] exactly.
+    pub fn ask_merge_with(&self, home: &Path, worktree: &str, number: u64, method: &str, credits: bool, mark: Option<&Mark>) -> Result<Ask, String> {
         let method = Method::parse(method)?;
+        let mark = mark.map(Mark::checked).transpose()?;
         let l = self.lane(home, worktree)?;
-        let (view, p) = read_for_merge(l.source, &l.repo, &l.cli, number)?;
+        // glab's rebase takes no commit to match (`merge_argv`), so a push landing between the shell's last read and the host's
+        // merge would merge a head that never passed the owner's rule: never asked from the owner's view, and nothing is read
+        if mark.is_some() && l.source == Source::Gitlab && method == Method::Rebase {
+            return Err("owner_rebase".into());
+        }
+        let (view, p) = read_for_merge(l.source, &l.repo, &l.cli, number, mark)?;
         if p.number != number || p.head_branch != l.rec.branch {
             return Err("not_this_lane".into());
         }
@@ -754,13 +863,18 @@ impl Ledger {
         if !p.same_repo {
             return Err("other_repo".into());
         }
+        // the ask is bound to the head that passed the owner's rule, not to whichever head the shell reads when a push lands
+        // between the button and the ask, nor to a head that went from A to B and back to A in between (its update time moved)
+        if mark.is_some_and(|m| !m.holds(&p)) || p.cannot.as_deref() == Some("changed") {
+            return Err("changed".into());
+        }
         if let Some(why) = &p.cannot {
             return Err(format!("cannot_merge:{why}"));
         }
         // what merges is the lane's own work, all of it: the pull request's head is the lane's tip here and as this Mac pushed it
         lane_holds(&l, &p.head)?;
         let lane = Some((home.to_path_buf(), l.wt.clone()));
-        self.merge_ask(l.source, l.repo, l.remote, &l.cli, view, p, method, credits, lane)
+        self.merge_ask(l.source, l.repo, l.remote, &l.cli, view, p, method, credits, lane, mark.cloned())
     }
 
     /// Asks to merge request `number` of `repo`, a project's of the person's, from the Pull requests list (item 100), with
@@ -795,7 +909,7 @@ impl Ledger {
         if !signed {
             return Err("not_signed_in".into());
         }
-        let (view, p) = read_for_merge(source, &repo, &cli, number)?;
+        let (view, p) = read_for_merge(source, &repo, &cli, number, None)?;
         if p.number != number {
             return Err("unread".into());
         }
@@ -823,13 +937,14 @@ impl Ledger {
             return Err("method_not_allowed".into());
         }
         let remote = Git::new(home).ok().and_then(|g| remote_name(&g, dir)).unwrap_or_default();
-        self.merge_ask(source, repo, remote, &cli, view, p, method, credits, None)
+        self.merge_ask(source, repo, remote, &cli, view, p, method, credits, None, None)
     }
 
     /// The ask both Merges make once the request was read and checked: the message as GitHub or GitLab would write it, with the
-    /// recognised agent credit lines taken out when `credits`, the merge's argv bound to the head commit shown, and the plan kept.
+    /// recognised agent credit lines taken out when `credits`, the merge's argv bound to the head commit shown, and the plan kept,
+    /// with the owner's view's `mark` when it asked.
     #[allow(clippy::too_many_arguments)]
-    fn merge_ask(&self, source: Source, repo: String, remote: String, cli: &Path, view: Vec<String>, p: Pull, method: Method, credits: bool, lane: Option<(PathBuf, PathBuf)>) -> Result<Ask, String> {
+    fn merge_ask(&self, source: Source, repo: String, remote: String, cli: &Path, view: Vec<String>, p: Pull, method: Method, credits: bool, lane: Option<(PathBuf, PathBuf)>, mark: Option<Mark>) -> Result<Ask, String> {
         let number = p.number;
         let (subject, mut message) = message_for(source, method, &repo, &p);
         let mut dropped = 0;
@@ -851,6 +966,7 @@ impl Ledger {
             number,
             url: p.url.clone(),
             merge,
+            mark,
         };
         let id = self.keep(plan);
         let from = if p.from.is_empty() { repo.clone() } else { p.from.clone() };
@@ -974,14 +1090,20 @@ fn run(_settled: Settled, plan: &Plan) -> Done {
                 Err(e) => Done::failed("create", tasks::error_line(&e), true),
             }
         }
-        Plan::Merge { source, cli, view, lane, branch, base, head, number, url, merge } => {
+        Plan::Merge { source, cli, view, lane, branch, base, head, number, url, merge, mark } => {
             // the pull request is read again: still this repository's own branch, still open and able to merge, still at the
-            // commit the person saw, and still into the base the ask named (a retarget would merge into a branch it never named)
-            let now = tasks::run_env_for(cli, view, true, &[], &[], CLI_LIMIT).ok().filter(|r| r.code == Some(0)).and_then(|r| read_pull(*source, &r.out).ok());
-            match now {
-                Some(p) if p.head == *head && p.cannot.is_none() && p.base == *base && p.same_repo && p.head_branch == *branch => {}
-                Some(_) => return Done::failed("check", "changed".into(), false),
-                None => return Done::failed("check", "unread".into(), false),
+            // commit the person saw, and still into the base the ask named (a retarget would merge into a branch it never named);
+            // with the owner's mark, by the owner's rule too, and still at the mark's update time where it has one
+            let now = tasks::run_env_for(cli, view, true, &[], &[], CLI_LIMIT).ok().filter(|r| r.code == Some(0)).and_then(|r| read_pull(*source, &r.out, mark.as_ref()).ok());
+            let Some(p) = now else { return Done::failed("check", "unread".into(), false) };
+            let same = p.head == *head && p.base == *base && p.same_repo && p.head_branch == *branch && mark.as_ref().is_none_or(|m| m.holds(&p));
+            if !same || p.cannot.is_some() {
+                // one word for any change, as before; the owner's view hears which rule stopped a request that is the same one
+                let why = match (&p.cannot, mark) {
+                    (Some(why), Some(_)) if same && why != "changed" => format!("cannot_merge:{why}"),
+                    _ => "changed".into(),
+                };
+                return Done::failed("check", why, false);
             }
             // and the lane, when it is a lane's: a commit made since the ask would be left out of what merges
             if let Some((home, dir)) = lane {
@@ -1492,7 +1614,7 @@ pub(crate) mod tests {
     fn reads_what_gitlab_says_of_a_merge_request() {
         let head = "d".repeat(40);
         let v = |status: &str| serde_json::json!({"iid": 4, "title": "Add QR", "description": "Draws it", "state": "opened", "draft": false, "detailed_merge_status": status, "source_branch": "kit/qr", "target_branch": "main", "sha": head, "web_url": "https://gitlab.com/g/p/-/merge_requests/4"}).to_string();
-        let p = read_pull(Source::Gitlab, &v("mergeable")).unwrap();
+        let p = read_pull(Source::Gitlab, &v("mergeable"), None).unwrap();
         assert_eq!((p.number, p.cannot.clone(), p.head_branch.as_str(), p.base.as_str()), (4, None, "kit/qr", "main"));
         // its own project's branch only when the answer says both projects and they are one
         assert!(!p.same_repo, "no project ids: not taken as its own");
@@ -1500,18 +1622,18 @@ pub(crate) mod tests {
             let mut o: serde_json::Value = serde_json::from_str(&v("mergeable")).unwrap();
             o["source_project_id"] = src;
             o["target_project_id"] = dst;
-            read_pull(Source::Gitlab, &o.to_string()).unwrap().same_repo
+            read_pull(Source::Gitlab, &o.to_string(), None).unwrap().same_repo
         };
         assert!(with(serde_json::json!(15), serde_json::json!(15)));
         assert!(!with(serde_json::json!(2), serde_json::json!(3)));
         assert!(!with(serde_json::json!("15"), serde_json::json!(15)));
         for (status, why) in [("conflict", "conflicts"), ("need_rebase", "behind"), ("ci_must_pass", "blocked"), ("not_approved", "blocked"), ("checking", "checking"), ("draft_status", "draft")] {
-            assert_eq!(read_pull(Source::Gitlab, &v(status)).unwrap().cannot.as_deref(), Some(why), "{status}");
+            assert_eq!(read_pull(Source::Gitlab, &v(status), None).unwrap().cannot.as_deref(), Some(why), "{status}");
         }
         let (subject, body) = message_for(Source::Gitlab, Method::Merge, "g/p", &p);
         assert_eq!((subject.as_str(), body.as_str()), ("Merge branch 'kit/qr' into 'main'", "Add QR\n\nDraws it\n\nSee merge request g/p!4"));
         for bad in ["", "[]", "{}", r#"{"iid":4,"sha":"x","source_branch":"kit/qr","target_branch":"main"}"#] {
-            assert!(read_pull(Source::Gitlab, bad).is_err(), "{bad}");
+            assert!(read_pull(Source::Gitlab, bad, None).is_err(), "{bad}");
         }
     }
 
@@ -1524,7 +1646,7 @@ pub(crate) mod tests {
             for (k, val) in over.as_object().cloned().unwrap_or_default() {
                 v[k] = val;
             }
-            let p = read_pull(Source::Github, &v.to_string()).unwrap();
+            let p = read_pull(Source::Github, &v.to_string(), None).unwrap();
             (p.from, p.same_repo)
         };
         // the host's own names, in any letter case
@@ -1652,6 +1774,283 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(home);
     }
 
+    /// The update times the owner's tests read: the one the app judged on, and a later one.
+    const T1: &str = "2026-12-03T10:00:00Z";
+    const T2: &str = "2026-12-03T10:07:00Z";
+
+    /// One row of `statusCheckRollup` as gh prints it: a check run that ended with `conclusion`, or one still running ("").
+    fn check(conclusion: &str) -> serde_json::Value {
+        if conclusion.is_empty() {
+            serde_json::json!({"__typename": "CheckRun", "name": "test", "status": "IN_PROGRESS", "conclusion": ""})
+        } else {
+            serde_json::json!({"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": conclusion})
+        }
+    }
+
+    /// [`gh_view`] with what the owner's rule reads (item 251h): checks that passed (one skipped), no review decision, and the
+    /// update time `T1`. `over` changes any of it, and each field of `gone` is taken out of the answer.
+    fn owner_view(home: &Path, head: &str, over: serde_json::Value, gone: &[&str]) {
+        let mut v = gh_view(home, head, serde_json::json!({"reviewDecision": "", "statusCheckRollup": [check("SUCCESS"), check("SKIPPED")], "updatedAt": T1}));
+        for (k, val) in over.as_object().cloned().unwrap_or_default() {
+            v[k] = val;
+        }
+        for k in gone {
+            v.as_object_mut().unwrap().remove(*k);
+        }
+        fs::write(home.join("gh-view.json"), v.to_string()).unwrap();
+    }
+
+    fn mark(head: &str, updated: Option<&str>) -> Mark {
+        Mark { head: head.into(), updated: updated.map(str::to_string) }
+    }
+
+    /// Each answer the owner's rule refuses and today's rule lets merge, the fields taken out of it, and the word the card says.
+    fn owner_refused() -> Vec<(serde_json::Value, Vec<&'static str>, &'static str)> {
+        vec![
+            (serde_json::json!({"statusCheckRollup": []}), vec![], "changed"),
+            (serde_json::json!({"mergeStateStatus": "UNSTABLE"}), vec![], "cannot_merge:unstable"),
+            (serde_json::json!({"statusCheckRollup": [check("SUCCESS"), check("FAILURE")]}), vec![], "cannot_merge:checks_failed"),
+            (serde_json::json!({"statusCheckRollup": [check("SUCCESS"), check("")]}), vec![], "cannot_merge:checks_pending"),
+            (serde_json::json!({"reviewDecision": "CHANGES_REQUESTED"}), vec![], "cannot_merge:changes_requested"),
+            (serde_json::json!({"reviewDecision": "REVIEW_REQUIRED"}), vec![], "cannot_merge:review_required"),
+            (serde_json::json!({}), vec!["reviewDecision"], "cannot_merge:unknown"),
+            (serde_json::json!({}), vec!["statusCheckRollup"], "cannot_merge:unknown"),
+            (serde_json::json!({"statusCheckRollup": null}), vec![], "cannot_merge:unknown"),
+        ]
+    }
+
+    #[test]
+    fn under_the_mark_each_refusal_of_the_owner_s_rule_stops_the_ask_and_the_yes_and_without_it_the_same_request_merges() {
+        let Some((home, _, _, made, head)) = pushed_lane_with_work("review-owner-rule") else { return };
+        let l = ledger(&home);
+        let m = mark(&head, None);
+        for (i, (over, gone, why)) in owner_refused().into_iter().enumerate() {
+            let case = format!("{over} without {gone:?}");
+            // at the ask: refused with its own word, and nothing is kept to be settled
+            owner_view(&home, &head, over.clone(), &gone);
+            let kept = l.entries.lock().unwrap().len();
+            assert_eq!(l.ask_merge_with(&home, &made.worktree, 7, "merge", false, Some(&m)), Err(why.to_string()), "{case}");
+            assert_eq!(l.entries.lock().unwrap().len(), kept, "{case}");
+            // at the Yes: a request that passed when its ask was opened and fails after it is refused, and nothing merges
+            owner_view(&home, &head, serde_json::json!({}), &[]);
+            let ask = l.ask_merge_with(&home, &made.worktree, 7, "squash", false, Some(&m)).unwrap();
+            owner_view(&home, &head, over.clone(), &gone);
+            assert_eq!(l.settle(&ask.id, true).unwrap(), Done::failed("check", why.into(), false), "{case}");
+            assert_eq!(writes(&home, "gh").len(), i, "{case}");
+            // the same request without the mark is read exactly as today: asked, and merged at the Yes
+            let today = l.ask_merge(&home, &made.worktree, 7, "squash", false).unwrap();
+            assert_eq!(l.settle(&today.id, true).unwrap().outcome, "merged", "{case}");
+            assert_eq!(writes(&home, "gh").len(), i + 1, "{case}");
+        }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn under_the_mark_no_review_decision_passes_with_clean_and_not_with_blocked_and_no_checks_pass_at_the_mark_s_head_and_time() {
+        let Some((home, _, _, made, head)) = pushed_lane_with_work("review-owner-empty") else { return };
+        let l = ledger(&home);
+        let asked = |m: &Mark| l.ask_merge_with(&home, &made.worktree, 7, "merge", false, Some(m));
+        // no review rule gave a decision (gh's "", GraphQL's null): asked, and merged at the Yes
+        for decision in [serde_json::json!(""), serde_json::Value::Null, serde_json::json!("APPROVED")] {
+            owner_view(&home, &head, serde_json::json!({"reviewDecision": decision}), &[]);
+            let ask = asked(&mark(&head, None)).unwrap();
+            assert_eq!(l.settle(&ask.id, true).unwrap().outcome, "merged", "{decision}");
+        }
+        // a request still held for an approval is BLOCKED, refused there as it is today, at the ask and at the Yes
+        owner_view(&home, &head, serde_json::json!({"mergeStateStatus": "BLOCKED"}), &[]);
+        assert_eq!(asked(&mark(&head, None)), Err("cannot_merge:blocked".into()));
+        owner_view(&home, &head, serde_json::json!({}), &[]);
+        let ask = asked(&mark(&head, None)).unwrap();
+        owner_view(&home, &head, serde_json::json!({"mergeStateStatus": "BLOCKED"}), &[]);
+        assert_eq!(l.settle(&ask.id, true).unwrap(), Done::failed("check", "cannot_merge:blocked".into(), false));
+        // GitHub's other word for a request that can merge with its checks passed
+        owner_view(&home, &head, serde_json::json!({"mergeStateStatus": "HAS_HOOKS"}), &[]);
+        assert!(asked(&mark(&head, None)).is_ok());
+        // a list of no checks, with the head and the update time the app judged it at: asked, and merged bound to that head
+        owner_view(&home, &head, serde_json::json!({"statusCheckRollup": []}), &[]);
+        let ask = asked(&mark(&head, Some(T1))).unwrap();
+        assert_eq!(l.settle(&ask.id, true).unwrap().outcome, "merged");
+        let last = writes(&home, "gh").pop().unwrap();
+        assert!(last.windows(2).any(|w| w[0] == "--match-head-commit" && w[1] == head), "{last:?}");
+        assert_eq!(writes(&home, "gh").len(), 4);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn under_the_mark_the_ask_and_the_yes_are_bound_to_the_mark_s_head_and_update_time() {
+        let Some((home, _, _, made, head)) = pushed_lane_with_work("review-owner-head") else { return };
+        let wt = PathBuf::from(&made.worktree);
+        let l = ledger(&home);
+        let asked = |m: &Mark| l.ask_merge_with(&home, &made.worktree, 7, "merge", false, Some(m));
+        let other = "b".repeat(40);
+        // another head than the one judged: refused at the ask, and at the Yes when it moves after the ask
+        owner_view(&home, &other, serde_json::json!({}), &[]);
+        assert_eq!(asked(&mark(&head, None)), Err("changed".into()));
+        owner_view(&home, &head, serde_json::json!({}), &[]);
+        let ask = asked(&mark(&head, None)).unwrap();
+        owner_view(&home, &other, serde_json::json!({}), &[]);
+        assert_eq!(l.settle(&ask.id, true).unwrap(), Done::failed("check", "changed".into(), false));
+        // a head that went from A to B and back to A: the mark's head, a later update time, refused at the ask
+        let no_checks = serde_json::json!({"statusCheckRollup": [], "updatedAt": T2});
+        owner_view(&home, &head, no_checks.clone(), &[]);
+        assert_eq!(asked(&mark(&head, Some(T1))), Err("changed".into()));
+        // and at the Yes: asked at the update time judged, read just before the merge at a later one
+        owner_view(&home, &head, serde_json::json!({"statusCheckRollup": []}), &[]);
+        let ask = asked(&mark(&head, Some(T1))).unwrap();
+        owner_view(&home, &head, no_checks, &[]);
+        assert_eq!(l.settle(&ask.id, true).unwrap(), Done::failed("check", "changed".into(), false));
+        // an answer that no longer says the update time is not the one judged either
+        owner_view(&home, &head, serde_json::json!({"statusCheckRollup": []}), &["updatedAt"]);
+        assert_eq!(asked(&mark(&head, Some(T1))), Err("changed".into()));
+        // a push between the button appearing and the ask opening: Kit committed and pushed, so the lane's tip here and as pushed
+        // is the request's new head, which today's rule asks for; under the mark nothing is asked
+        commit_in(&wt, "later.txt", "later\n");
+        sh(&wt, &["push", "-q", "origin", "refs/heads/kit/qr:refs/heads/kit/qr"]);
+        let pushed = sh(&wt, &["rev-parse", "HEAD"]);
+        owner_view(&home, &pushed, serde_json::json!({}), &[]);
+        let kept = l.entries.lock().unwrap().len();
+        assert_eq!(asked(&mark(&head, None)), Err("changed".into()));
+        assert_eq!(l.entries.lock().unwrap().len(), kept);
+        assert_eq!(l.ask_merge(&home, &made.worktree, 7, "merge", false).map(|a| a.head), Ok(pushed));
+        assert!(writes(&home, "gh").is_empty(), "{:?}", writes(&home, "gh"));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_mark_the_shell_cannot_read_is_refused_before_anything_is_asked() {
+        let Some((home, _, _, made, head)) = pushed_lane_with_work("review-owner-bad") else { return };
+        let l = ledger(&home);
+        owner_view(&home, &head, serde_json::json!({}), &[]);
+        for bad in [mark("not-a-commit", None), mark("", None), mark(&head, Some("")), mark(&head, Some("2026-12-03 10:00")), mark(&head, Some(&"9".repeat(65)))] {
+            assert_eq!(l.ask_merge_with(&home, &made.worktree, 7, "merge", false, Some(&bad)), Err("bad_mark".into()), "{bad:?}");
+        }
+        // not even whether gh is signed in
+        assert!(calls(&home, "gh").is_empty(), "{:?}", calls(&home, "gh"));
+        // the page's own shape: the update time only when the app judged on an empty list
+        let sent: Mark = serde_json::from_str(&format!(r#"{{"head":"{head}"}}"#)).unwrap();
+        assert_eq!(sent, mark(&head, None));
+        let sent: Mark = serde_json::from_str(&format!(r#"{{"head":"{head}","updated":"{T1}"}}"#)).unwrap();
+        assert_eq!(sent, mark(&head, Some(T1)));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_owner_s_reads_ask_for_the_fields_its_rule_reads_and_today_s_reads_for_none_of_them() {
+        let Some((home, _, _, made, head)) = pushed_lane_with_work("review-owner-fields") else { return };
+        let l = ledger(&home);
+        let views = || calls(&home, "gh").into_iter().filter(|c| c.len() > 1 && c[1] == "view").map(|c| c.last().cloned().unwrap_or_default()).collect::<Vec<_>>();
+        owner_view(&home, &head, serde_json::json!({}), &[]);
+        let ask = l.ask_merge_with(&home, &made.worktree, 7, "merge", false, Some(&mark(&head, None))).unwrap();
+        l.settle(&ask.id, true).unwrap();
+        // the ask's read and the read just before the merge, each with the owner's fields
+        let owner = format!("{GH_VIEW},reviewDecision,statusCheckRollup,updatedAt");
+        assert_eq!(views(), vec![owner.clone(), owner.clone()]);
+        let ask = l.ask_merge(&home, &made.worktree, 7, "merge", false).unwrap();
+        l.settle(&ask.id, true).unwrap();
+        assert_eq!(views(), vec![owner.clone(), owner, GH_VIEW.to_string(), GH_VIEW.to_string()]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn reads_a_github_request_by_the_owner_s_rule_only_when_asked_to() {
+        let head = "a".repeat(40);
+        let owner_mark = mark(&head, None);
+        let read = |over: serde_json::Value, owner: bool| {
+            let mut v = serde_json::json!({"number": 7, "title": "t", "state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefName": "kit/qr", "headRefOid": head, "baseRefName": "main",
+                "headRepositoryOwner": {"login": "o"}, "headRepository": {"name": "r", "nameWithOwner": "o/r"}, "isCrossRepository": false, "url": "https://github.com/o/r/pull/7",
+                "reviewDecision": "", "statusCheckRollup": [check("SUCCESS")], "updatedAt": T1});
+            for (k, val) in over.as_object().cloned().unwrap_or_default() {
+                v[k] = val;
+            }
+            read_pull(Source::Github, &v.to_string(), owner.then_some(&owner_mark)).unwrap()
+        };
+        assert_eq!(read(serde_json::json!({}), true).updated, T1);
+        // a commit status counts as Tasks counts it: an error failed, a pending one waits, a success passed
+        let status = |state: &str| serde_json::json!({"statusCheckRollup": [{"__typename": "StatusContext", "context": "ci/build", "state": state}]});
+        assert_eq!(read(status("ERROR"), true).cannot.as_deref(), Some("checks_failed"));
+        assert_eq!(read(status("PENDING"), true).cannot.as_deref(), Some("checks_pending"));
+        assert_eq!(read(status("SUCCESS"), true).cannot, None);
+        // a skipped or neutral run passed; a run that ended any other way failed, a queued one waits
+        assert_eq!(read(serde_json::json!({"statusCheckRollup": [check("SKIPPED"), check("NEUTRAL")]}), true).cannot, None);
+        assert_eq!(read(serde_json::json!({"statusCheckRollup": [check("TIMED_OUT")]}), true).cannot.as_deref(), Some("checks_failed"));
+        assert_eq!(read(serde_json::json!({"statusCheckRollup": [{"__typename": "CheckRun", "name": "x", "status": "QUEUED"}]}), true).cannot.as_deref(), Some("checks_pending"));
+        // a failed check and asked changes are said before a wait, and a wait before UNSTABLE
+        let both = serde_json::json!({"statusCheckRollup": [check(""), check("FAILURE")], "reviewDecision": "CHANGES_REQUESTED", "mergeStateStatus": "UNSTABLE"});
+        assert_eq!(read(both, true).cannot.as_deref(), Some("checks_failed"));
+        let asked = serde_json::json!({"statusCheckRollup": [check("")], "reviewDecision": "CHANGES_REQUESTED"});
+        assert_eq!(read(asked, true).cannot.as_deref(), Some("changes_requested"));
+        let waits = serde_json::json!({"statusCheckRollup": [check("")], "mergeStateStatus": "UNSTABLE"});
+        assert_eq!(read(waits, true).cannot.as_deref(), Some("checks_pending"));
+        // a decision GitHub's schema does not list, or one that is not a word, is unknown
+        assert_eq!(read(serde_json::json!({"reviewDecision": "DISMISSED"}), true).cannot.as_deref(), Some("unknown"));
+        assert_eq!(read(serde_json::json!({"reviewDecision": 3}), true).cannot.as_deref(), Some("unknown"));
+        // today's rule refused before the owner's, as it is today
+        assert_eq!(read(serde_json::json!({"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED"}), true).cannot.as_deref(), Some("blocked"));
+        assert_eq!(read(serde_json::json!({"mergeable": "UNKNOWN"}), true).cannot.as_deref(), Some("checking"));
+        // without the mark none of it is read
+        for over in [status("ERROR"), serde_json::json!({"reviewDecision": "CHANGES_REQUESTED", "mergeStateStatus": "UNSTABLE"}), serde_json::json!({"reviewDecision": null, "statusCheckRollup": null})] {
+            assert_eq!(read(over.clone(), false).cannot, None, "{over}");
+        }
+    }
+
+    /// A lane of a project on `gitlab.com/g/p` (a stand-in, as [`github_origin`] stands in for GitHub), its branch pushed.
+    fn pushed_gitlab_lane(name: &str) -> Option<(PathBuf, lane::Made, String)> {
+        let (home, d) = repo(name)?;
+        let remotes = home.join("remotes");
+        let bare = remotes.join("g/p.git");
+        fs::create_dir_all(&bare).unwrap();
+        sh(&bare, &["init", "-q", "--bare"]);
+        sh(&bare, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        sh(&d, &["config", &format!("url.{}/.insteadOf", remotes.display()), "https://gitlab.com/"]);
+        sh(&d, &["remote", "add", "origin", "https://gitlab.com/g/p.git"]);
+        sh(&d, &["push", "-q", "-u", "origin", "main"]);
+        let made = lane::make(&home, &d, &names(&["kit/qr"])).unwrap();
+        let wt = PathBuf::from(&made.worktree);
+        commit_in(&wt, "qr.txt", "promptpay\n");
+        sh(&wt, &["push", "-q", "origin", "refs/heads/kit/qr:refs/heads/kit/qr"]);
+        let head = sh(&wt, &["rev-parse", "HEAD"]);
+        Some((home, made, head))
+    }
+
+    #[test]
+    fn under_the_mark_every_merge_command_carries_the_head_and_a_gitlab_rebase_is_never_asked() {
+        // GitHub: each method is bound to the head the owner's view judged
+        let Some((home, _, _, made, head)) = pushed_lane_with_work("review-owner-methods") else { return };
+        let l = ledger(&home);
+        owner_view(&home, &head, serde_json::json!({}), &[]);
+        for method in ["merge", "squash", "rebase"] {
+            let ask = l.ask_merge_with(&home, &made.worktree, 7, method, false, Some(&mark(&head, None))).unwrap();
+            assert_eq!(l.settle(&ask.id, true).unwrap().outcome, "merged", "{method}");
+            let sent = writes(&home, "gh").pop().unwrap();
+            assert!(sent.contains(&format!("--{method}")) && sent.windows(2).any(|w| w[0] == "--match-head-commit" && w[1] == head), "{sent:?}");
+        }
+        let _ = fs::remove_dir_all(home);
+
+        // GitLab: merge and squash are bound to it with --sha; a rebase, whose command takes no commit, is refused before anything
+        // is read, and is still asked without the mark
+        let Some((home, made, head)) = pushed_gitlab_lane("review-owner-gitlab") else { return };
+        let l = ledger(&home);
+        let view = serde_json::json!({"iid": 4, "title": "Add QR", "description": "Draws it", "state": "opened", "draft": false, "detailed_merge_status": "mergeable", "source_branch": "kit/qr", "target_branch": "main", "sha": head, "source_project_id": 3, "target_project_id": 3, "updated_at": "2026-12-03T10:00:00.000Z", "web_url": "https://gitlab.com/g/p/-/merge_requests/4"});
+        fs::write(home.join("glab-view.json"), view.to_string()).unwrap();
+        assert_eq!(l.ask_merge_with(&home, &made.worktree, 4, "rebase", false, Some(&mark(&head, None))), Err("owner_rebase".into()));
+        assert!(calls(&home, "glab").iter().all(|c| c[..2] == ["auth", "status"]), "{:?}", calls(&home, "glab"));
+        assert_eq!(l.ask_merge(&home, &made.worktree, 4, "rebase", false).map(|a| a.method), Ok("rebase".into()));
+        for method in ["merge", "squash"] {
+            let ask = l.ask_merge_with(&home, &made.worktree, 4, method, false, Some(&mark(&head, Some("2026-12-03T10:00:00.000Z")))).unwrap();
+            assert_eq!(l.settle(&ask.id, true).unwrap().outcome, "merged", "{method}");
+            let sent = writes(&home, "glab").pop().unwrap();
+            assert!(sent.windows(2).any(|w| w[0] == "--sha" && w[1] == head), "{sent:?}");
+        }
+        // GitLab's update time is the mark's too: a later one is a change
+        assert_eq!(l.ask_merge_with(&home, &made.worktree, 4, "merge", false, Some(&mark(&head, Some("2026-12-03T10:07:00.000Z")))), Err("changed".into()));
+        // and its own rule is today's: a request its project's rules hold is refused as before
+        let mut held = view;
+        held["detailed_merge_status"] = serde_json::json!("ci_still_running");
+        fs::write(home.join("glab-view.json"), held.to_string()).unwrap();
+        assert_eq!(l.ask_merge_with(&home, &made.worktree, 4, "merge", false, Some(&mark(&head, None))), Err("cannot_merge:blocked".into()));
+        let _ = fs::remove_dir_all(home);
+    }
+
     /// A home folder with a new project in it (item 100b), made as the page's New project makes one.
     fn new_project(name: &str) -> Option<(PathBuf, PathBuf)> {
         tasks::find("git")?;
@@ -1768,6 +2167,7 @@ pub(crate) mod tests {
         // `review::` as a path of its own, not the end of `preview::`
         let own = |i: usize| i == 0 || !lib[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
         let used: std::collections::BTreeSet<&str> = lib.match_indices("review::").filter(|(i, _)| own(*i)).map(|(i, _)| lib[i + 8..].split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("")).collect();
-        assert_eq!(used.into_iter().collect::<Vec<_>>(), vec!["Ask", "Done", "Draft", "Ledger"]);
+        // `Mark` is what the owner's view sends with a merge's ask (item 251h): words the shell checks, never a way to write
+        assert_eq!(used.into_iter().collect::<Vec<_>>(), vec!["Ask", "Done", "Draft", "Ledger", "Mark"]);
     }
 }
