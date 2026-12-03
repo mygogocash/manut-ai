@@ -1,7 +1,7 @@
 // Item 212's count of asks a person answered that Kit's dial would have answered alone: counted when the person's answer was taken,
 // never when the ask arrived, once per ask, and by what the dial's rules said of it when it arrived.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { KEEP, askReachedWithoutDial, personAnswered, resetDial } from "./dial";
+import { KEEP, KEEP_PER_CHAT, askReachedWithoutDial, personAnswered, replayEnded, resetDial } from "./dial";
 import { setMeasures, type DialVerdict } from "./shell";
 
 let told: DialVerdict[] = [];
@@ -63,13 +63,66 @@ describe("asks a person answered that the dial was never given", () => {
     expect(told).toEqual([]);
   });
 
-  it("keeps a bounded number of asks, the oldest going first, so a long replay cannot grow it without end", () => {
-    for (let i = 0; i < KEEP + 5; i++) askReachedWithoutDial("agent:1", `r${i}`, "allow");
-    personAnswered("agent:1", "r0");
-    personAnswered("agent:1", "r4");
+  it("keeps a bounded number of asks in all, the oldest going first, so replays cannot grow it without end", () => {
+    // nine chats of a full table each: 450 asks, and the 50 that arrived first (the first chat's) are the ones that go
+    for (let c = 0; c < 9; c++) for (let i = 0; i < KEEP_PER_CHAT; i++) askReachedWithoutDial(`agent:${c}`, `r${i}`, "allow");
+    personAnswered("agent:0", "r0");
+    personAnswered("agent:0", `r${KEEP_PER_CHAT - 1}`);
     expect(told).toEqual([]);
-    personAnswered("agent:1", "r5");
-    personAnswered("agent:1", `r${KEEP + 4}`);
+    personAnswered("agent:1", "r0");
+    personAnswered("agent:8", `r${KEEP_PER_CHAT - 1}`);
     expect(told).toEqual(["allow", "allow"]);
+    expect(9 * KEEP_PER_CHAT).toBeGreaterThan(KEEP);
+  });
+
+  it("keeps a bounded number of asks for one chat, so its long history never pushes out another chat's ask that waits", () => {
+    askReachedWithoutDial("agent:a", "waiting", "refuse");
+    // chat b replays far more than the whole table holds, all of it history
+    for (let i = 0; i < KEEP * 3; i++) askReachedWithoutDial("agent:b", `old${i}`, "allow");
+    // its own newest are the ones it keeps, and its oldest are gone
+    personAnswered("agent:b", "old0");
+    personAnswered("agent:b", `old${KEEP * 3 - KEEP_PER_CHAT - 1}`);
+    expect(told).toEqual([]);
+    personAnswered("agent:b", `old${KEEP * 3 - KEEP_PER_CHAT}`);
+    personAnswered("agent:b", `old${KEEP * 3 - 1}`);
+    expect(told).toEqual(["allow", "allow"]);
+    // and the ask of chat a that waited all along still counts when its answer is taken
+    personAnswered("agent:a", "waiting");
+    expect(told).toEqual(["allow", "allow", "refuse"]);
+  });
+});
+
+describe("what a replay's end lets go of", () => {
+  it("lets go of the asks that no longer wait, and only of the chat whose replay ended", () => {
+    for (const id of ["r1", "r2", "r3"]) askReachedWithoutDial("agent:1", id, "allow");
+    askReachedWithoutDial("agent:2", "r1", "refuse");
+    replayEnded("agent:1", (id) => id !== "r2");
+    // r1 and r3 were over, so an answer to either counts for nothing; r2 still waited; the other chat's r1 was not asked about
+    personAnswered("agent:1", "r1");
+    personAnswered("agent:1", "r3");
+    expect(told).toEqual([]);
+    personAnswered("agent:1", "r2");
+    personAnswered("agent:2", "r1");
+    expect(told).toEqual(["allow", "refuse"]);
+  });
+
+  it("asks about each ask of that chat once, and about no other chat's", () => {
+    askReachedWithoutDial("agent:1", "a", "allow");
+    askReachedWithoutDial("agent:1", "b", "allow");
+    askReachedWithoutDial("agent:2", "c", "allow");
+    const asked: string[] = [];
+    replayEnded("agent:1", (id) => {
+      asked.push(id);
+      return false;
+    });
+    expect(asked).toEqual(["a", "b"]);
+  });
+
+  it("leaves everything when the chat has nothing replayed, or when none is over", () => {
+    askReachedWithoutDial("agent:1", "a", "allow");
+    replayEnded("agent:9", () => true);
+    replayEnded("agent:1", () => false);
+    personAnswered("agent:1", "a");
+    expect(told).toEqual(["allow"]);
   });
 });

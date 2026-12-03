@@ -10,7 +10,7 @@ import { askOfItem, beforeBranchRead, dialVerdict, kitAnswer, kitAnswered, kitCa
 import { addRule, kitProjects, projectOf, resetKitProjects, setLevel, updateKitProjects } from "./project";
 import type { SavedKeys } from "./secrets";
 import { settleApproval } from "../chat/cards/respond";
-import { resetDial } from "../measures/dial";
+import { personAnswered, resetDial } from "../measures/dial";
 import { setMeasures, type DialVerdict } from "../measures/shell";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
@@ -706,6 +706,28 @@ describe("asks a person answered that the dial was never given (item 212)", () =
     const card = { id: "approval-t1", request_id: "t1" };
     expect(await settleApproval(s.store, s.key, card, "once", undefined, { from: "card" })).toBeNull();
     expect(await settleApproval(s.store, s.key, card, "once", "device-1", { from: "phone" })).not.toBeNull();
+    expect(counted).toEqual(["allow"]);
+  });
+
+  it("lets go of the asks a replay shows over when it ends, and keeps the one that still waits", async () => {
+    const s = await session();
+    const wait = () => new Promise((r) => setTimeout(r, 6));
+    // an ask of the turn the start began, which the history then ends (the person answered it before this start, and the agent's
+    // history keeps no word of that), and a later turn's ask that nobody has answered
+    await replayed(s, "old", "pnpm test");
+    s.emit({ event: "turn.end", outcome: "done", replay: true } as unknown as ChatEvent);
+    await wait();
+    s.emit({ event: "turn.start", replay: true } as unknown as ChatEvent);
+    await replayed(s, "new", "pnpm test");
+    s.emit({ event: "session.live" } as unknown as ChatEvent);
+    await tick();
+    // the chat still has both asks, and only the later one is open: the earlier one's turn is over
+    const asks = s.store.getState().chats[s.key]!.items.filter((i): i is ApprovalItem => i.kind === "approval");
+    expect(asks.map((i) => i.request_id)).toEqual(["old", "new"]);
+    // so an answer to the one whose turn ended counts for nothing, and the answer to the one that waits counts
+    personAnswered(s.key, "old");
+    expect(counted).toEqual([]);
+    expect(await settleApproval(s.store, s.key, { id: "approval-new", request_id: "new" }, "once", undefined, { from: "card" })).toBeNull();
     expect(counted).toEqual(["allow"]);
   });
 

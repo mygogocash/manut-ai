@@ -47,7 +47,7 @@ import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, dialVerdict, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
-import { askReachedWithoutDial } from "../measures/dial";
+import { askReachedWithoutDial, replayEnded } from "../measures/dial";
 import { chatContinues, chatSpoke } from "../measures/start";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
@@ -554,6 +554,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (got) askReachedWithoutDial(got.key, got.ask.request_id, dialVerdict(got.ask, got.ctx));
   };
 
+  /** Item 212: the replay of chat `id` is over, so its items say which of the asks it replayed still wait on the person. One that
+   *  was answered before this start (the agent's history keeps no word of that), withdrawn, expired or left behind by its turn
+   *  can never be answered now, and is let go of the count's table so that it never displaces an ask that waits. */
+  const noteReplayEnded = (id: string) => {
+    const key = keys.get(id);
+    if (!key) return;
+    const items = store().getState().chats[key]?.items ?? [];
+    replayEnded(key, (requestId) => {
+      const item = items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
+      return !item || !askOpen(items, item);
+    });
+  };
+
   /** What Kit's dial does with an ask from a coding session as it arrives (src/code/kitAsks.ts): when the project's
    *  level, a kept rule or the project's edge settles it, the answer to send through the ask's own card. */
   const kitAsk = (id: string, ev: ChatEvent): (() => Promise<unknown>) | null => {
@@ -674,6 +687,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     if (ev.event === "session.live") {
       proc.replaying = false;
+      noteReplayEnded(id);
       return;
     }
     if (proc.kept || ev.replay === true || typeof ev.daemon_event === "string") daemonAsks.observe(id, ev);
