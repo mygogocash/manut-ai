@@ -3152,9 +3152,23 @@ write a workflow, so a file runs only once the person has read it. Each card sho
 in full and in order (kept as written, line breaks included, never cut), the project's whole folder and the agent, with "Allow
 this workflow to run" under them. The panel is open by itself while the workflow is not allowed, and stays in the page, hidden,
 while closed. The press allows the text the card drew: what is kept is the SHA-256 of the file's exact text (`file.ts` `digest`)
-and the project's real path from the shell's check, in `localStorage` `manut.workflows.allowed` beside the other Settings
-choices, never in the workflows folder. When the folder holds anything else for that file by the time the press lands, nothing is
-kept. "Stop allowing" takes it back. A record that cannot be read, or an entry that is not exactly an allowance, allows nothing.
+and the project's real path from the shell's check, never in the workflows folder. When the folder holds anything else for that
+file by the time the press lands, nothing is kept. "Stop allowing" takes it back. A record that cannot be read, or an entry that
+is not exactly an allowance, allows nothing.
+
+**Where it is kept (item 235).** In the shell's own file, `~/.manut/workflow-allow.json` (`workflows.rs` `allowances`, `allow`,
+`disallow`; commands `workflows_allowed`, `workflows_allow`, `workflows_disallow`), beside the workflows folder, as item 145
+keeps lane scripts' allowances: written whole (beside it first, then moved over it), readable by this account only, never read or
+written through a link, at most 200 files, the oldest going first. Only the shell writes it, and only what it checked itself:
+Allow sends the file's name, the digest of the text the card drew and the project as the file names it, and the shell reads the
+file again, hashes it, checks the project and keeps its real path, so a script in the page can ask for an allowance but cannot
+write one of its own making. A run asks the shell for the record each time, after it holds its place; a record the shell cannot
+read allows nothing, and a damaged one allows nothing and is written anew at the next Allow. Before this item the page kept the
+record in its web storage (`localStorage` `manut.workflows.allowed`), which any script in the page writes as easily as the page
+does. What is found there is dropped unread, as the app starts and at each read of the folder, and every workflow waits to be
+allowed again; when it held an allowance, Settings › Workflows says once, above the list and until OK, why ("Manut AI now keeps
+what you allow where only the app itself can write it ..."), naming no workflow, since anything in the page could have written
+that record. Allow and Stop allowing say "The app could not save that. Try again." when the shell could not change its record.
 A new file, a renamed one, one that took another workflow's name (`0-x.json` sorting first makes the allowed file a duplicate,
 which runs neither) and one whose text changed in any way, a space included, are not allowed: Run now cannot be pressed, the card
 says "Not allowed to run yet ..." or "This workflow's file changed. Look at it again.", and the palette does not offer it. The
@@ -3168,6 +3182,15 @@ another disk than the one above), a folder that holds the home folder or the app
 or anything inside the app's own folder or a lane's folder. Each refusal is a short code the card says in words (`missing`,
 `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`); no answer, or one the page does not know, is `unchecked` and allows
 nothing. A project whose real path is not the one allowed does not run (`moved`).
+
+The lane is made only from the folder the run checked (item 235, `lane.rs` `Start::checked`): the page sends that real path with
+a workflow's lane, and the shell refuses the lane before git reads anything when the folder is not that one as the run's check
+finds it now, and again when git names another top folder. It adds the lane's folder with nothing checked out and then checks the
+project once more: the run's check must still answer the same real path, and the lane's folder must name that project's git
+folder (git writes the real path of the git folder it used into it, so a link swapped back already is seen too). Otherwise the
+folder and its branch are taken back from the repository git made them in, nothing of that repository is checked out or run in
+it, and the run is kept as skipped: "Its project folder was replaced by a link while its lane was being made, so nothing ran."
+(`swapped`).
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3301,11 +3324,15 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 
 ## Left for later (no owner needed)
 
-- From item 91 (Workflows): the allowance lives in the app's web storage on this computer, which a program of the person's can
-  reach as it can any of their files; the dial must ask before any agent writes under `~/.manut` or the app's own storage (named
-  in item 91's report). Between the run's check of the project and git making the lane, a folder swapped for a link would be read
-  by git as it is then: a link to a folder that is no repository makes no lane, so nothing runs, but a link to another repository
-  would make the lane from that one. On Windows a disk's top is known only as a drive's root (no mount check), untried.
+- From item 91 (Workflows): on Windows a disk's top is known only as a drive's root (no mount check), untried. Item 235 closed the
+  other two: the allowance is the shell's own file, and a workflow's project is checked again once git has made the lane's folder.
+  What stays (item 235): a program of the person's can write the shell's file as it can any of their files (the dial asks before
+  an agent writes under `~/.manut`), and a script in the page can still ask the shell to allow a file, though only as it is in the
+  folder and only with a project the shell's own check passes. Every look at the project is by its path, so what reads it by
+  its path after the last look is not covered: the project's own agent settings copied into the lane (`lane_config.rs`) come
+  from wherever the path leads by then (the lane's files do not: git checks them out through the lane's own git file). And git's
+  steps before the lane's folder is made (reading the commit, a start from the remote's fetch) run wherever the path leads then,
+  as any lane's do, though the lane is then refused.
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):
