@@ -2025,7 +2025,8 @@ mod tests {
     fn a_change_waits_for_another_copy_of_the_app_and_keeps_what_that_copy_wrote() {
         let f = fixture("across");
         save(&f.cx, &program("shop-db", vec![])).unwrap();
-        let other = std::fs::OpenOptions::new().read(true).write(true).open(dir(&f.home).join(LOCK)).unwrap();
+        // the other copy's own handle on the lock file (made here when the app's has not made it), as a second process has one
+        let other = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir(&f.home).join(LOCK)).unwrap();
         other.lock().unwrap();
         std::thread::scope(|s| {
             let waiting = s.spawn(|| save(&f.cx, &program("shop-crm", vec![])));
