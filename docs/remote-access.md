@@ -412,13 +412,15 @@ until the same switch as 241's, `APNS_ENABLED`, is on.
   shows, as `activity`, only while a phone it paired gave it activity tokens: within 15 seconds of a change, every 10
   minutes while work goes on, once when it is done, and at once when a phone hands it a new activity token (kept until
   a send goes, so a token that came while the relay was away is not lost). The relay takes 240 an hour, counting only
-  those that send a push (`activity_limit` past them, and nothing that count decided is kept), and keeps no count.
+  those that ask for a push (`activity_limit` past them: nothing is sent, and only what needs no push is kept), and
+  stores no count.
   Counts it refused, or whose push did not go out (`activity_failed`), count as not sent: the Mac holds its counts back
   five minutes and then sends those of then, so an end that did not reach the phone goes again.
 - **When the relay starts, updates and ends it** (`apps/api/src/live-activity.ts`, one `liveactivity` push to
   `<bundle id>.push-type.liveactivity` per device per count). Work beginning sends one `start` to the push-to-start
   token, with the alert Apple requires ("Buddy needs you" or "Buddy is working", looked up in the app's strings) and
-  `input-push-token`; until that activity's own token comes back through the Mac, no second start goes. Each later
+  `input-push-token`, showing the Mac's latest counts, which may have come while it waited for its provider token;
+  until that activity's own token comes back through the Mac, no second start goes. Each later
   count is an `update`, its stale date 15 minutes on; work ending is an `end`, leaving "Done" on the Lock Screen for 20
   minutes. Every push's stale date stays inside Apple's eight hours, an end's too, after which the relay is done with
   the token; the 20 minutes an ended activity stays on the Lock Screen may run past them. Unpairing the phone ends it at
@@ -426,39 +428,49 @@ until the same switch as 241's, `APNS_ENABLED`, is on.
   at its next `ready`. A start or an end APNs did not take, or that had no provider token, is taken back: the start no
   longer holds the next one back (nor does a start whose token was gone), and the end gives its token back for the
   Mac's next counts, to the same registration only, and only while no other activity came meanwhile, even one ended
-  since. A start or an update decided for a phone unpaired, switched off or registered anew while the relay waited for
+  since (a push-to-start token APNs said was gone is none). A start or an update decided for a phone unpaired, switched
+  off or registered anew while the relay waited for
   its provider token is not sent, nor an update to an activity the app has since replaced. Nor is a start once an
   activity token came meanwhile (an earlier start whose answer was lost went after all, or a failed end gave its token
-  back), once a later count said the work is done (unless one after it says work goes on), or once the app's
-  push-to-start token was replaced; such a start no longer holds the next one back. A start that went before the work
+  back), once a later count said the work is done, even one that also ended an activity or was past the hourly allowance
+  (unless one after it says work goes on), or once the app's push-to-start token was replaced; such a start no longer
+  holds the next one back. A start that went before the work
   ended keeps its hold, and the counts the Mac sends when its token comes end it. An end always goes, at once off the
   Lock Screen when the phone was unpaired meanwhile. An activity token the app takes away (it follows a newer activity
   whose token is still to come, or its activity ended or was dismissed) is kept but held from then, whether or not the
   app has a push-to-start token just then: no update goes to it and no other activity starts until a token comes or
   eight hours from then, so no second activity starts beside a newer one while that one can still run, a dismissed one
   does not come back, and a failed end of an older activity is not given back over it. A newer token is counted from
-  when it comes, not from the old one's start; settling a start never ends the hold. On iOS 17.0 and 17.1, where no
+  when it comes, not from the old one's start; settling a start never ends the hold. A new registration (another
+  device token or environment: the app installed again, or another build) keeps none of the old one's starts or holds,
+  since deleting the app ended its activities, only the tokens the relay is done with and the running activity's token
+  if the app hands it again. On iOS 17.0 and 17.1, where no
   push can start one, the app starts its own while it is open with the switch on, and the relay keeps it from then on.
 - **Known limit.** An activity the relay started gives its own token to the app in the background, and the app can pass
   it on only when it is next opened and unlocks its paired Macs with Face ID. Until then the relay cannot update that
   activity, and it goes out of date after 15 minutes. Unpairing ends only an activity whose token the relay has, and
   only if that end goes: one it never had a token for stays until it goes out of date and iOS ends it at eight hours.
   The relay writes what a push settles before sending it, so a push cut off by the relay's object stopping in between
-  (a deploy) stands as if it had gone: a lost start holds the next one back for up to eight hours.
+  (a deploy) stands as if it had gone: a lost start holds the next one back for up to eight hours. A start is told
+  apart from a later one by the second it was decided in, so two decided in one second could both go; that needs two
+  of the Mac's counts in that second, which its pacing rules out, and the app ends all but the activity it follows.
 - **Tested.** In workerd (`apps/api/test/relay-apns.test.ts`): the request's headers, topic, priority and expiry, every
   push body held to an allow-list of keys and words (a word inside an array refused too), the start, the updates, the
   end with its dismissal date, the eight-hour stale date of every push and the expiry, one start at a time, spent tokens
   refused, unpairing, 410, the hourly limit on a clock the test holds and the next hour's allowance, only counts that
-  send a push charged and nothing kept past the allowance, a start or an end that did not go taken back and the Mac
-  told, given back to the same registration only and not after a newer activity came, even one taken away since, and
+  ask for a push charged and only what needs no push kept past the allowance, a start showing the latest counts and an
+  end its own, a new registration keeping none of the old one's holds, a start or an end that did not go taken back
+  and the Mac told, given back to the same registration only and not after a newer activity came, even one taken away
+  since, but after a push-to-start token APNs said was gone, and
   nothing sent for a phone unpaired or registered anew while the provider token came but every end, and no second
   start while a newer activity's token is still to come, near the old activity's eight hours included, nor after a
   start's late failure, nor when the app hands no push-to-start token, nor once a lost start's token came, nor after
-  the work's end, a replaced push-to-start token or an end given back; through the real relay (`remote-phone.test.ts`)
+  the work's end (one that also ended an activity, or past the allowance, included), a replaced push-to-start token or
+  an end given back; through the real relay (`remote-phone.test.ts`)
   the tokens' road from a stand-in Swift side to the stand-in Apple. The Mac's `live.test.ts`, `push.test.ts`,
   `link.test.ts`, `serve.test.ts`; the client's `macNotify.test.ts`; the app's `nativePush.test.ts` and
-  `liveWords.test.ts`; PushCore's `swift test`, which also holds which tokens the app hands on. Mutation checks: 55,
-  each caught (49 on the relay and its body check, 3 on the Mac, 2 on the client, 1 on the app's token rules).
+  `liveWords.test.ts`; PushCore's `swift test`, which also holds which tokens the app hands on. Mutation checks: 74,
+  each caught (68 on the relay and its body check, 3 on the Mac, 2 on the client, 1 on the app's token rules).
   On the iPhone 18 Pro Simulator the app and its extension build and launch, and the tour shows the activity compact
   and expanded in the Dynamic Island.
 - **Only a real iPhone shows** the registration, the tokens, any push reaching the activity, the Lock Screen, and an

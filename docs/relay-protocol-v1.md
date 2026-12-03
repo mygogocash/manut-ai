@@ -324,8 +324,12 @@ The rules:
   Activity tokens (each absent or `null` for none, and otherwise by the same rule as `token`, or
   the relay answers `push_token` and keeps nothing; a value that is neither a string nor `null`
   closes the socket with 4400). They are kept beside the device token, belong to its environment
-  and go with it. An `activity` token the relay already ended, or that Apple said is gone, is not
-  taken again: the Mac hands back what it last knew at every `ready`. An `activity` of `null` where
+  and go with it. Another device token or environment for the device (the app installed again, or
+  another build) is a new registration: it keeps none of the old one's starts or holds below, since
+  deleting the app ended its activities, only the tokens the relay is done with and the running
+  activity's token if `activity` hands it again. An `activity` token the relay already ended, or
+  that Apple said is gone, is not taken again: the Mac hands back what it last knew at every
+  `ready`. An `activity` of `null` where
   the relay held a token keeps that token but holds it from then, with or without a `start` token
   (the app may give one again later): the relay sends it no update and starts no activity until an
   activity token comes or eight hours from then, since the app hands none while a newer activity's
@@ -348,21 +352,27 @@ The rules:
   hours, an end's too); an end adds `dismissal-date` (20 minutes on, which may fall past the eight
   hours), and a start adds `attributes-type` (`ManutActivityAttributes`), empty `attributes`,
   `input-push-token: 1` and an alert whose title is the fixed key `Buddy needs you` or `Buddy is
-  working`. Nothing else is ever in it. Only an `activity` that sends some push counts toward the
-  hour's allowance (section 9); past it the relay answers `error` with the code `activity_limit`,
-  sends nothing and keeps nothing that `activity` decided. A 410 has that token forgotten, and the
-  relay is done with it. Any answer but 200 or 410, or no provider token to send with, takes back
-  what the push settled: a start no longer holds the next one back, and an end gives its token back
-  unless another activity token came meanwhile (even one ended since) or the device was registered
-  anew. The relay then answers `error` with the code `activity_failed`, and the Mac sends its counts
-  again later (five minutes on, holding them back until then, as it does after `activity_limit`). A
-  start or an update decided for a device the Mac unpairs, switches off or registers anew before it
-  goes (the relay waits for its provider token), an update to an activity token the Mac took away
-  meanwhile, or a start once an activity token came meanwhile (an earlier start whose answer was
-  lost went after all, or a failed end gave its token back), once a later `activity` said the work
-  is done (unless one after it says work goes on), or once the app's push-to-start token was
-  replaced (Apple says a replaced one is not to be used), is not sent, and the Mac is not told; a
-  start not sent no longer holds the next one back. An end goes all the same. `revoke`
+  working`. Nothing else is ever in it. A start shows the Mac's latest counts, with their
+  `timestamp`, should newer ones come while it waits for its provider token: it is its activity's
+  only push until the app hands that activity's token on. An update and an end show the counts that
+  decided them. Only an `activity` that asks for a push counts toward the hour's allowance (section
+  9); past it the relay answers `error` with the code `activity_limit` and sends nothing, keeping
+  only what needs no push: an activity past its eight hours is done with, and when both counts are
+  zero a start still waiting to go is marked not to. A 410 has that token forgotten, and the relay
+  is done with it. Any answer but 200 or 410, or no provider token to send with, takes back what
+  the push settled: a start no longer holds the next one back, and an end gives its token back
+  unless another activity token came meanwhile (even one ended since; a push-to-start token Apple
+  said is gone is none) or the device was registered anew. The relay then answers `error` with
+  the code `activity_failed`, and the Mac sends its counts again later (five minutes on, holding
+  them back until then, as it does after `activity_limit`). A start or an update decided for a
+  device the Mac unpairs, switches off or registers anew before it goes (the relay waits for its
+  provider token), an update to an activity token the Mac took away meanwhile, or a start once an
+  activity token came meanwhile (an earlier start whose answer was lost went after all, or a failed
+  end gave its token back), once a later `activity` said the work is done, even one that also ended
+  an activity or was past the allowance (unless one after it says work goes on), or once the app's
+  push-to-start token was replaced (Apple says a replaced one is not to be used), is not sent, and
+  the Mac is not told; a start not sent no longer holds the next one back. An end goes all the
+  same. `revoke`
   ends a running activity at once (its `dismissal-date` in the past) after the device is
   forgotten, and so does an end decided just before it, whose token `revoke` found spent;
   an activity whose token the relay never had, or whose end does not go then, is not ended by it.
@@ -523,7 +533,7 @@ threat model's rows RT-1 and RT-2 and its section 6.
 | Phone sockets per Mac | 8 | A further phone's `hello` gets close 4429 |
 | Bytes per Mac per UTC day, counting every message the object receives on an authenticated socket, so a stranger who knows the host id cannot spend it | 1 GiB (1,073,741,824 bytes), counted approximately | Every phone socket closes with 4429, and each new phone's `hello` gets 4429 until the next UTC day. The Mac's socket stays open |
 | `push` messages sent on per Mac (item 78d) | 30 per clock hour, counted only for a `push` that names at least one device with a push address while the key is set, or since item 241 with an APNs token while APNs is on | `error` with the code `push_limit`, and nothing is sent |
-| `activity` messages sent on per Mac (item 242) | 240 per clock hour, counted only for an `activity` that sends some push: APNs is on and some device's Live Activity tokens ask for a start, an update or an end. The Mac sends one when its counts change, at most every 15 seconds, and again every ten minutes while work goes on | `error` with the code `activity_limit`, and nothing is sent or kept |
+| `activity` messages sent on per Mac (item 242) | 240 per clock hour, counted only for an `activity` that asks for a push: APNs is on and some device's Live Activity tokens ask for a start, an update or an end. The Mac sends one when its counts change, at most every 15 seconds, and again every ten minutes while work goes on | `error` with the code `activity_limit`; nothing is sent, and only what needs no push is kept (an activity past its eight hours done with, a waiting start marked not to go) |
 | `hook` messages per Mac (item 109a) | 30 per clock hour, counting every `hook` while webhooks are on, and every `confirm` or `revert` that reaches an address's object (items 109b, 109c), since each costs a call there; no `unhook`. A Mac sends a `hook` only when its person makes a GitHub address, gives one a new secret or pastes Stripe's, and a `confirm` or a `revert` once for each new secret, sent again only until the relay acknowledges it. So its person can make all 20 GitHub addresses in an hour (a `hook` each) and try some again, or 15 Stripe ones (a `hook` and a `confirm` each, when the secret is pasted); the rest wait for the next hour | A `hook` gets `error` with the code `hook_failed`, naming the address, and its object is not asked. The Mac's card says to try again, and after many tries to wait for the next hour (item 109b). A `confirm` or `revert` gets no answer, so the Mac sends it again at its next `ready` or on its timer, at most once an hour after the first hour (item 109c); the object meanwhile goes on taking the secret before |
 | Mac socket upgrades | 10 per 60 seconds per source group | 429 |
 | Phone socket upgrades | 60 per 60 seconds per source group | 429 |
@@ -607,8 +617,9 @@ with its token hash, since item 78d its push address, `webPush`, since item 241 
 and environment, `pushToken` and `pushEnv`, and since item 242 its Live Activity tokens, `liveStart`
 and `liveToken`, when that activity began, `liveSince`, when the relay decided a start whose
 activity's token has not come, `livePushed`, when an `activity` said the work was done while that
-start waited, `liveDone`, when the Mac took the activity token away, `liveHeld`, and the last four
-tokens the relay is done with, `liveSpent`), `status`,
+start waited, `liveDone`, when the Mac took the activity token away, `liveHeld`, the last four
+tokens the relay is done with, `liveSpent`, and the last activity token it was done with,
+`liveEnded`), `status`,
 `lastHostSeen`,
 `usage:<YYYY-MM-DD>` and, since item 78d, `pushes` (the clock hour and how many `push` messages it
 sent on in it); since item 109, `hooks` (each webhook address's id and kind, never its secret, since item 109a
