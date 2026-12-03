@@ -1872,7 +1872,9 @@ another's files or the developer's folder.
   it uses and why. A remote branch gets a same-named local branch tracking it, made without its upstream and given it once
   the lane is made (`lane.rs` `follow`, item 235): a try git refuses has its branch taken back by its ref alone, which would
   leave an upstream behind for a later branch of that name, and a lane whose upstream cannot be set is taken back as one whose
-  checkout failed. An existing local branch is never reset or
+  checkout failed. git writes the upstream's settings one at a time and stops at one whose lock another git holds, so a try
+  that fails puts back each setting it changed as it was before (`put_back_upstream`, CodeRabbit on #280), as far as git
+  lets it write them then. An existing local branch is never reset or
   repointed: if it differs from the selected remote or tracks another ref, the start refuses with `branch_exists`. A busy
   local branch can instead be copied from the selected remote tip. Branch names are checked with git's
   `check-ref-format --branch`, with leading `-` and revision shorthand refused. New records use version 2 to accept these
@@ -3596,11 +3598,20 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   lane's folder.
   What stays (item 235): a program of the person's can write the shell's file as it can any of their files (the dial asks before
   an agent writes under `~/.manut`), and a script in the page can still ask the shell to allow a file, though only as it is in the
-  folder and only with a project the shell's own check passes. Every look at the project is by its path, so what reads it by
+  folder and only with a project the shell's own check passes. A confirmation the shell asked for itself would not change
+  that: the page can start the person's own shell in the terminal panel and type into it (`shell_start`, `session_write`),
+  which writes that file as easily, and Lane Scripts are allowed the same way (`lane_scripts_allow`; CodeRabbit on #280).
+  Every look at the project is by its path, so what reads it by
   its path after the last look is not covered: the project's own agent settings copied into the lane (`lane_config.rs`) come
   from wherever the path leads by then (the lane's files do not: git checks them out through the lane's own git file). And git's
   steps before the lane's folder is made (reading the commit, a start from the remote's fetch) run wherever the path leads then,
-  as any lane's do, though the lane is then refused. A refused lane git would not take back from a swapped-in repository is
+  as any lane's do, though the lane is then refused. Taking a lane's branch back is git runs by that path too (what uses the
+  branch, its deletion, whether it is gone; `take_back_branch`), so a folder swapped between them would split them across two
+  repositories: the deletion still takes only a branch of that name at the commit the lane started from, one with no commit
+  of its own, but a worktree of the other repository could then be on it (CodeRabbit on #280). git takes a repository only
+  by its path, and naming its git folder once would not help, as a swapped project folder leads that path elsewhere too. An
+  upstream setting git wrote for a remote branch's lane that cannot be put back after a failed try (the config's lock held
+  again) stays as the try left it. A refused lane git would not take back from a swapped-in repository is
   out of sight until that repository is open in the app: showing it with the project its run started from would put git work
   in a repository the person did not choose behind a list they did open. And its record is written before git runs and
   rewritten after (`record_made_in`): an app stopped in between, a folder whose repository git cannot name, or a rewrite

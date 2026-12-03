@@ -1601,13 +1601,60 @@ fn clear_copied_sparse_folders(git: &Git, wt: &Path) -> Result<(), String> {
 /// branch: `branch.<name>.remote` and `.merge`, and `.rebase` as `branch.autoSetupRebase` says (seen with git 2.54). git runs
 /// in the lane's folder, so they go to the repository the lane is in. Err is git's own line, without the advice git adds
 /// after it.
+///
+/// git writes those settings one at a time, each under its own lock of the config file, and stops at one it cannot lock
+/// (another git writing the config just then), keeping those it wrote before it (`branch.c`). The lane's branch then goes by
+/// its ref alone ([`take_back_branch`]), so they would stay for a later branch of that name, and `remote` with `merge` makes an
+/// upstream. A try that fails puts each setting back as it was before it ([`put_back_upstream`]), and one whose settings
+/// cannot be read first is not tried (CodeRabbit on #280).
 fn follow(git: &Git, wt: &Path, name: &str, upstream: &str) -> Result<(), String> {
+    let before = upstream_settings(git, wt, name).ok_or("git could not read the lane's branch settings")?;
     let to = format!("--set-upstream-to={upstream}");
     let ran = git.run(wt, &["-c", "advice.setUpstreamFailure=false", "branch", "--quiet", &to, "--", name])?;
     if ran.code == Some(0) {
-        Ok(())
-    } else {
-        Err(tasks::error_line(&ran.err))
+        return Ok(());
+    }
+    put_back_upstream(git, wt, name, &before);
+    Err(tasks::error_line(&ran.err))
+}
+
+/// The settings git writes for a branch's upstream ([`follow`]), in the order they are put back ([`put_back_upstream`]):
+/// `remote` first, as no `merge` makes an upstream without it.
+const UPSTREAM_KEYS: [&str; 3] = ["remote", "merge", "rebase"];
+
+/// Item 235: the values the repository's own config file holds for each of branch `name`'s [`UPSTREAM_KEYS`], as git keeps
+/// them (`config --local --get-all`): that file is the one git writes them to, and it is read without the files it includes
+/// or any other, whose values are not its own to write back. None when git cannot read them.
+fn upstream_settings(git: &Git, wt: &Path, name: &str) -> Option<Vec<Vec<String>>> {
+    UPSTREAM_KEYS
+        .iter()
+        .map(|key| {
+            let ran = git.run(wt, &["config", "--local", "--null", "--get-all", &format!("branch.{name}.{key}")]).ok()?;
+            match ran.code {
+                Some(0) => Some(ran.out.split_terminator('\0').map(str::to_string).collect()),
+                // no such setting
+                Some(1) => Some(Vec::new()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Item 235: puts branch `name`'s upstream settings back as `before` held them ([`upstream_settings`]) after a try of
+/// [`follow`] that failed: each one the try changed gets its values as they were, or none, and the others are not written.
+/// Every one is written again when git cannot say how they are now. As much as git lets: a setting git cannot write now (its
+/// lock held again) stays as the try left it.
+fn put_back_upstream(git: &Git, wt: &Path, name: &str, before: &[Vec<String>]) {
+    let now = upstream_settings(git, wt, name);
+    for (i, key) in UPSTREAM_KEYS.iter().enumerate() {
+        if now.as_ref().is_some_and(|now| now[i] == before[i]) {
+            continue;
+        }
+        let key = format!("branch.{name}.{key}");
+        let _ = git.run(wt, &["config", "--local", "--unset-all", &key]);
+        for value in &before[i] {
+            let _ = git.run(wt, &["config", "--local", "--add", &key, value]);
+        }
     }
 }
 
@@ -3140,12 +3187,14 @@ pub(crate) mod tests {
     /// Item 235 (CodeRabbit on #280): a lane on a remote branch gets its upstream only once it is made. A folder that appears
     /// in its place as git makes it is refused after git made the branch, which is taken back by its ref alone; had the branch
     /// been made with its upstream (`--track`), that would stay in the repository's config for any later branch of the name to
-    /// follow. Nothing of the try stays, and the next lane on that remote branch follows it.
+    /// follow. Nothing of the try stays, and the next lane on that remote branch follows it, with every setting `--track` gives
+    /// (`rebase` too, as `branch.autoSetupRebase` says).
     #[test]
     fn a_remote_branchs_lane_that_git_refuses_leaves_no_upstream_behind() {
         let Some((home, d)) = repo("refused-upstream") else { return };
         with_origin(&home, &d);
         sh(&d, &["push", "-q", "origin", "main:feature"]);
+        sh(&d, &["config", "branch.autoSetupRebase", "always"]);
         let start = Start { source: Some(crate::lane_source::Source::Branch { branch: "feature".into(), remote: "origin".into() }), ..Start::default() };
         between::set(Some(Box::new(|step, wt| {
             if step == "branch-read" {
@@ -3161,6 +3210,54 @@ pub(crate) mod tests {
         let made = make_with(&home, &d, &names(&["kit/remote"]), &start).unwrap();
         assert_eq!(made.branch, "feature");
         assert_eq!(sh(Path::new(&made.worktree), &["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/feature");
+        assert_eq!(
+            sh(&d, &["config", "--local", "--get-regexp", r"^branch\.feature\."]),
+            "branch.feature.remote origin\nbranch.feature.merge refs/heads/feature\nbranch.feature.rebase true"
+        );
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): git writes a branch's upstream settings one at a time and stops at one whose lock another
+    /// git holds, keeping those it wrote. A failed [`follow`] puts each back as it was: what the try wrote goes, a value the
+    /// branch's name had before comes back, and nothing of the global config is written into the repository's. One whose
+    /// settings cannot be read first is not tried. A stand-in git writes `remote` and `merge` as git does and then fails as git
+    /// does then, with a global config that names a `merge` for the branch too.
+    #[cfg(unix)]
+    #[test]
+    fn an_upstream_git_set_only_in_part_is_put_back_as_it_was() {
+        let Some((home, d)) = repo("part-upstream") else { return };
+        with_origin(&home, &d);
+        sh(&d, &["push", "-q", "origin", "main:feature"]);
+        let wt = home.join("lane");
+        sh(&d, &["worktree", "add", "-q", "--no-track", "-b", "feature", wt.to_str().unwrap(), "refs/remotes/origin/feature"]);
+        let global = home.join("global.gitconfig");
+        fs::write(&global, "[branch \"feature\"]\n\tmerge = refs/heads/elsewhere\n").unwrap();
+        let unreadable = home.join("unreadable");
+        let mut git = Git::new(&home).unwrap();
+        let exe = home.join("git-stand-in");
+        let body = format!(
+            "#!/bin/sh\nexport GIT_CONFIG_GLOBAL='{global}'\ncase \"$*\" in\n*--get-all*) [ -e '{unreadable}' ] && exit 128;;\n\
+             *--set-upstream-to=*)\n  '{real}' -C \"$2\" config --local branch.feature.remote origin\n  \
+             '{real}' -C \"$2\" config --local branch.feature.merge refs/heads/feature\n  \
+             echo 'error: could not lock config file config: File exists' >&2\n  \
+             echo 'error: unable to write upstream branch configuration' >&2\n  exit 1;;\nesac\nexec '{real}' \"$@\"\n",
+            global = global.display(),
+            unreadable = unreadable.display(),
+            real = git.exe.display()
+        );
+        crate::test_programs::write_program(&exe, body, 0o700);
+        git.exe = exe;
+        let upstream = "refs/remotes/origin/feature";
+        let failed = Err("error: unable to write upstream branch configuration".to_string());
+        assert_eq!(follow(&git, &wt, "feature", upstream), failed);
+        sh_stopped(&d, &["config", "--local", "--get-regexp", r"^branch\.feature\."]);
+        // a value the name had before the try, as an earlier branch of it would leave
+        sh(&d, &["config", "--local", "branch.feature.remote", "upstream"]);
+        assert_eq!(follow(&git, &wt, "feature", upstream), failed);
+        assert_eq!(sh(&d, &["config", "--local", "--get-regexp", r"^branch\.feature\."]), "branch.feature.remote upstream");
+        fs::write(&unreadable, "").unwrap();
+        assert_eq!(follow(&git, &wt, "feature", upstream), Err("git could not read the lane's branch settings".to_string()));
+        assert_eq!(sh(&d, &["config", "--local", "--get-regexp", r"^branch\.feature\."]), "branch.feature.remote upstream");
         let _ = fs::remove_dir_all(home);
     }
 
