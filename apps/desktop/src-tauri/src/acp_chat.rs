@@ -2041,6 +2041,39 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(s(&end_of(vec![update("in_progress", json!({"rawOutput": {"output": "first"}})), update("completed", json!({"content": []}))]), "output"), "first");
     }
 
+    /// What a command call printed is kept between the call's updates, so a long output must not stay in memory whole until the
+    /// call ends: each copy is cut to the shell's last 64 KiB as it is kept, after the whole of it has been masked (a cut inside
+    /// a private key leaves lines that no masker can tell from other text), and the end carries what was kept.
+    #[test]
+    fn what_a_command_call_printed_is_kept_masked_and_cut_to_the_shells_tail() {
+        const TAIL: usize = 64 * 1024;
+        // made up: the base64 of a repeated "ABC", which is all that the lines of a key are to the masker
+        let body = ["QUJD".repeat(16), "REVG".repeat(16), "R0hJ".repeat(16)];
+        let key = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----", body.join("\n"));
+        // the lines after the key leave 150 bytes of the tail for the key's last lines, so a cut of the raw text falls inside its body
+        let last = "Tests  14 passed (14)\n";
+        let after = format!("{}{last}", "ok\n".repeat((TAIL - 150 - last.len()) / 3));
+        let said = format!("{}{key}\n{after}", "ok\n".repeat(TAIL));
+        let cut = &said[said.len() - TAIL..];
+        assert!(cut.contains(body[2].as_str()) && !cut.contains("BEGIN PRIVATE KEY"), "the cut must fall inside the key's body");
+        let printed = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "content": [{"type": "content", "content": {"type": "text", "text": said}}], "rawOutput": {"output": said}});
+        let mut a = opencode_turn();
+        opencode_command(&mut a, "pnpm test", printed);
+        let kept = &a.tools["c1"];
+        for copy in [&kept.content, &kept.raw] {
+            assert!(copy.len() <= TAIL && copy.len() > TAIL - 400, "{}", copy.len());
+            for line in &body {
+                assert!(!copy.contains(line.as_str()), "{line}");
+            }
+            assert!(copy.contains("••••") && !copy.contains("PRIVATE KEY"), "{}", copy.chars().take(200).collect::<String>());
+            assert!(copy.ends_with(&after));
+        }
+        // a status-only end then carries the kept copy, which is what the page reads
+        let events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}))).events;
+        let out = s(of(&events, "tool.end")[0], "output");
+        assert!(out.ends_with(&after) && !out.contains("PRIVATE KEY") && out.len() <= TAIL);
+    }
+
     /// A call the person denied has the end of a command even when no update of it ever gave its line: its step's start was
     /// titled `pnpm test` (the title stands in for a line when the call has no input to read it from), which the page reads as a
     /// test run, so only the end's `declined` keeps it from replacing the result the lane had. An allowed call of the same shape

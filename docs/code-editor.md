@@ -1380,7 +1380,9 @@ the words the shell sends back for a Deny, Codex from its own `declined` status,
 status the agent then reports: a call it calls `completed` after the Deny is its word against the answer it was sent, and the
 step ends as failed and no test run, so it cannot replace an earlier result; that holds for a call whose updates never gave its
 line as well (the step's start was titled with `pnpm test`, which the page reads as a test run), which then ends as a refused
-command with no line and no output. A command the agent stopped (`Command aborted`)
+command with no line and no output. The other order is not reconciled: an agent that reports a call finished while its card
+still waits has its end handed on then, and a Deny that comes after takes nothing back (the end has been read, and the run it
+reports did happen). A command the agent stopped (`Command aborted`)
 was not refused: it ends as a failed step with that line as its output. An ACP command whose reported exit code is not 0
 (OpenCode's `metadata.exit`, Antigravity's `exit_code`) ends as a failed step too. An ACP update carries only the fields that
 changed, so the update that ends a call may say only its status: the end carries the newest output and the newest exit code
