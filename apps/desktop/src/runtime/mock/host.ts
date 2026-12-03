@@ -62,7 +62,7 @@ import { PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { PracticeVault, type VaultResult } from "./vault";
-import { AgentBuddy, fileLine, NO_AGENTS, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
+import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
@@ -178,6 +178,10 @@ const splitKey = (key: string): [string, string | undefined] => {
   const at = key.indexOf("\u0000");
   return at < 0 ? [key, undefined] : [key.slice(0, at), key.slice(at + 1)];
 };
+/** Whether chat `key` exists again when the app starts anew (item 248): a bot's main chat does, a folder chat or a thread does
+ *  not, since Practice makes those afresh at every start and counts their ids from 1. What Buddy's box chose is kept past a
+ *  restart only for the chats that do (buddy.ts `PickKeeping`), or it would land on whichever thread is given that id next. */
+export const lastsAcrossRuns = (key: string): boolean => splitKey(key)[1] === undefined;
 
 export interface MockHostOptions {
   /** Seconds since epoch; tests pin it. */
@@ -1534,6 +1538,7 @@ let shared: MockHost | null = null;
 /** The one runtime every adapter in this page talks to, as every client of a real runtime would. */
 export function sharedHost(): MockHost {
   // Buddy answers through the coding agent on this computer: the shell's Buddy chat in the app, the stand-in agent in a
-  // plain browser (src/sessions/host.ts)
-  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost()) }));
+  // plain browser (src/sessions/host.ts). Its box's choices are kept past a restart in this page's storage (item 248), for
+  // the chats that exist again at the next start (`lastsAcrossRuns`).
+  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)) }));
 }
