@@ -3779,8 +3779,8 @@ A path that starts with `src/` is the desktop's, under `apps/desktop/`.
 Nothing in the app tells an owner from a developer. What it knows instead:
 
 - **The runtime and a shop's roles.** Practice or Connected is chosen on this Mac (Settings › Developer, `docs/runtime-adapter.md:32`).
-  On Connected each shop is opened with a session whose role the API gives, `owner` or `helper` (`docs/runtime-adapter.md:420-421`,
-  `:571-574`; `helpedShop`, `src/lib/shops.ts:30`), and approval-core has those two roles and no other
+  On Connected each shop is opened with a session whose role the API gives, `owner` or `helper` (`docs/runtime-adapter.md:422-423`,
+  `:573-576`; `helpedShop`, `src/lib/shops.ts:30`), and approval-core has those two roles and no other
   (`packages/approval-core/src/types.ts:25`; `mayDecide`, `roles.ts:16`). They say who decides a shop's messages, replies, money,
   posts, payments and records.
 - **Kit is in no shop.** The API has no job for Kit (`apps/api/src/routine-setup.ts:294`), so Connected's team lists no Kit and Home
