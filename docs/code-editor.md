@@ -2386,7 +2386,48 @@ helpers and working Ask several lanes. An issue's first turn ending, its agent e
 chat returns its place; Ask several freeing capacity also wakes waiting issues. Other sessions' events do not change
 when helper rounds are pumped. A waiting draft says **Waiting for a place**; it cannot be repurposed or manually sent to ahead
 of the queue. Closing it cancels its start. An ordinary issue lane keeps its own chat's lifecycle, without the helper
-budget or automatic landing and reports. Like the existing scheduler, the queue is not resumed after an app restart.
+budget or automatic landing and reports.
+
+**After an app restart (item 259)** the issue lanes that were waiting wait again, in the same order. The resume snapshot
+(`manut.resume`, `app/resume.ts`) keeps, for each draft still waiting for a place, its first message (masked before it was
+queued), its name and its place in the queue: `savedTaskLane` in `sessions/sessions.ts` writes it, and it is read back only
+on a draft. When the app opens, `restore` queues those drafts again in that order through the same `queueTask` the Tasks
+page uses, so each starts in its agent's Ask mode with its own message and takes its name as a lane just made does. With no
+lane running (the lanes that ran come back paused, except those the terminal helper kept, below), the first of them start
+as soon as this Mac's limit is read and the rest as those end, and closing a restored draft cancels its start as before. A lane that had started is never queued again: it comes back
+paused, with its Resume, as every chat lane does, and its issue is not sent twice. A lane the person closed is not in the
+snapshot, a refused one stays failed, and a restart the remote updater made, which starts nothing by itself, brings the
+waiting drafts back as they were, not queued; the updater's marker stays in storage until that boot has written its own
+snapshot, which no longer holds the queue, so a boot that stops before then cannot let the next one start it. A lane whose agent was still starting when the app closed counts as started;
+one admitted behind it that had not begun counts as waiting. A message longer than the snapshot keeps (24,000
+characters, the longest template Settings keeps around one description, title and link) is never cut: that lane comes
+back as a plain draft, and the messages and names of the waits together may come to 240,000 characters
+(`MAX_QUEUED_TOTAL`): the lanes past that come back as plain drafts too, and those kept stay in order. Not kept: helper rounds, which come back held for the person's
+Land what they did (item 102j-2), and lanes a remote request opened, whose authority is checked again when their turn
+comes.
+
+**Lanes the terminal helper kept.** With the terminal helper on, a chat lane's agent can keep running through a restart,
+and the app takes it up again. An issue lane that was still in its first turn then holds the place it held (`placeHeld` in
+the snapshot, `holdPlace` in `jobs/helperRuns.ts`), so the waiting lanes do not start over the limit beside it. The place
+goes back only on proof that the agent is not working: its turn ending, its exit or its close, the person's Stop on a lane
+whose history the helper lost, or the helper saying it is idle, has replayed a finished turn or no longer keeps the lane. A
+helper that is off, cannot be reached or fails partway proves nothing (item 153h holds the same for a Resume: a lost or
+refused helper cannot justify starting duplicate work), so the place stays held and the row stays paused with its flag, and
+with its line saying the helper could not be reached when that was the case. Closing the row gives the place back, and a
+Resume asks the helper again. A kept lane whose first turn had already ended holds none, as before the restart.
+
+**Written ahead of the delay.** The snapshot is written a short moment after anything changes. It is also written at once
+(`flushResume` in `app/resume.ts`) when a queued lane's turn comes, before its agent exists and with that lane no longer
+called waiting, and when a waiting lane is closed, so a crash in that moment neither starts a lane a second time nor brings
+back one the person closed. Like every write of the snapshot it is best effort: one the storage refuses is not tried
+again before the next change.
+
+The lanes a restart puts back may start before the store has resumed, and the store waits for the bridge to connect and for
+every bot's chat. The snapshot is not written whole before that (it would hold the store's empty start over what was
+saved), so until then the same call takes only the lanes whose wait has ended out of the old snapshot's queue
+(`forgetEndedWaits` in `app/resumeBoot.ts`): a lane that started stays in it as the plain draft it is at that moment, and
+a lane the person closed leaves it. Nothing else of the old snapshot is rewritten, and nothing is written while no wait
+has ended.
 
 **Settings > Providers**, under each chat agent's settings, has an **Issue prompt template** with literal slots
 `{title}`, `{number}`, `{link}` and `{body}`. It is saved per agent on this Mac, with token-like text masked before
