@@ -38,6 +38,26 @@ describe("the shell's list of servers and skills", () => {
     expect(JSON.stringify(got)).not.toContain(SECRET);
   });
 
+  it("keeps a Codex plugin's server and skill with the plugin's name and nothing else it might carry", () => {
+    const got = readAgentConfig([
+      {
+        agent: "codex",
+        found: true,
+        servers: [{ name: "figma-bridge", from: "plugin", plugin: "figma", state: "on", command: SECRET, args: [SECRET], env: { K: SECRET } }],
+        skills: [{ name: "make-frame", from: "plugin", plugin: "figma", state: "on", folder: "make-frame", path: `/Users/me/${SECRET}` }],
+      },
+    ]);
+    expect(got).toEqual([
+      {
+        agent: "codex",
+        found: true,
+        servers: [{ name: "figma-bridge", from: "plugin", plugin: "figma", state: "on" }],
+        skills: [{ name: "make-frame", from: "plugin", plugin: "figma", state: "on", folder: "make-frame" }],
+      },
+    ]);
+    expect(JSON.stringify(got)).not.toContain(SECRET);
+  });
+
   it("leaves out what is not one: another agent, an unknown source or state, a name that is not one line", () => {
     const got = readAgentConfig([
       { agent: "gemini", found: true, servers: [], skills: [] },

@@ -25,6 +25,7 @@ export const mcp = {
   "mcp.seen.other": "Status not known",
   "mcp.pluginSkills": "{n} skills from plugin {plugin}",
   "mcp.change": "To add or remove a server, run {add} or {remove} in a terminal. Your own skills are in {skills}.",
+  "mcp.changePlugin": "Servers and skills from a plugin come and go with it: add or remove the plugin with {add} or {remove} in a terminal.",
   "mcp.browser": "Only the desktop app can read this computer's files, so there is nothing to list here.",
   "mcp.loading": "Reading the agents' settings",
   "mcp.failed": "Could not read the list: {why}",

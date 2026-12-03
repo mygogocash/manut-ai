@@ -27,6 +27,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.seen.other": "状態は不明",
   "mcp.pluginSkills": "プラグイン {plugin} のスキル {n} 件",
   "mcp.change": "サーバーを追加または削除するには、ターミナルで {add} または {remove} を実行します。あなたのスキルは {skills} にあります。",
+  "mcp.changePlugin": "プラグイン由来のサーバーとスキルは、プラグインと一緒に増えたり減ったりします。プラグインを追加または削除するには、ターミナルで {add} または {remove} を実行します。",
   "mcp.browser": "このコンピュータのファイルを読めるのはデスクトップアプリだけなので、ここには何も表示できません。",
   "mcp.loading": "エージェントの設定を読んでいます",
   "mcp.failed": "一覧を読めませんでした: {why}",

@@ -54,6 +54,40 @@ describe("Settings › MCP and Skills", () => {
     expect(text).toContain("~/.agents/skills");
   });
 
+  it("names a Codex plugin's servers and skills the same way, and says how a plugin is added or removed only where one is listed", () => {
+    setLang("en");
+    const codexList: AgentConfig[] = [
+      {
+        agent: "codex",
+        found: true,
+        servers: [
+          { name: "own-db", from: "home", state: "on" },
+          { name: "figma-bridge", from: "plugin", plugin: "figma", state: "on" },
+        ],
+        skills: [
+          { name: "make-frame", from: "plugin", plugin: "figma", state: "on" },
+          { name: "export-frame", from: "plugin", plugin: "figma", state: "on" },
+        ],
+      },
+    ];
+    const html = draw({ list: codexList });
+    const text = words(html);
+    expect(text).toContain("figma-bridge");
+    expect(text).toContain("From plugin figma");
+    expect(text).toContain("2 skills from plugin figma");
+    expect(text).toContain("make-frame, export-frame");
+    expect(html).toContain('data-testid="mcp-change-plugin-codex"');
+    expect(text).toContain("codex plugin add");
+    expect(text).toContain("codex plugin remove");
+    // Claude Code's own words for the same two things
+    expect(words(draw())).toContain("claude plugin install");
+    expect(words(draw())).toContain("claude plugin uninstall");
+    // an agent with nothing from a plugin is not told how to add one
+    const none = draw({ list: [{ agent: "codex", found: true, servers: [{ name: "own-db", from: "home", state: "on" }], skills: [] }] });
+    expect(none).not.toContain("mcp-change-plugin-codex");
+    expect(words(none)).not.toContain("codex plugin add");
+  });
+
   it("shows what the last chat said of a server that is on, and a server only a chat named", () => {
     setLang("en");
     const seen = new Map<string, SeenStatus>([
@@ -106,6 +140,7 @@ describe("Settings › MCP and Skills", () => {
       const text = words(draw({ list: [...LIST, { agent: "codex", found: false, servers: [], skills: [] }] }));
       for (const k of ["set.mcp", "mcp.intro", "mcp.where.claude", "mcp.state.ask"] as const) expect(text, `${l} ${k}`).toContain(words(t(k)));
       expect(text, l).toContain(words(t("mcp.pluginSkills", { n: 10, plugin: "helper" })));
+      expect(text, l).toContain(words(t("mcp.changePlugin", { add: "claude plugin install", remove: "claude plugin uninstall" })));
     }
   });
 });

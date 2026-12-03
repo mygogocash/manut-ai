@@ -27,6 +27,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.seen.other": "状态未知",
   "mcp.pluginSkills": "来自插件 {plugin} 的 {n} 个技能",
   "mcp.change": "要添加或删除服务器，请在终端中运行 {add} 或 {remove}。你自己的技能在 {skills}。",
+  "mcp.changePlugin": "来自插件的服务器和技能随插件一起增减。要添加或删除插件，请在终端中运行 {add} 或 {remove}。",
   "mcp.browser": "只有桌面应用能读取这台电脑上的文件，所以这里没有可列出的内容。",
   "mcp.loading": "正在读取智能体的设置",
   "mcp.failed": "无法读取列表：{why}",

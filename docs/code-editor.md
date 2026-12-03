@@ -2615,10 +2615,24 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   `.mcp.json`, `plugin.json` and `skills/`, found through its `installed_plugins.json`), its `skills/` and the project's;
   Codex's `config.toml` (`enabled = false` is off) and the project's `.codex/config.toml` (waits until Codex trusts the
   project), its `skills/` (Codex lists it as a skill root in `codex debug prompt-input`), `~/.agents/skills` and the project's.
+  Codex's plugins (item 261) are read the way Codex reads them, from `<codex home>/plugins/cache/<market>/<name>/<version>/`:
+  a plugin counts when `config.toml` has a `[plugins."name@market"]` table that is not `enabled = false` (a cache folder with
+  no table is not loaded); the version is `local` when there is one, else the highest (by semver when both are `X.Y.Z` or
+  `X.Y.Z-pre`, else by text, never by file time); the manifest is `.codex-plugin/plugin.json`, else `.claude-plugin/plugin.json`,
+  else `.cursor-plugin/plugin.json`, and a plugin with none is not loaded. Its servers are the manifest's `mcpServers` when that
+  is an object (the plugin's `.mcp.json` is then not read), the file a `./` path names when it is a string (inside the plugin,
+  or nothing), else the plugin's own `.mcp.json` (bare or inside `mcpServers`). Its skills are in `skills/` or in the folder the
+  manifest's `skills` string names (a `./` path inside the plugin), down to six folders, skipping dot-folders, and a `SKILL.md`
+  with no `description` is not listed, as Codex does not list it. Each rule was checked by running the installed Codex
+  (0.173.0) on a throwaway home with made-up plugins whose servers are not programs, so none could start (`codex mcp list
+  --json`, `codex debug prompt-input`); `real_codex_agrees_on_plugins` in `agent_config.rs` repeats that check (ignored by
+  default, `MANUT_CODEX_BIN` names the binary). Codex's public documentation could not be fetched while this was built, so the
+  rules rest on that program's own behaviour.
   Names only reach the page: never a command, argument, environment value, header or address. Whether a server connected is
   what Claude Code's last chat said in its first line (`mcp_servers`, kept as a name and one of a few status words, in memory
   until the app closes); Codex's is not known. Plugin skills are one row per plugin. The page changes nothing and names the
-  commands that do (`claude mcp add`, `codex mcp remove`, the skills folders), says where else the settings reach, and in a
+  commands that do (`claude mcp add`, `codex mcp remove`, the skills folders, and, where a plugin's server or skill is listed,
+  `claude plugin install` and `codex plugin add` with their removing twins), says where else the settings reach, and in a
   browser says there is nothing to read.
 
 ### What a project's own files cannot do
@@ -3348,8 +3362,7 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 - From item 72 (MCP servers and skills): Grok's MCP servers in an added Grok account (row 264; its added accounts exist since item 101d),
   oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of the agents
   other than Claude Code and Codex on Settings › MCP and Skills (each reads its own files in its own format, to be checked
-  against its documentation); Codex's
-  plugins' servers and skills on that page, and whether Codex connected a server; project files of the other agents
+  against its documentation); whether Codex connected a server; project files of the other agents
   (Gemini's `.gemini/`, OpenCode's) in a lane; a skill that is a link, or a nested repository, in the developer's folder,
   which a lane leaves behind.
 - The dial for a session in its own terminal: the shell starting the agent with the permission mode and allowed

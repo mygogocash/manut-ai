@@ -27,6 +27,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.seen.other": "상태를 알 수 없음",
   "mcp.pluginSkills": "플러그인 {plugin}의 스킬 {n}개",
   "mcp.change": "서버를 추가하거나 삭제하려면 터미널에서 {add} 또는 {remove}를 실행하세요. 내 스킬은 {skills}에 있어요.",
+  "mcp.changePlugin": "플러그인에서 온 서버와 스킬은 플러그인과 함께 생기고 사라져요. 플러그인을 추가하거나 삭제하려면 터미널에서 {add} 또는 {remove}를 실행하세요.",
   "mcp.browser": "이 컴퓨터의 파일은 데스크톱 앱만 읽을 수 있어서 여기에는 보여 줄 것이 없어요.",
   "mcp.loading": "에이전트 설정을 읽는 중",
   "mcp.failed": "목록을 읽지 못했어요: {why}",

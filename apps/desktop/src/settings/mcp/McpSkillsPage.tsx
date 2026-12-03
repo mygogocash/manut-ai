@@ -19,10 +19,26 @@ import { OtherPrograms } from "./OtherPrograms";
 
 type AgentKey = AgentConfig["agent"];
 
-/** The agent's own commands for adding and removing a server, and the folder its own skills are in. */
-const CHANGE: Record<AgentKey, { add: string; remove: string; skills: string }> = {
-  claude: { add: "claude mcp add", remove: "claude mcp remove", skills: "~/.claude/skills" },
-  codex: { add: "codex mcp add", remove: "codex mcp remove", skills: "~/.agents/skills" },
+/**
+ * The agent's own commands for adding and removing a server, the folder its own skills are in, and its commands for adding and
+ * removing a plugin (read from each CLI's own `plugin --help`, 3 Dec 2026: Claude Code installs and uninstalls, Codex adds and
+ * removes). Plugin commands are only shown where a plugin's servers or skills are listed.
+ */
+const CHANGE: Record<AgentKey, { add: string; remove: string; skills: string; addPlugin: string; removePlugin: string }> = {
+  claude: {
+    add: "claude mcp add",
+    remove: "claude mcp remove",
+    skills: "~/.claude/skills",
+    addPlugin: "claude plugin install",
+    removePlugin: "claude plugin uninstall",
+  },
+  codex: {
+    add: "codex mcp add",
+    remove: "codex mcp remove",
+    skills: "~/.agents/skills",
+    addPlugin: "codex plugin add",
+    removePlugin: "codex plugin remove",
+  },
 };
 
 /** The most skill names a plugin's row lists before it says how many more. */
@@ -101,6 +117,7 @@ function Skills({ a }: { a: AgentConfig }) {
 }
 
 function Agent({ a, label, seen }: { a: AgentConfig; label: string; seen: ReadonlyMap<string, SeenStatus> | undefined }) {
+  const fromAPlugin = [...a.servers, ...a.skills].some((i) => i.from === "plugin");
   return (
     <section data-testid={`mcp-agent-${a.agent}`}>
       <div className="st-gh">{label}</div>
@@ -113,6 +130,11 @@ function Agent({ a, label, seen }: { a: AgentConfig; label: string; seen: Readon
           <div className="st-note">{t("mcp.skills")}</div>
           <Skills a={a} />
           <div className="st-note">{t("mcp.change", CHANGE[a.agent])}</div>
+          {fromAPlugin && (
+            <div className="st-note" data-testid={`mcp-change-plugin-${a.agent}`}>
+              {t("mcp.changePlugin", { add: CHANGE[a.agent].addPlugin, remove: CHANGE[a.agent].removePlugin })}
+            </div>
+          )}
         </>
       )}
     </section>
