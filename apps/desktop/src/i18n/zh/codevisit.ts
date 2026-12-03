@@ -19,4 +19,11 @@ export const codevisit: Record<keyof typeof en, string> = {
   "codevisit.retry": "重试",
   "codevisit.noAgents": "没有找到代理。可以在设置 › 提供商中添加。",
   "codevisit.folderFailed": "无法添加文件夹。没有更改任何内容。请重试。",
+  // the fourth card of the first visit, and the same choice as a row in Settings (item 251a)
+  "codevisit.view": "你想看到 Kit 工作的哪些内容？",
+  "codevisit.viewHint": "Kit 的说明会告诉你 Kit 做了什么，并带有一个用于下一步的按钮。选择同时查看代码，还会显示 Diff、预览和测试。无论怎么选，Kit 在做任何公开、花钱或无法撤销的事情之前都会先询问。",
+  "codevisit.viewOwner": "Kit 的说明和一个按钮",
+  "codevisit.viewDeveloper": "同时查看代码",
+  "codevisit.showCode": "显示代码",
+  "codevisit.showCodeHint": "关闭时显示 Kit 的说明和一个按钮。开启时同时显示代码，包括 Diff、预览和测试。这只改变你看到的内容，不会改变 Kit 可以做什么。",
 };

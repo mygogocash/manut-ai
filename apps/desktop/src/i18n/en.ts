@@ -8,6 +8,7 @@ import { acpreg } from "./en/acpreg";
 import { act } from "./en/act";
 import { ag } from "./en/ag";
 import { art } from "./en/art";
+import { ashare } from "./en/ashare";
 import { ask } from "./en/ask";
 import { att } from "./en/att";
 import { auto } from "./en/auto";
@@ -58,6 +59,7 @@ import { home } from "./en/home";
 import { id } from "./en/id";
 import { imp } from "./en/imp";
 import { inbox } from "./en/inbox";
+import { island } from "./en/island";
 import { job } from "./en/job";
 import { jobview } from "./en/jobview";
 import { key } from "./en/key";
@@ -188,6 +190,7 @@ export const en = {
   ...act,
   ...ag,
   ...art,
+  ...ashare,
   ...ask,
   ...att,
   ...auto,
@@ -238,6 +241,7 @@ export const en = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,

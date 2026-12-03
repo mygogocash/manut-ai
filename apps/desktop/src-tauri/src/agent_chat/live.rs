@@ -1978,6 +1978,353 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 212's stand-in agent (`apps/desktop/scripts/standin-claude.sh`), started as Settings > Providers' path starts Claude Code
+    /// and read by the app's own adapter. Its turn stops at the ask and goes on only when the answer is written back, once; the card
+    /// names the folder the chat runs in; a message sent meanwhile is held, and runs after; a denial ends the turn as the recording's
+    /// does; every ask has an id of its own; the note it keeps says each of these once; and its input closing ends it, its working
+    /// files with it. The owner's steps rely on each.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_waits_on_its_ask_and_goes_on_only_when_it_is_answered() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-standin-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        // its working files are made in a folder of the test's own, so what it leaves behind can be seen
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let exited: Arc<Mutex<Option<Option<i32>>>> = Arc::default();
+        let (got, gone) = (events.clone(), exited.clone());
+        let id = c
+            .start_agent_mine("claude", &project, None, &[], None, false, &mine, move |out| match out {
+                ChatOut::Event(e) => got.lock().unwrap().push(e),
+                ChatOut::Exit(code, _) => *gone.lock().unwrap() = Some(code),
+            })
+            .unwrap();
+        let named = |name: &str| -> Vec<Value> { events.lock().unwrap().iter().filter(|e| crate::agent_chat::s(e, "event") == name).cloned().collect() };
+        let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
+        let answer = |request_id: &str, choice: &str| c.input(id, Input::Approve { request_id: request_id.into(), choice: choice.into() });
+
+        // one message: the ask shows, and nothing after it does while it waits
+        send("write note.txt", "local-1");
+        assert!(wait_for(|| named("approval.request").len() == 1, 10), "{:?}", events.lock().unwrap());
+        let first = named("approval.request")[0].clone();
+        let first_id = crate::agent_chat::s(&first, "request_id");
+        assert!(first_id.starts_with("standin-ask-"), "{first_id}");
+        assert_eq!(crate::agent_chat::s(&first, "title"), "Allow Write to change note.txt?");
+        assert_eq!(crate::agent_chat::s(&first, "cwd"), project.to_string_lossy());
+        assert_eq!(first["choices"], json!(["deny", "once", "session"]));
+        // what the shell names of the ask, which Kit's dial reads (src/measures/standin.test.ts holds this shape and checks the dial
+        // leaves it to the person at a project's default level, so the agent does wait on someone)
+        assert_eq!(first["tool"], json!({"cwd": project, "kind": "write", "name": "Write", "paths": [project.join("note.txt")]}));
+        thread::sleep(Duration::from_millis(500));
+        assert!(named("turn.end").is_empty(), "the turn goes on with nothing answered: {:?}", events.lock().unwrap());
+        assert!(named("tool.end").is_empty());
+
+        // answered once: the turn goes on and ends; a second answer is not taken
+        answer(&first_id, "once").unwrap();
+        assert!(wait_for(|| named("turn.end").len() == 1, 10), "{:?}", events.lock().unwrap());
+        assert_eq!(crate::agent_chat::s(&named("turn.end")[0], "outcome"), "done");
+        assert_eq!(named("tool.end").iter().map(|e| e["ok"].clone()).collect::<Vec<_>>(), [json!(true)]);
+        assert!(answer(&first_id, "once").is_err(), "answered once only");
+
+        // a message sent while an ask waits is held, and runs after, with an ask of its own
+        send("again", "local-2");
+        assert!(wait_for(|| named("approval.request").len() == 2, 10), "{:?}", events.lock().unwrap());
+        let second_id = crate::agent_chat::s(&named("approval.request")[1], "request_id");
+        assert_ne!(second_id, first_id, "each turn's ask is its own");
+        send("and then this", "local-3");
+        assert_eq!(named("message.queued").iter().map(|e| crate::agent_chat::s(e, "id")).collect::<Vec<_>>(), ["local-3"]);
+        thread::sleep(Duration::from_millis(300));
+        assert!(named("message.taken").is_empty(), "held while the ask waits");
+        answer(&second_id, "once").unwrap();
+        assert!(wait_for(|| named("approval.request").len() == 3, 10), "{:?}", events.lock().unwrap());
+        assert_eq!(named("message.taken").iter().map(|e| crate::agent_chat::s(e, "id")).collect::<Vec<_>>(), ["local-3"]);
+        let third_id = crate::agent_chat::s(&named("approval.request")[2], "request_id");
+        assert!(![&first_id, &second_id].contains(&&third_id));
+
+        // a denial ends the turn with the tool's own words and the closing words of one that did not run
+        answer(&third_id, "deny").unwrap();
+        assert!(wait_for(|| named("turn.end").len() == 3, 10), "{:?}", events.lock().unwrap());
+        assert_eq!(named("tool.end").iter().map(|e| e["ok"].clone()).collect::<Vec<_>>(), [json!(true), json!(true), json!(false)]);
+        assert_eq!(text_of(&events.lock().unwrap(), "message").last().map(String::as_str), Some("Not written: the ask was denied."));
+
+        // the note says what the agent saw: one process, each ask sent once and answered once, nothing answered twice
+        let lines: Vec<String> = std::fs::read_to_string(&note).unwrap().lines().map(String::from).collect();
+        let said = |what: &str| lines.iter().filter(|l| l.contains(what)).count();
+        assert_eq!(said(" started in "), 1, "{lines:?}");
+        assert_eq!(said(" took message "), 3);
+        assert_eq!(said(" sent standin-ask-"), 3);
+        assert_eq!(said(" answered standin-ask-"), 3);
+        assert_eq!(said(" held a message while waiting"), 1);
+        assert_eq!(said("no ask waited"), 0);
+        assert_eq!(lines.iter().filter(|l| l.contains(" answered ")).map(|l| l.rsplit(' ').next().unwrap()).collect::<Vec<_>>(), ["allow", "allow", "deny"]);
+        let pids: std::collections::HashSet<&str> = lines.iter().filter_map(|l| l.split(' ').nth(1)).collect();
+        assert_eq!(pids.len(), 1, "one process: {pids:?}");
+
+        // closing the chat closes its input: it ends, and takes its working files with it
+        c.close(id);
+        assert!(wait_for(|| exited.lock().unwrap().is_some(), 10), "it did not end");
+        assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().contains(" input closed"), 10));
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The stand-in agent's other kind of turn (`fill 40`), which the memory steps use for chats with a long history: that many short
+    /// messages, each its own, then the turn's end, and no ask. A word that only ends in "fill" is an ordinary message, and asks.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_fills_a_chat_with_messages_when_asked_and_asks_nothing() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-standin-fill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let got = events.clone();
+        let id = c
+            .start_agent_mine("claude", &project, None, &[], None, false, &mine, move |out| {
+                if let ChatOut::Event(e) = out {
+                    got.lock().unwrap().push(e);
+                }
+            })
+            .unwrap();
+        let named = |name: &str| -> Vec<Value> { events.lock().unwrap().iter().filter(|e| crate::agent_chat::s(e, "event") == name).cloned().collect() };
+        let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
+
+        send("please fill 40 now", "local-1");
+        assert!(wait_for(|| named("turn.end").len() == 1, 20), "{:?}", events.lock().unwrap());
+        assert_eq!(crate::agent_chat::s(&named("turn.end")[0], "outcome"), "done");
+        // forty messages, each its own and numbered in its text, and nothing that waits on anyone
+        let texts = text_of(&events.lock().unwrap(), "message");
+        assert_eq!(texts.len(), 40, "{texts:?}");
+        assert_eq!(texts[0], "filler 1");
+        assert_eq!(texts[39], "filler 40");
+        assert!(named("approval.request").is_empty() && named("tool.start").is_empty());
+
+        // "refill" is not "fill": an ordinary message, whose ask waits as the other test's does
+        send("refill 5", "local-2");
+        assert!(wait_for(|| named("approval.request").len() == 1, 10), "{:?}", events.lock().unwrap());
+        assert_eq!(text_of(&events.lock().unwrap(), "message").len(), 41, "the ordinary turn says one message before its ask");
+
+        let lines: Vec<String> = std::fs::read_to_string(&note).unwrap().lines().map(String::from).collect();
+        assert_eq!(lines.iter().filter(|l| l.ends_with(" filling 40 messages")).count(), 1, "{lines:?}");
+        assert_eq!(lines.iter().filter(|l| l.contains(" filling ")).count(), 1);
+        c.close(id);
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two things in the stand-in's own surroundings that used to break it. A note path in a folder that is not there made a failing
+    /// redirection on `:`, which ends a POSIX shell such as dash (Ubuntu's sh) before the fallback ran; and a chat folder with a
+    /// quote and a backslash in its name put those into the recording's lines unescaped, so they were no longer JSON and the adapter
+    /// never saw the ask. It starts, speaks and asks here as it does anywhere else.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_starts_with_a_note_it_cannot_write_and_in_a_folder_whose_name_needs_escaping() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-standin-odd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        // both characters are legal in a folder's name on every Unix file system
+        std::fs::create_dir_all(base.join("pro\"ject\\x")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("pro\"ject\\x");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let no_note = dir.join("no-such-folder").join("agent.note");
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &no_note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let got = events.clone();
+        let id = c
+            .start_agent_mine("claude", &project, None, &[], None, false, &mine, move |out| {
+                if let ChatOut::Event(e) = out {
+                    got.lock().unwrap().push(e);
+                }
+            })
+            .unwrap();
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-1".into() }).unwrap();
+        let asked = |name: &str| events.lock().unwrap().iter().filter(|e| crate::agent_chat::s(e, "event") == name).count();
+        assert!(wait_for(|| asked("approval.request") == 1, 10), "{:?}", events.lock().unwrap());
+        // the ask names the folder as it is, which only a line that parsed could
+        let ask = events.lock().unwrap().iter().find(|e| crate::agent_chat::s(e, "event") == "approval.request").cloned().unwrap();
+        assert_eq!(crate::agent_chat::s(&ask, "cwd"), project.to_string_lossy());
+        assert!(!no_note.exists(), "no note was made");
+        c.close(id);
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A message made of the protocol's own words is a message. The stand-in told a request, and the answer to its ask, by words that
+    /// a message's text can hold: the app writes a message whose whole text is `control_request` as `"text":"control_request"`, and one
+    /// whose whole text is the ask's id as `"text":"standin-ask-..."`, so the first was answered as a request with no id (no turn
+    /// began, or, while an ask waited, it was dropped where it should be held) and the second was taken for the answer to the ask, and
+    /// denied it. Each kind of line is told by its type (and, for the answer, by the ask's id as its `request_id`), which no text can
+    /// make, since a quote in a text is escaped. The requests and the answers the app really makes are still taken as they were:
+    /// `initialize`'s answer is what makes the app list the models, and each ask here ends on the app's own answer.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_takes_a_message_made_of_protocol_words_as_a_message() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-standin-word-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let got = events.clone();
+        let id = c
+            .start_agent_mine("claude", &project, None, &[], None, false, &mine, move |out| {
+                if let ChatOut::Event(e) = out {
+                    got.lock().unwrap().push(e);
+                }
+            })
+            .unwrap();
+        let named = |name: &str| -> Vec<Value> { events.lock().unwrap().iter().filter(|e| crate::agent_chat::s(e, "event") == name).cloned().collect() };
+        let ids = |name: &str| -> Vec<String> { named(name).iter().map(|e| crate::agent_chat::s(e, "id")).collect() };
+        let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
+        let answer = |request_id: &str| c.input(id, Input::Approve { request_id: request_id.into(), choice: "once".into() }).unwrap();
+        let ask_id = |n: usize| crate::agent_chat::s(&named("approval.request")[n], "request_id");
+
+        // the requests the app makes at its start are still answered
+        assert!(wait_for(|| !named("session.models").is_empty(), 10), "{:?}", events.lock().unwrap());
+
+        // while an ask waits, a message made of those words is held as any message is: it is not answered as a request, and the one
+        // that is the ask's own id is not taken for its answer, so the ask goes on waiting for the app's
+        send("write note.txt", "local-1");
+        assert!(wait_for(|| named("approval.request").len() == 1, 10), "{:?}", events.lock().unwrap());
+        let first_id = ask_id(0);
+        send("control_request", "local-2");
+        send(&first_id, "local-3");
+        assert_eq!(ids("message.queued"), ["local-2", "local-3"]);
+        thread::sleep(Duration::from_millis(300));
+        assert!(named("message.taken").is_empty(), "held while the ask waits");
+        assert!(named("turn.end").is_empty(), "a message that only said the ask's id answered it: {:?}", events.lock().unwrap());
+        // the app's own answer, and then the held messages run in order, each with an ask of its own
+        answer(&first_id);
+        assert!(wait_for(|| named("approval.request").len() == 2, 10), "the held message never ran: {:?}", events.lock().unwrap());
+        answer(&ask_id(1));
+        assert!(wait_for(|| named("approval.request").len() == 3, 10), "the second held message never ran: {:?}", events.lock().unwrap());
+        assert_eq!(ids("message.taken"), ["local-2", "local-3"]);
+        answer(&ask_id(2));
+        assert!(wait_for(|| named("turn.end").len() == 3, 10), "{:?}", events.lock().unwrap());
+
+        // sent with nothing running, each begins a turn as any message does
+        send("control_request", "local-4");
+        assert!(wait_for(|| named("approval.request").len() == 4, 10), "no turn began: {:?}", events.lock().unwrap());
+        answer(&ask_id(3));
+        assert!(wait_for(|| named("turn.end").len() == 4, 10), "{:?}", events.lock().unwrap());
+        send("control_response", "local-5");
+        assert!(wait_for(|| named("approval.request").len() == 5, 10), "no turn began: {:?}", events.lock().unwrap());
+        answer(&ask_id(4));
+        assert!(wait_for(|| named("turn.end").len() == 5, 10), "{:?}", events.lock().unwrap());
+
+        // the note: each of the five was taken as a message, the two sent mid-ask were held, and every answer was the app's allow
+        let lines: Vec<String> = std::fs::read_to_string(&note).unwrap().lines().map(String::from).collect();
+        let said = |what: &str| lines.iter().filter(|l| l.contains(what)).count();
+        assert_eq!(said(" took message "), 5, "{lines:?}");
+        assert_eq!(said(" held a message while waiting"), 2);
+        assert_eq!(said(" sent standin-ask-"), 5);
+        assert_eq!(said(" answered standin-ask-"), 5);
+        assert!(lines.iter().filter(|l| l.contains(" answered ")).all(|l| l.ends_with(" allow")), "{lines:?}");
+        assert_eq!(said("no ask waited"), 0);
+        c.close(id);
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The stand-in's ask goes on only on the answer to that ask. The app answers only asks it holds, so no turn of the app's can
+    /// show a line that answers another one; this drives the script over a pipe as the app's adapter would and writes one by hand. An
+    /// answer that names some other ask is nobody's while this one waits, and the ask's own answer then ends the turn.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_takes_only_the_answer_to_the_ask_that_waits() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+        use std::sync::mpsc;
+        let base = std::env::temp_dir().join(format!("manut-standin-pipe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let mut child = Command::new(&prog)
+            .current_dir(dir.join("project"))
+            .env("STANDIN_CLAUDE_NOTE", dir.join("agent.note"))
+            .env("TMPDIR", dir.join("tmp"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let (lines, heard) = mpsc::channel::<String>();
+        let out = child.stdout.take().unwrap();
+        thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let write = |input: &mut std::process::ChildStdin, v: Value| writeln!(input, "{v}").unwrap();
+        // everything it says up to a line `done` accepts, as text
+        let until = |done: &dyn Fn(&str) -> bool| -> Option<String> {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+                match heard.recv_timeout(left) {
+                    Ok(line) if done(&line) => return Some(line),
+                    Ok(_) => {}
+                    Err(_) => return None,
+                }
+            }
+            None
+        };
+        let answer = |request_id: &str| json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": {"behavior": "allow", "updatedInput": {}}}});
+
+        write(&mut input, json!({"type": "user", "session_id": "", "parent_tool_use_id": null, "message": {"role": "user", "content": [{"type": "text", "text": "write note.txt"}]}}));
+        let ask = until(&|l| l.contains("can_use_tool")).expect("it never asked");
+        let ask_id = crate::agent_chat::s(&serde_json::from_str::<Value>(&ask).unwrap(), "request_id");
+        assert!(ask_id.starts_with("standin-ask-"), "{ask_id}");
+
+        // an answer to some other ask: nobody's, so nothing follows it
+        write(&mut input, answer("standin-ask-some-other"));
+        assert!(heard.recv_timeout(Duration::from_millis(400)).is_err(), "an answer that named another ask went on with this one");
+
+        // its own answer ends the turn
+        write(&mut input, answer(&ask_id));
+        assert!(until(&|l| l.contains("\"type\":\"result\"") || l.contains("\"type\": \"result\"")).is_some(), "the ask's own answer did not end the turn");
+        drop(input);
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
+        let note = std::fs::read_to_string(dir.join("agent.note")).unwrap();
+        assert_eq!(note.lines().filter(|l| l.contains(" answered standin-ask-")).count(), 1, "{note}");
+        assert!(note.contains(&format!(" answered {ask_id} allow")), "{note}");
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 261. A chat of an added Claude Code account, and Buddy's, is handed the servers the person added to their own
     /// Claude Code: in one file of the app's own, named by the one `--mcp-config` on the command line, never as their text
     /// there (arguments show in `ps`). The file is private, outside the project, holds the person's servers less the one name

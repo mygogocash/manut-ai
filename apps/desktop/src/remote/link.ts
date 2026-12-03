@@ -37,6 +37,7 @@
 // workerd, and the desktop's tests against a fake socket.
 
 import type { ApnsTarget } from "@manut/remote-channel";
+import type { LiveCounts } from "./live";
 import { HOOK_ASK, HOOK_ID, parseDelivery, type HookAnswer, type HookDelivery, type HookKind } from "../workflows/hooks";
 
 /** What a socket needs to be for the link: the page's `WebSocket`, or a test's stand-in. */
@@ -97,6 +98,9 @@ export interface LinkEvents {
   /** The relay forgot a device's push address because its push service said it is gone (item 78d), or its APNs token
    *  because APNs said it is no longer active (item 241): `kind` names which, by the relay's message. */
   onPushGone?(device: string, kind: "webpush" | "pushToken"): void;
+  /** Item 242: the relay did not take the last counts for the Live Activity (`activity_limit`), or a push they asked for
+   *  did not go out (`activity_failed`), so they count as not sent (live.ts `refused`). */
+  onActivityRefused?(): void;
   /** Item 109: the webhook addresses the relay keeps for this Mac, at each `ready`; null while it takes none. */
   onHooks?(ids: readonly string[] | null): void;
   /** Item 109: one webhook delivery the relay held for this Mac: its address, the sender's id, its event and when it came. */
@@ -162,9 +166,12 @@ function readJson(text: string): Record<string, unknown> | null {
   }
 }
 
-/** The relay's `pushToken` for `id` (item 241): its token and environment, or no token to take it away. */
+/** The relay's `pushToken` for `id` (item 241): its token and environment, or no token to take it away; since item 242
+ *  with the app's Live Activity tokens it has, a relay before which ignores them. */
 function pushTokenMessage(id: string, target: ApnsTarget | null): Record<string, unknown> {
-  return target === null ? { t: "pushToken", v: 1, id, token: null } : { t: "pushToken", v: 1, id, token: target.token, env: target.env };
+  if (target === null) return { t: "pushToken", v: 1, id, token: null };
+  return { t: "pushToken", v: 1, id, token: target.token, env: target.env, ...(target.start ? { start: target.start } : {}),
+    ...(target.activity ? { activity: target.activity } : {}) };
 }
 
 const isStream = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff;
@@ -278,6 +285,15 @@ export class RelayLink {
     const named = devices.filter((d) => DEVICE_ID.test(d));
     if (!this.#ready || named.length === 0) return false;
     this.#sendJson({ t: "push", v: 1, kind: "decision", devices: named });
+    return true;
+  }
+
+  /** Gives the relay this Mac's counts for the iPhone app's Live Activity (item 242, live.ts): how many chats need the
+   *  person and how many are working, and nothing else. Only while the socket is up: counts are news of now, and the
+   *  next change or the next beat sends them again. */
+  activity(counts: LiveCounts): boolean {
+    if (!this.#ready) return false;
+    this.#sendJson({ t: "activity", v: 1, needsYou: counts.needsYou, working: counts.working });
     return true;
   }
 
@@ -496,6 +512,10 @@ export class RelayLink {
       this.#events.onConfirmed?.(message.id, message.ask as string);
     } else if (message.t === "reverted" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
       this.#events.onReverted?.(message.id, message.ask as string);
+    } else if (message.t === "error" && (message.code === "activity_limit" || message.code === "activity_failed")) {
+      // Item 242: counts that did not reach the phone would leave its Live Activity as it was, an end included, so they go
+      // again later.
+      this.#events.onActivityRefused?.();
     }
     // `error` (`device_limit`, `push_address`, `push_token`, `push_limit`) and anything newer are not acted on: the Mac
     // keeps at most seven phones and a door, checks an address or a token before it sends one, and pushes far less often

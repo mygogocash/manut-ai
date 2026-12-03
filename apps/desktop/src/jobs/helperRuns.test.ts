@@ -459,6 +459,83 @@ describe("waiting issue lanes after an app restart (item 259)", () => {
         expect(fresh(after).map((s) => s.session)).toEqual([ids[2]]);
         expect(after.closed).toEqual([ids[0]]);
       });
+
+      // A start of a kept lane that fails partway is no word that its agent ended, so the row keeps the helper's flag and the lane keeps its
+      // place. The row is failed, not paused, because the person's Resume clears the pause before it asks the helper. The restart after it
+      // has to hold the place again (item 259b).
+      describe("a start that fails partway (item 259b)", () => {
+        const partway = "terminal helper unavailable";
+        const failed = expect.objectContaining({ status: "failed", daemonKept: true });
+        /** Five issues, two kept lanes in their first turn. The helper is off for the first restart, so both come back paused with their
+         *  places held, and is back but fails partway for the person's Resume of the first. */
+        const failedResume = async () => {
+          const { t, ids } = await queueFive();
+          const over: WorldOver = { daemon: false };
+          const first = await restart(t, over);
+          expect(ids.slice(0, 2).map((id) => row(first, id))).toEqual([paused, paused]);
+          over.daemon = true;
+          over.adoptFails = partway;
+          await first.ss.resume(ids[0]);
+          await settle();
+          return { ids, first };
+        };
+
+        it("a Resume leaves its row failed with its flag and keeps its place, and the next restart holds that place again", async () => {
+          const { ids, first } = await failedResume();
+          expect(row(first, ids[0])).toMatchObject({ status: "failed", daemonKept: true, error: partway });
+          expect(row(first, ids[0])?.paused).toBeUndefined();
+          // nothing starts beside the agent, and the snapshot still says both lanes hold a place
+          expect(first.starts).toEqual([]);
+          expect(ids.map((id) => first.ss.taskLaneWaiting(id))).toEqual([false, false, true, true, true]);
+          expect(ids.map((id) => first.ss.savedPlaceHeld(id))).toEqual([true, true, false, false, false]);
+          // after the next restart both places are held, so no waiting lane starts beside an agent the helper may still run
+          const second = await restart(first, { daemon: false });
+          expect(row(second, ids[0])).toEqual(failed);
+          expect(row(second, ids[1])).toEqual(paused);
+          expect(second.starts).toEqual([]);
+          expect(ids.map((id) => second.ss.taskLaneWaiting(id))).toEqual([false, false, true, true, true]);
+          expect(ids.map((id) => second.ss.savedPlaceHeld(id))).toEqual([true, true, false, false, false]);
+          // closing the failed row gives its place to the first waiting lane, and only to it
+          second.ss.close(ids[0]);
+          await settle();
+          expect(fresh(second).map((s) => s.session)).toEqual([ids[2]]);
+        });
+
+        it("the person's Restart of that failed row asks the helper again, and the place goes when the lane it hands back ends its turn", async () => {
+          const { ids, first } = await failedResume();
+          const over: WorldOver = { daemon: false };
+          const second = await restart(first, over);
+          expect(row(second, ids[0])).toEqual(failed);
+          // the helper answers this time: the lane is working, so Restart takes it up and its place stays held until its turn ends
+          over.kept = { [ids[0]]: running };
+          await second.ss.restart(ids[0]);
+          await settle();
+          expect(second.adopted).toEqual([ids[0]]);
+          expect(row(second, ids[0])).toMatchObject({ status: "running", daemonKept: true });
+          expect(second.starts).toEqual([]);
+          await second.turn(ids[0], "Done");
+          expect(fresh(second).map((s) => s.session)).toEqual([ids[2]]);
+        });
+
+        it("a Restart that finds the helper keeps no lane of it starts the conversation again, and the place goes back", async () => {
+          const { ids, first } = await failedResume();
+          const over: WorldOver = { daemon: false };
+          const second = await restart(first, over);
+          expect(second.starts).toEqual([]);
+          // the helper is asked and keeps nothing, so the shell starts the lane's agent as it starts any other: its first event is not the
+          // helper's `session.kept`, which is how the app learns no lane is kept, and with it the agent it held a place for is gone
+          over.kept = {};
+          await second.ss.restart(ids[0]);
+          second.emit(ids[0], { event: "session.info", agent_session: "c-1" });
+          await settle();
+          expect(row(second, ids[0])).toMatchObject({ status: "running" });
+          expect(row(second, ids[0])?.daemonKept).toBeUndefined();
+          expect(second.starts.map((s) => s.session)).toEqual([ids[0], ids[2]]);
+          expect(second.ss.savedPlaceHeld(ids[0])).toBe(false);
+          // the second lane still holds its own
+          expect(second.ss.savedPlaceHeld(ids[1])).toBe(true);
+        });
+      });
     });
 
     it("a kept lane whose first turn had ended holds no place, as it held none before: a later turn of its own does not count", async () => {

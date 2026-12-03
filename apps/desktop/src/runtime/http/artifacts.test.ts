@@ -152,10 +152,20 @@ describe("publishing a page", () => {
       .toEqual({ code: "too_many", message: t("art.err.tooMany", { max: 50 }) });
     api.on("POST", "/v1/artifacts", "offline");
     const lost = await settledShare(plan());
-    expect((await refusal(req("artifacts.publish", { ask: lost })))?.code).toBe("offline");
+    expect(await refusal(req("artifacts.publish", { ask: lost })))
+      .toEqual({ code: "publish_outcome_unknown", message: t("art.err.publishUnknown") });
     api.on("POST", "/v1/artifacts", { status: 200, json: { artifact: ARTIFACT } });
     expect((await refusal(req("artifacts.publish", { ask: lost })))?.code).toBe("not_settled");
     expect(api.to("POST", "/v1/artifacts")).toHaveLength(4);
+  });
+
+  it.each([
+    { status: 503, json: { error: "artifacts_unavailable" } },
+    { status: 200, json: { artifact: { id: "art-1" } } },
+  ])("reports a publish with an inconclusive reply ($status) as unknown", async (reply) => {
+    const { api, req } = await opened();
+    api.on("POST", "/v1/artifacts", reply);
+    expect((await refusal(req("artifacts.publish", { ask: await settledShare(plan()) })))?.code).toBe("publish_outcome_unknown");
   });
 });
 

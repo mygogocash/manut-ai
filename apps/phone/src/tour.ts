@@ -1,5 +1,6 @@
-// The tour (item 240): the app as people get it, driven through the pairing screen and Practice mode with the taps a
-// person makes, and a line at each stop for the Simulator script (scripts/ios-sim.mjs --tour) to take its screenshot.
+// The tour (items 240 and 242): the app as people get it, driven through the pairing screen and Practice mode with the
+// taps a person makes, then its Live Activity in the Dynamic Island, and a line at each stop for the Simulator script
+// (scripts/ios-sim.mjs --tour) to take its screenshot.
 // It is in a build only with `VITE_PHONE_TOUR=1`, and it prints through the shell's `spike_report`, which only the
 // shell's `spike` feature has: the app people install has neither.
 import { invoke } from "@tauri-apps/api/core";
@@ -81,6 +82,20 @@ export async function runTour(root: HTMLElement, s: AppStrings, words: PhoneWord
     (await until(leave, "Leave practice")).click();
     await until(() => root.querySelector('[data-testid="phone-try"]'), "the pairing screen again");
     await stop("left");
+    // The Live Activity (item 242). No ActivityKit push reaches a Simulator, so the tour asks the push plugin for the
+    // app's own activity (`preview`, which only a Simulator build has), and the script brings another app forward, where
+    // the Dynamic Island shows it, then this one back.
+    const island: readonly (readonly [string, { needsYou: number; working: number }])[] = [
+      ["needs-you", { needsYou: 2, working: 1 }],
+      ["working", { needsYou: 0, working: 3 }],
+    ];
+    for (const [name, counts] of island) {
+      await invoke("plugin:manut-push|show", { ...counts, preview: true });
+      await say(`ISLAND ${name}`);
+      await until(() => document.visibilityState === "hidden", "another app in front");
+      await until(() => document.visibilityState === "visible", "the app in front again", 60_000);
+    }
+    await invoke("plugin:manut-push|show", { needsYou: 0, working: 0, preview: true });
   } catch (error) {
     await say(`FAIL ${error instanceof Error ? error.message : String(error)}`);
   }

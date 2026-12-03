@@ -7,6 +7,7 @@ import { acpreg } from "./ja/acpreg";
 import { act } from "./ja/act";
 import { ag } from "./ja/ag";
 import { art } from "./ja/art";
+import { ashare } from "./ja/ashare";
 import { ask } from "./ja/ask";
 import { att } from "./ja/att";
 import { auto } from "./ja/auto";
@@ -57,6 +58,7 @@ import { home } from "./ja/home";
 import { id } from "./ja/id";
 import { imp } from "./ja/imp";
 import { inbox } from "./ja/inbox";
+import { island } from "./ja/island";
 import { job } from "./ja/job";
 import { jobview } from "./ja/jobview";
 import { key } from "./ja/key";
@@ -187,6 +189,7 @@ export const ja: Record<Key, string> = {
   ...act,
   ...ag,
   ...art,
+  ...ashare,
   ...ask,
   ...att,
   ...auto,
@@ -237,6 +240,7 @@ export const ja: Record<Key, string> = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,
