@@ -2,7 +2,7 @@
 // both `start` guards use. The guards' places are tested where they live (work.test.ts before the challenge, fromMachine.test.ts before the
 // lane opens); these tests pin what a role is.
 import { afterEach, expect, it, vi } from "vitest";
-import { ANYTHING, ROLE_KEY, ROLE_PROJECTS_MAX, parseRole, readRole, roleGone, roleStatus, roleTakes, writeRole, type MachineRole } from "./role";
+import { ANYTHING, ROLE_KEY, ROLE_PROJECTS_MAX, chooseKind, parseRole, readRole, roleGone, roleStatus, roleTakes, tick, writeRole, type MachineRole } from "./role";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -113,4 +113,35 @@ it("names the projects of a role that this machine no longer lists", () => {
   expect(roleGone(only(shop, till), [])).toEqual([shop, till]);
   expect(roleGone(ANYTHING, [])).toEqual([]);
   expect(roleGone({ kind: "named" }, [])).toEqual([]);
+});
+
+it("starts These projects only with none ticked, which takes nothing, and changes nothing when the chosen kind is chosen again", () => {
+  const chosen = chooseKind(ANYTHING, "projects");
+  expect(chosen).toEqual({ kind: "projects", projects: [] });
+  expect(roleTakes(chosen, "shop-id")).toBe(false);
+  expect(chooseKind(chosen, "projects")).toBe(chosen);
+  expect(chooseKind(only(shop), "projects")).toEqual(only(shop));
+  expect(chooseKind(only(shop), "any")).toEqual(ANYTHING);
+  expect(chooseKind(ANYTHING, "named")).toEqual({ kind: "named" });
+  expect(chooseKind({ kind: "named" }, "any")).toEqual(ANYTHING);
+});
+
+it("ticks and unticks a listed project, drops one the machine no longer lists, and never takes a twenty-first or an unlisted one", () => {
+  const listed = ["shop-id", "till-id"];
+  expect(tick(only(), shop, true, listed)).toEqual(only(shop));
+  expect(tick(only(shop), till, true, listed)).toEqual(only(shop, till));
+  expect(tick(only(shop, till), shop, false, listed)).toEqual(only(till));
+  // Ticking one already ticked leaves it once; a project that left the list goes with the next change.
+  expect(tick(only(shop), shop, true, listed)).toEqual(only(shop));
+  expect(tick(only({ id: "gone-id", name: "Gone" }, shop), till, true, listed)).toEqual(only(shop, till));
+  // Not listed here: cannot be ticked.
+  expect(tick(only(shop), { id: "other-id", name: "Other" }, true, listed)).toEqual(only(shop));
+  // From a role of another kind it starts a list.
+  expect(tick(ANYTHING, till, true, listed)).toEqual(only(till));
+  // The cap holds whatever the page does.
+  const twenty = Array.from({ length: ROLE_PROJECTS_MAX }, (_, n) => ({ id: id(n), name: `P${n}` }));
+  const all = [...twenty.map((p) => p.id), "extra-id"];
+  const full = tick({ kind: "projects", projects: twenty }, { id: "extra-id", name: "Extra" }, true, all);
+  expect(full.kind === "projects" && full.projects).toHaveLength(ROLE_PROJECTS_MAX);
+  expect(full.kind === "projects" && full.projects.some((p) => p.id === "extra-id")).toBe(false);
 });

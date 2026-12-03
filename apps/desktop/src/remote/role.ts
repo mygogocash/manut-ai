@@ -104,3 +104,20 @@ export function roleGone(role: MachineRole, listed: readonly string[]): readonly
   const here = new Set(listed);
   return role.projects.filter((p) => !here.has(p.id));
 }
+
+/** The role after the person picks a kind in Settings. "These projects only" starts with none ticked, which refuses every start from afar
+ *  until they tick one: narrowing to nothing is the safe state to be in while they choose, and Settings says so (`role.pick.empty`). Picking the
+ *  kind that is already chosen changes nothing. */
+export function chooseKind(role: MachineRole, kind: RoleKind): MachineRole {
+  if (kind === role.kind) return role;
+  return kind === "projects" ? { kind, projects: [] } : { kind };
+}
+
+/** The role after the person ticks or unticks `project`. Settings shows only the projects this machine lists, so those it no longer lists are
+ *  dropped from the role here, and a project it does not list cannot be ticked. A twenty-first is not added: the page disables the box, and
+ *  this holds the cap whatever the page does. */
+export function tick(role: MachineRole, project: RoleProject, on: boolean, listed: readonly string[]): MachineRole {
+  const here = new Set(listed);
+  const kept = (role.kind === "projects" ? role.projects : []).filter((p) => here.has(p.id) && p.id !== project.id);
+  return { kind: "projects", projects: on && here.has(project.id) ? [...kept, project].slice(0, ROLE_PROJECTS_MAX) : kept };
+}

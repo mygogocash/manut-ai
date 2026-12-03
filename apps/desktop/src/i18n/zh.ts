@@ -120,6 +120,7 @@ import { review } from "./zh/review";
 import { risk } from "./zh/risk";
 import { rm } from "./zh/rm";
 import { rn } from "./zh/rn";
+import { role } from "./zh/role";
 import { routines } from "./zh/routines";
 import { row } from "./zh/row";
 import { rp } from "./zh/rp";
@@ -301,6 +302,7 @@ export const zh: Record<Key, string> = {
   ...risk,
   ...rm,
   ...rn,
+  ...role,
   ...routines,
   ...row,
   ...rp,
