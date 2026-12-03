@@ -149,11 +149,15 @@ it as this section describes.
   and closes the stream. Only then is the phone kept, its own door registered and the pairing door revoked. The phone's
   name arrives only here, so the Mac's field reads "Type the four digits your phone shows." without it.
 - **Messages inside a session** are JSON with a number `id` the phone picks: `list`, `open` (`chat`), `catchup`
-  (`chat`, `cursor`), `allow` (`chat`, `ask`, `revision`; then again with `option: "once"` and the passkey's `answer`
+  (`chat`, `cursor`, and since item 278a `compact: true` to a machine whose `status` says `compact: true`), `allow` (`chat`, `ask`, `revision`; then again with `option: "once"` and the passkey's `answer`
   to the challenge), `reply` (`chat`, `ask`, `revision`, and `no: true` for No; or `answer`, or `answers` for an
   interview, then again with the same answer and the passkey's answer to the challenge as `passkey`), `stop`
-  (`chat`). The Mac answers `chats`, `chat` (a view and a cursor), `events`, `challenge`, `done` or `refused`
-  (`request`, `reason`), and pushes `event` for each change of a chat the phone has open. Anything else is refused by
+  (`chat`). The Mac answers `chats`, `chat` (a view and a cursor), `events`, `changes` (item 278a: a chat's changes
+  since the cursor, for `compact`), `challenge`, `done` or `refused` (`request`, `reason`), and pushes `event` for each
+  change of a chat the phone has open. A `catchup` gets the whole chat whenever that is smaller than the events or the
+  changes. Since item 278a a phone whose last channel closed by itself has its chats held for 15 minutes, numbered and
+  sent nothing, so a reconnect within them catches up from its cursor; Unpair, Revoke and the switch let go of them at
+  once, and a phone watches or holds at most 8 chats (`docs/multi-machine.md`, part 13). Anything else is refused by
   name: `stays_on_mac` for Always allow, the session, a folder, the dial, a mode, pairing, Unpair, the switch, the
   consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b), and since item
   110 erasing a phone simulator (`sim_erase`, `docs/phone-simulators.md`);
