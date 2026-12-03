@@ -5,6 +5,7 @@
 import { answerOption, importSharedSecret, toBase64Url, type Grant } from "@manut/remote-channel";
 import { describe, expect, it, vi } from "vitest";
 import { FILES_MAX, lanePath, readFileList, readFileView } from "../src/files";
+import { PasskeyCancelled } from "../src/passkeys";
 import { CLEAR_MS, MacRemote, type MacBackend, type MacView } from "../src/remote";
 import type { MacLink, Message, SessionEnd } from "../src/session";
 import { memoryVault } from "../src/vault";
@@ -93,7 +94,7 @@ async function setup() {
   const clock = new ManualClock(), vault = memoryVault(), passkeys = new StandInPasskeys(), links: FakeLink[] = [];
   const state = {
     grant: WORK,
-    requests: ["list", "open", "catchup", "status", "files_list", "file_read"],
+    requests: ["list", "open", "catchup", "status", "files_list", "file_read", "send"],
     list: (): Message | null => ({ t: "files_list", files: { paths: PATHS, cut: false } }),
     read: (m: Message): Message | null => ({ t: "done", file: file(String(m.path)) }),
     hold: null as Promise<void> | null,
@@ -106,6 +107,7 @@ async function setup() {
       case "list": return { t: "chats", chats: [{ chat: LANE, title: "Fix the cart", state: "done", updatedAt: 5 }, { chat: "buddy", title: "Shop plan", state: "done", updatedAt: 1 }] };
       case "open": case "catchup": return { t: "chat", view: { chat: m.chat, title: "", state: "done", step: null, messages: [], asks: [] }, cursor: { journal: "j1", seq: 0 } };
       case "files_list": await state.hold; return state.list();
+      case "send": await state.hold; return { t: "done" };
       case "file_read":
         // The session's passkey, as the machine asks for it outside Work's grace.
         if (!m.passkey) return { t: "challenge", binding: BINDING, revision: 1, nonce: toBase64Url(new Uint8Array(32).fill(5)), expiresAt: clock.now + 60_000, option: await answerOption(JSON.stringify(["file_read", { chat: m.chat, path: m.path }])) };
@@ -213,6 +215,54 @@ describe("a remote lane's files", () => {
         await s.remote.openFile("src/cart.ts");
         expect(filesOf(s), JSON.stringify(answer)).toMatchObject({ file: null, reading: null, note: "unread" });
       }
+    } finally { s.remote.dispose(); }
+  });
+
+  it("discards a late read when a refresh finds the lane ended", async () => {
+    const s = await setup();
+    try {
+      await s.remote.listFiles();
+      const release = s.held();
+      const reading = s.remote.openFile("src/cart.ts");
+      await vi.waitFor(() => expect(sent(s, "file_read")).toHaveLength(2));
+      s.state.hold = null;
+      s.state.list = () => ({ t: "refused", reason: "unread" });
+      await s.remote.listFiles();
+      expect(filesOf(s)).toMatchObject({ list: { paths: PATHS }, reading: "src/cart.ts", note: "unread" });
+      s.state.list = () => ({ t: "refused", reason: "no_lane" });
+      await s.remote.listFiles();
+      expect(filesOf(s)).toMatchObject({ list: null, file: null, reading: null, note: "no_lane" });
+      release();
+      await reading;
+      expect(filesOf(s)).toMatchObject({ list: null, file: null, reading: null, note: "no_lane" });
+    } finally { s.remote.dispose(); }
+  });
+
+  it("cancels the closed read's confirmation and leaves a later send alone", async () => {
+    const s = await setup();
+    try {
+      await s.remote.listFiles();
+      s.passkeys.refuse.push(new PasskeyCancelled());
+      const reading = s.remote.openFile("src/cart.ts");
+      await vi.waitFor(() => expect(paired(s.remote.view).operation.note).toBe("confirm"));
+      const confirm = paired(s.remote.view).operation.confirm;
+      s.remote.closeFile();
+      expect(paired(s.remote.view).operation).toEqual({ busy: false, note: null, confirm: null });
+      await reading;
+      expect(filesOf(s)).toMatchObject({ file: null, reading: null, list: { paths: PATHS } });
+      await s.remote.openFile("README.md");
+      expect(filesOf(s)?.file?.path).toBe("README.md");
+
+      const release = s.held();
+      const sending = s.remote.sendMessage("Continue");
+      expect(sent(s, "send")).toHaveLength(1);
+      s.remote.closeFile();
+      confirm?.();
+      expect(paired(s.remote.view).operation).toEqual({ busy: true, note: null, confirm: null });
+      release();
+      expect(await sending).toEqual({ t: "done" });
+      expect(paired(s.remote.view).operation.note).toBe("done");
+      expect(sent(s, "file_read")).toHaveLength(3);
     } finally { s.remote.dispose(); }
   });
 

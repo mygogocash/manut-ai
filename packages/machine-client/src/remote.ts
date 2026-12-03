@@ -325,6 +325,7 @@ export class MacRemote {
   #handshakeRefusals = 0;
   #projectsRead = false;
   #operationGeneration = 0;
+  #operationRead: number | null = null;
   #pendingOperation: (() => void) | null = null;
   /// Moved on whenever the open chat's files go while that chat can still be on screen (it was opened again, or the level fell
   /// below Work), so a list or a read on its way lands in none; `#readTurn` when the person leaves one file. Back to the list,
@@ -1174,7 +1175,12 @@ export class MacRemote {
     const note = !answer ? "no_answer" : answer.t === "refused" ? noteFor(answer.reason, "files_list") : "unread";
     // A lane that ended at the machine takes what was read of it, as a read that finds it gone does; any other failure leaves
     // the last list, which the person may still open files from.
-    this.#setFiles(chat, turn, { listing: false, note, ...(note === "no_lane" ? { list: null, file: null } : {}) });
+    if (note === "no_lane") {
+      if (turn !== this.#filesTurn || this.#view.phase !== "paired" || this.#view.open?.view.chat !== chat) return;
+      this.#cancelFileRead();
+      return this.#setFiles(chat, turn, { listing: false, note, list: null, file: null, reading: null });
+    }
+    this.#setFiles(chat, turn, { listing: false, note });
   }
   /// One file the machine listed, read only, through the one path every request a passkey answers takes (the session's
   /// passkey, as `file_read` asks). A path the list does not hold is never asked for.
@@ -1184,7 +1190,7 @@ export class MacRemote {
     if (!open || !files?.list?.paths.includes(path) || files.reading !== null || !this.may("file_read")) return;
     const chat = open.view.chat, turn = this.#filesTurn, read = ++this.#readTurn;
     this.#setFiles(chat, turn, { reading: path, note: null });
-    const answer = await this.#operate("file_read", { chat, path }, false, FILES_MS, FILES_MS);
+    const answer = await this.#operate("file_read", { chat, path }, false, FILES_MS, FILES_MS, read);
     if (read !== this.#readTurn) return;
     // The lane ended at the machine: its files close, and the operation's note says why (part 15, "What fails").
     if (answer?.t === "refused" && answer.reason === "no_lane") return this.#setFiles(chat, turn, { list: null, file: null, reading: null });
@@ -1195,8 +1201,14 @@ export class MacRemote {
   closeFile(): void {
     const open = this.#view.phase === "paired" ? this.#view.open : null;
     if (!open?.files) return;
-    this.#readTurn += 1;
-    this.#setFiles(open.view.chat, this.#filesTurn, { file: null, reading: null });
+    const turn = this.#filesTurn;
+    this.#cancelFileRead();
+    this.#setFiles(open.view.chat, turn, { file: null, reading: null });
+  }
+  #cancelFileRead(): void {
+    const read = this.#readTurn++;
+    const operation = this.#view.phase === "paired" ? this.#view.operation : null;
+    if (this.#operationRead === read && (operation?.busy || operation?.confirm)) this.clearOperation();
   }
   #setFiles(chat: string, turn: number, change: Partial<FilesView>): void {
     if (turn !== this.#filesTurn) return;
@@ -1217,7 +1229,7 @@ export class MacRemote {
   /// work a whole project (a move's bundle, item 108i); the challenge before it is always asked within the usual time.
   /** `ms` bounds the request that carries the passkey's answer; `firstMs` the first request, which within Work's session
    *  grace is the one that acts (simulators, item 110), so a slow act there does not end the session at the default. */
-  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number): Promise<Message | null> {
+  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number, read: number | null = null): Promise<Message | null> {
     const view = this.#view, mac = this.#mac, link = this.#link;
     if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
     const info = view.machine;
@@ -1225,6 +1237,7 @@ export class MacRemote {
     const expectedVersion = name === "update" ? info.status.update?.newest : null;
     if (name === "update" && !expectedVersion) return null;
     const generation = ++this.#operationGeneration;
+    this.#operationRead = read;
     const current = () => {
       const machine = this.#view.phase === "paired" ? this.#view.machine : null;
       return generation === this.#operationGeneration && this.#link === link && this.#mac?.hostId === mac.hostId && this.#mac.deviceId === mac.deviceId && this.#mac.k === mac.k && !this.#disposed && this.may(name, payload, own)
@@ -1260,8 +1273,10 @@ export class MacRemote {
         if (!(error instanceof PasskeyCancelled)) { state({ busy: false, note: "passkey_failed", confirm: null }); return null; }
         return new Promise<Message | null>((resolve) => {
           const expired = this.#backend.timers.set(() => { this.#pendingOperation = null; state({ busy: false, note: "late", confirm: null }); resolve(null); }, Math.max(0, (first.expiresAt as number) - this.#backend.now()));
-          this.#pendingOperation = () => { this.#backend.timers.clear(expired); resolve(null); };
+          const cancel = () => { this.#backend.timers.clear(expired); resolve(null); };
+          this.#pendingOperation = cancel;
           state({ busy: false, note: "confirm", confirm: () => {
+            if (this.#pendingOperation !== cancel) return;
             this.#backend.timers.clear(expired); this.#pendingOperation = null;
             void prompt().then(resolve);
           } });
