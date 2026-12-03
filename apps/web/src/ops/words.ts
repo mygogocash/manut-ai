@@ -473,6 +473,16 @@ export function auditActorText(actor: AuditActor, ownerName: string, names: Audi
 
 const amountOf = (entry: AuditEntry) => (entry.amountSatang === undefined ? "" : ` of ${formatBaht(entry.amountSatang)}`);
 
+/// A page of the webhook walk's counts as words (item 109b): how many addresses it reached, and of their secrets how many
+/// it sealed again and how many still need the previous key. Nothing when the entry has no counts.
+function walkedWords(counts: AuditEntry["counts"]): string {
+  if (!counts) return "";
+  const n = (key: string) => counts[key] ?? 0;
+  const addresses = n("addresses");
+  return `: ${addresses} ${addresses === 1 ? "address" : "addresses"} reached, ${n("resealed")} sealed again, ` +
+    `${n("remaining")} still on the previous key, ${n("unreadable")} no key opens`;
+}
+
 /// What an action's words may name besides its entry: the owner, and the people the owner gave names.
 type AuditContext = { ownerName: string; names: AuditNames };
 
@@ -592,6 +602,9 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "outpost.renamed": () => "renamed an outpost",
   // The whole vault sealed again under a new key after a rotation (no ids: the counts were in the operator's answer).
   "vault.resealed": () => "sealed the shop's vault again under a new key",
+  // One page of the walk over every webhook address after a rotation (item 109b), in the platform's own log: its counts
+  // only, never an address, a Mac or a secret.
+  "hooks.resealed": (entry) => `sealed webhook secrets again under a new key${walkedWords(entry.counts)}`,
   // The step channel: a worker's browser steps, by id only, never a page or what it read. A write's steps name the request they
   // carry and a sign-in's name the grant, so the ids say which kind of step it was. An outpost that was refused a step was not
   // handed it, and the words say so rather than that it picked it up.

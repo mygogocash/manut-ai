@@ -110,3 +110,57 @@ describe("ci.yml's result job, the check main requires (item 194)", () => {
     assert.deepEqual(jobIdsOf("on: push\njobs:\n  a:\n    name: x\n    steps:\n      - run: y\n  b: # c\n  c: d\nenv:\n  e:\n"), ["a", "b"]);
   });
 });
+
+// The lint job (item 208, the owner, 2 Dec 2026: "please maximize Bun, oxlint, orbstack for our project"). The test above
+// holds the result job's `needs` to every job in the file, so a lint job left out of it fails there; these hold the
+// other way round, so the gate cannot be dropped together with its entry in `needs` without a test saying so, and
+// cannot be kept in name while it can no longer fail.
+describe("ci.yml's lint job, which the result job waits for (item 208)", () => {
+  /** A job's text: from its key to the next job's, or the end of the jobs map. */
+  function jobText(id) {
+    const starts = [...jobsText.matchAll(JOB_KEY)].map((m) => ({ id: m[2], at: m.index }));
+    const i = starts.findIndex((each) => each.id === id);
+    assert.notEqual(i, -1, `ci.yml has a ${id} job`);
+    return jobsText.slice(starts[i].at, starts[i + 1]?.at ?? jobsText.length);
+  }
+
+  it("is waited for by the result job, so a lint that failed fails CI result and is named", () => {
+    const needs = resultJob().match(/^ {4}needs: \[(.*)\]$/m);
+    assert.ok(needs?.[1].split(",").map((s) => s.trim()).includes("lint"), "the result job needs lint");
+    for (const result of ["failure", "cancelled"]) {
+      const out = run({ ...each("success"), lint: { result, outputs: {} } });
+      assert.equal(out.status, 1, result);
+      assert.match(out.stdout, new RegExp(`::error::lint ${result}`));
+    }
+    // a lint skipped because no file it reads changed is a pass, as for every other job (changed-areas.mjs), but not into
+    // main, where every job runs
+    assert.equal(run({ ...each("success"), lint: { result: "skipped", outputs: {} } }).status, 0);
+    assert.equal(run({ ...each("success"), lint: { result: "skipped", outputs: {} } }, true).status, 1);
+  });
+
+  it("installs the workspace, then runs the repository's own `pnpm lint`, and nothing lets the job pass when that fails", () => {
+    const job = jobText("lint");
+    // type-aware rules read the installed packages' types, so the install comes first, as in every other job
+    const setup = /^ {6}- uses: \.\/\.github\/actions\/setup-workspace$/m.exec(job);
+    const lint = /^ {6}- run: pnpm lint( .*)?$/m.exec(job);
+    assert.ok(setup, "the job sets the workspace up");
+    assert.ok(lint, "the job runs pnpm lint");
+    assert.ok(setup.index < lint.index, "the install comes before the lint");
+    // a gate that cannot fail is no gate: no step swallows an exit code, and no flag turns diagnostics off
+    assert.doesNotMatch(job, /continue-on-error/);
+    assert.doesNotMatch(job, /\|\| *(true|:)/);
+    assert.doesNotMatch(lint[0], /--silent/);
+  });
+
+  it("waits for the first job, reads the type check's area (changed-areas.test.mjs says why that is enough) and has a timeout", () => {
+    const job = jobText("lint");
+    assert.match(job, /^ {4}needs: changes$/m);
+    assert.match(job, /^ {4}if: needs\.changes\.outputs\.typecheck == 'true'$/m);
+    assert.match(job, /^ {4}timeout-minutes: \d+$/m);
+  });
+
+  it("runs the type-aware oxlint the owner's row asks for, since the rules on promises and methods read types", () => {
+    const pkg = JSON.parse(readFileSync(join(here, "..", "..", "package.json"), "utf8"));
+    assert.match(pkg.scripts.lint, /^oxlint --type-aware /);
+  });
+});
