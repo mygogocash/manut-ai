@@ -84,7 +84,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | The branch and title named from the prompt by a model, the branch renamed while unpushed | part: the branch is named from the first message's words with no model and is never renamed; a chat's title by Claude Code (item 96, off by default) | not planned |
 | Reuse an earlier prompt from a history | part: Up and Down recall a chat's earlier prompts, and Drafts keep five (item 95); no history across chats | |
 | A session with no project, in a scratch folder with git | part: New project makes a folder in the home folder with git (item 100b); a coding chat always has a folder | |
-| Pin, and drag to reorder | has | |
+| Pin, and drag to reorder | part: pin is built (item 76: pinned rows rise to the top, in the order they were pinned); dragging reorders a terminal folder's header in the Sessions list (kept on this computer), not a pinned row, a lane or a session (`apps/desktop/src/sidebar/rows.ts`, `apps/desktop/src/sessions/SessionsSection.tsx`) | 258 |
 | A board of workspaces by state (Idle, Working, Needs attention, Needs review, Merged, Deleted) | part: the Lanes band lists each lane with its state; Recent and History have their sections (item 94); no board | 162 |
 | Ahead and behind counts on a row | has (item 146): a lane row with a branch of its own says, under its line, how far it is ahead of and behind its remote branch (its upstream, else the same name on `origin`), counted from what git already holds in the lane's folder, so nothing is fetched and behind is as of the last fetch or push; at most 999+ each way; a branch no remote has says how many commits are not pushed (`apps/desktop/src/code/LaneSync.tsx`, `src-tauri/src/lane_remote.rs`) | |
 | A pull request's state on a row | has (items 76 and 100) | |
@@ -118,20 +118,20 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 
 | Feature | Today | Plan |
 | --- | --- | --- |
-| Many agents built in, and any CLI agent added | has: Claude Code, Codex, OpenCode, Gemini CLI, Grok, pi, oh-my-pi, Cursor, Antigravity, the ACP registry's and a person's own (Settings › Providers) | |
+| Many agents built in, and any CLI agent added | has: Claude Code, Codex, OpenCode, Gemini CLI, Grok, oh-my-pi, Cursor, Antigravity, the ACP registry's and a person's own (Settings › Providers); pi and OmO are listed there and never started, since they cannot ask first (item 170) | |
 | An agent shown as a chat, its asks answered with a click | has: Chat with Kit, every ask a card through approval-core | |
 | Messages written while the agent works wait their turn | has (item 95): a coding chat holds a message until the answer is done, and a key adds it at once instead | |
 | An agent asks before it reads files outside its workspace | has: such a read is stopped and shown, with Allow this folder (Kit's dial, `apps/desktop/src/code/kitAsks.ts`) | |
 | Rewind a chat to an earlier message, and undo a turn's file changes | has: Rewind puts back a kept turn's files and its chat, and Bring it back undoes the rewind (Claude Code and Codex; `apps/desktop/src/sessions/rewind.ts`, `apps/desktop/src-tauri/src/turn_files.rs`) | |
 | Find in a chat (Command+F) | has (item 150): a bar at the chat's top right finds across its messages and its steps, folded groups included (a match in one opens it while it is the current match), with the count and Next and Previous; painted with the CSS Custom Highlight API where `CSS.highlights` exists and with a layer of boxes where it does not; the key is a settable action (`find`) that a terminal's own find, a pane or field with a find of its own and an open menu keep | |
 | Switch a running session between chat and terminal, keeping its context | part: a Claude Code chat's Terminal view continues the same conversation (`--resume`), and back; other agents start fresh in the terminal | |
-| Working, needs you and done on each row | part: has for a lane, from its chat's events; for an agent in a terminal, working and done from the program's own OSC 9;4, never needs you (`apps/desktop/src/sessions/term/engine-marks.ts`) | 152 |
+| Working, needs you and done on each row | part: has for a lane, from its chat's events; for an agent in a terminal, working and done from the program's own OSC 9;4 (`apps/desktop/src/sessions/term/engine-marks.ts`), and for Claude Code's terminal sessions needs you as well, from lifecycle hooks the app passes for that one session through a relay that only records the state (item 152, `apps/desktop/src-tauri/src/terminal_status.rs`); Codex documents no idle notification, so a Codex terminal never shows needs you yet | 152 |
 | A chime when an agent finishes | has (item 131) | |
 | A Dock badge | has (item 6) | |
 | Notifications when an agent finishes or waits | has (item 6, `@manut/notify-rules`) | |
 | Subagents under their parent | has | |
 | Model and effort pickers | has (item 132) | |
-| Several accounts for one agent, and which is the default | has: Claude Code, Codex, Grok and pi (item 101d) | |
+| Several accounts for one agent, and which is the default | has: Claude Code, Codex and Grok (item 101d; pi's went with item 170, since the app starts pi nowhere) | |
 | Quota meters for each account | part: Claude Code and Codex, from what each CLI reports as it runs or keeps in its own session files (`apps/desktop/src/sidebar/usageFormat.ts`, `apps/desktop/src-tauri/src/claude_usage.rs`); Paradev calls each provider's usage address with the stored credentials, which Manut AI never reads | |
 | Token costs at API prices from the agents' logs | part: tokens of sessions run outside Manut AI, today and this week (items 106, 106b); no prices | not planned |
 | CPU and memory for each workspace and terminal | no: the Mac's memory is read only for the helper cap (`machine_memory`, item 102h) | 154 |
@@ -148,7 +148,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | Split and unified layouts | has (item 146): unified or side by side with the lines numbered from git's hunk headers, drawn by the app's own `DiffView` (`apps/desktop/src/chat/activity/diffLayout.ts`); the choice is kept on this computer | |
 | One file at a time, with Prev and Next | has (item 146): the Diff's List or One at a time, with Prev, the file's place ("2 of 7") and Next, over the files of whichever scope is shown; kept on this computer | |
 | Select diff lines and send them to an agent with the file and the lines | has (item 146): lines selected in the Diff and added as a note (item 97) are quoted as the patch lines they are and carry the file and the line range in Paradev's `path:L12-L18` form; the chip waits above the box and the person sends it, where Paradev sends a comment to an agent at once | |
-| Open the file at a diff line | part: Open in an editor opens the lane's folder (item 107), not a file at a line | 149 |
+| Open the file at a diff line | part: Open in an editor opens the lane's folder (item 107), or the file chosen in the Files chip (item 149), never at a line from the diff | 249 |
 | Stage, commit, push and pull from buttons | part: Put up for review pushes and opens the request through one ask (item 75), and Automatically pull keeps a clean default branch current; commits are the agent's, through the dial | not planned |
 | Every request of the projects, with filters and a checks summary | has (Tasks › Pull requests, by readiness, item 100) | |
 | A request's description and checks | has (item 100) | |
@@ -166,13 +166,13 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 
 | Feature | Today | Plan |
 | --- | --- | --- |
-| A file tree with git's marks | no | 149 |
-| Quick open (Command+P) | no | 149 |
-| Search in files | no | 149 |
-| An image viewer | no | 149 |
-| A file's Markdown drawn | no: answers draw Markdown, files are not shown | 149 |
-| A built-in editor: save, a banner when the file changed underneath, compare, auto save | no: the person's own editor opens the lane (item 107) | 165 |
-| Create, rename, move and delete files from the tree | no | 165 |
+| A file tree with git's marks | part: the Files chip lists the lane's files flat, from `git ls-files`, 200 at a time (item 149, `apps/desktop/src/code/LaneFiles.tsx`); no folders and no marks | 255 |
+| Quick open (Command+P) | has (item 149): a list in the palette on a settable key, ranked with VS Code's fuzzy scorer as Paradev ported it, the files opened last first | 149 |
+| Search in files | has (item 149): `git grep` in the shell, bounded and masked, from the Files chip | 149 |
+| An image viewer | has (item 149): an image file shows in the Files chip, read-only | 149 |
+| A file's Markdown drawn | has (item 149): a Markdown file shows drawn in the Files chip, masked and capped | 149 |
+| A built-in editor: save, a banner when the file changed underneath, compare, auto save | part (item 165): a file in the Files chip opens in a CodeMirror 6 editor beside the lane, with save and a banner when the file changed underneath (keep editing, load from disk, overwrite); no compare with the saved version and no auto save | 165, 255 |
+| Create, rename, move and delete files from the tree | has, from the Files list (item 165): New, Rename, Move and Delete in the lane's own folder only, each through a dialog (Delete defaults to Cancel, `apps/desktop/src/code/FileActions.tsx`); there is no tree | 165 |
 | Open in the person's editor | has (item 107: VS Code, Cursor, Windsurf, Zed, Xcode) | |
 
 ## The browser and ports
@@ -200,7 +200,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | An MCP server for workspaces, agents, terminals, tasks and hosts | part: item 103's door lists, reads, messages and opens lanes, each on a card; no terminals, tasks or hosts | 103 |
 | A CLI and a TypeScript SDK that drive the app | no | not planned |
 | Skills that teach agents to drive the app, kept in each agent's config | no, on purpose | not planned |
-| Issues from GitHub and Linear, a workspace for each | part: Start in thread from an issue or request, masked (`apps/desktop/src/tasks/message.ts`), one at a time; GitHub and GitLab | 161 |
+| Issues from GitHub and Linear, a workspace for each | part: select issues in Tasks and Start lanes, one lane each in its Ask mode with the masked Start in thread text (`apps/desktop/src/tasks/message.ts`, `lanes.ts`), queued past the memory cap, with a prompt template for each agent (items 161 and 102h); GitHub and GitLab only, since Linear was reached through a Hermes MCP server that Manut AI does not have (`apps/desktop/src/tasks/types.ts`) | 161 |
 | Pages: an agent publishes HTML for a team to comment on | no | not planned |
 | Agents drive native apps | has: computer use (item 82), never run against a real window | |
 
@@ -208,12 +208,12 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 
 | Feature | Today | Plan |
 | --- | --- | --- |
-| Reach a workspace on another machine through a relay | part: the phone's link through the relay is built and off (item 78); a desktop reaching another machine is item 108 | 108 |
-| A host left running on a server, or on a Mac with no window | no | 108a |
+| Reach a workspace on another machine through a relay | off: the phone's link through the relay (item 78) and the desktop as a client of another machine (item 108e) are built and off | 108 |
+| A host left running on a server, or on a Mac with no window | part, off, the real hour not yet run (item 108a): a Mac with no window, started at login with its page hidden and no Dock icon after a consent sheet; nothing is built for a server | 108a |
 | Set up a host over SSH | no | not planned: item 108's roads are the relay, Tailscale and the local network |
 | Teammates given access to a host | no | 108b |
-| A remote workspace's ports forwarded to this computer | no | 108g (the preview as pictures) |
-| Move a workspace to another machine | no | 108i |
+| A remote workspace's ports forwarded to this computer | part (items 108g and 108l): a machine's lane preview shows as pictures with Take control, held to the preview's own address; its ports are not forwarded | 108g (the preview as pictures) |
+| Move a workspace to another machine | off, never run between two Macs (item 108i): a project moves as a new folder under home, its files listed first and a passkey asked on each side | 108i |
 | A cloud machine for each workspace | no: it costs money | not planned |
 | From the phone: start an agent in a new workspace | no | 108c, 108d |
 | From the phone: follow a session and answer its asks | off: Your Mac (item 78c), on in dev only; the whole command, and Face ID for each Allow | 78 |
