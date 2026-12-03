@@ -30,6 +30,11 @@ import { BoxDraftContext } from "../box/boxDraft";
 
 const MAX_H = 200;
 
+/** The text the app last put in a box (`ui.draft`) that a box took, by the draft's own object. A box that mounts again later
+ *  (Home's, shown and left again) must not take an old one a second time, over what the person typed since; one that no box was
+ *  there to take is still new when its chat opens, so a draft put in the chat that opens next is taken then. */
+let lastTaken: unknown = null;
+
 /** Autosizing textarea with a + at its left edge for files (menu, drop on the chat, paste). Enter sends,
  * Shift+Enter breaks the line, Stop interrupts. Files go first (`chat.attach`), then
  * the text; if one fails nothing is sent and the chips stay. A "Reply there" chip sits above the text: the
@@ -83,16 +88,26 @@ export function Composer({
   limit,
   scope = {},
   waitNote = null,
+  placeholder: placeholderText,
+  label: labelText,
+  sendTitle,
+  autoFocus = true,
+  canSend = true,
 }: {
   bot: Bot;
   running: boolean;
   /** An approval or question card of this bot is waiting above: the placeholder points at it. */
   asking?: boolean;
   offline: boolean;
-  /** `how`: while an answer runs, whether the message waits for it or goes into it now (absent: Settings' choice). */
-  onSend: (text: string, how?: FollowUp) => void;
-  /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. */
-  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp) => Promise<void>;
+  /** `how`: while an answer runs, whether the message waits for it or goes into it now (absent: Settings' choice). `key`:
+   *  the key that sent it, Enter or Cmd+Enter (a click on Send is Enter), for a box where the two mean something besides
+   *  waiting or adding to a running answer: Home's box, where one opens what it started and the other stays. A send that
+   *  could not start says so with `false`, or a promise of it: the box then keeps the text and the chips as they were. A
+   *  promise also holds the box (Send off) until it settles; any other result clears the box at once, as always. */
+  onSend: (text: string, how?: FollowUp, key?: "enter" | "cmd") => void | boolean | Promise<boolean | void>;
+  /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. It throws
+   *  when a file cannot go, or resolves to `false` when nothing was sent, and the box then keeps the text and the chips. */
+  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd") => Promise<boolean | void>;
   onStop: () => void;
   reply?: ReplyChip | null;
   onClearReply?: () => void;
@@ -149,6 +164,16 @@ export function Composer({
   /** Why Send waits now (a lane's other chat works there, item 97): the box keeps what is typed, Send and Enter do nothing, and
    *  this line under the box says why. */
   waitNote?: string | null;
+  /** The field's own words where "Message <name>" is not what the box is for (Home's, which says where each mode sends), and
+   *  the name screen readers give it. They are the box's own words only: `offline`, a reply chip and an ask above still win. */
+  placeholder?: string;
+  label?: string;
+  /** What hovering Send says, where it does more than send (Home's: whether the person stays or is taken to the chat). */
+  sendTitle?: string;
+  /** The box takes the focus when it shows (the default, as a chat's does); Home's leaves it where the person was. */
+  autoFocus?: boolean;
+  /** There is nobody to take the message (Home with no member to ask): the box keeps what is typed and Send, with Enter, does nothing. */
+  canSend?: boolean;
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
@@ -212,7 +237,8 @@ export function Composer({
     running,
     asking,
     offline,
-    send: (said) => onSend(said),
+    // voice only runs in a chat's own box, whose send answers nothing; Home's, which may answer with a promise, has none
+    send: (said) => void onSend(said),
   });
 
   const listPlugins = store.pluginsList;
@@ -433,13 +459,14 @@ export function Composer({
   };
 
   useLayoutEffect(() => {
-    ref.current?.focus();
-  }, [bot.name, reply?.session_id]);
+    if (autoFocus) ref.current?.focus();
+  }, [autoFocus, bot.name, reply?.session_id]);
 
   // "Ask in chat" from the Runs drawer: the text lands here for the person to edit and send.
   const draft = store.ui.draft;
   useLayoutEffect(() => {
-    if (!draft || draft.bot !== bot.name) return;
+    if (!draft || draft.bot !== bot.name || draft === lastTaken) return;
+    lastTaken = draft;
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);
@@ -505,10 +532,13 @@ export function Composer({
     }
   };
 
-  // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble.
+  // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble. A chip handed to a
+  // send that has not ended counts as sent: a box that goes first (Home opens the chat it started) must not take the
+  // picture out of the bubble. A send that fails takes its chips back.
   const latest = useRef(chips);
   latest.current = chips;
-  useEffect(() => () => latest.current.forEach((c) => c.url && URL.revokeObjectURL(c.url)), []);
+  const handedOver = useRef(new Set<string>());
+  useEffect(() => () => latest.current.forEach((c) => c.url && !handedOver.current.has(c.id) && URL.revokeObjectURL(c.url)), []);
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
   /** Another chat's context as one chip above the box (item 97), from a row dropped on it or picked in Bring context from…; a
@@ -531,7 +561,7 @@ export function Composer({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || sending || waitNote) return;
+    if (!has || offline || sending || waitNote || !canSend) return;
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
     if (threadCmd && onNewThread) {
@@ -543,7 +573,21 @@ export function Composer({
     // the carried chips go first, then the text, then the folders named on their own lines (none: the text as typed)
     const body = full();
     if (!good.length || !onSendFiles) {
-      onSend(body, how);
+      let took = onSend(body, how, key);
+      if (took instanceof Promise) {
+        // a send that takes a while (Home makes a thread first) holds the box until it says whether it went
+        setSending(true);
+        setErr(null);
+        try {
+          took = await took;
+        } catch (e) {
+          setErr(e instanceof Error ? e.message : String(e));
+          return;
+        } finally {
+          setSending(false);
+        }
+      }
+      if (took === false) return;
       edit("");
       setFolders([]);
       sentCarried();
@@ -551,13 +595,18 @@ export function Composer({
     }
     setSending(true);
     setErr(null);
+    for (const c of good) handedOver.current.add(c.id);
     try {
-      await onSendFiles(body, good, how);
+      if ((await onSendFiles(body, good, how, key)) === false) {
+        for (const c of good) handedOver.current.delete(c.id);
+        return;
+      }
       edit("");
       setFolders([]);
       sentCarried();
       setChips((cur) => cur.filter((c) => c.reason)); // red chips stay: they were never sent
     } catch (e) {
+      for (const c of good) handedOver.current.delete(c.id);
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
@@ -616,9 +665,9 @@ export function Composer({
               ? t("cmp.replyThere", { bot: bot.display_name })
               : asking
                 ? t("cmp.asking")
-                : t("cmp.message", { bot: bot.display_name })
+                : (placeholderText ?? t("cmp.message", { bot: bot.display_name }))
         }
-        aria-label={t("cmp.message", { bot: bot.display_name })}
+        aria-label={labelText ?? t("cmp.message", { bot: bot.display_name })}
         data-testid="composer"
         onChange={(e) => {
           vc.typed();
@@ -771,8 +820,8 @@ export function Composer({
       type="button"
       className="send"
       aria-label={t("cmp.send")}
-      title={t("cmp.send")}
-      disabled={!has || offline || sending || !!waitNote}
+      title={sendTitle ?? t("cmp.send")}
+      disabled={!has || offline || sending || !!waitNote || !canSend}
       onClick={() => void send()}
       data-testid="send"
     >

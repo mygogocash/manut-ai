@@ -3,17 +3,18 @@
 // and the members working now. Its rules are in home.ts; this file draws them.
 //
 // Home shows only what the store already holds. Left out until the runtime has them: the budget pill (no money data),
-// the quick links to Sales, Content, Books and Stock, Updates, Careful (no setting it fits), adding a file and
-// speaking. Automations shows, with its count, only when the runtime offers them.
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+// the quick links to Sales, Content, Books and Stock, Updates, Careful (no setting it fits) and speaking. Automations shows,
+// with its count, only when the runtime offers them. The ask box is the chat's own box (HomeBox.tsx, item 248), so it adds
+// files and names the model as a chat's does.
+import { useRef, useState, type ReactNode } from "react";
 import { firstWords } from "../threads/types";
-import { modLabel, sendKey, stashKey, staysHome, useAfterSend } from "../chat/box/keys";
-import { joinDraft, stashDraft } from "../app/stash";
+import { useAfterSend } from "../chat/box/keys";
+import { intoChat } from "../app/stash";
 import { HomeDrafts } from "./HomeDrafts";
+import { HomeBox } from "./HomeBox";
 import "./home.css";
 import { t } from "../i18n";
 import { can } from "../runtime";
-import { holdImeEnter } from "../lib/ime";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { askFrom, getStore, isSessionChat, selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type Actions, type AppState, type Ask } from "../state/store";
@@ -35,11 +36,11 @@ import {
   canApproveHere,
   elapsed,
   FIRST_MODE,
+  HOME_BOX,
   homeAsks,
   kitOf,
   MODE_WORDS,
   offeredModes,
-  sendAsk,
   settledAsks,
   type Sent,
   workingMembers,
@@ -91,26 +92,15 @@ export interface WorkingRow {
 export interface HomeViewProps {
   mode: HomeMode;
   modes: readonly HomeMode[];
-  text: string;
-  /** there is someone to take the ask, and words to send */
-  canSend: boolean;
+  /** The ask box (HomeBox.tsx): the chat's own box, with its words, files, model and Send, and the reason an ask did not go. */
+  box: ReactNode;
   onMode: (mode: HomeMode) => void;
-  onText: (text: string) => void;
-  /** Send. `stay`: leave the person on Home (Cmd+Enter, or Enter when Settings says so; chat/box/keys.ts). */
-  onSubmit: (stay: boolean) => void;
-  /** What Enter does here (Settings › General › Chat box): Send's tooltip says it, and what Cmd+Enter does instead. */
-  stays?: boolean;
   /** The last send that left the person here: one quiet line that says it went, and opens it. */
   started?: { name: string; words: string; open: () => void } | null;
-  /** Cmd+S in the box: its words go to Drafts, at the top of this page (item 95). */
-  onStash?: () => void;
   /** The drafts kept for later, drawn at the top of the page (HomeDrafts.tsx). */
   drafts?: ReactNode;
-  /** why the last ask did not go (the store's error); the box keeps its words */
-  sendError?: string | null;
   /** a suggestion was picked: its words go into the box, and nothing is sent until Send */
   onChip: (words: string) => void;
-  inputRef?: Ref<HTMLInputElement>;
   asks: HomeAskRow[];
   /** every open ask, as the menu counts them */
   waiting: number;
@@ -129,12 +119,7 @@ export interface HomeViewProps {
   helped?: Pick<ShopRow, "name" | "owner"> | null;
 }
 
-/** The canvas's send arrow, routines calendar and settled tick, on its 16-unit grid (menuPages.css gives `.ic`). */
-function SendGlyph() {
-  return (
-    <Icon name="arrow-up" />
-  );
-}
+/** The canvas's routines calendar and settled tick, on its 16-unit grid (menuPages.css gives `.ic`). */
 function CalendarGlyph() {
   return (
     <Icon name="calendar" />
@@ -179,54 +164,8 @@ export function HomeView(p: HomeViewProps) {
             {p.helped?.owner ? t("home.forHelped", { shop: p.shop, owner: p.helped.owner }) : t("home.forShop", { shop: p.shop })}
           </p>
         )}
-        <form
-          className="ask"
-          onKeyDown={holdImeEnter}
-          onSubmit={(e) => {
-            e.preventDefault();
-            p.onSubmit(!!p.stays);
-          }}
-        >
-          {/* The box is named for where the ask goes, so each mode's name reaches a screen reader too. */}
-          <label className="vh" htmlFor="home-ask">
-            {t(words.title)}
-          </label>
-          <input
-            id="home-ask"
-            ref={p.inputRef}
-            className="askin"
-            type="text"
-            autoComplete="off"
-            value={p.text}
-            placeholder={t(words.placeholder)}
-            onChange={(e) => p.onText(e.target.value)}
-            // Enter and Cmd+Enter: one opens what it started, the other stays here (keys.ts); the form's own submit is
-            // held back so a send happens once
-            onKeyDown={(e) => {
-              // Cmd+S puts the words aside in Drafts, never the browser's Save
-              if (stashKey(e)) {
-                e.preventDefault();
-                return p.onStash?.();
-              }
-              const k = sendKey(e);
-              if (!k) return;
-              e.preventDefault();
-              p.onSubmit(staysHome(k, p.stays ? "stay" : "open"));
-            }}
-            data-testid="home-ask"
-          />
-          <div className="askrow">
-            {/* the mode is picked at the top left (ModePicker.tsx); the box's words already say where this goes */}
-            <button type="submit" className="send" aria-label={t("cmp.send")} title={t(p.stays ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })} disabled={!p.canSend} data-testid="home-send">
-              <SendGlyph />
-            </button>
-          </div>
-          {p.sendError && (
-            <p className="err" role="alert" data-testid="home-send-error">
-              {t("card.notSent", { error: p.sendError })}
-            </p>
-          )}
-        </form>
+        {/* The chat's own box (item 248). The mode is picked at the top left (ModePicker.tsx); the box's words say where this goes. */}
+        {p.box}
         {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
         {p.started && (
           <p className="started mo-rise" role="status" data-testid="home-started">
@@ -442,14 +381,10 @@ export function HomePage() {
   const [picked, setPicked] = useState<HomeMode>(FIRST_MODE);
   // A mode that is no longer offered (Kit left the team) gives way to the first one.
   const mode = modes.includes(picked) ? picked : FIRST_MODE;
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
   const [started, setStarted] = useState<{ sent: Sent; words: string } | null>(null);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
-  const input = useRef<HTMLInputElement>(null);
   const inFlight = useRef(new Set<string>());
   const asks = selectAsks(s);
   // Ages and working times move on while something waits or works.
@@ -458,55 +393,7 @@ export function HomePage() {
   const jobs = useJobs();
   const helped = helpedShop(s.shops);
 
-  const submit = async (stay: boolean) => {
-    const words = text.trim();
-    if (!words || !route || sending) return;
-    // these words are on their way: a send that opens the chat leaves Home before the box empties, and must not keep
-    // them as a draft too
-    typed.current = "";
-    setSending(true);
-    setSendError(null);
-    setStarted(null);
-    // The store reports a failed request only through lastError: clear it, then look after the call, as the model
-    // picker does.
-    const store = getStore();
-    store.dispatch({ type: "error", message: null });
-    const sent = await sendAsk(s, route, words, stay);
-    setSending(false);
-    // A thread that could not be made leaves the words in the box, with the store's reason under it.
-    if (!sent) return setSendError(store.getState().lastError || t("card.notTaken"));
-    setText("");
-    // Cmd+Enter left the person here: the box is ready for the next one, and a line says where this one went.
-    if (stay) {
-      setStarted({ sent, words: firstWords(words) });
-      input.current?.focus();
-    }
-  };
   const nameOf = (bot: string) => s.bots.find((b) => b.name === bot)?.display_name ?? bot;
-
-  // Words left unsent in this box are a new chat's draft: leaving Home, or the app closing, keeps them in Drafts at the
-  // top of this page (app/stash.ts), so the next new chat starts from an empty box and nothing typed is lost.
-  const typed = useRef(text);
-  typed.current = text;
-  useEffect(() => {
-    const keep = () => {
-      const words = typed.current;
-      typed.current = "";
-      if (words.trim()) void stashDraft({ text: words, from: "home" }).catch(() => undefined);
-    };
-    window.addEventListener("pagehide", keep);
-    return () => {
-      window.removeEventListener("pagehide", keep);
-      keep();
-    };
-  }, []);
-  const stash = () => {
-    const words = text;
-    if (!words.trim()) return;
-    typed.current = "";
-    setText("");
-    void stashDraft({ text: words, from: "home" }).catch(() => setText(words));
-  };
 
   const approve = async (a: Ask) => {
     const key = askKey(a);
@@ -525,28 +412,23 @@ export function HomePage() {
     <HomeView
       mode={mode}
       modes={modes}
-      text={text}
-      canSend={!!route && !!text.trim() && !sending}
       // The focus stays on the mode just pressed, so a keyboard can move on through the modes; a suggestion, which
       // puts words in the box, takes the focus there instead.
       onMode={setPicked}
-      onText={(words) => {
-        setText(words);
-        setSendError(null);
-      }}
-      onSubmit={(stay) => void submit(stay)}
-      onStash={stash}
-      drafts={
-        <HomeDrafts
-          s={s}
-          nowMs={now}
-          here={(words) => {
-            setText((cur) => joinDraft(cur, words));
-            input.current?.focus();
+      box={
+        <HomeBox
+          mode={mode}
+          route={route}
+          after={after}
+          onBegin={() => setStarted(null)}
+          // Cmd+Enter left the person here: the box is ready for the next one, and a line says where this one went
+          onSent={(sent, words, stay) => {
+            if (stay) setStarted({ sent, words: firstWords(words) });
           }}
         />
       }
-      stays={after === "stay"}
+      // a draft taken into Home's box: its words after what the box holds, its files in the box (app/stash.ts)
+      drafts={<HomeDrafts s={s} nowMs={now} here={(e) => intoChat(getStore(), HOME_BOX, e)} />}
       started={
         started && {
           name: nameOf(started.sent.bot),
@@ -557,12 +439,8 @@ export function HomePage() {
           },
         }
       }
-      sendError={sendError}
-      onChip={(words) => {
-        setText(words);
-        input.current?.focus();
-      }}
-      inputRef={input}
+      // the box takes the words, and the focus, as any text the app puts in a chat's box
+      onChip={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
       asks={needsYouRows(s, done, rowStates, now, (a) => void approve(a))}
       waiting={asks.length}
       onSeeAll={() => s.openPage("needs")}

@@ -68,7 +68,7 @@ test("Home's mode at the top left: a menu of the modes, and a pick changes what 
   await page.getByTestId("menu-home").click();
   const pick = page.getByTestId("home-mode-pick");
   await expect(page.getByTestId("home-mode-now")).toHaveText("Team");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "What should the team work on next?");
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "What should the team work on next?");
   await pick.click();
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(page.getByTestId("home-mode-team")).toHaveAttribute("aria-checked", "true");
@@ -76,7 +76,7 @@ test("Home's mode at the top left: a menu of the modes, and a pick changes what 
   await page.getByTestId("home-mode-chat").click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "Ask anything, in Thai or English");
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "Ask anything, in Thai or English");
   // Esc closes the menu and gives the focus back to the button
   await pick.click();
   await page.keyboard.press("Escape");

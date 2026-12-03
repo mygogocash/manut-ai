@@ -146,7 +146,7 @@ describe("Home's Recent work", () => {
   const home = (over: Partial<HomeViewProps> = {}) => {
     setLang("en");
     return renderToString(
-      <HomeView mode="team" modes={["chat", "team"]} text="" canSend={false} onMode={noop} onText={noop} onSubmit={noop} onChip={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} {...over} />,
+      <HomeView mode="team" modes={["chat", "team"]} box={null} onMode={noop} onChip={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} {...over} />,
     );
   };
   const rows: RecentRow[] = [
