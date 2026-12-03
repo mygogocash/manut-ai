@@ -402,7 +402,7 @@ pub fn view_argv(source: Source, repo: &str, number: u64) -> Result<Vec<String>,
 }
 
 /// A text of the CLI's answer as it will be shown and sent: control characters out but line ends and tabs, anything token-like
-/// masked (tasks.rs's one masker), at most [`BODY_MAX`] bytes.
+/// masked (mask.rs's one masker), at most [`BODY_MAX`] bytes.
 fn pr_text(v: &serde_json::Value, k: &str) -> String {
     let mut t = tasks::text(v, k).replace("\r\n", "\n");
     if t.len() > BODY_MAX {

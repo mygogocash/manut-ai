@@ -1478,7 +1478,12 @@ thing it starts is the lane's preview, when the person presses Start.
     notice; Markdown uses the app's Markdown renderer. PNG, JPEG, GIF and WebP are drawn from bounded data URLs, at most
     2 MiB, sniffed by signature; an image whose metadata needs masking is withheld as binary. SVG and HTML are text, not
     executable previews. Other binary files show their name and the reason without their bytes. A cut UTF-8 character is
-    omitted rather than turning a large text file into a binary one. The page masks again.
+    omitted rather than turning a large text file into a binary one. The page shows a view and a found line as the shell
+    sends them and masks neither again (item 205): the shell's masker (`mask.rs`) reads the package's patterns as
+    JavaScript does and runs its table of cases, so a raw key never enters the page. The page masks only what the shell
+    never sent: a path the person types is refused when the masker would change it, and the editor's own saved words are
+    shown masked, with no hash, as a fresh read would be. The browser host, which stands in for the shell in the browser
+    and the end-to-end specs, masks its staged files as the shell does.
   - **Paths and the editor.** Every page path is relative, with no `..`, absolute path, `.git` component, drive prefix or
     backslash. The shell checks both the named path and its canonical target inside the lane and its Git list. On Unix the
     canonical path is then opened one component at a time without following links, starting at the filesystem root, so a

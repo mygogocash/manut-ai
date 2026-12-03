@@ -1,0 +1,14 @@
+# 198: the updater's signing key, new and kept in `release` only
+
+The owner's morning setup of 3 Dec 2026 (`docs/owner-setup.md`, step 2) was to move the updater's signing key and its
+password from repository secrets, which a workflow on any pushed branch can read, into the protected `release`
+environment (only `main` and `desktop-v*` tags; the owner approves each run). GitHub never shows a secret again, and
+the one other copy of the 25 Nov key (`~/manut-ai-updater-key`, made for the owner's password manager) had stayed on
+the Mac it was made on; the owner moved to a new Mac on 30 Nov, and this one has none.
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 3 Dec 2026 | A new updater key: minisign key id `B63CC33A3F959336`, made on this Mac with `tauri signer generate` and a random 40-character password; the private key and password went from their files straight into `release` (`gh secret set --env release` from standard input), and the files wait in the owner-only `~/manut-ai-updater-key` for the owner's password manager, then are deleted | Asked between a new key, the old copy from the old Mac, and waiting, the owner chose "Make a new key now (Recommended)". The cost, named in the question: an app installed from the 25 Nov test build (0.1.1, a prerelease) trusts only the old key, so it takes the next version by hand once. No customer has it; the pilot starts 7 Dec | The owner; made by Claude Opus (lead) | Make another key the same way; before the pilot that costs nothing, after it every installed app must reinstall |
+| 3 Dec 2026 | The repository-wide `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are deleted; only `release` holds the key | Every job that signs with it (`release-desktop.yml`) runs in `environment: release`, so the environment's copies are the ones it reads; the nightly signs with its own key from `nightly`. A repository copy of the retired key could still sign an update that 0.1.1 installs would trust, from any branch | Claude Opus (lead), step 2 of the owner's setup | None needed: the key is retired |
+| 3 Dec 2026 | `tauri.conf.json` pins the new public key; the three tests that name the key id (`updater.test.ts`, `release-desktop.test.mjs`, `nightly.test.mjs`) say `B63CC33A3F959336`; `docs/releasing.md` says where the key lives | An app trusts only the key its own build pinned, so the pin and the key in `release` must change together | Claude Opus (lead) | Revert this commit with the key |
+| 3 Dec 2026 | No `desktop-v*` tag until this change is on `main` | The release pull request of 3 Dec (#270, from `release/2026-12-03`) carries the old pin. A desktop release cut from that `main` would pin the retired key while `release` signs with the new one, and its updates would never verify | Claude Opus (lead) | Nothing to undo once the next release from alpha reaches `main` |
