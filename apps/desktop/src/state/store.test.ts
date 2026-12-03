@@ -838,6 +838,60 @@ describe("store", () => {
       expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
       expect(store.getState().chats.friren.items.at(-1)).toMatchObject({ kind: "user", text: "later", held: true, files: [{ name: "a.png" }] });
     });
+
+    it("a message that must wait is queued before the chat opens, not after", async () => {
+      const f = fakeBridge();
+      f.setRunning(true);
+      const seen: string[] = [];
+      const store = createStore(f.bridge, {
+        now: () => T0,
+        onAction: (a) => {
+          if (a.type === "select") seen.push(`select ${a.bot}`);
+          if (a.type === "local.user" && a.held) seen.push(`held ${a.text}`);
+        },
+      });
+      await store.actions.init();
+      store.actions.openPage("home");
+      seen.length = 0;
+      await store.actions.sendTo("friren", "later", [attachable("a.png")]);
+      expect(seen).toEqual(["held later", "select friren"]);
+    });
+
+    it("a turn that ends while the chat opens cannot have the files attached after Home has gone: the message is already queued, and a file that cannot be attached shows on its row", async () => {
+      const f = fakeBridge();
+      f.setRunning(true);
+      const store = createStore(f.bridge, { now: () => T0 });
+      await store.actions.init();
+      store.actions.openPage("home");
+      // the chat's reads are slow, as on a slow link: opening it waits for this one
+      let release!: () => void;
+      const slow = new Promise<void>((r) => (release = r));
+      let reached!: () => void;
+      const opening = new Promise<void>((r) => (reached = r));
+      const ask = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op === "elsewhere.list") {
+          reached();
+          await slow;
+        }
+        return ask(op, params);
+      }) as BridgeLike["request"];
+      const before = f.calls.length;
+      const bad = attachable("b.png", async () => {
+        throw new Error("unreadable");
+      });
+      const sending = store.actions.sendTo("friren", "later", [bad]);
+      await opening;
+      // the answer that was running there ends while the chat opens
+      f.emit({ event: "turn.end", bot: "friren", outcome: "done" });
+      release();
+      // Home, which is gone by now, is not left to fail with no box to show it in: the send is over
+      await expect(sending).resolves.toBeUndefined();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(opsOf(f, before)).toEqual([]);
+      expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+      expect(store.getState().chats.friren.items.at(-1)).toMatchObject({ kind: "user", text: "later", files: [{ name: "b.png" }], error: "unreadable" });
+    });
   });
 
   it("reconnect keeps state and re-reads the chat without duplicating it", async () => {

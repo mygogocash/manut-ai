@@ -1308,13 +1308,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!text.trim() && !files?.length) return;
       // The files are attached before the chat opens (item 248): one that cannot be sends nothing and opens nothing, so Home,
       // which still holds the words and the pictures, says why. The chat is read first when it never was, because whether an
-      // answer runs there decides if the message goes now or waits, and a message that waits attaches its files when it goes out.
+      // answer runs there decides if the message goes now or waits. One that waits is queued at once, before the chat opens:
+      // opening takes time, and a turn that ended meanwhile would have the files attached after Home has gone, with nowhere
+      // to say that one could not be. Queued, it attaches them when it goes out, and a failure shows on its own row.
       let attached: AttachResult[] | undefined;
+      let queued = false;
       if (files?.length) {
         if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
-        if (!mustHold(state, bot)) attached = await attachAll(bot, files);
+        if (mustHold(state, bot)) {
+          // holds it in this same step: sendFilesIn reads the chat's state again before anything is awaited
+          await sendFilesIn(bot, text, files);
+          queued = true;
+        } else attached = await attachAll(bot, files);
       }
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
+      if (queued) return;
       // To `bot` itself, not to whoever is selected once the chat has loaded: the person may press another member while
       // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
       await (files?.length ? sendFilesIn(bot, text, files, undefined, attached) : sendIn(bot, text, undefined, false));
