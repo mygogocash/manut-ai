@@ -340,3 +340,49 @@ describe("telling a view that a read failed", () => {
     expect(failed).toBe(0);
   });
 });
+
+describe("telling a view that a read said nothing (item 249)", () => {
+  it("calls `nothing` for a read that says nothing, and for no answer and no failure", async () => {
+    let said = 0;
+    let failed = 0;
+    let now = 0;
+    const shown: string[] = [];
+    const answers: (string | null | Error)[] = ["a list", null, new Error("git is busy")];
+    const r = folderReader(
+      async () => {
+        const next = answers.shift();
+        if (next instanceof Error) throw next;
+        return next ?? null;
+      },
+      (x: string) => shown.push(x),
+      { nothing: () => (said += 1), fail: () => (failed += 1), now: () => now, setTimer: () => 1, clearTimer: () => undefined },
+    );
+    for (let i = 0; i < 3; i++) {
+      r.poke();
+      await Promise.resolve();
+      await Promise.resolve();
+      now += READ_GAP_MS;
+    }
+    r.stop();
+    expect(shown).toEqual(["a list"]);
+    expect(said).toBe(1);
+    expect(failed).toBe(1);
+  });
+
+  it("is not told after the reader was stopped, and a reader with no `nothing` just keeps what was shown", async () => {
+    let said = 0;
+    const stopped = folderReader(async () => null, () => undefined, { nothing: () => (said += 1) });
+    stopped.poke();
+    stopped.stop();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(said).toBe(0);
+    const shown: string[] = [];
+    const quiet = folderReader(async () => null, (x: string) => shown.push(x));
+    quiet.poke();
+    await Promise.resolve();
+    await Promise.resolve();
+    quiet.stop();
+    expect(shown).toEqual([]);
+  });
+});

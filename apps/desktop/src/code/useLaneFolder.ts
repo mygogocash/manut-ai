@@ -5,6 +5,7 @@
 //
 // A session in the developer's own folder (item 249) has no lane, so it is read the same way by `since`, when the session began
 // (seconds), through the shell's own-folder commands: what changed there since, as a lane's folder says what changed since it started.
+// Nothing to read there, even after a list was read, takes the pane back to the chat's events; a read that fails keeps what was shown.
 //
 // The review (item 146) is the same folder read as sections, by the same rule, and only while `on` says the pane shows one: a
 // read that goes through every commit of a lane costs more than the one list, so it is not made for a person who looks at the list.
@@ -36,6 +37,10 @@ function useFolderRead<T>(dir: string | null, mark: string, read: (dir: string) 
       () => read(dir),
       (got) => setState({ dir, got, failed: false, busy: true }),
       {
+        // The developer's own folder that has nothing to read now (it is no repository any more, or git cannot be found) is no longer the
+        // list that was read, so the pane goes back to the chat's events. A lane's folder is always there: a read that says nothing, or
+        // fails, keeps what was shown.
+        nothing: since === undefined ? undefined : () => setState({ dir, got: null, failed: false, busy: true }),
         fail: () => setState((was) => ({ dir, got: was && was.dir === dir ? was.got : null, failed: true, busy: true })),
         busy: (reading) => {
           busy.current = reading;

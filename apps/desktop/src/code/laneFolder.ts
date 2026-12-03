@@ -151,14 +151,17 @@ export interface FolderReaderOptions {
   clearTimer?: (t: unknown) => void;
   /** Told when a read rejects, so a view can say the folder could not be read; what was shown is kept either way. */
   fail?: () => void;
+  /** Told when a read says nothing (null). Without it what was shown is kept, as for a lane, whose folder is always there to read. The
+   *  developer's own folder says nothing when it is no repository (any more), which is an answer and not a failure (item 249). */
+  nothing?: () => void;
   /** Keeps Try again disabled during a read while the last successful answer stays on screen. */
   busy?: (busy: boolean) => void;
 }
 
 /** When to read the folder again. `poke` says something may have changed: it reads at once when no read ran in the last `gap`
  *  and none is running, else once more when the gap is over (pokes in between are one read). Nothing runs unless poked, so there
- *  is no timer on an idle lane. A read that fails or says nothing leaves what was shown: git not answering is not a reason to
- *  say the folder is clean. */
+ *  is no timer on an idle lane. A read that fails leaves what was shown: git not answering is not a reason to say the folder is
+ *  clean. So does one that says nothing, unless the caller says what nothing means (`nothing`). */
 export function folderReader<T>(read: () => Promise<T | null>, show: (got: T) => void, opts: FolderReaderOptions = {}) {
   const gap = opts.gap ?? READ_GAP_MS;
   const now = opts.now ?? Date.now;
@@ -178,7 +181,10 @@ export function folderReader<T>(read: () => Promise<T | null>, show: (got: T) =>
     opts.busy?.(true);
     try {
       const got = await read();
-      if (!stopped && got) show(got);
+      if (!stopped) {
+        if (got) show(got);
+        else opts.nothing?.();
+      }
     } catch {
       // keep what was shown, and say the read failed
       if (!stopped) opts.fail?.();

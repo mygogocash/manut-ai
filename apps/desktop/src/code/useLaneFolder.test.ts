@@ -155,6 +155,55 @@ describe("a session in the developer's own folder (item 249)", () => {
     expect(none.folderDiff).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["whole", "review"] as const)("goes back to what the chat says when the folder had a %s read and then has nothing to read", async (scope) => {
+    // it was a repository when the session began and is none now: the list read before is not the folder's any more
+    const got = scope === "whole" ? folder : review;
+    const read = vi.fn<() => Promise<typeof got | null>>().mockResolvedValueOnce(got).mockResolvedValueOnce(null);
+    const host = { laneDiff: vi.fn(), laneReview: vi.fn(), folderDiff: read as () => Promise<LaneFolder | null>, folderReview: read as () => Promise<LaneReview | null> };
+    let mark = "first";
+    const useOwnWhole = () => useLaneFolder("/Users/fon/shop", mark, host, SINCE);
+    const useOwnReview = () => useLaneReview("/Users/fon/shop", mark, true, host, SINCE);
+    const hook: () => ReturnType<typeof useOwnWhole> | ReturnType<typeof useOwnReview> = scope === "whole" ? useOwnWhole : useOwnReview;
+    render(hook);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(hook).got).toBe(got);
+    mark = "changed";
+    render(hook);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    // nothing to read is an answer and no failure, and it is not the old list
+    expect(render(hook)).toMatchObject({ got: null, failed: false, busy: false });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps what it read when a later read of the developer's own folder fails", async () => {
+    const read = vi.fn<() => Promise<LaneFolder | null>>().mockResolvedValueOnce(folder).mockRejectedValueOnce(new Error("git busy"));
+    const host = { laneDiff: vi.fn(), folderDiff: read };
+    let mark = "first";
+    const useOwn = () => useLaneFolder("/Users/fon/shop", mark, host, SINCE);
+    render(useOwn);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(useOwn).got).toBe(folder);
+    mark = "changed";
+    render(useOwn);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(useOwn)).toMatchObject({ got: folder, failed: true });
+  });
+
+  it("keeps what a lane's folder showed when a later read says nothing, as it always has", async () => {
+    const read = vi.fn<() => Promise<LaneFolder | null>>().mockResolvedValueOnce(folder).mockResolvedValueOnce(null);
+    const host = { laneDiff: read as () => Promise<LaneFolder> };
+    let mark = "first";
+    const useLane = () => useLaneFolder("/lane", mark, host);
+    render(useLane);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(useLane).got).toBe(folder);
+    mark = "changed";
+    render(useLane);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(useLane)).toMatchObject({ got: folder, failed: false });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("says it could not read when the shell refuses the folder, and keeps nothing it did not read", async () => {
     const host = { laneDiff: vi.fn(), folderDiff: vi.fn(async () => { throw new Error("a_lane"); }) };
     const useOwn = () => useLaneFolder("/Users/fon/.manut/lanes/shop/fix", "same", host, SINCE);
