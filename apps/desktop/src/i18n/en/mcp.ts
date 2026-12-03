@@ -26,6 +26,11 @@ export const mcp = {
   "mcp.pluginSkills": "{n} skills from plugin {plugin}",
   "mcp.change": "To add or remove a server, run {add} or {remove} in a terminal. Your own skills are in {skills}.",
   "mcp.changePlugin": "Servers and skills from a plugin come and go with it: add or remove the plugin with {add} or {remove} in a terminal.",
+  "mcp.changeToggle": "To turn a server off or on without removing it, run {off} or {on} in a terminal.",
+  "mcp.trust.gemini": "Gemini CLI uses nothing from a folder it does not trust: it starts none of the servers there, yours included, and skips the folder's own skills. Trust the folder in Gemini CLI itself to change that.",
+  "mcp.trust.grok": "Grok uses a repository's own servers and skills only after you trust the repository: its servers are listed but wait for your yes, and its skills are not used. Your own are not held back. Trust the repository in Grok itself to change that.",
+  "mcp.unlisted.gemini": "Not listed here: the servers and skills of Gemini CLI's extensions, and its built-in skills.",
+  "mcp.unlisted.grok": "Not listed here: the servers and skills Grok takes from plugins, from Claude Code's and Cursor's own files, and from extra skill folders its config names.",
   "mcp.browser": "Only the desktop app can read this computer's files, so there is nothing to list here.",
   "mcp.loading": "Reading the agents' settings",
   "mcp.failed": "Could not read the list: {why}",
@@ -36,5 +41,5 @@ export const mcp = {
   "mcp.where.other": "Other agents' added accounts, and every added account on Windows, start with a home of their own, as before.",
   "mcp.where.acp": "Agents that speak ACP (Gemini CLI, OpenCode and the others) read their own settings, and are also handed this project's .mcp.json servers you approved in Claude Code.",
   "mcp.where.asks": "A server's tools still ask first, as every step does.",
-  "mcp.others": "Other agents read their own settings. Manut AI does not list them here yet.",
+  "mcp.others": "Other agents (OpenCode, Cursor and the rest) read their own settings. Manut AI does not list them here yet.",
 };

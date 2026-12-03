@@ -28,6 +28,11 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.pluginSkills": "플러그인 {plugin}의 스킬 {n}개",
   "mcp.change": "서버를 추가하거나 삭제하려면 터미널에서 {add} 또는 {remove}를 실행하세요. 내 스킬은 {skills}에 있어요.",
   "mcp.changePlugin": "플러그인에서 온 서버와 스킬은 플러그인과 함께 생기고 사라져요. 플러그인을 추가하거나 삭제하려면 터미널에서 {add} 또는 {remove}를 실행하세요.",
+  "mcp.changeToggle": "서버를 삭제하지 않고 끄거나 켜려면 터미널에서 {off} 또는 {on}을 실행하세요.",
+  "mcp.trust.gemini": "Gemini CLI는 신뢰하지 않는 폴더의 것은 아무것도 쓰지 않아요. 내 서버를 포함해 그 폴더에서는 서버를 하나도 시작하지 않고, 폴더 자체의 스킬도 건너뛰어요. 바꾸려면 Gemini CLI에서 그 폴더를 신뢰하세요.",
+  "mcp.trust.grok": "Grok은 저장소를 신뢰하기 전에는 그 저장소 자체의 서버와 스킬을 쓰지 않아요. 서버는 목록에 보이지만 내 허락을 기다리고, 스킬은 쓰이지 않아요. 내 것은 막히지 않아요. 바꾸려면 Grok에서 그 저장소를 신뢰하세요.",
+  "mcp.unlisted.gemini": "여기에 보여 주지 않는 것: Gemini CLI 확장 프로그램의 서버와 스킬, 그리고 기본 제공 스킬.",
+  "mcp.unlisted.grok": "여기에 보여 주지 않는 것: Grok이 플러그인, Claude Code와 Cursor 자체의 파일, 설정에 적힌 추가 스킬 폴더에서 가져오는 서버와 스킬.",
   "mcp.browser": "이 컴퓨터의 파일은 데스크톱 앱만 읽을 수 있어서 여기에는 보여 줄 것이 없어요.",
   "mcp.loading": "에이전트 설정을 읽는 중",
   "mcp.failed": "목록을 읽지 못했어요: {why}",
@@ -38,5 +43,5 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.where.other": "다른 에이전트의 추가 계정과 Windows의 모든 추가 계정은 예전처럼 자기 홈으로 시작해요.",
   "mcp.where.acp": "ACP를 쓰는 에이전트(Gemini CLI, OpenCode 등)는 자기 설정을 읽고, Claude Code에서 내가 허락한 이 프로젝트의 .mcp.json 서버도 받아요.",
   "mcp.where.asks": "서버의 도구도 다른 모든 단계처럼 먼저 물어봐요.",
-  "mcp.others": "다른 에이전트는 자기 설정을 읽어요. Manut AI는 아직 여기에 보여 주지 않아요.",
+  "mcp.others": "다른 에이전트(OpenCode, Cursor 등)는 자기 설정을 읽어요. Manut AI는 아직 여기에 보여 주지 않아요.",
 };

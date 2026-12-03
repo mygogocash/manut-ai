@@ -28,6 +28,11 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.pluginSkills": "来自插件 {plugin} 的 {n} 个技能",
   "mcp.change": "要添加或删除服务器，请在终端中运行 {add} 或 {remove}。你自己的技能在 {skills}。",
   "mcp.changePlugin": "来自插件的服务器和技能随插件一起增减。要添加或删除插件，请在终端中运行 {add} 或 {remove}。",
+  "mcp.changeToggle": "要在不删除服务器的情况下关闭或开启它，请在终端中运行 {off} 或 {on}。",
+  "mcp.trust.gemini": "Gemini CLI 不会使用未受信任文件夹中的任何内容：在那里它不会启动任何服务器（包括你自己的），也会跳过该文件夹自己的技能。要改变这一点，请在 Gemini CLI 中信任该文件夹。",
+  "mcp.trust.grok": "在你信任某个仓库之前，Grok 不会使用该仓库自己的服务器和技能：服务器会列出但等待你的同意，技能则不会被使用。你自己的不受影响。要改变这一点，请在 Grok 中信任该仓库。",
+  "mcp.unlisted.gemini": "此处未列出：Gemini CLI 扩展的服务器和技能，以及它内置的技能。",
+  "mcp.unlisted.grok": "此处未列出：Grok 从插件、Claude Code 和 Cursor 自己的文件，以及其配置中指定的额外技能文件夹里取得的服务器和技能。",
   "mcp.browser": "只有桌面应用能读取这台电脑上的文件，所以这里没有可列出的内容。",
   "mcp.loading": "正在读取智能体的设置",
   "mcp.failed": "无法读取列表：{why}",
@@ -38,5 +43,5 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.where.other": "其他智能体添加的账户，以及 Windows 上所有添加的账户，仍像以前一样从自己的主目录开始。",
   "mcp.where.acp": "使用 ACP 的智能体 (Gemini CLI、OpenCode 等) 读取自己的设置，同时也会收到你在 Claude Code 中同意过的此项目 .mcp.json 服务器。",
   "mcp.where.asks": "服务器的工具仍会先询问，和每一步一样。",
-  "mcp.others": "其他智能体读取自己的设置。Manut AI 暂时还不在这里列出它们。",
+  "mcp.others": "其他智能体 (OpenCode、Cursor 等) 读取自己的设置。Manut AI 暂时还不在这里列出它们。",
 };

@@ -28,6 +28,11 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.pluginSkills": "プラグイン {plugin} のスキル {n} 件",
   "mcp.change": "サーバーを追加または削除するには、ターミナルで {add} または {remove} を実行します。あなたのスキルは {skills} にあります。",
   "mcp.changePlugin": "プラグイン由来のサーバーとスキルは、プラグインと一緒に増えたり減ったりします。プラグインを追加または削除するには、ターミナルで {add} または {remove} を実行します。",
+  "mcp.changeToggle": "サーバーを削除せずにオフまたはオンにするには、ターミナルで {off} または {on} を実行します。",
+  "mcp.trust.gemini": "Gemini CLI は、信頼していないフォルダーのものを何も使いません。あなたのサーバーも含め、そこではサーバーを一つも起動せず、フォルダー自身のスキルも使いません。変えるには、Gemini CLI 自体でそのフォルダーを信頼してください。",
+  "mcp.trust.grok": "Grok は、リポジトリを信頼するまで、そのリポジトリ自身のサーバーとスキルを使いません。サーバーは一覧に出ますがあなたの許可待ちで、スキルは使われません。あなた自身のものは止められません。変えるには、Grok 自体でそのリポジトリを信頼してください。",
+  "mcp.unlisted.gemini": "ここには表示しないもの: Gemini CLI の拡張機能のサーバーとスキル、および組み込みのスキル。",
+  "mcp.unlisted.grok": "ここには表示しないもの: Grok がプラグイン、Claude Code と Cursor 自身のファイル、設定が指定する追加のスキルフォルダーから取り込むサーバーとスキル。",
   "mcp.browser": "このコンピュータのファイルを読めるのはデスクトップアプリだけなので、ここには何も表示できません。",
   "mcp.loading": "エージェントの設定を読んでいます",
   "mcp.failed": "一覧を読めませんでした: {why}",
@@ -38,5 +43,5 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.where.other": "ほかのエージェントの追加アカウントと、Windows のすべての追加アカウントは、これまでどおり専用のホームで始まります。",
   "mcp.where.acp": "ACP を話すエージェント (Gemini CLI、OpenCode など) は自身の設定を読み、さらに Claude Code であなたが許可したこのプロジェクトの .mcp.json のサーバーを受け取ります。",
   "mcp.where.asks": "サーバーのツールも、ほかのすべての手順と同じく先に確認します。",
-  "mcp.others": "ほかのエージェントは自身の設定を読みます。Manut AI はまだここに表示しません。",
+  "mcp.others": "ほかのエージェント (OpenCode、Cursor など) は自身の設定を読みます。Manut AI はまだここに表示しません。",
 };

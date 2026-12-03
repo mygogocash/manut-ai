@@ -397,6 +397,340 @@ fn codex(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<Strin
     AgentConfig { agent: "codex", found: dir.is_dir(), servers, skills }
 }
 
+/// A JSON file's text with `//` and `/* */` comments left out, as Gemini CLI reads its settings files (it strips comments
+/// before it parses). A comment marker inside a string is part of the string, as in an address.
+fn without_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            match c {
+                '\\' => out.extend(chars.next()),
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('"', _) => {
+                in_string = true;
+                out.push(c);
+            }
+            ('/', Some('/')) => {
+                for n in chars.by_ref() {
+                    if n == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+            }
+            ('/', Some('*')) => {
+                chars.next();
+                let mut last = ' ';
+                for n in chars.by_ref() {
+                    if last == '*' && n == '/' {
+                        break;
+                    }
+                    if n == '\n' {
+                        out.push('\n');
+                    }
+                    last = n;
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// A JSON file that may hold comments, as an object; `None` when it is missing, not a regular file, too big or not JSON.
+fn read_jsonc(file: &Path) -> Option<Value> {
+    std::fs::metadata(file).ok().filter(|m| m.is_file() && m.len() <= MAX_FILE)?;
+    serde_json::from_str(&without_comments(&std::fs::read_to_string(file).ok()?)).ok().filter(Value::is_object)
+}
+
+/// A TOML file as a table; `None` when it is missing, not a regular file, too big or not TOML.
+fn read_toml(file: &Path) -> Option<toml::Table> {
+    std::fs::metadata(file).ok().filter(|m| m.is_file() && m.len() <= MAX_FILE)?;
+    std::fs::read_to_string(file).ok()?.parse().ok()
+}
+
+/// A path as two folders are compared for trust: links resolved, and without regard to case on macOS and Windows, where Gemini
+/// CLI compares folders that way.
+fn trust_key(p: &Path) -> PathBuf {
+    let real = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    if cfg!(any(target_os = "macos", windows)) {
+        PathBuf::from(real.to_string_lossy().to_lowercase())
+    } else {
+        real
+    }
+}
+
+/// Gemini CLI's own folder: `.gemini` inside `GEMINI_CLI_HOME` when that is set (its documentation says so), else inside the
+/// person's home.
+fn gemini_dir(home: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    env("GEMINI_CLI_HOME").filter(|v| !v.is_empty()).map(|root| PathBuf::from(root).join(".gemini")).unwrap_or_else(|| home.join(".gemini"))
+}
+
+/// The file Gemini CLI 0.65.0 keeps the folders the person trusts in: the one `GEMINI_CLI_TRUSTED_FOLDERS_PATH` names when that
+/// is set (its code takes it before anything else; read in the shipped code, not run), else `trustedFolders.json` in its own
+/// folder. A value that is not an absolute path is left out, since Gemini would read it from a working folder this page does
+/// not know.
+fn gemini_trust_file(dir: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    env("GEMINI_CLI_TRUSTED_FOLDERS_PATH").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| dir.join("trustedFolders.json"))
+}
+
+/// Whether Gemini CLI 0.65.0 trusts the folder `project`, by the rule in its own code, which real runs on made-up folders
+/// agreed with. A user setting `security.folderTrust.enabled = false` trusts every folder. Otherwise the rules in the trust file
+/// (see [`gemini_trust_file`]) decide: each is a path with `TRUST_FOLDER` (that folder and below), `TRUST_PARENT` (its parent and
+/// below) or `DO_NOT_TRUST`, the rule with the longest path that covers the folder wins, and no rule means not trusted.
+fn gemini_trusts(file: &Path, user: &Value, project: &Path) -> bool {
+    if user.pointer("/security/folderTrust/enabled").and_then(Value::as_bool) == Some(false) {
+        return true;
+    }
+    let Some(Value::Object(rules)) = read_jsonc(file) else { return false };
+    let here = trust_key(project);
+    let mut best: Option<(usize, bool)> = None;
+    for (rule, level) in rules.iter().take(MAX_ITEMS) {
+        let level = level.as_str().unwrap_or("");
+        let path = Path::new(rule);
+        let covers = if level == "TRUST_PARENT" { path.parent().unwrap_or(path) } else { path };
+        if here.starts_with(trust_key(covers)) && best.is_none_or(|(len, _)| rule.len() > len) {
+            best = Some((rule.len(), matches!(level, "TRUST_FOLDER" | "TRUST_PARENT")));
+        }
+    }
+    best.is_some_and(|(_, trusted)| trusted)
+}
+
+/// The skills Gemini CLI lists from one folder: each folder just inside it (or a link to one) that does not start with a dot
+/// and whose `SKILL.md` has both a `name:` and a `description:`, named by its `name:`. Found by running Gemini 0.65.0 on made-up
+/// skills: one a folder deeper, one in a dot folder, one with no description and one with no name were not listed, one reached
+/// through a link was.
+fn gemini_skills_in(root: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut entries: Vec<_> = rd.flatten().take(MAX_ITEMS * 2).collect();
+    entries.sort_by_key(|e| e.file_name());
+    entries
+        .iter()
+        .filter_map(|e| {
+            if e.file_name().to_string_lossy().starts_with('.') || !e.path().is_dir() {
+                return None;
+            }
+            let front = front_matter(&e.path().join("SKILL.md"))?;
+            front.described.then_some(front.name?)
+        })
+        .take(MAX_ITEMS)
+        .collect()
+}
+
+/// The servers whose names are in an array of a Gemini settings file (`mcp.allowed`, `mcp.excluded`), as Gemini compares them:
+/// without regard to case or the spaces around them. `None` when the file has no such array.
+fn gemini_names(v: Option<&Value>) -> Option<Vec<String>> {
+    Some(v?.as_array()?.iter().filter_map(Value::as_str).map(|s| s.trim().to_lowercase()).take(MAX_ITEMS).collect())
+}
+
+/// What Gemini CLI has (item 261), by its own documentation and code and by running Gemini 0.65.0 on made-up folders with the
+/// network denied (`real_gemini_agrees`): the servers and skills in `~/.gemini` and in the folder's own `.gemini` and
+/// `.agents`, never its extensions (whether one is on depends on rules per folder in a file whose format the documentation does
+/// not give), never the built-in skills.
+/// - Servers: `mcpServers` of the user's `settings.json`, with the folder's added by name (the folder's replaces a user server
+///   of the same name). Off when `mcp.allowed` is set and does not name it, `mcp.excluded` names it, or
+///   `mcp-server-enablement.json` says `enabled: false` (and all are off when that file cannot be read, as Gemini treats it).
+///   The folder's own list replaces the user's.
+/// - A folder Gemini does not trust connects no server at all, the person's own included, and its own skills are not listed:
+///   with a project chosen and not trusted, every server is `ask` and the project's skills are too.
+/// - Skills: see [`gemini_skills_in`]. The folder's win over the user's of the same name, and `.agents/skills` over
+///   `.gemini/skills` in each. Off when `skills.enabled` is false or `skills.disabled` names it.
+fn gemini(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> AgentConfig {
+    let dir = gemini_dir(home, env);
+    let user = read_jsonc(&dir.join("settings.json")).unwrap_or(Value::Null);
+    let waits = project.is_some_and(|p| !gemini_trusts(&gemini_trust_file(&dir, env), &user, p));
+    // Gemini reads no folder settings in the home folder itself.
+    let own = project.filter(|p| trust_key(p) != trust_key(home)).map(|p| (p, read_jsonc(&p.join(".gemini").join("settings.json")).unwrap_or(Value::Null)));
+    // what a trusted folder's own settings add to the user's; an untrusted folder's are not used
+    let local = own.as_ref().filter(|_| !waits).map(|(_, v)| v);
+    let mut servers: std::collections::BTreeMap<String, &'static str> = keys(user.get("mcpServers")).into_iter().map(|n| (n, "home")).collect();
+    if let Some((_, v)) = &own {
+        servers.extend(keys(v.get("mcpServers")).into_iter().map(|n| (n, "project")));
+    }
+    let pick = |pointer: &str| local.and_then(|v| v.pointer(pointer)).or_else(|| user.pointer(pointer));
+    let allowed = gemini_names(pick("/mcp/allowed"));
+    let excluded = gemini_names(pick("/mcp/excluded")).unwrap_or_default();
+    // a file that is not there is an empty one, and one that is there and cannot be read turns every server off
+    let enablement: Option<serde_json::Map<String, Value>> = match std::fs::read_to_string(dir.join("mcp-server-enablement.json")) {
+        Ok(text) => serde_json::from_str::<Value>(&text).ok().and_then(|v| v.as_object().cloned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
+        Err(_) => None,
+    };
+    let servers = servers
+        .into_iter()
+        .filter_map(|(name, from)| {
+            let id = name.trim().to_lowercase();
+            let off = allowed.as_ref().is_some_and(|a| !a.contains(&id))
+                || excluded.contains(&id)
+                || enablement.as_ref().is_none_or(|m| m.get(&id).and_then(|s| s.get("enabled")).and_then(Value::as_bool) == Some(false));
+            // a server that is turned off stays off whether or not the folder is trusted
+            item(&name, from, None, if off { "off" } else if waits { "ask" } else { "on" })
+        })
+        .collect();
+    let disabled: Vec<String> = [user.pointer("/skills/disabled"), local.and_then(|v| v.pointer("/skills/disabled"))].into_iter().flatten().filter_map(Value::as_array).flatten().filter_map(Value::as_str).map(String::from).collect();
+    let skills_on = pick("/skills/enabled").and_then(Value::as_bool) != Some(false);
+    let mut roots = vec![(dir.join("skills"), "home"), (home.join(".agents").join("skills"), "home")];
+    if let Some((p, _)) = &own {
+        let theirs = [(p.join(".gemini").join("skills"), "project"), (p.join(".agents").join("skills"), "project")];
+        // a folder Gemini does not trust has none of its skills used, so the person's own win over its same-named ones
+        if waits {
+            roots.splice(0..0, theirs);
+        } else {
+            roots.extend(theirs);
+        }
+    }
+    let mut named: std::collections::BTreeMap<String, &'static str> = std::collections::BTreeMap::new();
+    for (root, from) in roots {
+        named.extend(gemini_skills_in(&root).into_iter().map(|n| (n, from)));
+    }
+    let skills = named
+        .into_iter()
+        .filter_map(|(name, from)| {
+            let off = !skills_on || disabled.contains(&name);
+            // as for a server: one the person turned off stays off, whether or not the folder is trusted
+            item(&name, from, None, if off { "off" } else if from == "project" && waits { "ask" } else { "on" })
+        })
+        .collect();
+    AgentConfig { agent: "gemini", found: dir.is_dir(), servers, skills }
+}
+
+/// Whether Grok trusts the project whose repository starts at `root`, by `~/.grok/trusted_folders.toml`
+/// (`[folders."<path>"] trusted = true`). Real Grok 1.0.102 on made-up folders: only the entry for the repository's own root
+/// counted (one for its parent, for a folder inside it, or after a `trusted = false` for the root, did not), and it counted for
+/// every folder inside the repository and for the root reached through a link.
+fn grok_trusts(file: &Path, root: &Path) -> bool {
+    let Some(doc) = read_toml(file) else { return false };
+    let Some(folders) = doc.get("folders").and_then(toml::Value::as_table) else { return false };
+    [root.to_path_buf(), root.canonicalize().unwrap_or_else(|_| root.to_path_buf())]
+        .iter()
+        .any(|r| folders.get(&*r.to_string_lossy()).and_then(|f| f.get("trusted")).and_then(toml::Value::as_bool) == Some(true))
+}
+
+/// How many folders deep Grok looks for skills under a skill folder: it lists nested ones, and nothing here needs more.
+const GROK_SKILL_DEPTH: usize = 8;
+
+/// The skills Grok lists from one folder: every folder under it, down to [`GROK_SKILL_DEPTH`] levels and dot folders included,
+/// that holds a `SKILL.md`, named by its `name:` else by its folder (a skill with no description is listed too). Found by running
+/// Grok 1.0.102 (`grok inspect`) on made-up skills.
+fn grok_skills_in(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, depth: usize, looked: &mut usize, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().take(MAX_ITEMS * 2).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            if out.len() >= MAX_ITEMS || *looked >= SKILL_DIRS {
+                return;
+            }
+            let path = e.path();
+            let Ok(kind) = e.file_type() else { continue };
+            if !(kind.is_dir() || (kind.is_symlink() && path.is_dir())) {
+                continue;
+            }
+            *looked += 1;
+            if let Some(front) = front_matter(&path.join("SKILL.md")) {
+                out.extend(front.name.or_else(|| clean(&e.file_name().to_string_lossy())));
+            } else if path.join("SKILL.md").is_file() {
+                out.extend(clean(&e.file_name().to_string_lossy()));
+            }
+            // a link is listed but not entered, so a link cannot lead the walk round in a circle
+            if kind.is_dir() && depth < GROK_SKILL_DEPTH {
+                walk(&path, depth + 1, looked, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, 1, &mut 0, &mut out);
+    out
+}
+
+/// What Grok has (item 261), by its own user guide (`~/.grok/docs/user-guide`) and by running Grok 1.0.102 on made-up folders
+/// with the network denied (`real_grok_agrees`): the servers of `[mcp_servers.<name>]` in `~/.grok/config.toml` and in each
+/// `.grok/config.toml` from the project's repository root down to the project (a deeper file replaces a shallower one of the same
+/// name, and the project's replaces the user's), and the skills in `skills/` under `~/.grok`, `~/.agents` and the same folders of
+/// the project. Not Grok's plugins, nor what it also reads from Claude Code's and Cursor's files (those are on their own agent's
+/// list), nor `[skills] paths`.
+/// - A server is off when its table says `enabled = false` or the user's `disabled_mcp_servers` names it.
+/// - A project Grok does not trust (see [`grok_trusts`]) has its servers and skills wait: both are `ask`.
+/// - A skill is off when the user's `[skills] disabled` names it.
+fn grok(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> AgentConfig {
+    let dir = crate::past_chats::cli_home(home, "grok", &[], env).unwrap_or_else(|| home.join(".grok"));
+    let user = read_toml(&dir.join("config.toml")).unwrap_or_default();
+    let table = |doc: &toml::Table| -> Vec<(String, bool)> {
+        doc.get("mcp_servers")
+            .and_then(toml::Value::as_table)
+            .map(|t| t.iter().take(MAX_ITEMS).map(|(n, v)| (n.clone(), v.get("enabled").and_then(toml::Value::as_bool) != Some(false))).collect())
+            .unwrap_or_default()
+    };
+    let names = |v: Option<&toml::Value>| -> Vec<String> { v.and_then(toml::Value::as_array).into_iter().flatten().filter_map(toml::Value::as_str).map(String::from).take(MAX_ITEMS).collect() };
+    let mut servers: std::collections::BTreeMap<String, (&'static str, bool)> = table(&user).into_iter().map(|(n, on)| (n, ("home", on))).collect();
+    let mut roots = vec![(dir.join("skills"), "home"), (home.join(".agents").join("skills"), "home")];
+    let mut waits = false;
+    if let Some(p) = project {
+        let root = acp_mcp::repository_root(home, p);
+        waits = !grok_trusts(&dir.join("trusted_folders.toml"), &root);
+        // from the repository's root down to the project, so that a deeper folder's files come last and win
+        let mut chain: Vec<PathBuf> = p.ancestors().take_while(|a| a.starts_with(&root)).map(Path::to_path_buf).collect();
+        if chain.is_empty() {
+            chain.push(p.to_path_buf());
+        }
+        chain.reverse();
+        let mut theirs = Vec::new();
+        for d in chain {
+            if let Some(doc) = read_toml(&d.join(".grok").join("config.toml")) {
+                servers.extend(table(&doc).into_iter().map(|(n, on)| (n, ("project", on))));
+            }
+            theirs.extend([(d.join(".grok").join("skills"), "project"), (d.join(".agents").join("skills"), "project")]);
+        }
+        // a project Grok does not trust has none of its skills used, so the person's own win over its same-named ones
+        if waits {
+            roots.splice(0..0, theirs);
+        } else {
+            roots.extend(theirs);
+        }
+    }
+    let disabled = names(user.get("disabled_mcp_servers"));
+    let servers = servers
+        .into_iter()
+        .filter_map(|(name, (from, enabled))| {
+            let state = if !enabled || disabled.contains(&name) {
+                "off"
+            } else if from == "project" && waits {
+                "ask"
+            } else {
+                "on"
+            };
+            item(&name, from, None, state)
+        })
+        .collect();
+    let off = names(user.get("skills").and_then(|s| s.get("disabled")));
+    let mut named: std::collections::BTreeMap<String, &'static str> = std::collections::BTreeMap::new();
+    for (root, from) in roots {
+        named.extend(grok_skills_in(&root).into_iter().map(|n| (n, from)));
+    }
+    let skills = named
+        .into_iter()
+        .filter_map(|(name, from)| {
+            let state = if off.contains(&name) {
+                "off"
+            } else if from == "project" && waits {
+                "ask"
+            } else {
+                "on"
+            };
+            item(&name, from, None, state)
+        })
+        .collect();
+    AgentConfig { agent: "grok", found: dir.is_dir(), servers, skills }
+}
+
 /// The folders `agent` keeps the person's own skills in (`from` = `home`), in the order this page lists them: Claude Code's
 /// `skills/`; Codex's `skills/` and `~/.agents/skills/`.
 pub fn home_skill_roots(home: &Path, agent: &str, env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
@@ -420,10 +754,11 @@ pub fn install_root(home: &Path, agent: &str, env: &dyn Fn(&str) -> Option<Strin
     }
 }
 
-/// What Claude Code and Codex have, for the person's own home (`home`) and, when one is given, the project `project`.
+/// What each agent this page lists has, for the person's own home (`home`) and, when one is given, the project `project`: Claude
+/// Code, Codex, and (item 261) Gemini CLI and Grok. The rest are left out until their format is confirmed on this computer.
 pub fn read(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Vec<AgentConfig> {
     let project = project.filter(|p| p.is_absolute() && p.is_dir());
-    vec![claude(home, project, env), codex(home, project, env)]
+    vec![claude(home, project, env), codex(home, project, env), gemini(home, project, env), grok(home, project, env)]
 }
 
 #[cfg(test)]
@@ -872,5 +1207,564 @@ mod tests {
         assert_eq!(clean("  a\nb\t "), Some("ab".into()));
         assert_eq!(clean(&"x".repeat(200)).map(|s| s.len()), Some(80));
         assert_eq!(clean("\u{7}"), None);
+    }
+
+    // Gemini CLI and Grok (item 261). Every server in these fixtures is a program that is not there, or an address on a closed
+    // local port, so the real programs can be run on them (`real_gemini_agrees`, `real_grok_agrees`) and nothing can start.
+
+    /// A skill folder `folder` in `root`, whose `SKILL.md` has a `name:` and a `description:` when they are given.
+    fn front(root: &Path, folder: &str, name: Option<&str>, description: Option<&str>) {
+        let mut text = String::from("---\n");
+        text.extend(name.map(|n| format!("name: {n}\n")));
+        text.extend(description.map(|d| format!("description: {d}\n")));
+        text.push_str("---\nbody\n");
+        put(root, &format!("{folder}/SKILL.md"), &text);
+    }
+
+    /// `(name, from, state)` of each item, in the order given.
+    fn triples(items: &[Item]) -> Vec<(&str, &'static str, &'static str)> {
+        items.iter().map(|i| (i.name.as_str(), i.from, i.state)).collect()
+    }
+
+    fn temp_home(name: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("manut-agentcfg-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        home
+    }
+
+    /// A made-up Gemini home with two project folders that hold the same files: `proj-trusted`, which `trustedFolders.json`
+    /// trusts, and `proj-untrusted`, which it does not. The settings have comments, one with `//` inside a string, and the
+    /// exclusion names a server in other letters and with a space, as Gemini compares names.
+    fn gemini_home(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let home = temp_home(name);
+        let (trusted, untrusted) = (home.join("proj-trusted"), home.join("proj-untrusted"));
+        put(
+            &home,
+            ".gemini/settings.json",
+            &r#"{
+  // a comment, with "quotes" and an address http://example.invalid/x in it
+  "mcpServers": {
+    "u-alpha": {"command": "/nonexistent/u-alpha", "env": {"KEY": "@SECRET@"}},
+    "u-beta": {"command": "/nonexistent/u-beta"},
+    "u-gamma": {"command": "/nonexistent/u-gamma"},
+    "u-both": {"command": "/nonexistent/u-both-user"},
+    "U-Upper": {"command": "/nonexistent/u-upper"},
+    "u-http": {"url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "@SECRET@"}}
+  },
+  /* the block comment
+     runs over two lines */
+  "mcp": {"excluded": ["U-BETA "]},
+  "skills": {"disabled": ["off-skill"]}
+}
+"#
+            .replace("@SECRET@", SECRET),
+        );
+        // `u-upper` turns off `U-Upper` (the program looks a name up in lower case) and `U-ALPHA` turns off nothing, because
+        // the file's own keys are compared as they are written
+        put(&home, ".gemini/mcp-server-enablement.json", r#"{"u-gamma": {"enabled": false}, "u-upper": {"enabled": false}, "U-ALPHA": {"enabled": false}}"#);
+        put(&home, ".gemini/trustedFolders.json", &json!({ trusted.to_string_lossy(): "TRUST_FOLDER" }).to_string());
+        let skills = home.join(".gemini/skills");
+        front(&skills, "alpha-skill", Some("alpha-skill"), Some("Alpha"));
+        front(&skills, "folder-a", Some("named-a"), Some("Named differently from its folder"));
+        front(&skills, "nodesc", Some("nodesc"), None);
+        front(&skills, "noname", None, Some("No name"));
+        front(&skills, "off-skill", Some("off-skill"), Some("Turned off in settings"));
+        front(&skills, "nested/inner", Some("inner-skill"), Some("A folder too deep"));
+        front(&skills, ".hidden", Some("hidden-skill"), Some("In a dot folder"));
+        front(&skills, "dup", Some("dup"), Some("From the user folder"));
+        front(&home.join(".agents/skills"), "agents-skill", Some("agents-skill"), Some("From the agents folder"));
+        #[cfg(unix)]
+        {
+            front(&home.join("outside"), "linked", Some("linked-skill"), Some("Reached through a link"));
+            std::os::unix::fs::symlink(home.join("outside/linked"), skills.join("linked")).unwrap();
+        }
+        for p in [&trusted, &untrusted] {
+            put(p, ".gemini/settings.json", r#"{"mcpServers": {"p-one": {"command": "/nonexistent/p-one"}, "u-both": {"command": "/nonexistent/u-both-project"}}}"#);
+            front(&p.join(".gemini/skills"), "p-skill", Some("p-skill"), Some("From the project"));
+            front(&p.join(".agents/skills"), "pa-skill", Some("pa-skill"), Some("From the project's agents folder"));
+            front(&p.join(".gemini/skills"), "dup", Some("dup"), Some("From the project folder"));
+        }
+        (home, trusted, untrusted)
+    }
+
+    #[test]
+    fn gemini_lists_what_it_has_as_the_program_does_in_a_folder_it_trusts() {
+        let (home, trusted, _) = gemini_home("gemini-trusted");
+        let a = gemini(&home, Some(&trusted), &no_env);
+        assert_eq!(a.agent, "gemini");
+        assert!(a.found);
+        // the folder's `u-both` replaces the user's, `u-beta` is excluded (in other letters), `u-gamma` and `U-Upper` are turned
+        // off in the file
+        assert_eq!(
+            triples(&a.servers),
+            [
+                ("U-Upper", "home", "off"),
+                ("p-one", "project", "on"),
+                ("u-alpha", "home", "on"),
+                ("u-beta", "home", "off"),
+                ("u-both", "project", "on"),
+                ("u-gamma", "home", "off"),
+                ("u-http", "home", "on"),
+            ]
+        );
+        // a skill needs a name and a description, sits right inside its folder and not in a dot folder; the folder's `dup` wins
+        let mut want = vec![
+            ("agents-skill", "home", "on"),
+            ("alpha-skill", "home", "on"),
+            ("dup", "project", "on"),
+            ("named-a", "home", "on"),
+            ("off-skill", "home", "off"),
+            ("p-skill", "project", "on"),
+            ("pa-skill", "project", "on"),
+        ];
+        if cfg!(unix) {
+            want.insert(3, ("linked-skill", "home", "on"));
+        }
+        assert_eq!(triples(&a.skills), want);
+        // a skill's folder is what sharing a skill by a link names, and only Claude Code's and Codex's can be shared
+        assert!(a.skills.iter().all(|s| s.folder.is_none()));
+        let wire = serde_json::to_string(&a).unwrap();
+        assert!(!wire.contains(SECRET) && !wire.contains("/nonexistent") && !wire.contains("127.0.0.1"));
+        // without a project chosen: the person's own, and no folder's
+        let none = gemini(&home, None, &no_env);
+        assert!(none.servers.iter().all(|s| s.from == "home") && none.skills.iter().all(|s| s.from == "home"));
+        assert_eq!(triples(&none.servers).iter().filter(|s| s.2 == "on").count(), 3);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn gemini_connects_no_server_in_a_folder_it_does_not_trust_so_each_one_waits() {
+        let (home, _, untrusted) = gemini_home("gemini-untrusted");
+        let a = gemini(&home, Some(&untrusted), &no_env);
+        // the person's own are held back too, and a server turned off stays off
+        assert_eq!(
+            triples(&a.servers),
+            [
+                ("U-Upper", "home", "off"),
+                ("p-one", "project", "ask"),
+                ("u-alpha", "home", "ask"),
+                ("u-beta", "home", "off"),
+                ("u-both", "project", "ask"),
+                ("u-gamma", "home", "off"),
+                ("u-http", "home", "ask"),
+            ]
+        );
+        // its own skills are not used, and the person's `dup` is the one that is
+        let dup = a.skills.iter().find(|s| s.name == "dup").unwrap();
+        assert_eq!((dup.from, dup.state), ("home", "on"));
+        for s in a.skills.iter().filter(|s| s.from == "project") {
+            assert_eq!((s.name.as_str(), s.state), (s.name.as_str(), "ask"));
+        }
+        assert_eq!(a.skills.iter().filter(|s| s.from == "project").count(), 2);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn gemini_trusts_a_folder_by_the_longest_rule_that_covers_it() {
+        let home = temp_home("gemini-trust");
+        let dir = home.join(".gemini");
+        let proj = home.join("code/shop");
+        fs::create_dir_all(&proj).unwrap();
+        let file = dir.join("trustedFolders.json");
+        let rules = |text: &str| put(&dir, "trustedFolders.json", text);
+        let no_settings = Value::Null;
+        let key = |p: &Path| p.to_string_lossy().into_owned();
+        // no file, no rule, a rule for another folder: not trusted
+        assert!(!gemini_trusts(&file, &no_settings, &proj));
+        rules(&json!({ key(&home.join("code/blog")): "TRUST_FOLDER" }).to_string());
+        assert!(!gemini_trusts(&file, &no_settings, &proj));
+        // a folder is trusted with everything inside it; a parent rule trusts the folder's parent and everything below that
+        rules(&json!({ key(&home.join("code")): "TRUST_FOLDER" }).to_string());
+        assert!(gemini_trusts(&file, &no_settings, &proj));
+        rules(&json!({ key(&home.join("code/blog")): "TRUST_PARENT" }).to_string());
+        assert!(gemini_trusts(&file, &no_settings, &proj));
+        // the longest path wins, whichever way it says
+        rules(&json!({ key(&home.join("code")): "TRUST_FOLDER", key(&proj): "DO_NOT_TRUST" }).to_string());
+        assert!(!gemini_trusts(&file, &no_settings, &proj));
+        rules(&json!({ key(&home.join("code")): "DO_NOT_TRUST", key(&proj): "TRUST_FOLDER" }).to_string());
+        assert!(gemini_trusts(&file, &no_settings, &proj));
+        // a level that is not one of the three trusts nothing, and a file that is not JSON trusts nothing
+        rules(&json!({ key(&proj): "TRUST_EVERYTHING" }).to_string());
+        assert!(!gemini_trusts(&file, &no_settings, &proj));
+        rules("not json");
+        assert!(!gemini_trusts(&file, &no_settings, &proj));
+        // the program strips comments from this file before it reads it
+        rules(&format!("{{\n  // trusted on purpose\n  \"{}\": \"TRUST_FOLDER\"\n}}", key(&proj)));
+        assert!(gemini_trusts(&file, &no_settings, &proj));
+        // turning folder trust off in the user's settings trusts every folder
+        assert!(gemini_trusts(&file, &json!({"security": {"folderTrust": {"enabled": false}}}), &proj));
+        assert!(!gemini_trusts(&dir.join("none.json"), &json!({"security": {"folderTrust": {"enabled": true}}}), &proj));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn gemini_keeps_its_trusted_folders_where_its_own_variable_says_else_in_its_own_folder() {
+        let home = temp_home("gemini-trust-file");
+        let dir = home.join(".gemini");
+        let elsewhere = home.join("elsewhere/trust.json");
+        let said = |v: String| move |k: &str| (k == "GEMINI_CLI_TRUSTED_FOLDERS_PATH").then(|| v.clone());
+        assert_eq!(gemini_trust_file(&dir, &no_env), dir.join("trustedFolders.json"));
+        assert_eq!(gemini_trust_file(&dir, &said(elsewhere.to_string_lossy().into_owned())), elsewhere);
+        // a value that is empty or not a full path would be read from a folder this page does not know, so it is left out
+        assert_eq!(gemini_trust_file(&dir, &said(String::new())), dir.join("trustedFolders.json"));
+        assert_eq!(gemini_trust_file(&dir, &said("trust.json".into())), dir.join("trustedFolders.json"));
+        // and the page follows it: the folder is trusted by the moved file and not by the one in the program's own folder
+        let proj = home.join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        put(&home, ".gemini/settings.json", r#"{"mcpServers": {"a": {"command": "x"}}}"#);
+        put(&home, ".gemini/trustedFolders.json", &json!({ proj.to_string_lossy(): "DO_NOT_TRUST" }).to_string());
+        put(&home, "elsewhere/trust.json", &json!({ proj.to_string_lossy(): "TRUST_FOLDER" }).to_string());
+        let moved = said(elsewhere.to_string_lossy().into_owned());
+        assert_eq!(triples(&gemini(&home, Some(&proj), &moved).servers), [("a", "home", "on")]);
+        assert_eq!(triples(&gemini(&home, Some(&proj), &no_env).servers), [("a", "home", "ask")]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn gemini_lists_by_its_allow_list_and_its_enablement_file_and_reads_the_folders_lists_in_place_of_the_users() {
+        let home = temp_home("gemini-lists");
+        let proj = home.join("proj");
+        put(&home, ".gemini/settings.json", r#"{"mcpServers": {"a": {"command": "x"}, "b": {"command": "x"}, "c": {"command": "x"}}, "mcp": {"allowed": ["a", "B"], "excluded": ["a"]}}"#);
+        put(&home, ".gemini/trustedFolders.json", &json!({ proj.to_string_lossy(): "TRUST_FOLDER" }).to_string());
+        fs::create_dir_all(&proj).unwrap();
+        // allowed: only the names it lists; excluded: not the ones it lists (`a` is in both, so it is out)
+        let states = |a: &AgentConfig| triples(&a.servers).iter().map(|(n, _, s)| format!("{n}={s}")).collect::<Vec<_>>();
+        assert_eq!(states(&gemini(&home, None, &no_env)), ["a=off", "b=on", "c=off"]);
+        // the folder's own list replaces the user's, it is not added to it
+        put(&proj, ".gemini/settings.json", r#"{"mcp": {"allowed": ["c"]}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off", "c=on"]);
+        // an empty allow-list allows nothing
+        put(&proj, ".gemini/settings.json", r#"{"mcp": {"allowed": []}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off", "c=off"]);
+        // an enablement file that cannot be read turns every server off, and one that is not there turns none
+        fs::remove_file(proj.join(".gemini/settings.json")).unwrap();
+        put(&home, ".gemini/settings.json", r#"{"mcpServers": {"a": {"command": "x"}, "b": {"command": "x"}}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=on", "b=on"]);
+        // the program looks a server up by its lower-case name and never changes the file's own keys, so `b` turns `b` off and
+        // `A` turns nothing off
+        put(&home, ".gemini/mcp-server-enablement.json", r#"{"A": {"enabled": false}, "b": {"enabled": false}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=on", "b=off"]);
+        put(&home, ".gemini/mcp-server-enablement.json", r#"{"a": {"enabled": true}}"#);
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=on", "b=on"]);
+        put(&home, ".gemini/mcp-server-enablement.json", "[1, 2]");
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off"]);
+        put(&home, ".gemini/mcp-server-enablement.json", "{ // Gemini reads this file as plain JSON");
+        assert_eq!(states(&gemini(&home, Some(&proj), &no_env)), ["a=off", "b=off"]);
+        // every skill is off when skills are, and a folder's settings are not read in the home folder itself
+        put(&home, ".gemini/settings.json", r#"{"skills": {"enabled": false}}"#);
+        front(&home.join(".gemini/skills"), "s", Some("s"), Some("d"));
+        assert_eq!(triples(&gemini(&home, None, &no_env).skills), [("s", "home", "off")]);
+        put(&home, ".gemini/settings.json", "{}");
+        put(&home, ".gemini/mcp-server-enablement.json", "{}");
+        put(&home, ".gemini/trustedFolders.json", &json!({ home.to_string_lossy(): "TRUST_FOLDER" }).to_string());
+        put(&home, ".gemini/settings.json", r#"{"mcpServers": {"only-here": {"command": "x"}}}"#);
+        assert_eq!(triples(&gemini(&home, Some(&home), &no_env).servers), [("only-here", "home", "on")]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn gemini_follows_its_own_home_variable_and_is_not_found_without_a_folder() {
+        let home = temp_home("gemini-home-var");
+        put(&home, "elsewhere/.gemini/settings.json", r#"{"mcpServers": {"moved": {"command": "x"}}}"#);
+        put(&home, ".gemini/settings.json", r#"{"mcpServers": {"usual": {"command": "x"}}}"#);
+        let root = home.join("elsewhere").to_string_lossy().into_owned();
+        let moved = gemini(&home, None, &|k| (k == "GEMINI_CLI_HOME").then(|| root.clone()));
+        assert_eq!(triples(&moved.servers), [("moved", "home", "on")]);
+        assert_eq!(triples(&gemini(&home, None, &|k| (k == "GEMINI_CLI_HOME").then(String::new)).servers), [("usual", "home", "on")]);
+        let empty = home.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert!(!gemini(&empty, None, &no_env).found);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn comments_are_left_out_of_a_settings_file_but_not_out_of_a_string() {
+        assert_eq!(without_comments("{\"a\": 1} // tail"), "{\"a\": 1} ");
+        assert_eq!(without_comments("{/* x */\"a\": 1}"), "{\"a\": 1}");
+        assert_eq!(without_comments(r#"{"u": "http://x/*y*/z", "q": "say \"//\" now"}"#), r#"{"u": "http://x/*y*/z", "q": "say \"//\" now"}"#);
+        assert_eq!(without_comments("1/*a\nb*/2"), "1\n2");
+        // a comment that never ends takes the rest, and a lone slash stays
+        assert_eq!(without_comments("1 /* never ends"), "1 ");
+        assert_eq!(without_comments("a / b"), "a / b");
+    }
+
+    /// A made-up Grok home, a repository and a folder inside it `sub`, with servers and skills in each, and the folder not yet
+    /// trusted (the test that wants trust writes `trusted_folders.toml`). `.claude/skills` holds a skill Grok also reads but
+    /// this page leaves to Claude Code's own list.
+    fn grok_home(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
+        let (home, repo) = crate::lane::tests::repo(name)?;
+        put(
+            &home,
+            ".grok/config.toml",
+            &r#"disabled_mcp_servers = ["g-listed-off"]
+
+[mcp_servers.g-alpha]
+command = "/nonexistent/g-alpha"
+env = { KEY = "@SECRET@" }
+
+[mcp_servers.g-off]
+command = "/nonexistent/g-off"
+enabled = false
+
+[mcp_servers.g-listed-off]
+command = "/nonexistent/g-listed-off"
+
+[mcp_servers.g-both]
+command = "/nonexistent/g-both-user"
+
+[mcp_servers.g-http]
+url = "http://127.0.0.1:9/mcp"
+headers = { Authorization = "@SECRET@" }
+
+[skills]
+disabled = ["off-skill"]
+"#
+            .replace("@SECRET@", SECRET),
+        );
+        put(&repo, ".grok/config.toml", "[mcp_servers.p-one]\ncommand = \"/nonexistent/p-one\"\n\n[mcp_servers.g-both]\ncommand = \"/nonexistent/g-both-project\"\n");
+        let sub = repo.join("sub");
+        put(&sub, ".grok/config.toml", "[mcp_servers.sub-one]\ncommand = \"/nonexistent/sub-one\"\n");
+        let skills = home.join(".grok/skills");
+        front(&skills, "alpha-skill", Some("alpha-skill"), Some("Alpha"));
+        front(&skills, "folder-a", Some("named-a"), Some("Named differently from its folder"));
+        front(&skills, "nodesc", Some("nodesc"), None);
+        front(&skills, "noname", None, Some("No name"));
+        front(&skills, "off-skill", Some("off-skill"), Some("Turned off in the config"));
+        front(&skills, "nested/inner", Some("inner-skill"), Some("A folder down"));
+        front(&skills, ".hidden", Some("hidden-skill"), Some("In a dot folder"));
+        front(&skills, "dup", Some("dup"), Some("From the user folder"));
+        front(&home.join(".agents/skills"), "agents-skill", Some("agents-skill"), Some("From the agents folder"));
+        front(&home.join(".claude/skills"), "claude-skill", Some("claude-skill"), Some("Grok also reads this folder"));
+        #[cfg(unix)]
+        {
+            front(&home.join("outside"), "linked", Some("linked-skill"), Some("Reached through a link"));
+            std::os::unix::fs::symlink(home.join("outside/linked"), skills.join("linked")).unwrap();
+        }
+        front(&repo.join(".grok/skills"), "p-skill", Some("p-skill"), Some("From the project"));
+        front(&repo.join(".agents/skills"), "pa-skill", Some("pa-skill"), Some("From the project's agents folder"));
+        front(&repo.join(".grok/skills"), "dup", Some("dup"), Some("From the project folder"));
+        Some((home, repo, sub))
+    }
+
+    #[test]
+    fn grok_lists_what_it_has_as_the_program_does_in_a_project_it_trusts() {
+        let Some((home, repo, sub)) = grok_home("grok-trusted") else { return };
+        put(&home, ".grok/trusted_folders.toml", &format!("[folders.\"{}\"]\ntrusted = true\ndecided_at = 1\n", repo.display()));
+        let a = grok(&home, Some(&sub), &no_env);
+        assert_eq!(a.agent, "grok");
+        assert!(a.found);
+        // the repository's `g-both` replaces the user's, the folder's file adds `sub-one` to the repository's, and a server is
+        // off when its table says so or the user's list names it
+        assert_eq!(
+            triples(&a.servers),
+            [
+                ("g-alpha", "home", "on"),
+                ("g-both", "project", "on"),
+                ("g-http", "home", "on"),
+                ("g-listed-off", "home", "off"),
+                ("g-off", "home", "off"),
+                ("p-one", "project", "on"),
+                ("sub-one", "project", "on"),
+            ]
+        );
+        // every folder down, dot folders and skills with no description or name included, and not `.claude/skills`
+        let mut want = vec![
+            ("agents-skill", "home", "on"),
+            ("alpha-skill", "home", "on"),
+            ("dup", "project", "on"),
+            ("hidden-skill", "home", "on"),
+            ("inner-skill", "home", "on"),
+            ("named-a", "home", "on"),
+            ("nodesc", "home", "on"),
+            ("noname", "home", "on"),
+            ("off-skill", "home", "off"),
+            ("p-skill", "project", "on"),
+            ("pa-skill", "project", "on"),
+        ];
+        if cfg!(unix) {
+            want.insert(5, ("linked-skill", "home", "on"));
+        }
+        assert_eq!(triples(&a.skills), want);
+        assert!(a.skills.iter().all(|s| s.folder.is_none()));
+        let wire = serde_json::to_string(&a).unwrap();
+        assert!(!wire.contains(SECRET) && !wire.contains("/nonexistent") && !wire.contains("127.0.0.1"));
+        // at the repository's root the folder's own file is not read
+        let at_root = grok(&home, Some(&repo), &no_env);
+        assert!(!at_root.servers.iter().any(|s| s.name == "sub-one"));
+        // with no project chosen, the person's own only
+        let none = grok(&home, None, &no_env);
+        assert!(none.servers.iter().all(|s| s.from == "home") && none.skills.iter().all(|s| s.from == "home"));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn grok_holds_a_projects_servers_and_skills_until_the_repository_is_trusted() {
+        let Some((home, repo, sub)) = grok_home("grok-untrusted") else { return };
+        let a = grok(&home, Some(&sub), &no_env);
+        for s in a.servers.iter().filter(|s| s.from == "project") {
+            assert_eq!(s.state, "ask", "{}", s.name);
+        }
+        // the person's own are not held, and a server turned off stays off
+        assert!(a.servers.iter().any(|s| (s.name.as_str(), s.from, s.state) == ("g-alpha", "home", "on")));
+        assert!(a.servers.iter().any(|s| (s.name.as_str(), s.from, s.state) == ("g-off", "home", "off")));
+        // the project's skills wait, and the person's `dup` is the one in use
+        assert!(a.skills.iter().any(|s| (s.name.as_str(), s.from, s.state) == ("dup", "home", "on")));
+        assert!(a.skills.iter().any(|s| (s.name.as_str(), s.from, s.state) == ("p-skill", "project", "ask")));
+        // only an entry for the repository's own root counts, and one that says no does not
+        let file = home.join(".grok/trusted_folders.toml");
+        let entry = |p: &Path, trusted: bool| format!("[folders.\"{}\"]\ntrusted = {trusted}\ndecided_at = 1\n", p.display());
+        fs::write(&file, entry(repo.parent().unwrap(), true)).unwrap();
+        assert!(!grok_trusts(&file, &repo));
+        fs::write(&file, entry(&sub, true)).unwrap();
+        assert!(!grok_trusts(&file, &repo));
+        fs::write(&file, entry(&repo, false)).unwrap();
+        assert!(!grok_trusts(&file, &repo));
+        fs::write(&file, format!("{}{}", entry(&repo, true), entry(&sub, false))).unwrap();
+        assert!(grok_trusts(&file, &repo));
+        fs::write(&file, "not toml [").unwrap();
+        assert!(!grok_trusts(&file, &repo));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn grok_trusts_a_linked_worktree_through_the_first_checkouts_entry_and_not_its_own() {
+        let Some((home, repo, _)) = grok_home("grok-worktree") else { return };
+        let lane = home.join("code").join("web-app-lane");
+        crate::lane::tests::sh(&repo, &["worktree", "add", "-q", "-b", "lane-one", &lane.to_string_lossy()]);
+        put(&lane, ".grok/config.toml", "[mcp_servers.lane-one]\ncommand = \"/nonexistent/lane-one\"\n");
+        let file = home.join(".grok/trusted_folders.toml");
+        let entry = |p: &Path| format!("[folders.\"{}\"]\ntrusted = true\ndecided_at = 1\n", p.display());
+        let state = || triples(&grok(&home, Some(&lane), &no_env).servers).into_iter().find(|s| s.0 == "lane-one").map(|s| s.2);
+        // a session in a lane is held back until the repository it belongs to is trusted, however the lane's own folder is marked
+        fs::write(&file, entry(&lane)).unwrap();
+        assert_eq!(state(), Some("ask"));
+        fs::write(&file, entry(&repo)).unwrap();
+        assert_eq!(state(), Some("on"));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn grok_follows_its_home_variable_and_is_not_found_without_a_folder() {
+        let Some((home, _, _)) = grok_home("grok-home-var") else { return };
+        put(&home, "elsewhere/config.toml", "[mcp_servers.moved]\ncommand = \"x\"\n");
+        let root = home.join("elsewhere").to_string_lossy().into_owned();
+        let moved = grok(&home, None, &|k| (k == "GROK_HOME").then(|| root.clone()));
+        assert_eq!(triples(&moved.servers), [("moved", "home", "on")]);
+        let empty = home.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert!(!grok(&empty, None, &no_env).found);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// The real program `bin` run with `args` in `cwd`, on a throwaway `home`, with a cleared environment and the network
+    /// denied by macOS's `sandbox-exec`, so that nothing it starts can reach out. Its output and its errors, together.
+    fn run_real(bin: &str, args: &[&str], cwd: &Path, home: &Path) -> String {
+        let out = std::process::Command::new("sandbox-exec")
+            .args(["-p", "(version 1)(allow default)(deny network*)", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin:/opt/homebrew/bin"])
+            .arg(format!("HOME={}", home.display()))
+            .args(["TERM=dumb", "NO_COLOR=1", "CI=true", bin])
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .expect("run sandbox-exec (macOS only)");
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    }
+
+    /// Real check on this computer (item 261), for the day Gemini CLI changes: the installed Gemini, run on the made-up home
+    /// with the network denied, lists the servers and skills this page lists, for a folder it trusts and one it does not.
+    /// `MANUT_GEMINI_BIN` names the program; `cargo test -- --ignored real_gemini_agrees`.
+    #[test]
+    #[ignore]
+    fn real_gemini_agrees() {
+        let bin = std::env::var("MANUT_GEMINI_BIN").unwrap_or_else(|_| "gemini".into());
+        let (home, trusted, untrusted) = gemini_home("real-gemini");
+        let line = regex::Regex::new(r"(?m)^\S+ (\S+): .* - (Connected|Disconnected|Blocked|Disabled)\s*$").unwrap();
+        let skill_line = regex::Regex::new(r"(?m)^(\S+) \[(Enabled|Disabled)\]\s*$").unwrap();
+        for (project, is_trusted) in [(&trusted, true), (&untrusted, false)] {
+            let ours = gemini(&home, Some(project), &no_env);
+            let out = run_real(&bin, &["mcp", "list"], project, &home);
+            assert_eq!(out.contains("untrusted"), !is_trusted, "{out}");
+            let mut theirs: Vec<(String, &str)> = line.captures_iter(&out).map(|c| (c[1].to_string(), if matches!(&c[2], "Connected" | "Disconnected") { "on" } else if &c[2] == "Blocked" { "off" } else { "held" })).collect();
+            theirs.sort();
+            // a server held back by an untrusted folder is `ask` here, and one the program calls disabled for another reason is off
+            let mut mine: Vec<(String, &str)> = ours.servers.iter().map(|s| (s.name.clone(), if s.state == "ask" { "held" } else { s.state })).collect();
+            mine.sort();
+            for (m, t) in mine.iter().zip(&theirs) {
+                assert_eq!(m.0, t.0, "servers {out}");
+                assert!(m.1 == t.1 || (m.1 == "off" && t.1 == "held"), "{}: ours {} theirs {}\n{out}", m.0, m.1, t.1);
+            }
+            assert_eq!(mine.len(), theirs.len(), "servers {out}");
+            // skills: only the ones in use are listed by the program, which skips an untrusted folder's own
+            let listing = run_real(&bin, &["skills", "list"], project, &home);
+            let section = listing.split("Discovered Agent Skills:").nth(1).unwrap_or("");
+            let mut theirs: Vec<(String, bool)> = skill_line.captures_iter(section).map(|c| (c[1].to_string(), &c[2] == "Disabled")).collect();
+            theirs.sort();
+            let mut mine: Vec<(String, bool)> = ours.skills.iter().filter(|s| s.state != "ask").map(|s| (s.name.clone(), s.state == "off")).collect();
+            mine.sort();
+            assert_eq!(mine, theirs, "skills {listing}");
+        }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Real check on this computer: the installed Grok (`grok inspect --json` and `grok mcp list --json`), run on the made-up
+    /// home and repository with the network denied, discovers the servers and skills this page lists, trusted or not.
+    /// `MANUT_GROK_BIN` names the program; `cargo test -- --ignored real_grok_agrees`.
+    #[test]
+    #[ignore]
+    fn real_grok_agrees() {
+        let bin = std::env::var("MANUT_GROK_BIN").unwrap_or_else(|_| "grok".into());
+        let Some((home, repo, sub)) = grok_home("real-grok") else { return };
+        let file = home.join(".grok/trusted_folders.toml");
+        for trusted in [false, true] {
+            let _ = fs::remove_file(&file);
+            if trusted {
+                fs::write(&file, format!("[folders.\"{}\"]\ntrusted = true\ndecided_at = 1\n", repo.display())).unwrap();
+            }
+            let ours = grok(&home, Some(&sub), &no_env);
+            let seen: Value = serde_json::from_str(&run_real(&bin, &["inspect", "--json"], &sub, &home)).expect("grok inspect --json");
+            assert_eq!(seen["projectTrusted"].as_bool(), Some(trusted), "trust");
+            // `inspect` leaves out a server whose table says `enabled = false` and lists one the user's list turns off
+            let mut theirs: Vec<String> = seen["mcpServers"].as_array().unwrap().iter().filter_map(|s| s["name"].as_str().map(String::from)).collect();
+            theirs.sort();
+            let mut mine: Vec<String> = ours.servers.iter().filter(|s| s.name != "g-off").map(|s| s.name.clone()).collect();
+            mine.sort();
+            assert_eq!(mine, theirs, "servers, trusted {trusted}");
+            // the skills under the folders this page reads: the ones in use, each off when the program says so
+            let ours_dirs = [home.join(".grok/skills"), home.join(".agents/skills"), repo.join(".grok/skills"), repo.join(".agents/skills")];
+            let mut theirs: Vec<(String, bool)> = seen["skills"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| {
+                    let path = s["source"]["path"].as_str().unwrap_or("");
+                    ours_dirs.iter().any(|d| Path::new(path).starts_with(d) || Path::new(path).canonicalize().is_ok_and(|p| p.starts_with(d.canonicalize().unwrap_or_else(|_| d.clone()))))
+                })
+                .map(|s| (s["name"].as_str().unwrap().to_string(), s["disabled"].as_bool() == Some(true)))
+                .collect();
+            theirs.sort();
+            let mut mine: Vec<(String, bool)> = ours.skills.iter().filter(|s| s.state != "ask").map(|s| (s.name.clone(), s.state == "off")).collect();
+            mine.sort();
+            assert_eq!(mine, theirs, "skills, trusted {trusted}");
+        }
+        // a linked worktree (a lane) is trusted through the first checkout's entry, not through an entry for its own folder
+        let lane = home.join("code").join("web-app-lane");
+        crate::lane::tests::sh(&repo, &["worktree", "add", "-q", "-b", "lane-real", &lane.to_string_lossy()]);
+        put(&lane, ".grok/config.toml", "[mcp_servers.lane-one]\ncommand = \"/nonexistent/lane-one\"\n");
+        for (marked, trusted) in [(&lane, false), (&repo, true)] {
+            fs::write(&file, format!("[folders.\"{}\"]\ntrusted = true\ndecided_at = 1\n", marked.display())).unwrap();
+            let seen: Value = serde_json::from_str(&run_real(&bin, &["inspect", "--json"], &lane, &home)).expect("grok inspect --json in a worktree");
+            assert_eq!(seen["projectTrusted"].as_bool(), Some(trusted), "worktree, entry for {}", marked.display());
+            let ours = grok(&home, Some(&lane), &no_env);
+            assert_eq!(ours.servers.iter().find(|s| s.name == "lane-one").map(|s| s.state), Some(if trusted { "on" } else { "ask" }));
+        }
+        // `mcp list` at the repository's root: the same servers, and the same ones off or from the project
+        let listed: Value = serde_json::from_str(&run_real(&bin, &["mcp", "list", "--json"], &repo, &home)).expect("grok mcp list --json");
+        let at_root = grok(&home, Some(&repo), &no_env);
+        let mut theirs: Vec<(String, bool, bool)> = listed.as_array().unwrap().iter().map(|s| (s["name"].as_str().unwrap().to_string(), s["enabled"].as_bool() == Some(false), s["scope"] == "project")).collect();
+        theirs.sort();
+        let mut mine: Vec<(String, bool, bool)> = at_root.servers.iter().map(|s| (s.name.clone(), s.state == "off", s.from == "project")).collect();
+        mine.sort();
+        assert_eq!(mine, theirs, "mcp list");
+        let _ = fs::remove_dir_all(home);
     }
 }

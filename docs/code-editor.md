@@ -141,7 +141,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
-| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's and Codex's only | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
+| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm) | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx` |
 
 ### Watching it run
 
@@ -2607,8 +2607,8 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   Code or Codex themselves are not handed on: their secrets were given to those agents. Shapes from the protocol's Session
   Setup page: stdio `{name, command, args, env: [{name, value}]}` always, HTTP and SSE (`{type, name, url, headers}`) only to
   an agent whose `mcpCapabilities` takes them. The values go only into that line to the agent, never an event or a log.
-- **Settings › MCP and Skills** (`src/settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/agent_config.rs`). For Claude Code
-  and Codex: each MCP server and skill by name, where it comes from (yours in every project, yours in this project, the
+- **Settings › MCP and Skills** (`src/settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/agent_config.rs`). For Claude Code,
+  Codex, Gemini CLI and Grok: each MCP server and skill by name, where it comes from (yours in every project, yours in this project, the
   project's file, a plugin), and whether it is on, turned off or waits for a yes; with a project folder chosen, that project's
   too. Read from the agents' own files, never by running them (`claude mcp list` starts every server to check it and prints
   each command): Claude Code's `.claude.json`, the project's `.mcp.json`, the plugins its user settings turn on (their
@@ -2628,12 +2628,48 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   --json`, `codex debug prompt-input`); `real_codex_agrees_on_plugins` in `agent_config.rs` repeats that check (ignored by
   default, `MANUT_CODEX_BIN` names the binary). Codex's public documentation could not be fetched while this was built, so the
   rules rest on that program's own behaviour.
+  Gemini CLI's (item 261, 0.65.0) are read as its own documentation and shipped code read them, and as the installed program
+  listed them: `~/.gemini/settings.json` (`$GEMINI_CLI_HOME/.gemini` when set) and the chosen project's
+  `.gemini/settings.json` (never read for the home folder itself), JSON with comments, their `mcpServers` merged by name with
+  the project's winning. A server is off when `mcp.excluded` names it (names compared trimmed and in lower case), when
+  `mcp.allowed` exists and does not name it (the project's list replaces the person's), or when `mcp-server-enablement.json`
+  has `enabled: false` under its lower-case name (a file that is not a JSON object turns every server off, and a key written
+  in capitals matches nothing, as in the program). A folder is trusted only when `trustedFolders.json` says so (the longest path
+  that covers it wins: `TRUST_FOLDER`, `TRUST_PARENT`, `DO_NOT_TRUST`; no rule is not trusted) unless
+  `security.folderTrust.enabled` is false. In a folder it does not trust Gemini starts no server, the person's own included, and
+  does not use the folder's own skills, so those show as waiting for a yes (a server turned off stays off). Its skills are the
+  direct subfolders of `~/.gemini/skills`, `~/.agents/skills` and the project's `.gemini/skills` and `.agents/skills` whose
+  `SKILL.md` has both `name:` and `description:` (the project's over the person's, `.agents` over `.gemini`), off when
+  `skills.disabled` names one or `skills.enabled` is false. Its extensions' servers and skills and its built-in skills are not
+  listed, and the page says so. `gemini mcp list` and `gemini skills list` start MCP discovery, so they were run only on a
+  throwaway home with made-up servers that are not programs, a cleared environment and the network denied by `sandbox-exec`;
+  `real_gemini_agrees` repeats that (ignored by default, `MANUT_GEMINI_BIN` names the binary).
+  Grok's (item 261, 1.0.102) come from its own user guide (`~/.grok/docs/user-guide/07-mcp-servers.md` and `08-skills.md`) and
+  from `grok inspect --json` and `grok mcp list --json` on the same kind of throwaway home: `[mcp_servers.<name>]` in
+  `~/.grok/config.toml` (`$GROK_HOME`) and in each `.grok/config.toml` from the repository's root down to the chosen folder (a
+  deeper file replaces a shallower one by name, and a project's replaces the person's), off when the table says `enabled = false`
+  or the person's `disabled_mcp_servers` names it. A repository is trusted only when `~/.grok/trusted_folders.toml` has
+  `trusted = true` for its root (an entry for any other folder does not count); until then its servers are listed but wait and
+  its skills are not used. Skills are at any depth, dot-folders included, under `.grok/skills` and `.agents/skills` in the home
+  and in each folder of that chain (a `SKILL.md` with no description or name still counts, named by its folder), off when
+  `[skills] disabled` names one. Grok also reads plugins, Claude Code's and Cursor's folders and `[skills] paths`: not listed,
+  and the page says so. `real_grok_agrees` repeats the check. A skill of these two agents carries no folder name, because
+  sharing skills by a link reads Claude Code's and Codex's folders only (`ownSkills` skips every other agent).
+  Not listed, because this Mac could not confirm the format: OpenCode 2.4.2 (one binary, no documentation or schema beside it;
+  its `debug config` tried to start or join a background service on the fixed port 127.0.0.1:49374 that every home shares, so it
+  cannot be tried on a throwaway home without starting or joining that service, `mcp list` was not run for the same reason, and
+  inside the sandbox the service would not start),
+  Cursor (`cursor-agent` 2026.12.01: `mcp list` connects to every server; a project's servers wait for an approval kept as a
+  hash of their definition in `~/.cursor/projects/<folder>/mcp-approvals.json`, and a disabled one in `mcp-disabled.json`, both
+  Cursor's own, so a changed server would look approved here when Cursor would ask again; no command or document lists its
+  skills) and oh-my-pi (omp 19.4.1: one binary and its shell completions, no `mcp` command, and `skill` manages a registry; neither
+  names where servers or skills are read from). pi, OmO, DSH and oh-my-hermes are not on this Mac.
   Names only reach the page: never a command, argument, environment value, header or address. Whether a server connected is
   what Claude Code's last chat said in its first line (`mcp_servers`, kept as a name and one of a few status words, in memory
-  until the app closes); Codex's is not known. Plugin skills are one row per plugin. The page changes nothing and names the
-  commands that do (`claude mcp add`, `codex mcp remove`, the skills folders, and, where a plugin's server or skill is listed,
-  `claude plugin install` and `codex plugin add` with their removing twins), says where else the settings reach, and in a
-  browser says there is nothing to read.
+  until the app closes); the others' is not known. Plugin skills are one row per plugin. The page changes nothing and names the
+  commands that do (`claude mcp add`, `codex mcp remove`, `gemini mcp disable`, `grok mcp enable`, the skills folders, and,
+  where a plugin's server or skill is listed, `claude plugin install` and `codex plugin add` with their removing twins), says
+  where else the settings reach, and in a browser says there is nothing to read.
 
 ### What a project's own files cannot do
 
@@ -3360,9 +3396,10 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   today a step is a message and the agent's own asks are the only questions. Not tried with a real agent: no message was sent to
   one for this item.
 - From item 72 (MCP servers and skills): Grok's MCP servers in an added Grok account (row 264; its added accounts exist since item 101d),
-  oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of the agents
-  other than Claude Code and Codex on Settings › MCP and Skills (each reads its own files in its own format, to be checked
-  against its documentation); whether Codex connected a server; project files of the other agents
+  oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of OpenCode,
+  Cursor and oh-my-pi on Settings › MCP and Skills (Gemini CLI's and Grok's are there since item 261; each of these reads its own
+  files in its own format, which a Mac that has the program must confirm first: see the Settings bullet above for what was
+  looked at); whether Codex, Gemini or Grok connected a server; project files of the other agents
   (Gemini's `.gemini/`, OpenCode's) in a lane; a skill that is a link, or a nested repository, in the developer's folder,
   which a lane leaves behind.
 - The dial for a session in its own terminal: the shell starting the agent with the permission mode and allowed
