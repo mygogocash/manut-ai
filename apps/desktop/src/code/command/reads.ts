@@ -14,7 +14,7 @@ import { optionsOf, valuesOf, type Known } from "./options";
 // read from the program's own documentation as installed on the Mac that built it: `man cat` and `man ls` (macOS's own,
 // BSD), git 2.54 (Apple) and its manual pages, gh 2.103.3, docker 29.9.3 with Compose 5.7.1, kubectl 1.36.1 and
 // terraform 1.15.5, each subcommand's `--help`; helm, which is not installed there, from its flag definitions in its
-// source (main at 54a8b35, and 3.22 at d6c1a0e). `docs/decisions/234-ask-holes.md` says which options were left out and
+// source (main at 54a8b35, and the release-3.22 branch at d6c1a0e). `docs/decisions/234-ask-holes.md` says which options were left out and
 // why. A program read here with no list (podman, tofu) takes no option at all.
 //
 // The lists are `literal`: a `--no-` form counts only where it is written, since several are options of their own
