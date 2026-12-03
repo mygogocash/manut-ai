@@ -10,7 +10,7 @@ import { askOfItem, beforeBranchRead, dialVerdict, kitAnswer, kitAnswered, kitCa
 import { addRule, kitProjects, projectOf, resetKitProjects, setLevel, updateKitProjects } from "./project";
 import type { SavedKeys } from "./secrets";
 import { settleApproval } from "../chat/cards/respond";
-import { personAnswered, resetDial } from "../measures/dial";
+import { KEEP, KEEP_PER_CHAT, askReachedWithoutDial, personAnswered, resetDial } from "../measures/dial";
 import { setMeasures, type DialVerdict } from "../measures/shell";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
@@ -659,6 +659,7 @@ describe("asks a person answered that the dial was never given (item 212)", () =
       // the dial never answered it, and nothing is counted while it waits
       expect([line, card.resolved]).toEqual([line, undefined]);
     }
+    s.emit({ event: "session.live" });
     expect(counted).toEqual([]);
     expect(await settleApproval(s.store, s.key, { id: "approval-b", request_id: "b" }, "deny", undefined, { from: "card" })).toBeNull();
     expect(await settleApproval(s.store, s.key, { id: "approval-a", request_id: "a" }, "once", undefined, { from: "card" })).toBeNull();
@@ -670,6 +671,7 @@ describe("asks a person answered that the dial was never given (item 212)", () =
     const s = await session();
     for (const [n, from] of (["card", "home", "notification", "phone", "window"] as const).entries()) {
       await replayed(s, `f${n}`, "pnpm test");
+      s.emit({ event: "session.live" });
       expect(await settleApproval(s.store, s.key, { id: `approval-f${n}`, request_id: `f${n}` }, "once", from === "phone" ? "device-1" : undefined, { from })).toBeNull();
     }
     expect(counted).toEqual(["allow", "allow", "allow", "allow", "allow"]);
@@ -688,6 +690,7 @@ describe("asks a person answered that the dial was never given (item 212)", () =
   it("counts nothing for the dial's own answer to an ask, a replayed one's included, which passes no `from`", async () => {
     const s = await session();
     await replayed(s, "d1", "pnpm test");
+    s.emit({ event: "session.live" });
     expect(await settleApproval(s.store, s.key, { id: "approval-d1", request_id: "d1" }, "once")).toBeNull();
     expect(counted).toEqual([]);
   });
@@ -696,6 +699,7 @@ describe("asks a person answered that the dial was never given (item 212)", () =
     const s = await session(undefined, undefined, { refuseAnswers: true });
     await replayed(s, "x1", "pnpm test");
     await replayed(s, "x2", "pnpm test");
+    s.emit({ event: "session.live" });
     expect(await settleApproval(s.store, s.key, { id: "approval-x1", request_id: "x1" }, "once", undefined, { from: "card" })).not.toBeNull();
     expect(counted).toEqual([]);
   });
@@ -703,6 +707,7 @@ describe("asks a person answered that the dial was never given (item 212)", () =
   it("counts an ask once when a second surface answers it after the first", async () => {
     const s = await session();
     await replayed(s, "t1", "pnpm test");
+    s.emit({ event: "session.live" });
     const card = { id: "approval-t1", request_id: "t1" };
     expect(await settleApproval(s.store, s.key, card, "once", undefined, { from: "card" })).toBeNull();
     expect(await settleApproval(s.store, s.key, card, "once", "device-1", { from: "phone" })).not.toBeNull();
@@ -729,6 +734,22 @@ describe("asks a person answered that the dial was never given (item 212)", () =
     expect(counted).toEqual([]);
     expect(await settleApproval(s.store, s.key, { id: "approval-new", request_id: "new" }, "once", undefined, { from: "card" })).toBeNull();
     expect(counted).toEqual(["allow"]);
+  });
+
+  it("keeps pending asks in this chat and other chats when a replay contains completed approvals", async () => {
+    const s = await session();
+    for (let i = 0; i < KEEP - 1; i++) askReachedWithoutDial(`agent:other-${i}`, "waiting", "ask");
+    await replayed(s, "waiting", "pnpm test");
+    for (let i = 0; i <= KEEP_PER_CHAT; i++) {
+      const id = `old-${i}`;
+      s.emit({ event: "approval.request", request_id: id, title: RUN, command: "pnpm test", cwd: ROOT, choices: ["once"], tool: bash("pnpm test"), replay: true } as unknown as ChatEvent);
+      s.store.dispatch({ type: "approval.resolved", bot: s.key, request_id: id, choice: "once" });
+    }
+    s.emit({ event: "session.live" });
+    personAnswered(s.key, "old-0");
+    personAnswered("agent:other-0", "waiting");
+    expect(await settleApproval(s.store, s.key, { id: "approval-waiting", request_id: "waiting" }, "once", undefined, { from: "card" })).toBeNull();
+    expect(counted).toEqual(["ask", "allow"]);
   });
 
   it("reads a replayed ask without giving it to the dial: a replayed `cd` into hooks moves nothing the next live ask is read from", async () => {

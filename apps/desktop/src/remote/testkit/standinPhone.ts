@@ -17,7 +17,7 @@
 import { DESKTOP_NAME } from "@manut/machine-client";
 import { fromBase64Url } from "@manut/remote-channel";
 import { localHello } from "./localHello";
-import { type PhoneConnect, type PhoneSession, type PhoneSocket, TestAuthenticator, TestPhone } from "./phone";
+import { DeviceRevoked, type PhoneConnect, type PhoneSession, type PhoneSocket, TestAuthenticator, TestPhone } from "./phone";
 
 /** What a visit times, in the order a phone does it. */
 export const MOVES = ["connect", "list", "open", "catchup", "allow"] as const;
@@ -191,7 +191,7 @@ export class StandInPhone {
   /** Takes this phone's own pairing off the Mac, by the device id the Mac gave it when it paired: the protocol's `revoke` for its own
    *  device, which a device may send for itself, at watch level, with no passkey (`levels.ts`). The id is the one value that is this
    *  phone's own, as a name and a time are not (a desktop the person pairs meanwhile has the same name and a later time), so what is
-   *  taken off is this pairing and no other. `unpaired` is true only when the Mac said it was done; anything else leaves the pairing
+   *  taken off is this pairing and no other. `unpaired` is true only on success or explicit revocation; anything else leaves the pairing
    *  where it was as far as this phone can tell, and `note` says why in a few words, for the person to do it by hand
    *  (`unpairReminder`). It never throws, since it runs when a run is ending. `waitMs` is how long the Mac may take. */
   async unpair(waitMs: number = this.#answerMs): Promise<{ unpaired: boolean; note: string }> {
@@ -209,22 +209,24 @@ export class StandInPhone {
     } catch (e) {
       // The Mac ends a device's sessions when it unpairs it, so the session closing under the request is how an unpairing usually
       // answers, and it is also what a Mac that dropped the line looks like. Only the door refusing this device afterwards tells which.
-      if (e instanceof Error && e.message === "closed") return await this.#stillLetIn(waitMs);
+      if (e instanceof Error && e.message === "closed") {
+        if (session.revoked) return { unpaired: true, note: "unpaired" };
+        return await this.#stillLetIn(waitMs);
+      }
       return { unpaired: false, note: why(e, waitMs) };
     } finally {
       session.close();
     }
   }
 
-  /** After a session closed under a `revoke`: whether the Mac still lets this device in. A door that answers and does not say ready
-   *  has refused it, which is the pairing gone; a session that opens means it is not; and no answer at all says nothing either way. */
+  /** After a session closed under a `revoke`: whether the Mac still lets this device in. Only explicit revocation proves the pairing
+   *  is gone; an open session proves it remains. Other refusals or transport failures leave it uncertain. */
   async #stillLetIn(waitMs: number): Promise<{ unpaired: boolean; note: string }> {
     try {
       (await this.#open(waitMs)).close();
       return { unpaired: false, note: "the Mac closed the session and still lets this device in" };
     } catch (e) {
-      const text = e instanceof Error ? e.message : String(e);
-      if (text.startsWith("relay said")) return { unpaired: true, note: "unpaired" };
+      if (e instanceof DeviceRevoked) return { unpaired: true, note: "unpaired" };
       return { unpaired: false, note: `the Mac closed the session, and could not be reached again to see whether this device is let in: ${why(e, waitMs)}` };
     }
   }

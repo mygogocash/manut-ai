@@ -152,6 +152,13 @@ function json(data: unknown): Record<string, unknown> | null {
   }
 }
 
+/** The explicit revocation signal used by the relay and local door. A generic authentication refusal is ambiguous. */
+export class DeviceRevoked extends Error {}
+
+function revoked(close: Inbox["closed"]): boolean {
+  return close?.code === 4403 && close.reason === "revoked";
+}
+
 /** One open session of the test phone. */
 export class PhoneSession {
   readonly socket: PhoneSocket;
@@ -168,6 +175,10 @@ export class PhoneSession {
     this.channel = channel;
   }
 
+  get revoked(): boolean {
+    return revoked(this.inbox.closed);
+  }
+
   /** Sends any message, as a phone could. */
   async sendRaw(message: Record<string, unknown> | Uint8Array): Promise<void> {
     const bytes = message instanceof Uint8Array ? message : enc(JSON.stringify(message));
@@ -178,10 +189,12 @@ export class PhoneSession {
    *  (the channel gives nothing until the last one) or a frame that is not binary sends the loop round again, and a wait that began
    *  again at each would outlast the limit for as long as they came, which is what `request`'s one deadline is there to stop. */
   async receive(ms = 5_000): Promise<Record<string, unknown> | null> {
-    const deadline = Date.now() + ms;
+    const deadline = performance.now() + ms;
     for (;;) {
-      const data = await this.inbox.next(Math.max(0, deadline - Date.now()));
+      const data = await this.inbox.next(Math.max(0, deadline - performance.now()));
       if (data === null) return null;
+      // A queued frame can bypass the inbox timer, even when no time remains.
+      if (performance.now() >= deadline) throw new Error("no message");
       if (!(data instanceof Uint8Array)) continue;
       const opened = await this.channel.open(data);
       if (opened === null) continue;
@@ -195,10 +208,11 @@ export class PhoneSession {
   async request(message: Record<string, unknown>, ms = 5_000): Promise<Record<string, unknown>> {
     const id = this.#nextId++;
     await this.sendRaw({ ...message, id });
-    const deadline = Date.now() + ms;
+    const deadline = performance.now() + ms;
     for (;;) {
-      const reply = await this.receive(Math.max(0, deadline - Date.now()));
+      const reply = await this.receive(Math.max(0, deadline - performance.now()));
       if (reply === null) throw new Error("closed");
+      if (performance.now() >= deadline) throw new Error("no message");
       if (reply.id === id) return reply;
       if (reply.t === "road") this.roads.push(reply);
       else this.#pushed.push(reply);
@@ -262,7 +276,10 @@ export class TestPhone {
     socket.send(own ?? JSON.stringify({ t: "hello", v: 1, device, token }));
     try {
       const ready = json(await inbox.next(ms));
-      if (ready?.t !== "ready") throw new Error(`relay said ${JSON.stringify(ready)} ${JSON.stringify(inbox.closed)}`);
+      if (ready?.t !== "ready") {
+        if (revoked(inbox.closed)) throw new DeviceRevoked("device revoked");
+        throw new Error(`relay said ${JSON.stringify(ready)} ${JSON.stringify(inbox.closed)}`);
+      }
     } catch (error) {
       // a socket that never became a session has no one else to close it: the caller is given no handle to it
       socket.close(1000, "closed");
@@ -336,7 +353,10 @@ export class TestPhone {
       const { hello, phone } = await startSession({ hostId: this.hostId, deviceId: this.deviceId, secret: this.#secret });
       socket.send(hello);
       const welcome = await inbox.next(ms);
-      if (!(welcome instanceof Uint8Array)) throw new Error("no welcome");
+      if (!(welcome instanceof Uint8Array)) {
+        if (revoked(inbox.closed)) throw new DeviceRevoked("device revoked");
+        throw new Error("no welcome");
+      }
       const { finish, channel } = await phone.receiveWelcome(welcome);
       socket.send(finish);
       return new PhoneSession(socket, inbox, channel);

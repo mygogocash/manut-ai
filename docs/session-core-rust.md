@@ -480,14 +480,12 @@ What row 212 built for the steps:
    `took message N`.
 
 **1. A reload mid-turn.** Today a reload stops the agent (`sessions/host.ts` `reset`), so the "before" column will say so; the
-point is that the same steps say what the move changed.
+point is that the same steps say what the move changed. Before step 1, record the current **Runtime** in Settings, Developer.
 
 1. Send `one` in the chat. The card "Allow Write to change note.txt?" shows and the agent waits. Note the agent's process id
    (the last `started in` line of the note) and its start time (`ps -o lstart= -p <pid>`).
-2. Send `two` and `three` while the ask waits. The chat holds them (a bubble with a ↵ mark before it) and sends one as each
-   turn ends (`sessions/steerQueue.ts`), so the stand-in is sent neither yet and the note has no line for them. (A held
-   message's **Steer** would hand it to the running turn, and the note would then say `held a message`; leave that for another
-   run.)
+2. Send `two` and `three` while the ask waits. Verify that both rows show **Waiting** in the chat. Neither message is sent
+   to the stand-in until the turn ends. Leave both rows waiting without pressing **Steer**.
 3. In Settings, Report a problem, press **Read again** and note "main's page loaded again N times" and "main's content
    process ended N times" for this launch.
 4. Reload the page the way a person can: in Settings, Developer, pick the other **Runtime** and press **Restart to apply**
@@ -496,8 +494,10 @@ point is that the same steps say what the move changed.
 5. Record: the seconds until the chat shows its history and takes a message; the same agent process or a new one (`ps -p
    <pid>` and the note's `started in` lines: a second line with another `pid=` is a new process; `input closed` on the first is
    the old one stopped); whether the ask shows once, twice or not at all; press Allow once and see that the note says
-   `answered standin-ask-...-1 allow` once and never `an answer came when no ask waited`; whether `two` and `three` are taken
-   after the Allow, in order, or are gone or back in the box; and, in Report a problem after **Read again**, that "main's page
+   `answered standin-ask-...-1 allow` once and never `an answer came when no ask waited`. If the queue survived, verify that
+   `two` starts the next turn and the second ask appears while `three` still shows **Waiting**. Press **Allow** on that second
+   ask, then check the chat and note to confirm that `two` and `three` were delivered in that order. If the queue did not survive,
+   record whether they are gone or back in the box. In Report a problem after **Read again**, check that "main's page
    loaded again" went up by one and "main's content process ended" did not. The same report's line "The latest load, a reload"
    gives the first paint, the session list and each continuing chat's first event from the reload's own start, which is the
    page's own reading of the time to a usable chat.
@@ -564,15 +564,16 @@ open ask is left alone, and the table says so in that visit's Allow cell, but th
    hides it) and, after thirty seconds, visits at 1, 15 and 60 minutes, each time with a new session, and prints the table.
    `STANDIN_PHONE_MARKS="0.2,0.5"` is a dry run of the same code. It never prints the link or a key.
 4. Afterwards the note should hold three `answered ... allow` lines (each Allow reached the agent). In Settings, Sharing and
-   access the run's desktop should be gone from the list (the run said it unpaired it); if it is not, unpair the entry that was
-   not in your list. Run check 5.2 of `docs/second-window-checks.md` beside it: how often a
+   access, check that the run's desktop is gone from the list. The run may report that it could not confirm cleanup even if
+   the entry is gone. If the entry is still listed, unpair the one that was not in your list. Run check 5.2 of `docs/second-window-checks.md` beside it: how often a
    hidden page's timers run is what the numbers here depend on.
 
 **Put Claude Code back.** When steps 1 to 4 are done, and before the week of use, return Settings, Providers, Claude Code to
 what you wrote down before the first step: set **Program path** back (empty, "Found on its own", if it was), remove
 `STANDIN_CLAUDE_NOTE` and anything else you added under **Environment variables**, and check that Providers names Claude Code's
 own version again. Until then every Claude Code chat starts the stand-in, which answers with a recorded run and writes nothing.
-Do the same after each later run of the steps on another build.
+In Settings, Developer, restore the **Runtime** value you recorded before step 1 and press **Restart to apply** if you changed
+it. Do the same after each later run of the steps on another build.
 
 **5. A week of use.** Once a day for a week, read the Measures lines in Report a problem and write the "All N launches counted"
 and the asks line in the last table. If the page loaded again or the content process ended almost never, section 5's first risk

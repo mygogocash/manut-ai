@@ -12,16 +12,13 @@
 //
 // The verdict is never used to answer anything. It is told to the shell as one word and kept as a number.
 //
-// What is kept is meant to be the asks that still wait on a person, and is bounded so that it cannot grow without end. A replay
-// registers every ask of a long history, most of which were answered before this start, and an ask answered in the app leaves no
-// word of it in the history, so what is over is read from the chat itself when its replay ends (`replayEnded`), and no one chat
-// may push another's waiting ask out while it replays (`KEEP_PER_CHAT`).
+// The bounded table is for asks that still wait. The session rebuilds replay state before adding its pending asks, so
+// completed entries cannot evict pending ones.
 import { tell, type DialVerdict } from "./shell";
 
-/** Asks kept at most, so a replay of a long history cannot grow this without end: the oldest go. */
+/** Pending asks kept at most: the oldest go. */
 export const KEEP = 400;
-/** Asks kept at most for one chat: a chat's history gives up its own oldest first, so it never displaces another chat's ask that
- *  still waits. A chat has a handful of asks waiting at once (its own, and a background helper's). */
+/** Pending asks kept at most for one chat. A chat has a handful of asks waiting at once (its own, and a background helper's). */
 export const KEEP_PER_CHAT = 50;
 
 interface Kept {

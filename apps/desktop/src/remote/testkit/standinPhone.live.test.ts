@@ -28,7 +28,7 @@
 // the same code).
 import { relayUrl } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { StandInPhone, renderRows, roadPhone, systemTiming, unpairBefore, unpairReminder, webSocketTo } from "./standinPhone";
+import { ANSWER_MS, StandInPhone, renderRows, roadPhone, systemTiming, unpairBefore, unpairReminder, webSocketTo } from "./standinPhone";
 
 const link = process.env.STANDIN_PHONE_LINK ?? "";
 const number = (name: string, fallback: number): number => {
@@ -39,8 +39,14 @@ const typingSeconds = number("STANDIN_PHONE_TYPING_S", 90);
 const hideSeconds = number("STANDIN_PHONE_HIDE_S", 30);
 const marks = (process.env.STANDIN_PHONE_MARKS ?? "1,15,60").split(",").map(Number).filter((m) => Number.isFinite(m) && m > 0);
 const say = (text: string) => void process.stdout.write(`${text}\n`);
-// the whole run, and a margin: the typing, the hiding, the last mark, and the visit at it
-const WHOLE_RUN_MS = (typingSeconds + hideSeconds + 120) * 1000 + (Math.max(0, ...marks) + 10) * 60_000;
+// Each visit can wait for ready, welcome, list, open, catch-up, and both Allow replies.
+const VISIT_MS = 7 * ANSWER_MS;
+// Cleanup may connect twice (ready and welcome each time), with a revoke request between them.
+const CLEANUP_MS = 5 * ANSWER_MS;
+// Pairing and listening for the local address use short waits in addition to the time to type the digits.
+const SETUP_AND_MARGIN_MS = 120_000;
+const WHOLE_RUN_MS = (typingSeconds + hideSeconds) * 1000 + Math.max(0, ...marks) * 60_000
+  + marks.length * VISIT_MS + CLEANUP_MS + SETUP_AND_MARGIN_MS;
 
 describe.skipIf(link === "")("the stand-in phone against a built app", () => {
   it(

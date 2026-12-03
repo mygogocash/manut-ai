@@ -48,6 +48,7 @@ import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFil
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, dialVerdict, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
 import { askReachedWithoutDial, replayEnded } from "../measures/dial";
+import type { DialVerdict } from "../measures/shell";
 import { chatContinues, chatNotContinuing, chatSpoke } from "../measures/start";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
@@ -546,27 +547,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return { key, ask, ctx };
   };
 
-  /** Item 212: ask `ev` reaches the person with no look from Kit's dial (a kept lane's replay today). What the dial's rules say of
-   *  it is worked out now, without changing anything the dial keeps, and counted only if a person then answers it
-   *  (src/measures/dial.ts). */
-  const noteWithoutDial = (id: string, ev: ChatEvent) => {
-    const got = askContext(id, ev);
-    if (got) askReachedWithoutDial(got.key, got.ask.request_id, dialVerdict(got.ask, got.ctx));
-  };
-
-  /** Item 212: the replay of chat `id` is over, so its items say which of the asks it replayed still wait on the person. One that
-   *  was answered before this start (the agent's history keeps no word of that), withdrawn, expired or left behind by its turn
-   *  can never be answered now, and is let go of the count's table so that it never displaces an ask that waits. */
-  const noteReplayEnded = (id: string) => {
-    const key = keys.get(id);
-    if (!key) return;
-    const items = store().getState().chats[key]?.items ?? [];
-    replayEnded(key, (requestId) => {
-      const item = items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
-      return !item || !askOpen(items, item);
-    });
-  };
-
   /** What Kit's dial does with an ask from a coding session as it arrives (src/code/kitAsks.ts): when the project's
    *  level, a kept rule or the project's edge settles it, the answer to send through the ask's own card. */
   const kitAsk = (id: string, ev: ChatEvent): (() => Promise<unknown>) | null => {
@@ -635,7 +615,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  next step when a turn ends. Only the session's own process is heard, never an old one's. */
   const chatWatchers = new Set<(id: string, ev: ChatEvent) => void>();
   const onAgentEvent = (id: string, proc: ChatProc) => {
-    const handle = handleAgentEvent(id, proc);
+    const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
       if (current && typeof ev.daemon_event === "string") {
@@ -666,7 +646,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     };
   };
 
-  const handleAgentEvent = (id: string, proc: ChatProc) => (ev: ChatEvent) => {
+  const handleAgentEvent = (id: string, proc: ChatProc, replayVerdicts: Map<string, DialVerdict>) => (ev: ChatEvent) => {
     if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
     // A lane the terminal helper keeps says so before anything else (`session.kept`, item 153h), so a process whose first event is
     // another runs in the app and the session is kept no longer. This is where its flag goes after a start: until then it stays,
@@ -677,6 +657,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       chatSpoke(id);
       if (ev.event !== "session.kept" && rec(id)?.daemonKept) patchRec(id, { daemonKept: undefined });
     }
+    if (ev.event === "exit") replayVerdicts.clear();
     if (ev.event === "session.kept") {
       proc.kept = true;
       proc.adopted = ev.adopted !== false;
@@ -687,7 +668,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     if (ev.event === "session.live") {
       proc.replaying = false;
-      noteReplayEnded(id);
+      // Only asks that survived the replay belong in the bounded table. Historical asks must never evict a waiting ask.
+      const key = keys.get(id);
+      if (key) {
+        const pending = new Set(asksIn(store().getState(), key).flatMap(({ item }) => item.kind === "approval" ? [item.request_id] : []));
+        replayEnded(key, (requestId) => !pending.has(requestId));
+        for (const [requestId, verdict] of replayVerdicts) {
+          if (pending.has(requestId)) askReachedWithoutDial(key, requestId, verdict);
+        }
+      }
+      replayVerdicts.clear();
       return;
     }
     if (proc.kept || ev.replay === true || typeof ev.daemon_event === "string") daemonAsks.observe(id, ev);
@@ -716,7 +706,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       } else if (ev.event === "session.usage" && typeof ev.used === "number" && typeof ev.max === "number" && ev.max > 0) {
         patchLive(id, { usage: { used: ev.used, max: ev.max } });
       } else if (!ev.event.startsWith("session.") && ev.event !== "exit") {
-        if (ev.event === "approval.request") noteWithoutDial(id, ev);
+        const got = askContext(id, ev);
+        if (got) {
+          // Keep the reading from arrival, even though only the finished replay can say what still waits.
+          replayVerdicts.delete(got.ask.request_id);
+          replayVerdicts.set(got.ask.request_id, dialVerdict(got.ask, got.ctx));
+        }
         dispatchChat(id, ev, true);
       }
       return;

@@ -376,6 +376,24 @@ describe("a request's wait", () => {
     expect((await session.pushed(1))[0]).toEqual({ t: "event", n: 1 });
   });
 
+  it("rejects a matching reply queued after the deadline without resetting the wait", async () => {
+    const session = new PhoneSession({ send() {}, close() {}, onmessage: null, onclose: null }, {} as never, {} as never);
+    const now = vi.spyOn(performance, "now");
+    try {
+      let elapsed = 0;
+      now.mockImplementation(() => elapsed);
+      session.sendRaw = async () => undefined;
+      session.receive = async () => {
+        elapsed += 60;
+        return elapsed === 60 ? { t: "event" } : { id: 1, t: "events" };
+      };
+      await expect(session.request({ t: "catchup" }, 100)).rejects.toThrow("no message");
+      expect(await session.pushed(1)).toEqual([{ t: "event" }]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("still takes an answer that comes after some events, and keeps the events", async () => {
     const session = new PhoneSession({ send() {}, close() {}, onmessage: null, onclose: null }, {} as never, {} as never);
     session.sendRaw = async () => undefined;
@@ -608,7 +626,8 @@ describe("the stand-in phone taking its own pairing off the Mac", () => {
     const named = h.remote.snapshot().phones.filter((p) => p.name === DESKTOP_NAME).map((p) => p.id);
     expect([...named].sort()).toEqual([phone.deviceId, real.deviceId].sort());
     const result = await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing }).unpair();
-    expect(result).toEqual({ unpaired: true, note: "unpaired" });
+    // The local door refuses the reconnect with a generic close, so the runner still asks the person to check.
+    expect(result.unpaired).toBe(false);
     expect(h.remote.snapshot().phones.map((p) => p.id)).toEqual([real.deviceId]);
     // the other desktop still comes in, and the stand-in no longer does
     (await real.connect()).close();
@@ -687,6 +706,25 @@ describe("the stand-in phone taking its own pairing off the Mac", () => {
     });
     const result = await new StandInPhone({ phone, open: rig2.open, timing: clockBy().timing, answerMs: 40 }).unpair();
     expect(result).toEqual({ unpaired: false, note: "the Mac closed the session, and could not be reached again to see whether this device is let in: no answer in 40 ms" });
+  });
+
+  it.each([
+    [4403, "revoked", true],
+    [4401, "unauthenticated", false],
+    [1006, "", false],
+  ] as const)("reports unpaired only for an explicit revocation (close %i)", async (code, reason, unpaired) => {
+    const { phone, use } = await rig((inner) => ({
+      onmessage: null,
+      onclose: null,
+      send() { queueMicrotask(() => this.onclose?.({ code, reason })); },
+      close() { inner.close(); },
+    }));
+    const rig2 = closedUnderRevoke(phone, (ms) => {
+      use("local");
+      return phone.connect(ms);
+    });
+    const result = await new StandInPhone({ phone, open: rig2.open, timing: clockBy().timing }).unpair();
+    expect(result.unpaired).toBe(unpaired);
   });
 
   it("says a request that got no answer got none, and does not dial again to see", async () => {
