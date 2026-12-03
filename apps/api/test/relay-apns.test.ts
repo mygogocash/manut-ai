@@ -7,7 +7,7 @@ import {
   apnsDeviceToken, liveActivityRequest, reuseToken,
 } from "../src/apns";
 import {
-  LIVE_LIMIT_SECONDS, type LiveFields, MAX_SPENT_TOKENS, activityContent, liveArrive, liveExpire, liveGone, liveStep,
+  LIVE_LIMIT_SECONDS, type LiveFields, MAX_SPENT_TOKENS, activityContent, liveArrive, liveExpire, liveMissed, liveStep,
 } from "../src/live-activity";
 import { RelayObject } from "../src/relay-object";
 import worker, { type Env } from "../src/index";
@@ -750,7 +750,7 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
   it("ends the running activity when the work ends, and is then done with its token", () => {
     const running: LiveFields = { liveStart: S, liveToken: T, liveSince: now };
     const end = liveStep(running, done, now + 100);
-    expect(end.push).toEqual({ token: T, event: "end", times: { dismissAt: now + 100 + 1_200, expireAt: now + LIVE_LIMIT_SECONDS } });
+    expect(end.push).toEqual({ token: T, event: "end", times: { dismissAt: now + 100 + 1_200, expireAt: now + LIVE_LIMIT_SECONDS }, since: now });
     expect(end.fields).toEqual({ liveStart: S, liveSpent: [T] });
     // Done again: nothing. The Mac handing the old token back does not bring it back.
     expect(liveStep(end.fields, done, now + 200).push).toBeNull();
@@ -796,9 +796,32 @@ describe("the Live Activity's rules (live-activity.ts)", () => {
   });
 
   it("forgets a token APNs says is gone", () => {
-    expect(liveGone({ liveStart: S, liveToken: T, liveSince: now }, T)).toEqual({ liveStart: S, liveSpent: [T] });
-    expect(liveGone({ liveStart: S, liveToken: T, liveSince: now }, S)).toEqual({ liveToken: T, liveSince: now, liveSpent: [S] });
-    expect(liveGone({ liveStart: S }, U)).toEqual({ liveStart: S });
+    const update = { token: T, event: "update", times: { staleAt: now + 900 } } as const;
+    expect(liveMissed({ liveStart: S, liveToken: T, liveSince: now }, update, "gone", now)).toEqual({ liveStart: S, liveSpent: [T] });
+    expect(liveMissed({ liveStart: S, liveToken: T, liveSince: now }, { token: S, event: "start", times: {} }, "gone", now))
+      .toEqual({ liveToken: T, liveSince: now, liveSpent: [S] });
+    expect(liveMissed({ liveStart: S }, { ...update, token: U }, "gone", now)).toEqual({ liveStart: S });
+  });
+
+  it("takes back a start or an end that did not go, so the counts sent again try once more", () => {
+    // A start that did not go, gone or failed, no longer holds the next one back; a failed one keeps its token.
+    const started = liveStep({ liveStart: S }, working, now);
+    expect(liveMissed(started.fields, started.push!, "gone", now)).toEqual({ liveSpent: [S] });
+    const again = liveMissed(started.fields, started.push!, "failed", now);
+    expect(again).toEqual({ liveStart: S });
+    expect(liveStep(again, working, now + 300).push).toEqual({ token: S, event: "start", times: {} });
+    // A hold that is not its own, a later start's, stays.
+    expect(liveMissed({ liveStart: S, livePushed: now + 10 }, started.push!, "failed", now)).toEqual({ liveStart: S, livePushed: now + 10 });
+    // An end that failed gives its token back, counted from when its activity began, and the next done ends it.
+    const running: LiveFields = { liveStart: S, liveToken: T, liveSince: now };
+    const end = liveStep(running, done, now + 100);
+    const back = liveMissed(end.fields, end.push!, "failed", now + 100);
+    expect(back).toEqual(running);
+    expect(liveStep(back, done, now + 400).push).toMatchObject({ token: T, event: "end" });
+    // Not when another activity token came meanwhile; and an update that failed changes nothing.
+    const replaced: LiveFields = { ...end.fields, liveToken: U, liveSince: now + 150 };
+    expect(liveMissed(replaced, end.push!, "failed", now + 100)).toEqual(replaced);
+    expect(liveMissed(running, { token: T, event: "update", times: { staleAt: now + 900 } }, "failed", now)).toEqual(running);
   });
 });
 
@@ -954,6 +977,89 @@ describe("the Live Activity through the relay", () => {
     mac.send({ t: "push", v: 1, kind: "decision" });
     expect(await mac.next()).toEqual({ t: "pushToken", v: 1, id: phone.device, token: null });
     expect((await stored(host.hostID)).devices![phone.device]).toEqual({ tokenHash: phone.tokenHash });
+  });
+
+  it("takes back a start or an end APNs did not take, tells the Mac, and sends it with the next counts", async () => {
+    const key = await apnsKey("LIVE242007");
+    const phone = await newDevice(158);
+    const { host, mac } = await macWith([phone]);
+    await turnOn(host.hostID, key);
+    const [token, start, activity] = [deviceToken(), deviceToken(), deviceToken()];
+    await giveLive(mac, phone.device, token, { start });
+    let status = 500;
+    const sent = apnsStandIn(() => status);
+    // The start is not taken: the Mac hears it, and nothing holds the next start back.
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
+    expect(await mac.next()).toEqual({ t: "error", v: 1, code: "activity_failed" });
+    expect(sent).toHaveLength(1);
+    expect((await stored(host.hostID)).devices![phone.device]).toMatchObject({ liveStart: start });
+    expect((await stored(host.hostID)).devices![phone.device]!.livePushed).toBeUndefined();
+    status = 200;
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
+    // Its activity's token comes, and the work ends, but the end is not taken: the token is given back, and the next
+    // counts end the activity.
+    await giveLive(mac, phone.device, token, { start, activity });
+    status = 429;
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
+    expect(await mac.next()).toEqual({ t: "error", v: 1, code: "activity_failed" });
+    expect((await stored(host.hostID)).devices![phone.device]).toMatchObject({ liveToken: activity });
+    expect((await stored(host.hostID)).devices![phone.device]!.liveSpent).toBeUndefined();
+    status = 200;
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[3]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
+    expect(JSON.parse(sent[3]!.body).aps.event).toBe("end");
+    // Taken, so the Mac hears nothing, and the relay is done with the token.
+    await settle(mac, phone.device);
+    expect((await stored(host.hostID)).devices![phone.device]).toMatchObject({ liveSpent: [activity] });
+    expect((await stored(host.hostID)).devices![phone.device]!.liveToken).toBeUndefined();
+    for (const request of sent) expect(liveBodyProblems(request.body)).toEqual([]);
+  });
+
+  it("sends nothing without a provider token, takes the start back and tells the Mac", async () => {
+    const key = await apnsKey("LIVE242008");
+    const phone = await newDevice(159);
+    const { host, mac } = await macWith([phone]);
+    // The relay is on, but the key's own object has no key to sign with.
+    await setEnv(relayStub(host.hostID), apnsSettings(key));
+    const start = deviceToken();
+    await giveLive(mac, phone.device, deviceToken(), { start });
+    const sent = apnsStandIn();
+    mac.send({ t: "activity", v: 1, needsYou: 1, working: 0 });
+    expect(await mac.next()).toEqual({ t: "error", v: 1, code: "activity_failed" });
+    expect(sent).toEqual([]);
+    expect((await stored(host.hostID)).devices![phone.device]!.livePushed).toBeUndefined();
+    await setEnv(signerStub(key.keyId), apnsSettings(key));
+    mac.send({ t: "activity", v: 1, needsYou: 1, working: 0 });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
+    expect(JSON.parse(sent[0]!.body).aps.event).toBe("start");
+  });
+
+  it("lets a start whose token APNs says is gone hold nothing back, so the app's next start token starts one", async () => {
+    const key = await apnsKey("LIVE242009");
+    const phone = await newDevice(160);
+    const { host, mac } = await macWith([phone]);
+    await turnOn(host.hostID, key);
+    const [token, start, next] = [deviceToken(), deviceToken(), deviceToken()];
+    await giveLive(mac, phone.device, token, { start });
+    let status = 410;
+    const sent = apnsStandIn(() => status);
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
+    await vi.waitFor(async () => expect((await stored(host.hostID)).devices![phone.device]!.liveSpent).toEqual([start]));
+    const after = (await stored(host.hostID)).devices![phone.device]!;
+    expect(after.liveStart).toBeUndefined();
+    expect(after.livePushed).toBeUndefined();
+    // A gone token is not a failure the Mac is told of: the app hands its tokens again at its next session.
+    await settle(mac, phone.device);
+    status = 200;
+    await giveLive(mac, phone.device, token, { start: next });
+    mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${next}`);
+    expect(JSON.parse(sent[1]!.body).aps.event).toBe("start");
   });
 
   it("sends nothing and counts nothing while APNs is off or no device has a Live Activity token, and refuses counts it cannot read", async () => {

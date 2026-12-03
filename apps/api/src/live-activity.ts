@@ -20,6 +20,10 @@ import { ACTIVITY_DISMISS_SECONDS, ACTIVITY_STALE_SECONDS, type ActivityContent,
 ///   Activities"). Every push's stale date stays inside them, and once they are over the relay is done with the token and
 ///   may start a new activity. The relay knows when an activity it started began; for one the app started itself it
 ///   counts from when the token came, which the app hands on as soon as it has it.
+/// - **A push that did not go.** A start or an end that APNs did not take, or that had no provider token to go with, is
+///   taken back (`liveMissed`), and the Mac hears `activity_failed` and sends its counts again a little later, so it is
+///   tried once more: a start refused for good would otherwise hold every later one back for eight hours, and an end
+///   would leave the activity showing work that is over.
 ///
 /// A token the relay is done with, ended or refused by APNs as gone, is remembered (`liveSpent`, the last few), since the
 /// Mac hands its last known tokens back at every `ready` and would otherwise bring an ended activity back to life.
@@ -48,8 +52,9 @@ export type LiveFields = {
 
 export const LIVE_FIELDS = ["liveStart", "liveToken", "liveSince", "livePushed", "liveSpent"] as const satisfies readonly (keyof LiveFields)[];
 
-/// One push the rules ask for: which token, which event, and its times.
-export type LivePush = { readonly token: string; readonly event: LiveEvent; readonly times: LiveTimes };
+/// One push the rules ask for: which token, which event, and its times. An end also says when its activity began, so an
+/// end that did not go can give its token back (`liveMissed`).
+export type LivePush = { readonly token: string; readonly event: LiveEvent; readonly times: LiveTimes; readonly since?: number };
 
 /// A token field of `pushToken` as the relay takes it: absent or null for none, or a token by the device token's rule.
 export function liveTokenField(value: unknown): value is string | null | undefined {
@@ -128,7 +133,7 @@ export function liveStep(fields: LiveFields, content: ActivityContent, now: numb
     return {
       fields: { ...rest, liveSpent: spend(rest.liveSpent, token) },
       // An end is worth delivering for as long as the activity could still be showing "working".
-      push: { token, event: "end", times: { dismissAt: now + ACTIVITY_DISMISS_SECONDS, expireAt: Math.max(ends, now + ACTIVITY_STALE_SECONDS) } },
+      push: { token, event: "end", times: { dismissAt: now + ACTIVITY_DISMISS_SECONDS, expireAt: Math.max(ends, now + ACTIVITY_STALE_SECONDS) }, since },
     };
   }
   if (token !== undefined) {
@@ -151,14 +156,32 @@ export function liveEndNow(fields: LiveFields, now: number): LivePush | null {
 /// What an ended activity shows: "Done", with nothing counted.
 export const DONE: ActivityContent = { status: "done", needsYou: 0, working: 0 };
 
-/// The fields after APNs said `token` is gone (410): it is spent, and forgotten as the start token or the activity's.
-export function liveGone(fields: LiveFields, token: string): LiveFields {
-  if (fields.liveStart !== token && fields.liveToken !== token) return fields;
-  const out: { -readonly [K in keyof LiveFields]: LiveFields[K] } = { ...fields, liveSpent: spend(fields.liveSpent, token) };
-  if (out.liveStart === token) delete out.liveStart;
-  if (out.liveToken === token) {
-    delete out.liveToken;
-    delete out.liveSince;
+/// The fields after `push`, decided at `sentAt`, did not reach its activity, read again once it was out:
+///
+/// - `gone`, APNs's 410: its token is spent, and forgotten as the start token or the activity's.
+/// - `failed`, any other answer or no provider token to send it with: what the push settled is taken back, so the Mac's
+///   counts, which it sends again on hearing `activity_failed`, try once more. An end gives its token back, with when its
+///   activity began, unless another activity token came meanwhile; an update needs nothing, as the next count updates.
+/// - Either way, a start that did not go no longer holds the next one back, if the hold is still this start's own.
+export function liveMissed(fields: LiveFields, push: LivePush, outcome: "gone" | "failed", sentAt: number): LiveFields {
+  const out: { -readonly [K in keyof LiveFields]: LiveFields[K] } = { ...fields };
+  if (push.event === "start" && out.livePushed === sentAt) delete out.livePushed;
+  if (outcome === "gone") {
+    if (out.liveStart !== push.token && out.liveToken !== push.token) return out;
+    out.liveSpent = spend(out.liveSpent, push.token);
+    if (out.liveStart === push.token) delete out.liveStart;
+    if (out.liveToken === push.token) {
+      delete out.liveToken;
+      delete out.liveSince;
+    }
+    return out;
+  }
+  if (push.event === "end" && push.since !== undefined && out.liveToken === undefined) {
+    out.liveToken = push.token;
+    out.liveSince = push.since;
+    const spent = (out.liveSpent ?? []).filter((t) => t !== push.token);
+    if (spent.length > 0) out.liveSpent = spent;
+    else delete out.liveSpent;
   }
   return out;
 }

@@ -3,7 +3,7 @@ import { type ActivityContent, type ApnsBindings, type ApnsConfig, type ApnsEnvi
   apnsConfig, apnsDeviceToken, apnsEnvironment, liveActivityRequest, providerToken, sendApns } from "./apns";
 import { base64UrlDecode } from "./auth";
 import { DELIVERY_ID, HOOK_ASK, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_NOT_KEPT, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
-import { DONE, type LiveFields, type LivePush, activityContent, liveArrive, liveEndNow, liveFieldsOf, liveGone, liveStep, liveTokenField,
+import { DONE, type LiveFields, type LivePush, activityContent, liveArrive, liveEndNow, liveFieldsOf, liveMissed, liveStep, liveTokenField,
   withLive } from "./live-activity";
 import { RELAY_DIGEST, base64url, relayEnabled, verifyHostHello } from "./relay";
 import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./web-push";
@@ -36,7 +36,8 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// running activity's token, kept beside the device token, and the Mac's `activity` gives the relay two counts, how many
 /// chats need the person and how many are working. While APNs is on, each `activity` starts, updates or ends each such
 /// device's activity with a push that carries a status word and the two counts, at most `activitiesPerHour` times an
-/// hour; the counts themselves are never stored. Unpairing a device (`revoke`) ends its activity at once.
+/// hour; the counts themselves are never stored. A start or an end that did not go is taken back, and the Mac hears
+/// `activity_failed` and sends its counts again. Unpairing a device (`revoke`) ends its activity at once.
 ///
 /// Webhook addresses (item 109, hooks.ts, hook-object.ts), only while `HOOKS_ENABLED` is on as well: the Mac's `hook`
 /// gives one of its addresses its kind and secret, which go to the address's own object (`hook:<id>`) and never into this
@@ -692,7 +693,8 @@ export class RelayObject extends DurableObject {
   /// 999 (anything else closes the socket with 4400). While APNs is on, each device that handed the relay Live Activity
   /// tokens gets the one push live-activity.ts's rules ask for, a start, an update or an end, carrying the status word
   /// and the two counts alone. At most `activitiesPerHour` of these a clock hour count, and only those that reach a
-  /// device; past that the Mac hears `activity_limit`. The counts are not stored.
+  /// device; past that the Mac hears `activity_limit`. When a push did not go, other than to a token APNs says is gone,
+  /// the Mac hears `activity_failed`. The counts are not stored.
   private async liveActivity(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
     const content = activityContent(message.needsYou, message.working);
     if (content === null) return ws.close(CLOSE.badRequest, "bad_request");
@@ -719,35 +721,39 @@ export class RelayObject extends DurableObject {
     // Kept before anything is sent, in the turn that read them: a count that arrives while these pushes are out reads
     // what this one decided, so one activity is never started twice.
     await this.ctx.storage.put("devices", devices);
-    await this.sendLive(apns, pushes, content, now);
+    // A push that did not go was taken back, and the Mac sends its counts again a little later (desktop live.ts), to
+    // whichever Mac socket is open by then.
+    if (!(await this.sendLive(apns, pushes, content, now))) this.tellHost({ t: "error", v: 1, code: "activity_failed" });
   }
 
-  /// Sends each Live Activity push with the one provider token its key's own object hands out, as `sendAlerts` does. A
-  /// token APNs says is gone (410) is spent and forgotten if the device still has it (live-activity.ts `liveGone`); the
-  /// Mac is not told, since the app hands its tokens again at its next session.
+  /// Sends each Live Activity push with the one provider token its key's own object hands out, as `sendAlerts` does, and
+  /// says whether none failed. Without a provider token none goes. A push that did not go is settled by live-activity.ts
+  /// `liveMissed` if the device is still there: a token APNs says is gone (410) is spent and forgotten, and a start or an
+  /// end that failed is taken back, so the Mac's counts sent again try once more. A gone token is not a failure the Mac
+  /// is told of, since the app hands its tokens again at its next session.
   private async sendLive(config: ApnsConfig, pushes: (LivePush & { id: string; env: ApnsEnvironment })[], content: ActivityContent,
-    now: number): Promise<void> {
-    if (pushes.length === 0) return;
+    now: number): Promise<boolean> {
+    if (pushes.length === 0) return true;
     const bearer = await providerToken(this.relayEnv, config.keyId);
-    if (bearer === null) return;
     const outcomes = await Promise.all(pushes.map(async (push) => {
-      const request = liveActivityRequest(config, { token: push.token, env: push.env }, bearer, push.event, content, now, push.times);
+      const request = bearer === null ? null : liveActivityRequest(config, { token: push.token, env: push.env }, bearer, push.event, content, now, push.times);
       return { ...push, outcome: request === null ? ("failed" as const) : await sendApns(request) };
     }));
-    const gone = outcomes.filter((o) => o.outcome === "gone");
-    if (gone.length === 0) return;
+    const missed = outcomes.filter((o) => o.outcome !== "sent");
+    if (missed.length === 0) return true;
     // Read again: the Mac may have handed new tokens while the pushes were out.
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
     let changed = false;
-    for (const { id, token } of gone) {
+    for (const { id, outcome, ...push } of missed) {
       const device = devices[id];
-      if (device === undefined) continue;
-      const next = withLive(device, liveGone(liveFieldsOf(device), token));
+      if (device === undefined || outcome === "sent") continue;
+      const next = withLive(device, liveMissed(liveFieldsOf(device), push, outcome, now));
       if (sameDevice(device, next)) continue;
       devices[id] = next;
       changed = true;
     }
     if (changed) await this.ctx.storage.put("devices", devices);
+    return missed.every((o) => o.outcome === "gone");
   }
 
   /// Wakes the devices the Mac names (all of its devices with a push address or an APNs token when it names none) with a

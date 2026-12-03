@@ -156,7 +156,7 @@ vectors hold one example of each.
 | `ready` | `devices`: the registered device ids, never their hashes (optional, default none); `hooks`: the ids of the webhook addresses it keeps for this Mac, present only while it takes addresses (item 109); `unreadable`: those of `hooks` whose secret the server cannot open, present only when there is one (item 109b) | `{"t":"ready","v":1,"devices":["E621E1F8-..."],"hooks":["q4Xc..."]}` |
 | `open` | `stream`; `device`: the device that opened it | `{"t":"open","v":1,"stream":4275878552,"device":"E621E1F8-..."}` |
 | `close` | `stream`; `reason`: one word for the log (optional, default `closed`) | `{"t":"close","v":1,"stream":4275878552,"reason":"closed"}` |
-| `error` | `code`: `device_limit`, `push_address`, `push_token`, `push_limit` or `activity_limit`; or, naming the address in `id` (item 109), `hooks_off`, `hook_limit`, `hook_taken` or `hook_failed`, with the `hook`'s `ask` when it named one (item 109b) | `{"t":"error","v":1,"code":"device_limit"}` |
+| `error` | `code`: `device_limit`, `push_address`, `push_token`, `push_limit`, `activity_limit` or `activity_failed`; or, naming the address in `id` (item 109), `hooks_off`, `hook_limit`, `hook_taken` or `hook_failed`, with the `hook`'s `ask` when it named one (item 109b) | `{"t":"error","v":1,"code":"device_limit"}` |
 | `hook` | `id`: the webhook address it now keeps (item 109); `ask`: the version the `hook` named, when it named one (item 109b) | `{"t":"hook","v":1,"id":"q4Xc...","ask":"mF0p..."}` |
 | `confirmed` | `id`, `ask`: as the `confirm` named them. The relay has done what it can with that `confirm`, so the Mac sends it no more (item 109b; since item 109c only once the address's object gave an answer no try again changes) | `{"t":"confirmed","v":1,"id":"q4Xc...","ask":"mF0p..."}` |
 | `reverted` | `id`, `ask`: as the `revert` named them. The relay has done what it can with that `revert`, so the Mac sends it no more (item 109c) | `{"t":"reverted","v":1,"id":"q4Xc...","ask":"mF0p..."}` |
@@ -342,8 +342,13 @@ The rules:
   (`ManutActivityAttributes`), empty `attributes`, `input-push-token: 1` and an alert whose title
   is the fixed key `Buddy needs you` or `Buddy is working`. Nothing else is ever in it. Past the
   hour's allowance (section 9) the relay answers `error` with the code `activity_limit` and sends
-  nothing. A 410 has that token forgotten, and the relay is done with it. `revoke` ends a running
-  activity at once (its `dismissal-date` in the past) after the device is forgotten.
+  nothing. A 410 has that token forgotten, and the relay is done with it. Any other answer, or no
+  provider token to send with, takes back what the push settled: a start no longer holds the next
+  one back, and an end gives its token back unless another activity token came meanwhile. The relay
+  then answers `error` with the code `activity_failed`, and the Mac sends its counts again later
+  (five minutes on, holding them back until then, as it does after `activity_limit`). `revoke` ends
+  a running activity at once (its `dismissal-date` in the past) after the device is forgotten; an
+  activity whose token the relay never had, or whose end does not go then, is not ended by it.
 - `hook` (item 109) keeps a webhook address for this Mac: the relay keeps the id and kind under `hooks`, then hands the
   id, kind and secret to the address's own object (`hook:<id>`), which takes them only for this host id and keeps the
   secret only sealed (item 109a); it answers `hook` with the id. When the object does not keep it, the relay undoes what
@@ -529,8 +534,8 @@ is open closes that socket with 4503.
 
 A close may carry a short reason text. Receivers act on the code alone.
 
-The relay sends the Mac nine `error` codes: `device_limit`; since item 78d `push_address` and
-`push_limit`; since item 241 `push_token`; since item 242 `activity_limit`; and since item 109 `hooks_off`, `hook_limit`, `hook_taken` and `hook_failed`, each naming the address
+The relay sends the Mac ten `error` codes: `device_limit`; since item 78d `push_address` and
+`push_limit`; since item 241 `push_token`; since item 242 `activity_limit` and `activity_failed`; and since item 109 `hooks_off`, `hook_limit`, `hook_taken` and `hook_failed`, each naming the address
 (section 5). The `reason` in a `close` sent to the Mac
 is `closed`, `replaced`, `revoked`, `too_large`, `over_budget`, `disabled` or `off`, and is only for
 the log: the Mac treats a reason it does not know as `closed`.
