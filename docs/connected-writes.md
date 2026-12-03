@@ -108,10 +108,10 @@ and faces, and Buddy's model, are settings an owner may never touch.
   job and take no prompt. So on Connected the page's New draws Customize's routine form (`RoutineFormView`,
   `src/pages/CustomizePage.tsx:279`, which sends `routine.create`), and `automations.add` keeps answering `not_yet` to
   anything sent in Hermes' shape. A schedule of the shop's own that is no routine stays read only: the lifted schedule routes
-  refuse a shop session on purpose, since a schedule that fires mints work (`docs/pilot-api.md:3036-3038`).
+  refuse a shop session on purpose, since a schedule that fires mints work (`docs/pilot-api.md:3048-3050`).
 - **Removing one.** `automations.remove` finds the row's routine as `switchAutomation` does (the row's `job` is the
   routine's id and its `bot` the routine's member, at the shop viewed) and calls `removeRoutine`: one path for both pages.
-- **Approval: `command`, for removing.** Removing deletes the routine, its runs and its clock (`docs/pilot-api.md:2609`).
+- **Approval: `command`, for removing.** Removing deletes the routine, its runs and its clock (`docs/pilot-api.md:2621`).
   Today it is `POST /v1/routines/remove` with exactly `{ routineId }`, behind the page's question and no approval (item 172's
   audit, `docs/decisions/172-thread-removal-approval.md:30`; item 175 kept it so for its own scope, "keep revocations,
   outpost/vault/Google/phone removal and routine-off immediate", `docs/decisions/175-removals-approval.md`). Before a second
