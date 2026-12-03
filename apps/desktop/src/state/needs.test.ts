@@ -112,6 +112,28 @@ describe("selectAsks", () => {
     const it = s.chats.kami.items[0];
     expect(it.kind === "clarify" && [it.answer, it.answers]).toEqual(["1 of 2", { a: "x", b: null }]);
   });
+
+  it("a question that comes again in other words is read so by its open card, never by one answered or over, nor an interview", () => {
+    const again = (id: string, question: string): BridgeEvent => ({ event: "clarify.request", bot: "buddy", request_id: id, question });
+    let s = run(initialState(), [
+      again("a", "When are you open?"),
+      again("b", "What do you sell?"),
+      again("c", "Do you ship?"),
+      { event: "clarify.request", bot: "buddy", request_id: "iv", question: "Who?", questions: [{ qid: "q1", question: "Who?" }, { qid: "q2", question: "When?" }] },
+    ]);
+    s = reduce(s, { type: "clarify.resolved", bot: "buddy", request_id: "b", answer: "Candles." });
+    s = run(s, [{ event: "prompt.expired", bot: "buddy", request_id: "c", reason: "timeout" }], T0 + 10_000);
+    s = run(s, [again("a", "For Baan Mali: When are you open?"), again("b", "For Baan Mali: What do you sell?"), again("c", "For Baan Mali: Do you ship?"), again("iv", "For Baan Mali: Who?")], T0 + 20_000);
+    const words = (id: string) => {
+      const item = s.chats.buddy.items.find((i) => i.kind === "clarify" && i.request_id === id);
+      return item?.kind === "clarify" ? item.question : null;
+    };
+    expect(["a", "b", "c", "iv"].map(words)).toEqual(["For Baan Mali: When are you open?", "What do you sell?", "Do you ship?", "Who?"]);
+    expect(s.chats.buddy.items.filter((i) => i.kind === "clarify")).toHaveLength(4);
+    // the same words again, and words with nothing in them, change nothing
+    s = run(s, [again("a", "For Baan Mali: When are you open?"), again("a", "   ")], T0 + 30_000);
+    expect(words("a")).toBe("For Baan Mali: When are you open?");
+  });
 });
 
 describe("SESSIONS chats in the one ask model", () => {

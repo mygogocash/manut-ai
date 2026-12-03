@@ -7,7 +7,9 @@
 //   down to the words the card shows (approvals.ts), and read back with the same decoders the live read uses. The API's
 //   whole objects (`raw`) and the entries it could not read are left out: the screens do not need them, and copying by
 //   name means nothing the API happened to carry beyond the decoded fields reaches the file. Nothing from the session is
-//   ever passed in here: no token, no refresh token, no keychain value.
+//   ever passed in here: no token, no refresh token, no keychain value. Buddy's first-week questions (item 238a) are not
+//   kept either: none has a deadline, nothing offline could answer one, and a kept one would be asked again after it was
+//   answered somewhere else, so a kept read lists none and a version of the file that never held them stays readable.
 // - The file is sealed (seal.ts): AES-GCM under a 256-bit key that only the keychain holds (src-tauri/src/shop_cache_key.rs),
 //   made the first time a read is kept, with this version, the origin and the tenant bound in. Without that key the file
 //   says nothing of the shop, and the key is deleted with the file whenever the read is forgotten, so a copy of the file
@@ -309,7 +311,9 @@ function readWork(v: unknown): ShopWork | null {
   const attention = every(v.attention, readAttention);
   const team = readTeam(v.team);
   const routines = every(v.routines, readRoutine);
-  return tasks && schedules && attention && team && routines ? { tasks, schedules, attention, team, routines } : null;
+  // Buddy's first-week questions are never kept (`workOf` writes none): a kept read answers nothing, and one that held a question
+  // would show it again after the owner answered it elsewhere.
+  return tasks && schedules && attention && team && routines ? { tasks, schedules, attention, team, routines, questions: [] } : null;
 }
 
 /** One shop of the file, whole: its id, name, owner, the person's role there, its requests, and for a shop the person

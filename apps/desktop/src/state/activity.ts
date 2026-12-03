@@ -6,6 +6,7 @@ import type { PlanItem } from "../lib/protocol";
 import { hideSplitBlocks } from "../threads/types";
 import { endsInHelperBlock, hideHelperBlocks } from "../jobs/helperBlocks";
 import { endsInReachBlock, hideReachBlocks } from "../jobs/reachBlocks";
+import { endsInShareBlock, hideShareBlocks } from "../jobs/shareBlocks";
 import type { Turn } from "./types";
 
 // ---- activity text --------------------------------------------------------------------------
@@ -60,18 +61,20 @@ export function parsePlan(items: unknown): PlanItem[] {
 /** An answer's text as the chat shows it: the fork's thread blocks hidden in every chat, and a lead lane's helper blocks in a turn
  *  that started with Helpers on (item 102e, `Turn.helpers`), whose blocks the app reads itself and turns into a card. In any other
  *  chat a helper block is the agent's own words and is shown as it wrote it. */
-export const shownText = (t: Pick<Turn, "helpers" | "reach"> | null | undefined, text: string): string => hideSplitBlocks(ownBlocksHidden(t, text));
+export const shownText = (t: Pick<Turn, "helpers" | "reach" | "share"> | null | undefined, text: string): string => hideSplitBlocks(ownBlocksHidden(t, text));
 
-/** An answer's text without the blocks the app reads itself in this turn: a lead lane's helper blocks (item 102e, `Turn.helpers`)
- *  and a coding chat's reach blocks while chats are on its "Kit may reach" list (item 102k, `Turn.reach`). The fork's thread blocks
- *  are left for `shownText`. */
-export function ownBlocksHidden(t: Pick<Turn, "helpers" | "reach"> | null | undefined, text: string): string {
-  const out = t?.helpers ? hideHelperBlocks(text) : text;
-  return t?.reach ? hideReachBlocks(out) : out;
+/** An answer's text without the blocks the app reads itself in this turn: a lead lane's helper blocks (item 102e, `Turn.helpers`),
+ *  a coding chat's reach blocks while chats are on its "Kit may reach" list (item 102k, `Turn.reach`), and its share block while
+ *  sharing a file is offered there (item 246, `Turn.share`). The fork's thread blocks are left for `shownText`. */
+export function ownBlocksHidden(t: Pick<Turn, "helpers" | "reach" | "share"> | null | undefined, text: string): string {
+  const helpers = t?.helpers ? hideHelperBlocks(text) : text;
+  const reach = t?.reach ? hideReachBlocks(helpers) : helpers;
+  return t?.share ? hideShareBlocks(reach) : reach;
 }
 
 /** Whether `raw` ends in a block the app reads itself in this turn, closed or still being written. */
-const endsInOwnBlock = (t: Pick<Turn, "helpers" | "reach">, raw: string): boolean => (!!t.helpers && endsInHelperBlock(raw)) || (!!t.reach && endsInReachBlock(raw));
+const endsInOwnBlock = (t: Pick<Turn, "helpers" | "reach" | "share">, raw: string): boolean =>
+  (!!t.helpers && endsInHelperBlock(raw)) || (!!t.reach && endsInReachBlock(raw)) || (!!t.share && endsInShareBlock(raw));
 
 export function liveLabel(t: Turn): { verb: string; code?: string } {
   const status = t.status || WORKING;
@@ -90,8 +93,8 @@ export function liveLabel(t: Turn): { verb: string; code?: string } {
 export function answerSoFar(t: Turn): string {
   const raw = t.streaming.slice(t.cut ?? 0).replace(/^\s+/, "");
   const shown = shownText(t, raw);
-  // a lead lane's helper block (item 102e) or a reach block (item 102k) being written at the end: the lines before it are whole,
-  // though hiding it trimmed the line end that said so
+  // a lead lane's helper block (item 102e), a reach block (item 102k) or a share block (item 246) being written at the end: the
+  // lines before it are whole, though hiding it trimmed the line end that said so
   const text = shown && endsInOwnBlock(t, raw) ? `${shown}\n` : shown;
   const end = text.lastIndexOf("\n");
   if (end < 0) return "";
