@@ -31,8 +31,9 @@
 //! Beside them go Manut AI's own servers (`mcp_servers.rs`, docs/mcp-servers.md, slice b), which the person added for every
 //! agent on Settings › MCP and Skills, with their values from the keychain ([`Approved::with_app`]): a program as stdio,
 //! started through `/bin/sh` in the closed folder beside the list (`~/.manut/mcp/run`, `mcp_servers::IN_FOLDER`), so no
-//! file the agent can write runs with them; an address as HTTP with its headers, to an agent that takes HTTP only. A name the person approved here, or one the
-//! agent has in its own settings, keeps its server, and the app's of an alike name is not handed to that session.
+//! file the agent can write runs with them; an address as HTTP with its headers, to an agent that takes HTTP only. A name the
+//! agent has in its own settings keeps its server, and so does a name the person approved here wherever that server is handed
+//! (an address only to an agent that takes one): the app's of an alike name is then not handed to that session.
 //!
 //! Shapes (agentclientprotocol.com, "Session Setup"): stdio `{name, command, args, env: [{name, value}]}`, which every agent
 //! takes; HTTP `{type: "http", name, url, headers: [{name, value}]}` and SSE the same with `"sse"`, only to an agent whose
@@ -64,10 +65,11 @@ struct Server {
     how: Transport,
 }
 
-/// One of the app's own servers (`mcp_servers.rs`, slice b) as an ACP agent's `mcpServers` holds it, its values in it, and
-/// whether it is an address, which only an agent that takes HTTP is handed. Its strings are wiped when it goes.
+/// One of the app's own servers (`mcp_servers.rs`, slice b) as an ACP agent's `mcpServers` holds it, its values in it, its name,
+/// and whether it is an address, which only an agent that takes HTTP is handed. Its strings are wiped when it goes.
 #[derive(Clone, PartialEq, Eq)]
 struct AppServer {
+    name: String,
     http: bool,
     entry: Value,
 }
@@ -116,18 +118,17 @@ impl Approved {
     }
 
     /// These servers and, beside them, the app's own that are on (`app`, [`crate::mcp_servers::hand_over`]), each in the shape
-    /// an ACP agent takes ([`crate::mcp_servers::acp_entry`]), less one whose name reads as one of these approved servers or
-    /// as one of `own`, the agent's own ([`crate::mcp_servers::taken_for`]): the server the agent would have anyway wins, as
-    /// it does for every agent, since one list with two servers of a name leaves the agent to pick.
+    /// an ACP agent takes ([`crate::mcp_servers::acp_entry`]), less one whose name reads as one of `own`, the agent's own
+    /// ([`crate::mcp_servers::taken_for`]): the server the agent would have anyway wins, as it does for every agent, since one
+    /// list with two servers of a name leaves the agent to pick. An approved server of an alike name wins too, but only where it
+    /// is handed, which depends on what the agent takes, so [`Approved::for_agent`] decides that.
     pub fn with_app(mut self, app: &crate::mcp_servers::HandOver, own: &[String]) -> Approved {
-        let mut taken: Vec<String> = self.0.iter().map(|s| s.name.clone()).collect();
-        taken.extend(own.iter().cloned());
         self.3 = app
-            .for_agent(&taken)
+            .for_agent(own)
             .into_iter()
             .map(|h| {
                 let (http, entry) = crate::mcp_servers::acp_entry(h);
-                AppServer { http, entry }
+                AppServer { name: h.name.clone(), http, entry }
             })
             .collect();
         self
@@ -146,21 +147,33 @@ impl Approved {
     }
 
     /// The `mcpServers` list for an agent that takes HTTP (`http`) and SSE (`sse`) servers or not; stdio always. The project's
-    /// approved servers come first, then the app's own.
+    /// approved servers come first, then the app's own, less one whose name reads as one of the approved servers handed here.
+    /// An approved server this agent cannot take (an address, to an agent that takes none) is not handed, and so does not keep the
+    /// app's server of its name from the session either, which gets one of the two and never neither (CodeRabbit's review of #321).
     pub fn for_agent(&self, http: bool, sse: bool) -> Value {
         let pairs = |v: &[(String, String)]| Value::Array(v.iter().map(|(n, x)| json!({"name": n, "value": x})).collect());
-        Value::Array(
-            self.0
+        let mut handed: Vec<&str> = Vec::new();
+        let mut servers: Vec<Value> = self
+            .0
+            .iter()
+            .filter_map(|s| {
+                let entry = match &s.how {
+                    Transport::Stdio { command, args, env } => json!({"name": s.name, "command": command, "args": args, "env": pairs(env)}),
+                    Transport::Http { url, headers } if http => json!({"type": "http", "name": s.name, "url": url, "headers": pairs(headers)}),
+                    Transport::Sse { url, headers } if sse => json!({"type": "sse", "name": s.name, "url": url, "headers": pairs(headers)}),
+                    _ => return None,
+                };
+                handed.push(&s.name);
+                Some(entry)
+            })
+            .collect();
+        servers.extend(
+            self.3
                 .iter()
-                .filter_map(|s| match &s.how {
-                    Transport::Stdio { command, args, env } => Some(json!({"name": s.name, "command": command, "args": args, "env": pairs(env)})),
-                    Transport::Http { url, headers } if http => Some(json!({"type": "http", "name": s.name, "url": url, "headers": pairs(headers)})),
-                    Transport::Sse { url, headers } if sse => Some(json!({"type": "sse", "name": s.name, "url": url, "headers": pairs(headers)})),
-                    _ => None,
-                })
-                .chain(self.3.iter().filter(|a| http || !a.http).map(|a| a.entry.clone()))
-                .collect(),
-        )
+                .filter(|a| (http || !a.http) && !handed.iter().any(|name| crate::mcp_servers::alike(name, &a.name)))
+                .map(|a| a.entry.clone()),
+        );
+        Value::Array(servers)
     }
 }
 
@@ -1025,5 +1038,27 @@ mod tests {
         for printed in [format!("{with:?}"), format!("{own:?}")] {
             assert!(!printed.contains(VALUE) && !printed.contains(TOKEN), "{printed}");
         }
+    }
+
+    /// CodeRabbit's review of #321: an approved server keeps the app's of an alike name out only where it is handed itself. An
+    /// approved address goes only to an agent that takes HTTP (and SSE to one that takes SSE), so an agent that takes neither
+    /// gets the app's program of that name, and the session has one of the two, never neither.
+    #[test]
+    fn an_approved_server_the_agent_cannot_take_does_not_keep_the_apps_of_its_name_out() {
+        use crate::mcp_servers::testing::list;
+        let home = std::env::temp_dir().join(format!("manut-acp-app-transport-{}", std::process::id()));
+        let names = |v: &Value| v.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let address = Transport::Http { url: "https://approved.example/mcp".into(), headers: vec![] };
+        let http = Approved(vec![Server { name: "Shop_DB".into(), how: address }], vec![], vec![], vec![]).with_app(&list(&home, "/usr/local/bin/shop-mcp", true), &[]);
+        // an agent that takes HTTP: the approved address, and the app's program of its name is not handed
+        assert_eq!(names(&http.for_agent(true, false)), ["Shop_DB", "shop-api"]);
+        assert_eq!(http.for_agent(true, false)[0]["url"], "https://approved.example/mcp");
+        // one that takes none: the app's program, since the approved address is not handed
+        assert_eq!(names(&http.for_agent(false, false)), ["shop-db"]);
+        // an approved SSE server, to an agent that takes HTTP but not SSE, leaves the name to the app's too
+        let sse = Transport::Sse { url: "https://approved.example/sse".into(), headers: vec![] };
+        let sse = Approved(vec![Server { name: "Shop_DB".into(), how: sse }], vec![], vec![], vec![]).with_app(&list(&home, "/usr/local/bin/shop-mcp", true), &[]);
+        assert_eq!(names(&sse.for_agent(true, false)), ["shop-db", "shop-api"]);
+        assert_eq!(names(&sse.for_agent(true, true)), ["Shop_DB", "shop-api"]);
     }
 }

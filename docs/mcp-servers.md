@@ -178,8 +178,9 @@ the list's is not handed to it (`mcp_servers::taken_for`): Claude Code's own (th
 local scope) and its plugins', not the project's `.mcp.json`, which a chat does not load (`--setting-sources user`, item 89)
 and over which a server given with `--mcp-config` wins in a terminal; Codex's own, the project's `.codex/config.toml` and its
 plugins', since a thread's settings would be laid over a table of the same name and mix the two; Gemini CLI's own and the
-project's; and for an ACP agent the project's approved servers too. A save checks the agents' own lists, and the project
-chosen on the page, so this is rare.
+project's; and for an ACP agent the project's approved servers that it is handed (an approved address goes only to an agent
+that takes one, so an agent that takes none gets the list's server of that name instead). A save checks the agents' own
+lists, and the project chosen on the page, so this is rare.
 
 In a lane the list is handed as in any chat. It is the app's own file, outside the lane, so nothing the lane's agent
 writes can change a server, unlike a lane's own `.mcp.json` (item 89); and a lane's `.mcp.json` server of the same name
