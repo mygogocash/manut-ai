@@ -3,7 +3,7 @@
 // asks waiting for the machine, caught up on opening, `compact` sent only to a machine that says it takes it, each answer
 // applied to the chat it names and never backwards, and everything let go with the greyed view, on Forget and on Revoke.
 // Each test names the guard it holds; each was checked by taking its guard out and seeing the test fail.
-import { DEFAULT_GRANT, importSharedSecret } from "@manut/remote-channel";
+import { DEFAULT_GRANT, importSharedSecret, type Grant } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
 import type { PairResult } from "../src/pair";
 import { CLEAR_MS, KEPT_CHATS, MacRemote, type MacBackend, type MacView } from "../src/remote";
@@ -26,6 +26,9 @@ const BUDDY: ChatView = {
   asks: [APPROVAL, QUESTION],
 };
 const KIT: ChatView = { chat: "kit", title: "Kit", state: "done", step: null, messages: [{ id: "k1", role: "assistant", text: "All done", ts: 1 }], asks: [] };
+/// A coding chat, the only kind whose lane has files to list (item 278h).
+const LANE: ChatView = { chat: "agent:fix-cart", title: "Fix the cart", state: "working", step: null, messages: [{ id: "l1", role: "assistant", text: "Looking at the cart", ts: 1 }], asks: [] };
+const WORK: Grant = { level: "work", terminal: false, manage: false };
 
 const message = (id: string, text: string): MessageView => ({ id, role: "assistant", text, ts: 5 });
 const said = (id: string, text: string): ChatEvent => ({ k: "message", message: message(id, text) });
@@ -51,6 +54,8 @@ function changesOf(view: ChatView, events: readonly ChatEvent[]) {
 class StandInMac {
   /// Says `compact: true` in its status, and answers a `catchup` that asks for it with the chat's changes.
   compact = false;
+  /// Offers the lane's files: Work, and a list of one path.
+  files = false;
   readonly journal = "j1";
   readonly views = new Map<string, ChatView>();
   /// Chats the machine no longer has.
@@ -109,6 +114,7 @@ class StandInMac {
     if (request.t === "list") {
       return { t: "chats", chats: [...this.views.values()].map((v, i) => ({ chat: v.chat, title: v.title, state: v.state, updatedAt: i + 1 })) };
     }
+    if (request.t === "files_list") return { t: "files_list", files: { paths: ["src/cart.ts"], cut: false } };
     if (request.t !== "open" && request.t !== "catchup") return { t: "done" };
     const answerNow = (): Message => {
       const reply = this.#next.get(chat) ?? this.#reply(request, chat);
@@ -127,8 +133,8 @@ class StandInMac {
     return {
       t: "status",
       status: { name: "Practice Mac", atOnce: 2, working: 0, waiting: 0, disk: { level: "ok", free: 1_000_000_000 }, agents: [] },
-      grant: DEFAULT_GRANT,
-      requests: ["list", "open", "catchup", "allow", "reply", "stop", "status", "notify"],
+      grant: this.files ? WORK : DEFAULT_GRANT,
+      requests: ["list", "open", "catchup", "allow", "reply", "stop", "status", "notify", ...(this.files ? ["files_list"] : [])],
       binding: "binding",
       ...(this.compact ? { compact: true } : {}),
     };
@@ -184,12 +190,13 @@ class FakeLink implements MacLink {
   }
 }
 
-async function setup(options: { compact?: boolean; chats?: readonly ChatView[] } = {}) {
+async function setup(options: { compact?: boolean; files?: boolean; chats?: readonly ChatView[] } = {}) {
   const clock = new ManualClock();
   const vault = memoryVault();
   const passkeys = new StandInPasskeys();
   const mac = new StandInMac();
   mac.compact = options.compact ?? false;
+  mac.files = options.files ?? false;
   for (const view of options.chats ?? [BUDDY, KIT]) mac.add(view);
   const links: FakeLink[] = [];
   let refused: SessionEnd | null = null;
@@ -637,5 +644,34 @@ describe("a chat with nothing kept", () => {
     expect(asked(t.link(), "open", "catchup")).toEqual([{ t: "open", chat: "kit" }]);
     expect(paired(t.remote.view).open).toMatchObject({ loaded: true, current: true });
     expect(texts(t.remote.view)).toEqual(["All done"]);
+  });
+});
+
+describe("a coding chat's files and the kept chats (item 278h)", () => {
+  const listed = (view: MacView) => paired(view).open?.files?.list?.paths;
+
+  it("stay with the chat on screen through its own events, and go with a switch to another chat or opening it again", async () => {
+    const t = await setup({ chats: [LANE, KIT], files: true });
+    await t.remote.openChat(LANE.chat);
+    await t.remote.listFiles();
+    expect(listed(t.remote.view)).toEqual(["src/cart.ts"]);
+    // The chat says one more thing while it is on screen: the screen's own state, the files, is carried to the chat as rebuilt.
+    const more = said("l2", "The cart test passes");
+    t.link().push(LANE.chat, more, t.mac.change(LANE.chat, more));
+    expect(texts(t.remote.view)).toEqual(["Looking at the cart", "The cart test passes"]);
+    expect(listed(t.remote.view)).toEqual(["src/cart.ts"]);
+    // Opened again while on screen, it starts without them; the person asks again.
+    await t.remote.openChat(LANE.chat);
+    expect(paired(t.remote.view).open?.files).toBeUndefined();
+    await t.remote.listFiles();
+    expect(listed(t.remote.view)).toEqual(["src/cart.ts"]);
+    // Another chat has none, and the lane's files are not among what was kept: coming back, the chat is as it was left, without
+    // them, and nothing asks for the list on its own.
+    await t.remote.openChat("kit");
+    expect(paired(t.remote.view).open?.files).toBeUndefined();
+    await t.remote.openChat(LANE.chat);
+    expect(paired(t.remote.view).open).toMatchObject({ loaded: true, view: { chat: LANE.chat } });
+    expect(paired(t.remote.view).open?.files).toBeUndefined();
+    expect(asked(t.link(), "files_list")).toHaveLength(2);
   });
 });
