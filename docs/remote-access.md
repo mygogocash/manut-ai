@@ -404,7 +404,8 @@ until the same switch as 241's, `APNS_ENABLED`, is on.
   (`src/nativePush.ts`) hands all three to the Mac inside the encrypted channel, in `notify`'s `apns` beside the device
   token, and again whenever one changes while a session is open; the Mac hands them to the relay with `pushToken`
   (`start`, `activity`), where they are kept beside the device. None ever reaches the API in the clear from the phone.
-  Turning the switch off unregisters and ends the activity at once.
+  Only the token of the activity the app follows now is handed on, and none from the moment it follows a new one until
+  that one's token comes. Turning the switch off unregisters and ends the activity at once.
 - **What the Mac tells the relay** (`apps/desktop/src/remote/live.ts`). Two counts, from the states the phone's list
   shows, as `activity`, only while a phone it paired gave it activity tokens: within 15 seconds of a change, every 10
   minutes while work goes on, once when it is done, and at once when a phone hands it a new activity token (kept until
@@ -421,20 +422,24 @@ until the same switch as 241's, `APNS_ENABLED`, is on.
   phone ends it at once. A token ended, past eight hours or refused by APNs as gone is never used again, even when the
   Mac hands it back at its next `ready`. A start or an end APNs did not take, or that had no provider token, is taken
   back: the start no longer holds the next one back (nor does a start whose token was gone), and the end gives its
-  token back for the Mac's next counts. On iOS 17.0 and 17.1, where no push can start one, the app starts its own while
-  it is open with the switch on, and the relay keeps it from then on.
+  token back for the Mac's next counts, to the same registration only. A push decided for a phone unpaired, switched off
+  or registered anew while the relay waited for its provider token is not sent. On iOS 17.0 and 17.1, where no push can
+  start one, the app starts its own while it is open with the switch on, and the relay keeps it from then on.
 - **Known limit.** An activity the relay started gives its own token to the app in the background, and the app can pass
   it on only when it is next opened and unlocks its paired Macs with Face ID. Until then the relay cannot update that
   activity, and it goes out of date after 15 minutes. Unpairing ends only an activity whose token the relay has, and
   only if that end goes: one it never had a token for stays until it goes out of date and iOS ends it at eight hours.
+  The relay writes what a push settles before sending it, so a push cut off by the relay's object stopping in between
+  (a deploy) stands as if it had gone: a lost start holds the next one back for up to eight hours.
 - **Tested.** In workerd (`apps/api/test/relay-apns.test.ts`): the request's headers, topic, priority and expiry, every
   push body held to an allow-list of keys and words, the start, the updates, the end with its dismissal date, the
   eight-hour stale date and expiry, one start at a time, spent tokens refused, unpairing, 410, the hourly limit, a start
-  or an end that did not go taken back and the Mac told; through
+  or an end that did not go taken back and the Mac told, given back to the same registration only, and nothing sent
+  for a phone unpaired or registered anew while the provider token came; through
   the real relay (`remote-phone.test.ts`) the tokens' road from a stand-in Swift side to the stand-in Apple. The Mac's
   `live.test.ts`, `push.test.ts`, `link.test.ts`, `serve.test.ts`; the client's `macNotify.test.ts`; the app's
   `nativePush.test.ts` and `liveWords.test.ts`; PushCore's `swift test`, which also holds which tokens the app hands on.
-  Mutation checks: 21, each caught (16 on the relay, 3 on the Mac, 2 on the client).
+  Mutation checks: 25, each caught (19 on the relay, 3 on the Mac, 2 on the client, 1 on the app's token rules).
   On the iPhone 18 Pro Simulator the app and its extension build and launch, and the tour shows the activity compact
   and expanded in the Dynamic Island.
 - **Only a real iPhone shows** the registration, the tokens, any push reaching the activity, the Lock Screen, and an

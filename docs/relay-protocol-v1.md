@@ -344,7 +344,9 @@ The rules:
   hour's allowance (section 9) the relay answers `error` with the code `activity_limit` and sends
   nothing. A 410 has that token forgotten, and the relay is done with it. Any other answer, or no
   provider token to send with, takes back what the push settled: a start no longer holds the next
-  one back, and an end gives its token back unless another activity token came meanwhile. The relay
+  one back, and an end gives its token back unless another activity token came meanwhile or the
+  device was registered anew. A push decided for a device the Mac unpairs, switches off or
+  registers anew before it goes (the relay waits for its provider token) is not sent. The relay
   then answers `error` with the code `activity_failed`, and the Mac sends its counts again later
   (five minutes on, holding them back until then, as it does after `activity_limit`). `revoke` ends
   a running activity at once (its `dismissal-date` in the past) after the device is forgotten; an
