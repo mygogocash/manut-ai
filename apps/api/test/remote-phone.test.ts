@@ -603,6 +603,108 @@ describe("the phone and the Mac through the real relay", () => {
     }
   }, 30_000);
 
+  it("in the iPhone app, the Live Activity's tokens reach the relay only from the Mac, and its pushes carry two counts alone (item 242)", async () => {
+    const carried: Carried[] = [];
+    const { mac } = await macOnRelay(carried);
+    const hex = () => toHex(crypto.getRandomValues(new Uint8Array(32)));
+    const [token, start, activity] = [hex(), hex(), hex()];
+    let current: ApnsTarget | null = null;
+    const listeners = new Set<() => void>();
+    const phone = new MacRemote(
+      liveBackend({
+        origin: ORIGIN,
+        connect: (url) => socketTo(new URL(url.replace(/^wss:/, "https:")).pathname, "phone", carried),
+        vault: memoryVault(),
+        passkeys: standInPasskeys(new TestAuthenticator(0xd6)),
+        relay: async () => "on",
+        apns: async () => true,
+        // Item 242's Swift side, as a stand-in: iOS 17.2 or later, which hands a push-to-start token with the device token.
+        nativePush: {
+          current: async () => current,
+          register: async () => {
+            current = { token, env: "sandbox", start };
+            return { ok: true, target: current };
+          },
+          unregister: async () => {
+            current = null;
+          },
+          activity: {
+            pushToStart: true,
+            watch: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+            show: async () => {
+              throw new Error("the app never starts its own activity where iOS starts it by push");
+            },
+          },
+        },
+        name: NAME,
+        label: "Your Mac",
+      }),
+    );
+    await phone.start();
+    await pairThrough(mac, phone);
+    await vi.waitFor(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
+    const relay = env.RELAY.get(env.RELAY.idFromName(`relay:${mac.hostId!}`));
+    const settings = await apnsSettings();
+    for (const stub of [relay, env.APNS_TOKEN.get(env.APNS_TOKEN.idFromName(`apns:${settings.APNS_KEY_ID!}`))]) {
+      await runInDurableObject(stub, (object) => {
+        const held = object as unknown as { env: Record<string, unknown> };
+        held.env = { ...held.env, ...settings };
+      });
+    }
+    const real = globalThis.fetch;
+    const apple: { url: string; topic: string | null; body: string }[] = [];
+    const standIn = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).hostname !== "api.sandbox.push.apple.com") return real(input, init);
+      apple.push({ url: request.url, topic: request.headers.get("apns-topic"), body: await request.text() });
+      return new Response(null, { status: 200 });
+    });
+    try {
+      const from = carried.length;
+      // On: the Mac keeps the push-to-start token with the device token, hands both to its relay, and sends its counts
+      // (the sample chats: one needs the person), which the relay turns into a start.
+      await phone.notifyOn();
+      await vi.waitFor(() => expect(apple).toHaveLength(1), { timeout: 5_000 });
+      expect(apple[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
+      expect(apple[0]!.topic).toBe(`${settings.APNS_TOPIC!}.push-type.liveactivity`);
+      expect(JSON.parse(apple[0]!.body).aps).toMatchObject({ event: "start", "content-state": { status: "needs_you", needsYou: 1, working: 0 } });
+      // The started activity gave the app its token while the app is open: the Mac hears it at once, hands it on, and the
+      // relay updates that activity from then on.
+      current = { token, env: "sandbox", start, activity };
+      for (const listener of listeners) listener();
+      await vi.waitFor(() => expect(apple).toHaveLength(2), { timeout: 5_000 });
+      expect(apple[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
+      expect(JSON.parse(apple[1]!.body).aps).toMatchObject({ event: "update", "content-state": { status: "needs_you", needsYou: 1, working: 0 } });
+      // Nothing of a chat reached Apple: each body is a status word and two counts.
+      for (const sent of apple) {
+        const { aps } = JSON.parse(sent.body) as { aps: Record<string, unknown> };
+        expect(aps["content-state"]).toEqual({ status: "needs_you", needsYou: 1, working: 0 });
+        for (const word of ["Refund", "LINE", "price"]) expect(sent.body).not.toContain(word);
+      }
+      // Each token crossed the relay sealed from the phone: in the clear it is only in the Mac's own `pushToken` to its
+      // relay, and the counts only in the Mac's `activity`.
+      const id = mac.snapshot().phones[0]!.id;
+      for (const secret of [start, activity]) {
+        const needle = new TextEncoder().encode(secret);
+        const clear = carried.slice(from).filter((c) => (typeof c.data === "string" ? c.data.includes(secret) : contains(c.data, needle)));
+        expect(clear.length).toBeGreaterThan(0);
+        for (const c of clear) {
+          expect([c.side, c.way]).toEqual(["mac", "sent"]);
+          expect(JSON.parse(c.data as string)).toMatchObject({ t: "pushToken", v: 1, id, token, env: "sandbox", start });
+        }
+      }
+      const counts = carried.slice(from).filter((c) => typeof c.data === "string" && c.data.includes("\"t\":\"activity\""));
+      expect(counts.map((c) => [c.side, c.way, JSON.parse(c.data as string)])).toEqual([
+        ["mac", "sent", { t: "activity", v: 1, needsYou: 1, working: 0 }],
+        ["mac", "sent", { t: "activity", v: 1, needsYou: 1, working: 0 }],
+      ]);
+    } finally {
+      standIn.mockRestore();
+      phone.dispose();
+      mac.turnOff();
+    }
+  }, 30_000);
+
   it("refuses a code the relay no longer has, after the Mac cancelled it", async () => {
     const carried: Carried[] = [];
     const { mac } = await macOnRelay(carried);

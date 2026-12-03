@@ -35,6 +35,7 @@
 // workerd, and the desktop's tests against a fake socket.
 
 import type { ApnsTarget } from "@manut/remote-channel";
+import type { LiveCounts } from "./live";
 import { HOOK_ASK, HOOK_ID, parseDelivery, type HookAnswer, type HookDelivery, type HookKind } from "../workflows/hooks";
 
 /** What a socket needs to be for the link: the page's `WebSocket`, or a test's stand-in. */
@@ -157,9 +158,12 @@ function readJson(text: string): Record<string, unknown> | null {
   }
 }
 
-/** The relay's `pushToken` for `id` (item 241): its token and environment, or no token to take it away. */
+/** The relay's `pushToken` for `id` (item 241): its token and environment, or no token to take it away; since item 242
+ *  with the app's Live Activity tokens it has, a relay before which ignores them. */
 function pushTokenMessage(id: string, target: ApnsTarget | null): Record<string, unknown> {
-  return target === null ? { t: "pushToken", v: 1, id, token: null } : { t: "pushToken", v: 1, id, token: target.token, env: target.env };
+  if (target === null) return { t: "pushToken", v: 1, id, token: null };
+  return { t: "pushToken", v: 1, id, token: target.token, env: target.env, ...(target.start ? { start: target.start } : {}),
+    ...(target.activity ? { activity: target.activity } : {}) };
 }
 
 const isStream = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff;
@@ -273,6 +277,15 @@ export class RelayLink {
     const named = devices.filter((d) => DEVICE_ID.test(d));
     if (!this.#ready || named.length === 0) return false;
     this.#sendJson({ t: "push", v: 1, kind: "decision", devices: named });
+    return true;
+  }
+
+  /** Gives the relay this Mac's counts for the iPhone app's Live Activity (item 242, live.ts): how many chats need the
+   *  person and how many are working, and nothing else. Only while the socket is up: counts are news of now, and the
+   *  next change or the next beat sends them again. */
+  activity(counts: LiveCounts): boolean {
+    if (!this.#ready) return false;
+    this.#sendJson({ t: "activity", v: 1, needsYou: counts.needsYou, working: counts.working });
     return true;
   }
 

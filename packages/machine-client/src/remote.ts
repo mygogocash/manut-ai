@@ -27,7 +27,7 @@
 import { MachineTerminal, terminalBytes } from "./terminal";
 import { MachinePreview, PREVIEW_ID } from "./preview";
 import { SIM_ACTIONS, SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimListing, type SimAction, type SimListing } from "./simulators";
-import { answerOption, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
+import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
@@ -55,6 +55,8 @@ export const CLEAR_MS = 15 * 60_000;
 /// How often the list is read again while it is shown and the Mac is connected: the Mac sends events only for a chat
 /// the phone has open.
 export const LIST_MS = 5_000;
+/// The highest count a Live Activity shows, as the relay's (item 242).
+const MAX_ACTIVITY_COUNT = 999;
 /// The wait before dialling again after a drop, doubling from the first to the last.
 export const RETRY_FIRST_MS = 1_000;
 export const RETRY_MAX_MS = 60_000;
@@ -303,9 +305,16 @@ export class MacRemote {
   #notify: NotifyView = { offered: "no", on: false, busy: false, note: null };
   /// Counts the person's turns of the switch, so the session's catch-up never sends an address read before one.
   #notifyTurns = 0;
+  /// Stops listening to the app's Live Activity tokens (item 242).
+  readonly #unwatchLive: (() => void) | null;
 
   constructor(backend: MacBackend) {
     this.#backend = backend;
+    // Item 242: a Live Activity token that changes while a session is open (an activity started by push gave its token,
+    // say) reaches the Mac now, in the same `notify` as the device token, not at the next session.
+    this.#unwatchLive = backend.nativePush?.activity?.watch(() => {
+      if (!this.#disposed) void this.#syncNotify();
+    }) ?? null;
   }
 
   get deviceId(): string | null { return this.#mac?.deviceId ?? null; }
@@ -421,7 +430,8 @@ export class MacRemote {
   /// session is open. None goes as `endpoint: null`, which every Mac reads, and takes either kind away.
   async #tellMac(target: PushTarget | null): Promise<"done" | "refused" | "mac" | "later"> {
     if (!this.#link) return "later";
-    const request = target === null || typeof target === "string" ? { t: "notify", endpoint: target } : { t: "notify", apns: { token: target.token, env: target.env } };
+    // An APNs target goes with its Live Activity tokens (item 242), which a Mac from before ignores.
+    const request = target === null || typeof target === "string" ? { t: "notify", endpoint: target } : { t: "notify", apns: apnsTargetOf(target) };
     const answer = await this.#ask(request);
     if (!answer) return "later";
     if (answer.t === "done") return "done";
@@ -664,6 +674,7 @@ export class MacRemote {
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
       this.#paired((v) => ({ ...v, chats }));
+      this.#showActivity(chats);
     }
     if (this.#link && this.#view.phase === "paired" && this.#visible) {
       this.#listTimer = this.#backend.timers.set(() => {
@@ -671,6 +682,16 @@ export class MacRemote {
         void this.#readList();
       }, LIST_MS);
     }
+  }
+
+  /// Item 242: where iOS cannot let the relay start the Live Activity (17.0 and 17.1), the app keeps its own while it is
+  /// open with its switch on, from the list's own states: the counts of chats that need the person and that work. The
+  /// relay updates it by push from then on, once the Mac has its token.
+  #showActivity(chats: readonly ChatRow[]): void {
+    const live = this.#backend.nativePush?.activity;
+    if (!live || live.pushToStart || !this.#notify.on) return;
+    const count = (state: ChatRow["state"]) => Math.min(chats.filter((c) => c.state === state).length, MAX_ACTIVITY_COUNT);
+    void live.show({ needsYou: count("needs_you"), working: count("working") }).catch(() => undefined);
   }
 
   async #catchUp(chat: string): Promise<void> {
@@ -1199,6 +1220,7 @@ export class MacRemote {
   /// The tab went away: the session closes and nothing is kept.
   dispose(): void {
     this.#disposed = true;
+    this.#unwatchLive?.();
     this.#stopAll();
     this.#listeners.clear();
     this.#view = { phase: "unpaired", failed: null };

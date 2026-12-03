@@ -164,6 +164,24 @@ describe("the relay link", () => {
     expect(s.last().texts().slice(1).map((m) => m.t)).toEqual(["device"]);
   });
 
+  it("gives the app's Live Activity tokens with its token, and its counts only while up (item 242)", async () => {
+    const TOKEN = "a1".repeat(32);
+    const START = "b2".repeat(32);
+    const s = await setup();
+    s.link.allowDevice(DEVICE, HASH);
+    s.link.setApnsToken(DEVICE, { token: TOKEN, env: "sandbox", start: START, activity: null });
+    // Counts are news of now: none is kept for a link that is not up.
+    expect(s.link.activity({ needsYou: 1, working: 0 })).toBe(false);
+    s.link.start();
+    await s.handshake([DEVICE]);
+    expect(s.last().texts().slice(1)).toEqual([
+      { t: "device", v: 1, id: DEVICE, tokenHash: HASH },
+      { t: "pushToken", v: 1, id: DEVICE, token: TOKEN, env: "sandbox", start: START },
+    ]);
+    expect(s.link.activity({ needsYou: 0, working: 2 })).toBe(true);
+    expect(s.last().texts().at(-1)).toEqual({ t: "activity", v: 1, needsYou: 0, working: 2 });
+  });
+
   it("gives each iPhone app's APNs token again at every ready, and hears a token the relay lost (item 241)", async () => {
     const TOKEN = "a1".repeat(32);
     const s = await setup();

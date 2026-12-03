@@ -4,6 +4,7 @@
 // Unpair forgets the address and the relay's `revoke` takes it there.
 import { describe, expect, it } from "vitest";
 import type { SourceApproval } from "./project";
+import { LIVE_BEAT_MS, LIVE_GAP_MS } from "./live";
 import { PUSH_GAP_MS, PUSH_KEY, PushPlan, localPushStore, memoryPushStore, sameTarget } from "./push";
 import { ToldLedger } from "../lib/askTold";
 import { settle } from "./testkit/clock";
@@ -388,5 +389,118 @@ describe("an ask is pushed for once, whichever life of the page it is in", () =>
     expect(life(kept, false).consider(["req-1"], 0, true)).toBe(true);
     expect(life(kept, false).consider(["req-1"], 10 * PUSH_GAP_MS, true)).toBe(true);
     expect([...kept.keys()].filter((k) => k.startsWith("manut.asks.told"))).toEqual([]);
+  });
+});
+
+describe("the iPhone app's Live Activity (item 242)", () => {
+  const START = "c3".repeat(32);
+  const ACTIVITY = "d4".repeat(40);
+
+  /** Every chat settles: nothing works and no ask is open. */
+  function allDone(h: Harness): void {
+    h.chats.chats = h.chats.chats.map((c) => ({ ...c, working: false, items: c.items.map((i) => (i.kind === "message" ? i : { ...i, open: false })) }));
+  }
+
+  it("keeps the app's tokens with its device token, hands them to the relay, and sends the counts at once", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    // Without Live Activity tokens the relay hears no counts at all.
+    await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox" } });
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity")).toEqual([]);
+    expect(await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox", start: START, title: "dropped" } })).toMatchObject({ t: "done" });
+    expect(h.pushes.book).toEqual({ [phone.deviceId!]: { token: TOKEN, env: "sandbox", start: START } });
+    expect(h.relay.sent("pushToken").at(-1)).toEqual({ t: "pushToken", v: 1, id: phone.deviceId, token: TOKEN, env: "sandbox", start: START });
+    // The sample chats: one needs the person, none works. Only the two counts go.
+    expect(h.relay.sent("activity")).toEqual([{ t: "activity", v: 1, needsYou: 1, working: 0 }]);
+    // A new activity token is handed on, and followed by the counts at once.
+    expect(await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox", start: START, activity: ACTIVITY } })).toMatchObject({ t: "done" });
+    expect(h.relay.sent("pushToken").at(-1)).toMatchObject({ start: START, activity: ACTIVITY });
+    expect(h.relay.sent("activity")).toHaveLength(2);
+    // A token the relay would not send to keeps nothing.
+    expect(await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox", activity: "AB" } })).toMatchObject({ t: "refused", reason: "push_token" });
+    expect(h.pushes.book[phone.deviceId!]).toEqual({ token: TOKEN, env: "sandbox", start: START, activity: ACTIVITY });
+    // Kept across a restart of the page, as the device token is.
+    expect(memoryPushStore(h.pushes.book).book).toEqual(h.pushes.book);
+  });
+
+  it("sends the counts when they change, at most every 15 seconds, on the beat while work goes on, and once when done", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox", activity: ACTIVITY } });
+    expect(h.relay.sent("activity")).toEqual([{ t: "activity", v: 1, needsYou: 1, working: 0 }]);
+    // Kit starts working: inside the gap nothing goes yet, and at its end the change does.
+    h.chats.chats = h.chats.chats.map((c) => (c.key === "kit" ? { ...c, working: true } : c));
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(1);
+    h.clock.advance(LIVE_GAP_MS);
+    await settle();
+    expect(h.relay.sent("activity").at(-1)).toEqual({ t: "activity", v: 1, needsYou: 1, working: 1 });
+    // Nothing changes: the same counts go again on the beat.
+    h.clock.advance(LIVE_BEAT_MS - 1);
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(2);
+    h.clock.advance(1);
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(3);
+    // Everything settles: done goes once, and then nothing, beat or not.
+    allDone(h);
+    h.clock.advance(LIVE_GAP_MS);
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity").at(-1)).toEqual({ t: "activity", v: 1, needsYou: 0, working: 0 });
+    const sent = h.relay.sent("activity").length;
+    h.clock.advance(LIVE_BEAT_MS * 3);
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(sent);
+    session.close();
+  });
+
+  it("sends the counts again once the relay is back, from scratch after the switch turns on, and none after Unpair", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox", start: START } });
+    expect(h.relay.sent("activity")).toHaveLength(1);
+    session.close();
+    await waitFor(() => h.remote.snapshot().phones[0]?.connected === false);
+    // The relay goes away while the counts change: nothing is kept for it, and the counts of then go once it is back.
+    // The gap passes first, since the link dials again a second after it goes.
+    h.clock.advance(LIVE_GAP_MS);
+    await settle();
+    h.relay.cut();
+    await waitFor(() => h.remote.snapshot().link === "waiting");
+    allDone(h);
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(1);
+    h.clock.advance(1_000);
+    await waitFor(() => h.remote.snapshot().link === "ready");
+    await waitFor(() => h.relay.sent("activity").length === 2);
+    expect(h.relay.sent("activity").at(-1)).toEqual({ t: "activity", v: 1, needsYou: 0, working: 0 });
+    const order = h.relay.fromMacText.map((m) => m.t);
+    expect(order.lastIndexOf("activity")).toBeGreaterThan(order.lastIndexOf("pushToken"));
+    // Off, nothing goes; on again, the counts go at once.
+    h.remote.turnOff();
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(2);
+    await turnOn(h);
+    await waitFor(() => h.relay.sent("activity").length === 3);
+    // Unpaired, the phone's tokens are forgotten, and the relay hears no counts.
+    await h.remote.unpair(phone.deviceId!);
+    h.chats.chats = h.chats.chats.map((c) => (c.key === "kit" ? { ...c, working: true } : c));
+    h.clock.advance(LIVE_GAP_MS);
+    h.remote.publish();
+    await settle();
+    expect(h.relay.sent("activity")).toHaveLength(3);
   });
 });
