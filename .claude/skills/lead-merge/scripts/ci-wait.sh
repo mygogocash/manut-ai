@@ -22,7 +22,9 @@ limit=${CI_WAIT_MINUTES:-45}   # a full run takes about ten minutes, and a secon
 # these at a local repository and a stand-in gh, and do not wait.
 remote=${CI_WAIT_REMOTE:-https://github.com/$repo.git}
 poll=${CI_WAIT_POLL:-30}
-tries=${CI_WAIT_TRIES:-20}
+# How many looks for the run, each half a poll apart: 40 is ten minutes, because a busy queue held runs back from
+# GitHub's filtered listings for over five minutes on 2 Dec 2026 (row 196a).
+tries=${CI_WAIT_TRIES:-40}
 # The account that sees the organisation, as the ci-read skill's script uses; without it, gh's own login.
 if [ -z "${GH_TOKEN:-}" ]; then token=$(gh auth token --user KunanonJ 2>/dev/null) && [ -n "$token" ] && export GH_TOKEN="$token"; fi
 
@@ -33,7 +35,9 @@ case "$events" in *[!a-z_\ ]*) echo "CI_WAIT_EVENTS must be event names"; exit 2
 event_filter=false
 for e in $events; do event_filter=".event == \"$e\" or $event_filter"; done
 
-head=$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)
+# Exactly the branch's ref: git ls-remote matches its pattern against the end of every ref, so refs/heads/feat/x would
+# also match refs/heads/archive/refs/heads/feat/x (CodeRabbit on #150, 2 Dec 2026; item-pr.sh's pr_remote_head).
+head=$(git ls-remote "$remote" "refs/heads/$branch" | awk -F'\t' -v ref="refs/heads/$branch" '$2 == ref { print $1 }')
 [ -n "$head" ] || { echo "$branch is not on GitHub: push it first"; exit 2; }
 if [ -n "$want" ] && [ "$head" != "$want" ]; then
   echo "$branch on GitHub is at ${head:0:7}, not ${want:0:7}: push the commit you mean to merge, then wait for its run"
@@ -46,14 +50,28 @@ find_run() {
   gh run list --repo "$repo" --workflow ci.yml --branch "$branch" --commit "$head" --limit 10 \
     --json databaseId,event --jq "[.[] | select($event_filter)][0].databaseId // empty"
 }
+# GitHub's run listings filtered by branch or by commit can lag minutes behind a busy queue: on 2 Dec 2026 99d's green
+# push run and the other lead session's queued runs were missing from them while the unfiltered listing had them, and
+# this script gave up on runs that existed (row 196a). So when the filtered lookup finds nothing, the newest runs are read
+# unfiltered and matched here on the workflow's file, the branch, the commit and the events that count. The branch and
+# the commit reach jq through the environment, never pasted into its program, since a branch name may hold a quote.
+find_run_unfiltered() {
+  CI_WAIT_BRANCH="$branch" CI_WAIT_HEAD="$head" gh api "repos/$repo/actions/runs?per_page=${CI_WAIT_SCAN:-50}" --jq "
+    [.workflow_runs[] | select((.path // \"\" | startswith(\".github/workflows/ci.yml\")) and .head_branch == env.CI_WAIT_BRANCH
+      and .head_sha == env.CI_WAIT_HEAD) | select($event_filter)][0].id // empty"
+}
 id=""
 for _ in $(seq 1 "$tries"); do
   id=$(find_run) && [ -n "$id" ] && break
+  id=$(find_run_unfiltered) && [ -n "$id" ] && break
   sleep $((poll / 2))
 done
 if [ -z "$id" ]; then
-  echo "no CI run of ${head:0:7} on $branch yet. CI runs on pushes to main, pilot/, cloud/, feat/, fix/,"
-  echo "refactor/, test/, docs/, ci/ and chore/ branches; for another branch start one: gh workflow run ci.yml --ref $branch"
+  # Which branches a push runs CI on is .github/workflows/ci.yml's list, which changes (alpha joins it with row 195), so
+  # it is named rather than copied here.
+  echo "no CI run of ${head:0:7} on $branch yet, after $tries looks in GitHub's filtered and unfiltered run listings. A push"
+  echo "starts one only on a branch .github/workflows/ci.yml lists under push; for any other, start one by hand:"
+  echo "gh workflow run ci.yml --ref $branch"
   exit 2
 fi
 echo "run $id: https://github.com/$repo/actions/runs/$id"

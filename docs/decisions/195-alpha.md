@@ -1,0 +1,9 @@
+# Item 195: alpha, the working branch and the early access before production
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 2 Dec 2026 | alpha was made at pilot/week-1's head (2e330d38), while the lead held pilot, so the two started identical; pilot is then frozen | One starting point, so no item is lost or doubled between the branches | Claude | — |
+| 2 Dec 2026 | The "Protect alpha" ruleset restricts deletion and non-fast-forward pushes on alpha, with no required check | The repository deletes a merged pull request's head branch (`delete_branch_on_merge`), so the first release pull request from alpha into main would have deleted alpha. No required check, so the lead's marks still push straight to alpha | Claude | Delete the ruleset (Settings › Rules) |
+| 2 Dec 2026 | CI treats alpha as it treated the pilot branches. It runs on alpha's pushes, never cancels a run there, and saves the Rust and Playwright caches from it. A helper's branch is measured from alpha's green commits. `pilot/**` stays in those lists, frozen, since alpha holds its green commits | Items merge into alpha now, and that is where the lead's merges run one after another | Claude | — |
+| 2 Dec 2026 | The nightly desktop build and Dependabot's version updates take alpha. Both are read from main: the nightly's schedule runs main's workflow, and Dependabot reads main's config. So they switch with the next release into main, and until then Dependabot's pull requests into pilot are retargeted to alpha | GitHub reads scheduled workflows and `dependabot.yml` from the default branch, which stays main | Claude | — |
+| 2 Dec 2026 | The dev Environment allows alpha alone, so Deploy dev runs on alpha; pilot/* was removed the same day | The owner chose "API dev deploy from alpha". CodeRabbit on #148: with both allowed, a late deploy from the frozen pilot could replace alpha's on the same Workers | Owner | Settings › Environments › dev |

@@ -52,7 +52,13 @@ export const reviewWord = (p: { review?: PullRow["review"] }): string => (p.revi
 export interface BoardRow {
   source: CliSource;
   repo: string;
+  /** The first project folder of the repository, where the shell is asked to act for the request. */
   folder: string;
+  /** Every project folder that is a checkout of the repository now, in path order (two clones of one repository are two projects, each
+   *  with source-control choices of its own, lib/sourceControl.ts), which `folder` was one of when the row was made. Empty when none is
+   *  any more: the folder map moved while the read ran, or after the row was kept (`retainedPull`), and then no project's own choices
+   *  apply to the request, only every project's (code/PullMerge.tsx). A row with no list at all was made before the folders were found. */
+  folders?: readonly string[];
   pull: PullRow;
 }
 
@@ -95,6 +101,15 @@ const EMPTY: BoardState = { rows: [], others: [], errors: [], repos: null, other
 
 /** A repository as `BoardState.folders` names it. */
 export const repoKey = (source: CliSource, repo: string): string => `${source}:${repo.toLowerCase()}`;
+
+/** Every project folder of `folders` (`BoardState.folders`) that is a checkout of `repo` of `source`, in path order, so the same
+ *  folders come first whichever the app listed first this run. */
+export const foldersOfRepo = (folders: Readonly<Record<string, string>>, source: CliSource, repo: string): string[] => {
+  const key = repoKey(source, repo);
+  return Object.keys(folders)
+    .filter((f) => folders[f] === key)
+    .sort();
+};
 
 /** The list of every project's open requests, and when to read it again. It uses the host it is given and keeps nothing on disk. */
 export class BoardWatch {
@@ -182,6 +197,7 @@ export class BoardWatch {
         ...repos.map(async (r) => {
           try {
             const b = await board(r.source, r.repo);
+            // the clones of the repository are named when the rows publish (below), not now
             for (const pull of b.items) rows.push({ ...r, pull });
             notePulls(r.source, r.repo, b.items, at, !b.more);
           } catch (e) {
@@ -198,7 +214,16 @@ export class BoardWatch {
           }
         }),
       ]);
-      this.set({ rows: sortRows(rows), others: sortRows(others), errors, loading: false, at });
+      // A row is the repository's, which every clone of it holds: each keeps its own source-control choices (code/PullMerge.tsx). The
+      // clones are those the folder map names when the rows publish, and not when the repository answered: `setProjects` stores a new
+      // map and then joins the read that is running, so a clone added meanwhile (CodeRabbit's finding on PR 151) would otherwise be left
+      // out of rows that stand until the next read, and its choices not applied to them. The list is on every row, empty when the map
+      // has no clone of the repository by now, and never left out: a row with none would be read as made before the folders were found
+      // and follow the choices of the folder it was listed for, which may be the one that left the map (item 99d, CodeRabbit's finding
+      // on PR 151).
+      const folders = this.state.folders;
+      const rowsWithClones = rows.map((r) => ({ ...r, folders: foldersOfRepo(folders, r.source, r.repo) }));
+      this.set({ rows: sortRows(rowsWithClones), others: sortRows(others), errors, loading: false, at });
     })().finally(() => {
       this.reading = null;
     });

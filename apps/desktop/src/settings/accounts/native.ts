@@ -111,10 +111,10 @@ export function accountOps() {
   const s = () => getStore().actions;
   return {
     add: (cli: AccountCli, label: string) => (h.add ? h.add(cli, label) : s().addAccount(cli, label)),
-    setActive: async (cli: AccountCli, account: string) => void (h.setActive ? await h.setActive(cli, account) : await s().setActiveAccount(cli, account)),
-    label: async (cli: AccountCli, account: string, label: string) => void (h.label ? await h.label(cli, account, label) : await s().labelAccount(cli, account, label)),
-    remove: async (cli: AccountCli, account: string) => void (h.remove ? await h.remove(cli, account) : await s().removeAccount(cli, account)),
-    discard: async (cli: AccountCli, account: string) => void (h.discard ? await h.discard(cli, account) : await s().discardAccount(cli, account)),
+    setActive: async (cli: AccountCli, account: string) => (h.setActive ? await h.setActive(cli, account) : await s().setActiveAccount(cli, account)),
+    label: async (cli: AccountCli, account: string, label: string) => (h.label ? await h.label(cli, account, label) : await s().labelAccount(cli, account, label)),
+    remove: async (cli: AccountCli, account: string) => (h.remove ? await h.remove(cli, account) : await s().removeAccount(cli, account)),
+    discard: async (cli: AccountCli, account: string) => (h.discard ? await h.discard(cli, account) : await s().discardAccount(cli, account)),
   };
 }
 

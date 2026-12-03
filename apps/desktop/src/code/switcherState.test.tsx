@@ -146,9 +146,9 @@ describe("only opening a lane", () => {
   it.each(["Enter", "ArrowUp", "KeyU"])("cycles a configured %s chord before handling convenience keys, preserving required Shift", (code) => {
     const shift = code === "KeyU";
     expect(setKeys("lane-switcher", [{ meta: false, ctrl: true, alt: false, shift, code }])).toEqual({ ok: true });
-    const e = () => press({ key: code === "KeyU" ? "u" : code, code, metaKey: false, ctrlKey: true, altKey: false, shiftKey: shift });
+    const e = (extra: Record<string, unknown> = {}) => press({ key: code === "KeyU" ? "u" : code, code, metaKey: false, ctrlKey: true, altKey: false, shiftKey: shift, ...extra });
     if (shift) {
-      onShortcutKey(press({ ...e(), shiftKey: false }));
+      onShortcutKey(e({ shiftKey: false }));
       expect(laneSwitcherNow()).toBeNull();
     }
     onShortcutKey(e());
@@ -157,7 +157,7 @@ describe("only opening a lane", () => {
     expect(laneSwitcherNow()?.cycle.selected).not.toBe("asking");
     expect(actions).toEqual([]);
     const selected = laneSwitcherNow()!.cycle.selected;
-    onLaneSwitcherRelease(press({ ...e(), ctrlKey: false }));
+    onLaneSwitcherRelease(e({ ctrlKey: false }));
     expect(fixture.store.getState().ui.session).toBe(selected);
   });
 

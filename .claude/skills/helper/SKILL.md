@@ -5,8 +5,8 @@ description: The standing rules for a helper building one plan item of Manut AI 
 
 # Building one item as a helper
 
-A lead hands you one item, one branch and one worktree. You build it, test it, push your branch, and report. The lead
-reviews and merges. Work only in your worktree.
+A lead hands you one item, one branch and one worktree. You build it, test it, push your branch, open its pull request,
+and report. The lead reviews and merges. Work only in your worktree.
 
 ## Before you write
 
@@ -37,7 +37,14 @@ agent in a mode that skips its asks, never force a removal or a push.
   the app's window.
 - Playwright: update and run only the specs you change. If you change a menu, a Settings page, the chat box or a
   lane's life, find the specs that assert it (`grep -rl` in `apps/desktop/e2e`) and run those.
-- Before you push, unless your brief asks for the whole gate: every test file you touched, the type check
+- Lint: `pnpm lint` (oxlint, type-aware, the three apps and every package) must exit 0 before you push. It takes about
+  3 seconds with a warm cache and about 7 with a cold one, so run it as you go and not only at the end. Every rule that
+  is on is an error (item 211, 2 Dec 2026). Fix what it finds in the code, never by weakening a test. Where a finding is
+  right but the code should stay as it is, allow that one line with `// oxlint-disable-next-line <rule>` and a sentence
+  saying why. A rule that does not fit this codebase is turned off in `.oxlintrc.json` with its reason beside it and a
+  row in your item's decisions file, not on a line of your own. CI does not run it yet (row 208 adds the job), so your
+  run is the only gate.
+- Before you push, unless your brief asks for the whole gate: every test file you touched, `pnpm lint`, the type check
   (`pnpm --config.verify-deps-before-run=false typecheck`, or the desktop's alone when you changed only the desktop),
   the whole Rust suite if you changed Rust, and the Playwright specs you changed or that assert what you changed. Say
   in your report exactly what you ran, with counts. CI then runs the whole check on GitHub when you push (every
@@ -84,15 +91,28 @@ list names only.
   `mktemp -d` and use `git commit -F <file>`.
 - End each message with `Co-Authored-By:` and the model you are, for example
   `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
-- When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/pilot/week-1`,
-  since the lead pushes each merge there, unless your brief names another), so CI checks the very commit the lead will merge, and run your tests again if the merge
-  brought anything in. Then push your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`,
-  `fix/`, `refactor/`, `test/`, `docs/`, `ci/` or `chore/` branch, measured from the newest green `pilot/week-1` commit
-  your branch holds.
-- Wait for that run: `.claude/skills/lead-merge/scripts/ci-wait.sh <your branch>` prints each job and exits 0 only when
-  green. A red job is yours: read it (`gh run view <id> --log-failed`), fix it, push, and wait again. Say in your report
-  the run's id and that it is green.
-- Never push to `main` or `pilot/week-1`, never merge, deploy, tag, publish a release or change a GitHub setting.
+- When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/alpha`,
+  since the lead pushes each merge to alpha, the working branch since 2 Dec 2026, unless your brief names another), so
+  CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. Then push
+  your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`, `fix/`, `refactor/`, `test/`,
+  `docs/`, `ci/` or `chore/` branch, measured from your branch's last green commit, or on its first push from the newest
+  commit CI passed on `main` or a `pilot/` branch that it holds (`alpha`'s too once row 195 changes `changed-areas.mjs`).
+- Then open your item's pull request, once, from your worktree:
+  `.claude/skills/lead-merge/scripts/open-pr.sh <your branch> <issue number> "<title>" <body file>`. The owner asked on
+  2 Dec 2026 for one pull request per ticket ("1 pr should match with 1 ticket"), and the lead merges an item only
+  through its own. The script opens a draft into `alpha` through GitHub's REST API (never `gh pr create`: every
+  session shares the owner's hourly GraphQL limit), with `Closes #<issue>` in its body, and asks CodeRabbit to review it.
+  Your brief gives the issue number (the item's GitHub issue, whose title starts with its `[id]`); with none, pass `-`
+  and say so in your report rather than guessing one. The title is that issue's; the body file, written in
+  `mktemp -d`, says what is done, what is left and what needs the owner. A later push updates the same pull request;
+  run the script again and it prints the one you have. CodeRabbit reviews a pull request once, when asked, so after each
+  later push of fixes to it, ask again:
+  `gh api -X POST repos/mygogocash/manut-ai/issues/<number>/comments -f body='@coderabbitai review'`.
+- Wait for the push's CI run: `.claude/skills/lead-merge/scripts/ci-wait.sh <your branch>` prints each job and exits 0
+  only when green. A red job is yours: read it (`gh run view <id> --log-failed`), fix it, push, and wait again. Say in
+  your report the run's id and that it is green.
+- Never push to `main`, `alpha` or `pilot/week-1` (frozen since 2 Dec 2026), never mark your pull request ready, merge,
+  deploy, tag, publish a release or change a GitHub setting: the lead marks it ready and merges it.
 
 ## If it does not fit
 
@@ -103,4 +123,5 @@ safe partial result is better than an unsafe whole one.
 
 Under 400 words: what a person now sees; what you reused and what you added (files); each decision and why; how the
 safety rule is enforced and the test for it; what you verified for real and what only by tests; what you ran, with
-counts; the commits and whether the branch is pushed; what is left, and what needs the owner.
+counts; the commits, whether the branch is pushed, and its pull request's number; what is left, and what needs the
+owner.

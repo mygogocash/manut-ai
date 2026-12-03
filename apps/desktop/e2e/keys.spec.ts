@@ -195,7 +195,7 @@ test("an action can have more keys, a key another action has can be used here in
 });
 
 test("the team's nine take the modifiers the person chooses, and Stop takes another key beside Esc (item 99)", async ({ page }) => {
-  const { mod, shown } = await fresh(page);
+  const { mac, mod, shown } = await fresh(page);
   await page.keyboard.press(`${mod}+,`);
   await shortcutsPage(page);
 
@@ -206,13 +206,24 @@ test("the team's nine take the modifiers the person chooses, and Stop takes anot
   await team.getByTestId("keys-change").click();
   await page.keyboard.press("Alt+k");
   await expect(page.getByTestId("keys-refused")).toContainText("number from 1 to 9");
-  await page.keyboard.press("Alt+5");
-  await expect(team.getByTestId("keys-now")).toHaveText(/(⌥1 … ⌥9|Alt\+1 … Alt\+9)/);
+  // on a Mac ⌥ alone types a character (⌥3 is £), so it is refused with why and the row goes on waiting: ⌘ or ⌃ goes with it there (99c)
+  if (mac) {
+    await page.keyboard.press("Alt+5");
+    await expect(page.getByTestId("keys-refused")).toHaveText("⌥5 types a character on a Mac. Hold ⌘ or ⌃ as well.");
+    await expect(team.getByTestId("keys-wait")).toBeVisible();
+    // ⇧⌘3 to ⇧⌘5 are macOS's screenshots, so ⇧⌘ never reaches members 3 to 5: refused with the key that is kept named
+    await page.keyboard.press("Meta+Shift+7");
+    await expect(page.getByTestId("keys-refused")).toHaveText("⇧⌘3 belongs to macOS or the window, and this action uses it too.");
+    await expect(team.getByTestId("keys-wait")).toBeVisible();
+  }
+  const held = mac ? "Alt+Meta" : "Alt";
+  await page.keyboard.press(`${held}+5`);
+  await expect(team.getByTestId("keys-now")).toHaveText(mac ? "⌥⌘1 … ⌥⌘9" : "Alt+1 … Alt+9");
   await page.keyboard.press(`${mod}+,`);
   await expect(page.getByTestId("settings-view")).toHaveCount(0);
-  await page.keyboard.press("Alt+2");
+  await page.keyboard.press(`${held}+2`);
   await chatOpen(page, "friren");
-  await page.keyboard.press("Alt+1");
+  await page.keyboard.press(`${held}+1`);
   await chatOpen(page);
   // the old modifiers open nothing now
   await page.keyboard.press(`${mod}+2`);
@@ -314,4 +325,36 @@ test("a terminal split key cannot be a fixed pane key, and is refused with why (
   await page.keyboard.press("Alt+F9");
   await expect(split.getByTestId("keys-now")).toHaveText(mac ? "⌥F9" : "Alt+F9");
   await page.getByTestId("keys-reset-all").click();
+});
+
+test("on a Mac no action is put on ⌥ and a letter, which would stop é being typed: Details is refused with why and keeps its key (item 99d)", async ({ page }) => {
+  const { mac, mod, shown } = await fresh(page);
+  await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
+  const details = page.getByTestId("keys-details");
+  await details.getByTestId("keys-change").click();
+  if (mac) {
+    // ⌥E starts é: refused with why, the row goes on waiting, and Details keeps the key it has
+    await page.keyboard.press("Alt+e");
+    await expect(page.getByTestId("keys-refused")).toHaveText("⌥E types a character on a Mac. Hold ⌘ or ⌃ as well.");
+    await expect(page.getByTestId("keys-take")).toHaveCount(0);
+    await expect(details.getByTestId("keys-wait")).toBeVisible();
+    // a press with nothing held is asked for ⌘ or ⌃, which are the two the page takes, and not for ⌥
+    await page.keyboard.press("b");
+    await expect(page.getByTestId("keys-refused")).toHaveText("Hold ⌘ or ⌃ with a key.");
+    // an F key types nothing, so it is a key on ⌥ alone, as it was
+    await page.keyboard.press("Alt+F9");
+    await expect(details.getByTestId("keys-now")).toHaveText("⌥F9");
+    // and ⌥ beside ⌘ is a key for a letter too
+    await details.getByTestId("keys-change").click();
+    await page.keyboard.press("Alt+Meta+e");
+    await expect(details.getByTestId("keys-now")).toHaveText("⌥⌘E");
+  } else {
+    // off a Mac Alt and a letter types nothing (AltGr is its own rule), so it is a key
+    await page.keyboard.press("Alt+e");
+    await expect(details.getByTestId("keys-now")).toHaveText("Alt+E");
+    await expect(details.getByTestId("keys-now")).not.toHaveText(shown("."));
+  }
+  await page.getByTestId("keys-reset-all").click();
+  await expect(details.getByTestId("keys-now")).toHaveText(shown("."));
 });

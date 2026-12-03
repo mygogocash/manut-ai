@@ -3,7 +3,7 @@
 // (SimulatorsBand.tsx) reads it, so the person at the Mac sees that their simulator is being driven from elsewhere, as
 // 108g's preview window says so in its own title. It keeps view names in memory and nothing else.
 
-/** A view's name is `<device id>#<n>` (one a view, so two phones on one simulator hold apart). */
+/** A view's name is `<device id>#<n>` (one a view, so two phones watching one simulator stay apart). */
 const deviceOf = (view: string): string => view.slice(0, Math.max(0, view.lastIndexOf("#")));
 
 export class SimulatorHolds {
@@ -22,6 +22,13 @@ export class SimulatorHolds {
   /** Whether any phone holds control of this device now. */
   has(device: string): boolean {
     for (const view of this.#held) if (deviceOf(view) === device) return true;
+    return false;
+  }
+  /** Whether a view other than `view` holds control of the device `view` shows: one phone in control of a device at a time
+   *  (item 110a), so the view host refuses another Take control of it as busy. */
+  heldElsewhere(view: string): boolean {
+    const device = deviceOf(view);
+    for (const other of this.#held) if (other !== view && deviceOf(other) === device) return true;
     return false;
   }
   subscribe(run: () => void): () => void {

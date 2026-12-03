@@ -5,8 +5,8 @@ written again on each run, so notes go in comments.
 
     python3 .claude/skills/lead-merge/scripts/github-backlog.py --dry-run        # print what it would do
     python3 .claude/skills/lead-merge/scripts/github-backlog.py                  # create, update and close issues
-    python3 .claude/skills/lead-merge/scripts/github-backlog.py --project 3      # and set each one's Backlog column
-                                                                                  # on the organization's project 3
+    python3 .claude/skills/lead-merge/scripts/github-backlog.py --project 20     # and set each one's Backlog column
+                                                                                  # on the organization's project 20
 
 An issue is found by the `[id]` that starts its title, so a run never makes a second one. It runs `gh` as the signed-in
 account (KunanonJ for this repository) and changes only the labels it owns (`backlog: ...` and `area: ...`).
@@ -130,7 +130,10 @@ DESIGN = {
     "181": [("docs/releasing.md", "## The two environments and the nightly key (item 141)")],
     "187": [("docs/browser-control.md", "## Next slices")],
 }
-BLOB = f"https://github.com/{REPO}/blob/pilot/week-1"
+# The working branch, which the issues link the docs on and tell a builder to merge: alpha since the owner's word of
+# 2 Dec 2026 (main is production; pilot/week-1 before it is frozen). The lead's shell scripts name it in item-pr.sh.
+WORKING = "alpha"
+BLOB = f"https://github.com/{REPO}/blob/{WORKING}"
 MAX_BODY = 60000  # GitHub refuses an issue body over 65,536 characters
 GROUP_WORDS = {"started": "In flight", "ready": "Ready to build", "waiting": "Blocked", "owner": "Needs the owner",
                "later": "Later", "parked": "Parked by the owner"}
@@ -174,10 +177,18 @@ def commits_on(branch: str):
     """The branch's own commits, newest first, as they are on GitHub."""
     if branch not in _commits:
         subprocess.run(["git", "-C", str(backlog.ROOT), "fetch", "-q", "origin", branch], capture_output=True)
-        out = subprocess.run(["git", "-C", str(backlog.ROOT), "log", "--format=%h %s", f"origin/pilot/week-1..origin/{branch}"],
+        out = subprocess.run(["git", "-C", str(backlog.ROOT), "log", "--format=%h %s", f"origin/{WORKING}..origin/{branch}"],
                              capture_output=True, text=True)
         _commits[branch] = out.stdout.strip().split("\n") if out.returncode == 0 and out.stdout.strip() else []
     return _commits[branch]
+
+
+def open_pr(branch) -> str:
+    """The step that opens the item's one pull request, which finish-item.sh requires before it merges (one per ticket,
+    the owner, 2 Dec 2026). CodeRabbit reviews a pull request once, when asked, so a later push asks it again."""
+    return (f"Open the item's pull request once, from its worktree: `.claude/skills/lead-merge/scripts/open-pr.sh {branch} "
+            f"<this issue's number> \"<this issue's title>\" <body file>` (a draft into `{WORKING}`, and it asks CodeRabbit "
+            "to review it). After each later push of fixes, ask CodeRabbit again with a comment on it, `@coderabbitai review`.")
 
 
 def how_to(r, group, why_words) -> str:
@@ -185,16 +196,18 @@ def how_to(r, group, why_words) -> str:
     steps = {
         "started": [
             f"Check out `{branch}` in a worktree of your own (`git fetch origin && git worktree add ../manut-ai-{item} {branch}`)"
-            " and merge `origin/pilot/week-1` into it.",
-            "Read the notes and the lead's brief below, then finish what is left: the build, its tests and mutants, the words, "
-            "the docs and decision rows.",
+            f" and merge `origin/{WORKING}` into it.",
+            "Read `.claude/skills/helper/SKILL.md`, the notes and the lead's brief below, then finish what is left: the build, "
+            "its tests and mutants, the words, the docs and decision rows.",
             "Run the tests and the type check, push, and let CI check the branch's head.",
+            open_pr(branch),
         ],
         "ready": [
-            f"From the newest `pilot/week-1`: `.claude/skills/lead-merge/scripts/start-item.sh {item} <short-name> <branch>`.",
+            f"From the newest `{WORKING}`: `.claude/skills/lead-merge/scripts/start-item.sh {item} <short-name> <branch>`.",
             "Whoever builds reads `.claude/skills/helper/SKILL.md` and `CLAUDE.md` first, then builds to the spec below; the "
             "lead writes a brief for any call the design leaves open.",
-            "Run the tests and the type check, merge `origin/pilot/week-1`, push, and let CI check the branch's head.",
+            f"Run the tests and the type check, merge `origin/{WORKING}`, push, and let CI check the branch's head.",
+            open_pr("<branch>"),
         ],
         "waiting": [f"It starts once {why_words} merges; then it is built as any ready item."],
         "owner": ["The owner does or decides what the notes say, and says so here in a comment or to the lead.",
@@ -396,13 +409,68 @@ def project_sync(wanted, by_id, done, checks):
     items += [(by_id[item]["url"], DONE_OPTION) for item in done if item in by_id]
     if checks:
         items.append((checks["url"], GROUPS["owner"][2]))
-    # The project's own Status too, so its default board reads right: in flight is In Progress, done is Done.
-    status = {GROUPS["started"][2]: "In Progress", DONE_OPTION: "Done"}
+    calls = board_changes(board_now(), items, STATUS)
+    for verb, url, field, value in calls:
+        if verb == "item-add":
+            gh("project", "item-add", PROJECT, "--owner", ORG, "--url", url)
+        else:
+            gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", field, "--value", value)
+    print(f"project {PROJECT}: {len(items)} items, {len(calls)} changes")
+
+
+# The project's own Status too, so its default board reads right: in flight is In Progress, done is Done.
+STATUS = {GROUPS["started"][2]: "In Progress", DONE_OPTION: "Done"}
+
+
+BOARD_LIMIT = 5000
+
+
+def board_now():
+    """The board as it stands, from one listing: each issue's URL to its (Backlog, Status). gh names a field's key after
+    the field, so the keys are matched without case; a draft has no URL and is left out. A listing cut short would make
+    every item past the cut look missing, so it stops the sync instead: short of `totalCount` when gh gives one, and at
+    the limit when it does not (gh pages until the limit or the end, so a shorter listing is whole)."""
+    listing = gh("project", "item-list", PROJECT, "--owner", ORG, "--format", "json", "--limit", str(BOARD_LIMIT),
+                 parse=True)
+    found = listing.get("items", [])
+    total = listing.get("totalCount")
+    if (total > len(found)) if total is not None else (len(found) >= BOARD_LIMIT):
+        raise SystemExit(f"project {PROJECT}: the listing stopped at {len(found)} items of "
+                         f"{total if total is not None else 'an unknown number'}")
+    now = {}
+    for it in found:
+        url = (it.get("content") or {}).get("url")
+        if url:
+            keys = {k.lower(): v for k, v in it.items()}
+            now[issue_key(url)] = (keys.get("backlog"), keys.get("status"))
+    return now
+
+
+def issue_key(url):
+    """One key for an issue or pull request however its URL is written (the web's or the API's, a trailing slash, any
+    case), `owner/repo#N`: the board's listing and the issue listing give URLs from different places, and keys that
+    differed only in form would make every item look missing and bring back the cost board_changes exists to save. A URL
+    of no known form keys as itself."""
+    m = re.search(r"github\.com/(?:repos/)?([^/]+/[^/]+)/(?:issues|pulls?)/(\d+)/?(?:[?#].*)?$", url or "", re.I)
+    return f"{m.group(1).lower()}#{m.group(2)}" if m else url
+
+
+def board_changes(now, items, status):
+    """The calls that bring the board in step with the plan, and none for an item already right. Re-adding and re-setting
+    every item on every run cost three calls an item, each resolving the project, the item and the field by name in
+    GraphQL requests of its own, so on 2 Dec 2026 a sync ran out the hourly GraphQL limit that every session and script
+    signed in to GitHub as the owner shares. Items on the board that the plan does not name are left alone, as before."""
+    calls = []
     for url, option in items:
-        gh("project", "item-add", PROJECT, "--owner", ORG, "--url", url)
-        gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", "Backlog", "--value", option)
-        gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", "Status", "--value", status.get(option, "Todo"))
-    print(f"project {PROJECT}: {len(items)} items placed")
+        want = (option, status.get(option, "Todo"))
+        have = now.get(issue_key(url))
+        if have is None:
+            calls.append(("item-add", url, None, None))
+        if have is None or have[0] != want[0]:
+            calls.append(("item-edit", url, "Backlog", want[0]))
+        if have is None or have[1] != want[1]:
+            calls.append(("item-edit", url, "Status", want[1]))
+    return calls
 
 
 if __name__ == "__main__":

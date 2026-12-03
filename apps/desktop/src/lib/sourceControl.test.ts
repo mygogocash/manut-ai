@@ -2,7 +2,7 @@
 // hand-edited value is read, that a project follows every project's choice for what it leaves out, and that its choices reach what
 // reads them with the project. The global choices are code/AutoPull.test.tsx's.
 import { beforeEach, describe, expect, it } from "vitest";
-import { parseProjectSource, projectSource, projectsWithOwnSource, setProjectSource, setSourceSettings, SOURCE_DEFAULTS, sourceSettings, startMethod } from "./sourceControl";
+import { forgetProjectSource, parseProjectSource, projectSource, projectsWithOwnSource, setProjectSource, setSourceSettings, SOURCE_DEFAULTS, sourceSettings, sourceSettingsOf, startMethod } from "./sourceControl";
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -128,5 +128,197 @@ describe("a project's choices", () => {
     expect(sourceSettings("/w/shop")).toEqual(sourceSettings());
     store.set("manut.source.projects", "{broken");
     expect(projectsWithOwnSource()).toEqual([]);
+  });
+});
+
+describe("a repository that several project folders hold (the lead's review of item 99, 99c)", () => {
+  it("takes each choice from the first of its folders, in path order, that set its own, and every project's where none did", () => {
+    setSourceSettings({ autoPull: false, mergeMethod: "merge", dropCredits: false });
+    setProjectSource("/w/site-b", { mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/w/site-a", { mergeMethod: "rebase" });
+    // the method is site-a's (first in path order), the credits are site-b's (the only one that set them), the pull is every project's
+    expect(sourceSettingsOf(["/w/site-b", "/w/site-a"])).toEqual({ ...sourceSettings(), mergeMethod: "rebase", dropCredits: true });
+    expect(sourceSettingsOf(["/w/site-b", "/w/site-a"]).autoPull).toBe(false);
+    // the same answer whichever clone the app listed first
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-b"])).toEqual(sourceSettingsOf(["/w/site-b", "/w/site-a"]));
+    // and every project's choice reaches what no clone set
+    setSourceSettings({ autoPull: true });
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-b"]).autoPull).toBe(true);
+  });
+
+  it("counts a choice set to off as set, so it wins over every project's on and over a later clone's on", () => {
+    setSourceSettings({ dropCredits: true });
+    setProjectSource("/w/site-b", { dropCredits: false });
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-b"]).dropCredits).toBe(false);
+    setProjectSource("/w/site-c", { dropCredits: true });
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-b", "/w/site-c"]).dropCredits).toBe(false);
+  });
+
+  it("is that project's alone for one folder and every project's for none, and a folder spelled two ways is one", () => {
+    setSourceSettings({ mergeMethod: "merge" });
+    setProjectSource("/w/site-a", { mergeMethod: "squash" });
+    expect(sourceSettingsOf(["/w/site-a"])).toBe(sourceSettings("/w/site-a"));
+    expect(sourceSettingsOf([])).toBe(sourceSettings());
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-a/"])).toEqual(sourceSettings("/w/site-a"));
+    // a project that set none beside one that did takes the one that did
+    expect(startMethod(sourceSettingsOf(["/w/site-z", "/w/site-a"]))).toBe("squash");
+  });
+});
+
+describe("forgetting a project's choices (the lead's review of item 99, 99c)", () => {
+  it("drops that project's and no other's, however its folder is spelled, and the project follows every project's again", () => {
+    setSourceSettings({ mergeMethod: "merge" });
+    setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/w/other", { autoPull: true });
+    expect(sourceSettings("/w/shop").mergeMethod).toBe("squash");
+    forgetProjectSource("/w/shop/");
+    expect(JSON.parse(store.get("manut.source.projects")!)).toEqual({ "/w/other": { autoPull: true } });
+    expect(projectsWithOwnSource()).toEqual(["/w/other"]);
+    // whatever is checked out at that path next starts with none of them: the same object as every project's, not the one kept for it
+    expect(sourceSettings("/w/shop")).toBe(sourceSettings());
+    expect(startMethod(sourceSettings("/w/shop"))).toBe("merge");
+    expect(projectSource("/w/other")).toEqual({ autoPull: true });
+  });
+
+  it("does nothing, and writes nothing, for a project that set none of its own", () => {
+    setProjectSource("/w/other", { autoPull: true });
+    const before = store.get("manut.source.projects");
+    expect(forgetProjectSource("/w/never-set")).toMatchObject({ changed: false });
+    expect(store.get("manut.source.projects")).toBe(before);
+    expect(forgetProjectSource("")).toMatchObject({ changed: false });
+    expect(store.get("manut.source.projects")).toBe(before);
+  });
+
+  it("keeps an own Automatically pull: off, which only makes the app do less, and forgets the project's other choices (the review of 99c)", () => {
+    setSourceSettings({ autoPull: true, mergeMethod: "merge" });
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    expect(forgetProjectSource("/w/shop")).toMatchObject({ changed: true });
+    // the folder still does not pull, though every project's choice is to; what it asked the ask to start with is gone
+    expect(projectSource("/w/shop")).toEqual({ autoPull: false });
+    expect(sourceSettings("/w/shop").autoPull).toBe(false);
+    expect(startMethod(sourceSettings("/w/shop"))).toBe("merge");
+    expect(sourceSettings("/w/shop").dropCredits).toBe(false);
+    // it stays a project with a choice of its own, which the page lists, truthfully
+    expect(projectsWithOwnSource()).toEqual(["/w/shop"]);
+  });
+
+  it("forgets an own off that stands alone as nothing to do, and an own on, which makes the app do more, like any other choice", () => {
+    setSourceSettings({ autoPull: true });
+    setProjectSource("/w/shop", { autoPull: false });
+    const before = store.get("manut.source.projects");
+    expect(forgetProjectSource("/w/shop")).toMatchObject({ changed: false });
+    expect(store.get("manut.source.projects")).toBe(before);
+    setSourceSettings({ autoPull: false });
+    setProjectSource("/w/shop", { autoPull: true, dropCredits: true });
+    expect(forgetProjectSource("/w/shop")).toMatchObject({ changed: true });
+    expect(projectSource("/w/shop")).toEqual({});
+    expect(sourceSettings("/w/shop").autoPull).toBe(false);
+  });
+
+  it("is told as not kept, and changes nothing, when storage refuses the write", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash" });
+    const before = store.get("manut.source.projects");
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    expect(forgetProjectSource("/w/shop")).toBeNull();
+    expect(store.get("manut.source.projects")).toBe(before);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash" });
+  });
+
+  it("hands back a way to put the choices back exactly as they were, drawn again for whoever reads them", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/w/other", { autoPull: true });
+    const before = store.get("manut.source.projects");
+    const seen = sourceSettings("/w/shop");
+    const forgot = forgetProjectSource("/w/shop");
+    expect(store.get("manut.source.projects")).not.toBe(before);
+    forgot!.undo();
+    expect(store.get("manut.source.projects")).toBe(before);
+    expect(projectSource("/w/shop")).toEqual({ autoPull: false, mergeMethod: "squash", dropCredits: true });
+    expect(sourceSettings("/w/shop")).toEqual(seen);
+    expect(projectSource("/w/other")).toEqual({ autoPull: true });
+  });
+
+  it("says whether this Mac kept the putting back, and the choices are still forgotten when it did not, so whoever holds the undo can try again (item 99d)", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    expect(projectSource("/w/shop")).toEqual({});
+    const ok = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    expect(forgot!.undo()).toBe(false);
+    expect(projectSource("/w/shop")).toEqual({});
+    (globalThis as { localStorage?: unknown }).localStorage = ok;
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash", dropCredits: true });
+  });
+
+  it("puts back only what the project has no choice for by then, and touches no other project's, so a try later never overwrites what the person chose (item 99d)", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/w/other", { autoPull: true });
+    const forgot = forgetProjectSource("/w/shop");
+    // the person chose a method for the folder, and set another project's choices, before the undo
+    setProjectSource("/w/shop", { mergeMethod: "rebase" });
+    setProjectSource("/w/other", { dropCredits: true });
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ autoPull: false, mergeMethod: "rebase", dropCredits: true });
+    expect(projectSource("/w/other")).toEqual({ autoPull: true, dropCredits: true });
+  });
+
+  it("puts back only what it forgot: an own off that stayed, and that the person turned back to every project's meanwhile, does not return (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    expect(projectSource("/w/shop")).toEqual({ autoPull: false });
+    setProjectSource("/w/shop", { autoPull: null });
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash", dropCredits: true });
+  });
+
+  it("gives back nothing that it did not take, and overwrites nothing, whoever changed it: another window's setters write the same storage and are not seen here (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    // another window clears the own off and chooses a method, which this window's setters never saw
+    store.set("manut.source.projects", JSON.stringify({ "/w/shop": { mergeMethod: "rebase" } }));
+    expect(forgot!.undo()).toBe(true);
+    // the credits come back, the method stays as the other window set it, and the off that stayed and was cleared does not return
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "rebase", dropCredits: true });
+  });
+
+  it("does not put back a choice the person reset to every project's meanwhile, which leaves no trace in what is stored, and puts back the others (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    expect(projectSource("/w/shop")).toEqual({});
+    // the method was forgotten, so this changes nothing that is stored, and still says the person chose to follow every project's
+    expect(setProjectSource("/w/shop", { mergeMethod: null })).toBe(true);
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ dropCredits: true });
+  });
+
+  it("notes a choice only when it took: one that storage refused did not change, so the putting back may still give the old one back (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    const ok = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    expect(setProjectSource("/w/shop", { mergeMethod: "rebase" })).toBe(false);
+    (globalThis as { localStorage?: unknown }).localStorage = ok;
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash", dropCredits: true });
+  });
+
+  it("begins afresh at each forgetting: what the person set after an earlier removal, which went through and was never undone, does not hide a choice from the next undo (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash" });
+    forgetProjectSource("/w/shop");
+    // that removal was done, so nothing put anything back; the folder comes back later and the person chooses again
+    setProjectSource("/w/shop", { mergeMethod: "merge" });
+    const second = forgetProjectSource("/w/shop");
+    expect(projectSource("/w/shop")).toEqual({});
+    expect(second!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "merge" });
+  });
+
+  it("is told as not kept when the record is full: a project past the hundredth is dropped by every reader, so it is not told as kept (item 99d)", () => {
+    setProjectSource("/w/shop", { dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    for (let i = 0; i < 100; i++) setProjectSource(`/w/p${i}`, { dropCredits: true });
+    expect(forgot!.undo()).toBe(false);
+    expect(projectSource("/w/shop")).toEqual({});
   });
 });

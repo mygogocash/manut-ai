@@ -76,12 +76,22 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const HFS_IGNORABLE = /[‌-‏‪-‮⁪-⁯﻿]/;
 const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
+/** `part` without the dots and spaces it ends with, as this Mac's file system reads a name (`.git. ` is `.git`). It walks back
+ *  from the end once, so its time grows with the part's length and no faster. The regular expression it replaces, `/[. ]+$/`,
+ *  tried the run of dots and spaces again from each place in it, which is quadratic in a long run that does not end the part
+ *  (CodeQL's js/polynomial-redos, item 202): harmless under `safeRelPath`'s 1024-byte cap, but a cap kept by a check elsewhere. */
+export function withoutTrailingDotsAndSpaces(part: string): string {
+  let end = part.length;
+  while (end > 0 && (part[end - 1] === "." || part[end - 1] === " ")) end--;
+  return part.slice(0, end);
+}
+
 /** Whether `path` is a path under a project that both ends read as that path alone: the same rule as the shell's `safe_rel`
  *  (relative, short, every part a plain name, no control character, no backslash, and no part that is `.git` on this Mac's file
  *  system in any case, with any trailing dot or space, or with an ignorable character). */
 export function safeRelPath(path: string): boolean {
   if (!path || bytesOf(path) > 1024 || path.startsWith("/") || path.includes("\\") || CONTROL.test(path) || HFS_IGNORABLE.test(path)) return false;
-  return path.split("/").every((part) => part !== "" && part !== "." && part !== ".." && part.replace(/[. ]+$/, "").toLowerCase() !== ".git" && !part.toLowerCase().startsWith(".git ") && bytesOf(part) <= 255);
+  return path.split("/").every((part) => part !== "" && part !== "." && part !== ".." && withoutTrailingDotsAndSpaces(part).toLowerCase() !== ".git" && !part.toLowerCase().startsWith(".git ") && bytesOf(part) <= 255);
 }
 
 /** A name shown as it is: short, no control character. */

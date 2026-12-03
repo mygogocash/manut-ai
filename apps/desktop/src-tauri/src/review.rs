@@ -1050,12 +1050,11 @@ pub(crate) mod tests {
             repo = home.join(format!("{name}-repo.json")).display(),
             api = home.join(format!("{name}-api.json")).display()
         );
-        fs::write(&p, script).unwrap();
+        // Written so Linux never finds it busy as the code under test starts it (test_programs.rs, item 110a).
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_programs::write_program(&p, script, 0o755);
+        #[cfg(not(unix))]
+        fs::write(&p, script).unwrap();
         p
     }
 

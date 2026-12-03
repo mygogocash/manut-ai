@@ -302,8 +302,18 @@ describe("answering from the phone", () => {
     // `loading` is a click or typing a preview's page could not take yet (item 108l): said as the Mac not taking it, as it always
     // was, and never as a passkey refusal, which is what a reason the table does not know is read as.
     // `uncertain` is typing into a phone simulator that did not finish (item 110): its own note, to look before sending again.
-    expect(["changed", "ask_closed", "no_ask", "stays_on_mac", "needs_update", "busy", "expired", "not_taken", "loading", "no_turn", "unknown_device", "level", "malformed", "no_verification", "uncertain"].map(noteFor))
-      .toEqual(["changed", "closed", "gone", "not_offered", "needs_update", "busy", "late", "not_taken", "not_taken", "no_turn", "forgotten", "level", "no_answer", "passkey_refused", "uncertain"]);
+    // `too_long` is typing with more `%s` than a phone simulator takes at once (item 110a), its own note to send shorter parts.
+    expect(["changed", "ask_closed", "no_ask", "stays_on_mac", "needs_update", "busy", "expired", "not_taken", "loading", "no_turn", "unknown_device", "level", "malformed", "no_verification", "uncertain", "too_long"].map((reason) => noteFor(reason)))
+      .toEqual(["changed", "closed", "gone", "not_offered", "needs_update", "busy", "late", "not_taken", "not_taken", "no_turn", "forgotten", "level", "no_answer", "passkey_refused", "uncertain", "too_long"]);
+    // `busy` of a tap, typing, Take control or a Start is that thing in use on the Mac (item 110a: another phone holds its
+    // control, or it is busy with another press or act); of an opening it is this session's own view, open or opening
+    // already, said as such (item 110b); of an Allow or an answer it is too many answers waiting.
+    expect(["view_input", "sim_power"].map((request) => noteFor("busy", request))).toEqual(["in_use", "in_use"]);
+    expect(noteFor("busy", "view_open")).toBe("already_open");
+    expect(["allow", "reply", "start", "send"].map((request) => noteFor("busy", request))).toEqual(["busy", "busy", "busy", "busy"]);
+    // The Mac's one preview window open is its own note, whatever the request (item 110b): neither a passkey refusal, which a
+    // word the table does not know would be read as, nor `not_taken`, which an older Mac said of it.
+    expect(["view_open", undefined].map((request) => noteFor("one_preview", request))).toEqual(["one_preview", "one_preview"]);
   });
 
   it("says plainly when the Mac does not let this phone do it (item 108b), and opens no passkey prompt", async () => {

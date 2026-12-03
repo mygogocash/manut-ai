@@ -201,6 +201,10 @@
       {
         "name": "HOOK",
         "class_name": "HookObject"
+      },
+      {
+        "name": "HOOK_INDEX",
+        "class_name": "HookIndexObject"
       }
     ]
   },
@@ -236,6 +240,10 @@
     {
       "tag": "v8",
       "new_sqlite_classes": ["HookObject"]
+    },
+    {
+      "tag": "v9",
+      "new_sqlite_classes": ["HookIndexObject"]
     }
   ]
 }

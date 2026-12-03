@@ -1,10 +1,12 @@
 #!/bin/bash
-# Merges Dependabot's low-risk pull requests into pilot/week-1 once CI is green on their head; lists the others.
+# Merges Dependabot's low-risk pull requests into the working branch (alpha, which item-pr.sh names) once CI is green
+# on their head; lists the others.
 # Usage: LEAD_WORKTREE=<the lead's worktree> auto-merge-dependabot.sh [--yes] [--wait]
 #
 # Why: the owner agreed on 26 Nov 2026 that minor and patch dependency bumps merge on a green CI run. Dependabot's
-# version updates target pilot/week-1 (item 127). For each open Dependabot pull request into pilot/week-1 it fetches the
-# head, asks the classifier (.github/scripts/merge-risk.mjs, the LEAD's copy) for `low` or `review`, and reads CI's run
+# version updates target the working branch (pilot/week-1 from item 127, alpha from row 195). For each open Dependabot
+# pull request into it, it fetches the head, asks the classifier (.github/scripts/merge-risk.mjs, the LEAD's copy) for
+# `low` or `review`, and reads CI's run
 # of that exact commit. Only `low` with a green run is merged, with `gh pr merge --merge`, matched to the head it checked, or the asynchronous merge endpoint if that is refused.
 # Everything else is listed with why, for the lead.
 #
@@ -22,8 +24,10 @@ for arg in "$@"; do
   esac
 done
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=item-pr.sh
+. "$here/item-pr.sh"
 repo=mygogocash/manut-ai
-base=pilot/week-1
+base=$pr_base
 # The lead's worktree, named each time (finish-item.sh says why): only its copy of the classifier is trusted.
 lead=${LEAD_WORKTREE:-}
 [ -n "$lead" ] && [ -d "$lead" ] || { echo "set LEAD_WORKTREE to the lead's worktree, whose classifier is the one trusted"; exit 1; }

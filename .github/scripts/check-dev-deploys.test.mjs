@@ -130,13 +130,22 @@ describe("the dev deploy check", () => {
     assert.deepEqual(dev.send_email ?? [], []);
     assert.equal(dev.vars.RESEND_API_KEY, undefined);
     assert.equal(dev.vars.EMAIL_SIGN_IN, "on");
-    for (const name of ["EMAIL_FROM_ADDRESS", "EMAIL_FROM_NAME", "MODEL_SATANG_PER_USD", "MODEL_DEFAULT_CAP_SATANG"]) {
+    for (const name of ["EMAIL_FROM_ADDRESS", "EMAIL_FROM_NAME", "MODEL_DEFAULT_CAP_SATANG"]) {
       assert.equal(typeof dev.vars[name], "string", name);
     }
+    // Real answers in dev (item 102l-4, the owner's decision of 3 Dec 2026): the page's lines turn Buddy's chat on, with the one
+    // value the API reads as on, and cap each shop's month at the owner's $100. They leave the rate out, so the default 3500
+    // satang a dollar, which makes 350000 satang $100, stays in use.
+    assert.equal(dev.vars.BUDDY_CHAT, "1");
+    assert.equal(dev.vars.MODEL_DEFAULT_CAP_SATANG, "350000");
+    assert.equal(dev.vars.MODEL_SATANG_PER_USD, undefined);
     // Staging and production are not touched by turning dev on.
     for (const env of ["staging", "prod"]) {
       const other = wrangler.unstable_readConfig({ config: path, env }, { hideWarnings: true });
       assert.equal(other.vars.EMAIL_SIGN_IN, undefined, env);
+      for (const name of ["BUDDY_CHAT", "MODEL_DEFAULT_CAP_SATANG", "MODEL_SATANG_PER_USD"]) {
+        assert.equal(other.vars[name], undefined, `${env}: ${name}`);
+      }
       assert.deepEqual(other.send_email ?? [], [], env);
     }
   });

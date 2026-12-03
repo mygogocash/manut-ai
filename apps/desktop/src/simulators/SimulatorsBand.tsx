@@ -11,7 +11,7 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { type Key, t } from "../i18n";
 import { simTakesInput } from "@manut/machine-client";
-import { type Device, type Found, type Listing, type SimulatorShell, refusal, simulatorShell, typable } from "./shell";
+import { type Device, type Found, type Listing, type SimulatorShell, refusal, simulatorShell, typingRefusal } from "./shell";
 import { simulatorHolds } from "./holds";
 import "./sims.css";
 
@@ -238,8 +238,13 @@ function Screen({ shell, device }: { shell: SimulatorShell; device: Device }) {
 
   const send = async (input: Parameters<SimulatorShell["input"]>[1]) => {
     setNote(null);
-    // Typing that may have arrived in part says so, so the person looks before sending it again.
-    try { await shell.input(device.id, input); return true; } catch (error) { setNote(refusal(error) === "uncertain" ? "sims.failed.uncertain" : "sims.failed.input"); return false; }
+    // Typing that may have arrived in part says so, so the person looks before sending it again; a device still busy with the
+    // last press and typing with too many `%s` say so too (item 110a), since each can simply be sent again or split.
+    try { await shell.input(device.id, input); return true; } catch (error) {
+      const word = refusal(error);
+      setNote(word === "uncertain" ? "sims.failed.uncertain" : word === "busy" ? "sims.failed.busy" : word === "too_long" ? "sims.tooLong" : "sims.failed.input");
+      return false;
+    }
   };
   return (
     <div className="sims-screen" data-testid="sims-screen">
@@ -266,7 +271,8 @@ function Screen({ shell, device }: { shell: SimulatorShell; device: Device }) {
             e.preventDefault();
             // One typing at a time: a second press while the first is on its way would type it twice.
             if (sending) return;
-            if (!typable(text)) { setNote("sims.ascii"); return; }
+            const why = typingRefusal(text);
+            if (why) { setNote(why === "too_long" ? "sims.tooLong" : "sims.ascii"); return; }
             const sent = text;
             setSending(true);
             // What the person typed while it was on its way stays: only the words sent are cleared.

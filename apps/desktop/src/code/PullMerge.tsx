@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
-import { setSourceSettings, sourceSettings, startMethod } from "../lib/sourceControl";
+import { setSourceSettings, sourceSettingsOf, startMethod } from "../lib/sourceControl";
 import type { SessionHost } from "../sessions/host";
 import { dropPull } from "../tasks/pulls";
 import type { BoardRow } from "../tasks/board";
@@ -26,14 +26,25 @@ export function firstMethod(want: MergeMethod, allowed: readonly MergeMethod[]):
   return allowed.length === 0 || allowed.includes(want) ? want : allowed[0];
 }
 
+/** The project folders whose choices `row`'s request follows: every checkout of its repository the person has (two clones are two
+ *  projects, each with choices of its own, which a Tasks row, being the repository's, cannot tell apart), or the one folder it was made
+ *  for when the row names no list at all. An empty list is none: no project has the repository now, so only every project's choices
+ *  apply, and not those kept for the folder the row was listed for, which has left the map. Items 99c and 99d. */
+const choosing = (row: Pick<BoardRow, "folder" | "folders">): readonly string[] => row.folders ?? [row.folder];
+
+/** The folders whose choices a request's merge follows: for a lane's request (`worktree`) the project the lane belongs to (`root`) alone,
+ *  as the lane's own Merge does (Review.tsx), for any other every checkout of its repository (`choosing`). */
+export const choiceRow = (row: BoardRow, worktree: string | null, root?: string | null): Pick<BoardRow, "folder" | "folders"> => (worktree && root ? { folder: root } : row);
+
 /** The method a request's merge starts on: its project's own choice (Settings › Source control › For one project, item 99) or every
- *  project's, when the repository allows it, else the first it allows. It only starts the ask: the person changes it there. */
-export function startFor(row: Pick<BoardRow, "folder">, allowed: readonly MergeMethod[]): MergeMethod {
-  return firstMethod(startMethod(sourceSettings(row.folder)), allowed);
+ *  project's, when the repository allows it, else the first it allows. It only starts the ask: the person changes it there. For a
+ *  repository with several checkouts each choice is the first of them that set one (`sourceSettingsOf`). */
+export function startFor(row: Pick<BoardRow, "folder" | "folders">, allowed: readonly MergeMethod[]): MergeMethod {
+  return firstMethod(startMethod(sourceSettingsOf(choosing(row))), allowed);
 }
 
 /** Whether the message the app proposes for `row`'s merge leaves agent credits out: its project's choice, else every project's. */
-export const creditsFor = (row: Pick<BoardRow, "folder">): boolean => sourceSettings(row.folder).dropCredits;
+export const creditsFor = (row: Pick<BoardRow, "folder" | "folders">): boolean => sourceSettingsOf(choosing(row)).dropCredits;
 
 /** The ask for `row`'s request with `method`: the lane's own when it is a lane's, else the project's. */
 export function askFor(host: MergeHost, row: BoardRow, worktree: string | null, method: MergeMethod, credits: boolean): Promise<ReviewAsk> {
@@ -102,13 +113,16 @@ export interface PullMergeProps {
   row: BoardRow;
   /** The folder of the app's lane the request was made from, when it is a lane's. */
   worktree: string | null;
+  /** The project folder that lane belongs to. For a lane's request its choices alone count, as they do in the lane's own Merge
+   *  (Review.tsx), not those of the repository's other checkouts. */
+  root?: string | null;
   /** The methods the repository allows (all three when it was not read). */
   methods: readonly MergeMethod[];
   /** The request merged: the list reads again. */
   onMerged?: () => void;
 }
 
-export function PullMerge({ host, row, worktree, methods, onMerged }: PullMergeProps) {
+export function PullMerge({ host, row, worktree, root, methods, onMerged }: PullMergeProps) {
   const [step, setStep] = useState<ReviewStep>({ at: "closed" });
   const asked = useRef<string | null>(null);
   const key = `${row.source}:${row.repo}:${row.pull.number}`;
@@ -126,7 +140,8 @@ export function PullMerge({ host, row, worktree, methods, onMerged }: PullMergeP
 
   if (!host.reviewSettle || (!host.reviewMergePull && !(worktree && host.reviewMerge))) return null;
 
-  const start = () => setStep({ at: "method", method: startFor(row, methods), busy: false, why: null });
+  const chosen = choiceRow(row, worktree, root);
+  const start = () => setStep({ at: "method", method: startFor(chosen, methods), busy: false, why: null });
   const ask = async () => {
     if (step.at !== "method") return;
     const { method } = step;
@@ -134,7 +149,7 @@ export function PullMerge({ host, row, worktree, methods, onMerged }: PullMergeP
     setSourceSettings({ lastMethod: method });
     setStep({ ...step, busy: true, why: null });
     try {
-      const got = await askFor(host, row, worktree, method, creditsFor(row));
+      const got = await askFor(host, row, worktree, method, creditsFor(chosen));
       await openReviewAsk(got);
       asked.current = got.id;
       setStep({ at: "ask", ask: got, busy: false, why: null });
@@ -161,7 +176,7 @@ export function PullMerge({ host, row, worktree, methods, onMerged }: PullMergeP
   const change = () => {
     if (step.at !== "ask") return;
     drop();
-    setStep({ at: "method", method: step.ask.method || startFor(row, methods), busy: false, why: null });
+    setStep({ at: "method", method: step.ask.method || startFor(chosen, methods), busy: false, why: null });
   };
   return (
     <PullMergeView

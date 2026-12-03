@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 use tungstenite::{HandshakeError, Message};
 
 use crate::lock::LockOrRecover;
-use crate::remote_door::{bytes32, device_ok, getrandom_fill, host_ok, local_hello, now_secs, socket_config, MAX_MESSAGE, MAX_PAYLOAD};
+use crate::remote_door::{bytes32, device_ok, host_ok, local_hello, now_secs, random32, socket_config, MAX_MESSAGE, MAX_PAYLOAD};
 
 /// How long a dial may take, the connect and the upgrade together.
 const DIAL: Duration = Duration::from_secs(2);
@@ -115,10 +115,7 @@ pub fn target(address: &str, host: &str) -> Result<(SocketAddr, String), String>
 /// before anything is dialled.
 pub fn hello_for(host: &str, device: &str, key: &str) -> Result<String, String> {
     let key = bytes32(key).filter(|_| device_ok(device) && host_ok(host)).ok_or("invalid local road")?;
-    let mut nonce = [0u8; 32];
-    if !getrandom_fill(&mut nonce) {
-        return Err("local road unavailable".into());
-    }
+    let nonce = random32().ok_or("local road unavailable")?;
     Ok(local_hello(host, device, &key, now_secs(), &nonce))
 }
 

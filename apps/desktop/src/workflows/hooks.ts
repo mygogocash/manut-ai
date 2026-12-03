@@ -26,12 +26,18 @@ export const hookKind = (event: HookEvent): HookKind => (event.startsWith("githu
 
 /** An address's id: base64url of 32 random bytes, 43 characters, as the API takes it. */
 export const HOOK_ID = /^[A-Za-z0-9_-]{43}$/;
+/** Item 109b: the version of one `hook`, base64url of 16 random bytes, 22 characters (apps/api/src/hooks.ts HOOK_ASK). The
+ *  relay's answer names it, so a late answer is never taken for the next ask's, and `confirm` names it. */
+export const HOOK_ASK = /^[A-Za-z0-9_-]{22}$/;
 /** A sender's id for one delivery, as the API passes it on. */
 export const DELIVERY_ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** At most this many addresses: the relay keeps no more for one Mac. */
 export const HOOKS_MAX = 20;
-/** How long a delivery's id is remembered here: as long as the API remembers it, which is longer than it holds one. */
-export const SEEN_MS = 3 * 86_400_000;
+/**
+ * How long a delivery's id is remembered here: as long as the API remembers it (four days, past Stripe's three days of
+ * retries, item 109a), which is longer than it holds one.
+ */
+export const SEEN_MS = 4 * 86_400_000;
 /** At most this many ids remembered; the oldest go first. */
 const SEEN_MAX = 500;
 
@@ -166,6 +172,9 @@ export const newHookId = (random: RandomBytes = systemRandom): string => base64u
 /** A secret for a GitHub address: 32 random bytes, 43 characters, shown to the person once to paste into GitHub. */
 export const newGitHubSecret = (random: RandomBytes = systemRandom): string => base64url(random(32));
 
+/** Item 109b: a new version for one `hook`: 16 random bytes. It is no credential. */
+export const newHookAsk = (random: RandomBytes = systemRandom): string => base64url(random(16));
+
 /** Whether `text` reads as a Stripe endpoint's signing secret: Stripe's `whsec_` and printable characters, no spaces, as the
  *  API takes a secret (16 to 256). */
 export const stripeSecretOk = (text: string): boolean => /^whsec_[\x21-\x7e]{10,250}$/.test(text);
@@ -191,12 +200,21 @@ export type HookAnswer = "kept" | "hooks_off" | "hook_limit" | "hook_taken" | "h
 
 /** The road to the relay the card asks through (remote/host.ts): keep an address with its secret, or let one go. */
 export interface HookRoad {
-  keep(id: string, kind: HookKind, secret: string): Promise<HookAnswer>;
+  /** `ask` is this keep's version (item 109b, `newHookAsk`): a caller that will confirm the secret makes it, so it can
+   *  name its own keep and no other; one is made when none is given. */
+  keep(id: string, kind: HookKind, secret: string, ask?: string): Promise<HookAnswer>;
   drop(id: string): void;
+  /** Item 109b: the person was shown the new secret the relay just kept for address `id` (or pasted it, for Stripe), so the
+   *  server stops taking the one before it. Until then the server takes both, so an answer lost on the way, or one that
+   *  came while no page could show it, never leaves an address whose only secret nobody was shown. It names `ask`, the
+   *  version of the caller's own `keep`, and does nothing unless that keep answered `kept` in time and is still the last
+   *  of `id` to have answered so (CodeRabbit on #161): a later keep's secret is one this caller never showed. */
+  confirm(id: string, ask: string): void;
 }
 
 /** What the Mac's relay link asks of the workflows (remote/host.ts): which addresses it keeps, a delivery to start, and the
- *  relay's list at each `ready` (null: the relay takes no addresses now, webhooks being off at the server). */
+ *  relay's list at each `ready` and again whenever it keeps one more (null: the relay takes no addresses now, webhooks being
+ *  off at the server). */
 export interface HookDesk {
   wanted(): ReadonlySet<string>;
   deliver(d: HookDelivery): Promise<void>;

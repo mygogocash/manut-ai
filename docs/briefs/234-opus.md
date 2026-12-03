@@ -1,0 +1,21 @@
+You are a Claude helper (Opus) building plan item 234 of Manut AI for the lead (Claude Opus): the asking rules' remaining holes, first slice. Read `.claude/skills/helper/SKILL.md` (your standing rules) and `CLAUDE.md` in your worktree first, then read only what you need.
+
+Worktree: /Users/kunanonjarat/.t3/worktrees/manut-ai/cc-item234-ask-holes (branch `fix/ask-holes`, made from `alpha`; dependencies installed). Run every command from it, with absolute paths or `git -C`; never run git in another folder. `alpha` is the one working branch, and your item merges through its own pull request into it.
+
+Row 234 in `docs/plan.md` is your spec (issue #214), from item 220's coverage audit; it is Size M in two slices, and this brief is the first. Read `docs/code-editor.md` at the lines the row names (469, 542, 982, 990, 2146, 2568, 2630, 3381) and `docs/handoff.md` around 368-369 ("the next read's first target"), and the command reader that decides which commands an agent may run alone (find it from those lines; its tests sit beside it).
+
+Slice 1: the everyday reads (`cat`, `ls`, and the read commands of `git`, `gh`, `docker`, `kubectl`, `terraform` and `helm`) move from deny-lists onto per-program option allow-lists: a read goes alone only when every option it uses is on that program's list, and anything else asks. For each program read its own documentation as installed here (`man`, `--help`) for the options that write, run code, reach the network or read outside the folder, and say in the decisions file which you allowed and why. Nothing that used to ask may now go alone unless your list says why it is a pure read.
+
+Then write, in the decisions file, the second slice's row text for the lead (234b: a push read by what the person's git settings make it send, git-annex's keys that name a program or an address, OpenCode 2.3.0's Code Mode execute and its schedules held to asks, ACP MCP cases that cannot be told apart statically refused, asks that name no path given one, Grok's chat taking only what agent stdio accepts, and Kit's dial reading Grok's tool name), with what you found while doing slice 1.
+
+Approvals settle once through `packages/approval-core`; add no second way round it.
+
+## Tests
+
+A table of commands per program, each with the verdict it must get (alone or ask), that fails on today's deny-list for at least the cases the row names; mutation-check the allow-lists (an option dropped from a list, a list that allows any option, a program read by its last word instead of its first) and name the mutants. Run the desktop unit suite, the type check (`pnpm --config.verify-deps-before-run=false typecheck`), `pnpm lint`, and if you touch Rust the whole suite (`CARGO_TARGET_DIR=$HOME/Library/Caches/manut-ai-cargo-target-234 CARGO_BUILD_JOBS=6 cargo test --locked -- --skip keychain`).
+
+## Finish
+
+Small commits (message in a file from `mktemp -d`, `git commit -F <file>`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`), rows in a new `docs/decisions/234-ask-holes.md` (By "Claude Opus, for the lead"), credits in `CREDITS.md` for anything lifted, then `git fetch origin && git merge --no-edit origin/alpha`, `pnpm lint` and the type check once more, push with `git push -u origin fix/ask-holes`, open your pull request with `.claude/skills/lead-merge/scripts/open-pr.sh fix/ask-holes 214 "234: the asking rules' remaining holes, everyday reads on allow-lists" <body file>` (a draft into alpha, `Closes #214`, CodeRabbit asked; end the body with a line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`), and wait for CI with `.claude/skills/lead-merge/scripts/ci-wait.sh fix/ask-holes "$(git rev-parse HEAD)"` (the full SHA; it now also searches GitHub's unfiltered run listing). A red job is yours: fix it, or if it is a known flaky test (`docs/handoff.md`, "Known flaky tests") re-run that job once with `gh run rerun <run id> --failed` and say so. Never push to `main` or `alpha`, never merge, never mark your pull request ready, never force, never skip a git hook. Do not touch `docs/plan.md`, `docs/handoff.md`, `docs/backlog*.md` or `docs/briefs/`.
+
+End with your report (under 250 words): each point and its test, the mutants, the commands with counts, the pull request number, the CI run, and what the lead should read closely.

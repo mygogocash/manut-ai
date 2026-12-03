@@ -40,6 +40,8 @@ export function useDesignFrame(scope: string, src: string | null, here: FrameHer
       window.removeEventListener("message", receive);
       window.removeEventListener("keydown", escape, true);
       armed.current = false;
+      // The frame's window at the moment this ends is the one to tell, so the ref is read here and not copied when it starts.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       sendDesignControl(frame.current?.contentWindow, src, false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -54,9 +54,22 @@ export function simTakesInput(id: string): boolean {
   return id.startsWith("android:");
 }
 
-/** What an Android device can be given to type from here: printable ASCII of at most 4,096 bytes, as the shell takes
- *  (`text_ok`). `input text` types with the virtual keyboard's key map, which has no key for a Thai letter or an emoji, so
- *  a client says so before sending rather than leave the machine to refuse it without a word. */
+/** The most parts one typing is split into, as the shell's `MAX_PARTS`: `input text` reads `%s` inside one argument as a
+ *  space, so the shell splits a text before each `s` that follows a `%` and types each part by itself. That is at most seven
+ *  `%s` in one typing; a text with more is refused as `too_long` before anything is typed. */
+export const SIM_TEXT_PARTS = 8;
+
+/** Why a text cannot be typed into an Android device from here, as the shell would refuse it, or null when it can: `ascii`
+ *  for anything but printable ASCII of 1 to 4,096 bytes (`text_ok`), and `too_long` for more parts than one typing takes
+ *  (`text_parts`, item 110a). `input text` types with the virtual keyboard's key map, which has no key for a Thai letter or an
+ *  emoji, so a client says why before sending rather than leave the machine to refuse it. */
+export function simTextRefusal(text: string): "ascii" | "too_long" | null {
+  if (!(text.length > 0 && text.length <= 4096 && /^[\x20-\x7e]+$/.test(text))) return "ascii";
+  // Each `%s` is one split, and `%s` cannot overlap itself, so the parts are one more than the `%s` in the text.
+  return text.split("%s").length > SIM_TEXT_PARTS ? "too_long" : null;
+}
+
+/** Whether a text can be typed into an Android device from here (`simTextRefusal`). */
 export function simTypable(text: string): boolean {
-  return text.length > 0 && text.length <= 4096 && /^[\x20-\x7e]+$/.test(text);
+  return simTextRefusal(text) === null;
 }

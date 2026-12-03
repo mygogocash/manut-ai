@@ -73,13 +73,13 @@ export function tokens(n: number): string {
 
 /** The agents that take a steer. Mirrors `steers` in src-tauri/src/agent_chat.rs (pinned by its tests). */
 export const STEERS: readonly AgentId[] = ["claude", "codex", "pi", "omp", "omo"];
-export const steersOf = (agent: AgentId | string): boolean => (STEERS as readonly string[]).includes(agent);
+export const steersOf = (agent: string): boolean => (STEERS as readonly string[]).includes(agent);
 
 export type QueueOff = Partial<Record<"now" | "steer" | "edit" | "delete", string>>;
 
 /** Which of a waiting message's buttons (↵ ↓ ×) are off, each with its one-line reason; null = no buttons. `held`: manut
  *  still holds it (it can change); otherwise the agent has it and only it can say when it takes it. */
-export function queueOff(agent: AgentId | string, label: string, held: boolean, waiting: boolean): QueueOff | null {
+export function queueOff(agent: string, label: string, held: boolean, waiting: boolean): QueueOff | null {
   if (!held && !waiting) return null;
   if (!held) {
     const why = t("sqs.handed", { agent: label });

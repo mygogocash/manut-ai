@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { base64UrlDecode } from "./auth";
-import { DELIVERY_ID, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
+import { DELIVERY_ID, HOOK_ASK, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_NOT_KEPT, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
 import { RELAY_DIGEST, base64url, relayEnabled, verifyHostHello } from "./relay";
 import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./web-push";
 
@@ -25,7 +25,11 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// one's storage; here `hooks` keeps each address's id and kind. The address's object checks a delivery and hands this one
 /// its id, event and time, kept as `held:<address>:<delivery id>` for `holdMs` (at most MAX_HELD_PER_HOOK for each
 /// address) and sent to the Mac as `delivery` while its socket is up and again after every `ready`, until the Mac says
-/// `taken`. `unhook` lets an address go, here and in its object. Forgetting the Mac lets every address of it go.
+/// `taken`. `unhook` lets an address go, here and in its object. Forgetting the Mac lets every address of it go. Each
+/// address's object asks here once a day whether the Mac still keeps it, saying whether its card should ask for a secret;
+/// the Mac hears which of its addresses' should (`unreadable`), and `confirm`s a new secret its page showed, which the
+/// relay acknowledges (`confirmed`). Each `hook` may name a version (`ask`), which every answer to it names too (item
+/// 109b).
 
 type Presence = "available" | "paused" | "sleeping" | "off";
 
@@ -55,11 +59,18 @@ type Attachment = {
 /// `webPush` is the device's push address (item 78d), the endpoint of its Web Push subscription. `pushToken` and
 /// `pushEnv` are GoSpark's APNs fields, which this relay never sets.
 type Devices = Record<string, { tokenHash: string; pushToken?: string; pushEnv?: string; webPush?: string }>;
-type Pushes = { hour: number; count: number };
+/// A clock hour (hours since 1970) and how many messages of one kind were taken in it: `pushes`, and `hookAsks` (item 109a).
+type HourCount = { hour: number; count: number };
 type Status = { state: Presence; at: number };
 type Usage = { day: string; stored: number; unflushed: number };
-/// The Mac's webhook addresses by id (item 109): the kind only. The secret is the address's object's.
-type Hooks = Record<string, { kind: HookKind }>;
+/// The Mac's webhook addresses by id (item 109): the kind only. The secret is the address's object's. A new address is
+/// `claiming` while its first claim is out (item 109a): `ready` leaves it out and its deliveries are refused with 503,
+/// so the Mac hears of it only from the claim's own answer, and its senders try again once that has come. An address
+/// whose object says its card should ask for a secret is `unreadable` (item 109b): its seal opens under no configured
+/// key, so every delivery to it is refused, or its secret is a new one nobody may hold. The mark stays until the object
+/// says otherwise or confirms the Mac's new secret (`confirmHook`), not at a new secret's claim: an answer that came after
+/// the Mac stopped waiting showed the person nothing.
+type Hooks = Record<string, { kind: HookKind; claiming?: true; unreadable?: true }>;
 /// One delivery held for the Mac: which address, the sender's id for it, its event, and when the API took it (seconds).
 type Held = { hook: string; id: string; event: string; at: number };
 
@@ -127,6 +138,11 @@ function sizeWithin(message: string | ArrayBuffer, limit: number): number | null
   return bytes > limit ? null : bytes;
 }
 
+/// The ids of the listed addresses whose seal opens under no configured key (item 109b).
+function unreadableOf(hooks: Hooks): string[] {
+  return Object.keys(hooks).filter((id) => !hooks[id]!.claiming && hooks[id]!.unreadable);
+}
+
 function attachmentOf(ws: WebSocket): Attachment {
   return ws.deserializeAttachment() as Attachment;
 }
@@ -148,12 +164,33 @@ export class RelayObject extends DurableObject {
   /// The most `push` messages one Mac may have sent on in a clock hour (item 78d). The Mac sends at most one an ask and
   /// waits two minutes between two (apps/desktop/src/remote/host.ts), so an honest Mac never reaches it.
   static pushesPerHour = 30;
+  /// The most `hook` messages one Mac may send in a clock hour (item 109a). Each is a claim at an address's object, and a
+  /// new address's first claim a write to the one index of addresses (hook-index.ts), while a host id needs no account
+  /// (threat model RT-1) and the byte budget alone let one send tens a second. A Mac sends `hook` only when its person
+  /// makes an address, gives one a new secret or pastes Stripe's (apps/desktop/src/remote/host.ts), a handful a day, so
+  /// thirty lets a person make all twenty addresses in one hour and try some again, and holds a host id that loops to
+  /// one claim every two minutes. Each `confirm` that reaches an address's object counts too (item 109b): the Mac sends
+  /// one after each new secret its page showed, and again at a `ready` only until the relay says it was taken.
+  static hooksPerHour = 30;
+  /// How long the relay waits for an address's object to answer one call, a claim, a release or a confirmation (item
+  /// 109a): twice the Mac's own wait for an answer (HOOK_ANSWER_MS, 15 seconds, apps/desktop/src/remote/host.ts), so the
+  /// relay never gives up on a claim the Mac still waits for. An object that never answers holds the Mac's turn, and the
+  /// alarm behind it, for a minute at most: a new address's claim that runs out of time is followed in the same turn by
+  /// its release, with a deadline of its own. A claim that runs out of time is a failed one; the object does not write it
+  /// once the release has come (hook-object.ts `forgets`, item 109b), and a new secret it did write leaves the one before
+  /// it working until the Mac confirms the new one.
+  static hookCallMs = 30_000;
   /// How long a webhook delivery waits for the Mac (item 109): a day, from when the API took it.
   static holdMs = DAY_MS;
 
   /// Today's byte count: what storage holds, and what arrived since it was written. It goes with
   /// the instance, so the count is approximate by design (section 9).
   private usage: Usage | null = null;
+  /// The Mac's `hook`, `unhook` and `confirm` are handled one at a time, in the order they came (items 109a, 109b): each waits on an
+  /// address's object, which lets other messages in meanwhile, and two of them for one address must not cross, or one
+  /// could undo what the other kept. Deliveries are not held up by them. Nothing is waiting once a turn ends, so the
+  /// instance going with hibernation loses nothing.
+  private hookTurn: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -168,9 +205,10 @@ export class RelayObject extends DurableObject {
   override async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/host" || pathname === "/phone") return this.accept(request, pathname === "/host" ? "host" : "phone");
-    // Only a webhook address's own object asks this (hook-object.ts): the Worker hands an object nothing but `/host` and
+    // Only a webhook address's own object asks these (hook-object.ts): the Worker hands an object nothing but `/host` and
     // `/phone` upgrades (relay.ts).
     if (pathname === "/hook-delivery" && request.method === "POST") return this.holdDelivery(request);
+    if (pathname === "/hook-check" && request.method === "POST") return this.checkHook(request);
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 
@@ -248,6 +286,9 @@ export class RelayObject extends DurableObject {
     if (hostOpen) await this.ctx.storage.put("lastHostSeen", Math.floor(now / 1000));
     await this.flushUsage();
     await this.pruneUsage(now);
+    // A first claim whose answer never came is let go (item 109a), within the hour this alarm keeps. One that could not
+    // be let go now is tried again at the next alarm, which the rest of this one still sets.
+    await this.inHookTurn(() => this.settleClaims()).catch(() => undefined);
     await this.heldNow(now);
     if (!hostOpen && (await this.forgotten(now))) {
       // Its webhook addresses go with it: their objects forget the Mac and the secret. One that does not hear it
@@ -434,11 +475,18 @@ export class RelayObject extends DurableObject {
     await this.ctx.storage.put({ hostKey: key, lastHostSeen: nowSeconds() });
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
     // Item 109: while webhooks are on, `ready` lists the Mac's addresses (no list says this relay keeps none now), and
-    // every delivery still held follows it, oldest first, for the Mac to take.
+    // every delivery still held follows it, oldest first, for the Mac to take. An address whose first claim is still out
+    // is left out (item 109a): a Mac that reconnects meanwhile hears of it only from the claim's answer, which comes to
+    // this socket, so an address that then fails is never shown as kept. Nothing is held for it (`holdDelivery`).
     const hooksOn = hooksEnabled(this.relayEnv);
-    const hooks = hooksOn ? Object.keys((await this.ctx.storage.get<Hooks>("hooks")) ?? {}) : null;
+    const stored = hooksOn ? (await this.ctx.storage.get<Hooks>("hooks")) ?? {} : null;
+    const hooks = stored ? Object.keys(stored).filter((id) => !stored[id]!.claiming) : null;
+    // Item 109b: the listed addresses whose seal opens under no configured key, only when there is one, so a `ready` with
+    // none reads as it always did.
+    const unreadable = stored ? unreadableOf(stored) : [];
     const held = hooksOn ? await this.heldNow(Date.now()) : [];
-    ws.send(JSON.stringify({ t: "ready", v: 1, devices: Object.keys(devices), ...(hooks ? { hooks } : {}) }));
+    ws.send(JSON.stringify({ t: "ready", v: 1, devices: Object.keys(devices), ...(hooks ? { hooks } : {}),
+      ...(unreadable.length > 0 ? { unreadable } : {}) }));
     for (const delivery of held) ws.send(JSON.stringify({ t: "delivery", v: 1, ...delivery }));
     await this.alarmBy(Date.now() + SWEEP_MS);
   }
@@ -462,9 +510,11 @@ export class RelayObject extends DurableObject {
       case "push":
         return this.push(ws, message);
       case "hook":
-        return this.keepHook(ws, message);
+        return this.inHookTurn(() => this.keepHook(ws, message));
       case "unhook":
-        return this.dropHook(ws, message);
+        return this.inHookTurn(() => this.dropHook(ws, message));
+      case "confirm":
+        return this.inHookTurn(() => this.confirmHook(ws, message));
       case "taken":
         return this.takeDelivery(ws, message);
       default:
@@ -582,12 +632,18 @@ export class RelayObject extends DurableObject {
   }
 
   /// Counts one `push` against this clock hour's allowance, and says whether it was within it.
-  private async spendPush(): Promise<boolean> {
+  private spendPush(): Promise<boolean> {
+    return this.spendInHour("pushes", RelayObject.pushesPerHour);
+  }
+
+  /// Counts one message against this clock hour's allowance under `key` (`pushes`, or `hookAsks` since item 109a), and
+  /// says whether it was within it. One past the allowance is not counted.
+  private async spendInHour(key: "pushes" | "hookAsks", allowance: number): Promise<boolean> {
     const hour = Math.floor(Date.now() / HOUR_MS);
-    const kept = await this.ctx.storage.get<Pushes>("pushes");
+    const kept = await this.ctx.storage.get<HourCount>(key);
     const count = kept?.hour === hour ? kept.count : 0;
-    if (count >= RelayObject.pushesPerHour) return false;
-    await this.ctx.storage.put("pushes", { hour, count: count + 1 } satisfies Pushes);
+    if (count >= allowance) return false;
+    await this.ctx.storage.put(key, { hour, count: count + 1 } satisfies HourCount);
     return true;
   }
 
@@ -607,49 +663,107 @@ export class RelayObject extends DurableObject {
     return namespace ? namespace.get(namespace.idFromName(`hook:${id}`)) : null;
   }
 
-  /// Tells the Mac why an address was not kept, naming it.
-  private hookError(ws: WebSocket, id: string, code: string): void {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "error", v: 1, code, id }));
+  /// Tells the Mac why an address was not kept, naming it and the ask's version when it named one (item 109b), on its
+  /// socket now: the one that asked, or the one that replaced it while the claim was out (item 109a).
+  private hookError(id: string, code: string, ask?: string): void {
+    this.tellHost({ t: "error", v: 1, code, id, ...(ask ? { ask } : {}) });
+  }
+
+  /// Runs one of the Mac's `hook` or `unhook` after the ones before it (see `hookTurn`).
+  private inHookTurn(work: () => Promise<void>): Promise<void> {
+    const turn = this.hookTurn.then(work);
+    this.hookTurn = turn.catch(() => undefined);
+    return turn;
   }
 
   /// Item 109: the Mac keeps webhook address `id`, of `kind`, with `secret`: a new address, or a new secret for one it
   /// keeps. The secret goes to the address's own object, which takes it only for this Mac; this object keeps the id and
   /// the kind. The Mac hears `hook` with the id once it is kept, or `error` with the id and why: `hooks_off` while
   /// webhooks are off, `hook_limit` past MAX_HOOKS, `hook_taken` for an address another Mac holds, `hook_failed` when the
-  /// address's object could not be asked.
+  /// address's object could not be asked, would not keep it or did not answer within `hookCallMs`, and also past
+  /// `hooksPerHour` `hook` messages in this clock hour (item 109a), which an honest Mac never reaches and for which the
+  /// Mac's words for `hook_failed`, to try again, are right.
+  ///
+  /// The address is kept here before its object is asked, and that is undone if the claim fails (item 109a): while the
+  /// claim is out, the object may already have stored it and pass on a delivery (Stripe's endpoint exists before its
+  /// secret is pasted, so its retries come), and an address this object did not list would answer that 404, which makes
+  /// the address's object forget the claim it had just stored, leaving an address that answers every delivery 401. A new
+  /// address is kept marked `claiming` until the claim answers: `ready` leaves it out, and a delivery for it is refused
+  /// with 503 (`holdDelivery`), so nothing reaches the Mac, or is told to its sender as taken, for an address whose claim
+  /// may yet fail. The answer goes to the Mac's socket as it is then, naming the `ask` the `hook` named (item 109b), so the
+  /// Mac takes it only as the answer to that ask.
   private async keepHook(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
-    const { id, kind, secret } = message;
+    const { id, kind, secret, ask } = message;
     if (typeof id !== "string" || !HOOK_ID.test(id) || typeof kind !== "string" || !HOOK_KINDS.has(kind) ||
-        typeof secret !== "string" || !HOOK_SECRET.test(secret)) {
+        typeof secret !== "string" || !HOOK_SECRET.test(secret) ||
+        (ask !== undefined && (typeof ask !== "string" || !HOOK_ASK.test(ask)))) {
       return ws.close(CLOSE.badRequest, "bad_request");
     }
-    if (!hooksEnabled(this.relayEnv)) return this.hookError(ws, id, "hooks_off");
-    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
-    if (!Object.hasOwn(hooks, id) && Object.keys(hooks).length >= MAX_HOOKS) return this.hookError(ws, id, "hook_limit");
+    const version = ask as string | undefined;
+    if (!hooksEnabled(this.relayEnv)) return this.hookError(id, "hooks_off", version);
+    if (!(await this.spendInHour("hookAsks", RelayObject.hooksPerHour))) return this.hookError(id, "hook_failed", version);
     const host = await this.hostId();
     const stub = this.hookStub(id);
-    if (host === null || stub === null) return this.hookError(ws, id, "hook_failed");
+    if (host === null || stub === null) return this.hookError(id, "hook_failed", version);
+    // From this read to the write only storage is awaited, so the limit holds for every `hook`.
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    const listed = Object.hasOwn(hooks, id) ? hooks[id] : undefined;
+    // One still marked has no claim this object knows of (its answer never came; see `settleClaims`), so it is new again.
+    const before = listed?.claiming ? undefined : listed;
+    if (listed === undefined && Object.keys(hooks).length >= MAX_HOOKS) return this.hookError(id, "hook_limit", version);
+    if (before === undefined) {
+      await this.ctx.storage.put("hooks", { ...hooks, [id]: { kind: kind as HookKind, claiming: true } });
+    } else if (before.kind !== kind) {
+      await this.ctx.storage.put("hooks", { ...hooks, [id]: { ...before, kind: kind as HookKind } });
+    }
     let status = 0;
     try {
-      status = (await stub.fetch(new Request("https://hook/claim", {
+      status = (await this.askHook(stub, new Request("https://hook/claim", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id, host, kind, secret }),
+        body: JSON.stringify({ id, host, kind, secret, ...(version ? { ask: version } : {}) }),
       }))).status;
     } catch {
+      // Not reached, or no answer within `hookCallMs`: a failed claim.
       status = 0;
     }
-    if (status === 409) return this.hookError(ws, id, "hook_taken");
-    if (status !== 200) return this.hookError(ws, id, "hook_failed");
-    // Read again: another `hook` may have been kept while the claim was out, and the limit holds for both.
     const now = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
-    if (!Object.hasOwn(now, id) && Object.keys(now).length >= MAX_HOOKS) {
-      await this.releaseHooks([id], host);
-      return this.hookError(ws, id, "hook_limit");
+    if (status === 200) {
+      // Kept: a new address is no longer claiming. One whose card asks for a secret goes on asking until the Mac confirms
+      // the new one (item 109b): this answer may come after the Mac stopped waiting, and then nobody was shown the secret.
+      if (before === undefined && Object.hasOwn(now, id)) {
+        now[id] = { kind: kind as HookKind };
+        await this.ctx.storage.put("hooks", now);
+      }
+      this.tellHost({ t: "hook", v: 1, id, ...(version ? { ask: version } : {}) });
+      return;
     }
-    now[id] = { kind: kind as HookKind };
-    await this.ctx.storage.put("hooks", now);
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "hook", v: 1, id }));
+    // Undone: an address new to this Mac goes again (nothing was held for it); one it had keeps its kind.
+    if (before === undefined) {
+      delete now[id];
+      await this.ctx.storage.put("hooks", now);
+      // A 409 left nothing in an object another Mac holds. Any other failure may have come after the object stored the
+      // claim, so it is let go there too.
+      if (status !== 409) await this.releaseHooks([id], host);
+    } else if (before.kind !== kind) {
+      now[id] = before;
+      await this.ctx.storage.put("hooks", now);
+    }
+    this.hookError(id, status === 409 ? "hook_taken" : "hook_failed", version);
+  }
+
+  /// Lets go every address still marked `claiming` (item 109a), run as a turn of its own, so no claim of this instance is
+  /// out meanwhile: each one's claim was asked by an instance that went before its answer came (a deploy at that moment).
+  /// The Mac heard no answer, so the address goes as a failed claim does, and its object forgets it. Nothing was held for
+  /// it: its deliveries were answered 503, so their senders try again. A Stripe card then still asks for its secret, and
+  /// a GitHub address the Mac dropped is gone here too.
+  private async settleClaims(): Promise<void> {
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    const stale = Object.keys(hooks).filter((id) => hooks[id]!.claiming);
+    if (stale.length === 0) return;
+    for (const id of stale) delete hooks[id];
+    await this.ctx.storage.put("hooks", hooks);
+    await this.releaseHooks(stale);
   }
 
   /// Item 109: the Mac stopped address `id`. It goes from here with every delivery held for it, and its object forgets
@@ -665,6 +779,76 @@ export class RelayObject extends DurableObject {
     await this.releaseHooks([id]);
   }
 
+  /// Item 109b: the Mac's page showed the new secret its `hook` `ask` gave address `id`, so the address's object settles it
+  /// and no longer takes the one before it (hook-object.ts `confirm`). Run as a turn of its own, after the `hook` it
+  /// confirms, so it never confirms a newer secret; and the object settles only the secret of that very `ask`, so a
+  /// confirm sent again after a newer `hook` settles nothing. Once the object answered, the Mac hears `confirmed` with the
+  /// id and the ask, and stops sending it; it sends it again at each `ready` until then. On a 200 the address's card no
+  /// longer asks for a secret: the one the Mac confirmed is sealed under the current key, so it opens. An id this Mac does
+  /// not keep, or keeps only as claiming, has nothing to confirm, and the Mac hears so. Counted against `hooksPerHour`, as
+  /// a `hook` is, since each one that reaches an object costs a call there.
+  private async confirmHook(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+    const { id, ask } = message;
+    if (typeof id !== "string" || !HOOK_ID.test(id) || typeof ask !== "string" || !HOOK_ASK.test(ask)) {
+      return ws.close(CLOSE.badRequest, "bad_request");
+    }
+    if (!hooksEnabled(this.relayEnv)) return;
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    const kept = Object.hasOwn(hooks, id) ? hooks[id] : undefined;
+    if (kept === undefined || kept.claiming) return this.tellHost({ t: "confirmed", v: 1, id, ask });
+    // Past the hour's allowance the confirm waits for the Mac's next `ready`: the object keeps taking the secret before.
+    if (!(await this.spendInHour("hookAsks", RelayObject.hooksPerHour))) return;
+    const host = await this.hostId();
+    const stub = this.hookStub(id);
+    if (host === null || stub === null) return;
+    let status = 0;
+    try {
+      status = (await this.askHook(stub, new Request("https://hook/confirm", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ host, ask }),
+      }))).status;
+    } catch {
+      // Not answered: the Mac sends it again at its next `ready`, and the object meanwhile drops the secret before at the
+      // first delivery signed with the new one.
+      return;
+    }
+    if (status === 200) {
+      const now = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+      const entry = Object.hasOwn(now, id) ? now[id] : undefined;
+      if (entry?.unreadable) {
+        now[id] = { kind: entry.kind };
+        await this.ctx.storage.put("hooks", now);
+        this.tellHost({ t: "unreadable", v: 1, ids: unreadableOf(now) });
+      }
+    }
+    this.tellHost({ t: "confirmed", v: 1, id, ask });
+  }
+
+  /// Item 109b: an address's object asks, at its daily check, whether this Mac still keeps it, and says whether its card
+  /// should ask for a secret; it asks too, at a delivery, once that changes. HOOK_NOT_KEPT (410) says the Mac no longer
+  /// keeps it, so the object forgets it (a release that never arrived); 200 that it does. A change of `unreadable` is kept
+  /// and the Mac hears the whole list at once (`unreadable`), so its card asks for the secret again. 503 while webhooks are
+  /// off, which the object takes as no answer and keeps the address. Nothing is written for an address this Mac does not
+  /// keep.
+  private async checkHook(request: Request): Promise<Response> {
+    if (!hooksEnabled(this.relayEnv)) return new Response(null, { status: 503 });
+    const body = (await request.json().catch(() => null)) as { hook?: unknown; unreadable?: unknown } | null;
+    if (typeof body?.hook !== "string" || !HOOK_ID.test(body.hook) || typeof body.unreadable !== "boolean") {
+      return new Response(null, { status: 400 });
+    }
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    const kept = Object.hasOwn(hooks, body.hook) ? hooks[body.hook] : undefined;
+    if (kept === undefined) return new Response(null, { status: HOOK_NOT_KEPT });
+    // An address whose first claim is still out has no seal to speak of yet.
+    if (!kept.claiming && (kept.unreadable === true) !== body.unreadable) {
+      hooks[body.hook] = body.unreadable ? { kind: kept.kind, unreadable: true } : { kind: kept.kind };
+      await this.ctx.storage.put("hooks", hooks);
+      this.tellHost({ t: "unreadable", v: 1, ids: unreadableOf(hooks) });
+    }
+    return new Response(null, { status: 200 });
+  }
+
   /// Item 109: the Mac took a delivery (it started the workflow's run, or kept it as skipped), so it is not sent again.
   private async takeDelivery(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
     const { hook, id } = message;
@@ -674,15 +858,17 @@ export class RelayObject extends DurableObject {
     await this.ctx.storage.delete(`held:${hook}:${id}`);
   }
 
-  /// Asks each address's object to forget this Mac. A failure is left: that object forgets at its next delivery, which
-  /// this object refuses for an address it does not keep.
+  /// Asks each address's object to forget this Mac, each within `hookCallMs`. A failure is left: that object forgets at
+  /// its next delivery, which this object refuses for an address it does not keep.
   private async releaseHooks(ids: readonly string[], known?: string): Promise<void> {
     if (ids.length === 0) return;
     const host = known ?? (await this.hostId());
     if (host === null) return;
     await Promise.all(ids.map(async (id) => {
+      const stub = this.hookStub(id);
+      if (stub === null) return;
       try {
-        await this.hookStub(id)?.fetch(new Request("https://hook/claim", {
+        await this.askHook(stub, new Request("https://hook/claim", {
           method: "DELETE",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ host }),
@@ -693,9 +879,28 @@ export class RelayObject extends DurableObject {
     }));
   }
 
+  /// One call to an address's object, given up after `hookCallMs` as a failed one (item 109a): an object that never
+  /// answers must not hold the Mac's turn, or the alarm waiting behind it, for ever. The call itself is not stopped, so
+  /// the object may still do what it asked after; the timer is cleared as soon as either side settles.
+  private async askHook(stub: DurableObjectStub, request: Request): Promise<Response> {
+    const call = stub.fetch(request);
+    // A failure that comes after the deadline is nobody's to hear.
+    call.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("deadline")), RelayObject.hookCallMs);
+    });
+    try {
+      return await Promise.race([call, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /// Item 109: an address's object passes on a delivery it checked. It is held for the Mac, under its address and id
-  /// (one Stripe event sent to two addresses is two deliveries), and sent at once while the Mac's socket is up. 404 says
-  /// the Mac no longer keeps the address; 503 that webhooks are off.
+  /// (one Stripe event sent to two addresses is two deliveries), and sent at once while the Mac's socket is up.
+  /// HOOK_NOT_KEPT (410, item 109b) says the Mac no longer keeps the address; 503 that webhooks are off, or that the
+  /// address's first claim is still out.
   private async holdDelivery(request: Request): Promise<Response> {
     if (!hooksEnabled(this.relayEnv)) return new Response(null, { status: 503 });
     const body = (await request.json().catch(() => null)) as Partial<Record<keyof Held, unknown>> | null;
@@ -706,8 +911,13 @@ export class RelayObject extends DurableObject {
     }
     const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
     const kept = Object.hasOwn(hooks, body.hook) ? hooks[body.hook] : undefined;
-    if (kept === undefined) return new Response(null, { status: 404 });
+    if (kept === undefined) return new Response(null, { status: HOOK_NOT_KEPT });
     if (HOOK_EVENTS[kept.kind] !== body.event) return new Response(null, { status: 400 });
+    // A new address whose first claim is still out takes nothing (item 109a). The claim may yet fail, and a delivery held
+    // for it would then go with it, after its sender had been told it was taken and so never sent it again. Refused, the
+    // address's object forgets its id and answers 503, and the sender tries again once the claim has answered: Stripe by
+    // itself, for three days.
+    if (kept.claiming) return new Response(null, { status: 503 });
     const held: Held = { hook: body.hook, id: body.id, event: body.event, at: body.at };
     const key = `held:${held.hook}:${held.id}`;
     if ((await this.ctx.storage.get(key)) !== undefined) return new Response(null, { status: 200 });

@@ -379,7 +379,6 @@ mod tests {
     /// then hangs when `hang` is there, else prints `answer.json` and exits with the code in `code` (0 without one).
     #[cfg(unix)]
     fn stub(tag: &str, answer: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("manut-ts-stub-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -392,8 +391,7 @@ cat "$dir/answer.json"
 if [ -f "$dir/code" ]; then exit "$(cat "$dir/code")"; fi
 exit 0
 "#;
-        std::fs::write(d.join("tailscale"), script).unwrap();
-        std::fs::set_permissions(d.join("tailscale"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(d.join("tailscale"), script, 0o755);
         std::fs::write(d.join("answer.json"), answer).unwrap();
         d
     }

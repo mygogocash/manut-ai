@@ -1,7 +1,7 @@
 // Item 110: the Code page's phone simulators band (docs/phone-simulators.md), in a browser against a stand-in shell
 // (`window.__manutSimulators`, src/simulators/shell.ts): closed until opened, the list, Start and Shut down, a device's
-// screen as a picture from memory, an Android tap and typing, text the keyboard cannot type refused before anything is
-// sent, and Erase behind its own confirm. No simulator, Simulator.app or tool runs; the stand-in only records each call.
+// screen as a picture from memory, an Android tap and typing, text the keyboard cannot type (or with more `%s` than one
+// typing takes, item 110a) refused before anything is sent, and Erase behind its own confirm. No simulator, Simulator.app or tool runs; the stand-in only records each call.
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
@@ -42,6 +42,8 @@ async function standIn(page: Page, found = { ios: true, android: true }) {
         calls.push(["input", id, input]); await new Promise((r) => setTimeout(r, 300));
         // as the shell says when typing reached the device and did not finish
         if ((input as { text?: string }).text === "half typed") throw "uncertain";
+        // as the shell says when the device is still doing another press (item 110a)
+        if ((input as { text?: string }).text === "too soon") throw "busy";
       },
     };
   }, { found, IPHONE, PIXEL });
@@ -109,6 +111,17 @@ test("the band lists, starts, shows a screen, taps and types on Android, and era
   await pixel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(pixel).toContainText("Only English letters, digits and punctuation");
   expect(JSON.stringify(await calls(page))).not.toContain("สวัสดี");
+  // more than seven %s is more than one typing takes (item 110a): said by its own words, and nothing is sent
+  await pixel.getByLabel("Type into it").fill("%s ".repeat(8));
+  await pixel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(pixel).toContainText("Up to seven %s can be typed");
+  await expect(pixel).not.toContainText("Only English letters");
+  expect(JSON.stringify(await calls(page))).not.toContain("%s %s %s %s %s %s %s %s");
+  // a device still busy with its last press says so, and the words stay to be sent again
+  await pixel.getByLabel("Type into it").fill("too soon");
+  await pixel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(pixel).toContainText("It is still busy with the last press.");
+  await expect(pixel.getByLabel("Type into it")).toHaveValue("too soon");
   await band.screenshot({ path: info.outputPath("sims-android-screen.png") });
 
   // An iPhone simulator's screen offers no tapping or typing.

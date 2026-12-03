@@ -84,7 +84,9 @@ describe("a delivery", () => {
     }
   });
 
-  it("is taken once: a second copy is not new, under its own address, until it is forgotten after three days", () => {
+  it("is taken once: a second copy is not new, under its own address, until it is forgotten after four days", () => {
+    // as long as the API remembers one (apps/api/src/hook-object.ts SEEN_MS), past Stripe's three days of retries
+    expect(SEEN_MS).toBe(4 * 86_400_000);
     const now = Date.UTC(2026, 11, 2);
     expect(noteDelivery({ hook: ID, id: "evt_1" }, now)).toBe(true);
     expect(noteDelivery({ hook: ID, id: "evt_1" }, now + 1000)).toBe(false);
@@ -141,7 +143,8 @@ describe("the address and its secret", () => {
   });
 
   it("takes a Stripe signing secret only as Stripe writes one", () => {
-    expect(stripeSecretOk("whsec_testOnly0123456789abcdef")).toBe(true);
+    // Made here, not written out, so no scanner reads this file as holding a live Stripe signing secret (item 203).
+    expect(stripeSecretOk(`whsec_${"aB3".repeat(8)}`)).toBe(true);
     for (const bad of ["", "whsec_", "whsec_short", "sk_live_0123456789abcdef", "whsec_has space inside it", `whsec_${"x".repeat(251)}`]) {
       expect(stripeSecretOk(bad)).toBe(false);
     }

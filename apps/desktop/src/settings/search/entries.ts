@@ -11,8 +11,8 @@
 // Only rows that a page draws as it opens belong here. A row that comes with a state (a switch turned on, a sign-in made, a file
 // read) would be counted and not shown, so it is left out; `coverage.test.tsx` holds this file to what the pages draw.
 import type { Key } from "../../i18n";
-import { ACTION_WORDS, FIXED_WHY, fixedKeys, GROUP_OF, GROUP_WORDS, listedKeyActions } from "../../app/keyList";
-import { isFamily, isMacHere, type KeyAction } from "../../app/keys";
+import { ACTION_WORDS, actionHint, FIXED_WHY, fixedKeys, GROUP_OF, GROUP_WORDS, listedKeyActions } from "../../app/keyList";
+import { isMacHere } from "../../app/keys";
 import { isAppStore } from "../../appStore";
 import { isNightlyBuild } from "../../sidebar/updateChannel";
 
@@ -45,15 +45,12 @@ const under = (group: Key | undefined, ...rows: ReadonlyArray<readonly [Key, Key
 const mac = () => isMacHere();
 const direct = () => !isAppStore();
 
-/** The note a settable key's row says under its name: a family's and Stop's say what their keys are (ShortcutsPage.tsx). */
-const noteOf = (a: KeyAction): Key | undefined => (isFamily(a) ? "key.familyHint" : a === "stop" ? "key.stopHint" : undefined);
-
 /** The rows of Settings › Shortcuts (item 99): each key the person can set and each key that is fixed, by the words the page writes
  *  (`keyList.ts`, which the key sheet reads too), under the heading of its group, a fixed key with the reason it is. */
 function shortcutRows(): Entry[] {
   const m = isMacHere();
   return [
-    ...listedKeyActions().map((a): Entry => ({ group: GROUP_WORDS[GROUP_OF[a]], title: ACTION_WORDS[a], hint: noteOf(a) })),
+    ...listedKeyActions().map((a): Entry => ({ group: GROUP_WORDS[GROUP_OF[a]], title: ACTION_WORDS[a], hint: actionHint(a, m) })),
     ...fixedKeys(m).map((k): Entry => ({ group: GROUP_WORDS[k.group], title: k.what, hint: FIXED_WHY[k.why] })),
   ];
 }

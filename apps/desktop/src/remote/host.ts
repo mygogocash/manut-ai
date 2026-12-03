@@ -27,7 +27,9 @@
 // Webhook addresses (item 109, workflows/hooks.ts) ride the relay's link: at every `ready` the relay lists the addresses it
 // keeps, and one the workflows no longer keep is let go (`unhook`), as Unpair revokes a phone the relay still lists. Each
 // delivery is handed to the workflows one at a time, in the order the relay sent them, and the relay hears `taken` once the
-// workflows started its run or kept it as skipped. The card asks the relay to keep an address through `hookRoad`.
+// workflows started its run or kept it as skipped. The card asks the relay to keep an address through `hookRoad`, and
+// confirms through it a new secret it holds (item 109b). The relay also says which addresses' secrets the server can no
+// longer open, which the snapshot carries for the card to ask for a secret again.
 import {
   type Channel,
   type MacSessionHandshake,
@@ -55,7 +57,7 @@ import type { MachineMoves } from "./moves";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
 import { machineText } from "./manage";
-import type { HookAnswer, HookDelivery, HookDesk, HookKind, HookRoad } from "../workflows/hooks";
+import { type HookAnswer, type HookDelivery, type HookDesk, type HookKind, type HookRoad, newHookAsk } from "../workflows/hooks";
 
 /** How long the card waits for the relay to answer a `hook` before saying no answer came. */
 export const HOOK_ANSWER_MS = 15_000;
@@ -113,6 +115,10 @@ export interface RemoteSnapshot {
   /** Item 109: the webhook addresses the relay keeps for this Mac, as its last `ready` listed them while the link is up; null
    *  while the relay takes none (webhooks are off at the server); absent while the link is not up. */
   readonly hooks?: readonly string[] | null;
+  /** Item 109b: those of `hooks` whose secret the server can no longer open (its keys changed with no way back to the one
+   *  that sealed it), so they turn every delivery away until the person gives them a secret again; absent while there is
+   *  none, or while the link is not up. */
+  readonly unreadableHooks?: readonly string[];
 }
 
 const encoder = new TextEncoder();
@@ -129,11 +135,27 @@ interface Stream {
   /** The device the relay's `open` named. Never who is speaking (that is the handshake's), only which streams to end at
    *  that device's Unpair while its handshake is still under way. */
   readonly claimed: string;
-  /** Frames are read one at a time, in order. */
+  /** Frames are read one at a time, in order, and each request is begun in that order and answered before the next is
+   *  begun, but for those answered beside the line (`#read`). */
   reading: Promise<void>;
   /** Messages are sent one at a time, in order. */
   sending: Promise<void>;
+  /** How many of this session's requests for a simulator's tools are being answered beside its line now (`BESIDE_AT_ONCE`).
+   *  Its pictures and listings are not counted (serve.ts `laneOf`). */
+  beside: number;
+  /** Requests for a simulator's tools that came while all the session's places were taken, in the order they came. Each is
+   *  begun when a place is given back, and none once the session has ended. */
+  waiting: (() => Promise<void>)[];
 }
+
+/** How many of one session's requests for a phone simulator's tools may be answered beside its line at once (item 110a,
+ *  serve.ts `laneOf`): a Start, a Shut down and a simulator's opening, of which the phone's card sends one at a time (one
+ *  operation at a time). Its listings and pictures take no place (item 110b): the Mac runs one listing at a time for a
+ *  session, which every listing the session asks meanwhile shares (serve.ts `#simList`), and reads a view's pictures one
+ *  at a time. One more that would be beside the line waits for a place, beside the line still, and is begun only when one
+ *  of these has been answered (`#besideLine`): a session never has more of them running than this, however many it sends,
+ *  and its line, which answers its `status` and `list`, never waits for them. */
+export const BESIDE_AT_ONCE = 4;
 
 const systemTimers: Timers = {
   set: (run, ms) => setTimeout(run, ms),
@@ -178,8 +200,17 @@ export class RemoteMac {
   #relay: RelayLink | null = null;
   /** The relay's last list of addresses while its link is up (see RemoteSnapshot `hooks`). */
   #hooks: readonly string[] | null | undefined = undefined;
-  /** The card's `hook` waiting for the relay's answer, by address. */
-  readonly #hookWaits = new Map<string, (answer: HookAnswer) => void>();
+  /** Item 109b: the relay's last word on which addresses' secrets the server cannot open, while its link is up. */
+  #unreadable: readonly string[] = [];
+  /** The card's `hook` waiting for the relay's answer, by address, with the version it named (item 109b): only the answer
+   *  that names it ends the wait. */
+  readonly #hookWaits = new Map<string, { ask: string; finish: (answer: HookAnswer) => void }>();
+  /** Item 109b: by address, the version of the last `hook` the relay kept while its card still waited, which `confirm`
+   *  names. */
+  readonly #keptAsks = new Map<string, string>();
+  /** Item 109b: by address, the confirms the relay has not yet said `confirmed` to. Each is sent again at every `ready`,
+   *  and before that address's next `hook`, until it does; for this app's life. */
+  readonly #confirms = new Map<string, string>();
   /** Deliveries are handed to the workflows one at a time. */
   #deliveries: Promise<void> = Promise.resolve();
 
@@ -221,48 +252,126 @@ export class RemoteMac {
       tailscale: this.#tailscale,
       local: this.#local,
       ...(this.#hooks !== undefined ? { hooks: this.#hooks } : {}),
+      ...(this.#unreadable.length > 0 ? { unreadableHooks: this.#unreadable } : {}),
     };
   }
 
   /** Item 109: asks the relay to keep webhook address `id` with `secret`, and answers what it said. Only while the relay's link
-   *  is up and the relay takes addresses. */
-  keepHook(id: string, kind: HookKind, secret: string): Promise<HookAnswer> {
+   *  is up and the relay takes addresses. `ask` is this keep's own version (item 109b), which the relay's answer names, and
+   *  which the caller's `confirm` names once its secret was shown. */
+  keepHook(id: string, kind: HookKind, secret: string, ask: string = newHookAsk()): Promise<HookAnswer> {
     const relay = this.#relay;
     if (!relay?.isReady || this.#hooks === undefined) return Promise.resolve("down");
     if (this.#hooks === null) return Promise.resolve("hooks_off");
     return new Promise((resolve) => {
-      // a second ask for the same address ends the first's wait
-      this.#hookWaits.get(id)?.("timeout");
+      // A second ask for the same address ends the first's wait. The version kept last stays the one a confirm may name
+      // until this one is kept (CodeRabbit on #161): one refused leaves the secret kept before it as the server holds it.
+      this.#hookWaits.get(id)?.finish("timeout");
       let timer: unknown = null;
       const finish = (answer: HookAnswer) => {
-        if (this.#hookWaits.get(id) !== finish) return;
+        if (this.#hookWaits.get(id)?.finish !== finish) return;
         this.#hookWaits.delete(id);
         if (timer !== null) this.#timers.clear(timer);
+        if (answer === "kept") this.#keptAsks.set(id, ask);
         resolve(answer);
       };
-      this.#hookWaits.set(id, finish);
+      this.#hookWaits.set(id, { ask, finish });
       timer = this.#timers.set(() => finish("timeout"), HOOK_ANSWER_MS);
-      if (!relay.keepHook(id, kind, secret)) finish("down");
+      // A confirm the relay has not taken yet goes first, so the secret it names is settled before this one replaces it;
+      // the relay handles the two in the order they came.
+      const confirming = this.#confirms.get(id);
+      if (confirming !== undefined) relay.confirmHook(id, confirming);
+      if (!relay.keepHook(id, kind, secret, ask)) finish("down");
     });
   }
 
   /** Item 109: lets webhook address `id` go at the relay now while its link is up; otherwise its next `ready` does. */
   dropHook(id: string): void {
+    this.#keptAsks.delete(id);
+    this.#confirms.delete(id);
     this.#relay?.dropHook(id);
+  }
+
+  /** Item 109b: the person was shown the new secret the relay kept for address `id` under version `ask`; see HookRoad
+   *  `confirm`. Only the version of the last `hook` kept in time is sent (CodeRabbit on #161): the caller names its own
+   *  keep, so one that showed an older secret settles nothing a later keep replaced it with. It is kept until the relay
+   *  says `confirmed`: a confirm lost on the way (the socket dropped, or the address's object did not answer) would leave
+   *  the server taking the secret before for as long as the new one is not used, so it is sent again at each `ready`
+   *  until then. */
+  confirmHook(id: string, ask: string): void {
+    if (this.#keptAsks.get(id) !== ask) return;
+    this.#keptAsks.delete(id);
+    this.#confirms.set(id, ask);
+    this.#relay?.confirmHook(id, ask);
   }
 
   /** The road the Workflows card asks the relay through (item 109). */
   hookRoad(): HookRoad {
-    return { keep: (id, kind, secret) => this.keepHook(id, kind, secret), drop: (id) => this.dropHook(id) };
+    return {
+      keep: (id, kind, secret, ask) => this.keepHook(id, kind, secret, ask),
+      drop: (id) => this.dropHook(id),
+      confirm: (id, ask) => this.confirmHook(id, ask),
+    };
   }
 
-  /** The relay's list at a `ready`: an address the workflows no longer keep is let go there, then the workflows hear the list. */
+  /** The relay's answer to a `hook`. A `kept` one adds its address to the relay's list as this page holds it (item 109a):
+   *  the list otherwise changes only at a `ready`, so a card whose address was made, or given Stripe's secret, a moment ago
+   *  read as lost at the server, and one who followed its advice stopped a working address. The workflows hear the list
+   *  again, so a binding whose answer came after its card stopped waiting is marked kept too.
+   *
+   *  A `kept` that comes for an address the workflows no longer keep is let go at once (item 109b): a new address whose
+   *  answer came after the card stopped waiting was forgotten here, and nobody holds the secret it was kept with. Left, it
+   *  would stay at the server until the next `ready`.
+   *
+   *  Only the answer that names the waiting ask's version ends that wait (item 109b): one that came late for an earlier
+   *  ask is not taken as this one's, or the card would show a secret the server may not keep. An answer naming no
+   *  version, which only a relay from before item 109b gives, is that relay's answer to the ask waiting. And a `kept` does not take
+   *  the address off the list of those whose card asks for a secret: the relay does, once the Mac confirms the person was
+   *  shown the new one, since a late one showed nobody anything. */
+  #onHookAnswer(id: string, answer: HookAnswer, ask: string | null): void {
+    const listed = this.#hooks;
+    const desk = this.#deps.hooks;
+    if (answer === "kept" && desk && !desk.wanted().has(id)) {
+      this.#relay?.dropHook(id);
+    } else if (answer === "kept" && !!listed && !listed.includes(id)) {
+      this.#hooks = [...listed, id];
+      desk?.listed(this.#hooks);
+      this.#changed();
+    }
+    // An answer that names no version comes only from a relay older than item 109b, which names none for any ask, so it is
+    // taken as that relay's answer to the ask waiting, as it was then: otherwise every keep would wait its 15 seconds out
+    // while the server replaced the secret (CodeRabbit on #161). A relay of now names the version of every answer to a
+    // `hook` that named one, and this Mac names one in every `hook`.
+    const wait = this.#hookWaits.get(id);
+    if (wait !== undefined && (ask === null || wait.ask === ask)) wait.finish(answer);
+  }
+
+  /** Item 109b: the relay has done what it can with a confirm, which is sent no more. */
+  #onConfirmed(id: string, ask: string): void {
+    if (this.#confirms.get(id) === ask) this.#confirms.delete(id);
+  }
+
+  /** Item 109b: the relay's whole list of addresses whose secret the server cannot open, at a `ready` and when it changes. */
+  #onUnreadable(ids: readonly string[]): void {
+    this.#unreadable = ids;
+    this.#changed();
+  }
+
+  /** The relay's list at a `ready`: an address the workflows no longer keep is let go there, then the workflows hear the list.
+   *  Each confirm the relay has not said `confirmed` to is sent again (item 109b); one for an address it no longer lists
+   *  has nothing left to settle. */
   #onHooks(ids: readonly string[] | null): void {
     this.#hooks = ids;
     const desk = this.#deps.hooks;
     if (ids && desk) {
       const wanted = desk.wanted();
       for (const id of ids) if (!wanted.has(id)) this.#relay?.dropHook(id);
+    }
+    if (ids) {
+      for (const [id, ask] of [...this.#confirms]) {
+        if (ids.includes(id)) this.#relay?.confirmHook(id, ask);
+        else this.#confirms.delete(id);
+      }
     }
     desk?.listed(ids);
     this.#changed();
@@ -284,7 +393,7 @@ export class RemoteMac {
   }
 
   #endHookWaits(): void {
-    for (const finish of [...this.#hookWaits.values()]) finish("down");
+    for (const { finish } of [...this.#hookWaits.values()]) finish("down");
   }
 
   subscribe(listener: (snapshot: RemoteSnapshot) => void): () => void {
@@ -357,6 +466,7 @@ export class RemoteMac {
           // the relay's list of addresses holds only while its link is up
           if (state !== "ready") {
             this.#hooks = undefined;
+            this.#unreadable = [];
             this.#endHookWaits();
           }
           this.#changed();
@@ -364,7 +474,9 @@ export class RemoteMac {
         onPushGone: (device) => this.#pushGone(device),
         onHooks: (ids) => this.#onHooks(ids),
         onDelivery: (delivery) => this.#onDelivery(relay, delivery),
-        onHookAnswer: (id, answer) => this.#hookWaits.get(id)?.(answer),
+        onHookAnswer: (id, answer, ask) => this.#onHookAnswer(id, answer, ask),
+        onConfirmed: (id, ask) => this.#onConfirmed(id, ask),
+        onUnreadable: (ids) => this.#onUnreadable(ids),
       },
     });
     link.setRoad("relay", relay);
@@ -477,6 +589,7 @@ export class RemoteMac {
     this.#link = null;
     this.#relay = null;
     this.#hooks = undefined;
+    this.#unreadable = [];
     this.#endHookWaits();
     if (link) {
       // The relay turns phones away with "off" rather than "offline" while the socket closes.
@@ -538,7 +651,7 @@ export class RemoteMac {
 
   /** Every open session hears the road as it is now, each as its device may. */
   #announceRoad(): void {
-    for (const [stream, s] of this.#streams) if (s.state.kind === "open") this.#send(stream, s, this.#road(s.state.deviceId));
+    for (const [stream, s] of this.#streams) if (s.state.kind === "open") void this.#send(stream, s, this.#road(s.state.deviceId));
   }
 
   /** The Tailscale road switched off: every stream that came by it closes, Tailscale stops serving the door, and the
@@ -757,7 +870,7 @@ export class RemoteMac {
 
   #onOpen(stream: number, device: string): void {
     const door = this.#pairing?.takeStream(stream, device) ?? false;
-    this.#streams.set(stream, { state: door ? { kind: "door" } : { kind: "hello" }, claimed: device, reading: Promise.resolve(), sending: Promise.resolve() });
+    this.#streams.set(stream, { state: door ? { kind: "door" } : { kind: "hello" }, claimed: device, reading: Promise.resolve(), sending: Promise.resolve(), beside: 0, waiting: [] });
   }
 
   #onFrame(stream: number, payload: Uint8Array): void {
@@ -795,22 +908,59 @@ export class RemoteMac {
         }
         s.state = { kind: "open", channel, deviceId };
         // the phone learns, inside the channel, where this Mac's door over the tailnet is, or that it has none (78f-2c)
-        this.#send(stream, s, this.#road(deviceId));
+        void this.#send(stream, s, this.#road(deviceId));
         void vault.seen(deviceId, this.#deps.now()).catch(() => undefined);
         this.#changed();
         return;
       }
       case "open": {
+        // Opened in order, as the channel's records must be.
         const message = await state.channel.open(payload);
         if (message === null) return;
+        // Ended while it was being opened (its phone's socket closed in that turn, say): the channel checks that it is open
+        // when it has decrypted a frame, but the session can end before this reads what it handed over. Begun anyway, it would
+        // find its Work session gone with the stream (`#forget`) and make one anew, and an act carrying its own passkey would
+        // act for a phone that has gone, with nothing to carry its answer (item 110b).
+        if (this.#streams.get(stream) !== s) return;
         const server = this.#server;
         if (!server) throw new Error("off");
-        for (const reply of await server.handle(state.deviceId, message, String(stream))) this.#send(stream, s, reply);
+        const { lane, begin } = server.receive(state.deviceId, message, String(stream));
+        const answer = () => begin().then((list) => { for (const reply of list) void this.#send(stream, s, reply); });
+        // A request that waits on a phone simulator's tools, or only looks (serve.ts `laneOf`), is answered beside the line
+        // (item 110a): the ones after it do not wait for it, so a cold boot never holds the phone's `status` and `list` past
+        // their 20-second deadline, which ends its session. Its own answer is sent when it is done; the phone matches each
+        // answer to its request by id.
+        if (lane === "tools") return this.#besideLine(stream, s, answer);
+        if (lane === "look") {
+          // A picture or a listing takes no place and waits for none: it is begun at once (`laneOf`).
+          void answer().catch(() => this.#endStream(stream));
+          return;
+        }
+        await answer();
         return;
       }
       default:
         throw new Error("closed");
     }
+  }
+
+  /** Answers a request beside its session's line: at once while fewer than `BESIDE_AT_ONCE` are being answered so, or else
+   *  when a place is given back, after the ones that came before it. One that waits is not begun meanwhile: begun at once and
+   *  then awaited in the line, as it was (CodeRabbit on #154), it was a fifth running beside four, and it held the line, so
+   *  the phone's `status` waited for a slow listing. */
+  #besideLine(stream: number, s: Stream, answer: () => Promise<void>): void {
+    if (s.beside >= BESIDE_AT_ONCE) {
+      s.waiting.push(answer);
+      return;
+    }
+    s.beside += 1;
+    void answer()
+      .catch(() => this.#endStream(stream))
+      .finally(() => {
+        s.beside -= 1;
+        const next = s.waiting.shift();
+        if (next) this.#besideLine(stream, s, next);
+      });
   }
 
   #send(stream: number, s: Stream, message: Record<string, unknown>): Promise<void> {
@@ -830,7 +980,7 @@ export class RemoteMac {
   #push(deviceId: string, message: Record<string, unknown>): void {
     // A phone no longer paired is told nothing, and whatever of it is still open ends.
     if (!this.#vault?.has(deviceId)) return this.#dropDevice(deviceId);
-    for (const [stream, s] of this.#streams) if (s.state.kind === "open" && s.state.deviceId === deviceId) this.#send(stream, s, message);
+    for (const [stream, s] of this.#streams) if (s.state.kind === "open" && s.state.deviceId === deviceId) void this.#send(stream, s, message);
   }
 
   #onClose(stream: number): void {
@@ -850,6 +1000,8 @@ export class RemoteMac {
     this.#streams.delete(stream);
     const state = s.state;
     s.state = { kind: "dead" };
+    // Requests still waiting for a place beside the line are never begun: nothing would carry their answers.
+    s.waiting.length = 0;
     if (state.kind === "open") {
       this.#server?.endSession(state.deviceId, String(stream));
       state.channel.close();

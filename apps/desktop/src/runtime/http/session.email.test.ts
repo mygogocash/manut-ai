@@ -470,7 +470,7 @@ describe("the code and the address are never logged, whatever the answer", () =>
       { status: 401, json: { error: "code_ended" } },
       { status: 400, json: { error: "invalid_request" } },
       { status: 200, text: `garbled ${CODE} ${ADDRESS}` },
-      { status: 500, text: `${CODE}` },
+      { status: 500, text: CODE },
       "failed",
     ];
     for (const answer of tries) {

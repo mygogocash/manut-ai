@@ -189,6 +189,16 @@ export function setFolderPrefs(next: FolderPrefs): void {
   for (const fn of listeners) fn();
 }
 
+/** Whether this computer's storage holds the folder list as it is now. `setFolderPrefs` does not say: when storage is full or blocked the
+ *  list holds for this run only, and a change that has to be whole or nothing (sessions/removeFromList.ts) needs to know. */
+export function folderPrefsKept(): boolean {
+  try {
+    return localStorage.getItem(FOLDERS_KEY) === JSON.stringify(load());
+  } catch {
+    return false;
+  }
+}
+
 /** Open folder `cwd` if it is collapsed (a session in it was opened: reveal its row). */
 export function revealFolder(cwd: string): void {
   if (isCollapsed(load(), cwd)) setFolderPrefs(toggleFolder(prefs, cwd, false));
@@ -219,6 +229,25 @@ export function setFolderGone(cwd: string, on: boolean): void {
 export const goneFolders = (): readonly string[] => gone;
 export const isFolderGone = (cwd: string): boolean => gone.includes(pathKey(cwd));
 
+// ---- folders whose removal could not be put right -------------------------------------------------------------------------
+// "Remove from list" forgets a folder's own choices and then takes it off the list (sessions/removeFromList.ts). When storage refused
+// the list and then refused to give the choices back, the folder stays listed without choices the person made, and its header says so
+// until a removal tried again puts them back. Kept for this run of the app only: what could be put back is held in memory too, since
+// the storage that refused it would refuse a note of it as well.
+
+let stuck: readonly string[] = [];
+
+/** Folder `cwd`'s removal could not be put right (`on`), or it was, or the folder is off the list. */
+export function setFolderStuck(cwd: string, on: boolean): void {
+  const key = pathKey(cwd);
+  if (!key || stuck.includes(key) === on) return;
+  stuck = on ? [...stuck, key] : stuck.filter((c) => c !== key);
+  for (const fn of listeners) fn();
+}
+
+export const stuckFolders = (): readonly string[] => stuck;
+export const isFolderStuck = (cwd: string): boolean => stuck.includes(pathKey(cwd));
+
 const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => {
@@ -233,4 +262,9 @@ export function useFolderPrefs(): FolderPrefs {
 /** The folders found gone in this run of the app (their group says so). */
 export function useGoneFolders(): readonly string[] {
   return useSyncExternalStore(subscribe, goneFolders, goneFolders);
+}
+
+/** The folders whose removal could not be put right in this run of the app (their group says so). */
+export function useStuckFolders(): readonly string[] {
+  return useSyncExternalStore(subscribe, stuckFolders, stuckFolders);
 }

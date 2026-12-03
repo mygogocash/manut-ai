@@ -40,12 +40,12 @@ describe("a mark in Settings", () => {
   for (const [name, sel] of [["dark", ":root"], ["light", '[data-theme="light"]']] as const) {
     it(`keeps the ink on the tint at 7 to 1 or better on every band (${name})`, () => {
       const t = tint();
-      for (const band of BANDS) expect(contrastRatio(token(sel, "--aui-ink"), over(t.hex, token(sel, band), t.alpha)), `${band}`).toBeGreaterThanOrEqual(7);
+      for (const band of BANDS) expect(contrastRatio(token(sel, "--aui-ink"), over(t.hex, token(sel, band), t.alpha)), band).toBeGreaterThanOrEqual(7);
     });
 
     it(`is a tint the page can tell from its band, 1.15 to 1 or more (${name})`, () => {
       const t = tint();
-      for (const band of BANDS) expect(contrastRatio(over(t.hex, token(sel, band), t.alpha), token(sel, band)), `${band}`).toBeGreaterThanOrEqual(1.15);
+      for (const band of BANDS) expect(contrastRatio(over(t.hex, token(sel, band), t.alpha), token(sel, band)), band).toBeGreaterThanOrEqual(1.15);
     });
   }
 

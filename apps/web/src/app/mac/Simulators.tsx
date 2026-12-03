@@ -4,7 +4,7 @@
 // simulator. Erasing one is done on the machine itself, so it is not offered here.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { type MachinePreview, type MacRemote, type SimDevice, type SimListing, simTakesInput, simTypable } from "@manut/machine-client";
+import { type MachinePreview, type MacRemote, type SimDevice, type SimListing, simTakesInput, simTextRefusal } from "@manut/machine-client";
 import { OWNER_CARD, OWNER_TAP as TAP } from "../../ui/owner";
 import type { MacStrings } from "../strings";
 import { PreviewScreen } from "./Preview";
@@ -12,17 +12,33 @@ import { PreviewScreen } from "./Preview";
 const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
 const LIST_EVERY_MS = 5000;
 
+/** Why an Android device cannot be sent a text, in the person's words, said before anything is sent: a character it cannot
+ *  type, or more `%s` than one typing takes (item 110a), which the machine would otherwise refuse. */
+function typingNote(m: MacStrings, text: string): string | null {
+  const why = simTextRefusal(text);
+  return why === null ? null : why === "too_long" ? m.sims.tooLong : m.sims.ascii;
+}
+
 export function MachineSimulatorsPanel({ m, remote }: { m: MacStrings; remote: MacRemote }) {
   const [open, setOpen] = useState(false), [listing, setListing] = useState<SimListing | null>(null), [failed, setFailed] = useState(false);
   const [preview, setPreview] = useState<{ device: SimDevice; preview: MachinePreview } | null>(null), [openFailed, setOpenFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** Whether the listing shown was asked after the newest Start or Shut down the card has had answered: until one is, the
+   *  card offers nothing, since what it shows may be the device as it was before the act. */
+  const [current, setCurrent] = useState(true);
   const here = useRef(true);
+  /** The card's sequence (item 110a's review): each read and each act's answer takes the next number, and `shown` holds the
+   *  number of the listing shown or of the newest act's answer. The machine answers listings beside its line, so they can
+   *  come in any order: one asked before the listing shown, or before an act's answer, never replaces what the card shows. */
+  const asked = useRef(0), shown = useRef(0);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const allowed = remote.may("sim_list"), view = remote.view;
   const read = useCallback(async () => {
+    const mine = ++asked.current;
     const l = await remote.listSimulators().catch(() => null);
-    if (!here.current) return;
-    if (l) { setListing(l); setFailed(false); } else setFailed(true);
+    if (!here.current || mine < shown.current) return;
+    shown.current = mine;
+    if (l) { setListing(l); setFailed(false); setCurrent(true); } else setFailed(true);
   }, [remote]);
   useEffect(() => {
     if (!open || !allowed) return;
@@ -38,11 +54,17 @@ export function MachineSimulatorsPanel({ m, remote }: { m: MacStrings; remote: M
   useEffect(() => { if (!allowed && preview) { void preview.preview.close(); setPreview(null); } }, [allowed, preview]);
   const close = useCallback(() => setPreview(null), []);
   if (!allowed) return null;
-  const locked = busy || view.phase !== "paired" || view.operation.busy || !!view.operation.confirm;
+  const locked = busy || !current || view.phase !== "paired" || view.operation.busy || !!view.operation.confirm;
   const power = async (d: SimDevice, action: "boot" | "shutdown") => {
     if (locked) return;
     setBusy(true);
-    try { await remote.powerSimulator(d.id, action); } finally { if (here.current) setBusy(false); }
+    try { await remote.powerSimulator(d.id, action); } finally {
+      // Whatever the answer, a listing asked before it may have looked before the act: none replaces what the card shows,
+      // and the card offers nothing until a listing asked after it has come, so it never offers Start again, say, on an
+      // iPhone that is starting.
+      shown.current = ++asked.current;
+      if (here.current) { setCurrent(false); setBusy(false); }
+    }
     await read();
   };
   const show = async (d: SimDevice) => {
@@ -62,7 +84,7 @@ export function MachineSimulatorsPanel({ m, remote }: { m: MacStrings; remote: M
       <p style={{ margin: 0, fontWeight: 600 }}>{preview.device.name}</p>
       {!simTakesInput(preview.device.id) && <p className="hint" style={{ margin: 0 }}>{m.sims.screenOnly}</p>}
       <PreviewScreen m={m} preview={preview.preview} close={close} controls={simTakesInput(preview.device.id)} closeLabel={m.sims.closeScreen}
-        typable={{ accepts: simTypable, note: m.sims.ascii }} />
+        typable={(text) => typingNote(m, text)} />
     </> : <>
       <div><button type="button" className="btn" style={TAP} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? m.sims.close : m.sims.open}</button></div>
       {open && <div style={COLUMN}>

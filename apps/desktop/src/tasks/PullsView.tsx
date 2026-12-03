@@ -28,7 +28,7 @@ import { useLaneProjects } from "../code/KeptLanes";
 import { PullMerge, type MergeHost } from "../code/PullMerge";
 import { MERGE_METHODS, type MergeMethod } from "../code/source";
 import type { TaskHost } from "./host";
-import { BoardWatch, checksWord, readiness, READINESS, REFRESH_MS, repoKey, reviewWord, rowOf, type BoardRow, type BoardState, type OtherRow } from "./board";
+import { BoardWatch, checksWord, foldersOfRepo, readiness, READINESS, REFRESH_MS, repoKey, reviewWord, rowOf, type BoardRow, type BoardState, type OtherRow } from "./board";
 import { clearPick, useTasks } from "./state";
 import { ago } from "./TasksPage";
 import { SOURCE_NAME } from "./TasksBar";
@@ -302,7 +302,7 @@ export function PullDetailView({ row, detail, error, merge, review, chat = null,
 }
 
 /** A request opened in the app: its detail and its methods read from `host`, its Merge asked through `merge`. */
-function PullDetailPane({ host, merge, row, worktree, lane, chat, onClose, onMerged }: { host: TaskHost; merge: MergeHost; row: BoardRow; worktree: string | null; lane: { id: string; key: string } | null; chat: { id: string; title: string } | null; onClose: () => void; onMerged: () => void }) {
+function PullDetailPane({ host, merge, row, worktree, root, lane, chat, onClose, onMerged }: { host: TaskHost; merge: MergeHost; row: BoardRow; worktree: string | null; root: string | null; lane: { id: string; key: string } | null; chat: { id: string; title: string } | null; onClose: () => void; onMerged: () => void }) {
   const [detail, setDetail] = useState<PullDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [methods, setMethods] = useState<MergeMethods | null>(null);
@@ -329,7 +329,7 @@ function PullDetailPane({ host, merge, row, worktree, lane, chat, onClose, onMer
       row={row}
       detail={detail}
       error={error}
-      merge={<PullMerge host={merge} row={row} worktree={worktree} methods={methodsOf(methods)} onMerged={onMerged} />}
+      merge={<PullMerge host={merge} row={row} worktree={worktree} root={root} methods={methodsOf(methods)} onMerged={onMerged} />}
       review={row.source === "github" && detail ? <><PullStack key={`stack:${key}`} host={host} repo={row.repo} number={row.pull.number} lane={lane} /><PullReview key={key} host={host} row={row} detail={detail} lane={lane} /></> : undefined}
       chat={chat?.title ?? null}
       onOpenChat={() => chat && getStore().actions.openSession(chat.id)}
@@ -347,9 +347,16 @@ function PullDetailPane({ host, merge, row, worktree, lane, chat, onClose, onMer
   );
 }
 
-/** A request stays readable after it drops out of the open-only list, until the person dismisses it. */
-export function retainedPull(rows: readonly BoardRow[], selected: BoardRow | null): BoardRow | undefined {
-  return selected ? rows.find((r) => rowKey(r) === rowKey(selected)) ?? selected : undefined;
+/** A request stays readable after it drops out of the open-only list, until the person dismisses it. It names the checkouts of its
+ *  repository from `folders`, the folder map as it is now, and not from the snapshot taken when it was opened, nor from the rows as the
+ *  list last published them: a checkout that has left the map must not go on lending its source-control choices to the merge's method
+ *  and credits, which the person would then be shown as proposed (CodeRabbit's finding on PR 151, item 99d). The row it returns is the
+ *  one it was given when that already names those checkouts. Where the shell is asked (`folder`) stays as it was. */
+export function retainedPull(rows: readonly BoardRow[], selected: BoardRow | null, folders: Readonly<Record<string, string>>): BoardRow | undefined {
+  if (!selected) return undefined;
+  const row = rows.find((r) => rowKey(r) === rowKey(selected)) ?? selected;
+  const now = foldersOfRepo(folders, row.source, row.repo);
+  return row.folders?.length === now.length && now.every((f, i) => row.folders![i] === f) ? row : { ...row, folders: now };
 }
 
 export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost }) {
@@ -389,10 +396,12 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
   }, [tk.pick, state.rows, state.at]);
 
   // a request is a lane's when a lane of the app's, in a folder of the same repository, works on its branch (its own repository's)
-  const lanes = new Map<string, string>();
+  // Each lane is kept with its folder and with the project that folder belongs to, because a lane's Merge follows that project's
+  // source-control choices alone, not those of the repository's other checkouts (item 99c).
+  const lanes = new Map<string, { worktree: string; root: string }>();
   for (const rec of ss.list) {
     const repo = state.folders[pathKey(rec.cwd)];
-    if (repo && rec.lane?.name && rec.lane.worktree) lanes.set(`${repo}\n${rec.lane.name}`, rec.lane.worktree);
+    if (repo && rec.lane?.name && rec.lane.worktree) lanes.set(`${repo}\n${rec.lane.name}`, { worktree: rec.lane.worktree, root: pathKey(rec.cwd) });
   }
   // the chats that opened a request themselves (code/chatPull.ts), by their key
   useChatPullsVersion();
@@ -405,7 +414,8 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
     const key = chatOfPull(row.source, row.repo, row.pull.number);
     return key ? (chats.get(key) ?? null) : null;
   };
-  const laneOf = (row: BoardRow): string | null => (row.pull.same === true && row.pull.head ? (lanes.get(`${repoKey(row.source, row.repo)}\n${row.pull.head}`) ?? null) : null);
+  const laneIn = (row: BoardRow) => (row.pull.same === true && row.pull.head ? lanes.get(`${repoKey(row.source, row.repo)}\n${row.pull.head}`) : undefined);
+  const laneOf = (row: BoardRow): string | null => laneIn(row)?.worktree ?? null;
   const repairLane = (row: BoardRow): { id: string; key: string } | null => {
     const rec = reviewLane(ss.list, row, (id) => getSessions().chatKey(id));
     const key = rec && reviewBoxKey(rec, (id) => getSessions().chatKey(id));
@@ -413,7 +423,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
   };
   // Keep the request being read when closing removes its row from the next open-only list.
   // Its shell ask still reads state again, so this retained detail can safely offer Reopen.
-  const open = retainedPull(state.rows, sel);
+  const open = retainedPull(state.rows, sel, state.folders);
   return (
     <div className={`prs${open ? " has-detail" : ""}`} data-testid="prs">
       <div className="prs-main" role="region" aria-label={t("prs.list")} data-testid="prs-list" aria-busy={state.loading}>
@@ -429,7 +439,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
           onRetry={() => void watch.read()}
         />
       </div>
-      {open && <PullDetailPane key={rowKey(open)} host={host} merge={merge} row={open} worktree={laneOf(open)} lane={repairLane(open)} chat={chatOf(open)} onClose={() => setSel(null)} onMerged={() => void watch.read()} />}
+      {open && <PullDetailPane key={rowKey(open)} host={host} merge={merge} row={open} worktree={laneOf(open)} root={laneIn(open)?.root ?? null} lane={repairLane(open)} chat={chatOf(open)} onClose={() => setSel(null)} onMerged={() => void watch.read()} />}
     </div>
   );
 }

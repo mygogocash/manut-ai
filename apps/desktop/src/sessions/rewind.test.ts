@@ -378,11 +378,13 @@ describe("Bring it back, in the turn book", () => {
   });
 
   it("stops being offered when a turn begins (the person's message or one the agent began itself) and when the session goes", async () => {
-    for (const end of [
+    // The first of these is asynchronous and the others are not, so the type that is awaited is spelled out.
+    const ends: ((b: TurnBook) => Promise<void> | void)[] = [
       (b: TurnBook) => b.beforeSend("s1", "/w/shop", "local-s3"),
       (b: TurnBook) => b.turnStarted("s1"),
       (b: TurnBook) => b.forget("s1"),
-    ]) {
+    ];
+    for (const end of ends) {
       const { book } = await bookWith();
       await book.rewind("s1", "local-s2", []);
       expect(book.backOf("s1")).toBe("local-s2");

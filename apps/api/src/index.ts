@@ -24,7 +24,9 @@ import { CredObject } from "./cred-object";
 import { googleRoute } from "./google-connect";
 import { receiveLinearWebhook } from "./inbound";
 import { hookAddress, hooksEnabled, receiveHook } from "./hooks";
+import { HookIndexObject } from "./hook-index";
 import { HookObject } from "./hook-object";
+import { hooksResealRoute } from "./hooks-reseal";
 import { chatRoute, isChatPath } from "./chat";
 import { memoryRoute } from "./memory";
 import { modelAdminRoute } from "./model-gateway";
@@ -50,7 +52,7 @@ import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./
 import { workersAdminRoute } from "./workers";
 import { webSessionRoute } from "./web-session";
 
-export { AuthObject, CompanyObject, CredObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
+export { AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
 export interface Env {
   TASK: DurableObjectNamespace;
@@ -63,6 +65,8 @@ export interface Env {
   RELAY: DurableObjectNamespace;
   /// One HookObject per webhook address, named `hook:<id>` (item 109, hook-object.ts).
   HOOK: DurableObjectNamespace;
+  /// The one index of the addresses that hold a claim, for the operator's re-seal (item 109a, hook-index.ts).
+  HOOK_INDEX: DurableObjectNamespace;
   /// Public ingress limits. Missing bindings fail closed before body or object work.
   AUTH_EXCHANGE_LIMITER?: RateLimit;
   /// Asking for a sign-in code by email (email-code.ts), keyed and configured as the exchange's limit.
@@ -413,6 +417,9 @@ const ADMIN_METHODS = new Set([
   // them. The tenant and the ids travel in the query or the body.
   "GET /v1/admin/vault/sign-ins", "POST /v1/admin/vault/sign-ins", "POST /v1/admin/vault/sign-ins/password",
   "POST /v1/admin/vault/sign-ins/members", "POST /v1/admin/vault/sign-ins/remove", "POST /v1/admin/vault/reseal",
+  // Every webhook address sealed again under the vault's current key, a page of the index at a time (hooks-reseal.ts,
+  // item 109a). The page to go on after travels in the body.
+  "POST /v1/admin/hooks/reseal",
   "GET /v1/admin/outposts", "POST /v1/admin/outposts",
   // Remove an outpost, refusing what waits for it, or replace its credential, the new one shown once. The tenant and the
   // outpost's id travel in the body.
@@ -967,6 +974,9 @@ export default {
     // Sealing one shop's vault again under the current key after a rotation (vault-reseal.ts), under the gate above.
     const resealed = await vaultResealRoute(request, url, env, ctx);
     if (resealed) return resealed;
+    // Every webhook address sealed again after a rotation, a page at a time (hooks-reseal.ts), under the gate above.
+    const hooksResealed = await hooksResealRoute(request, url, env, ctx);
+    if (hooksResealed) return hooksResealed;
     const vault = await vaultAdminRoute(request, url, env, ctx);
     if (vault) return vault;
     const outpost = await outpostRoute(request, url, env, () => featureFlags(env));

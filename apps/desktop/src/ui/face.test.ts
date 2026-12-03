@@ -90,7 +90,7 @@ describe("a member's colour", () => {
     // with none of the canvas's team on it, their colours are free and go first
     expect([...a.values()].map((l) => l.fill).sort()).toEqual([TOKEN.teamNam, TOKEN.teamPim, TOKEN.teamTon, TOKEN.teamKit].sort());
     const many = teamLooks(["a", "b", "c", "d", "e", "f", "g"]);
-    expect([..."abcdefg"].map((m) => many.get(m)!.fill)).toEqual([TOKEN.teamNam, TOKEN.teamPim, TOKEN.teamTon, TOKEN.teamKit, TOKEN.spare, TOKEN.owner, TOKEN.teamNam]);
+    expect(Array.from("abcdefg", (m) => many.get(m)!.fill)).toEqual([TOKEN.teamNam, TOKEN.teamPim, TOKEN.teamTon, TOKEN.teamKit, TOKEN.spare, TOKEN.owner, TOKEN.teamNam]);
   });
 
   it("draws an added member with one of the kit's hairs, chosen by id, and no extra", () => {

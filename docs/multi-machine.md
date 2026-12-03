@@ -738,7 +738,9 @@ machine; nothing of it runs in the client's origin. How the shell takes the wind
   a chat's or terminal's listener never qualifies, and a look that failed answers no. The port is checked again once the
   window is built, at every navigation, and at every picture, control and input; the window closes when that preview
   disappears. One preview window is allowed per machine; another
-  opening is refused as busy. A newly created window waits for its first page load instead of treating its initial blank
+  opening is refused as busy, which the Mac passes on as `one_preview`, so the phone says the Mac shows one preview at a
+  time (item 110b), where before it reached the phone as `not_taken`. A newly created window waits for its first page
+  load instead of treating its initial blank
   address as an escape. A page that loads again runs `preview_view_close_all` (beside `preview_close_all`, in
   `TauriHost.reset`): the names of its views lived in the page's memory, and a window nobody can name would keep the machine
   busy for good.

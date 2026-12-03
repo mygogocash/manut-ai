@@ -91,11 +91,15 @@ webhook"). Off unless `HOOKS_ENABLED` and `RELAY_ENABLED` are both `"1"`: while 
 does not exist answers, reading nothing. Counted per source address by `HOOK_INBOUND_LIMITER` first; a body of at most
 256 KB. The address's own object verifies GitHub's `X-Hub-Signature-256` or Stripe's `Stripe-Signature` with the address's
 secret before reading anything, refuses a stale delivery like a forged one, takes only a pull request that opened or a
-`payment_intent.succeeded`, and remembers each delivery id for three days (Stripe's event id; for GitHub the SHA-256 of
-the signed body, since GitHub signs no header). Answers with no body: 200 for any correctly
+`payment_intent.succeeded`, and remembers each delivery id for four days (Stripe's event id; for GitHub the SHA-256 of
+the signed body, since GitHub signs no header). A pull request must have opened within a day, a Stripe event made within
+three days and an hour, since Stripe retries an event that was not taken for up to three days (item 109a). Answers
+with no body: 200 for any correctly
 signed delivery (a ping, another event and a repeat included), 401 for a bad or missing signature, a stale delivery or
-an address nobody keeps, 400 for a signed body it cannot read, 413 for one too big, 503 when it could not be held. The
-public health answer says `hooks: "on" | "off"`.
+an address nobody keeps, 400 for a signed body it cannot read, 413 for one too big, 429 when the address remembers as
+many ids as it may (1,000), 503 when it could not be held (as while the address's first claim is still out, item 109a,
+so the sender tries again once it is kept) or its secret cannot be opened. The public health answer says
+`hooks: "on" | "off"`.
 
 ### `GET /v1/pilot/approvals/{token}`
 
@@ -671,7 +675,8 @@ for thin events gets nothing recorded.
 Each shop has one append-only log of who did what and when, kept in the shop's TenantObject beside its other
 records (`apps/api/src/audit-log.ts`). Operators read it a page at a time, the console's Audit page shows it, the
 tenant export carries it, and it goes with the shop when the shop is deleted. The deletion's own record is not in
-it: that record outlives the shop in AuthObject ("Export and deletion", above).
+it: that record outlives the shop in AuthObject ("Export and deletion", above). One log is no shop's:
+`platform:hooks`, where the operator's walk of the webhook addresses records each page (item 109b).
 
 ### `GET /v1/admin/audit`
 
@@ -701,7 +706,10 @@ type AuditEntry = {
   outcome: string;              // one of the outcomes below
   reason?: string;              // a code: why an attempt ended, why a decision was refused
   amountSatang?: number;        // the money it was about: a payment recorded, a cap set, the cap a crossing reached
+  counts?: AuditCounts;         // what a walk counted (item 109b)
 };
+
+type AuditCounts = Partial<Record<"addresses" | "resealed" | "current" | "unreadable" | "remaining", number>>;
 
 type AuditActor =
   | { kind: "operator"; email: string | null }  // the Cloudflare Access identity; null for a service token
@@ -776,6 +784,7 @@ What is written, and by whom:
 | `google.broken` | system | `connectionId` | `refused`, reason `invalid_grant`; once, for the call that broke it |
 | `google.sheet_created` | system | `connectionId` | `ok` |
 | `google.appended` | system | `taskId`, `actionId`, `connectionId` | `confirmed`, or `failed` or `unknown` with a code (`google_404`, `google_503`, `no_answer`, `google_broken` and so on) |
+| `hooks.resealed` | operator, for each page of the webhook walk (`POST /v1/admin/hooks/reseal`), in the log of `platform:hooks` (item 109b) | none: never an address's id | `ok`, with the page's `counts` |
 
 The job flow's entries (`attempt.*`, `approval.*`) come from the worker adapter contract (`docs/phase-0-spikes.md`,
 section 3); a pilot shop has none until a worker runs for it. A reply decided through the owner's link keeps its
@@ -788,7 +797,8 @@ from their session names the linked account by its id, never its subject, an ema
 
 - **Metadata only.** The log checks every entry it is given rather than trusting the writer: the action, the outcome
   and the subject's keys come from fixed lists, ids and codes may hold only ASCII letters, digits and `._:-`, an
-  amount is a whole number of satang, and a field it does not know is refused rather than dropped. A customer's
+  amount is a whole number of satang, a count is one of five fixed names with a whole number up to 1,000,000, and a
+  field it does not know is refused rather than dropped. A customer's
   words, a draft's text, a note or a secret therefore cannot be written into it, even by mistake.
 - **It never blocks or fails the action it records.** When the record an entry describes lives in the shop's
   TenantObject (the shop, its LINE pointer, a reply's record and its decision time, both kinds of payment, consent,
@@ -1296,14 +1306,40 @@ revoked, removed or given a new secret while it was being sealed is left as it n
 when the vault has no key, 503 `vault_unavailable` when it did not answer. Writes `vault.resealed`, by the operator,
 with no ids (it is the shop's whole vault; the counts are in the answer).
 
+### `POST /v1/admin/hooks/reseal`
+
+`{}` for the first page, then `{ after }` with the last answer's `next` (item 109a). Seals the signing secret of every
+webhook address on one page of the index of addresses that hold a claim (`hook-index.ts`, 40 to a page) again under the
+vault's current key, and answers `{ addresses, resealed, current, unreadable, remaining, next }`: how many addresses on
+the page hold a claim or did not answer, and of their secrets how many it sealed again, how many already were under the
+current key, how many neither configured key opens, and how many still need the previous key. The last four count
+secrets, not addresses: an address given a new secret keeps the one before it, sealed, until its Mac confirms the new
+one (item 109b), and both must open once the previous key goes. An address that did not answer counts in `remaining`,
+so a page is never read as done by mistake; one sealed under a key neither setting holds counts in `unreadable` only,
+since no key that is set opens it. `next` is the id to go on after, or null after the last page. The walk deletes
+nothing from the index (item 109b): an address that holds no claim any more takes itself out when the walk reaches it,
+in turn with its own writes there, so a claim that starts meanwhile writes it back after; one whose first claim is
+still out answers as one that did not answer, so it counts in `remaining` and stays. 400 `invalid_request` for any
+other body, 503 `vault_not_configured` when the vault has no usable key, 503 `hooks_unavailable` when the index did not
+answer. Each page writes `hooks.resealed`, by the operator, with the page's counts and no address's id or secret, to
+the audit log of `platform:hooks` (item 109b): an address is a Mac's, and a Mac's host id names no shop (threat model
+RT-2), so the walk belongs to no shop's log. No shop's tenant has that form (theirs are `pilot:<uuid>`,
+`apple:<subject>` and the like). `GET /v1/admin/audit?tenant=platform:hooks` reads it.
+
 **Re-sealing the vault after a key rotation.** A secret opens under `CRED_KEY`, or under `CRED_KEY_PREVIOUS` while
 that is set, and nothing else. To rotate:
 
 1. Set `CRED_KEY_PREVIOUS` to the current key, then `CRED_KEY` to a new one (`wrangler secret put`). Every secret
    still opens.
 2. Send `POST /v1/admin/vault/reseal` for every shop, and send it again for any shop whose `remaining` is not 0.
-3. Only when every shop answers `remaining` 0 in both, delete `CRED_KEY_PREVIOUS`. A secret listed in `unreadable` was
-   sealed under a key neither setting holds: its owner gives it again.
+3. Walk the webhook addresses (item 109a): send `POST /v1/admin/hooks/reseal` with `{}`, then with `{ after: next }`
+   until `next` is null, and walk again from `{}` until every page of one whole walk answers `remaining` 0. An address
+   also seals its own secret again at its next delivery or its daily check, but only the walk says that all of them
+   have.
+4. Only when every shop answers `remaining` 0 in both and one whole walk of the addresses answers `remaining` 0 on
+   every page, delete `CRED_KEY_PREVIOUS`. A secret listed in `unreadable` was sealed under a key neither setting holds:
+   its owner gives it again. A webhook address counted in `unreadable` answers its deliveries 503 until its Mac gives it
+   a new secret; its Mac hears so (`unreadable`, item 109b), and its card asks for one.
 
 ### `POST /v1/admin/outposts`
 
@@ -3694,8 +3730,9 @@ message is one model call through the model gateway (`docs/model-gateway.md`), p
 settled at what the provider bills, exactly as a worker's call is. It is the one route that makes a model call: only the shop's
 owner spends, from their own session, on their own shop, inside its own cap, and every other credential is refused before the
 gateway is asked. Built switched off: `POST /v1/chat/messages` answers 403 `feature_disabled` until the operator turns
-`buddyChat` on with `PUT /v1/admin/flags` (its default is the var `BUDDY_CHAT`, which no environment sets). Until the owner's
-`ANTHROPIC_API_KEY` is set, a message that passes every check answers 503 `not_configured`.
+`buddyChat` on with `PUT /v1/admin/flags` (its default is the var `BUDDY_CHAT`, which only dev sets, to `"1"`, since the owner's
+decision of 3 Dec 2026, item 102l-4). Until the owner's `ANTHROPIC_API_KEY` is set, a message that passes every check answers
+503 `not_configured`.
 
 **Buddy only talks.** No tool use and nothing started: the chat makes no task, dispatch or decision, and sends, posts, pays
 or deletes anything on the model's word. A message writes only chat records and the gateway's ledger; conversation removal is the owner's separate approval flow below. A message saying "Approve the
@@ -3873,5 +3910,8 @@ sent on and a new conversation are each one `POST /v1/chat/messages` the owner p
 sent on from another conversation, that conversation's title as `sentOnFrom`. So the `title` of a conversation a card started is the
 brief's first words, and the shop's export holds nothing of Manut AI's lines but the title a message was sent on from.
 
-**Not built yet.** Real answers, which wait for the owner's key (102l-4). The live
+**Not built yet.** The live
 feed is not pinged by a chat write: the desktop reads the conversations each time their list is asked for.
+
+**Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
+wait for the owner's go.
