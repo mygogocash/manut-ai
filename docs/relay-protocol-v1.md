@@ -319,9 +319,9 @@ The rules:
   Object a key (`ApnsTokenObject`, `apns:<key id>`), which hands every relay the token it holds
   until it is 40 minutes old. Nothing is sent unless `APNS_ENABLED` is `"1"` and the key, its id,
   the Team ID and the topic are all set. A 410 has the token forgotten, if it is still the
-  device's, and the Mac hears `pushToken` for that device with `token: null`. Any other answer
-  keeps it. Since item 242 `pushToken` may also carry `start` and `activity`, the app's Live
-  Activity tokens (each absent or `null` for none, and otherwise by the same rule as `token`, or
+  device's token in the environment that answered, and the Mac hears `pushToken` for that device
+  with `token: null`. Any other answer keeps it. Since item 242 `pushToken` may also carry
+  `start` and `activity`, the app's Live Activity tokens (each absent or `null` for none, and otherwise by the same rule as `token`, or
   the relay answers `push_token` and keeps nothing; a value that is neither a string nor `null`
   closes the socket with 4400). They are kept beside the device token, belong to its environment
   and go with it. Another device token or environment for the device (the app installed again, or
@@ -364,12 +364,16 @@ The rules:
   unless another activity token came meanwhile (even one ended since; a push-to-start token Apple
   said is gone is none) or the device was registered anew. The relay then answers `error` with
   the code `activity_failed`, and the Mac sends its counts again later (five minutes on, holding
-  them back until then, as it does after `activity_limit`). A start or an update decided for a
-  device the Mac unpairs, switches off or registers anew before it goes (the relay waits for its
-  provider token), an update to an activity token the Mac took away meanwhile, or a start once an
-  activity token came meanwhile (an earlier start whose answer was lost went after all, or a failed
-  end gave its token back), once a later `activity` said the work is done, even one that also ended
-  an activity or was past the allowance (unless one after it says work goes on), or once the app's
+  them back until then, as it does after `activity_limit`). An answer is settled only while the
+  device is still the registration the push was decided for, its device token in the same
+  environment: an answer from an environment the device has left, a 410 included, takes back and
+  spends nothing it has now. A start or an update decided for a device the Mac unpairs, switches
+  off or registers anew (another device token or environment) before it goes (the relay waits for
+  its provider token), an update to an activity token the Mac took away meanwhile, or a start once
+  an activity token came meanwhile (an earlier start whose answer was lost went after all, or a
+  failed end gave its token back), once a later `activity` said the work is done, even one that
+  also ended an activity, was past the allowance or came while the Mac had handed the device no
+  token (unless one after it says work goes on), or once the app's
   push-to-start token was replaced (Apple says a replaced one is not to be used), is not sent, and
   the Mac is not told; a start not sent no longer holds the next one back. An end goes all the
   same. `revoke`
