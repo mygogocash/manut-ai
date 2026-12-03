@@ -3332,7 +3332,11 @@ delete there (another git process holding its lock), the folder gone, as for any
 page lists lanes by the repository of each project it shows, and that repository is not added to the person's projects,
 since whoever put the link in the project's place chose it, not the person. There, removing the lane takes its folder and
 its branch; a branch git still will not delete, or cannot say anything about, keeps the record (`remove`, for any lane), so
-the lane stays listed to try again.
+the lane stays listed to try again. For any lane, a branch is gone only when git says its ref is missing (`branch_missing`,
+with `show-ref --exists`): a ref git cannot read fails `branch -D` and answers `rev-parse` as a missing one does, though it is
+still there (CodeRabbit on #280). And a folder git refuses as already there, put in the lane's place by another process in the
+moment before git ran, is neither taken as the lane nor taken back, even on the lane's branch: git's own last line says so
+(`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters.
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3468,7 +3472,9 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 
 - From item 91 (Workflows): on Windows a disk's top is known only as a drive's root (no mount check), untried; so is item 235's
   comparison of a workflow lane's git folder as git writes it, without Windows' verbatim prefix, a drive's or a network share's
-  (`lane.rs` `as_git_writes`; only its text mapping is tested, on every system). So, by the code's reading, a local project
+  (`lane.rs` `as_git_writes`; only its text mapping is tested, on every system), and its reading of git's refusal of a lane's
+  folder as git for Windows writes the folder, with slashes (`refused_as_there`, from git 2.54's source; its text is tested on
+  every system). So, by the code's reading, a local project
   whose `.git` file names a git folder on a share gets its lanes. A project folder on a share (`\\server\share\...`) gets no
   workflow there: the project check's `plain` strips only a drive's `\\?\`, so a share's real path keeps the `\\?\UNC\` form,
   which is neither the path written (`link` at Allow) nor the top folder git names (`swapped` as the lane is made). Item 235
@@ -3488,7 +3494,11 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   that stayed is listed there and its removal refused (`not_a_lane`), and a branch that stayed is out of sight once the record
   goes. For any lane, a branch git made before it refused a folder that appeared in the lane's place (`already exists`) stays,
   with no record, when git will not delete it: a record there would name that folder, which is not the lane's, so the page
-  would list someone else's folder as a lane.
+  would list someone else's folder as a lane. git's refusal is its only sign of which folder it made: a folder another process
+  puts in the lane's place in the moment git fails for another reason before it looks at the folder (the branch's lock held,
+  say) is still taken as git's own, as the lane when it is on the lane's branch and otherwise taken back by force when the
+  repository lists it; and a post-checkout hook whose last line is git's refusal is taken at its word, which leaves the folder
+  git made with no record. A git older than 2.43 has no `show-ref --exists` and is taken at `rev-parse`'s word, as before.
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):

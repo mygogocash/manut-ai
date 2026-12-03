@@ -1427,9 +1427,12 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         let ran = git.run_for(cwd, &add, SLOW);
         #[cfg(test)]
         between::at("added", &wt);
+        // git refused the lane's folder or its branch as already there, so whatever is in the lane's place now is not this
+        // call's, even on the lane's branch: it is neither taken as the lane nor taken back by force (CodeRabbit on #280)
+        let refused = matches!(&ran, Ok(r) if r.code != Some(0) && refused_as_there(&r.err, &wt_s, name));
         // a step after the checkout may fail the command (or a slow one be stopped): what matters is whether the folder is
         // there, on the lane's branch
-        if git_branch::branch(&wt) == *name {
+        if !refused && git_branch::branch(&wt) == *name {
             // Item 235: a workflow's project checked again now that git has made the lane's folder, which is still empty, and
             // with it the repository the lane's record names
             if !start.checked.is_empty() {
@@ -1474,8 +1477,11 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         };
         // another process made the branch or the folder first, so the record goes and the next name is tried. A folder that
         // appeared in the way is not git's to have made, but git had made the branch by then: that one goes again, while it is
-        // still at the commit this try used and was not there before. Whatever else has that name is someone else's
-        if err.contains("already exists") {
+        // still at the commit this try used and was not there before. Whatever else has that name is someone else's. git's
+        // refusal is read from its own words first: the line shown is cut at 200 characters, which for a folder deep enough
+        // takes "already exists" away, and the folder would then be taken back by force as one git could not finish making
+        // (CodeRabbit on #280)
+        if refused || err.contains("already exists") {
             if new_branch && !branch_before {
                 take_back_branch(&git, cwd, name, &at);
             }
@@ -1530,6 +1536,18 @@ fn check_out_lane(git: &Git, wt: &Path, start: &Start) -> Result<String, String>
     Ok(sparse_error)
 }
 
+/// Whether git's last line in `err` refuses a lane's folder `wt` or its branch `name` as already there, in the words of `git
+/// worktree add -b` (run with `LC_ALL=C`; seen with git 2.54): `fatal: '<wt>' already exists`, said once git has made the
+/// branch, or `fatal: a branch named '<name>' already exists`, said before anything is made. Only these exact lines count,
+/// so a post-checkout hook that fails after git made the folder is never read as a refusal. git for Windows writes the folder
+/// with its backslashes turned to slashes (`prefix_filename` in git 2.54's source, untried here); no git writes that form of a
+/// folder it was given otherwise, so it counts on every system.
+fn refused_as_there(err: &str, wt: &str, name: &str) -> bool {
+    let last = err.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("");
+    [wt.to_string(), wt.replace('\\', "/")].iter().any(|said| last == format!("fatal: '{said}' already exists"))
+        || last == format!("fatal: a branch named '{name}' already exists")
+}
+
 /// Takes back a lane's folder that git could not finish making: the folder, when git made one, and the branch, while it is
 /// still where it was made and on no folder. Both are the app's own, made a moment ago with nothing of anyone's in them.
 /// True when nothing of it is left, so its record can go too. A branch git would not delete (another git process holding
@@ -1560,17 +1578,38 @@ fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str, created: bo
 /// keeps the branch in sight (item 235).
 pub(crate) fn take_back_branch(git: &Git, cwd: &Path, name: &str, at: &str) -> bool {
     let ref_name = format!("refs/heads/{name}");
-    // whether the branch is there at `at`: `--verify --quiet` answers 1 for a name that is no branch, and anything else but 0
-    // means git could not say (seen with git 2.54)
+    // whether the branch is there at `at`: `--verify --quiet` answers 1 for a name that is no branch and for a ref git could
+    // not read alike, so only a branch git says is missing is gone, and anything else but 0 means git could not say (seen
+    // with git 2.54)
     let still_at = || match git.run(cwd, &["rev-parse", "--verify", "--quiet", &ref_name]) {
         Ok(r) if r.code == Some(0) => Some(r.out.lines().next().unwrap_or("").trim() == at),
-        Ok(r) if r.code == Some(1) => Some(false),
+        Ok(r) if r.code == Some(1) && branch_missing(git, cwd, name) == Some(true) => Some(false),
         _ => None,
     };
     if still_at() == Some(true) {
         let _ = git.run(cwd, &["branch", "-D", "--", name]);
     }
     still_at() == Some(false)
+}
+
+/// Whether git, run in `cwd`, says the branch `name` is missing: Some(true) when `show-ref --exists` answers that its ref is
+/// missing (2), Some(false) when it is there (0), and None when git cannot say (1: a ref it could not look up, such as a loose
+/// ref it cannot read or whose text is no commit, which `branch -D` and `rev-parse --verify --quiet` both answer as if it were
+/// missing; CodeRabbit on #280). A git that does not know `--exists` (a usage error, 129) is taken at `rev-parse --verify
+/// --quiet`'s word, as before. Seen with git 2.54.
+fn branch_missing(git: &Git, cwd: &Path, name: &str) -> Option<bool> {
+    let ref_name = format!("refs/heads/{name}");
+    let exists = |args: &[&str]| git.run(cwd, args).ok().and_then(|r| r.code);
+    match exists(&["show-ref", "--exists", &ref_name])? {
+        2 => Some(true),
+        0 => Some(false),
+        129 => match exists(&["rev-parse", "--verify", "--quiet", &ref_name])? {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The lanes the app made for the repository `cwd` is in, newest first.
@@ -1684,10 +1723,10 @@ pub fn remove(home: &Path, worktree: &str, ask: &RemoveAsk) -> Result<Removed, S
         // A branch git would not delete (another git process holding its lock) keeps the record, and with it whatever goes
         // with the record: the lane stays listed, its folder gone, so the person can try again (item 235, CodeRabbit on #280).
         // So does a branch git cannot say anything about, as a lane git could not finish making counts it
-        // ([`take_back_branch`]). Only a branch git says is not there lets the record go: `branch -D` fails for one that is
-        // gone already too, and a record kept for that could never be cleared.
-        let ref_name = format!("refs/heads/{}", rec.branch);
-        if !out.deleted && !matches!(git.run(&repo, &["rev-parse", "--verify", "--quiet", &ref_name]), Ok(ref r) if r.code == Some(1)) {
+        // ([`take_back_branch`]). Only a branch git says is missing lets the record go ([`branch_missing`]): `branch -D` fails
+        // for one that is gone already too, and a record kept for that could never be cleared, while a ref git cannot read
+        // fails it the same way and is still there.
+        if !out.deleted && branch_missing(&git, &repo, &rec.branch) != Some(true) {
             return Ok(out);
         }
     }
@@ -3004,6 +3043,31 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(home);
     }
 
+    /// Item 235 (CodeRabbit on #280): a lane whose folder is gone is removed with its branch while the branch's loose ref holds
+    /// no commit, as a ref git cannot read would. `branch -D` and `rev-parse --verify --quiet` both answer as if the branch
+    /// were missing, but its ref is still there, so the record stays and the lane with it; taking the branch back counts it
+    /// as left too. Once the ref is mended, removing the lane deletes the branch and the record.
+    #[test]
+    fn removing_a_lane_keeps_its_record_while_git_cannot_say_whether_its_broken_branch_ref_is_gone() {
+        let Some((home, d)) = repo("broken-ref") else { return };
+        let made = make_with(&home, &d, &names(&["kit/nightly"]), &Start::default()).unwrap();
+        sh(&d, &["worktree", "remove", "--force", &made.worktree]);
+        let at = sh(&d, &["rev-parse", "refs/heads/kit/nightly"]);
+        let loose = d.join(".git/refs/heads/kit/nightly");
+        assert!(loose.is_file(), "the branch's ref is not a loose file");
+        fs::write(&loose, "not a commit\n").unwrap();
+        assert!(!take_back_branch(&Git::new(&home).unwrap(), &d, "kit/nightly", &at), "a ref git cannot read counted as gone");
+        let got = remove(&home, &made.worktree, &RemoveAsk { branch: true, ..RemoveAsk::default() }).unwrap();
+        assert!(got.removed && !got.deleted && got.error.is_some(), "{got:?}");
+        assert!(home.join(".manut/lanes/web-app/nightly.json").exists(), "the record went while the ref was still there");
+        fs::write(&loose, format!("{at}\n")).unwrap();
+        let again = remove(&home, &made.worktree, &RemoveAsk { branch: true, ..RemoveAsk::default() }).unwrap();
+        assert!(again.removed && again.deleted, "{again:?}");
+        assert!(!home.join(".manut/lanes/web-app/nightly.json").exists(), "the record stayed");
+        assert_eq!(sh(&d, &["branch", "--list", "kit/*"]), "");
+        let _ = fs::remove_dir_all(home);
+    }
+
     /// Item 235 (CodeRabbit on #280): a branch with the lane's name appears in the project just before the shell looks whether
     /// that branch was there before git runs (as another git process could make one), and the project's path leads to another
     /// repository just after that look, so git makes the lane and its branch there; the path leads back before the last look,
@@ -3129,6 +3193,95 @@ pub(crate) mod tests {
         #[cfg(not(windows))]
         for p in ["/home/me/shop/.git", r"\\?\C:\Users\me\shop\.git"] {
             assert_eq!(as_git_writes(PathBuf::from(p)), PathBuf::from(p));
+        }
+    }
+
+    /// Item 235 (CodeRabbit on #280): another process makes a worktree in a lane's place, on the lane's branch, with work of its
+    /// own, in the moment between the claim and git: of another repository (git then refuses the folder as already there), or
+    /// of the project's own (git refuses the branch). git's refusal shows the folder is not this call's, so it is neither taken
+    /// as the lane, a person's or a workflow's, nor taken back as a refused workflow lane's, which would remove it by force with
+    /// its work. The branch git made in the project for the lane goes again; the other process's stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_worktree_git_found_in_a_lanes_place_on_its_branch_is_neither_the_lane_nor_removed() {
+        let Some((home, d)) = repo("found-there") else { return };
+        let (other, marker) = another_repository(&home, &d);
+        let wt = home.join(".manut/lanes/web-app/nightly");
+        let workflow = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        let person = Start::default();
+        for (theirs, start) in [(&other, &workflow), (&other, &person), (&d, &workflow), (&d, &person)] {
+            let (tt, ww) = (theirs.clone(), wt.clone());
+            between::set(Some(Box::new(move |step, _| {
+                if step == "claimed" {
+                    // nothing checked out, so the other repository's filter does not run; the file is that process's work
+                    sh(&tt, &["worktree", "add", "-q", "--no-checkout", "-b", "kit/nightly", &ww.to_string_lossy()]);
+                    fs::write(ww.join("theirs.txt"), "theirs\n").unwrap();
+                }
+            })));
+            let got = make_with(&home, &d, &names(&["kit/nightly"]), start);
+            between::set(None);
+            let what = format!("{theirs:?}, workflow: {}", !start.checked.is_empty());
+            assert_eq!(got, Err("taken".to_string()), "{what}");
+            assert_eq!(fs::read_to_string(wt.join("theirs.txt")).unwrap(), "theirs\n", "{what}: their work went");
+            assert_eq!(sh(theirs, &["branch", "--list", "--format=%(refname:short)", "kit/*"]), "kit/nightly", "{what}");
+            assert!(!home.join(".manut/lanes/web-app/nightly.json").exists(), "{what}: the record stayed");
+            if theirs == &other {
+                assert_eq!(sh(&d, &["branch", "--list", "kit/*"]), "", "{what}: the branch git made in the project stayed");
+            }
+            sh(theirs, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
+            sh(theirs, &["branch", "-D", "kit/nightly"]);
+        }
+        assert!(!marker.exists(), "a file of the other repository was checked out");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): git's refusal of a lane's folder is read from git's own words, never from the line the app
+    /// shows, which is cut at 200 characters. Under a person's own lanes folder deep enough for the cut to take "already exists"
+    /// away, a worktree of the project's own, on another branch, that appears in the lane's place before git runs keeps its
+    /// work: it was taken back by force as a folder git could not finish making. The branch git made for the lane goes again.
+    #[test]
+    fn a_worktree_in_a_lanes_place_is_never_removed_though_the_line_shown_for_gits_refusal_is_cut() {
+        let Some((home, d)) = repo("found-deep") else { return };
+        let root = home.join("work").join("x".repeat(160)).join("lanes");
+        let start = Start { root: root.to_string_lossy().into(), ..Start::default() };
+        let dd = d.clone();
+        between::set(Some(Box::new(move |step, wt| {
+            if step == "claimed" {
+                sh(&dd, &["worktree", "add", "-q", "--no-checkout", "-b", "theirs", &wt.to_string_lossy()]);
+                fs::write(wt.join("theirs.txt"), "theirs\n").unwrap();
+            }
+        })));
+        let got = make_with(&home, &d, &names(&["kit/nightly"]), &start);
+        between::set(None);
+        let wt = root.canonicalize().unwrap().join("web-app/nightly");
+        assert!(format!("fatal: '{}' already exists", wt.display()).len() > 200, "the folder is not deep enough for the cut");
+        assert_eq!(got, Err("taken".to_string()));
+        assert_eq!(fs::read_to_string(wt.join("theirs.txt")).unwrap(), "theirs\n", "their work went");
+        assert_eq!(git_branch::branch(&wt), "theirs");
+        assert_eq!(sh(&d, &["branch", "--list", "kit/*"]), "", "the branch git made for the lane stayed");
+        assert!(!lanes_dir(&home).join("web-app/nightly.json").exists(), "the record stayed");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): only git's own last line refusing the lane's folder or its branch counts as a refusal,
+    /// with the folder as git for Windows writes it too; a hook's line after it, another folder or another branch does not.
+    #[test]
+    fn a_refusal_as_already_there_is_read_only_from_gits_own_last_line() {
+        let (wt, name) = ("/home/x/.manut/lanes/web-app/nightly", "kit/nightly");
+        let preparing = "Preparing worktree (new branch 'kit/nightly')\n";
+        assert!(refused_as_there(&format!("{preparing}fatal: '{wt}' already exists\n"), wt, name));
+        assert!(refused_as_there(&format!("{preparing}fatal: a branch named '{name}' already exists\n"), wt, name));
+        let windows = r"C:\Users\x\.manut\lanes\web-app\nightly";
+        assert!(refused_as_there("fatal: 'C:/Users/x/.manut/lanes/web-app/nightly' already exists\n", windows, name));
+        assert!(refused_as_there(&format!("fatal: '{windows}' already exists\n"), windows, name));
+        for err in [
+            format!("fatal: '{wt}' already exists\nerror: the post-checkout hook failed\n"),
+            format!("fatal: '{wt}-2' already exists\n"),
+            "fatal: a branch named 'kit/nightly-2' already exists\n".to_string(),
+            "fatal: 'kit/nightly' is already used by worktree at '/home/x/elsewhere'\n".to_string(),
+            String::new(),
+        ] {
+            assert!(!refused_as_there(&err, wt, name), "{err:?}");
         }
     }
 
