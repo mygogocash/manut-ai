@@ -11,7 +11,8 @@
 //   only hidden.
 // - A code is on the screen while it lasts and no longer: until the API's end time, and never past the 15 minutes the API gives a
 //   code, whatever this computer's clock makes of that time (`codeEndsAt`). At the end the state becomes `ended` and the code is
-//   dropped, by a timer and, for a window the system slowed or put to sleep, by `check`, which the screen's clock calls.
+//   dropped, by a timer and, for a window the system slowed or put to sleep, by `check`, which `watchCode` calls on every tick of
+//   the screen's clock, on focus and when the page becomes visible.
 // - One request at a time, and a new request drops the code on the screen first: what is shown is only ever the newest answer,
 //   since a new code replaces the last one on the API.
 // - Putting it away (`done`) and leaving the page (`dispose`) drop the code, and an answer still on its way is never shown.
@@ -133,6 +134,35 @@ export class OwnerCodeFlow {
     this.state = next;
     for (const fn of [...this.listeners]) fn();
   }
+}
+
+/** How often the screen looks at a code that is showing, in ms: the line that counts down moves once a second. */
+export const LOOK_EVERY_MS = 1000;
+
+/** What a window and a document give the look: the events it listens to. */
+export interface Listens {
+  addEventListener(type: string, fn: () => void): void;
+  removeEventListener(type: string, fn: () => void): void;
+}
+
+/** Looks at the flow while a code is on the screen: once a second, and when the window comes back to the front (its `focus`, and
+ *  the document's `visibilitychange`), since a window the system slowed or put to sleep may have run the flow's own timer late, or
+ *  not at all. Each look asks the flow to end a code whose time has come, and then has the screen draw again, so the line that counts
+ *  down moves and a code that ended is gone. It is a function of its own, and not inside the screen's hook, so a test can drive it
+ *  with a fake clock and fake events. Returns what stops it, which leaves no timer and no listener behind. */
+export function watchCode(flow: Pick<OwnerCodeFlow, "check">, draw: () => void, win: Listens, doc: Listens): () => void {
+  const look = () => {
+    flow.check();
+    draw();
+  };
+  const id = setInterval(look, LOOK_EVERY_MS);
+  win.addEventListener("focus", look);
+  doc.addEventListener("visibilitychange", look);
+  return () => {
+    clearInterval(id);
+    win.removeEventListener("focus", look);
+    doc.removeEventListener("visibilitychange", look);
+  };
 }
 
 // ---- the words ---------------------------------------------------------------------------------------------------------------------

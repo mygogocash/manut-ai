@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { OWNER_CODE_LIFE_MS } from "../runtime/ownerCode";
 import type { SignInState } from "../runtime/http/session";
-import { codeEndsAt, endsWords, failureWords, leftWords, OwnerCodeFlow, signedInByEmail, type CodeMaker, type OwnerCodeState } from "./ownerCode";
+import { codeEndsAt, endsWords, failureWords, leftWords, OwnerCodeFlow, signedInByEmail, watchCode, type CodeMaker, type OwnerCodeState } from "./ownerCode";
 
 const NOW = Date.UTC(2026, 11, 3, 3, 0, 0);
 const MIN = 60_000;
@@ -290,6 +290,78 @@ describe("a new code, putting it away, and leaving the page", () => {
     s.flow.dispose();
     await showing(s);
     expect(s.flow.get()).toMatchObject({ kind: "showing", code: CODE });
+  });
+});
+
+/** A window or a document that keeps its listeners where a test can reach them. */
+function listening() {
+  const heard = new Map<string, Set<() => void>>();
+  return {
+    addEventListener: (type: string, fn: () => void) => void (heard.get(type) ?? heard.set(type, new Set()).get(type)!).add(fn),
+    removeEventListener: (type: string, fn: () => void) => void heard.get(type)?.delete(fn),
+    fire: (type: string) => [...(heard.get(type) ?? [])].forEach((fn) => fn()),
+    count: () => [...heard.values()].reduce((n, set) => n + set.size, 0),
+  };
+}
+
+describe("the screen's look at a code that is showing", () => {
+  it("looks once a second: the flow is asked to end a code whose time has come, and then the screen draws", async () => {
+    const calls: string[] = [];
+    const stop = watchCode({ check: () => void calls.push("check") }, () => void calls.push("draw"), listening(), listening());
+    await vi.advanceTimersByTimeAsync(999);
+    expect(calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toEqual(["check", "draw"]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toEqual(["check", "draw", "check", "draw", "check", "draw"]);
+    stop();
+  });
+
+  it("ends a code whose time came while the window slept and no timer ran, on its next look", async () => {
+    const s = start();
+    await showing(s);
+    const drawn = vi.fn();
+    const stop = watchCode(s.flow, drawn, listening(), listening());
+    // the clock jumps past the end, and the flow's own timer does not run with it
+    vi.setSystemTime(NOW + LIFE + 30_000);
+    expect(s.flow.get().kind).toBe("showing");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.flow.get()).toEqual({ kind: "ended" });
+    expect(held(s.flow)).not.toMatch(/K7M|9QXA/);
+    expect(drawn).toHaveBeenCalled();
+    stop();
+  });
+
+  it("looks again when the window comes back to the front: on its focus, and when the page becomes visible", () => {
+    const calls: string[] = [];
+    const win = listening();
+    const doc = listening();
+    const stop = watchCode({ check: () => void calls.push("check") }, () => void calls.push("draw"), win, doc);
+    win.fire("focus");
+    expect(calls).toEqual(["check", "draw"]);
+    doc.fire("visibilitychange");
+    expect(calls).toEqual(["check", "draw", "check", "draw"]);
+    // an event it did not ask for is none of its business
+    win.fire("blur");
+    doc.fire("click");
+    expect(calls).toHaveLength(4);
+    stop();
+  });
+
+  it("leaves no timer and no listener behind when it stops, and a later look does nothing", async () => {
+    const calls: string[] = [];
+    const win = listening();
+    const doc = listening();
+    const stop = watchCode({ check: () => void calls.push("check") }, () => void calls.push("draw"), win, doc);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(win.count() + doc.count()).toBe(2);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(win.count() + doc.count()).toBe(0);
+    win.fire("focus");
+    doc.fire("visibilitychange");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls).toEqual([]);
   });
 });
 

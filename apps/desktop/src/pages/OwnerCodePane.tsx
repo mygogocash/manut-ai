@@ -14,7 +14,7 @@
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { t } from "../i18n";
 import { createRuntime, type RuntimeAdapter } from "../runtime";
-import { endsWords, failureWords, leftWords, OwnerCodeFlow, type OwnerCodeState } from "./ownerCode";
+import { endsWords, failureWords, leftWords, OwnerCodeFlow, watchCode, type OwnerCodeState } from "./ownerCode";
 
 export interface OwnerCodeViewProps {
   state: OwnerCodeState;
@@ -112,26 +112,11 @@ async function opened(client: RuntimeAdapter): Promise<void> {
   await Promise.race([client.connect().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 0))]);
 }
 
-/** Draws the screen again once a second while a code is on it, so the clock line counts down, and when the window comes back to the
- *  front, since a window the system slowed or put to sleep may have run the flow's own timer late: each look asks the flow to end a
- *  code whose time has come. */
+/** Looks at the flow and draws the screen again while a code is on it, so the clock line counts down and a code whose time has come is
+ *  ended even where the system ran the flow's own timer late (`watchCode`, which a test drives). */
 function useClock(flow: OwnerCodeFlow, ticking: boolean): void {
   const [, draw] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    if (!ticking) return;
-    const look = () => {
-      flow.check();
-      draw();
-    };
-    const id = setInterval(look, 1000);
-    window.addEventListener("focus", look);
-    document.addEventListener("visibilitychange", look);
-    return () => {
-      clearInterval(id);
-      window.removeEventListener("focus", look);
-      document.removeEventListener("visibilitychange", look);
-    };
-  }, [flow, ticking]);
+  useEffect(() => (ticking ? watchCode(flow, draw, window, document) : undefined), [flow, ticking]);
 }
 
 /** Puts the keyboard where the next thing is when the flow moves and the person was in this section (or nowhere: the button they
