@@ -517,8 +517,9 @@ jobs:
     # its name, so no list of them could be required: the rule would wait forever. This one runs after all of them,
     # always, a cancelled run included, so a cancelled run fails it rather than skipping it (a ruleset reads a skipped
     # check as passed). It fails when any of them failed or was cancelled; a skipped job counts as passed, as in
-    # ci-wait.sh, since it could not see the change. .github/scripts/ci-result.test.mjs runs its script and holds its
-    # `needs` to every other job here.
+    # ci-wait.sh, since it could not see the change, unless What changed answered true for its area: then it never ran
+    # what it should have, and this fails (item 197). .github/scripts/ci-result.test.mjs runs its script, holds its
+    # `needs` to every other job here and its table of areas to the jobs' own conditions.
     # Only a pull request's run into main is named "CI result", the name main's ruleset requires; every other run's is
     # "CI result (not main)". A push run measures what changed, and a run into another branch may leave its jobs to the
     # push run, so neither may stand for main's full run. GitHub starts no run when a pull request's base changes, so a
@@ -539,7 +540,17 @@ jobs:
           EVERY_JOB: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
         run: |
           node -e '
-            const jobs = Object.entries(JSON.parse(process.env.RESULTS));
+            const needs = JSON.parse(process.env.RESULTS);
+            // What changed answered true or false for each area, and each job below waits on one of them. A job skipped
+            // although its area is true never ran what it should have, so it is not the skip of a change it could not
+            // see: it fails here in every run, not only into main (item 197). The test holds this table to the
+            // conditions of the jobs, so a job added without a row here fails the test.
+            const flags = needs.changes?.outputs ?? {};
+            const area = { typecheck: "typecheck", lint: "typecheck", api: "api", web: "web", "web-phones": "phones", desktop: "desktop", packages: "packages", rust: "rust", e2e: "e2e", "e2e-summary": "e2e" };
+            const jobs = Object.entries(needs).map(([job, { result }]) => {
+              const missed = result === "skipped" && flags[area[job]] === "true";
+              return [job, { result: missed ? `skipped although ${area[job]} is true` : result }];
+            });
             const passed = process.env.EVERY_JOB === "true" ? ["success"] : ["success", "skipped"];
             for (const [job, { result }] of jobs) console.log(`${job}: ${result}`);
             const bad = jobs.filter(([, { result }]) => !passed.includes(result));
