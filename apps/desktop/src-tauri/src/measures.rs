@@ -186,6 +186,11 @@ fn read_file(home: &Path) -> Option<Snapshot> {
     (data.v == VERSION).then_some(data)
 }
 
+/// Writes the whole file to a temporary one and renames it over the counters, so the app ending at any moment leaves the old
+/// file or the new one, never half of one. It does not wait for the drive: a command that is not `async` runs on the main
+/// thread, and WebKit tells the main thread that a content process ended, so a sync to disk, which costs milliseconds for a
+/// write that costs a tenth of one, would stall the page at every mark of the start this file is there to time. A power cut can
+/// leave an empty file, which `read_file` takes as not ours, and the counting begins again.
 fn write_file(home: &Path, data: &Snapshot) -> Result<(), String> {
     no_links(home)?;
     fs::create_dir_all(home.join(".manut")).map_err(|e| e.to_string())?;
@@ -198,7 +203,7 @@ fn write_file(home: &Path, data: &Snapshot) -> Result<(), String> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
     let text = serde_json::to_string(data).map_err(|e| e.to_string())?;
-    let written = f.write_all(text.as_bytes()).and_then(|_| f.sync_all());
+    let written = f.write_all(text.as_bytes());
     drop(f);
     if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
@@ -312,15 +317,16 @@ pub fn page_event(measures: &Measures, label: &str, event: PageLoadEvent) {
 
 /// A webview's content process ended. Tauri reloads the webview on its own unless a handler of the app's is set, and the
 /// handler this app sets (`run`, through `Builder::on_web_content_process_terminate`) takes that over for every webview, so
-/// this counts main's and then does what Tauri did: reload, for every webview, whether or not it counted. The reload is
-/// asked for even when the counter is not there, and a reload that fails changes nothing (Tauri only logged it).
+/// this does what Tauri did, reload, for every webview whether or not it counts, and then counts main's end. The reload is
+/// asked for first and even when the counter is not there: the page coming back is the person's, and the count never delays
+/// it. A reload that fails changes nothing (Tauri only logged it), and the end is counted all the same.
 pub fn content_process_ended(measures: Option<&Measures>, label: &str, reload: impl FnOnce() -> tauri::Result<()>) {
+    let _ = reload();
     if label == crate::MAIN {
         if let Some(measures) = measures {
             measures.content_ended();
         }
     }
-    let _ = reload();
 }
 
 /// Registers the page-load hook. A plugin's hook is added to the app's, so nothing that sets one of its own is displaced.
@@ -463,6 +469,24 @@ mod tests {
             Ok(())
         });
         assert!(reloaded);
+    }
+
+    #[test]
+    fn the_reload_is_asked_for_before_the_end_is_counted() {
+        // the page coming back is the person's and the count is the measure's, so the count never delays the reload
+        let dir = home("order");
+        let (_, c) = clock(5);
+        let m = Measures::open(Some(&dir), None, c);
+        let mut ends_when_asked = None;
+        content_process_ended(Some(&m), "main", || {
+            ends_when_asked = Some(launch(&m).ends);
+            // nor is the file touched before the reload is asked for
+            assert_eq!(read_file(&dir).unwrap().launches.last().unwrap().ends, 0);
+            Ok(())
+        });
+        assert_eq!((ends_when_asked, launch(&m).ends), (Some(0), 1));
+        assert_eq!(read_file(&dir).unwrap().launches.last().unwrap().ends, 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -653,6 +677,18 @@ mod tests {
         let src = include_str!("measures.rs");
         let code = src.split("#[cfg(test)]").next().unwrap();
         for word in ["std::net", "TcpStream", "UdpSocket", "reqwest", "ureq", "hyper", "tungstenite", "Command::new", "tauri_plugin_opener", "emit(", "emit_to"] {
+            assert!(!code.contains(word), "measures.rs names {word}");
+        }
+    }
+
+    #[test]
+    fn writing_the_counters_never_waits_for_the_drive() {
+        // The counters are written on the main thread, at every mark of the start they time, and a sync to disk costs
+        // milliseconds for each write (docs/decisions/212-core-measures.md). This reads the code above the tests for one, so a
+        // later change that adds it fails here and has to say why.
+        let src = include_str!("measures.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap();
+        for word in ["sync_all", "sync_data", "F_FULLFSYNC"] {
             assert!(!code.contains(word), "measures.rs names {word}");
         }
     }
