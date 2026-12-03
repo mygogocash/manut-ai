@@ -137,7 +137,8 @@ interface Part {
    *  one whose banner no table followed): not a pass. */
   fault: boolean;
   /** Where in the output the summary stands (a line number), set only by the readers whose lines another runner repeats: mocha's
-   *  and Cypress's. `readTestOutput` uses it to tell the mocha lines inside a Cypress run from a mocha run of its own. */
+   *  and Cypress's, and cargo test's. `readTestOutput` uses it to tell the mocha lines inside a Cypress run from a mocha run of its
+   *  own, and the `test result:` lines inside a nextest run's captured output from a cargo test run of its own. */
   at?: number;
   /** For a Cypress summary, the line where the run it closes began: its `(Run Starting)` banner, else the line after the summary
    *  before it of the same package, else the first line (a banner the tail cut off). */
@@ -166,6 +167,11 @@ function vitest(lines: string[]): Found {
   const parts: Part[] = [];
   const names: string[] = [];
   const wrong = new Map<string, string[]>();
+  // The pane shows a failure by its title, which a file does not make its own (`Cart > checkout` can fail in two files, or in one file under
+  // two projects of a workspace), so each title keeps the places that headed it, the project and the file, and its lines are quoted only when
+  // it has one: what the first place said is no account of the second.
+  const places = new Map<string, Set<string>>();
+  const told: [name: string, message: string[]][] = [];
   // a `Test Files` line comes first; a file that could not run has no test to count, so it fails the run by itself
   let filesFailed = 0;
   const closeFiles = () => {
@@ -196,10 +202,14 @@ function vitest(lines: string[]): Found {
       const at = rest.indexOf(" > ");
       const name = nameOf(at >= 0 ? rest.slice(at + 3) : rest.replace(/\s*\[.*\]\s*$/, ""));
       names.push(name);
-      keep(wrong, name, messageFrom(lines, i + 1, VITEST_FAIL));
+      // the heading's own text up to the title is the place: the project (`|unit| `) and the file
+      const place = at >= 0 ? fail[1].slice(0, fail[1].length - rest.length + at) : fail[1];
+      places.set(name, (places.get(name) ?? new Set()).add(place));
+      told.push([name, messageFrom(lines, i + 1, VITEST_FAIL)]);
     }
   }
   closeFiles();
+  for (const [name, message] of told) if (places.get(name)?.size === 1) keep(wrong, name, message);
   return found(parts, names, wrong);
 }
 
@@ -377,16 +387,27 @@ const GO_OK = /^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?:\s+(.*))?$/;
 const GO_FAIL_PACKAGE = /^FAIL\s+\S+\s+(?:\d+(?:\.\d+)?s|\[(?:build|setup) failed\])/;
 const GO_TEST = /^--- (PASS|FAIL|SKIP): (\S+) \(/;
 const GO_RUN = /^=== (?:RUN|CONT|PAUSE)\s/;
+// the heading `go test -v` prints above the logs of the test that runs, again where the output goes back to a test after another's
+const GO_HEADING = /^=== (?:RUN|CONT|NAME)\s+(\S+)\s*$/;
 
-/** What a failed Go test logged, which `go test` prints indented: under its `--- FAIL:` line, and with -v above it. */
-function goMessage(lines: string[], at: number): string[] {
+/** What a failed Go test logged, which `go test` prints indented. Without -v it is under the test's `--- FAIL:` line, up to the report
+ *  of its first subtest (an indented `--- FAIL:` heading, and under it what that subtest logged, which is not the test's to quote).
+ *  With -v each test's logs are printed as they happen, under a `=== RUN` heading and above its report, so they are read from there,
+ *  but only when the heading just above them names this test: the lines above a parent's report are those of the subtest that ran
+ *  last, and without -v the lines above a report are the report of the test before it. */
+function goMessage(lines: string[], at: number, name: string): string[] {
   const logged = (l: string) => /^[ \t]+\S/.test(l) && !/^\s*(?:--- |=== )/.test(l);
   const below: string[] = [];
-  for (let i = at + 1; i < lines.length && /^[ \t]/.test(lines[i]) && below.length < WRONG_LINES; i++) if (logged(lines[i])) below.push(cut(lines[i].trim()));
+  for (let i = at + 1; i < lines.length && /^[ \t]/.test(lines[i]) && below.length < WRONG_LINES; i++) {
+    if (/^[ \t]+--- /.test(lines[i])) break;
+    if (logged(lines[i])) below.push(cut(lines[i].trim()));
+  }
   if (below.length) return below;
-  const above: string[] = [];
-  for (let i = at - 1; i >= 0 && /^[ \t]+\S/.test(lines[i]) && above.length < WRONG_LINES; i--) if (logged(lines[i])) above.unshift(cut(lines[i].trim()));
-  return above;
+  // a log of several lines has white space where it has a blank one, which is no end of what the test printed
+  let top = at - 1;
+  while (top >= 0 && /^[ \t]/.test(lines[top])) top--;
+  if (top < 0 || GO_HEADING.exec(lines[top])?.[1] !== name) return [];
+  return lines.slice(top + 1, at).filter(logged).map((l) => cut(l.trim())).slice(-WRONG_LINES);
 }
 
 function go(lines: string[]): Found {
@@ -414,7 +435,7 @@ function go(lines: string[]): Found {
       seen[test[1] as keyof typeof seen]++;
       if (test[1] === "FAIL") {
         names.push(nameOf(test[2]));
-        keep(wrong, nameOf(test[2]), goMessage(lines, i));
+        keep(wrong, nameOf(test[2]), goMessage(lines, i, test[2]));
       }
     } else if (GO_RUN.test(line)) verbose = true;
   }
@@ -444,7 +465,7 @@ function cargo(lines: string[]): Found {
     if (r) {
       const passed = num(r[2]);
       const failed = num(r[3]);
-      parts.push(part({ ran: passed + failed > 0, passed, failed, total: passed + failed + num(r[4]), broke: r[1] === "FAILED" }));
+      parts.push(part({ ran: passed + failed > 0, passed, failed, total: passed + failed + num(r[4]), broke: r[1] === "FAILED", at: i }));
       continue;
     }
     const f = CARGO_FAILED.exec(line);
@@ -667,10 +688,22 @@ const UT_INFO = /^(failures|errors|skipped|expected failures|unexpected successe
 /** Python 3.12 puts the method in the dotted path as well: `test_x (tests.test_a.A.test_x)`, where 3.11 and before say `test_x (tests.test_a.A)`. */
 const unittestName = (raw: string): string => nameOf(raw.replace(/^(\S+) \((.*)\.\1\)$/, "$1 ($2)"));
 
+// the sentences Python puts between the blocks of a chained traceback, one for an exception raised `from` another and one for an
+// exception raised while another was being handled; each stands alone on a line with a blank one around it
+const UT_CHAINED = /^(?:The above exception was the direct cause of the following exception|During handling of the above exception, another exception occurred):$/;
+
 /** What unittest printed under the header at line `at`: a rule, then the traceback, indented, whose last line is the error, and a
- *  diff after it. Only the error and what follows it are kept; the `?` lines of a diff point at what differs and hold no value. */
+ *  diff after it. A chained traceback has the cause's block first, then one of the sentences above, and the error raised last, which
+ *  is the test's, in the last block: the report is read from there, up to its own end (the next header's rule, or the rule above
+ *  `Ran`). Only the error and what follows it are kept; the `?` lines of a diff point at what differs and hold no value. */
 function unittestMessage(lines: string[], at: number): string[] {
   let i = at + 1;
+  // the first rule of `-` is the header's own, the next is the end of the last report
+  for (let j = at + 1; j < lines.length; j++) {
+    const line = unprefixed(lines[j]);
+    if (UT_RULE.test(line) || (j > at + 1 && /^-{20,}$/.test(line))) break;
+    if (UT_CHAINED.test(line)) i = j + 1;
+  }
   while (i < lines.length && /^(?:-{20,}$|Traceback \(|\s|$)/.test(unprefixed(lines[i]))) i++;
   return messageFrom(lines, i).filter((l) => !/^\?(?:\s|$)/.test(l));
 }
@@ -718,44 +751,40 @@ function unittest(lines: string[]): Found {
 // for none. A run that was stopped says `The run was canceled` under a dash in place of the mark, with the counts of the specs that
 // ran: it is a run that did not finish, so it is a failure when a test in it failed and is never a pass, and the specs it printed
 // are no run of mocha's. Each spec's own epilogue is mocha's, so the failing tests are named as mocha's are. A run begins with a banner,
-// `(Run Starting)`, and the table is headed `(Run Finished)`: a banner that neither header nor table follows is a run that was cut off
-// (its process ended under a wrapper that went on and exited well), which is never a pass either. Read from Cypress's source
+// `(Run Starting)`, and its verdict is the last row of its table: a banner that no such row follows, before the next banner or the end
+// of the output, is a run that was cut off (its process ended under a wrapper that went on and exited well), which is never a pass
+// either. The `(Run Finished)` header that comes before the table says nothing of the verdict: Cypress prints it with a call of its own
+// and the table in another after it, so the output can stop between them, and a row this reader cannot read is a verdict it cannot name,
+// which a spec's own `2 passing` cannot stand for (a spec that could not run prints no epilogue at all). Read from Cypress's source
 // (packages/server/lib/util/print-run.ts), not from a run of it.
 const CY_TIME = "\\d+ms|(?:\\d+:)?\\d{2}:\\d{2}";
 const CY_COUNTS = `\\s+(?:${CY_TIME})\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s+(\\d+|-)\\s*$`;
 const CY_FOOTER = new RegExp(`^\\s*[✔√✖×]\\s+(All specs passed!|\\d+ of \\d+ failed \\(\\d+%\\))${CY_COUNTS}`);
 const CY_CANCELED = new RegExp(`^\\s*-\\s+(The run was canceled)${CY_COUNTS}`);
-// the banner that begins a run, under a rule of `=` (print-run.ts prints it with `terminal.header`, as `  (Run Starting)`), and the
-// header that comes before the table that ends it, `  (Run Finished)`
+// the banner that begins a run, under a rule of `=` (print-run.ts prints it with `terminal.header`, as `  (Run Starting)`)
 const CY_STARTING = /^\s*\(Run Starting\)\s*$/;
-const CY_FINISHED = /^\s*\(Run Finished\)\s*$/;
 
 function cypress(lines: string[]): Found {
   const parts: Part[] = [];
   const n = (s: string): number => (s === "-" ? 0 : num(s));
   // Each package's run is followed on its own: where it began (the mocha lines from there to its table are its specs, not a run of
-  // mocha's), whether its banner is still open, and whether its `(Run Finished)` header has come. One command's lines have no prefix
-  // and are one package.
-  const runs = new Map<string, { from: number; open: boolean; finished: boolean }>();
+  // mocha's) and whether its banner is still open, with no verdict row after it. One command's lines have no prefix and are one package.
+  const runs = new Map<string, { from: number; open: boolean }>();
   const runOf = (line: string) => {
     const key = prefixOf(line);
-    const run = runs.get(key) ?? { from: 0, open: false, finished: false };
+    const run = runs.get(key) ?? { from: 0, open: false };
     runs.set(key, run);
     return run;
   };
-  // a run began and no table closed it, though it did not say it was done either
+  // a run began and no verdict row closed it
   let cutOff = false;
   for (let i = 0; i < lines.length; i++) {
     const line = unprefixed(lines[i]);
     if (CY_STARTING.test(line)) {
       const run = runOf(lines[i]);
-      // a banner while the run before it of the same package never printed its table or its header: that run was cut off
-      if (run.open && !run.finished) cutOff = true;
-      Object.assign(run, { from: i, open: true, finished: false });
-      continue;
-    }
-    if (CY_FINISHED.test(line)) {
-      runOf(lines[i]).finished = true;
+      // a banner while the run before it of the same package never printed its verdict row: that run was cut off
+      if (run.open) cutOff = true;
+      Object.assign(run, { from: i, open: true });
       continue;
     }
     const m = CY_FOOTER.exec(line) ?? CY_CANCELED.exec(line);
@@ -774,10 +803,10 @@ function cypress(lines: string[]): Found {
     }
     Object.assign(run, { from: i + 1, open: false });
   }
-  for (const run of runs.values()) if (run.open && !run.finished) cutOff = true;
+  for (const run of runs.values()) if (run.open) cutOff = true;
   // A run that was cut off counts no test of its own: the specs it printed before it were cut off are mocha's lines, which stay what
-  // they say (a failing spec is a failure; a passing one is no pass of a run that did not finish). A `(Run Finished)` with no row that
-  // can be read after it is not this: the format may have changed, and the specs' own lines are all there is.
+  // they say (a failing spec is a failure; a passing one is no pass of a run that did not finish). That holds for a run whose
+  // `(Run Finished)` header came and whose row did not, or could not be read, as much as for one with no header: neither has a verdict.
   if (cutOff) parts.push(part({ ran: true, passed: 0, failed: 0, total: 0, fault: true }));
   // The specs' own epilogues are mocha's lines, read by the mocha reader (`readTestOutput` reads them for a command that names
   // Cypress, too): the names of the failing tests and what was wrong with them come from there.
@@ -933,6 +962,8 @@ const NEXTEST_SUMMARY = /^\s*Summary \[\s*\d+(?:\.\d+)?s\] (\d+)(?:\/(\d+))? tes
 const NEXTEST_FAIL = /^\s*(?:FAIL|TIMEOUT|EXEC-FAIL|LEAK-FAIL|SIG[A-Z]+) \[\s*\d+(?:\.\d+)?s\] \(\s*\d+\/\d+\) (\S+) (\S+)\s*$/;
 // the lines that end one test's output: the next test's status, the rule above the summary, and the note that the run is stopping
 const NEXTEST_STOP = /^\s*(?:Cancelling|Killing)\b|^\s*[A-Z][A-Z0-9-]*(?: \d+(?:\/\d+)?)? \[/;
+// the heading above what a test printed to stderr: `  stderr ───` as nextest prints it, and `── stderr ──` with `--no-output-indent`
+const NEXTEST_STDERR = /^(?:\s*stderr ───|── stderr ──)\s*$/;
 
 function nextest(lines: string[]): Found {
   const parts: Part[] = [];
@@ -971,7 +1002,7 @@ function nextest(lines: string[]): Found {
       if (!lines[j].startsWith(key)) continue;
       const next = lines[j].slice(key.length);
       if (NEXTEST_STOP.test(next) || /^[─]{5,}\s*$/.test(next)) break;
-      if (/^\s*stderr ───\s*$/.test(next)) {
+      if (NEXTEST_STDERR.test(next)) {
         told.push([name, messageFrom(lines, j + 1, NEXTEST_STOP, key).filter((l) => !PANICKED.test(l))]);
         break;
       }
@@ -987,9 +1018,8 @@ const PARSERS: Record<Runner, (lines: string[]) => Found> = { vitest, jest, node
  *  reading of the whole output counts those tests a second time. `read` is lightened of the mocha parts that stand inside a
  *  Cypress run and no other: a mocha run before the banner or after the table (`cypress run && mocha`, or `mocha; cypress run`,
  *  whose last status is Cypress's) is a run of its own, and a failure in it is a failure of the output, and so is a mocha run of
- *  another package whose lines `pnpm --stream` printed between them (`lines` say whose each line is). (Nextest prints each
- *  failing test's `test result:` too, but indented, where cargo test's reader looks at the start of a line only, so it needs no
- *  such care.) */
+ *  another package whose lines `pnpm --stream` printed between them (`lines` say whose each line is). (Nextest's captured
+ *  `test result:` lines have the same care, in `withoutNextestOutput`.) */
 function withoutCypressSpecs(read: Map<Runner, Found>, lines: string[]): void {
   const cy = read.get("cypress");
   const mo = read.get("mocha");
@@ -1001,6 +1031,34 @@ function withoutCypressSpecs(read: Map<Runner, Found>, lines: string[]): void {
     return cy.parts.some((c) => c.from !== undefined && c.at !== undefined && at >= c.from && at < c.at && prefixOf(lines[c.at]) === key);
   };
   read.set("mocha", { ...mo, parts: mo.parts.filter((p) => !inside(p)) });
+}
+
+// the line that begins a nextest run, and the status line of one of its tests (`PASS [   0.006s] (1/2) binary name`)
+const NEXTEST_STARTING = /^\s*Starting \d+ tests? across \d+ binar/;
+const NEXTEST_STATUS = /^\s*[A-Z][A-Z0-9-]*(?: \d+(?:\/\d+)?)? \[\s*\d+(?:\.\d+)?s\] \(\s*\d+\/\d+\)/;
+
+/** Nextest runs each test as a process of its own and prints what the process printed under the test's status line, among it the
+ *  test binary's `running 1 test` and its `test result: FAILED. 0 passed; 1 failed; ...`: indented by default, and at the margin
+ *  with `--no-output-indent` (or `--no-capture`, where it comes live), which is where cargo test's reader looks, so a run's tests
+ *  would be counted again as a run of cargo's. `read` is lightened of the cargo summaries that stand inside a nextest run, from its
+ *  `Starting` line (its first status line when the tail cut that off) to its Summary, and no other: a `cargo test --doc` before the
+ *  run or after it is a run of its own. The status lines printed again after the Summary do not begin a run. */
+function withoutNextestOutput(read: Map<Runner, Found>, lines: string[]): void {
+  const cargoRead = read.get("cargo");
+  if (!cargoRead?.parts.length) return;
+  let inside = false;
+  let summarized = false;
+  const within = lines.map((line) => {
+    if (NEXTEST_STARTING.test(line)) {
+      inside = true;
+      summarized = false;
+    } else if (NEXTEST_SUMMARY.test(line)) {
+      inside = false;
+      summarized = true;
+    } else if (!inside && !summarized && NEXTEST_STATUS.test(line)) inside = true;
+    return inside;
+  });
+  read.set("cargo", { ...cargoRead, parts: cargoRead.parts.filter((p) => p.at === undefined || !within[p.at]) });
 }
 
 // ---- an output as one reading -------------------------------------------------------------------------------------
@@ -1019,6 +1077,7 @@ export function readTestOutput(output: string | undefined, opts: { ok?: boolean;
   const runners: Runner[] = opts.runner === "cypress" ? ["cypress", "mocha"] : opts.runner ? [opts.runner] : (Object.keys(PARSERS) as Runner[]);
   const read = new Map(runners.map((r) => [r, PARSERS[r](lines)] as const));
   withoutCypressSpecs(read, lines);
+  withoutNextestOutput(read, lines);
   const specs = read.get("mocha");
   if (opts.runner === "cypress" && specs) {
     // A spec that failed is a failure of the run, whether the run was cut off or its table could not be read; a spec that passed is

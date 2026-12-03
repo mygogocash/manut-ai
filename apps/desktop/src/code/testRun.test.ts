@@ -761,6 +761,21 @@ describe("a test run's output", () => {
       expect(read("python312-fail")).toEqual({ kind: "failed", failed: 1, total: 3, names: [name], wrong: [{ name, lines: ["AssertionError: '59.00' != '590.00'", "- 59.00", "+ 590.00"] }] });
     });
 
+    it("reads a chained traceback as the last exception with its diff, and not the cause's, whichever sentence chains them", () => {
+      // a real run: one test raised `from` a cause, one raised while it handled another exception, and one failed plainly
+      const r = read("python312-chained-fail");
+      expect(r).toMatchObject({ kind: "failed", failed: 3, total: 3 });
+      const linesOf = (title: string) => (r.kind === "failed" ? r.wrong?.find((w) => w.name.startsWith(`${title} (`))?.lines : undefined);
+      expect(linesOf("test_a_cause_is_chained")).toEqual(["ValueError: invalid order"]);
+      expect(linesOf("test_one_is_handled_while_another_comes")).toEqual(["AssertionError: 590 != 59"]);
+      expect(linesOf("test_a_plain_failure")).toEqual(["AssertionError: '59.00' != '590.00'", "- 59.00", "+ 590.00"]);
+      // each report is read to its own end: the plain failure between two chained ones is not given the last chain's exception
+      expect(r.kind === "failed" ? r.wrong?.map((w) => w.name.split(" ")[0]) : []).toEqual(["test_a_cause_is_chained", "test_a_plain_failure", "test_one_is_handled_while_another_comes"]);
+      // under pnpm's package prefix on each line it reads the same
+      const prefixed = fixture("python312-chained-fail").split("\n").map((l) => `apps/api test: ${l}`).join("\n");
+      expect(readTestOutput(prefixed)).toEqual(r);
+    });
+
     it("says `NO TESTS RAN` where 3.11 and before say OK, and a run of skipped tests ran none", () => {
       expect(read("python312-no-tests")).toEqual({ kind: "unknown", why: "no_tests" });
       expect(read("python312-skipped")).toEqual({ kind: "unknown", why: "no_tests" });
@@ -1110,6 +1125,65 @@ describe("a test run's output", () => {
       for (const name of ["cargo-pass", "cargo-fail", "cargo-nofailfast"]) expect(readTestOutput(fixture(name), { runner: "nextest" }), name).toEqual({ kind: "unknown", why: "no_summary" });
       expect(readTestOutput(fixture("nextest-fail"), { runner: "cargo" })).toEqual({ kind: "unknown", why: "no_summary" });
     });
+
+    // Real runs (0.9.152) of the project of the other samples. `--no-output-indent` puts what each failing test printed at the margin, under
+    // `── stdout ──` and `── stderr ──`; `--no-capture` prints it as the test runs, above the test's status line. Either way the test
+    // binary's own `test result: FAILED. 0 passed; 1 failed; ...` stands where cargo test's reader looks, once for each test.
+    const QR = "tests::locks_the_amount_into_the_qr";
+    const PANIC = ["assertion `left == right` failed", 'left: "59.00"', 'right: "590.00"'];
+
+    it("counts a run once when what its tests printed is not indented, or not captured, and so stands at the margin with its own summary", () => {
+      const flat = readTestOutput(fixture("nextest-fail-no-output-indent"));
+      expect(flat).toEqual({
+        kind: "failed",
+        failed: 3,
+        total: 6,
+        names: [QR, "fails_at_once", "passes_on_the_second_try"],
+        wrong: [
+          { name: QR, lines: PANIC },
+          { name: "fails_at_once", lines: PANIC },
+          { name: "passes_on_the_second_try", lines: ["first attempt"] },
+        ],
+      });
+      // the same with the runner named, as the lane has it for `cargo nextest run`
+      expect(readTestOutput(fixture("nextest-fail-no-output-indent"), { runner: "nextest" })).toEqual(flat);
+      // the run was stopped at its first failure, with 4 of its 6 tests not run: 1 failed of the 6 it chose
+      expect(readTestOutput(fixture("nextest-fail-no-capture"))).toEqual({ kind: "failed", failed: 1, total: 6, names: [QR] });
+      expect(readTestOutput(fixture("nextest-fail-no-capture"), { runner: "nextest" })).toEqual({ kind: "failed", failed: 1, total: 6, names: [QR] });
+    });
+
+    it("counts a run once when the tail the shell kept begins after its Starting line, and what its tests printed stands at the margin", () => {
+      const whole = fixture("nextest-fail-no-output-indent");
+      // the shell keeps the end of a long output: here it begins at the first test's status line, which is the first thing it knows the run by
+      const tail = whole.slice(whole.indexOf("        PASS ["));
+      expect(tail).not.toContain("Starting");
+      expect(tail).toContain("test result: FAILED");
+      expect(readTestOutput(tail)).toEqual(readTestOutput(whole));
+    });
+
+    it("quotes the panic under `── stderr ──` as it quotes the one under `stderr ───`", () => {
+      expect(readTestOutput(fixture("nextest-fail-no-output-indent"), { runner: "nextest" })).toMatchObject({ wrong: [{ name: QR, lines: PANIC }, { name: "fails_at_once", lines: PANIC }, { name: "passes_on_the_second_try", lines: ["first attempt"] }] });
+      expect(readTestOutput(fixture("nextest-fail"), { runner: "nextest" })).toMatchObject({ wrong: [{ name: QR, lines: PANIC }] });
+    });
+
+    it("still counts a cargo test run beside a nextest run, before it or after it, as a run of its own", () => {
+      const pass = fixture("cargo-pass");
+      const cargoFail = fixture("cargo-fail");
+      // cargo's passing run counts 3 tests (one of them ignored), its failing one 3 (one ignored too)
+      expect(readTestOutput(cargoFail)).toMatchObject({ kind: "failed", failed: 1, total: 3 });
+      for (const [name, failed, total] of [["nextest-fail", 1, 2], ["nextest-fail-no-output-indent", 3, 6], ["nextest-fail-no-capture", 1, 6]] as const) {
+        const report = fixture(name);
+        expect(readTestOutput(`${pass}\n${report}`), name).toMatchObject({ kind: "failed", failed, total: total + 3 });
+        expect(readTestOutput(`${report}\n${pass}`), name).toMatchObject({ kind: "failed", failed, total: total + 3 });
+        expect(readTestOutput(`${pass}\n${report}\n${pass}`), name).toMatchObject({ kind: "failed", failed, total: total + 6 });
+        // a run of cargo's that failed is a failure of its own, whichever side of the report it stands on
+        expect(readTestOutput(`${cargoFail}\n${report}`), name).toMatchObject({ kind: "failed", failed: failed + 1, total: total + 3 });
+        expect(readTestOutput(`${report}\n${cargoFail}`), name).toMatchObject({ kind: "failed", failed: failed + 1, total: total + 3 });
+      }
+      // a nextest run that passed does not take a cargo failure away, and cargo's pass does not make a failed nextest run one
+      expect(readTestOutput(`${fixture("nextest-pass")}\n${cargoFail}`)).toMatchObject({ kind: "failed", failed: 1, total: 5 });
+      expect(readTestOutput(`${pass}\n${fixture("nextest-pass")}`)).toEqual({ kind: "passed", passed: 4 });
+    });
   });
 
   // Cypress was not run. These are built from the code that prints them (packages/server/lib/util/print-run.ts in cypress-io/cypress,
@@ -1246,6 +1320,11 @@ describe("a test run's output", () => {
 
     /** A run that was cut off: its banner and what the specs that ran printed, and neither the `(Run Finished)` header nor the table. */
     const cyCutOff = (epilogue: string): string => `${CY_BANNER}${epilogue}`;
+    /**
+     * A run whose output stopped between the header and the table: print-run.ts prints `(Run Finished)` with a call of its own and the
+     * table with the verdict in one call after it, so the header comes first and is no verdict.
+     */
+    const cyHeaderOnly = (epilogue: string): string => `${CY_BANNER}${epilogue}${text("", "  (Run Finished)", "", "")}`;
 
     it("never reads a run whose banner no table followed as a pass, whatever its specs printed, with the runner named or not", () => {
       // a wrapper that handles the process's end and goes on can exit well, so the command's own status is no help
@@ -1275,10 +1354,36 @@ describe("a test run's output", () => {
       expect(readTestOutput(`${cyRun(cyEpilogue(3), cyPassed(3))}${cut}`)).toEqual({ kind: "unknown", why: "errors" });
     });
 
-    it("keeps reading a run whose `(Run Finished)` header came but whose row it cannot read as it did, by the specs' own lines", () => {
-      // Cypress was not run for these tests: a row in a layout it may print some day is no reason to call the run one that was cut off
+    it("never reads a run whose `(Run Finished)` header came but whose table did not as a pass, as it does not one cut off before the header", () => {
+      // The header is no verdict: the table that holds it is printed after the header, in one call. Output that stops between them under a
+      // wrapper that exits well has a spec's `2 passing` and nothing that says the run was whole, and a spec that could not run prints no
+      // epilogue to say so.
+      const stopped = cyHeaderOnly(cyEpilogue(2));
+      for (const runner of [undefined, "cypress"] as const) {
+        expect(readTestOutput(stopped, { runner }), String(runner)).toEqual({ kind: "unknown", why: "errors" });
+        expect(readTestOutput(stopped, { runner, ok: true }), String(runner)).toEqual({ kind: "unknown", why: "errors" });
+      }
+      // a spec that failed before the output stopped is still a failure of the run, which its epilogue names
+      const name = "promptpay > locks the amount into the QR";
+      expect(readTestOutput(cyHeaderOnly(CY_EPILOGUE_FAIL))).toMatchObject({ kind: "failed", failed: 1, total: 2, names: [name] });
+      expect(readTestOutput(cyHeaderOnly(CY_EPILOGUE_FAIL), { runner: "cypress" })).toMatchObject({ kind: "failed", failed: 1, total: 2, names: [name] });
+      // a mocha run of its own beside it counts as it does beside a run cut off before the header: one that passed is no pass of the
+      // whole, one that failed fails it
+      expect(readTestOutput(`${MOCHA_PASS}${stopped}`)).toEqual({ kind: "unknown", why: "errors" });
+      expect(readTestOutput(`${stopped}${MOCHA_PASS}`)).toEqual({ kind: "unknown", why: "errors" });
+      expect(readTestOutput(`${MOCHA_FAIL}${stopped}`)).toMatchObject({ kind: "failed", failed: 2, total: 6 });
+      expect(readTestOutput(`${stopped}${MOCHA_FAIL}`)).toMatchObject({ kind: "failed", failed: 2, total: 6 });
+      // and one that stopped there before another run began is no pass of the whole either, whichever came first
+      expect(readTestOutput(`${stopped}${cyRun(cyEpilogue(3), cyPassed(3))}`)).toEqual({ kind: "unknown", why: "errors" });
+      expect(readTestOutput(`${cyRun(cyEpilogue(3), cyPassed(3))}${stopped}`)).toEqual({ kind: "unknown", why: "errors" });
+    });
+
+    it("does not read a run whose `(Run Finished)` header came but whose row it cannot read as a pass by the specs' own lines", () => {
+      // Cypress was not run for these tests. A row in a layout it may print some day is a verdict this reader cannot read, and the specs'
+      // own lines cannot stand for it (a spec that could not run has none), so Not confirmed is the reading that cannot be wrong
       const drift = `${CY_BANNER}${cyEpilogue(2)}${cyTable("    ok  every spec passed                        00:02        2        2        -        -        -  ")}`;
-      expect(readTestOutput(drift)).toEqual({ kind: "passed", passed: 2 });
+      expect(readTestOutput(drift)).toEqual({ kind: "unknown", why: "errors" });
+      expect(readTestOutput(drift, { ok: true })).toEqual({ kind: "unknown", why: "errors" });
     });
 
     describe("under pnpm --stream, which mixes the lines of the packages that run at once", () => {
@@ -1300,6 +1405,8 @@ describe("a test run's output", () => {
       it("follows each package's run on its own: two that run at once are both whole, and one that was cut off is not made whole by another's table", () => {
         expect(readTestOutput(among(e2e, prefixed("apps/web", cyRun(cyEpilogue(3), cyPassed(3))), epilogueAt))).toEqual({ kind: "passed", passed: 5 });
         expect(readTestOutput(among(e2e, prefixed("apps/web", cyCutOff(cyEpilogue(3))), epilogueAt))).toEqual({ kind: "unknown", why: "errors" });
+        // nor by a header with no table after it: another package's table is no verdict of this one's run
+        expect(readTestOutput(among(e2e, prefixed("apps/web", cyHeaderOnly(cyEpilogue(3))), epilogueAt))).toEqual({ kind: "unknown", why: "errors" });
       });
 
       it("counts the failure of a package whose mocha counts stand on either side of a spec's epilogue as that package's, not the spec's", () => {
@@ -1336,10 +1443,10 @@ describe("a test run's output", () => {
       it("reads a failing spec in a tail that lost its banner as a failure, and a passing one as nothing, whether a table follows or not", () => {
         expect(readTestOutput(CY_EPILOGUE_FAIL, { runner: "cypress" })).toMatchObject({ kind: "failed", failed: 1, total: 2, names: [name] });
         expect(readTestOutput(cyEpilogue(2), { runner: "cypress" })).toEqual({ kind: "unknown", why: "no_summary" });
-        // a `(Run Finished)` header whose row cannot be read is not a run that was cut off, and its failing spec still fails it
+        // a `(Run Finished)` header whose row cannot be read is no verdict: its failing spec still fails it, and its passing one confirms nothing
         const drift = (epilogue: string) => `${CY_BANNER}${epilogue}${cyTable("    ok  every spec passed                        00:02        2        2        -        -        -  ")}`;
         expect(readTestOutput(drift(CY_EPILOGUE_FAIL), { runner: "cypress" })).toMatchObject({ kind: "failed", failed: 1, names: [name] });
-        expect(readTestOutput(drift(cyEpilogue(2)), { runner: "cypress" })).toEqual({ kind: "unknown", why: "no_summary" });
+        expect(readTestOutput(drift(cyEpilogue(2)), { runner: "cypress" })).toEqual({ kind: "unknown", why: "errors" });
       });
 
       it("never lets a spec that passed in a run that did not finish stand for a pass, beside a run that did", () => {
@@ -1381,6 +1488,29 @@ describe("a test run's output", () => {
       expect(first(read("pytest-fail"))).toEqual(["AssertionError: assert '59.00' == '590.00'", "- 590.00", "+ 59.00"]);
     });
 
+    it("gives a vitest title that two files or two projects share no lines, since what one said is no account of the other", () => {
+      // The pane shows the title and not the file, so a title two files fail cannot carry the assertion of the one that printed first
+      const said = (got: string) => [`AssertionError: expected '${got}' to be '590.00'`, "", " ❯ src/cart.test.ts:9:21", ""];
+      const totals = [" Test Files  2 failed (2)", "      Tests  2 failed (2)", ""];
+      const files = text(" FAIL  src/a.test.ts > Cart > checkout", ...said("59.00"), " FAIL  src/b.test.ts > Cart > checkout", ...said("0.00"), ...totals);
+      const both = readTestOutput(files);
+      expect(both).toMatchObject({ kind: "failed", failed: 2, total: 2, names: ["Cart > checkout"] });
+      expect(both).not.toHaveProperty("wrong");
+      // the same file in two projects of a workspace is two places too
+      const projects = text(" FAIL  |unit| src/a.test.ts > Cart > checkout", ...said("59.00"), " FAIL  |node| src/a.test.ts > Cart > checkout", ...said("0.00"), ...totals);
+      expect(readTestOutput(projects)).toMatchObject({ kind: "failed", failed: 2, names: ["Cart > checkout"] });
+      expect(readTestOutput(projects)).not.toHaveProperty("wrong");
+      // a title only one file failed has its lines, whatever another file's other title says
+      const own = readTestOutput(text(" FAIL  src/a.test.ts > Cart > checkout", ...said("59.00"), " FAIL  src/b.test.ts > Cart > refund", ...said("0.00"), ...totals));
+      expect(own.kind === "failed" ? own.wrong : []).toEqual([
+        { name: "Cart > checkout", lines: ["AssertionError: expected '59.00' to be '590.00'"] },
+        { name: "Cart > refund", lines: ["AssertionError: expected '0.00' to be '590.00'"] },
+      ]);
+      // one place that is headed twice (the report printed again) is one place: its lines are kept
+      const again = readTestOutput(text(" FAIL  src/a.test.ts > Cart > checkout", ...said("59.00"), " FAIL  src/a.test.ts > Cart > checkout", ...said("59.00"), ...totals));
+      expect(again.kind === "failed" ? again.wrong : []).toEqual([{ name: "Cart > checkout", lines: ["AssertionError: expected '59.00' to be '590.00'"] }]);
+    });
+
     it("gives a method the lines under its own class's heading, and a name two files share none, not the other test's", () => {
       // a real run (pytest 8.4.2): `TestPromptPay.test_locks` and `TestCheckout.test_locks` fail, and so does `test_same` in each of two files,
       // which pytest heads alike
@@ -1417,6 +1547,33 @@ describe("a test run's output", () => {
     it("takes what Go logged, under the test's `--- FAIL:` line without -v and above it with -v", () => {
       expect(first(read("go-fail"))).toEqual(['promptpay_test.go:14: expected "590.00", got "59.00"']);
       expect(first(read("go-fail-verbose"))).toEqual(['promptpay_test.go:14: expected "590.00", got "59.00"']);
+    });
+
+    it("gives a Go test none of what its subtests logged, as go test prints them without -v or with it, and keeps what the test logged itself", () => {
+      const end = ["FAIL", "FAIL\texample.com/shop\t0.004s", "FAIL", ""];
+      // without -v the parent's report holds each subtest's heading, indented, and what that subtest logged under it
+      const nested = text("--- FAIL: TestCart (0.00s)", "    --- FAIL: TestCart/refund (0.00s)", "        cart_test.go:20: refund wrong", "    --- FAIL: TestCart/checkout (0.00s)", "        cart_test.go:30: checkout wrong", ...end);
+      const r = readTestOutput(nested);
+      expect(r).toMatchObject({ kind: "failed", failed: 1, names: ["TestCart"] });
+      expect(r).not.toHaveProperty("wrong");
+      // what the parent logged before its first subtest's report is its own, and is kept up to that report
+      const own = text("--- FAIL: TestCart (0.00s)", "    cart_test.go:10: the cart was built from 2 items", "    --- FAIL: TestCart/refund (0.00s)", "        cart_test.go:20: refund wrong", ...end);
+      expect(first(readTestOutput(own))).toEqual(["cart_test.go:10: the cart was built from 2 items"]);
+      // with -v the logs were printed as they happened, under the heading of the test that ran, and the last of them are the subtest's that ran last
+      const verbose = text("=== RUN   TestCart", "=== RUN   TestCart/refund", "    cart_test.go:20: refund wrong", "=== RUN   TestCart/checkout", "    cart_test.go:30: checkout wrong", "--- FAIL: TestCart (0.00s)", "    --- FAIL: TestCart/refund (0.00s)", "    --- FAIL: TestCart/checkout (0.00s)", ...end);
+      expect(readTestOutput(verbose)).toMatchObject({ kind: "failed", names: ["TestCart"] });
+      expect(readTestOutput(verbose)).not.toHaveProperty("wrong");
+      // and a parent that logged after its subtests ran has that, under the heading go test prints where the output goes back to it
+      const after = text("=== RUN   TestCart", "=== RUN   TestCart/checkout", "    cart_test.go:30: checkout wrong", "=== NAME  TestCart", "    cart_test.go:35: the cart ended with 0 items", "--- FAIL: TestCart (0.00s)", "    --- FAIL: TestCart/checkout (0.00s)", ...end);
+      expect(first(readTestOutput(after))).toEqual(["cart_test.go:35: the cart ended with 0 items"]);
+    });
+
+    it("gives a Go test that logged nothing none of what the report above it holds", () => {
+      // without -v the lines above a `--- FAIL:` line are the report of the test before it
+      const quiet = text("--- FAIL: TestA (0.00s)", "    a_test.go:5: boom", "--- FAIL: TestB (0.00s)", "FAIL", "FAIL\texample.com/shop\t0.004s", "FAIL", "");
+      const r = readTestOutput(quiet);
+      expect(r).toMatchObject({ kind: "failed", failed: 2, names: ["TestA", "TestB"] });
+      expect(r.kind === "failed" ? r.wrong : []).toEqual([{ name: "TestA", lines: ["a_test.go:5: boom"] }]);
     });
 
     it("takes the lines under the heading of the same test above Playwright's summary", () => {

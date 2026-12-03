@@ -1008,8 +1008,10 @@ impl Acp {
         self.turn = false;
         // a Deny whose call never reported an end belongs to no later call, but it is still its own call's: the step it refused
         // ends declined with the turn, as it would have when the agent reported its end, or the page would read it as a test
-        // run with nothing to read and put Not confirmed in place of the result the lane had
-        let denied = std::mem::take(&mut self.denied);
+        // run with nothing to read and put Not confirmed in place of the result the lane had. A card still open as the turn ends
+        // was never answered, so nothing allowed its call either, and its step is told the same
+        let mut denied = std::mem::take(&mut self.denied);
+        denied.extend(self.pending.values().filter(|a| !a.call.is_empty()).map(|a| a.call.clone()));
         // a step still open when the turn ends ended with it
         for (id, tool) in self.tools.drain() {
             if tool.shown {
@@ -1029,6 +1031,26 @@ impl Acp {
             f["error"] = Value::String(e);
         }
         emit(st, ev("turn.end", f));
+    }
+
+    /// Answer permission request `rpc_id` `cancelled`, as ACP has a client answer one the turn's cancel or a refusal to ask took
+    /// away. A request answered so was never allowed, so its call never ran as far as manut can say, as for a Deny: `call` is
+    /// remembered, and a command's end that comes after it, whenever and however the agent reports it (an agent can call it
+    /// `completed` between the Stop and its answer to the prompt), is a failed step that is no test run and no pull request.
+    fn cancel_request(&mut self, st: &mut Step, rpc_id: Value, call: &str) {
+        out(st, json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
+        if !call.is_empty() {
+            self.denied.insert(call.to_string());
+        }
+    }
+
+    /// Every open card is answered `cancelled` and expires (a Stop, an agent that left its asking mode, a notice that its asks
+    /// were turned off).
+    fn cancel_asks(&mut self, st: &mut Step) {
+        for (rid, a) in std::mem::take(&mut self.pending) {
+            self.cancel_request(st, a.rpc_id, &a.call);
+            emit(st, ev("prompt.expired", json!({"request_id": rid, "reason": "cancelled"})));
+        }
     }
 
     /// `configOptions` from new/load/resume/set_config_option or a `config_option_update`: the session's mode (for a
@@ -1092,10 +1114,7 @@ impl Acp {
             None => self.call(st, Call::Mode, "session/set_mode", json!({"sessionId": sid, "modeId": to})),
         };
         if self.turn && self.prompt_id.is_some() {
-            for (rid, a) in self.pending.drain() {
-                out(st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
-                emit(st, ev("prompt.expired", json!({"request_id": rid, "reason": "cancelled"})));
-            }
+            self.cancel_asks(st);
             out(st, json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}));
         }
     }
@@ -1151,10 +1170,7 @@ impl Acp {
         self.mode_refused = true;
         self.mode_from = mode.to_string();
         if let Some(sid) = self.session.clone().filter(|_| self.turn && self.prompt_id.is_some()) {
-            for (rid, a) in self.pending.drain() {
-                out(st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
-                emit(st, ev("prompt.expired", json!({"request_id": rid, "reason": "cancelled"})));
-            }
+            self.cancel_asks(st);
             out(st, json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}));
         }
         emit(st, ev("session.note", json!({"kind": "asks_mode", "agent": self.agent.label, "mode": mode, "to": "", "ok": false})));
@@ -1396,7 +1412,8 @@ impl Acp {
         }
         // a turn being stopped because the agent left its asking mode takes no new card
         if self.mode_pending || self.mode_refused {
-            out(st, json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
+            let call = p.get("toolCall").map(|t| s(t, "toolCallId")).unwrap_or_default();
+            self.cancel_request(st, rpc_id, &call);
             return;
         }
         let options: Vec<&Value> = p.get("options").and_then(Value::as_array).into_iter().flatten().collect();
@@ -1425,7 +1442,7 @@ impl Acp {
         }
         if choices.is_empty() {
             // nothing manut can offer honestly (only "always"): refuse rather than leave the agent waiting
-            out(st, json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
+            self.cancel_request(st, rpc_id, &s(&tc, "toolCallId"));
             return;
         }
         let title = s(&tc, "title");
@@ -1676,10 +1693,7 @@ impl Adapter for Acp {
                     return Err("nothing is running".into());
                 }
                 // an open card is answered `cancelled` and expires; the turn ends when the prompt answers
-                for (rid, a) in self.pending.drain() {
-                    out(&mut st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
-                    emit(&mut st, ev("prompt.expired", json!({"request_id": rid, "reason": "cancelled"})));
-                }
+                self.cancel_asks(&mut st);
                 match self.session.clone() {
                     Some(sid) if self.prompt_id.is_some() => out(&mut st, json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}})),
                     // the message still waits for the conversation: it is never sent
@@ -2231,6 +2245,90 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!((s(end, "tool_id"), end.get("declined").is_none()), ("c2".to_string(), true));
     }
 
+    /// A request that Stop answered `cancelled` was never allowed, so its command never ran, as for a Deny: an agent that reports the
+    /// call `completed` after the Stop and before it answers the prompt is the agent's word against the answer manut sent it, and so
+    /// is a call still open when the turn closes. Its end is a failed step that never ran, which is no test run and no pull request
+    /// (`declined` keeps it from replacing the lane's result and from starting a Tasks lookup). A card still open when the agent's
+    /// own turn ends is the same: nothing allowed it.
+    #[test]
+    fn a_command_call_whose_request_stop_cancelled_ends_declined_whatever_the_agent_reports_after() {
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute", "rawInput": {"command": "pnpm test"}}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}});
+        let printed = "      Tests  14 passed (14)\n";
+        let report = |status: &str| json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": status, "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}});
+        // [what the person did with the card, how the call ends after it]
+        for (how, then) in [("stop", "completed"), ("stop", "failed"), ("stop", "the turn ends"), ("nothing", "the turn ends")] {
+            let mut a = opencode_turn();
+            let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+            assert_eq!(of(&a.on_line(&ask.to_string()).events, "approval.request").len(), 1, "{how} {then}");
+            if how == "stop" {
+                events.extend(a.on_input(Input::Interrupt).unwrap().events);
+            }
+            let prompt = a.prompt_id.unwrap();
+            match then {
+                "the turn ends" => events.extend(a.on_line(&json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": if how == "stop" { "cancelled" } else { "end_turn" }}}).to_string()).events),
+                status => events.extend(a.on_line(&opencode_update(report(status))).events),
+            }
+            // the call's own end, whether its report or the turn's close made it
+            let ends: Vec<&Value> = of(&events, "tool.end").into_iter().filter(|e| s(e, "tool_id") == "c1").collect();
+            assert_eq!(ends.len(), 1, "{how} {then}");
+            assert_eq!((ends[0]["ok"].clone(), ends[0].get("declined").is_some()), (json!(false), true), "{how} {then}");
+            // nothing it printed is kept: it is no output of a command that ran
+            assert!(ends[0].get("output").is_none(), "{how} {then}");
+        }
+    }
+
+    /// The same for a card that expired because the agent left its asking mode (a Grok that went to plan mode), for one that expired
+    /// because Grok said its asks were turned off, and for a request that came while the switch back was on its way, which is
+    /// answered `cancelled` at once and never shown.
+    #[test]
+    fn a_command_call_whose_request_a_mode_switch_cancelled_ends_declined_whatever_the_agent_reports_after() {
+        let printed = "      Tests  14 passed (14)\n";
+        let call = |id: &str| grok_update(json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Run a terminal command", "status": "pending", "rawInput": {"command": "pnpm test"}, "_meta": {"x.ai/tool": {"name": "bash"}}}));
+        let ask = |rpc: u64, id: &str| json!({"jsonrpc": "2.0", "id": rpc, "method": "session/request_permission", "params": {"sessionId": "g1", "toolCall": {"toolCallId": id, "title": "Run a terminal command", "rawInput": {"command": "pnpm test"}, "_meta": {"x.ai/tool": {"name": "bash"}}}, "options": [{"optionId": "allow_once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject_once", "kind": "reject_once", "name": "Reject once"}]}}).to_string();
+        let done = |id: &str| grok_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}}));
+        let mut a = grok_opened("default");
+        a.on_input(Input::send("hi")).unwrap();
+        a.on_line(&call("t1"));
+        assert_eq!(of(&a.on_line(&ask(5, "t1")).events, "approval.request").len(), 1);
+        // the agent reports plan mode: its card expires, and `default` is asked for
+        assert_eq!(of(&a.on_line(&grok_update(json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"}))).events, "prompt.expired").len(), 1);
+        // a second request comes before the switch is confirmed: cancelled at once, no card
+        a.on_line(&call("t2"));
+        let st = a.on_line(&ask(6, "t2"));
+        assert!(of(&st.events, "approval.request").is_empty());
+        assert_eq!(written(&st)[0]["result"]["outcome"]["outcome"], "cancelled");
+        // both calls complete anyway, with a passing run
+        for id in ["t1", "t2"] {
+            let ends = a.on_line(&done(id)).events;
+            let end = of(&ends, "tool.end")[0];
+            assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(false), true, true), "{id}");
+        }
+        // Grok's notice that its asks were turned off cancels an open card the same way
+        let mut a = grok_opened("default");
+        a.on_input(Input::send("hi")).unwrap();
+        a.on_line(&call("t3"));
+        assert_eq!(of(&a.on_line(&ask(7, "t3")).events, "approval.request").len(), 1);
+        a.on_line(&json!({"jsonrpc": "2.0", "method": "_x.ai/yolo_mode_changed", "params": {"sessionId": "g1", "yolo_mode": true}}).to_string());
+        let ends = a.on_line(&done("t3")).events;
+        let end = of(&ends, "tool.end")[0];
+        assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(false), true, true), "notice");
+    }
+
+    /// A request that offers nothing but "always" is refused at once and never shown, so the call it names was never allowed either.
+    #[test]
+    fn a_command_call_whose_request_offered_only_always_ends_declined_whatever_the_agent_reports_after() {
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute", "rawInput": {"command": "pnpm test"}}, "options": [{"optionId": "always", "kind": "allow_always", "name": "Always allow"}]}});
+        let printed = "      Tests  14 passed (14)\n";
+        let mut a = opencode_turn();
+        let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+        let st = a.on_line(&ask.to_string());
+        assert!(of(&st.events, "approval.request").is_empty());
+        assert_eq!(written(&st)[0]["result"]["outcome"]["outcome"], "cancelled");
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}}))).events);
+        let end = of(&events, "tool.end")[0];
+        assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(false), true, true));
+    }
+
     #[test]
     fn real_opencode_4_stop_with_a_card_open_answers_cancelled_and_ends_interrupted() {
         let mut a = Acp::new(opencode(), "/w/proj", None);
@@ -2244,6 +2342,11 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(expired.len(), 1);
         assert_eq!(s(expired[0], "request_id"), s(of(&st.events, "approval.request")[0], "request_id"));
         assert_eq!(s(of(&st.events, "turn.end")[0], "outcome"), "interrupted");
+        // OpenCode reports the call `failed` ("Tool execution aborted") between the Stop and its answer to the prompt: manut answered
+        // its request `cancelled`, so the end is a refusal's, and the agent's words are no output of a command that ran
+        let ends = of(&st.events, "tool.end");
+        assert_eq!(ends.len(), 1);
+        assert_eq!((ends[0]["ok"].clone(), ends[0].get("declined").is_some(), ends[0].get("output").is_none()), (json!(false), true, true));
         // the answer to a card already withdrawn is refused
         assert!(a.on_input(Input::Approve { request_id: s(expired[0], "request_id"), choice: "once".into() }).is_err());
     }

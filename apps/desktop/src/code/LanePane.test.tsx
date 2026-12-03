@@ -610,7 +610,7 @@ describe("Tests", () => {
     const fold = byId(p, "lane-tests-output");
     expect(fold).toHaveLength(1);
     expect(fold[0].type).toBe("details");
-    expect(fold[0].props.open).toBeUndefined();
+    expect(fold[0].props.open).toBe(false);
     const out = html(p);
     expect(out).toContain("The end of what the run printed");
     expect(out).not.toContain(KEY);
@@ -621,6 +621,29 @@ describe("Tests", () => {
     // a step that handed on no output has no fold, and a view with no run has none either
     expect(html(tests(ran("pnpm test", true)))).not.toContain("lane-tests-output");
     expect(html(props({ view: "tests" }))).not.toContain("lane-tests-output");
+  });
+
+  it("draws the fold open where the person opened it, and tells what a press on it did, so the choice outlives a run that printed nothing", () => {
+    // The fold is gone from a run that handed on no output, and what is gone keeps nothing: the choice is the pane's (LanePane keeps it, as
+    // it keeps the Diff's folds), and the view draws the fold from it and says what a press did.
+    const events = ran("pnpm test", true, PASS14);
+    const quiet = ran("pnpm test", true);
+    const withFold = (e: Ev[], outputOpen: boolean, onOutputOpen = vi.fn()) => props({ view: "tests", tests: laneTests(feed(e)), outputOpen, onOutputOpen });
+    expect(byId(withFold(events, true), "lane-tests-output")[0].props.open).toBe(true);
+    expect(html(withFold(events, true))).toMatch(/<details[^>]*data-testid="lane-tests-output"[^>]* open=""/);
+    expect(byId(withFold(events, false), "lane-tests-output")[0].props.open).toBe(false);
+    expect(html(withFold(events, false))).not.toMatch(/<details[^>]* open=""/);
+    // a run with no output draws no fold, whatever the choice, and the next run that has one draws it as chosen
+    expect(html(withFold(quiet, true))).not.toContain("lane-tests-output");
+    expect(html(withFold(events, true))).toContain("lane-tests-output");
+    // a press on the fold says which way it went, as the browser has left the element
+    const said = vi.fn();
+    const toggle = byId(withFold(events, false, said), "lane-tests-output")[0].props.onToggle as (e: { currentTarget: { open: boolean } }) => void;
+    toggle({ currentTarget: { open: true } });
+    toggle({ currentTarget: { open: false } });
+    expect(said.mock.calls).toEqual([[true], [false]]);
+    // a view drawn with no choice given has the fold shut, as it was before the choice was kept
+    expect(byId(tests(events), "lane-tests-output")[0].props.open).toBe(false);
   });
 
   it("never shows a key in what was wrong, or in the output, whatever the test printed", () => {
