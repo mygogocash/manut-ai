@@ -1,8 +1,9 @@
-// Settings › MCP and Skills (item 72): the MCP servers and skills Claude Code and Codex have on this computer, by name and
-// where each comes from (the person's own home, this project, a plugin), with whether a server connected when a running chat
-// said so. The shell reads them from each agent's own files and sends names only (src-tauri/src/agent_config.rs); this page
-// changes nothing and says which command changes what. Below the lists, where else the same settings reach: lanes, added
-// accounts and the ACP agents (docs/code-editor.md, "MCP servers and skills").
+// Settings › MCP and Skills (items 72 and 261): the MCP servers and skills Claude Code, Codex, Gemini CLI and Grok have on this
+// computer, by name and where each comes from (the person's own home, this project, a plugin), whether each is on, turned off
+// or waiting for a yes, and whether a server connected when a running chat said so. The shell reads them from each agent's own
+// files, in its own format, and sends names only (src-tauri/src/agent_config.rs); this page changes nothing and says which
+// command changes what. Below the lists, where else the same settings reach: lanes, added accounts and the ACP agents
+// (docs/code-editor.md, "MCP servers and skills").
 //
 // Install skills from a link (item 84) sits below the lists, behind Settings › Artifacts › Allow sharing skills by link
 // (InstallSkills.tsx).
@@ -14,16 +15,57 @@ import { getHost } from "../../sessions/host";
 import { agentLabel } from "../../sessions/agents";
 import { Row } from "../DevRow";
 import { mcpSeen, useMcpSeenVersion, type AgentConfig, type ConfigItem, type SeenStatus } from "./agentConfig";
+import { AppServers } from "./AppServers";
 import { InstallSkills } from "./InstallSkills";
 import { OtherPrograms } from "./OtherPrograms";
 
 type AgentKey = AgentConfig["agent"];
 
-/** The agent's own commands for adding and removing a server, and the folder its own skills are in. */
-const CHANGE: Record<AgentKey, { add: string; remove: string; skills: string }> = {
-  claude: { add: "claude mcp add", remove: "claude mcp remove", skills: "~/.claude/skills" },
-  codex: { add: "codex mcp add", remove: "codex mcp remove", skills: "~/.agents/skills" },
+interface Change {
+  add: string;
+  remove: string;
+  skills: string;
+  /** Turning a server off or on without removing it, for the agents whose own command does. */
+  off?: string;
+  on?: string;
+  /** Adding and removing a plugin, for the agents whose servers or skills this page lists from a plugin. */
+  addPlugin?: string;
+  removePlugin?: string;
+}
+
+/**
+ * The agent's own commands for adding and removing a server, the folder its own skills are in, and (where it has them) its
+ * commands for turning a server off or on and for adding and removing a plugin. Each is what that CLI's own help printed on
+ * 3 Dec 2026 (`plugin --help` for Claude Code 2.1.335 and Codex 0.173.0; `mcp --help` for Gemini CLI 0.65.0 and Grok 1.0.102).
+ * Plugin commands are only shown where a plugin's servers or skills are listed.
+ */
+const CHANGE: Record<AgentKey, Change> = {
+  claude: {
+    add: "claude mcp add",
+    remove: "claude mcp remove",
+    skills: "~/.claude/skills",
+    addPlugin: "claude plugin install",
+    removePlugin: "claude plugin uninstall",
+  },
+  codex: {
+    add: "codex mcp add",
+    remove: "codex mcp remove",
+    skills: "~/.agents/skills",
+    addPlugin: "codex plugin add",
+    removePlugin: "codex plugin remove",
+  },
+  gemini: { add: "gemini mcp add", remove: "gemini mcp remove", off: "gemini mcp disable", on: "gemini mcp enable", skills: "~/.gemini/skills" },
+  grok: { add: "grok mcp add", remove: "grok mcp remove", off: "grok mcp disable", on: "grok mcp enable", skills: "~/.grok/skills" },
 };
+
+/**
+ * What a state of "waits for your yes" means for an agent that holds a folder's settings until the person trusts the folder.
+ * Claude Code's and Codex's own meaning (a server the person has not approved) needs no note.
+ */
+const TRUST: Partial<Record<AgentKey, Key>> = { gemini: "mcp.trust.gemini", grok: "mcp.trust.grok" };
+
+/** What an agent also reads that this page does not list, so a short list is not taken for the whole. */
+const UNLISTED: Partial<Record<AgentKey, Key>> = { gemini: "mcp.unlisted.gemini", grok: "mcp.unlisted.grok" };
 
 /** The most skill names a plugin's row lists before it says how many more. */
 const PLUGIN_NAMES = 8;
@@ -44,6 +86,9 @@ export interface McpSkillsViewProps {
   install?: ReactNode;
   /** Other programs (item 103), drawn above "where else these reach" whatever the lists say (absent in a test of the lists) */
   others?: ReactNode;
+  /** Manut AI's own servers (AppServers.tsx, slice a of docs/mcp-servers.md), drawn at the top whatever the lists say, and not at all until its switch
+   *  in Settings › Developer is on (absent in a test of the lists) */
+  appServers?: ReactNode;
 }
 
 function fromWords(i: { from: ConfigItem["from"] | "seen"; plugin?: string }): string {
@@ -87,7 +132,14 @@ function Skills({ a }: { a: AgentConfig }) {
   return (
     <div className="st-grp" data-testid={`mcp-skills-${a.agent}`}>
       {own.map((s) => (
-        <Row key={`${s.from}:${s.name}`} title={s.name} hint={fromWords(s)} />
+        <Row key={`${s.from}:${s.name}`} title={s.name} hint={fromWords(s)}>
+          {/* a skill that is on says nothing, as before; one an agent turned off or holds back says so */}
+          {s.state !== "on" && (
+            <span className="st-val" data-testid={`mcp-skill-state-${a.agent}-${s.name}`}>
+              {t(`mcp.state.${s.state}` as Key)}
+            </span>
+          )}
+        </Row>
       ))}
       {[...plugins.entries()].map(([plugin, names]) => (
         <Row
@@ -101,6 +153,11 @@ function Skills({ a }: { a: AgentConfig }) {
 }
 
 function Agent({ a, label, seen }: { a: AgentConfig; label: string; seen: ReadonlyMap<string, SeenStatus> | undefined }) {
+  const change = CHANGE[a.agent];
+  const fromAPlugin = [...a.servers, ...a.skills].some((i) => i.from === "plugin");
+  const waiting = [...a.servers, ...a.skills].some((i) => i.state === "ask");
+  const trust = waiting ? TRUST[a.agent] : undefined;
+  const unlisted = UNLISTED[a.agent];
   return (
     <section data-testid={`mcp-agent-${a.agent}`}>
       <div className="st-gh">{label}</div>
@@ -112,7 +169,27 @@ function Agent({ a, label, seen }: { a: AgentConfig; label: string; seen: Readon
           <Servers a={a} seen={seen} />
           <div className="st-note">{t("mcp.skills")}</div>
           <Skills a={a} />
-          <div className="st-note">{t("mcp.change", CHANGE[a.agent])}</div>
+          {trust && (
+            <div className="st-note" data-testid={`mcp-trust-${a.agent}`}>
+              {t(trust)}
+            </div>
+          )}
+          {unlisted && (
+            <div className="st-note" data-testid={`mcp-unlisted-${a.agent}`}>
+              {t(unlisted)}
+            </div>
+          )}
+          <div className="st-note">{t("mcp.change", { add: change.add, remove: change.remove, skills: change.skills })}</div>
+          {change.off && change.on && (
+            <div className="st-note" data-testid={`mcp-change-toggle-${a.agent}`}>
+              {t("mcp.changeToggle", { off: change.off, on: change.on })}
+            </div>
+          )}
+          {fromAPlugin && change.addPlugin && change.removePlugin && (
+            <div className="st-note" data-testid={`mcp-change-plugin-${a.agent}`}>
+              {t("mcp.changePlugin", { add: change.addPlugin, remove: change.removePlugin })}
+            </div>
+          )}
         </>
       )}
     </section>
@@ -125,6 +202,7 @@ export function McpSkillsView(p: McpSkillsViewProps) {
     <div className="st-page" data-testid="mcp-page">
       <div className="st-gh st-gh0">{t("set.mcp")}</div>
       <div className="st-note">{t("mcp.intro")}</div>
+      {p.appServers}
       {list === null ? (
         <div className="st-note" data-testid="mcp-browser">
           {t("mcp.browser")}
@@ -170,6 +248,13 @@ export function McpSkillsView(p: McpSkillsViewProps) {
   );
 }
 
+/** Gemini CLI is an ACP registry agent, so the app only has its name once the agent list has been read: until then the id is all
+ *  `agentLabel` has, and the page names it itself. */
+function geminiLabel(): string {
+  const label = agentLabel("gemini", null);
+  return label === "gemini" ? "Gemini CLI" : label;
+}
+
 export function McpSkillsPage() {
   const [project, setProject] = useState("");
   const [list, setList] = useState<McpList>("loading");
@@ -203,12 +288,13 @@ export function McpSkillsPage() {
     <McpSkillsView
       list={list}
       project={project}
-      seen={{ claude: mcpSeen("claude"), codex: mcpSeen("codex") }}
-      labels={{ claude: agentLabel("claude", null), codex: agentLabel("codex", null) }}
+      seen={{ claude: mcpSeen("claude"), codex: mcpSeen("codex"), gemini: mcpSeen("gemini"), grok: mcpSeen("grok") }}
+      labels={{ claude: agentLabel("claude", null), codex: agentLabel("codex", null), gemini: geminiLabel(), grok: agentLabel("grok", null) }}
       onChoose={() => void choose()}
       onClear={() => setProject("")}
       install={<InstallSkills />}
       others={<OtherPrograms />}
+      appServers={<AppServers />}
     />
   );
 }
