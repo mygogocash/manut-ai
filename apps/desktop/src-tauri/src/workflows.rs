@@ -18,10 +18,21 @@
 //! folder, a disk's top, a folder that holds the home folder or the app's own folder, or anything inside the app's own folder.
 //! The lane a run starts in is made from that repository (lane.rs), and what counts as inside the project for Kit's dial is
 //! that folder, so a folder this check would let through could never be wider than one repository.
+//!
+//! Item 235: what the person allowed is kept here, in the shell's own file under the app's data folder
+//! (`~/.manut/workflow-allow.json`), beside the workflows folder and never in it, as item 145 keeps lane scripts' allowances
+//! (`lane_scripts.rs`). The page kept it in its web storage before, which any script in the page writes as easily as the page
+//! does. Only the shell writes this file, and only what it checked itself ([`allow`]): the digest of a file's exact text as the
+//! shell reads that file now, and the project's real path from its own check. And since item 235 a workflow's lane is made only
+//! from the folder its run checked, looked at again once git has made the lane's folder (lane.rs `Start::checked`).
 
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::lane;
 
@@ -248,6 +259,130 @@ pub fn project(home: &Path, written: &str) -> Result<String, &'static str> {
     Ok(real.to_string_lossy().into_owned())
 }
 
+/// The allowances' file, in the app's own folder: never in the workflows folder, so nothing that writes a workflow file can
+/// write its allowance too.
+pub const ALLOW_FILE: &str = "workflow-allow.json";
+/// At most this many files keep an allowance; the oldest goes first. The folder lists at most [`FILES_MAX`] files.
+const ALLOWED_MAX: usize = 200;
+/// The largest record read: [`ALLOWED_MAX`] allowances of the longest project path are about a quarter of it.
+const ALLOW_BYTES: u64 = 1024 * 1024;
+/// One change to the record at a time, so two presses never lose each other's allowance.
+static ALLOW_WRITING: Mutex<()> = Mutex::new(());
+
+/// What the person allowed for one file (the page's `src/workflows/allow.ts` reads the same shape).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Allowance {
+    /// SHA-256 of the file's exact text when the person allowed it, lowercase hex.
+    pub digest: String,
+    /// The project folder's real path then, as [`project`] answered it.
+    pub project: String,
+    /// When, in ms since 1970.
+    pub at: u64,
+}
+
+/// Where the record is: `~/.manut/workflow-allow.json`.
+pub fn allow_path(home: &Path) -> PathBuf {
+    home.join(".manut").join(ALLOW_FILE)
+}
+
+/// SHA-256 of `text`'s UTF-8 bytes as lowercase hex, as the page's `file.ts` `digest` is.
+fn digest_of(text: &str) -> String {
+    Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn digest_ok(d: &str) -> bool {
+    d.len() == 64 && d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Whether `a` is exactly an allowance for `file`: a name the folder lists, a digest, and a project written as an absolute path.
+fn allowance_ok(file: &str, a: &Allowance) -> bool {
+    plain_name(file) && digest_ok(&a.digest) && !a.project.is_empty() && a.project.len() <= PROJECT_MAX && !a.project.chars().any(char::is_control) && Path::new(&a.project).is_absolute()
+}
+
+/// The allowances as kept. No record is none. A damaged one (not a map of allowances, or too big) allows nothing, and the next
+/// Allow writes a new one, as the keychain items' readers treat a damaged item; an entry that is not exactly an allowance is
+/// left out. Err(`allow_store`) when the record or the app's folder is a link or not what it should be, or cannot be read: a
+/// record is never read or written through a link, and a record that cannot be read allows nothing.
+pub fn allowances(home: &Path) -> Result<BTreeMap<String, Allowance>, &'static str> {
+    if fs::symlink_metadata(home.join(".manut")).is_ok_and(|m| !m.is_dir()) {
+        return Err("allow_store");
+    }
+    let p = allow_path(home);
+    let md = match fs::symlink_metadata(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(_) => return Err("allow_store"),
+        Ok(m) => m,
+    };
+    if !md.is_file() {
+        return Err("allow_store");
+    }
+    if md.len() > ALLOW_BYTES {
+        return Ok(BTreeMap::new());
+    }
+    let bytes = fs::read(&p).map_err(|_| "allow_store")?;
+    let Ok(all) = serde_json::from_slice::<BTreeMap<String, serde_json::Value>>(&bytes) else { return Ok(BTreeMap::new()) };
+    Ok(all.into_iter().filter_map(|(file, v)| serde_json::from_value::<Allowance>(v).ok().filter(|a| allowance_ok(&file, a)).map(|a| (file, a))).collect())
+}
+
+/// Writes `all`, its newest [`ALLOWED_MAX`] kept, for this account only and whole (beside the record first, then moved over it),
+/// never through a link: the app's folder is made as the lanes' folders are, and refused when it is a link or a file.
+fn save(home: &Path, all: BTreeMap<String, Allowance>) -> Result<(), &'static str> {
+    lane::own_dir(&home.join(".manut")).map_err(|_| "allow_store")?;
+    let p = allow_path(home);
+    if fs::symlink_metadata(&p).is_ok_and(|m| !m.is_file()) {
+        return Err("allow_store");
+    }
+    let mut list: Vec<(String, Allowance)> = all.into_iter().collect();
+    if list.len() > ALLOWED_MAX {
+        list.sort_by(|a, b| b.1.at.cmp(&a.1.at).then_with(|| a.0.cmp(&b.0)));
+        list.truncate(ALLOWED_MAX);
+    }
+    let kept: BTreeMap<String, Allowance> = list.into_iter().collect();
+    let bytes = serde_json::to_vec(&kept).map_err(|_| "allow_store")?;
+    crate::lane_land::write_private(&p, &bytes).map_err(|_| "allow_store")
+}
+
+/// One workflow file's text, as [`read`] would list it now; None when it would list the file with a reason, or not at all.
+fn read_text(home: &Path, name: &str) -> Option<String> {
+    let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if !real_dir(&home.join(".manut")) || !real_dir(&folder(home)) {
+        return None;
+    }
+    read_one(&folder(home).join(name), name)?.text
+}
+
+/// "Allow this workflow to run": the person allowed `file` as the text whose digest is `digest` (the text the card drew), in the
+/// project `written` (the card's, as the page read it from that text). The shell reads the file again and hashes it itself, so
+/// what is kept is the digest of text the folder holds now, and checks the project itself ([`project`]) and keeps its real path,
+/// so a page can ask for an allowance but cannot record one of its own making. Err: `changed` (the file is not that text now, or
+/// not a file the folder lists), the project's own code, or `allow_store`.
+pub fn allow(home: &Path, file: &str, digest: &str, written: &str, at: u64) -> Result<Allowance, &'static str> {
+    if !plain_name(file) || !digest_ok(digest) {
+        return Err("changed");
+    }
+    let text = read_text(home, file).ok_or("changed")?;
+    if digest_of(&text) != digest {
+        return Err("changed");
+    }
+    let real = project(home, written)?;
+    let a = Allowance { digest: digest.to_string(), project: real, at };
+    let _turn = ALLOW_WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = allowances(home)?;
+    all.insert(file.to_string(), a.clone());
+    save(home, all)?;
+    Ok(a)
+}
+
+/// "Stop allowing": `file` is not allowed again until the person allows it again. A file with no allowance changes nothing.
+pub fn disallow(home: &Path, file: &str) -> Result<(), &'static str> {
+    let _turn = ALLOW_WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = allowances(home)?;
+    if all.remove(file).is_none() {
+        return Ok(());
+    }
+    save(home, all)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,6 +602,156 @@ mod tests {
         let made = lane::make(&home, &web, &names(&["kit/try-again"])).unwrap();
         assert_eq!(project(&home, &made.worktree), Err("app_folder"));
         assert_eq!(project(&home, &s(&web)), Ok(s(&web)));
+    }
+
+    /// A workflow file `name` in `home`'s workflows folder holding `text`, and the digest of that exact text.
+    fn put(home: &Path, name: &str, text: &str) -> String {
+        let d = folder(home);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(name), text).unwrap();
+        digest_of(text)
+    }
+
+    /// Item 235: Allow keeps, in the shell's own file and never in the workflows folder, the digest of the text the shell reads
+    /// now and the project's real path from its own check. A digest of any other text, a file the folder would not list as
+    /// text, or a project the check refuses keeps nothing, and leaves an allowance already kept as it was. Stop allowing takes
+    /// it back.
+    #[cfg(unix)]
+    #[test]
+    fn allow_keeps_only_what_the_shell_checked_itself_in_its_own_file() {
+        use crate::lane::tests::repo;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let Some((home, web)) = repo("wf-allow") else {
+            eprintln!("git is not installed: not run");
+            return;
+        };
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let text = serde_json::json!({ "name": "Nightly", "project": s(&web), "agent": "claude", "steps": ["Run the tests."] }).to_string();
+        let d = put(&home, "nightly.json", &text);
+        // the same digest the page makes of the same text (file.ts `digest`; sha256.test.ts checks this vector too)
+        assert_eq!(digest_of("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(allowances(&home), Ok(BTreeMap::new()));
+
+        let a = allow(&home, "nightly.json", &d, &s(&web), 7).unwrap();
+        assert_eq!(a, Allowance { digest: d.clone(), project: s(&web), at: 7 });
+        assert_eq!(allowances(&home).unwrap().get("nightly.json"), Some(&a));
+        // kept in the app's own folder, for this account only; the workflows folder holds what it held
+        assert_eq!(std::fs::metadata(allow_path(&home)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(names(&read(&home)), vec![("nightly.json", None)]);
+
+        // what the card did not draw keeps nothing, and the allowance kept stays as it was
+        let kept = || allowances(&home).unwrap();
+        let elsewhere = home.join("elsewhere.json");
+        std::fs::write(&elsewhere, &text).unwrap();
+        symlink(&elsewhere, folder(&home).join("linked.json")).unwrap();
+        put(&home, "my flow.json", &text);
+        put(&home, "changed.json", &format!("{text}\n"));
+        for (file, digest, why) in [
+            ("nightly.json", digest_of("{}"), "another text's digest"),
+            ("nightly.json", d.to_uppercase(), "a digest not written as the page writes it"),
+            ("changed.json", d.clone(), "a file whose text is not the one drawn"),
+            ("linked.json", d.clone(), "a link, never read through"),
+            ("my flow.json", d.clone(), "a name the folder does not list as plain"),
+            ("gone.json", d.clone(), "a file that is not there"),
+        ] {
+            assert_eq!(allow(&home, file, &digest, &s(&web), 8), Err("changed"), "{why}");
+        }
+        // a project the check refuses
+        assert_eq!(allow(&home, "nightly.json", &d, &s(&home), 8), Err("too_broad"));
+        assert_eq!(allow(&home, "nightly.json", &d, &s(&web.join("apps")), 8), Err("not_repo"));
+        assert_eq!(kept().into_iter().collect::<Vec<_>>(), vec![("nightly.json".to_string(), a.clone())]);
+
+        // the file changed after it was allowed: the old digest allows it no more, as the page reads it, and Allow keeps nothing
+        std::fs::write(folder(&home).join("nightly.json"), format!("{text} ")).unwrap();
+        assert_eq!(allow(&home, "nightly.json", &d, &s(&web), 9), Err("changed"));
+        std::fs::write(folder(&home).join("nightly.json"), &text).unwrap();
+
+        // Stop allowing, twice
+        assert_eq!(disallow(&home, "nightly.json"), Ok(()));
+        assert_eq!(kept(), BTreeMap::new());
+        assert_eq!(disallow(&home, "nightly.json"), Ok(()));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Item 235: the record is never read or written through a link (one in its place, or the app's own folder a link), and a
+    /// damaged one allows nothing until the next Allow writes it anew. An entry that is not exactly an allowance allows nothing,
+    /// and at most the newest [`ALLOWED_MAX`] are kept.
+    #[cfg(unix)]
+    #[test]
+    fn the_record_is_never_read_or_written_through_a_link_and_a_damaged_one_allows_nothing() {
+        use crate::lane::tests::repo;
+        use std::os::unix::fs::symlink;
+        let Some((home, web)) = repo("wf-allow-store") else {
+            eprintln!("git is not installed: not run");
+            return;
+        };
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let text = serde_json::json!({ "name": "Nightly", "project": s(&web), "agent": "claude", "steps": ["Run the tests."] }).to_string();
+        let d = put(&home, "nightly.json", &text);
+        let one = |at: u64| serde_json::json!({ "nightly.json": { "digest": d, "project": s(&web), "at": at } }).to_string();
+
+        // a link where the record goes: not read, not written through, and what it leads to stays as it was
+        let elsewhere = home.join("planted.json");
+        std::fs::write(&elsewhere, one(1)).unwrap();
+        symlink(&elsewhere, allow_path(&home)).unwrap();
+        assert_eq!(allowances(&home), Err("allow_store"));
+        assert_eq!(allow(&home, "nightly.json", &d, &s(&web), 2), Err("allow_store"));
+        assert_eq!(disallow(&home, "nightly.json"), Err("allow_store"));
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), one(1));
+        std::fs::remove_file(allow_path(&home)).unwrap();
+        // a folder in its place is not a record either
+        std::fs::create_dir(allow_path(&home)).unwrap();
+        assert_eq!(allowances(&home), Err("allow_store"));
+        assert_eq!(allow(&home, "nightly.json", &d, &s(&web), 2), Err("allow_store"));
+        std::fs::remove_dir(allow_path(&home)).unwrap();
+
+        // damaged, or too big to be one: nothing is allowed, and the next Allow writes it anew
+        for damaged in ["{".to_string(), "[]".to_string(), " ".repeat(ALLOW_BYTES as usize + 1)] {
+            std::fs::write(allow_path(&home), &damaged).unwrap();
+            assert_eq!(allowances(&home), Ok(BTreeMap::new()));
+        }
+        allow(&home, "nightly.json", &d, &s(&web), 3).unwrap();
+        assert_eq!(allowances(&home).unwrap().len(), 1);
+
+        // only what is exactly an allowance allows anything
+        let good = serde_json::json!({ "digest": d, "project": s(&web), "at": 4 });
+        std::fs::write(
+            allow_path(&home),
+            serde_json::json!({
+                "nightly.json": good,
+                "upper.json": { "digest": d.to_uppercase(), "project": s(&web), "at": 4 },
+                "short.json": { "digest": "abc", "project": s(&web), "at": 4 },
+                "relative.json": { "digest": d, "project": "code/web-app", "at": 4 },
+                "empty.json": { "digest": d, "project": "", "at": 4 },
+                "control.json": { "digest": d, "project": format!("{}\n", s(&web)), "at": 4 },
+                "no-at.json": { "digest": d, "project": s(&web) },
+                "negative.json": { "digest": d, "project": s(&web), "at": -1 },
+                "my flow.json": good,
+                ".hidden.json": good,
+                "notes.txt": good,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(allowances(&home).unwrap().keys().collect::<Vec<_>>(), vec!["nightly.json"]);
+
+        // at most the newest ALLOWED_MAX
+        let many: BTreeMap<String, Allowance> = (0..ALLOWED_MAX as u64 + 5).map(|i| (format!("w{i:03}.json"), Allowance { digest: d.clone(), project: s(&web), at: i })).collect();
+        save(&home, many).unwrap();
+        let kept = allowances(&home).unwrap();
+        assert_eq!(kept.len(), ALLOWED_MAX);
+        assert!(!kept.contains_key("w000.json") && kept.contains_key("w204.json"));
+
+        // the app's own folder a link: nothing is read or written through it
+        let h2 = Home::new("allow-linked");
+        let real = h2.0.join("real-manut");
+        std::fs::create_dir_all(real.join("workflows")).unwrap();
+        std::fs::write(real.join(ALLOW_FILE), one(5)).unwrap();
+        symlink(&real, h2.0.join(".manut")).unwrap();
+        assert_eq!(allowances(&h2.0), Err("allow_store"));
+        assert_eq!(save(&h2.0, BTreeMap::new()), Err("allow_store"));
+        assert_eq!(std::fs::read_to_string(real.join(ALLOW_FILE)).unwrap(), one(5));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
