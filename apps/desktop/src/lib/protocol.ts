@@ -7,6 +7,7 @@
 // a runtime does not have is declared in its `RuntimeCapabilities`, not removed from here.
 
 import type { ConnectionOps } from "../runtime/connections";
+import type { ConsentOps } from "../runtime/consent";
 import type { GoogleOps } from "../runtime/google";
 import type { ArtifactOps } from "../runtime/artifacts";
 import type { MemoryOps } from "../runtime/memory";
@@ -395,9 +396,9 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  own request id, so no op takes a param named `id` (accounts use `account`). Mission Control's ops (jobs, the activity
  *  log, Pause everyone) are declared in `src/runtime/mission.ts` and joined here, and so are the Customize page's (what the
  *  team knows, in `src/runtime/memory.ts`, its routines, in `src/runtime/routines.ts`, and its Connections tab, the shop's
- *  vault and outposts, in `src/runtime/connections.ts`; and Settings › People, the helpers around the shop, in
- *  `src/runtime/people.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, MakeShopOps, ArtifactOps {
+ *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
+ *  `src/runtime/people.ts`; and Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`). */
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, ArtifactOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };

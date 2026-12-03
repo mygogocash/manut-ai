@@ -60,6 +60,7 @@ import {
 import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
+import { PracticeConsent } from "./consent";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { PracticeVault, type VaultResult } from "./vault";
 import { AgentBuddy, fileLine, NO_AGENTS, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
@@ -228,6 +229,8 @@ export class MockHost {
   private people = new PracticePeople(0);
   /** The person's own shop's sample Google Sheet, for Customize › Connections (google.ts). */
   private google = new PracticeGoogle(0);
+  /** The consent to cloud work of the person's own shop and of the shops they made here, for Settings › Permission (consent.ts). */
+  private consent = new PracticeConsent(OWN_SHOP, 0);
 
   /** What answers Buddy: the person's own coding agent (buddy.ts). */
   private readonly mind: BuddyMind;
@@ -314,6 +317,7 @@ export class MockHost {
     this.vault = new PracticeVault(boot);
     this.people = new PracticePeople(boot);
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
+    this.consent = new PracticeConsent(OWN_SHOP, boot);
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
@@ -1442,6 +1446,15 @@ export class MockHost {
       const done = this.people.clearAway();
       return done.ok ? { ok: true, value: { away: done.value } } : done;
     }),
+
+    // ---- Settings › Permission: the shop's consent to cloud work, of the person's own shop and of each shop they made here. The
+    // read is of the shop being viewed; a change acts on the shop its consent was read for, as on the connected runtime.
+    "consent.read": () => this.atTeam(this.shop, CONSENT_WORDS, () => this.consent.read(this.shop)),
+    "consent.set": (p) => this.atTeam(p.shop, CONSENT_WORDS, () => {
+      // The API takes exactly true or false (apps/api/src/shops.ts, `recordConsent`), and so does Practice.
+      if (typeof p.cloudWork !== "boolean") throw new OpError("invalid_request", "Say true to allow cloud work or false to take it back.");
+      return this.consent.set(p.shop, p.cloudWork, this.now());
+    }),
   };
 
   /** The person's shops as the switcher lists them: the ones they own first (their own sample shop, then each one they made
@@ -1525,6 +1538,7 @@ export class MockHost {
 /** What `atTeam` says about each half of the team's record in a shop the person only helps at. */
 const MEMORY_WORDS = "what the team knows";
 const ROUTINES_WORDS = "the team's routines";
+const CONSENT_WORDS = "whether the team may work in the cloud";
 
 /** What People and Connections say about a shop made in Practice, which has no sample people or sign-ins of its own. */
 const MADE_NO_SHEET = "A shop you made in Practice has no sample Google Sheet. Switch back to your own shop to try it.";
