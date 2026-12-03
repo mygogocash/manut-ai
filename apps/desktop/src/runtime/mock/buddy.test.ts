@@ -403,6 +403,59 @@ describe("Buddy's chat box (item 80)", () => {
     expect(store.getState().agentBox.nam).toBeNull();
   });
 
+  describe("a thread made with the picks of Home's box (item 248, `newThreadWith`)", () => {
+    /** The app's store over Buddy's stand-in agent, after one message in the main chat so that the agent has listed its models. */
+    async function started() {
+      const { rt, agent } = await open();
+      agent.answer = null;
+      // watched before the store is made, so that every request it sends goes through the spy
+      const request = vi.spyOn(rt, "request");
+      const store = createStore(rt, { now: () => T0 * 1000, firstRoster: "all" });
+      await store.actions.init();
+      await store.actions.send("hi");
+      await vi.advanceTimersByTimeAsync(10);
+      listed(agent);
+      await vi.advanceTimersByTimeAsync(0);
+      /** How many times the app asked the runtime to set a chat's box. */
+      const sets = () => request.mock.calls.filter((call) => call[0] === "agent.set").length;
+      return { store, agent, sets };
+    }
+
+    it("is set to them before its first message goes, the model once its agent has listed it, and the main chat keeps its own", async () => {
+      const { store, agent } = await started();
+      // away: made without opening it, as Cmd+Enter does
+      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { model: "opus", effort: "max", approval: "plan" } });
+      expect(thread).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(agent.starts).toHaveLength(2);
+      listed(agent, 2);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(kinds(agent, 2)).toEqual(['{"kind":"mode","mode":"plan"}', '{"kind":"effort","effort":"max"}', '{"kind":"model","model":"opus"}', "send plan my sale"]);
+      // Buddy's main chat was not the one picked for
+      expect(kinds(agent, 1)).toEqual(["send hi"]);
+      expect(store.getState().agentBox.buddy).not.toMatchObject({ approval: "plan" });
+    });
+
+    it("says in the thread that a pick was refused, and its first message still goes at the agent's own settings", async () => {
+      const { store, agent } = await started();
+      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { approval: "bypassPermissions" } });
+      expect(thread).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
+      const items = store.getState().chats[`fold:buddy:${thread}`].items;
+      expect(items.some((i) => i.kind === "system" && /^Not changed: .*not an approval level Buddy offers/.test(i.text))).toBe(true);
+    });
+
+    it("asks the runtime to set nothing when nothing was picked, so no empty request can come back refused and be said in the thread", async () => {
+      const { store, agent, sets } = await started();
+      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: {} });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sets()).toBe(0);
+      expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
+      expect(store.getState().chats[`fold:buddy:${thread}`].items.some((i) => i.kind === "system")).toBe(false);
+    });
+  });
+
   it("lists the agent's own commands and skills after the demo's in the / menu", async () => {
     const { rt, agent } = await open();
     agent.answer = null;
