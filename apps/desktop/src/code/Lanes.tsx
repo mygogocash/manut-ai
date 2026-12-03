@@ -28,7 +28,7 @@ import type { LanePort } from "../running/portTypes";
 import { dragRef } from "../chat/box/threadContext";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { elapsed, hhmm } from "../app/time";
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
 import { agentLabel, folderName, type SessionRec } from "../sessions/agents";
 import { pathKey } from "../sessions/folders";
@@ -43,6 +43,8 @@ import { failedNames, laneFactsOf, laneLine, laneStatus, passedOf, testState, ty
 import { changedFiles } from "./changes";
 import { finishedWords, laneMarkOf, markWords } from "./laneMark";
 import { isLaneChat, laneOf, useLanesVersion } from "./laneStore";
+import { LOOK_ICON, LOOK_VIEWS, setPaneView, type LookView } from "./paneState";
+import { useLaneAway } from "../windows/displayState";
 import type { Say } from "./command";
 import { useLanePulls, usePullsVersion, type LanePull } from "../tasks/pulls";
 import { asLanePull, chatPullOf, useChatPullsVersion } from "./chatPull";
@@ -318,6 +320,15 @@ export function useLaneSettle(rows: readonly LaneRow[]): void {
 /** Opens the session of a lane in the main column, as a notification would. */
 export const openLane = (id: string): void => getStore().actions.openSession(id);
 
+/** Opens the lane with its pane on Diff, Preview or Tests (item 249): what a chip's press and its key do for the lane in view, for a lane
+ *  that may not be in view yet. The pane is shown again if it was hidden (`setPaneView`), so the press always ends with the chip on screen. */
+export function openLaneView(id: string, view: LookView): void {
+  openLane(id);
+  // a session with no chat has no pane to put a chip on
+  const key = getSessions().chatKey(id);
+  if (key) setPaneView(key, view);
+}
+
 export interface LanesProps {
   view?: LaneView;
   onView?: (view: LaneView) => void;
@@ -591,6 +602,45 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
   );
 }
 
+/** Whether the lane whose session is `rec` has its pane beside its chat in the main column: the session shows its chat and not its
+ *  terminal (the keys for the pane's chips leave a terminal alone too, app/shortcuts.ts), and the lane is not in its own window, whose
+ *  pane is drawn there (`away`). A press that shows a chip is offered only then, since it would show nothing otherwise. */
+export const paneInMain = (rec: Pick<SessionRec, "view"> | undefined, away: boolean): boolean => !!rec && rec.view !== "terminal" && !away;
+
+/** The More menu entries that open the lane's pane on Diff, Preview or Tests (item 249), in the pane's own order, each pressing `show` with
+ *  its look after the menu has closed. A function of its props, so a test can draw it. */
+export function LaneLooksView({ show, done }: { show: (view: LookView) => void; done: () => void }) {
+  return (
+    <>
+      {LOOK_VIEWS.map((view) => (
+        <button
+          key={view}
+          type="button"
+          role="menuitem"
+          className="row-mi"
+          onClick={() => {
+            done();
+            show(view);
+          }}
+          data-testid={`lane-show-${view}`}
+        >
+          <MenuIcon name={LOOK_ICON[view]} />
+          {t(`lane.show.${view}` satisfies Key)}
+        </button>
+      ))}
+    </>
+  );
+}
+
+/** Those entries for one lane, which may not be in view: the same press as the chip's. A lane in its own window, or whose session shows
+ *  its terminal, has no pane to show them on, and offers none (a lane in its window offers Return instead, windows/MovedLane.tsx). */
+function LaneLookActions({ row, done }: { row: Pick<LaneRow, "id">; done: () => void }) {
+  const away = useLaneAway(row.id);
+  const rec = useSessions().list.find((r) => r.id === row.id);
+  if (!paneInMain(rec, away)) return null;
+  return <LaneLooksView done={done} show={(view) => openLaneView(row.id, view)} />;
+}
+
 /** A lane's menu (Pin, Snooze, Done for now, Archive): the one part of a row that keeps state, so the rest of the view stays a
  *  function of its props. It draws the quiet "more" button, and a right-click anywhere on the row opens the menu too. `className`
  *  is the button's: the band's `lane-more`, or the side menu's `rec-more` for a lane listed there (item 167a). */
@@ -607,6 +657,8 @@ export function LaneMore({ row, mark, className = "lane-more" }: { row: LaneRow;
     working: row.status === "working",
     extra: (done) => (
       <>
+        {/* what the pane beside the lane shows, a press from the row as it is from the pane and its keys (item 249) */}
+        <LaneLookActions row={row} done={done} />
         <ForkLaneAction id={row.id} menu done={done} onError={setWhy} />
         {/* only while the switch is on and the lane is here (item 163n): open it in its own window */}
         <OpenLaneAction laneId={row.id} menu done={done} />

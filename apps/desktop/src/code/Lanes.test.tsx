@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { emptyLane, noteLane, type LaneRecord } from "./lane";
 import { sessionRowKey, type RowMarks } from "../sidebar/rows";
-import { LanesView, helperGroups, jobGroups, laneBase, laneKey, laneRowOf, type LaneRow, type LaneRowInput } from "./Lanes";
+import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneRowOf, paneInMain, type LaneRow, type LaneRowInput } from "./Lanes";
+import { LOOK_VIEWS } from "./paneState";
 
 type Ev = { event: string; [k: string]: unknown };
 const feed = (events: Ev[]): LaneRecord => events.reduce((lane, ev, i) => noteLane(lane, ev, 1_000 + i), emptyLane());
@@ -723,4 +724,62 @@ it.each(["list", "board"] as const)("keeps other machines visible in %s view eve
   const out = renderToString(createElement(LanesView, { rows: [], now: 100_000, onOpen: vi.fn(), view, machines: createElement("span", { "data-testid": "remote-lane" }, "Shop Mac") }));
   expect(out).toContain('data-testid="remote-lane"');
   expect(renderToString(createElement(LanesView, { rows: canvas(), now: 100_000, onOpen: vi.fn(), view, machines: createElement("span", { "data-testid": "remote-lane" }) }))).toContain('data-testid="remote-lane"');
+});
+
+describe("Diff, Preview and Tests from a lane's row (item 249)", () => {
+  const draw = (show = vi.fn(), done = vi.fn()) => createElement(LaneLooksView, { show, done });
+  const entries = (show = vi.fn(), done = vi.fn()) => {
+    const out: ReactElement<Record<string, unknown>>[] = [];
+    const walk = (n: ReactNode): void => {
+      if (Array.isArray(n)) n.forEach(walk);
+      else if (isValidElement(n)) {
+        const el = n as ReactElement<Record<string, unknown>>;
+        if (typeof el.type === "function") walk((el.type as (p: unknown) => ReactNode)(el.props));
+        else {
+          if (el.type === "button") out.push(el);
+          walk(el.props.children as ReactNode);
+        }
+      }
+    };
+    walk(draw(show, done));
+    return out;
+  };
+
+  it("are three menu items, in the pane's own order, each named for what it shows", () => {
+    const out = renderToString(draw());
+    expect(out.match(/role="menuitem"/g)).toHaveLength(3);
+    expect(LOOK_VIEWS).toEqual(["diff", "preview", "tests"]);
+    expect(entries().map((b) => b.props["data-testid"])).toEqual(["lane-show-diff", "lane-show-preview", "lane-show-tests"]);
+    expect(out.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).toBe("Show the Diff Show the Preview Show the Tests");
+    // buttons that submit nothing
+    expect(entries().every((b) => b.props.type === "button")).toBe(true);
+  });
+
+  it("close the menu and then show the look they name, each its own", () => {
+    const order: string[] = [];
+    const show = vi.fn((view: string) => void order.push(`show ${view}`));
+    const done = vi.fn(() => void order.push("done"));
+    for (const b of entries(show, done)) (b.props.onClick as () => void)();
+    expect(order).toEqual(["done", "show diff", "done", "show preview", "done", "show tests"]);
+  });
+
+  it("are named in every language, and offer nothing that sends, merges or removes", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const text = renderToString(draw()).replace(/<[^>]*>/g, " ");
+      for (const key of ["lane.show.diff", "lane.show.preview", "lane.show.tests"] as const) expect(text, `${lang} ${key}`).toContain(t(key));
+      expect(text, lang).not.toMatch(/\b(commit|push|discard|merge|remove|delete|send)\b/i);
+    }
+  });
+
+  it("are offered only while the lane's pane is beside its chat in this window", () => {
+    const chat = { view: "chat" as const };
+    expect(paneInMain(chat, false)).toBe(true);
+    // its terminal is showing, so there is no pane to put a chip on: the keys for the chips leave such a session alone too
+    expect(paneInMain({ view: "terminal" }, false)).toBe(false);
+    // the lane is in its own window, whose pane is drawn there
+    expect(paneInMain(chat, true)).toBe(false);
+    // a session that is gone
+    expect(paneInMain(undefined, false)).toBe(false);
+  });
 });
