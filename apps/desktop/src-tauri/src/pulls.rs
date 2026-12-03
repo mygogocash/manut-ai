@@ -1057,6 +1057,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_time_longer_than_any_host_writes_is_not_carried() {
+        // made of a time's characters, and one `tasks::epoch` reads, and still too long to be what a host wrote
+        let long = format!("2026-12-03T13:54:38.{}Z", "1".repeat(40));
+        assert_eq!(gh_ready_of(serde_json::json!({ "updatedAt": long })).updated, None);
+        assert_eq!(gl_ready_of(serde_json::json!({ "updated_at": long })).updated, None);
+    }
+
+    #[test]
     fn an_empty_review_decision_is_none_and_the_others_are_as_said() {
         let decision = |d: &str| gh_ready_of(serde_json::json!({ "reviewDecision": d })).review;
         assert_eq!(decision(""), Some("none".into()));
