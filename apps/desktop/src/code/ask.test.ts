@@ -105,6 +105,30 @@ describe("reading an ask by what the shell names", () => {
     expect(readAsk({ title: "", command: "", tool: { kind: "read", paths: [`${root}/README.md`] } }, where)).toMatchObject({ what: "read", outside: [] });
   });
 
+  it("reads a search by the folders the shell names for it (item 234b)", () => {
+    // Claude Code's Grep or Glob with no folder of its own searches the session's; a pattern that reaches past it is
+    // named by its fixed start too (ask_tool.rs `glob_reach`)
+    const search = (paths: string[]) => named({ kind: "read", name: "Glob", paths, cwd: root }, "Allow Glob?");
+    expect(decide(search([root]), at("asks_every_time"))).toEqual({ answer: "alone" });
+    expect(readAsk(search([root, "/etc"]), where)).toMatchObject({ outside: ["/etc"], folder: "/etc" });
+    expect(readAsk(search([root, `${root}/../..`]), where)).toMatchObject({ outside: [`${root}/../..`] });
+    expect(readAsk(search([root, `${root}/src/../lib`]), where)).toMatchObject({ outside: [] });
+    expect(readAsk(search([root, "~/x"]), where)).toMatchObject({ outside: ["~/x"] });
+    expect(readAsk(search([root, "~user/.ssh"]), where)).toMatchObject({ outside: ["~user/.ssh"] });
+  });
+
+  it("reads an address among a tool's paths as a place it cannot know, never a name in the folder (item 234b)", () => {
+    // oh-my-pi's tools take its own addresses as paths: `ssh://` reads another machine, `vault://` an Obsidian vault
+    for (const p of ["ssh://prod/etc/hosts", "vault://notes/tax.md", "local://PLAN.md", "file:///etc/passwd"]) {
+      const read = named({ kind: "read", name: "read", paths: [p], cwd: root }, "Allow tool: read");
+      expect(readAsk(read, where), p).toMatchObject({ what: "read", outside: [p], folder: null });
+      expect(decide(read, at("asks_every_time")).answer, p).not.toBe("alone");
+      expect(readAsk(named({ kind: "edit", name: "edit", paths: ["src/a.ts", p], cwd: root }), where), p).toMatchObject({ outside: [p], folder: null });
+    }
+    // a name that only holds a colon is a name in the folder, as before
+    expect(readAsk(named({ kind: "read", paths: ["notes:draft.md"], cwd: root }), where)).toMatchObject({ outside: [] });
+  });
+
   it("asks before a change in git's own folder at every level", () => {
     for (const kind of ["edit", "write", "delete"] as const)
       expect(decide(named({ kind, paths: [`${root}/.git/hooks/pre-commit`], cwd: root }), at("everything_in_project"))).toEqual({ answer: "ask", kind: "command", mayAlwaysAllow: false });

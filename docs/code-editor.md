@@ -289,10 +289,14 @@ shell also names what the agent asked, from the agent's own message, and the dia
 
 | Agent | Where it comes from | What is named |
 | --- | --- | --- |
-| Claude Code | its permission request (`can_use_tool`) | the tool, a command's line, a file tool's path, the path Claude Code found outside its folders (`blocked_path`). A command that asks to leave Claude Code's sandbox (`dangerouslyDisableSandbox`) is left to the person |
+| Claude Code | its permission request (`can_use_tool`) | the tool, a command's line, a file tool's path, the path Claude Code found outside its folders (`blocked_path`). A search names the folder it searches, the session's when it names none, and a Glob whose pattern reaches past it (from the root, from `~`, or with `..`) the pattern's own start too (item 234b). A command that asks to leave Claude Code's sandbox (`dangerouslyDisableSandbox`) is left to the person |
 | Codex | the request, and the file change it names | the script inside Codex's `zsh -lc '…'`, the folder Codex names, every changed file, where a move takes a file, the folder Codex asks to keep writing under |
 | OpenCode and the other ACP agents | the call's own `kind` and input (`rawInput`) | a command's line and the folder it names, a file tool's path |
-| oh-my-pi | the one running call of the tool its dialog names | a command's line, a file tool's path |
+| oh-my-pi | the one running call of the tool its dialog names | a command's line, a file tool's path; an edit's file in either of the two forms that name it, where a patch entry moves it, and a patch entry that deletes it as a delete (item 234b) |
+
+A path that is an address (`ssh://host/etc/hosts`; oh-my-pi's tools take its own, `vault://` and `local://` among them)
+is read as a place outside the project, never as a name in the folder the ask runs in, and offers no folder to allow
+(item 234b).
 
 A part the shell cannot read whole is left out: a line over 10,000 characters, more than 200 paths, a shell wrapper
 that is not one plainly quoted script. Then the dial does not decide: the card asks the person. It never falls back to
@@ -3558,9 +3562,11 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   runs with `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` (`fixed_env` in `src-tauri/src/providers.rs`, set after the
   person's own variables), so its shell starts every command in the session's folder and a `cd` no longer carries to
   the next command. The dial does not rely on that: see "The folder a session's commands run in".
-- Asks that still name no path, so they ask the person: a search that names no folder, or a Glob whose pattern
-  reaches past its folder; oh-my-pi's own edit, which names its file inside its patch; and an ACP agent's search or
-  move.
+- Asks that still name no path, so they ask the person (item 234b named the rest, in "How an ask is read"): an ACP
+  agent's search, which may be a tool that reaches the network (OpenCode 2.4.2 gives context7's documentation tools
+  that kind), and its move, whose destination ACP does not name; oh-my-pi's edits that carry their files inside a patch
+  (`input`), and its searches, whose `path` may be a glob, one of its own addresses or several at once; and a Glob
+  whose reach cannot be known (a `\`, a drive letter, or a `..` after its first wildcard).
 - Kit asking for a secret, kept in this Mac's keychain without Kit seeing it: a keychain item per project, written from
   a password field and handed only to the commands that need it. That is Rust, and it waits on the owner: where a developer's secrets live (row 293).
 

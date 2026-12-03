@@ -76,8 +76,15 @@ const outsideOf = (paths: string[], where: Where, mayUse: readonly string[]) =>
     return abs === null || !insideProject(abs, where.root, mayUse);
   });
 
-/** `p` as an absolute path from where the ask runs, or null when it cannot be known. */
+/** An address rather than a path (`ssh://host/etc/hosts`, `file:///etc`): oh-my-pi's tools take its own as paths
+ *  (`ssh://` reads another machine, `vault://` an Obsidian vault, `local://` its own files), and no folder here holds
+ *  one (item 234b). */
+const ADDRESS = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+
+/** `p` as an absolute path from where the ask runs, or null when it cannot be known: `~user`, `~` with no home folder,
+ *  and an address, which would otherwise read as a name in the folder the ask runs in. */
 function absolute(p: string, where: Where): string | null {
+  if (ADDRESS.test(p)) return null;
   if (p === "~" || p.startsWith("~/")) return where.home ? where.home + p.slice(1) : null;
   if (p.startsWith("~")) return null;
   if (p.startsWith("/") || /^[A-Za-z]:[\\/]|^\\\\/.test(p)) return p;
@@ -145,7 +152,8 @@ function readTool(tool: unknown, where: Where): AskRead | null {
   if (!cwd && (t.kind === "command" || paths?.some(relative))) return null;
   const at: Where = { ...where, cwd: cwd ?? where.root };
   const allowed = where.allowed ?? [];
-  const folder = (outside: string[]) => (outside.length ? folderOf(outside[0], at) : null);
+  // an address has no folder here that "Allow this folder" could add
+  const folder = (outside: string[]) => (outside.length && !ADDRESS.test(outside[0]) ? folderOf(outside[0], at) : null);
 
   if (t.kind === "command") {
     const line = text(t.line);
