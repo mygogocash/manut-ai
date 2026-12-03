@@ -1638,6 +1638,14 @@ pub fn remove(home: &Path, worktree: &str, ask: &RemoveAsk) -> Result<Removed, S
             Ok(r) => out.error = Some(tasks::error_line(&r.err)),
             Err(e) => out.error = Some(e),
         }
+        // A branch git would not delete (another git process holding its lock) keeps the record, and with it whatever goes
+        // with the record: the lane stays listed, its folder gone, so the person can try again (item 235, CodeRabbit on #280).
+        // Only a branch git says is still there keeps it: `branch -D` also fails for one that is gone already, and a record
+        // kept for that could never be cleared.
+        let ref_name = format!("refs/heads/{}", rec.branch);
+        if !out.deleted && matches!(git.run(&repo, &["rev-parse", "--verify", "--quiet", &ref_name]), Ok(ref r) if r.code == Some(0)) {
+            return Ok(out);
+        }
     }
     let _ = fs::remove_file(&rec_path);
     // a helper lane's snapshot goes with its record: nothing lands from a lane the app no longer knows (item 102f), and its
@@ -2860,9 +2868,9 @@ pub(crate) mod tests {
 
     /// Item 235 (CodeRabbit on #280): the lane's folder git made in the other repository is taken back, but its branch is not,
     /// since git cannot lock it (the `.lock` file a git process writing that branch holds). The record stays, naming the
-    /// repository git made the lane in: that repository lists the lane with its folder gone, the project does not, and once
-    /// nothing holds the branch, removing the lane deletes it. A record gone with the folder would leave the branch where no
-    /// list shows it.
+    /// repository git made the lane in: that repository lists the lane with its folder gone, the project does not. Removing
+    /// it while the branch is still held keeps the record too, for another try, and once nothing holds the branch, removing the
+    /// lane deletes it. A record gone while its branch stays would leave the branch where no list shows it.
     #[cfg(unix)]
     #[test]
     fn a_swapped_workflows_lane_whose_branch_git_will_not_delete_keeps_its_record_in_the_repository_git_made_it_in() {
@@ -2895,6 +2903,11 @@ pub(crate) mod tests {
         let listed = list(&home, &other).unwrap();
         assert_eq!(listed.iter().map(|k| (k.worktree.as_str(), k.exists)).collect::<Vec<_>>(), [(wt_s.as_str(), false)]);
         assert!(list(&home, &d).unwrap().is_empty(), "the project lists a lane that is not its own");
+        // removed while the branch is still held: git will not delete it, so the record stays and the lane is still listed
+        let held = remove(&home, &wt_s, &RemoveAsk { branch: true, ..RemoveAsk::default() }).unwrap();
+        assert!(held.removed && !held.deleted && held.error.is_some(), "{held:?}");
+        assert!(home.join(".manut/lanes/web-app/nightly.json").exists(), "the record went while its branch stayed");
+        assert_eq!(list(&home, &other).unwrap().len(), 1, "the lane is no longer listed for another try");
         // once the other git process is done with the branch, the person removes the lane, its branch too
         fs::remove_file(&lock).unwrap();
         let removed = remove(&home, &wt_s, &RemoveAsk { branch: true, ..RemoveAsk::default() }).unwrap();
@@ -2904,6 +2917,22 @@ pub(crate) mod tests {
             assert_eq!(sh(repo, &["branch", "--list", "kit/*"]), "", "{repo:?}");
             assert_eq!(sh(repo, &["worktree", "list", "--porcelain"]).lines().filter(|l| l.starts_with("worktree ")).count(), 1, "{repo:?}");
         }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): a lane whose folder and branch were both taken away outside the app is cleared when the
+    /// person removes it with its branch. git's `branch -D` fails there too, but for a branch that is gone, so the record goes:
+    /// only a branch git says is still there keeps it, or the lane could never leave the list.
+    #[test]
+    fn removing_a_lane_whose_folder_and_branch_are_gone_already_clears_its_record() {
+        let Some((home, d)) = repo("gone-already") else { return };
+        let made = make_with(&home, &d, &names(&["kit/nightly"]), &Start::default()).unwrap();
+        sh(&d, &["worktree", "remove", "--force", &made.worktree]);
+        sh(&d, &["branch", "-D", "kit/nightly"]);
+        let got = remove(&home, &made.worktree, &RemoveAsk { branch: true, ..RemoveAsk::default() }).unwrap();
+        assert!(got.removed && !got.deleted && got.error.is_some(), "{got:?}");
+        assert!(!home.join(".manut/lanes/web-app/nightly.json").exists(), "the record stayed for a branch that is gone");
+        assert!(list(&home, &d).unwrap().is_empty());
         let _ = fs::remove_dir_all(home);
     }
 

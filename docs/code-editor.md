@@ -3199,11 +3199,13 @@ folder, so a link swapped back already is seen too; and one read leaves no momen
 which CodeRabbit found on #280). Otherwise the folder and its branch are taken back from the repository git made them in,
 nothing of that repository is checked out or run in it, and the run is kept as skipped: "Its project folder was replaced by a
 link while its lane was being made, so nothing ran." (`swapped`). A folder git will not let go of there (one locked meanwhile,
-say) stays with its record, which then names the repository git made it in (`record_made_in`): the lane is listed with that
-repository's lanes and removed from there with its branch, not listed with the project's, and that repository is not added to
-the person's projects. A branch git will not delete there (another git process holding its lock) keeps the record too, the
-folder gone, as for any lane git could not finish making (`undo_make`): the lane is listed there without its folder, and
-removing it deletes the branch.
+say) stays with its record, which then names the repository git made it in (`record_made_in`). So does a branch git will not
+delete there (another git process holding its lock), the folder gone, as for any lane git could not finish making
+(`undo_make`). Such a lane is out of sight until that repository is open in the app, with a session in its folder: the Code
+page lists lanes by the repository of each project it shows, and that repository is not added to the person's projects,
+since whoever put the link in the project's place chose it, not the person. There, removing the lane takes its folder and
+its branch; a branch git still will not delete keeps the record (`remove`, for any lane), so the lane stays listed to try
+again.
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3345,7 +3347,12 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   its path after the last look is not covered: the project's own agent settings copied into the lane (`lane_config.rs`) come
   from wherever the path leads by then (the lane's files do not: git checks them out through the lane's own git file). And git's
   steps before the lane's folder is made (reading the commit, a start from the remote's fetch) run wherever the path leads then,
-  as any lane's do, though the lane is then refused.
+  as any lane's do, though the lane is then refused. A refused lane git would not take back from a swapped-in repository is
+  out of sight until that repository is open in the app: showing it with the project its run started from would put git work
+  in a repository the person did not choose behind a list they did open. And its record is written before git runs and
+  rewritten after (`record_made_in`): an app stopped in between, or a rewrite that fails, leaves it naming the project's
+  repository, so a folder that stayed is listed with the project and its removal refused (`not_a_lane`), and a branch that
+  stayed is out of sight once the record goes.
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):
