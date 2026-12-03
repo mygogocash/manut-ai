@@ -991,7 +991,7 @@ export default {
     const resealed = await vaultResealRoute(request, url, env, ctx);
     if (resealed) return resealed;
     // Every webhook address sealed again after a rotation, a page at a time (hooks-reseal.ts), under the gate above.
-    const hooksResealed = await hooksResealRoute(request, url, env);
+    const hooksResealed = await hooksResealRoute(request, url, env, ctx);
     if (hooksResealed) return hooksResealed;
     const vault = await vaultAdminRoute(request, url, env, ctx);
     if (vault) return vault;

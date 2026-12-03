@@ -263,6 +263,18 @@ headers. The reclaimer is ported against item 148's existing `leaked-input-modes
 are this app's own. Manut AI adds bounded snapshot validation, alternate-screen entry and cursor-shape replay, without
 adding a dependency or a terminal emulator to the daemon.
 
+Item 207's design (`docs/session-core-rust.md`) read OpenAI's Codex (`openai/codex` at
+`1396b2e0e72648cb63530dd2e968ee8dd8508da3`, Apache-2.0; its `NOTICE` names code derived from Ratatui, MIT): its `LICENSE`,
+`NOTICE` and the `codex-rs` workspace's manifest, the app server's pending requests (`app-server/src/outgoing_message.rs`)
+and TypeScript export (`app-server-protocol/src/export.rs`), its decision words (`protocol/src/protocol.rs`,
+`app-server/src/bespoke_event_handling.rs`), `utils/pty`, `rollout/src/recorder.rs`, `execpolicy` and
+`sandboxing/src/seatbelt.rs` with its profiles. It read T3 Code's server (MIT, Copyright (c) 2026 T3 Tools Inc.,
+`pingdotgg/t3code` at `758f73a7103c0efda3e9a4a333bde0c7a7119cce`: `apps/server/src/orchestration-v2/EventStore.ts`,
+`EffectOutbox.ts` and `CommandReceiptStore.ts`), Orca (MIT, Copyright (c) 2026 Lovecast Inc., `stablyai/orca` at
+`4eb988cba10d7835ef9af19c6db1dc76b1c483cc`: its daemon's listing and `src/main/daemon/AGENTS.md`) and ts-rs's licence (MIT,
+`Aleph-Alpha/ts-rs`). All of it through GitHub's read-only contents API: nothing was cloned, built or run, and no file of
+any of them was lifted for the design.
+
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from
 `apps/web/src/ops/QrCode.tsx`); only its `create` is used, which returns the modules and reaches no network; `objc2-speech`, `objc2-avf-audio` and `objc2-av-foundation`

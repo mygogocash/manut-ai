@@ -66,6 +66,7 @@ jobs:
       e2e: ${{ steps.areas.outputs.e2e }}
       rust: ${{ steps.areas.outputs.rust }}
       packages: ${{ steps.areas.outputs.packages }}
+      rust_matrix: ${{ steps.areas.outputs.rust_matrix }}
     steps:
       # Only the scripts, the workflows and the desktop's spec folder: the decisions need nothing else, and the job
       # stays a few seconds long.
@@ -234,8 +235,9 @@ jobs:
       # its automatic merge of low-risk work (the classifier and the two scripts, item 130): they read the workflows, the
       # desktop's config and the lead-merge skill's scripts, so they run where a change to any of them does. The script
       # Paradev runs in each new workspace (.paradev/setup.sh) is here too: no rule in changed-areas.mjs names .paradev/,
-      # so a change there runs every job, this one included.
-      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .paradev/setup.test.mjs
+      # so a change there runs every job, this one included. So is the lockfiles' floors test (item 204): it reads
+      # pnpm-lock.yaml, and a change to that file runs every job.
+      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/promote-alpha.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .github/scripts/lockfile-floors.test.mjs .paradev/setup.test.mjs
 
   packages:
     name: Package tests
@@ -264,22 +266,17 @@ jobs:
     # anywhere still runs. Before running, each half counts libtest's own lists of both halves and fails unless together
     # they are every test. The words balance the halves by each test's time: the first half also runs cargo check, and
     # the second the integration tests, one of which waits a minute by design. Linux runs everything in one job.
+    #
+    # Which legs run is What changed's answer (changed-areas.mjs `rustLegs`, item 201). Every leg runs on a push to
+    # main or alpha, on a pull request into main, and on a run started by hand; Linux alone runs on an item's run.
+    # GitHub often never gave the macOS halves a runner, and a Mac-only break still shows on alpha before it reaches main.
     name: Desktop Rust (${{ matrix.label }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: ubuntu-latest
-            os: ubuntu-latest
-            half: all
-          - label: macos-latest, 1 of 2
-            os: macos-latest
-            half: named
-          - label: macos-latest, 2 of 2
-            os: macos-latest
-            half: rest
+        include: ${{ fromJSON(needs.changes.outputs.rust_matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:

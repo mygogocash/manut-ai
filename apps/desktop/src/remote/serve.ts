@@ -75,7 +75,7 @@ import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } f
 import type { MachineManagement, ManageDevices } from "./manage";
 import { MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
 import { MachineViews, VIEW_REQUESTS, viewAction, viewQuiet, type ViewTarget } from "./views";
-import { SIM_ACTIONS, SIM_ID, type SimAction } from "@manut/machine-client";
+import { SIM_ACTIONS, SIM_ID, type SimAction, type SimDevice, type SimListing } from "@manut/machine-client";
 import { SIM_REQUESTS, type MachineSimulators } from "./simulators";
 import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
@@ -196,22 +196,26 @@ function bytes(value: unknown): Uint8Array | null {
 
 /** Where a request is answered (item 110a; the host's `#read`). The host answers a session's requests one after another, so
  *  a slow one held the phone's `status` and `list` behind it past their 20-second deadline, which ends the whole session.
- *  - `tools`: beside the line, in one of the session's places for a phone simulator's tools (host.ts `BESIDE_AT_ONCE`).
- *    Listing runs `simctl list`, `adb devices` and a console look of up to 3 seconds for each of 16 emulators; a simulator's
- *    view lists first; a cold iPhone boot takes minutes and a shut down may wait a minute for adb. A listing changes nothing,
- *    and the phone sends Start, Shut down and a simulator's opening one at a time; their order against the session's other
- *    requests does not matter, since the shell takes one press at a time for each device and the view's rules hold whatever
- *    comes between.
- *  - `look`: a view's picture, beside the line with no place, so it never waits for one. It only looks, and a simulator's
- *    may wait 16 seconds on adb. It needs no place: `MachineViews` reads at most one picture of a view at a time and one a
- *    second, and a picture's later parts from memory, and a session has one view of each preview and each simulator. In a
- *    place, a preview's picture, which runs no simulator tool, waited behind four slow simulator requests while its own 20
- *    seconds ran (CodeRabbit on #154).
+ *  - `tools`: beside the line, in one of the session's places for a phone simulator's tools (host.ts `BESIDE_AT_ONCE`): a
+ *    Start, a Shut down and a simulator's opening. A simulator's view lists first, which runs `simctl list`, `adb devices`
+ *    and a console look of up to 3 seconds for each of 16 emulators; a cold iPhone boot takes minutes and a shut down may
+ *    wait a minute for adb. The phone sends them one at a time; their order against the session's other requests does not
+ *    matter, since the shell takes one press at a time for each device and the view's rules hold whatever comes between.
+ *  - `look`: a view's picture and the simulators' listing, beside the line with no place, so neither ever waits for one.
+ *    Each only looks, and may be slow: a simulator's picture may wait 16 seconds on adb, and a listing tens of seconds on
+ *    slow consoles. Neither needs a place, since each is held to one at a time elsewhere: `MachineViews` reads at most one
+ *    picture of a view at a time and one a second, and a picture's later parts from memory, and a session has one view of
+ *    each preview and each simulator; a session's listings share the one on its way (`#simList`, item 110b), so it runs one
+ *    listing at a time, as it did in the line. In a place, a preview's picture, which runs no simulator tool, waited behind
+ *    four slow simulator requests while its own 20 seconds ran (CodeRabbit on #154), and a listing waited behind four acts,
+ *    or, asked while the places held listings sharing one, began a second once that one was done, outlasting its own 90
+ *    seconds (CodeRabbit on #183).
  *  - `line`: everything else, a preview's opening, Take control, a click, typing, a terminal's input and every move step
  *    among them, which keeps its place in the line. */
 export type Lane = "line" | "tools" | "look";
 export function laneOf(request: Message): Lane {
-  if (request.t === "sim_list" || request.t === "sim_power") return "tools";
+  if (request.t === "sim_list") return "look";
+  if (request.t === "sim_power") return "tools";
   if (request.t === "view_open") return request.simulator !== undefined ? "tools" : "line";
   if (request.t !== "view_input") return "line";
   const action = request.action;
@@ -224,6 +228,15 @@ function cursorOf(value: unknown): Cursor | null {
   return typeof journal === "string" && journal.length <= 64 && typeof seq === "number" && Number.isSafeInteger(seq) ? { journal, seq } : null;
 }
 
+/** One channel's Work session: whose it is, when it last acted (Work's grace), and its simulators' listing on its way, which
+ *  the session's other listings share (`#simList`), with the devices a Start or a Shut down of this session has ended on
+ *  while that listing looked. */
+interface WorkSession {
+  device: string;
+  last: number | null;
+  listing: { acted: Set<string>; answer: Promise<SimListing> } | null;
+}
+
 export class Server {
   readonly #deps: ServeDeps;
   readonly #projector: Projector;
@@ -233,7 +246,7 @@ export class Server {
   /** One device's passkey answers (Allow and answers to questions) are checked one at a time, so its passkey counters
    *  are stored in the order checked. */
   readonly #decisionChains = new Map<string, Promise<unknown>>();
-  readonly #workSessions = new Map<string, { device: string; last: number | null }>();
+  readonly #workSessions = new Map<string, WorkSession>();
   readonly #statusWatches = new Map<string, { device: string; session: string; last: number; value: string; newest: string | null; timer: unknown; reading: boolean }>();
   /** Set when the switch goes off: nothing that was awaiting acts after it. */
   #closed = false;
@@ -400,7 +413,7 @@ export class Server {
     const expectedVersion = name === "update" ? this.#statusWatches.get(sessionKey)?.newest : null;
     if (name === "update" && !expectedVersion) return refuse("changed");
     let session = this.#workSessions.get(sessionKey);
-    if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
+    if (!session) { session = { device, last: null, listing: null }; this.#workSessions.set(sessionKey, session); }
     const current = session;
     const may = () => {
       const denied = this.#workSessions.get(sessionKey) === current ? this.#mayAct(device, rule) : "unknown_device";
@@ -415,12 +428,13 @@ export class Server {
         const views = this.#deps.views;
         if (!views) return refuse("not_offered");
         if (name === "view_open") {
-          const view = await views.open(device, sessionId, payload as ViewTarget, may);
-          // This session has a view of that preview or simulator already, or one opening (item 110a). Nothing was opened, so
+          const opened = await views.open(device, sessionId, payload as ViewTarget, may);
+          // Refused by the word that says why (views.ts `OpenWord`): this session has a view of that preview or simulator
+          // already, or one opening (item 110a), or the Mac's one preview window is open (item 110b). Nothing was opened, so
           // it renews nothing.
-          if (view === null) return refuse("busy");
+          if (typeof opened === "string") return refuse(opened);
           current.last = this.#deps.now();
-          return [{ t: "done", id, view }];
+          return [{ t: "done", id, view: opened.view }];
         }
         const p = payload as { view: string; action: ViewAction };
         const result = name === "view_input" ? await views.action(device, sessionId, p.view, p.action)
@@ -454,12 +468,19 @@ export class Server {
         const sims = this.#deps.simulators;
         if (!sims) return refuse("not_offered");
         if (name === "sim_list") {
-          const simulators = await sims.list();
+          const simulators = await this.#simList(current, sims);
           const after = may();
           return after ? refuse(after) : [{ t: "simulators", id, simulators }];
         }
         const p = payload as { simulator: string; action: SimAction };
-        const why = await sims.power(p.simulator, p.action, may);
+        let why: string | null;
+        try {
+          why = await sims.power(p.simulator, p.action, may);
+        } finally {
+          // Whatever its answer, a listing that was looking while this act ended may have seen the device before it: that
+          // listing says it busy (`#simList`).
+          current.listing?.acted.add(p.simulator);
+        }
         if (why) return refuse(why);
         current.last = this.#deps.now();
         return [{ t: "done", id }];
@@ -583,7 +604,7 @@ export class Server {
     const part = request.part as MovePart;
     const sessionKey = JSON.stringify([device, sessionId]);
     let session = this.#workSessions.get(sessionKey);
-    if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
+    if (!session) { session = { device, last: null, listing: null }; this.#workSessions.set(sessionKey, session); }
     const current = session;
     // Asked again after every wait: the person can narrow this connection, or the channel can end, at any of them.
     const may = () => (this.#workSessions.get(sessionKey) === current ? this.#mayAct(device, rule) : "unknown_device");
@@ -655,6 +676,35 @@ export class Server {
     const watch = this.#statusWatches.get(key);
     if (watch?.timer !== null && watch?.timer !== undefined) this.#deps.timers?.clear(watch.timer);
     this.#statusWatches.delete(key);
+  }
+
+  /** The simulators as a session's listing finds them, one listing at a time for each device and session (item 110b).
+   *  Listings are answered beside the line (item 110a), where a session could run one `simctl` and `adb` listing in each of
+   *  its four places (host.ts `BESIDE_AT_ONCE`) against one before, so a listing asked while one is on its way is given that
+   *  one's answer. It never waits for the next: one takes up to about 78 seconds, and two in a row would outlast the
+   *  phone's 90 (`SIM_LIST_MS`), which ends the whole session. Nor for a Start or a Shut down, which can take minutes
+   *  (item 110a), nor for a place: a listing takes none (`laneOf`), since this holds it to one at a time. What the shared listing cannot say is a device a Start or a Shut down of this session ended on while it
+   *  looked, since it may have looked before the act: such a device is said busy, a state that offers nothing (the web card
+   *  shows it so until its next read, five seconds on), so a read asked after an act's answer is never shown the device as
+   *  it was before the act. A simulator's opening and each act read the devices again for themselves (viewsShell.ts,
+   *  simulators.rs `listed`), as they must right before they act. */
+  #simList(session: WorkSession, sims: MachineSimulators): Promise<SimListing> {
+    if (session.listing) return session.listing.answer;
+    const looking = sims.list();
+    const acted = new Set<string>();
+    const done = () => { if (session.listing === mine) session.listing = null; };
+    const mine: NonNullable<WorkSession["listing"]> = {
+      acted,
+      answer: looking.then(
+        (listing) => {
+          done();
+          return acted.size === 0 ? listing : { ...listing, devices: listing.devices.map((d): SimDevice => (acted.has(d.id) ? { ...d, state: "busy" } : d)) };
+        },
+        (error: unknown) => { done(); throw error; },
+      ),
+    };
+    session.listing = mine;
+    return mine.answer;
   }
 
   #statusFor(device: string, status: unknown): unknown {

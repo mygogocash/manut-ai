@@ -77,10 +77,11 @@ const remote = {
   may: (name: string) => ["view_open", "view_input", "view_close"].includes(name),
   async openPreview(port: number) {
     probe.opened.push(port);
-    // A target as the machine's server passes it (src/remote/serve.ts). A refused opening, thrown or answered as busy (a
-    // second view of one port on one session, item 110a), opens nothing.
-    const id = await views.open("device", "session", { port }, () => null).catch(() => null);
-    if (id === null) return null;
+    // A target as the machine's server passes it (src/remote/serve.ts). A refused opening, thrown or answered by its word (a
+    // second view of one port on one session, item 110a, or the Mac's one preview window, item 110b), opens nothing.
+    const opened = await views.open("device", "session", { port }, () => null).catch(() => null);
+    if (opened === null || typeof opened === "string") return null;
+    const id = opened.view;
     const preview = new MachinePreview(id, async (name, fields) => {
       probe.sent.push([name, fields]);
       if (name === "view_close") { await views.closeOwned("device", "session", id); return { t: "done" }; }

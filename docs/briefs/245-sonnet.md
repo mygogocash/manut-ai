@@ -1,0 +1,15 @@
+You are a Claude helper (Sonnet) building plan item 245 of Manut AI for the lead (Claude Opus): a flaky browser spec. Read `.claude/skills/helper/SKILL.md` (your standing rules) and `CLAUDE.md` in your worktree first, then read only what you need.
+
+Worktree: /Users/kunanonjarat/.t3/worktrees/manut-ai/cc-item245-panel-max-flake (branch `fix/panel-max-flake`, made from `alpha`; dependencies installed). Run every command from it, with absolute paths or `git -C`; never run git in another folder. `alpha` is the one working branch, and your item merges through its own pull request into it.
+
+Row 245 in `docs/plan.md` is your spec (issue #190): `apps/desktop/e2e/panel-max.spec.ts`'s "restore-slide double-click whose second press lands on bare header background maximises 10 of 10" failed twice on run 46929000141 (shard 6; read its log with `gh run view 46929000141 --log-failed`), with the resizer still sliding in rounds 9 and 1. Find out whether the spec double-clicks before the slide ends (then make it wait for the slide's real end, by an event or a state the page exposes, never a fixed sleep) or whether a person's double-click during a restore slide misbehaves too (then fix the app, with a unit test that fails without the fix). Say which it was and how you know.
+
+## Tests
+
+Run the spec 30 times in a row (`MANUT_E2E_WORKERS=4`, `--repeat-each=30`) before and after, under CPU load if you can make it fail more often (say how); the desktop unit suite, the type check (`pnpm --config.verify-deps-before-run=false typecheck`) and `pnpm lint`.
+
+## Finish
+
+Small commits (message in a file from `mktemp -d`, `git commit -F <file>`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`), rows in a new `docs/decisions/245-panel-max-flake.md` (By "Claude Sonnet, for the lead"), credits in `CREDITS.md` for anything lifted, then `git fetch origin && git merge --no-edit origin/alpha`, `pnpm lint` and the type check once more, push with `git push -u origin fix/panel-max-flake`, open your pull request with `.claude/skills/lead-merge/scripts/open-pr.sh fix/panel-max-flake 190 "245: panel-max's restore-slide double-click spec" <body file>` (a draft into alpha, `Closes #190`, CodeRabbit asked; end the body with a line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`), and wait for CI with `.claude/skills/lead-merge/scripts/ci-wait.sh fix/panel-max-flake "$(git rev-parse HEAD)"` (the full SHA; it now also searches GitHub's unfiltered run listing). A red job is yours: fix it, or if it is a known flaky test (`docs/handoff.md`, "Known flaky tests") re-run that job once with `gh run rerun <run id> --failed` and say so. Never push to `main` or `alpha`, never merge, never mark your pull request ready, never force, never skip a git hook. Do not touch `docs/plan.md`, `docs/handoff.md`, `docs/backlog*.md` or `docs/briefs/`.
+
+End with your report (under 200 words): which it was and how you know, the fix, the runs before and after with counts, the pull request number and the CI run.

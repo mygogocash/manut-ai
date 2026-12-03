@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { RUST_LEGS } from "./changed-areas.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ci = readFileSync(join(here, "..", "workflows", "ci.yml"), "utf8");
@@ -112,10 +113,13 @@ function picks(harness) {
 describe("the macOS halves of the Rust tests", () => {
   it("are two jobs beside one Linux job that runs every test, and cargo check runs on Linux and in the first half", () => {
     const job = rustJob();
-    assert.match(job, /\n {10}- label: ubuntu-latest\n {12}os: ubuntu-latest\n {12}half: all\n/);
-    assert.match(job, /\n {10}- label: macos-latest, 1 of 2\n {12}os: macos-latest\n {12}half: named\n/);
-    assert.match(job, /\n {10}- label: macos-latest, 2 of 2\n {12}os: macos-latest\n {12}half: rest\n/);
-    assert.equal(job.match(/\n {10}- label: /g).length, 3);
+    // the legs are What changed's answer (item 201): every leg, or Linux alone, from these three
+    assert.match(job, /\n {8}include: \$\{\{ fromJSON\(needs\.changes\.outputs\.rust_matrix\) \}\}\n/);
+    assert.deepEqual(RUST_LEGS, [
+      { label: "ubuntu-latest", os: "ubuntu-latest", half: "all" },
+      { label: "macos-latest, 1 of 2", os: "macos-latest", half: "named" },
+      { label: "macos-latest, 2 of 2", os: "macos-latest", half: "rest" },
+    ]);
     assert.match(job, /- name: cargo check\n {8}if: matrix\.half != 'rest'\n/);
     assert.match(job, /- name: cargo test\n {8}if: matrix\.half == 'all'\n {8}working-directory: apps\/desktop\/src-tauri\n {8}run: cargo test --locked\n/);
     assert.ok(words && words.trim().split(/\s+/).length >= 1, "MACOS_HALF names the first half's words");

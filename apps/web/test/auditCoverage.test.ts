@@ -77,6 +77,7 @@ const API_AUDIT_ACTIONS = [
   "signin.changed",
   "signin.narrowed",
   "vault.resealed",
+  "hooks.resealed",
   "outpost.registered",
   "outpost.removed",
   "outpost.credential_rotated",
