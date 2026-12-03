@@ -44,8 +44,9 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/manut-standin.XXXXXX") || exit 2
 # a signal ends the process through its exit, so the folder of working files is removed whatever ends it
 trap 'rm -rf "$work"' EXIT
 trap 'exit 0' HUP INT TERM
-# a note that cannot be written is left unwritten: the agent must work whether or not anyone reads it
-: >> "$note" 2> /dev/null || note=/dev/null
+# a note that cannot be written is left unwritten: the agent must work whether or not anyone reads it. The probe runs in a subshell
+# because a redirection that fails on `:`, a special builtin, ends a POSIX shell such as dash (Ubuntu's sh) before the fallback runs.
+( : >> "$note" ) 2> /dev/null || note=/dev/null
 queue=$work/queue
 : > "$queue"
 
@@ -57,8 +58,10 @@ REC_MSG_A=msg_011CgsKTa2i9P9ZNJxAZgV3N
 REC_MSG_B=msg_011CgsKTstztVou984VvdRCr
 
 cwd=$(pwd -P)
-# the folder as a sed replacement: a bar, an ampersand or a backslash in it would mean something else
-cwd_sed=$(printf '%s' "$cwd" | sed 's/[|&\\]/\\&/g')
+# the folder as it reads inside a JSON string (a quote or a backslash in it is escaped, or the recording's lines would not parse),
+# and then as a sed replacement (a bar, an ampersand or a backslash in that would mean something else)
+cwd_json=$(printf '%s' "$cwd" | sed 's/\\/\\\\/g; s/"/\\"/g')
+cwd_sed=$(printf '%s' "$cwd_json" | sed 's/[|&\\]/\\&/g')
 # one session id for the whole process, in the shape of a uuid
 sid=$(printf '%08x-5a1d-4000-8000-%012x' "$$" "$(date +%s)")
 turns=0

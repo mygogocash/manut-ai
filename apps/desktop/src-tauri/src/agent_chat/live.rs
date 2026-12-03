@@ -2007,6 +2007,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Two things in the stand-in's own surroundings that used to break it. A note path in a folder that is not there made a failing
+    /// redirection on `:`, which ends a POSIX shell such as dash (Ubuntu's sh) before the fallback ran; and a chat folder with a
+    /// quote and a backslash in its name put those into the recording's lines unescaped, so they were no longer JSON and the adapter
+    /// never saw the ask. It starts, speaks and asks here as it does anywhere else.
+    #[cfg(unix)]
+    #[test]
+    fn the_standin_agent_starts_with_a_note_it_cannot_write_and_in_a_folder_whose_name_needs_escaping() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-standin-odd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        // both characters are legal in a folder's name on every Unix file system
+        std::fs::create_dir_all(base.join("pro\"ject\\x")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("pro\"ject\\x");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let no_note = dir.join("no-such-folder").join("agent.note");
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &no_note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let got = events.clone();
+        let id = c
+            .start_agent_mine("claude", &project, None, &[], None, false, &mine, move |out| {
+                if let ChatOut::Event(e) = out {
+                    got.lock().unwrap().push(e);
+                }
+            })
+            .unwrap();
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-1".into() }).unwrap();
+        let asked = |name: &str| events.lock().unwrap().iter().filter(|e| crate::agent_chat::s(e, "event") == name).count();
+        assert!(wait_for(|| asked("approval.request") == 1, 10), "{:?}", events.lock().unwrap());
+        // the ask names the folder as it is, which only a line that parsed could
+        let ask = events.lock().unwrap().iter().find(|e| crate::agent_chat::s(e, "event") == "approval.request").cloned().unwrap();
+        assert_eq!(crate::agent_chat::s(&ask, "cwd"), project.to_string_lossy());
+        assert!(!no_note.exists(), "no note was made");
+        c.close(id);
+        assert!(wait_for(|| std::fs::read_dir(dir.join("tmp")).unwrap().count() == 0, 10), "its working files stayed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A stand-in `codex app-server` at `<dir>/<name>`: it answers `initialize` and writes every later line it is sent to
     /// `<dir>/<name>.seen`, so a test reads the conversation's start exactly as Codex would get it.
     #[cfg(unix)]
