@@ -15,7 +15,7 @@ import type { ApprovalChoice, DiffFile, EventOf } from "../lib/protocol";
 import { appSounds } from "../lib/sounds";
 import type { ApprovalItem } from "../state/store";
 import { decideAsk, readAsk, type AskRead, type AskWords } from "./ask";
-import { foldersAfter, ruleCovers, scriptRun, type Rule, type Say } from "./command";
+import { foldersAfter, ruleCovers, scriptRun, type GitSettings, type Rule, type Say } from "./command";
 import { scriptText } from "./previewRun";
 import { noteReads, resetPreview } from "./preview";
 import { kitProjects, noteBlocked, projectOf, updateKitProjects, type KitProject } from "./project";
@@ -33,6 +33,9 @@ export interface AskContext {
   project?: string;
   home: string | null;
   branch?: string;
+  /** What the person's git settings make a git step do (item 234b), read for this ask as it arrived (`gitDecides`): null
+   *  when they could not be read, so every step they decide asks; left out, git's own defaults. */
+  git?: GitSettings | null;
   /** A lane a workflow started (src/workflows/), which nobody may be watching: the dial reads its asks at the most careful level,
    *  Asks every time, with no kept rule, whatever the project's dial says. */
   careful?: boolean;
@@ -91,8 +94,8 @@ const folders = new Map<string, (string | null)[]>();
 /** Per chat: a command defined a function, an alias or a trap, or the dial could not read one that may have (item 120): its
  *  shell may move whenever a later command runs, so no `cd` to the project's folder sets the folder back. */
 const defined = new Set<string>();
-/** Per ask: the folders and the branch it was read with as it arrived, so its card reads it as the dial did. */
-const readWith = new Map<string, { from: (string | null)[]; branch: string | undefined }>();
+/** Per ask: the folders, the branch and the git settings it was read with as it arrived, so its card reads it as the dial did. */
+const readWith = new Map<string, { from: (string | null)[]; branch: string | undefined; git: GitSettings | null | undefined }>();
 
 // ---- the branch a push that names none is read with (item 120) ---------------------------------------------------------
 //
@@ -135,10 +138,32 @@ const isCommand = (ev: EventOf<"approval.request">) =>
  *  than macOS's BSD ones, and the sessions' commands run on this machine. */
 export const gnuHere = (): boolean => typeof navigator !== "undefined" && /Linux/.test(navigator.platform);
 
-function readIn(ev: EventOf<"approval.request">, ctx: AskContext, from: readonly (string | null)[], branch: string | undefined = branchOf(ctx)): AskRead | null {
+function readIn(
+  ev: EventOf<"approval.request">,
+  ctx: AskContext,
+  from: readonly (string | null)[],
+  branch: string | undefined = branchOf(ctx),
+  git: GitSettings | null | undefined = ctx.git,
+): AskRead | null {
   if (ev.outdated) return null;
   const project = projectFor(ctx);
-  return readAsk(wordsOf(ev), { cwd: ev.cwd || ctx.root, root: ctx.root, home: ctx.home ?? undefined, allowed: project.folders, branch, from, tags: tagsMade.get(ctx.chat) ?? [], gnu: gnuHere() });
+  const where = { cwd: ev.cwd || ctx.root, root: ctx.root, home: ctx.home ?? undefined, allowed: project.folders, branch, from, tags: tagsMade.get(ctx.chat) ?? [], gnu: gnuHere() };
+  return readAsk(wordsOf(ev), git === undefined ? where : { ...where, git });
+}
+
+/** Whether the person's git settings decide what Kit's dial does with ask `ev` (item 234b): read with git's own defaults
+ *  it would go alone, and read with settings that could not be read it would not (a push, a diff, a log, `git remote -v`).
+ *  Such an ask waits for a read of the settings as it arrives (`SessionHost.gitSettings`), and `kitAnswer` is then given
+ *  them: a step that changed them since the last read is never missed, as a push's branch is read again (item 120). */
+export function gitDecides(ev: EventOf<"approval.request">, ctx: AskContext, now: number = Date.now()): boolean {
+  if (ctx.git !== undefined || !ev.choices.includes("once")) return false;
+  const from = folders.get(ctx.chat) ?? [];
+  const project = projectFor(ctx);
+  const keys = keysIn(ctx.chat);
+  const loose = readIn(ev, ctx, from);
+  if (!loose || decideAsk(loose, project, keys, now).answer !== "alone") return false;
+  const strict = readIn(ev, ctx, from, branchOf(ctx), null);
+  return !strict || decideAsk(strict, project, keys, now).answer !== "alone";
 }
 
 /** A name standing for a read of what is saved that could not be made: never shown, only counted, so the dial asks. */
@@ -193,7 +218,7 @@ export function kitAnswer(
 ): { choice: ApprovalChoice; answer: KitAnswer } | null {
   const from = folders.get(ctx.chat) ?? [];
   const branch = branchOf(ctx);
-  readWith.set(askKey(ctx.chat, ev.request_id), { from, branch });
+  readWith.set(askKey(ctx.chat, ev.request_id), { from, branch, git: ctx.git });
   const read = readIn(ev, ctx, from, branch);
   if (!read) {
     // a command the dial cannot read, which the person may allow, leaves the shell where nobody can say; and any ask it
@@ -254,7 +279,7 @@ const sameDir = (a: string, b: string) => a.replace(/[\\/]+$/, "") === b.replace
 export function kitCard(ev: EventOf<"approval.request">, ctx: AskContext, packageJson?: string | null): KitCard | null {
   const was = readWith.get(askKey(ctx.chat, ev.request_id));
   const from = was?.from ?? folders.get(ctx.chat) ?? [];
-  const read = readIn(ev, ctx, from, was ? was.branch : branchOf(ctx));
+  const read = readIn(ev, ctx, from, was ? was.branch : branchOf(ctx), was ? was.git : ctx.git);
   if (!read) return null;
   const project = projectFor(ctx);
   const keys = keysIn(ctx.chat);

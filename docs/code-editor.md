@@ -577,9 +577,57 @@ when a turn ends; since item 120 the dial does not trust it in between:
 
 A branch given an upstream (`git branch -u`, `--set-upstream-to`, `--track` or `-t` on `branch`, `switch` and
 `checkout`) asks, as `git remote set-url` does: with `push.default=upstream` a later push that names no branch sends to
-it. Not read: what the person's own git settings already make such a push send (`push.default=matching` pushes every
-branch both sides have, `upstream` the branch it tracks, `remote.<name>.push` maps a branch elsewhere), and the upstream
-git sets by itself for a branch made from a remote one. A lane's branch is made with `--no-track`.
+it. What the person's own git settings already make a push send, the upstream git sets by itself for a branch made from
+a remote one included, is read since item 234b (below). A lane's branch is made with `--no-track`.
+
+#### What the person's git settings make a step do (item 234b)
+
+git takes much of a push and of an everyday read from the person's settings rather than from the line. So the shell
+reads them as git does in the project's folder (`git config --list --show-scope --includes -z`, through the app's own
+git, so no hook and no file monitor runs) and hands the page only what they decide: the names of remotes, branches and
+formats, and yes or no (`apps/desktop/src-tauri/src/git_settings.rs`). What each setting does was checked with git 2.54
+in repositories made for it, with marker programs and dry-run pushes into local bare repositories
+(`docs/decisions/234b-ask-holes-2.md`).
+
+- **What a push sends.** The remote is the one the line names, else `branch.<b>.pushRemote`, `remote.pushDefault`,
+  `branch.<b>.remote`, the only remote, or `origin`. A push that names no branch sends what `push.default` says: the
+  branch by its own name for `simple`, `current` and `nothing`, the branch it tracks for `upstream` (main, often), and,
+  for `matching` or a value git refuses, what cannot be said, so it goes live. A branch written alone to a remote with
+  push refspecs of its own (`remote.<name>.push`) goes where they map it, and a remote that mirrors sends every ref: both
+  go live. So do `push.followTags`, `push.recurseSubmodules` (or `submodule.recurse`) and `push.pushOption`, unless the
+  line takes them back as written (`--no-follow-tags`, `--no-recurse-submodules` or `=check` or `=no`,
+  `--no-push-option`). A word that is none of the project's remotes is a folder or an address git sends to, and goes
+  live; a default the settings name that is none is the person's own (a change in `.git` always asks), and is read by
+  what it sends.
+- **A read that runs a program.** An everyday read asks, saying it runs a program git's settings name, when they make it
+  run one: a diff driver's `textconv` for `git diff`, `show`, `blame` and a log with a patch (`git stash list -p` too,
+  and not `git stash show -p`, which converts nothing), unless `--no-textconv`; `diff.external` or a driver's `command` for `git diff`, unless `--no-ext-diff`; gpg for a log or a
+  show by `log.showSignature`, or by a `format.pretty` or `--format=<name>` whose format checks signatures (a
+  `pretty.<alias>` is found as git finds it, the shortest name that starts with what is written, in any letter case);
+  the merge driver for `-m` with `log.diffMerges=remerge`; a filter's `smudge` for `git archive`; a filter's `clean`
+  (git-lfs's own excepted) or `core.fsmonitor` for a read that refreshes the index (status, diff, ls-files, blame,
+  `describe --dirty`, and with the monitor `grep`, `check-ignore`, `clean -n` and `submodule status`); and a
+  `man.viewer` or `help.format` for `git help <topic>`. A shortlog never checks a signature.
+- **A key kept in the settings.** `git remote -v`, `get-url` and `show`, and `git config remote.<name>.url`, print a
+  remote's address as written. When it holds a key (a password, any name before the host of a web or FTP address, or a
+  query on one; an SSH user is none, and a `url.<base>.insteadOf` base that holds one counts for every remote), each
+  asks, saying it shows a key kept in git's settings. So does a listing of the project's own settings, or a read of one
+  whose name says it holds a key (`git config --local --get http.extraheader`), while they hold one. The shell says only
+  which remotes hold a key, never an address.
+- **When they are read.** Only for an ask they could change: a step that goes alone by git's defaults but would not with
+  every setting on waits for a fresh reading, at most five seconds, as a push waits for its branch (item 120). Settings
+  that could not be read (an error, the wait over, an older shell) count as every one that asks being on, so each step
+  they decide asks, and no other. A reading made with another branch checked out says nothing of a push that names none.
+- **Not read.** `cat .git/config` and the agents' file tools read the settings as one of the project's files, as they
+  read `.env`. A git step in a folder below the project that holds a repository of its own is read with the project's
+  settings (a push from there asks already). A remote kept only in the old `.git/remotes` files is not read, so a push
+  that names it asks. `help.format=html` could not be checked, since Apple's git has no HTML pages; it asks all the same.
+  git's own messages (fetch, pull, push) print an address with its name and password taken out, and
+  `git ls-remote --get-url`, which prints it whole, asks as any `ls-remote` does.
+
+`command.gitSettings.test.ts` holds each step with the settings it is read with and the verdict it must give, and the
+same step with git's defaults, which reads as it did before item 234b; `kitAsks.test.ts` drives the fresh reading
+through a session. `git_settings.rs` reads made-up listings and one real repository.
 
 #### Item 177: the fuzzer
 
