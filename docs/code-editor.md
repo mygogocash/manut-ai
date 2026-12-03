@@ -3336,7 +3336,9 @@ the lane stays listed to try again. For any lane, a branch is gone only when git
 with `show-ref --exists`): a ref git cannot read fails `branch -D` and answers `rev-parse` as a missing one does, though it is
 still there (CodeRabbit on #280). And a folder git refuses as already there, put in the lane's place by another process in the
 moment before git ran, is neither taken as the lane nor taken back, even on the lane's branch: git's own last line says so
-(`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters.
+(`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters. A folder in
+the lane's place is taken back by force only when git said it made it, its `worktree add` having ended well (`undo_make`):
+after git failed otherwise, or was stopped, the folder stays with its record, listed for the person to see and remove.
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3494,11 +3496,14 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   that stayed is listed there and its removal refused (`not_a_lane`), and a branch that stayed is out of sight once the record
   goes. For any lane, a branch git made before it refused a folder that appeared in the lane's place (`already exists`) stays,
   with no record, when git will not delete it: a record there would name that folder, which is not the lane's, so the page
-  would list someone else's folder as a lane. git's refusal is its only sign of which folder it made: a folder another process
-  puts in the lane's place in the moment git fails for another reason before it looks at the folder (the branch's lock held,
-  say) is still taken as git's own, as the lane when it is on the lane's branch and otherwise taken back by force when the
-  repository lists it; and a post-checkout hook whose last line is git's refusal is taken at its word, which leaves the folder
-  git made with no record. A git older than 2.43 has no `show-ref --exists` and is taken at `rev-parse`'s word, as before.
+  would list someone else's folder as a lane. git's only signs of which folder it made are its refusal and its command ending
+  well. So a folder another process puts in the lane's place in the moment git fails for another reason before it looks at
+  the folder (the branch's lock held, say) is never removed: it stays with its record, listed as the lane, and one on the
+  lane's branch is taken as the lane, as a folder git was stopped while making is. A folder git did make before it failed or
+  was stopped stays the same way, for the person to remove, rather than being taken back. A post-checkout hook whose last
+  line is git's refusal is taken at its word, which leaves the folder git made with no record. A git older than 2.43, without
+  `show-ref --exists`, has a branch missing only when `rev-parse` cannot find it and no loose ref of its name is there; a
+  packed ref it cannot read is the one case it cannot tell (untried).
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):

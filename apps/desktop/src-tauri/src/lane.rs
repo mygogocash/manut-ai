@@ -1430,6 +1430,9 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         // git refused the lane's folder or its branch as already there, so whatever is in the lane's place now is not this
         // call's, even on the lane's branch: it is neither taken as the lane nor taken back by force (CodeRabbit on #280)
         let refused = matches!(&ran, Ok(r) if r.code != Some(0) && refused_as_there(&r.err, &wt_s, name));
+        // and git said it made the folder: the only sign of that git gives, so only then is a folder taken back by force
+        // ([`undo_make`])
+        let made = matches!(&ran, Ok(r) if r.code == Some(0));
         // a step after the checkout may fail the command (or a slow one be stopped): what matters is whether the folder is
         // there, on the lane's branch
         if !refused && git_branch::branch(&wt) == *name {
@@ -1438,13 +1441,13 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             if !start.checked.is_empty() {
                 if let Err(made_in) = still_the_project(&git, &start.checked, &wt, &repo) {
                     // taken back from the repository git made it in, which the project's path may no longer lead to. A folder
-                    // that stays keeps its record, which then names that repository ([`record_made_in`]); one whose repository
-                    // git cannot name stays with its record as written, as any folder not shown to be this call's does.
-                    // Its branch is this call's whenever `-b` made it: `worktree add -b` makes only a branch that is not there,
-                    // and the folder is on it. `branch_before` was read by the project's path, which may have led to another
-                    // repository then (CodeRabbit on #280)
+                    // that stays keeps its record, which then names that repository ([`record_made_in`]), as does one git did
+                    // not say it made ([`undo_make`]); one whose repository git cannot name stays with its record as written,
+                    // as any folder not shown to be this call's does. Its branch is this call's whenever `-b` made it: `worktree
+                    // add -b` makes only a branch that is not there, and the folder is on it. `branch_before` was read by the
+                    // project's path, which may have led to another repository then (CodeRabbit on #280)
                     if let Some(repo) = made_in {
-                        if undo_make(&git, &repo, &wt, name, &at, new_branch) {
+                        if undo_make(&git, &repo, &wt, name, &at, new_branch, made) {
                             let _ = fs::remove_file(&rec_path);
                         } else {
                             record_made_in(&rec_path, &repo);
@@ -1456,8 +1459,9 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             let mut sparse_error = String::new();
             if empty_first {
                 if let Err(e) = check_out_lane(&git, &wt, start).map(|error| sparse_error = error) {
-                    // the folder, its branch and its record were made a moment ago and hold nothing of anyone's
-                    if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before) {
+                    // the folder, its branch and its record were made a moment ago and hold nothing of anyone's, once git said
+                    // it made the folder ([`undo_make`])
+                    if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before, made) {
                         let _ = fs::remove_file(&rec_path);
                     }
                     return Err(e);
@@ -1488,7 +1492,9 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             let _ = fs::remove_file(&rec_path);
             continue;
         }
-        if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before) {
+        // git failed otherwise, or made a folder that is not on the lane's branch: what this try made goes again, though a
+        // folder in the lane's place goes only when git said it made it ([`undo_make`])
+        if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before, made) {
             let _ = fs::remove_file(&rec_path);
         }
         return Err(err);
@@ -1553,12 +1559,18 @@ fn refused_as_there(err: &str, wt: &str, name: &str) -> bool {
 /// True when nothing of it is left, so its record can go too. A branch git would not delete (another git process holding
 /// its lock) is something left, so its record stays (item 235, CodeRabbit on #280): the lane is then listed with its folder
 /// gone, and removing it deletes the branch, where a record gone with it would leave the branch out of sight.
-fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str, created: bool) -> bool {
+///
+/// `made` is whether git's `worktree add` ended well, the only sign git gives that the folder in the lane's place is the one
+/// it made. After any other end (git failed for another reason before it looked at the folder, or was stopped), a folder
+/// there may be one another process put in the lane's place in that moment, so it is never removed by force: it stays, with
+/// its branch and its record, for the person to see (item 235, CodeRabbit on #280).
+fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str, created: bool, made: bool) -> bool {
     let wt_s = wt.to_string_lossy().into_owned();
     if fs::symlink_metadata(wt).is_ok() {
         let listed = git.common_dir(cwd).and_then(|r| git.worktrees(&r)).is_some_and(|l| l.contains(&real(wt)));
-        if !listed {
-            // a folder git does not list as its worktree is not one this call made: it stays, and so does its record
+        if !made || !listed {
+            // a folder git did not say it made, or does not list as its worktree, is not shown to be one this call made: it
+            // stays, and so does its record
             return false;
         }
         // `--force` also skips git's own check that the folder is clean, which runs `git status` inside it (and so any clean
@@ -1595,20 +1607,39 @@ pub(crate) fn take_back_branch(git: &Git, cwd: &Path, name: &str, at: &str) -> b
 /// Whether git, run in `cwd`, says the branch `name` is missing: Some(true) when `show-ref --exists` answers that its ref is
 /// missing (2), Some(false) when it is there (0), and None when git cannot say (1: a ref it could not look up, such as a loose
 /// ref it cannot read or whose text is no commit, which `branch -D` and `rev-parse --verify --quiet` both answer as if it were
-/// missing; CodeRabbit on #280). A git that does not know `--exists` (a usage error, 129) is taken at `rev-parse --verify
-/// --quiet`'s word, as before. Seen with git 2.54.
+/// missing; CodeRabbit on #280). Seen with git 2.54. A git that does not know `--exists` (before 2.43, by git's source; a usage
+/// error, 129) is read as [`missing_from`] says.
 fn branch_missing(git: &Git, cwd: &Path, name: &str) -> Option<bool> {
     let ref_name = format!("refs/heads/{name}");
-    let exists = |args: &[&str]| git.run(cwd, args).ok().and_then(|r| r.code);
-    match exists(&["show-ref", "--exists", &ref_name])? {
+    let code = |args: &[&str]| git.run(cwd, args).ok().and_then(|r| r.code);
+    missing_from(code(&["show-ref", "--exists", &ref_name]), || (code(&["rev-parse", "--verify", "--quiet", &ref_name]), loose_ref_there(git, cwd, &ref_name)))
+}
+
+/// [`branch_missing`] read from git's answers: `show-ref --exists`'s code, and, asked only of a git that does not know
+/// `--exists` (129), `rev-parse --verify --quiet`'s code and whether a loose ref file of the branch's name is there. Such a git
+/// answers 1 for a ref it cannot read as for a missing one, and keeps a branch only as that file or a line of `packed-refs`
+/// (the files backend; reftable came in git 2.45), so its 1 says missing only while no such file is there: a packed branch
+/// it could not read is the one case it cannot tell, and an older git is untried (CodeRabbit on #280).
+fn missing_from(show_ref: Option<i32>, older: impl FnOnce() -> (Option<i32>, Option<bool>)) -> Option<bool> {
+    match show_ref? {
         2 => Some(true),
         0 => Some(false),
-        129 => match exists(&["rev-parse", "--verify", "--quiet", &ref_name])? {
-            1 => Some(true),
-            0 => Some(false),
+        129 => match older() {
+            (Some(0), _) => Some(false),
+            (Some(1), Some(false)) => Some(true),
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Whether the loose ref file `ref_name` (`refs/heads/<name>`) is in the repository `cwd` is in, where git keeps every branch:
+/// its common folder, shared by its linked worktrees. None when that folder or the file cannot be looked at.
+fn loose_ref_there(git: &Git, cwd: &Path, ref_name: &str) -> Option<bool> {
+    match fs::symlink_metadata(git.common_dir(cwd)?.join(ref_name)) {
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
     }
 }
 
@@ -3260,6 +3291,79 @@ pub(crate) mod tests {
         assert_eq!(git_branch::branch(&wt), "theirs");
         assert_eq!(sh(&d, &["branch", "--list", "kit/*"]), "", "the branch git made for the lane stayed");
         assert!(!lanes_dir(&home).join("web-app/nightly.json").exists(), "the record stayed");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): git fails for another reason before it looks at the lane's folder (another git process
+    /// holds the lock of the lane's branch), and in that moment another process has put a worktree in the lane's place. git
+    /// gives no sign of which folder it made but its command ending well, so after it failed a folder there is never taken
+    /// back by force: a worktree of the project's own on another branch stays with its work, and so does one of another
+    /// repository on the lane's branch, which a workflow's lane then finds is not its project's. The record stays with each,
+    /// for the person to see.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_a_lanes_place_after_git_failed_otherwise_is_never_removed_by_force() {
+        let Some((home, d)) = repo("failed-otherwise") else { return };
+        let (other, _) = another_repository(&home, &d);
+        let wt = home.join(".manut/lanes/web-app/nightly");
+        let record = home.join(".manut/lanes/web-app/nightly.json");
+        let lock = d.join(".git/refs/heads/kit/nightly.lock");
+        let workflow = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        for (theirs, branch, start) in [(&d, "theirs", &Start::default()), (&other, "kit/nightly", &workflow)] {
+            fs::create_dir_all(lock.parent().unwrap()).unwrap();
+            fs::write(&lock, "").unwrap();
+            let (tt, ww, bb) = (theirs.clone(), wt.clone(), branch.to_string());
+            between::set(Some(Box::new(move |step, _| {
+                if step == "claimed" {
+                    sh(&tt, &["worktree", "add", "-q", "--no-checkout", "-b", &bb, &ww.to_string_lossy()]);
+                    fs::write(ww.join("theirs.txt"), "theirs\n").unwrap();
+                }
+            })));
+            let got = make_with(&home, &d, &names(&["kit/nightly"]), start);
+            between::set(None);
+            fs::remove_file(&lock).unwrap();
+            let what = format!("{theirs:?}");
+            assert!(got.is_err(), "{what}: {got:?}");
+            assert_eq!(fs::read_to_string(wt.join("theirs.txt")).unwrap(), "theirs\n", "{what}: their work went");
+            assert!(record.exists(), "{what}: the record went though the folder stayed");
+            assert_eq!(sh(&d, &["branch", "--list", "kit/*"]), "", "{what}");
+            fs::remove_file(&record).unwrap();
+            sh(theirs, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
+            sh(theirs, &["branch", "-D", branch]);
+        }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (CodeRabbit on #280): a branch is missing as `show-ref --exists` says. A git without `--exists` (129) is taken
+    /// at `rev-parse --verify --quiet`'s 1 only while no loose ref file of the branch's name is there, since such a git answers
+    /// 1 for a ref it cannot read too; anything else is git not saying. The loose ref is looked for in the repository's common
+    /// folder, also from a linked worktree, and a packed branch has none.
+    #[test]
+    fn a_branch_is_missing_as_git_says_and_for_an_older_git_only_with_no_loose_ref_there() {
+        let never = || -> (Option<i32>, Option<bool>) { panic!("an older git's answers were asked of a git that knows --exists") };
+        assert_eq!(missing_from(Some(2), never), Some(true));
+        assert_eq!(missing_from(Some(0), never), Some(false));
+        for code in [Some(1), Some(128), None] {
+            assert_eq!(missing_from(code, never), None, "{code:?}");
+        }
+        let older = |rev_parse: Option<i32>, loose: Option<bool>| missing_from(Some(129), move || (rev_parse, loose));
+        assert_eq!(older(Some(1), Some(false)), Some(true));
+        assert_eq!(older(Some(0), Some(true)), Some(false));
+        assert_eq!(older(Some(0), Some(false)), Some(false));
+        for (rev_parse, loose) in [(Some(1), Some(true)), (Some(1), None), (Some(128), Some(false)), (None, Some(false))] {
+            assert_eq!(older(rev_parse, loose), None, "{rev_parse:?}, {loose:?}");
+        }
+        let Some((home, d)) = repo("loose-ref") else { return };
+        let git = Git::new(&home).unwrap();
+        let linked = home.join("linked");
+        sh(&d, &["branch", "kit/nightly"]);
+        sh(&d, &["worktree", "add", "-q", "--detach", &linked.to_string_lossy()]);
+        for dir in [&d, &linked] {
+            assert_eq!(loose_ref_there(&git, dir, "refs/heads/kit/nightly"), Some(true), "{dir:?}");
+            assert_eq!(loose_ref_there(&git, dir, "refs/heads/kit/none"), Some(false), "{dir:?}");
+        }
+        sh(&d, &["pack-refs", "--all"]);
+        assert_eq!(loose_ref_there(&git, &linked, "refs/heads/kit/nightly"), Some(false));
         let _ = fs::remove_dir_all(home);
     }
 
