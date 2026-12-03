@@ -65,6 +65,7 @@ import { kit } from "./ja/kit";
 import { lane } from "./ja/lane";
 import { lang } from "./ja/lang";
 import { later } from "./ja/later";
+import { linkcode } from "./ja/linkcode";
 import { list } from "./ja/list";
 import { live } from "./ja/live";
 import { lk } from "./ja/lk";
@@ -244,6 +245,7 @@ export const ja: Record<Key, string> = {
   ...lane,
   ...lang,
   ...later,
+  ...linkcode,
   ...list,
   ...live,
   ...lk,

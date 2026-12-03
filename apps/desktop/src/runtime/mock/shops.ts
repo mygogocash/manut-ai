@@ -26,6 +26,11 @@ export function sampleShops(): ShopRow[] {
   return [ownShop(), { ...HELPED }];
 }
 
+/** The link code Practice hands out (`shops.ownerCode`): the same pretend one every time, in the shape of a real one (`PRAC-71CE`
+ *  reads as "PRACTICE" with a 7 for the T and a 1 for the I, as Crockford's base 32 reads them). Practice has no API and no
+ *  operator, so no code is ever made, sent or linked, and the page says so beside it. */
+export const PRACTICE_OWNER_CODE = "PRAC-71CE";
+
 /** What Buddy says when the person views Ran Pa Noi, in place of the demo team's chat. */
 export const HELPED_INTRO =
   "This is Ran Pa Noi, a sample shop you help at in Practice. Noi owns it. You can approve its messages and replies; money waits for Noi, and you can pass it on with a note. Nothing here is real, and its team is not here.";
