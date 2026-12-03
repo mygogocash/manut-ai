@@ -33,12 +33,12 @@
 //! and Cursor Agent 2026.11.22 through real turns (`agy-*.jsonl`, `cursor-*.jsonl`, item 101a); Grok Build 1.0.93 and the
 //! other generic agents up to their signed-out `session/new` (`<agent>-signed-out.jsonl`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
-use crate::agent_chat::{last_line, Adapter, Event, Input, Step};
+use crate::agent_chat::{command_end, last_line, Adapter, Event, Input, Step};
 use crate::ask_tool::acp_tool;
 
 fn ev(name: &str, fields: Value) -> Event {
@@ -756,6 +756,28 @@ fn diff_paths(tc: &Value) -> Vec<String> {
         .collect()
 }
 
+/// What a finished call printed, and the exit code it reports when it does. The text is that of the call's `content`
+/// blocks (ACP's own field: `{"type": "content", "content": {"type": "text", "text": ..}}`, one to a line), else the
+/// `output` of its `rawOutput`. OpenCode (`rawOutput.metadata.exit`) and Antigravity (`rawOutput.exit_code`) send the exit
+/// code too, which a call that "completed" with a failing command must not hide: a run that exited with an error is never
+/// read as a pass. The other agents' results are not recorded yet, so they are read through `content` alone.
+fn call_output(u: &Value) -> (String, Option<i64>) {
+    let raw = u.get("rawOutput").unwrap_or(&Value::Null);
+    let blocks: Vec<String> = u
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|b| s(b, "type") == "content")
+        .filter_map(|b| b.get("content"))
+        .filter(|c| s(c, "type") == "text")
+        .map(|c| s(c, "text"))
+        .collect();
+    let text = if blocks.is_empty() { s(raw, "output") } else { blocks.join("\n") };
+    let exit = raw.pointer("/metadata/exit").or_else(|| raw.get("exit_code")).and_then(Value::as_i64);
+    (text, exit)
+}
+
 /// The objects in one line of output: a leading BOM dropped, and two objects printed on one line (`}{`) split.
 /// Anything that does not parse is dropped.
 pub fn json_objects(line: &str) -> Vec<Value> {
@@ -781,12 +803,14 @@ enum Call {
 }
 
 /// An open permission request: its JSON-RPC id and the option id for each answer manut offers. A question (a request
-/// offering several `allow_once` answers) keeps each answer's words and option id in `answers`.
+/// offering several `allow_once` answers) keeps each answer's words and option id in `answers`. `call`: the tool call the
+/// request is about (`toolCall.toolCallId`), so that a Deny can be told from a failure when that call ends.
 struct Ask {
     rpc_id: Value,
     once: Option<String>,
     deny: Option<String>,
     answers: Vec<(String, String)>,
+    call: String,
 }
 
 struct Tool {
@@ -797,6 +821,8 @@ struct Tool {
     skill: bool,
     /// its step is shown (`tool.start` sent): once, as soon as the call says what it does
     shown: bool,
+    /// a command call's whole line, as its newest update named it: its end carries it, for the page to tell a test run by
+    command: String,
 }
 
 pub struct Acp {
@@ -811,6 +837,8 @@ pub struct Acp {
     queued: Vec<String>,
     pending: HashMap<String, Ask>,
     tools: HashMap<String, Tool>,
+    /// tool calls whose request the person answered Deny, until the call ends: a command that ends so never ran
+    denied: HashSet<String>,
     /// text of the agent message being streamed, and its id
     text: String,
     text_id: String,
@@ -852,6 +880,7 @@ impl Acp {
             queued: vec![],
             pending: HashMap::new(),
             tools: HashMap::new(),
+            denied: HashSet::new(),
             text: String::new(),
             text_id: String::new(),
             model_labels: HashMap::new(),
@@ -937,6 +966,8 @@ impl Acp {
             return;
         }
         self.turn = false;
+        // a Deny whose call never reported an end belongs to no later call
+        self.denied.clear();
         // a step still open when the turn ends ended with it
         for (id, tool) in self.tools.drain() {
             if tool.shown {
@@ -1189,6 +1220,13 @@ impl Acp {
             emit(st, ev("skill", json!({"name": clip(&sk, 80)})));
             self.tools.get_mut(id).unwrap().skill = false;
         }
+        // a command call's whole line, from the newest update that names one (the first update of OpenCode's call has the
+        // folder only, and its last one has no input): the end carries it
+        if name == "terminal" {
+            if let Some(line) = self.subject("terminal", u) {
+                self.tools.get_mut(id).unwrap().command = line;
+            }
+        }
     }
 
     fn update(&mut self, st: &mut Step, u: &Value) {
@@ -1219,7 +1257,7 @@ impl Acp {
                 let title = s(u, "title");
                 let name = Acp::kind_of(&Acp::call_kind(u), &title);
                 let skill = self.agent.skill_tool.is_some_and(|t| t == title);
-                self.tools.insert(id.clone(), Tool { started: Instant::now(), name, skill, shown: false });
+                self.tools.insert(id.clone(), Tool { started: Instant::now(), name, skill, shown: false, command: String::new() });
                 self.show(st, &id, u);
             }
             "tool_call_update" => {
@@ -1234,7 +1272,18 @@ impl Acp {
                         emit(st, ev("tool.start", json!({"tool_id": id, "name": tool.name, "detail": ""})));
                     }
                     let ms = tool.started.elapsed().as_millis() as u64;
-                    emit(st, ev("tool.end", json!({"tool_id": id, "name": "", "ok": s(u, "status") == "completed", "ms": ms})));
+                    let ok = s(u, "status") == "completed";
+                    let denied = self.denied.remove(&id);
+                    // a command's end carries its whole line and what it printed, as the other agents' do, for the page to read a
+                    // test run's result from; any other call's end says only how it went
+                    let end = if tool.name == "terminal" && !tool.command.is_empty() {
+                        let (printed, exit) = call_output(u);
+                        // a command that exited with an error is a failed step, whatever status the agent gave it
+                        command_end(&id, ok && exit.is_none_or(|code| code == 0), ms, &tool.command, &printed, !ok && denied)
+                    } else {
+                        json!({"tool_id": id, "name": "", "ok": ok, "ms": ms})
+                    };
+                    emit(st, ev("tool.end", end));
                 }
             }
             "config_option_update" => {
@@ -1296,7 +1345,7 @@ impl Acp {
             let question = said.unwrap_or_else(|| s(&tc, "title"));
             let choices: Vec<&str> = answers.iter().map(|(n, _)| n.as_str()).collect();
             emit(st, ev("clarify.request", json!({"request_id": key, "question": question.trim(), "choices": choices})));
-            self.pending.insert(key, Ask { rpc_id, once: None, deny, answers });
+            self.pending.insert(key, Ask { rpc_id, once: None, deny, answers, call: s(&tc, "toolCallId") });
             return;
         }
         let mut choices = Vec::new();
@@ -1330,7 +1379,7 @@ impl Acp {
                 (shown, command)
             }
         };
-        self.pending.insert(key.clone(), Ask { rpc_id, once, deny, answers: Vec::new() });
+        self.pending.insert(key.clone(), Ask { rpc_id, once, deny, answers: Vec::new(), call: s(&tc, "toolCallId") });
         // the card's command is whole, for the person (the page masks its keys); Kit's dial reads the call's own kind and
         // input
         let tool = acp_tool(&tc, &self.cwd);
@@ -1581,6 +1630,11 @@ impl Adapter for Acp {
                 }
                 .ok_or_else(|| format!("{} did not offer {choice}", self.agent.label))?;
                 let a = self.pending.remove(&request_id).unwrap();
+                // the call this refuses ends as a failure of the agent's own words, which are no output of a command: its end
+                // is told it never ran
+                if choice == "deny" && !a.call.is_empty() {
+                    self.denied.insert(a.call.clone());
+                }
                 out(&mut st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": {"outcome": "selected", "optionId": option}}}));
             }
             // a question the agent asked as a permission request: the answer's words pick its option, and a skipped
@@ -1800,6 +1854,10 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(end.len(), 1);
         assert_eq!(end[0]["ok"], true);
         assert!(end[0]["ms"].is_u64());
+        // a command's end carries its whole line and what OpenCode printed (its own words when a command printed nothing),
+        // for the page to read a test run's result from; a command that ran is no refusal
+        assert_eq!((s(end[0], "command"), s(end[0], "output")), ("echo hi > a.txt".to_string(), "(no output)".to_string()));
+        assert!(end[0].get("declined").is_none());
     }
 
     #[test]
@@ -1821,6 +1879,78 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], false);
         assert_eq!(s(of(&st.events, "turn.end")[0], "outcome"), "done");
         assert!(!of(&st.events, "thinking").is_empty());
+        // the person's Deny is why it failed: the command never ran, and OpenCode's words for the refusal are no output of it
+        let end = of(&st.events, "tool.end")[0];
+        assert_eq!((end["declined"].clone(), s(end, "command")), (json!(true), "echo bye > b.txt".to_string()));
+        assert!(end.get("output").is_none());
+    }
+
+    /// OpenCode in the middle of a turn: its conversation open as `opencode-2-allow-once.jsonl` opens it, and the person's
+    /// message sent. The updates the tests then send are that recording's, with the one thing each test changes.
+    fn opencode_turn() -> Acp {
+        let mut a = Acp::new(opencode(), "/w/proj", None);
+        a.start();
+        let lines = real("opencode-2-allow-once.jsonl");
+        a.on_line(&lines[0]);
+        a.on_line(&lines[1]);
+        a.on_input(Input::send("run it")).unwrap();
+        a
+    }
+
+    fn opencode_update(u: Value) -> String {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "update": u}}).to_string()
+    }
+
+    /// A bash call as OpenCode reports it, up to its last update, which is `last`.
+    fn opencode_command(a: &mut Acp, command: &str, last: Value) -> Vec<Event> {
+        let mut events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "bash", "kind": "execute", "status": "pending", "rawInput": {"cwd": "/w/proj"}}))).events;
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "kind": "execute", "title": command, "rawInput": {"command": command, "cwd": "/w/proj"}}))).events);
+        events.extend(a.on_line(&opencode_update(last)).events);
+        events
+    }
+
+    /// OpenCode calls a command that exited with an error `completed` and says its exit code in `rawOutput.metadata.exit`. Its
+    /// output can still print a passing summary (a coverage limit, a hook after the run), so the end says the step failed and a
+    /// run is never read as a pass from it.
+    #[test]
+    fn a_command_that_exited_with_an_error_ends_as_a_failed_step() {
+        let said = "      Tests  14 passed (14)\n";
+        let done = |exit: i64| json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": said}}], "rawOutput": {"output": said, "metadata": {"output": said, "exit": exit, "truncated": false}}});
+        let events = opencode_command(&mut opencode_turn(), "pnpm test", done(1));
+        let end = of(&events, "tool.end")[0];
+        assert_eq!(end["ok"], false);
+        assert_eq!((s(end, "command"), s(end, "output")), ("pnpm test".to_string(), said.to_string()));
+        assert!(end.get("declined").is_none());
+        // the same run that exited cleanly is a step that went well
+        let events = opencode_command(&mut opencode_turn(), "pnpm test", done(0));
+        assert_eq!(of(&events, "tool.end")[0]["ok"], true);
+    }
+
+    /// Only the person's Deny of a call's request tells its end that the command never ran: the same failed end after an Allow
+    /// is a command that failed, and its words are its output.
+    #[test]
+    fn only_the_persons_deny_marks_a_commands_end_as_never_run() {
+        let failed = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "failed", "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": "boom"}}], "rawOutput": {"error": "boom"}});
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute", "rawInput": {"command": "pnpm test"}}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}});
+        for (answer, never_ran) in [("deny", true), ("once", false)] {
+            let mut a = opencode_turn();
+            let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+            assert_eq!(of(&a.on_line(&ask.to_string()).events, "approval.request").len(), 1);
+            a.on_input(Input::Approve { request_id: "acp-41".into(), choice: answer.into() }).unwrap();
+            events.extend(a.on_line(&opencode_update(failed.clone())).events);
+            let end = of(&events, "tool.end")[0];
+            assert_eq!((end["ok"].clone(), end.get("declined").is_some()), (json!(false), never_ran), "{answer}");
+            assert_eq!(end.get("output").is_some(), !never_ran, "{answer}");
+        }
+        // a Deny of one call is none of another's
+        let mut a = opencode_turn();
+        let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+        a.on_line(&ask.to_string());
+        a.on_input(Input::Approve { request_id: "acp-41".into(), choice: "deny".into() }).unwrap();
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "bash", "kind": "execute", "status": "in_progress", "rawInput": {"command": "ls"}}))).events);
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "failed", "content": []}))).events);
+        let end = of(&events, "tool.end")[0];
+        assert_eq!((s(end, "tool_id"), end.get("declined").is_none()), ("c2".to_string(), true));
     }
 
     #[test]
@@ -1890,6 +2020,8 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         one_clean_turn(&st.events);
         assert!(of(&st.events, "approval.request").is_empty());
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], true);
+        // a command that was never asked about still ends with its line and its output, since the page reads those
+        assert_eq!(s(of(&st.events, "tool.end")[0], "command"), "echo raw > c.txt");
         let probe = opencode().rules.as_ref().unwrap();
         // 2.x's listing first, then 1.x's (item 114)
         let forms: Vec<&[&str]> = probe.forms.iter().map(|f| f.args).collect();
@@ -2876,6 +3008,11 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         let tools: Vec<(String, String)> = of(&st.events, "tool.start").iter().map(|e| (s(e, "name"), s(e, "detail"))).collect();
         assert_eq!(tools, [("terminal".to_string(), "pwd".to_string())]);
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], true);
+        // its end carries the command's `CommandLine` and what it printed, with Antigravity's own lines round it (`exit_code`
+        // 0 is a step that went well)
+        let end = of(&st.events, "tool.end")[0];
+        assert_eq!(s(end, "command"), "pwd");
+        assert!(s(end, "output").ends_with("Command output:\n/w/proj\r\n"), "{}", s(end, "output"));
         let msgs: Vec<String> = of(&st.events, "message").iter().map(|e| s(e, "text")).collect();
         assert_eq!(msgs, ["/w/proj"]);
     }

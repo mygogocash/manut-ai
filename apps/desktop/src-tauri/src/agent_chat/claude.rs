@@ -1969,7 +1969,8 @@ mod tests {
 
     #[test]
     fn only_the_end_of_a_long_output_is_handed_on_and_it_starts_at_a_character() {
-        let long = format!("{}{}", "é".repeat(10_000), "\n      Tests  3 passed (3)\n");
+        // twice the tail, in two-byte characters, so the cut falls inside one unless it is moved to a character's start
+        let long = format!("{}{}", "é".repeat(OUTPUT_TAIL), "\n      Tests  3 passed (3)\n");
         let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!(long), false));
         let out = s(&of(&st.events, "tool.end")[0], "output");
         assert!(out.len() <= OUTPUT_TAIL && out.len() > OUTPUT_TAIL - 4, "{}", out.len());
@@ -1978,5 +1979,22 @@ mod tests {
         // a short one is not cut
         assert_eq!(output_tail("short"), "short");
         assert_eq!(output_tail(""), "");
+    }
+
+    /// A mocha run prints its counts before its failures, so the end of a long one is not where its counts are. This one is
+    /// a real run (mocha 12.0.3, forty tests failing: its counts are 12.6 KB from the end of 13.9 KB), the file
+    /// `src/code/testRun.test.ts` reads the counts from. All of it goes with the step, so the page can read `40 failing`.
+    #[test]
+    fn a_mocha_runs_counts_survive_the_tail_though_they_come_before_its_failures() {
+        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/code/__fixtures__/test-output/mocha-many-failures.txt");
+        let printed = std::fs::read_to_string(at).unwrap();
+        let counts = printed.find("40 failing").unwrap();
+        // the old tail started after the counts: the run is the case it lost
+        assert!(printed.len() - counts > 8 * 1024, "{} bytes from the counts to the end", printed.len() - counts);
+        // mocha exits non-zero when a test fails, so Claude Code reports the step as an error
+        let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!(printed), true));
+        let out = s(&of(&st.events, "tool.end")[0], "output");
+        assert_eq!(out, printed);
+        assert!(out.contains("0 passing") && out.contains("40 failing"));
     }
 }

@@ -604,9 +604,14 @@ pub(super) fn never_ran(text: &str) -> bool {
 }
 
 /// How much of the end of a command's output goes with its step's `tool.end` (`output`). The page reads a test run's
-/// result from it (`src/code/testRun.ts`) and keeps none of it; a test run's summary is printed last, so the end is what
-/// is kept, and a long output loses only its head.
-pub(super) const OUTPUT_TAIL: usize = 8 * 1024;
+/// result from it (`src/code/testRun.ts`) and keeps the end of a test run's output for its Tests view, once it has hidden
+/// any key in it and cut it shorter still (`src/code/lane.ts`, `keptOutput`). A test run's summary is printed last, so
+/// the end is what is kept, and a long output loses only its head.
+///
+/// It is 64 KiB because a mocha run prints its counts first and its failures after them (`0 passing`, `40 failing`, then
+/// each failure with its stack): a real run of forty short failures printed 13.9 KB with its counts 12.6 KB from the end,
+/// so the old 8 KiB lost them. This only sets what one event may carry; the page keeps far less, and the chat none.
+pub(super) const OUTPUT_TAIL: usize = 64 * 1024;
 
 /// The last `OUTPUT_TAIL` bytes of `text`, starting at a character.
 pub(crate) fn output_tail(text: &str) -> &str {
@@ -635,7 +640,7 @@ pub(super) const COMMAND_MAX: usize = 4 * 1024;
 /// The `tool.end` of a step that ran a command. `command` is its whole line (the step's start cut it to one short line),
 /// for the page to tell a test run by; `output` is what it printed, when there was something and it is not the shell's own
 /// refusal; `declined`: the person said no, so the command never ran.
-pub(super) fn command_end(tool_id: &str, ok: bool, ms: u64, command: &str, output: &str, declined: bool) -> Value {
+pub(crate) fn command_end(tool_id: &str, ok: bool, ms: u64, command: &str, output: &str, declined: bool) -> Value {
     let mut end = json!({"tool_id": tool_id, "name": "", "ok": ok, "ms": ms});
     if !command.trim().is_empty() {
         end["command"] = json!(command.chars().take(COMMAND_MAX).collect::<String>());
