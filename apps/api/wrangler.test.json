@@ -205,6 +205,10 @@
       {
         "name": "HOOK_INDEX",
         "class_name": "HookIndexObject"
+      },
+      {
+        "name": "APNS_TOKEN",
+        "class_name": "ApnsTokenObject"
       }
     ]
   },
@@ -244,6 +248,10 @@
     {
       "tag": "v9",
       "new_sqlite_classes": ["HookIndexObject"]
+    },
+    {
+      "tag": "v10",
+      "new_sqlite_classes": ["ApnsTokenObject"]
     }
   ]
 }

@@ -1008,8 +1008,9 @@ start, so a file changed by hand never starts what the page would refuse.
     the app asks the network for it and there is no "check for newer": `node scripts/pin-acp-registry.mjs [tag]` pins
     another release by hand, prints what changed, and a Rust test holds the committed file to its SHA-256. The pin also keeps
     the registry's own `quarantine.json` at that commit, and, for each npm package, the command it installs, read from its
-    manifest on registry.npmjs.org as `npm exec` would choose it. Each entry is read on its own: a bad one is skipped and
-    counted, never fatal.
+    manifest on registry.npmjs.org as `npm exec` would choose it. That manifest's address is made from the registry's own
+    text, so a package whose name or version npm would not take (a second `/`, a `%`, a part starting with a dot) is not
+    looked up and not offered (item 202). Each entry is read on its own: a bad one is skipped and counted, never fatal.
   - **Nothing run but the agent.** The registry runs agents through `npx`, `uvx` or a downloaded archive; manut runs none of
     them. The card shows `npm install -g <package>@<version>`, `uv tool install <name>==<version>` or the archive's address
     and SHA-256 for the person to install from, and the agent is then started as its installed command, exactly as one
@@ -1438,7 +1439,12 @@ thing it starts is the lane's preview, when the person presses Start.
     notice; Markdown uses the app's Markdown renderer. PNG, JPEG, GIF and WebP are drawn from bounded data URLs, at most
     2 MiB, sniffed by signature; an image whose metadata needs masking is withheld as binary. SVG and HTML are text, not
     executable previews. Other binary files show their name and the reason without their bytes. A cut UTF-8 character is
-    omitted rather than turning a large text file into a binary one. The page masks again.
+    omitted rather than turning a large text file into a binary one. The page shows a view and a found line as the shell
+    sends them and masks neither again (item 205): the shell's masker (`mask.rs`) reads the package's patterns as
+    JavaScript does and runs its table of cases, so a raw key never enters the page. The page masks only what the shell
+    never sent: a path the person types is refused when the masker would change it, and the editor's own saved words are
+    shown masked, with no hash, as a fresh read would be. The browser host, which stands in for the shell in the browser
+    and the end-to-end specs, masks its staged files as the shell does.
   - **Paths and the editor.** Every page path is relative, with no `..`, absolute path, `.git` component, drive prefix or
     backslash. The shell checks both the named path and its canonical target inside the lane and its Git list. On Unix the
     canonical path is then opened one component at a time without following links, starting at the filesystem root, so a
