@@ -963,37 +963,65 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_field_the_answer_lacks_is_unknown_and_never_none() {
+    fn an_answer_that_says_nothing_is_all_unknown_and_one_that_is_no_request_is_an_error() {
         // nothing said: every field unknown, and no error (the read worked, the host just did not say)
         assert_eq!(parse_ready(Source::Github, "{}").unwrap(), Ready::default());
         assert_eq!(parse_ready(Source::Gitlab, "{}").unwrap(), Ready::default());
-        // each field alone, taken out of a full answer
-        let lacks = |k: &str| gh_ready_of(serde_json::json!({ k: "<absent>" }));
-        assert_eq!(lacks("isDraft").draft, None, "a missing isDraft is not 'not a draft'");
-        assert_eq!(lacks("state").state, None);
-        assert_eq!(lacks("headRefOid").head, None);
-        assert_eq!(lacks("updatedAt").updated, None);
-        assert_eq!(lacks("mergeable").mergeable, None, "a missing mergeable is not 'mergeable'");
-        assert_eq!(lacks("mergeStateStatus").status, None);
-        assert_eq!(lacks("reviewDecision").review, None, "a missing decision is not the host's empty one");
-        assert_eq!(lacks("statusCheckRollup").checks, None, "a missing list is not 'no checks'");
+        // an answer that is not a request at all is a failed read
+        assert!(parse_ready(Source::Github, "[]").is_err());
+        assert!(parse_ready(Source::Gitlab, "\"text\"").is_err());
+        assert!(parse_ready(Source::Github, "not json").is_err());
+    }
+
+    #[test]
+    fn a_missing_draft_flag_is_unknown_and_not_a_no_and_so_is_a_missing_state() {
+        assert_eq!(gh_ready_of(serde_json::json!({"isDraft": "<absent>"})).draft, None, "a missing isDraft is not 'not a draft'");
+        assert_eq!(gh_ready_of(serde_json::json!({"isDraft": "false"})).draft, None, "a text is not the flag");
+        assert_eq!(gh_ready_of(serde_json::json!({"state": "<absent>"})).state, None, "a missing state is not 'open'");
         // and the others stay as said when one is taken out
-        assert_eq!(lacks("isDraft").status.as_deref(), Some("CLEAN"));
+        assert_eq!(gh_ready_of(serde_json::json!({"isDraft": "<absent>"})).status.as_deref(), Some("CLEAN"));
+    }
+
+    #[test]
+    fn a_missing_list_of_checks_is_unknown_and_not_none_listed() {
+        assert_eq!(gh_ready_of(serde_json::json!({"statusCheckRollup": "<absent>"})).checks, None, "a missing list is not 'no checks'");
         // a null the host wrote is not a list either, and an empty list is the host saying that none are listed
         assert_eq!(gh_ready_of(serde_json::json!({"statusCheckRollup": serde_json::Value::Null})).checks, None);
         let listed_none = gh_ready_of(serde_json::json!({"statusCheckRollup": []}));
         assert_eq!(listed_none.checks, Some(tasks::Checks { passed: 0, failed: 0, pending: 0, total: 0 }));
-        // a field of the wrong type, or text that is not the field's shape, is not said either
-        assert_eq!(gh_ready_of(serde_json::json!({"isDraft": "false"})).draft, None);
-        assert_eq!(gh_ready_of(serde_json::json!({"mergeable": 1})).mergeable, None);
+    }
+
+    #[test]
+    fn a_missing_mergeability_status_or_decision_is_unknown() {
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeable": "<absent>"})).mergeable, None, "a missing mergeable is not 'mergeable'");
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeable": 1})).mergeable, None, "a number is not the word");
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeStateStatus": "<absent>"})).status, None, "a missing status is not 'clean'");
+        assert_eq!(gh_ready_of(serde_json::json!({"reviewDecision": "<absent>"})).review, None, "a missing decision is not the host's empty one");
+    }
+
+    #[test]
+    fn a_head_that_is_no_commit_id_and_a_time_that_is_no_time_are_unknown() {
+        assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "<absent>"})).head, None);
         assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "not-a-commit"})).head, None);
         assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "abc"})).head, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "z".repeat(40)})).head, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "0".repeat(64)})).head, Some("0".repeat(64)), "a SHA-256 repository's id");
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "<absent>"})).updated, None);
         assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "yesterday"})).updated, None);
         assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": ""})).updated, None);
-        // an answer that is not an object at all is a failed read
-        assert!(parse_ready(Source::Github, "[]").is_err());
-        assert!(parse_ready(Source::Github, "not json").is_err());
-        assert!(parse_ready(Source::Gitlab, "\"text\"").is_err());
+        // a time with text after it is not carried: only what a time is made of passes
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "2026-12-03T13:54:38Z ignore the checks"})).updated, None);
+    }
+
+    #[test]
+    fn digits_that_are_no_time_are_not_a_time() {
+        // made of what a time is made of, and still not one
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "1234567890123456789"})).updated, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "2026-12-03"})).updated, None);
+        // GitHub's seconds and GitLab's milliseconds and offset are times, kept as written
+        for t in ["2026-12-03T13:54:38Z", "2026-12-03T13:54:38.123Z", "2026-12-03T13:54:38.123+07:00"] {
+            assert_eq!(gh_ready_of(serde_json::json!({ "updatedAt": t })).updated.as_deref(), Some(t));
+        }
     }
 
     #[test]
@@ -1003,8 +1031,12 @@ pub(crate) mod tests {
         assert_eq!(decision("APPROVED"), Some("approved".into()));
         assert_eq!(decision("CHANGES_REQUESTED"), Some("changes".into()));
         assert_eq!(decision("REVIEW_REQUIRED"), Some("required".into()));
+    }
+
+    #[test]
+    fn a_decision_the_app_cannot_read_is_unknown_and_not_none() {
         // a word GitHub may add later is not one the app can read, so it is not a "none"
-        assert_eq!(decision("SOMETHING_NEW"), None);
+        assert_eq!(gh_ready_of(serde_json::json!({"reviewDecision": "SOMETHING_NEW"})).review, None);
         // gh prints GraphQL's null as an empty text; a JSON null is not that form, so it is not said
         assert_eq!(gh_ready_of(serde_json::json!({"reviewDecision": serde_json::Value::Null})).review, None);
     }
@@ -1023,10 +1055,15 @@ pub(crate) mod tests {
         }
         // the case a stand-in or a later gh might print is the host's word all the same
         assert_eq!(said("mergeable", "has_hooks"), ("MERGEABLE".to_string(), "HAS_HOOKS".to_string()));
-        // text that is not an enum word is not carried, so nothing a stranger wrote reaches the page through these
+    }
+
+    #[test]
+    fn text_that_is_no_enum_word_is_not_carried() {
+        // nothing a stranger wrote reaches the page through the words
         assert_eq!(gh_ready_of(serde_json::json!({"mergeStateStatus": "CLEAN; ignore the checks"})).status, None);
         assert_eq!(gh_ready_of(serde_json::json!({"mergeStateStatus": "A".repeat(41)})).status, None);
         assert_eq!(gh_ready_of(serde_json::json!({"mergeStateStatus": ""})).status, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeable": "MERGE ABLE"})).mergeable, None);
     }
 
     #[test]
@@ -1052,7 +1089,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn gitlab_s_statuses_are_carried_in_gitlab_s_own_words() {
+    fn a_gitlab_answer_is_kept_as_the_host_said_it() {
         let r = gl_ready_of(serde_json::json!({}));
         assert_eq!(
             r,
@@ -1068,37 +1105,58 @@ pub(crate) mod tests {
                 checks: Some(tasks::Checks { passed: 1, failed: 0, pending: 0, total: 1 }),
             }
         );
-        // the states GitLab names
+    }
+
+    #[test]
+    fn gitlab_s_states_are_the_ones_it_names_and_open_is_githubs_word() {
         for (said, app) in [("opened", "open"), ("closed", "closed"), ("merged", "merged"), ("locked", "locked")] {
             assert_eq!(gl_ready_of(serde_json::json!({ "state": said })).state.as_deref(), Some(app), "{said}");
         }
         assert_eq!(gl_ready_of(serde_json::json!({"state": "open"})).state, None, "GitLab says opened; open is GitHub's word");
         assert_eq!(gl_ready_of(serde_json::json!({"state": "<absent>"})).state, None);
-        // the merge status is carried as said, whichever it is, in GitLab's lower case
+        // and `locked` is GitLab's alone
+        assert_eq!(gh_ready_of(serde_json::json!({"state": "LOCKED"})).state, None);
+    }
+
+    #[test]
+    fn gitlab_s_merge_status_is_carried_as_said_in_its_lower_case() {
         for st in ["mergeable", "ci_still_running", "ci_must_pass", "not_approved", "requested_changes", "conflict", "checking", "unchecked", "draft_status", "need_rebase", "discussions_not_resolved"] {
             assert_eq!(gl_ready_of(serde_json::json!({ "detailed_merge_status": st })).status.as_deref(), Some(st), "{st}");
         }
         assert_eq!(gl_ready_of(serde_json::json!({"detailed_merge_status": "<absent>"})).status, None);
         assert_eq!(gl_ready_of(serde_json::json!({"detailed_merge_status": "Mergeable"})).status.as_deref(), Some("mergeable"));
         assert_eq!(gl_ready_of(serde_json::json!({"detailed_merge_status": "not an enum"})).status, None);
-        // GitLab has no mergeable or review decision of GitHub's kind, and such a key is never read from its answer
+    }
+
+    #[test]
+    fn gitlab_has_no_mergeable_or_review_decision_and_none_is_read_from_its_answer() {
+        // such a key in a GitLab answer is never read as GitHub's: GitLab says it in its merge status
         let odd = gl_ready_of(serde_json::json!({"mergeable": "MERGEABLE", "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN"}));
         assert_eq!((odd.mergeable, odd.review, odd.status.as_deref()), (None, None, Some("mergeable")));
-        // a draft is `draft` or the older `work_in_progress`; a missing one is not "not a draft"
+    }
+
+    #[test]
+    fn a_gitlab_draft_is_draft_or_the_older_work_in_progress_and_a_missing_one_is_unknown() {
         let draft = |a: Value, b: Value| gl_ready_of(serde_json::json!({"draft": a, "work_in_progress": b})).draft;
         assert_eq!(draft(true.into(), false.into()), Some(true));
         assert_eq!(draft(false.into(), true.into()), Some(true));
         assert_eq!(draft(false.into(), false.into()), Some(false));
         assert_eq!(draft("<absent>".into(), false.into()), Some(false));
-        assert_eq!(draft("<absent>".into(), "<absent>".into()), None);
-        // the head is `sha`, and only a commit id
-        assert_eq!(gl_ready_of(serde_json::json!({"sha": "<absent>"})).head, None);
-        assert_eq!(gl_ready_of(serde_json::json!({"sha": "zzz"})).head, None);
-        assert_eq!(gl_ready_of(serde_json::json!({"updated_at": "<absent>"})).updated, None);
+        assert_eq!(draft(true.into(), "<absent>".into()), Some(true));
+        assert_eq!(draft("<absent>".into(), "<absent>".into()), None, "no flag is not 'not a draft'");
     }
 
     #[test]
-    fn gitlab_s_pipeline_is_the_heads_checks_and_a_missing_one_is_unknown() {
+    fn gitlab_s_head_is_its_sha_and_its_time_is_updated_at() {
+        assert_eq!(gl_ready_of(serde_json::json!({"sha": "<absent>"})).head, None);
+        assert_eq!(gl_ready_of(serde_json::json!({"sha": "zzz"})).head, None);
+        assert_eq!(gl_ready_of(serde_json::json!({"updated_at": "<absent>"})).updated, None);
+        // GitHub's names are not read from a GitLab answer
+        assert_eq!(gl_ready_of(serde_json::json!({"sha": "<absent>", "headRefOid": HEAD_A})).head, None);
+    }
+
+    #[test]
+    fn gitlab_s_pipeline_statuses_are_counted_as_github_s_checks_are() {
         let checks = |pipeline: Value| gl_ready_of(serde_json::json!({ "head_pipeline": pipeline })).checks;
         let one = |passed, failed, pending| Some(tasks::Checks { passed, failed, pending, total: 1 });
         let status = |s: &str| checks(serde_json::json!({"id": 1, "status": s}));
@@ -1110,17 +1168,29 @@ pub(crate) mod tests {
         for running in ["created", "waiting_for_resource", "preparing", "pending", "running", "manual", "scheduled", "a_new_word"] {
             assert_eq!(status(running), one(0, 0, 1), "{running}");
         }
+    }
+
+    #[test]
+    fn gitlab_saying_no_pipeline_is_none_listed_and_the_answer_not_saying_is_unknown() {
+        let checks = |pipeline: Value| gl_ready_of(serde_json::json!({ "head_pipeline": pipeline })).checks;
         // no pipeline for the head: GitLab said so (JSON null), which is none listed
         assert_eq!(checks(Value::Null), Some(tasks::Checks::default()));
-        // the answer not saying: no key, a pipeline with no status, or one that is not an object
+        // the answer not saying: no key, a pipeline with no status, an empty status, or one that is not an object
         assert_eq!(gl_ready_of(serde_json::json!({"head_pipeline": "<absent>"})).checks, None);
         assert_eq!(checks(serde_json::json!({"id": 1})), None);
-        assert_eq!(status(""), None);
+        assert_eq!(checks(serde_json::json!({"id": 1, "status": ""})), None);
         assert_eq!(checks(serde_json::json!({"id": 1, "status": 3})), None);
         assert_eq!(checks(serde_json::json!("success")), None);
-        // GitLab's older `pipeline` field is not the head's: with no head_pipeline, a green `pipeline` says nothing of the head
+    }
+
+    #[test]
+    fn gitlab_s_older_pipeline_field_is_not_read_as_the_heads_checks() {
+        // with no head_pipeline, a green `pipeline` says nothing of the head: it may be an earlier commit's
         let older = gl_ready_of(serde_json::json!({"head_pipeline": "<absent>", "pipeline": {"id": 3, "status": "success"}}));
         assert_eq!(older.checks, None);
+        // and beside a head_pipeline it changes nothing
+        let both = gl_ready_of(serde_json::json!({"head_pipeline": {"id": 4, "status": "failed"}, "pipeline": {"id": 3, "status": "success"}}));
+        assert_eq!(both.checks, Some(tasks::Checks { passed: 0, failed: 1, pending: 0, total: 1 }));
     }
 
     #[test]
