@@ -135,7 +135,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.err.down": "지금은 릴레이 연결이 되어 있지 않습니다. 잠시 후 다시 시도하세요.",
   "wf.hook.err.timeout": "서버에서 응답이 없었습니다. 다시 시도하세요.",
   "wf.hook.err.hook_limit": "이 Mac에는 이미 웹훅 주소가 20개 있습니다. 먼저 하나를 중지하세요.",
-  "wf.hook.err.failed": "서버가 주소를 보관하지 못했습니다. 다시 시도하세요.",
+  "wf.hook.err.failed": "서버가 주소를 보관하지 못했습니다. 다시 시도하세요. 한 시간 안에 여러 번 시도했다면 다음 정시가 지난 뒤에 시도하세요.",
   "wf.hook.err.gone": "이 워크플로의 파일에 그 웹훅이 더 이상 지정되어 있지 않습니다. 다시 확인하세요.",
   "wf.hook.by.github": "풀 리퀘스트 열림",
   "wf.hook.by.stripe": "결제 성공",
@@ -143,4 +143,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.swapped": "레인을 만드는 동안 프로젝트 폴더가 링크로 바뀌어 아무것도 실행하지 않았습니다. 허용한 폴더가 맞는지 확인하세요.",
   "wf.hook.err.save": "이 Mac에 주소를 보관하지 못했습니다. 다시 시도하세요.",
   "wf.hook.mismatch": "이 주소는 이 파일이 지금 지정한 것과 다른 웹훅용으로 만들어졌습니다. 중지하고 새로 만드세요.",
+  // item 109b: an address whose secret the server can no longer open
+  "wf.hook.unreadable.github": "서버가 이 주소의 비밀 값을 더 이상 읽을 수 없어 들어오는 웹훅을 모두 거절합니다. '새 비밀 값'을 눌러 새 값을 GitHub의 웹훅에 붙여 넣으세요.",
+  "wf.hook.unreadable.stripe": "서버가 이 주소의 비밀 값을 더 이상 읽을 수 없어 들어오는 웹훅을 모두 거절합니다. 이 엔드포인트에 대해 Stripe가 보여 주는 서명 비밀 값을 다시 붙여 넣으세요.",
 };

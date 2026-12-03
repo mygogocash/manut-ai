@@ -297,7 +297,9 @@ describe("relay routes", () => {
       expect(body.relay).toBe(said);
       // No push key is set here, so none is offered (relay-push.test.ts has the key's own cases).
       expect(body.webPush).toBeNull();
-      expect(Object.keys(body).sort()).toEqual(["families", "hooks", "ok", "relay", "service", "webPush"]);
+      // Nor is the iPhone app's push on (relay-apns.test.ts has its cases).
+      expect(body.apns).toBe("off");
+      expect(Object.keys(body).sort()).toEqual(["apns", "families", "hooks", "ok", "relay", "service", "webPush"]);
       expect(fixture.forwarded).toEqual([]);
     }
   });

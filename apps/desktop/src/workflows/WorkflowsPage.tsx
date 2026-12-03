@@ -16,9 +16,12 @@
 // offers a webhook address (hooks.ts): GitHub's with a secret made here and shown once, Stripe's with the secret Stripe makes,
 // pasted in. The address rides the relay link of Settings › Sharing and access, so the card says when that is off, or when
 // the server takes no addresses. The secret is held in this page's state only while it is shown, and never stored.
+// Item 109b: an address whose secret the server can no longer open (the relay says so) turns every delivery away, so its
+// card says so and asks for a secret again: a new one for GitHub, Stripe's own pasted again. A new GitHub secret is
+// confirmed to the server only once this page has shown it (`askNewSecret`).
 //
 // `WorkflowsView` draws a given state so a test can draw each one; `WorkflowsPage` reads the workflows store and acts.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import "./workflows.css";
 import { t } from "../i18n";
 import { Toggle } from "../pages/kit";
@@ -31,8 +34,8 @@ import type { RunRec } from "./history";
 import { getWorkflowsHost } from "./host";
 import { getHost } from "../sessions/host";
 import { standingOf, type Allowances, type Standing } from "./allow";
-import { getWorkflows, useWorkflows, type HookRefusal, type LiveRun, type RunRefusal, type WorkflowsState } from "./runner";
-import { bindingOf, hookAddress, hookKind, stripeSecretOk, type HookBinding, type HookBindings } from "./hooks";
+import { getWorkflows, useWorkflows, type HookRefusal, type LiveRun, type RunRefusal, type WorkflowsState, type WorkflowsStore } from "./runner";
+import { bindingOf, hookAddress, hookKind, stripeSecretOk, type HookBinding, type HookBindings, type HookRoad } from "./hooks";
 import { remoteMac, useRemote } from "../remote/state";
 import { readRuntimeSetting } from "../runtime/setting";
 import { keptOk, useWorkflowSettings, type WorkflowSettings } from "./settings";
@@ -49,6 +52,29 @@ export type HookNote = { secret: string } | { why: HookRefusal } | { busy: true 
 /** The relay link as webhooks need it: not up ("down": Sharing and access is off, or the link is not connected), up and taking
  *  no addresses (null), or up with the addresses it keeps. */
 export type RelayHooks = readonly string[] | null | "down";
+
+/** Item 109b: "New secret" on a GitHub address's card. The secret lives only in this page's state, so the server is told the
+ *  person holds it (`confirm`), and stops taking the secret before it, only once this page has shown it: when the answer
+ *  comes while the page is still open (`open`). A person who opened another Settings page while the server answered was
+ *  shown nothing, so nothing is confirmed, and the address goes on taking the secret GitHub has, which keeps the card's
+ *  Ready true. The confirm names the version this secret was kept under (`ask`), so it never settles a later one. */
+export function askNewSecret(
+  file: string,
+  deps: {
+    newHookSecret: WorkflowsStore["newHookSecret"];
+    road: HookRoad;
+    open: () => boolean;
+    note: (file: string, next: HookNote | null) => void;
+  },
+): Promise<void> {
+  deps.note(file, { busy: true });
+  return deps.newHookSecret(file, deps.road).then((made) => {
+    if (!deps.open()) return;
+    if (!made.ok || !made.secret) return deps.note(file, { why: made.ok ? "hook_failed" : made.why });
+    deps.note(file, { secret: made.secret });
+    if (made.ask !== undefined) deps.road.confirm(made.id, made.ask);
+  });
+}
 
 export interface WorkflowsViewProps {
   settings: WorkflowSettings;
@@ -82,6 +108,8 @@ export interface WorkflowsViewProps {
   /** item 109: which webhook address starts which workflow file */
   hooks: HookBindings;
   relayHooks: RelayHooks;
+  /** item 109b: the addresses whose secret the server can no longer open, as the relay last said */
+  unreadableHooks: readonly string[];
   /** the API origin addresses are made at; null where none can be (Practice) */
   origin: string | null;
   /** what each card's webhook panel says now, by file */
@@ -206,18 +234,25 @@ function HookPanel(props: {
   // the file now names another webhook than the one the address was made for: its deliveries start nothing, and no new
   // secret repairs that, since an address checks one sender's signing
   const other = !!hit && hit.binding.event !== wf.webhook;
-  const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing);
+  // item 109b: the server keeps the address but cannot open its secret, so a secret given again repairs it
+  const unreadable = up && !!hit && !lost && p.unreadableHooks.includes(hit.id);
+  const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing || unreadable);
   let status: string | null = null;
   if (other) status = t("wf.hook.mismatch");
   else if (relay === "down") status = t("wf.hook.needsLink");
   else if (relay === null) status = t("wf.hook.serverOff");
   else if (!hit && !allowed) status = t("wf.hook.allowFirst");
   else if (lost) status = t("wf.hook.lost");
+  else if (unreadable) status = t(kind === "github" ? "wf.hook.unreadable.github" : "wf.hook.unreadable.stripe");
   // an address on a workflow not allowed as its file is now starts nothing: the card's standing line says why, not "Ready";
   // and nothing runs while Workflows is off
   else if (hit?.binding.kept && allowed) status = p.settings.on ? t("wf.hook.ready") : t("wf.off");
   return (
-    <div className="wf-hook" data-testid="workflow-hook" data-hook={hit ? (other ? "other" : lost ? "lost" : hit.binding.kept ? "kept" : "waiting") : "none"}>
+    <div
+      className="wf-hook"
+      data-testid="workflow-hook"
+      data-hook={hit ? (other ? "other" : lost ? "lost" : unreadable ? "unreadable" : hit.binding.kept ? "kept" : "waiting") : "none"}
+    >
       <div className="wf-hist-h">{t("wf.hook.title")}</div>
       <div className="wf-sub">{hookStartsWords(wf.webhook)}</div>
       {hit && address && <HookLine label={t("wf.hook.address")} value={address} testId="workflow-hook-address" onCopy={p.onCopy} />}
@@ -289,7 +324,7 @@ function HookPanel(props: {
             {t("wf.hook.newSecret")}
           </button>
         )}
-        {hit && kind === "stripe" && hit.binding.kept && !changing && !lost && !other && (
+        {hit && kind === "stripe" && hit.binding.kept && !changing && !lost && !other && !unreadable && (
           <button type="button" className="st-btn" onClick={() => setChanging(true)} data-testid="workflow-hook-stripe-change">
             {t("wf.hook.stripe.change")}
           </button>
@@ -510,9 +545,18 @@ export function WorkflowsPage() {
   const remote = useRemote();
   // item 109: what each card's webhook panel says; a GitHub secret lives here only while it is shown
   const [hookNotes, setHookNotes] = useState<Record<string, HookNote>>({});
+  // item 109b: whether this page is still open, so a secret whose answer came after it closed is neither shown nor confirmed
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const setting = readRuntimeSetting();
   const origin = setting.mode === "connected" ? setting.origin : null;
   const relayHooks: RelayHooks = remote.link === "ready" && remote.hooks !== undefined ? remote.hooks : "down";
+  const unreadableHooks = remote.unreadableHooks ?? [];
   const note = (file: string, next: HookNote | null) =>
     setHookNotes((all) => {
       const out = { ...all };
@@ -567,6 +611,7 @@ export function WorkflowsPage() {
       onDisallow={(file) => void getWorkflows().disallow(file)}
       hooks={wf.hooks}
       relayHooks={relayHooks}
+      unreadableHooks={unreadableHooks}
       origin={origin}
       hookNotes={hookNotes}
       onMakeHook={(file) => {
@@ -575,12 +620,8 @@ export function WorkflowsPage() {
           .makeHook(file, road())
           .then((made) => note(file, made.ok ? (made.secret ? { secret: made.secret } : null) : { why: made.why }));
       }}
-      onNewHookSecret={(file) => {
-        note(file, { busy: true });
-        void getWorkflows()
-          .newHookSecret(file, road())
-          .then((made) => note(file, made.ok && made.secret ? { secret: made.secret } : { why: made.ok ? "hook_failed" : made.why }));
-      }}
+      onNewHookSecret={(file) =>
+        void askNewSecret(file, { newHookSecret: (f, r) => getWorkflows().newHookSecret(f, r), road: road(), open: () => open.current, note })}
       onStripeSecret={(file, secret) => {
         note(file, { busy: true });
         void getWorkflows()

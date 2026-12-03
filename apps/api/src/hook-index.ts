@@ -8,8 +8,9 @@ import { HOOK_ID } from "./hooks";
 ///
 /// It keeps each address's id, as `addr:<id>`, and nothing else: no host id, so no address is tied to a Mac (threat model
 /// RT-2), no kind and no secret. An address adds itself before it writes its claim and takes itself out when it forgets
-/// it (hook-object.ts). One left in after a removal that failed holds no claim, which the walk finds and drops. It logs
-/// nothing, and only this Worker's own code reaches it.
+/// it (hook-object.ts). One left in after a removal that failed holds no claim, and takes itself out when the walk reaches
+/// it (hook-object.ts `resealNow`, item 109b); the walk itself removes nothing. It logs nothing, and only this Worker's own
+/// code reaches it.
 
 export const HOOK_INDEX_NAME = "hooks";
 

@@ -51,6 +51,7 @@ import {
   HOOKS_MAX,
   markListed,
   newGitHubSecret,
+  newHookAsk,
   newHookId,
   noteDelivery,
   provideHookDesk,
@@ -112,8 +113,9 @@ export type AllowRefusal = AllowWhy;
 export type HookRefusal = Exclude<HookAnswer, "kept"> | "not_allowed" | "no_webhook" | "exists" | "bad_secret" | "gone" | "binding_save_failed";
 
 /** What making an address, or a new secret for one, came to. `secret` is GitHub's, to show once; a Stripe address has none
- *  yet, and waits for the person to paste Stripe's. */
-export type HookMade = { ok: true; id: string; secret: string | null } | { ok: false; why: HookRefusal };
+ *  yet, and waits for the person to paste Stripe's. `ask`, for a new secret only, is the version it was kept under, which
+ *  the page that shows it confirms (item 109b). */
+export type HookMade = { ok: true; id: string; secret: string | null; ask?: string } | { ok: false; why: HookRefusal };
 
 const RUNS_KEY = "manut.workflows.runs";
 const CLOCK_KEY = "manut.workflows.clock";
@@ -595,22 +597,31 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (after[id]) saveHooks({ ...after, [id]: { ...after[id], kept: true } });
       return { ok: true, id, secret };
     },
-    /** A GitHub address's new secret, made here and shown once: the old one stops working at the server as soon as it is kept. */
+    /** A GitHub address's new secret, made here and shown once. It is not confirmed here (item 109b): the old one stops working
+     *  at the server only once the page that shows the new one has shown it (WorkflowsPage.tsx `askNewSecret`), since the
+     *  page holds the secret, and a page that closed meanwhile shows nobody anything. An answer lost on the way, or one no
+     *  page showed, leaves the address taking the secret GitHub has, and a later new secret is again checked beside it. */
     async newHookSecret(file: string, road: HookRoad): Promise<HookMade> {
       const hit = bindingOf(readHookBindings(), file);
       if (!hit || hookKind(hit.binding.event) !== "github") return { ok: false, why: "gone" };
       const secret = newGitHubSecret();
-      const answer = await road.keep(hit.id, "github", secret);
+      // the version the page's confirm names, so it settles this secret and no later one (CodeRabbit on #161)
+      const ask = newHookAsk();
+      const answer = await road.keep(hit.id, "github", secret, ask);
       if (answer !== "kept") return { ok: false, why: answer };
-      return { ok: true, id: hit.id, secret };
+      return { ok: true, id: hit.id, secret, ask };
     },
-    /** The signing secret the person pasted from Stripe, for the Stripe address bound to `file`. */
+    /** The signing secret the person pasted from Stripe, for the Stripe address bound to `file`. Confirmed once kept in time,
+     *  with no page to wait for: the person typed Stripe's new secret, so they hold it, and the one before it stops working
+     *  at the server (item 109b). */
     async keepStripeSecret(file: string, secret: string, road: HookRoad): Promise<HookRefusal | null> {
       const hit = bindingOf(readHookBindings(), file);
       if (!hit || hookKind(hit.binding.event) !== "stripe") return "gone";
       if (!stripeSecretOk(secret)) return "bad_secret";
-      const answer = await road.keep(hit.id, "stripe", secret);
+      const ask = newHookAsk();
+      const answer = await road.keep(hit.id, "stripe", secret, ask);
       if (answer !== "kept") return answer;
+      road.confirm(hit.id, ask);
       const after = readHookBindings();
       if (after[hit.id]) saveHooks({ ...after, [hit.id]: { ...after[hit.id], kept: true } });
       return null;

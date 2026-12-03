@@ -135,7 +135,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.err.down": "いまはリレーに接続されていません。少ししてからもう一度試してください。",
   "wf.hook.err.timeout": "サーバーから応答がありませんでした。もう一度試してください。",
   "wf.hook.err.hook_limit": "この Mac にはすでに Webhook のアドレスが 20 個あります。先に 1 つ停止してください。",
-  "wf.hook.err.failed": "サーバーがアドレスを保存できませんでした。もう一度試してください。",
+  "wf.hook.err.failed": "サーバーがアドレスを保存できませんでした。もう一度試してください。1 時間のうちに何度も試した場合は、次の正時を過ぎてから試してください。",
   "wf.hook.err.gone": "このワークフローのファイルには、その Webhook の指定がなくなりました。もう一度確認してください。",
   "wf.hook.by.github": "プルリクエストが作成されました",
   "wf.hook.by.stripe": "支払いが成功しました",
@@ -143,4 +143,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.swapped": "レーンを作っている間に、プロジェクトのフォルダーがリンクに置き換えられたため、何も実行しませんでした。許可したフォルダーかどうか確認してください。",
   "wf.hook.err.save": "この Mac にアドレスを保存できませんでした。もう一度試してください。",
   "wf.hook.mismatch": "このアドレスは、このファイルがいま指定しているものとは別の Webhook 用に作成されました。停止して、新しいアドレスを作成してください。",
+  // item 109b: an address whose secret the server can no longer open
+  "wf.hook.unreadable.github": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。「新しい秘密の値」を押し、新しい値を GitHub の Webhook に貼り付けてください。",
+  "wf.hook.unreadable.stripe": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。このエンドポイントについて Stripe が表示する署名用の秘密の値を、もう一度貼り付けてください。",
 };
