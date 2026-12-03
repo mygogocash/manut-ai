@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTO_SAVE_DELAY, autoSaveOn, forgetAutoSave, setAutoSave, watchAutoSave, watchEditor } from "./autoSave";
+import { AUTO_SAVE_DELAY, autoSaveOn, autoSaveUnkept, forgetAutoSave, setAutoSave, watchAutoSave, watchEditor } from "./autoSave";
+import { forgetBuffers, heldBuffer, openBuffer, releaseBuffer } from "./editBuffers";
 import { FileEditorFlow } from "./fileEdit";
 
 const a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
@@ -267,6 +268,70 @@ describe("the watch of a mounted editor", () => {
   });
 });
 
+// A person's words are never lost without the "Unsaved changes" they see today: leaving a file during an auto save either writes what was typed
+// during it, or leaves it in the buffer the pane holds (editBuffers.ts), which the file shows as unsaved when it is opened again.
+describe("leaving a file while an auto save is in flight, with the buffer the pane holds", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    forgetBuffers();
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); } });
+    setAutoSave(true);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    forgetAutoSave();
+    forgetBuffers();
+  });
+  /** The pane's editor as FileEditor.tsx runs it (the held buffer and its watch). A word is typed during the first save, which is held until
+   *  `settle` answers it, and the pane then goes: the watch stops and the buffer is released, in the order the editor's cleanup does them. */
+  async function paneLeft() {
+    let settle!: (answer: { status: "saved"; hash: string } | Error) => void;
+    const save = vi.fn().mockImplementationOnce(() => new Promise((resolve, reject) => { settle = (answer) => (answer instanceof Error ? reject(answer) : resolve(answer)); })).mockResolvedValue({ status: "saved", hash: c });
+    const host = { laneFileSave: save };
+    const flow = openBuffer("/lane", view, host);
+    flow.begin();
+    const watch = watchEditor(flow);
+    flow.change("one");
+    await later(AUTO_SAVE_DELAY);
+    expect(flow.get()).toMatchObject({ busy: true, autoSaving: true });
+    flow.change("one two");
+    watch.stop();
+    releaseBuffer("/lane", "a.txt", flow);
+    return { flow, save, host, settle };
+  }
+  it("writes the words typed during it as soon as it is done, and the buffer holds nothing unsaved after", async () => {
+    const { flow, save, settle } = await paneLeft();
+    expect(heldBuffer("/lane", "a.txt")).toBe(flow);
+    settle({ status: "saved", hash: b });
+    await later(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith("/lane", "a.txt", "one two", b);
+    expect(heldBuffer("/lane", "a.txt")?.get()).toMatchObject({ text: "one two", baseline: "one two", saved: true });
+  });
+  it("keeps them as an unsaved draft in the buffer where that save did not go through, as an unsaved file is kept today", async () => {
+    const { flow, save, host, settle } = await paneLeft();
+    settle(new Error("unwritten"));
+    await later(AUTO_SAVE_DELAY * 3);
+    expect(save).toHaveBeenCalledTimes(1);
+    // the file opened again is the same buffer with the words in it, and the editor says "Unsaved changes" for any text that is not the baseline
+    const again = openBuffer("/lane", view, host);
+    expect(again).toBe(flow);
+    expect(again.get()).toMatchObject({ editing: true, text: "one two", baseline: "original", autoPaused: true, error: "unwritten" });
+  });
+  it("gives one more save and not two when the file is opened again before the first is done", async () => {
+    const { flow, save, host, settle } = await paneLeft();
+    const second = watchEditor(openBuffer("/lane", view, host));
+    settle({ status: "saved", hash: b });
+    await later(AUTO_SAVE_DELAY * 3);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(flow.get()).toMatchObject({ text: "one two", baseline: "one two", saved: true });
+    second.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("the choice to have auto save", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -341,5 +406,46 @@ describe("the choice to have auto save", () => {
     // the app closes and starts again: nothing held, storage still says yes
     forgetAutoSave();
     expect(autoSaveOn()).toBe(true);
+  });
+  it("says when the choice on the switch is for this run only: the last write did not reach storage and the next start would read another answer", () => {
+    const stored = new Map<string, string>([["manut.files.autosave", "1"]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => { throw new Error("blocked"); } });
+    expect(autoSaveUnkept()).toBe(false);
+    // turned off where storage takes neither a write nor a removal: it still says yes, which the next start would turn on again
+    setAutoSave(false);
+    expect(autoSaveOn()).toBe(false);
+    expect(autoSaveUnkept()).toBe(true);
+    // turned on again: storage says yes already, so the next start agrees with the switch
+    setAutoSave(true);
+    expect(autoSaveOn()).toBe(true);
+    expect(autoSaveUnkept()).toBe(false);
+    // where storage says no, a yes that cannot be written is for this run only
+    stored.set("manut.files.autosave", "0");
+    forgetAutoSave();
+    setAutoSave(true);
+    expect(autoSaveUnkept()).toBe(true);
+    // and a write that goes through keeps it again
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); } });
+    setAutoSave(true);
+    expect(autoSaveUnkept()).toBe(false);
+  });
+  it("is not said where the removal of the stored yes went through, where a no is what the next start reads anyway, or where storage works", () => {
+    const stored = new Map<string, string>([["manut.files.autosave", "1"]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: (k: string) => { stored.delete(k); } });
+    setAutoSave(false);
+    expect(autoSaveUnkept()).toBe(false);
+    // no storage at all: a no needs nothing kept, and a yes does not outlive the run
+    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("full"); } });
+    forgetAutoSave();
+    setAutoSave(false);
+    expect(autoSaveUnkept()).toBe(false);
+    setAutoSave(true);
+    expect(autoSaveUnkept()).toBe(true);
+    // a storage that works keeps every answer
+    vi.stubGlobal("localStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); } });
+    setAutoSave(false);
+    expect(autoSaveUnkept()).toBe(false);
+    setAutoSave(true);
+    expect(autoSaveUnkept()).toBe(false);
   });
 });

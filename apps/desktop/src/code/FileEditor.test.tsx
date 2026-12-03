@@ -114,6 +114,20 @@ it("the auto save choice is drawn where a place gives one, with what it promises
   // off, there is nothing to say about a pause
   expect(renderToStaticMarkup(FileEditorView({ state: flow.get(), flow, running: false, writable: true, autoSave: false, onAutoSave }))).not.toContain("lane-file-auto-paused");
 });
+it("says under the switch that the choice is for this run only, whether it is on or off, and says nothing where the choice is kept or no switch is drawn", () => {
+  const flow = new FileEditorFlow("/lane", file, { laneFileSave: vi.fn() });
+  flow.begin();
+  const onAutoSave = vi.fn();
+  const html = (props: { autoSave?: boolean; autoUnkept?: boolean; onAutoSave?: () => void }) => renderToStaticMarkup(FileEditorView({ state: flow.get(), flow, running: false, writable: true, ...props }));
+  for (const autoSave of [true, false]) {
+    const unkept = html({ autoSave, autoUnkept: true, onAutoSave });
+    expect(unkept).toContain("lane-file-auto-unkept");
+    expect(unkept).toContain("holds only until you close the app");
+    expect(html({ autoSave, autoUnkept: false, onAutoSave })).not.toContain("lane-file-auto-unkept");
+  }
+  // the note is about the switch, so it is not drawn where a place gives no switch
+  expect(html({ autoUnkept: true })).not.toContain("lane-file-auto-unkept");
+});
 it("says why a comparison could not be made", () => {
   expect(fileEditError("compare_unread")).toContain("could not be read");
   expect(fileEditError("not_comparable")).toContain("cannot be compared");

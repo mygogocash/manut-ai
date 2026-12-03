@@ -69,4 +69,5 @@ export const files: Record<keyof typeof en, string> = {
   "files.autoSave": "自動保存",
   "files.autoSaveHint": "入力をやめて1秒後に下書きを保存します。ディスク上で変更されたファイルは上書きしません。",
   "files.autoPaused": "直前の保存が完了しなかったため、自動保存を一時停止しています。ご自身で一度保存すると再開します。",
+  "files.autoSaveUnkept": "この設定はこのコンピューターに保存できなかったため、アプリを閉じるまでの間だけ有効です。",
 };

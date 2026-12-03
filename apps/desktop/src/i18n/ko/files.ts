@@ -69,4 +69,5 @@ export const files: Record<keyof typeof en, string> = {
   "files.autoSave": "자동 저장",
   "files.autoSaveHint": "입력을 멈추고 1초 뒤에 초안을 저장합니다. 디스크에서 바뀐 파일은 덮어쓰지 않습니다.",
   "files.autoPaused": "직전 저장이 완료되지 않아 자동 저장을 멈췄습니다. 직접 한 번 저장하면 다시 시작됩니다.",
+  "files.autoSaveUnkept": "이 설정을 이 컴퓨터에 저장하지 못해서 앱을 닫을 때까지만 유지됩니다.",
 };

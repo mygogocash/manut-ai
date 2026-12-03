@@ -3888,7 +3888,10 @@ sentence, since it is no line of the layout.
 **Auto save (item 255).** A checkbox beside Save, off until the person turns it on: one choice for every file of every
 lane, kept on this computer (`manut.files.autosave`, as the Diff's layout is, and held in memory for the run where storage
 can keep nothing or cannot be written, so the person can still turn it off there; turning it off then tries to remove the
-stored choice, so an older yes does not return at the next start unless storage refuses the removal too). On, a draft that has stayed as it is for a second is saved once (`code/autoSave.ts`). It is the editor's
+stored choice, so an older yes does not return at the next start unless storage refuses the removal too). Where the next start
+would read a different choice from the one on the switch (a write that storage refused), a line under the switch says that it
+holds only until the app is closed; the switch itself always shows the choice in force, so that a person who turns auto save
+off is obeyed. On, a draft that has stayed as it is for a second is saved once (`code/autoSave.ts`). It is the editor's
 ordinary Save with the hash of the version the editor holds, never an Overwrite, so a file that changed on disk is left as
 it is: the banner appears as for a Save of the person's own, and auto save pauses ("Auto save is paused because the last
 save did not go through. Save once yourself and it starts again.") after any save that did not go through (a conflict, an
@@ -3899,7 +3902,8 @@ themselves. The person may go on typing while an auto save is in flight; the wor
 meanwhile are the next save's, and the draft is not marked saved. Nothing is saved while the discard question is open, and
 words typed just before the person goes to another file or closes the pane are saved on the way out (when an auto save is
 then in flight, those typed during it are saved as soon as it is done, unless the person has turned auto save off by then, in
-the next file's editor or anywhere: the watch asks the choice itself and not a copy). Auto save is a watch
+the next file's editor or anywhere: the watch asks the choice itself and not a copy; where that save does not go through, they
+stay in the buffer the pane holds as unsaved words, which the file shows as "Unsaved changes" when it is opened again). Auto save is a watch
 around the editor in the main window and is not part of the buffer the lane's second window shares, so that window keeps
 its own Save as before and draws neither the comparison nor the checkbox. Saves into the lane's own folder remain the
 person's own local things (decision 175): auto save adds no approval-core request and no way to write that Save does not have.

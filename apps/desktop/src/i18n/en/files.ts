@@ -68,4 +68,5 @@ export const files = {
   "files.autoSave": "Auto save",
   "files.autoSaveHint": "Saves your draft a second after you stop typing. It never replaces a file that changed on disk.",
   "files.autoPaused": "Auto save is paused because the last save did not go through. Save once yourself and it starts again.",
+  "files.autoSaveUnkept": "This setting could not be saved on this computer, so it holds only until you close the app.",
 };

@@ -5,7 +5,7 @@ import { FileActions, FileEditorFlow, type EditState } from "./fileEdit";
 import { openBuffer, releaseBuffer } from "./editBuffers";
 import { ReadOnlyFile } from "./LaneFiles";
 import { FileCompare } from "./FileCompare";
-import { setAutoSave, useAutoSave, useAutoSaver } from "./autoSave";
+import { setAutoSave, useAutoSave, useAutoSaveUnkept, useAutoSaver } from "./autoSave";
 
 const CodeMirrorFile = lazy(() => import("./CodeMirrorFile"));
 export function fileEditError(code: string): string {
@@ -19,9 +19,9 @@ export function fileEditError(code: string): string {
   if (code === "not_comparable") return t("files.notComparable");
   return t("files.writeFailed");
 }
-/** `autoSave` and `onAutoSave` are the auto save choice (autoSave.ts): the choice is drawn only where a place gives `onAutoSave`. They are props, not
- *  read here, because this is called as a plain function by its tests and so holds no hooks. */
-export function FileEditorView({ state: s, running, writable, flow, children, autoSave = false, onAutoSave }: { state: EditState; running: boolean; writable: boolean; flow: FileEditorFlow; children?: ReactNode; autoSave?: boolean; onAutoSave?: (on: boolean) => void }) {
+/** `autoSave`, `autoUnkept` and `onAutoSave` are the auto save choice (autoSave.ts) and whether it is for this run only: the choice is drawn only
+ *  where a place gives `onAutoSave`. They are props, not read here, because this is called as a plain function by its tests and so holds no hooks. */
+export function FileEditorView({ state: s, running, writable, flow, children, autoSave = false, autoUnkept = false, onAutoSave }: { state: EditState; running: boolean; writable: boolean; flow: FileEditorFlow; children?: ReactNode; autoSave?: boolean; autoUnkept?: boolean; onAutoSave?: (on: boolean) => void }) {
   return <section className="lf-edit" data-testid="lane-file-edit">
     {s.error && <p role="alert">{fileEditError(s.error)}</p>}
     {s.editing ? <>
@@ -53,6 +53,9 @@ export function FileEditorView({ state: s, running, writable, flow, children, au
       {autoSave && (s.autoPaused
         ? <p role="status" className="mut" data-testid="lane-file-auto-paused">{t("files.autoPaused")}</p>
         : <p className="mut" data-testid="lane-file-auto-hint">{t("files.autoSaveHint")}</p>)}
+      {/* The switch shows the choice in force, also where storage refused it, so the person can always turn auto save off; this says that it
+          will not be there next time. It is drawn off as well as on: a refused "off" can leave an older "on" in storage. */}
+      {onAutoSave && autoUnkept && <p role="status" className="mut" data-testid="lane-file-auto-unkept">{t("files.autoSaveUnkept")}</p>}
       {s.compare && <FileCompare path={s.file.path} title={t(s.compare === "disk" ? "files.compareDiskTitle" : "files.compareSavedTitle")} before={s.compare === "disk" ? s.disk ?? "" : s.baseline} after={s.text} />}
       {s.discarding && <div role="alertdialog" aria-modal="false" aria-label={t("files.discardAsk")}>
         <p>{t("files.discardAsk")}</p>
@@ -71,6 +74,7 @@ export function FileEditor({ dir, file, host, running, actions }: { dir: string;
   const [flow] = useState(() => openBuffer(dir, file, host));
   const state = useSyncExternalStore(flow.subscribe, flow.get, flow.get);
   const autoSave = useAutoSave();
+  const autoUnkept = useAutoSaveUnkept();
   // Auto save belongs to the editor in this window, for as long as it is mounted. It is not part of the buffer, which the lane's second
   // window edits too and which a pane's own extra state change would tell that window about (windows/paneOwner.ts).
   useAutoSaver(flow, autoSave);
@@ -82,7 +86,7 @@ export function FileEditor({ dir, file, host, running, actions }: { dir: string;
       <button type="button" className="st-btn" disabled={state.editing || state.busy} onClick={() => actions.ask("move", state.file)}>{t("files.move")}</button>
     </>}
     {host.laneFileRemove && <button type="button" className="st-btn" disabled={state.editing || state.busy} onClick={() => actions.ask("delete", state.file)}>{t("files.delete")}</button>}
-  </div><FileEditorView state={state} flow={flow} running={running} writable={!!host.laneFileSave} autoSave={autoSave} onAutoSave={setAutoSave}>
+  </div><FileEditorView state={state} flow={flow} running={running} writable={!!host.laneFileSave} autoSave={autoSave} autoUnkept={autoUnkept} onAutoSave={setAutoSave}>
     <Suspense fallback={<p role="status">{t("files.loadingEditor")}</p>}>
       {state.editing && <CodeMirrorFile path={file.path} text={state.text} busy={state.busy && !state.autoSaving} onChange={(text) => flow.change(text)} onSave={() => void flow.save()} />}
     </Suspense>

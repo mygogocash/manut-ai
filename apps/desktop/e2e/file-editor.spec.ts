@@ -280,3 +280,42 @@ test("words typed just before moving to another file are saved on the way out", 
   await expect.poll(() => onDisk(page)).toBe("quick words");
   expect(await saves(page)).toBe(1);
 });
+
+test("where storage refuses the choice, the switch still follows the person, and the page says it will not be there next time", async ({ page }) => {
+  // the choice was stored as a yes, and from then on this storage takes neither a write nor a removal of it (it is full, or blocked for writes)
+  await page.addInitScript(() => {
+    const key = "manut.files.autosave";
+    localStorage.setItem(key, "1");
+    const refused = () => new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    const set = Storage.prototype.setItem;
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.setItem = function (this: Storage, k: string, v: string) { if (k === key) throw refused(); return set.call(this, k, v); };
+    Storage.prototype.removeItem = function (this: Storage, k: string) { if (k === key) throw refused(); return remove.call(this, k); };
+  });
+  await page.reload();
+  await openFile(page);
+  await page.getByTestId("lane-file-edit-start").click();
+  const source = page.getByRole("textbox", { name: "File source", exact: true });
+  await expect(source).toBeVisible();
+  const box = page.getByTestId("lane-file-autosave");
+  const note = page.getByTestId("lane-file-auto-unkept");
+  // until a write has failed, what storage says is the choice, and there is nothing to say
+  await expect(box).toBeChecked();
+  await expect(note).toHaveCount(0);
+  // the person turns it off and storage refuses: the switch goes off and stays off (Playwright checks that the click changed it), and the
+  // page says that this holds only until the app is closed, since storage still says yes
+  await box.uncheck();
+  await expect(box).not.toBeChecked();
+  await expect(note).toBeVisible();
+  const mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Meta" : "Control");
+  await source.click();
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.type("typed while it is off");
+  await page.waitForTimeout(1500);
+  expect(await saves(page)).toBe(0);
+  // turned on again, it is what storage says already, so the next start agrees and the note goes; the draft that waited is then written
+  await box.check();
+  await expect(box).toBeChecked();
+  await expect(note).toHaveCount(0);
+  await expect.poll(() => onDisk(page)).toBe("typed while it is off");
+});

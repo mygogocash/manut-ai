@@ -17,15 +17,28 @@ let held = false;
 // can be read and not written would otherwise bring the old choice back, and the person could not turn auto save off (or on)
 let stale = false;
 
+/** What storage holds for the choice: "1" or "0", and nothing where it holds none or cannot be read. */
+function readStored(): string | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage.getItem(AUTO_SAVE_KEY);
+  } catch {
+    return null;
+  }
+}
+
 /** Whether auto save is on, for every file of every lane: one choice, kept on this computer like the Diff's layout (diffPrefs.ts). */
 export function autoSaveOn(): boolean {
   if (stale) return held;
-  try {
-    const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(AUTO_SAVE_KEY);
-    return stored === null ? held : stored === "1";
-  } catch {
-    return held;
-  }
+  const stored = readStored();
+  return stored === null ? held : stored === "1";
+}
+
+/** Whether the choice the switch shows is for this run only: the last write did not reach storage, and the next start would read a
+ *  different one (an older answer, or none, which reads as off). The switch shows the choice in force and not the stored one, since a
+ *  person who turns auto save off must be obeyed where storage refuses the write (a switch that went back to the stored yes could never
+ *  be turned off), so this is how the page says that the choice will not be there next time. */
+export function autoSaveUnkept(): boolean {
+  return stale && (readStored() === "1") !== held;
 }
 
 /** Takes the stored choice away, so storage says what it said at the first start (nothing, which reads as off). Whether it did. */
@@ -61,6 +74,11 @@ export function forgetAutoSave(): void {
 /** The choice, read by a view that draws it. */
 export function useAutoSave(): boolean {
   return useSyncExternalStore((f) => listeners.subscribe(f), autoSaveOn, () => false);
+}
+
+/** Whether the choice is for this run only (`autoSaveUnkept`), read by the view that says so. */
+export function useAutoSaveUnkept(): boolean {
+  return useSyncExternalStore((f) => listeners.subscribe(f), autoSaveUnkept, () => false);
 }
 
 export interface AutoSaveWatch {

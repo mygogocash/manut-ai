@@ -69,4 +69,5 @@ export const files: Record<keyof typeof en, string> = {
   "files.autoSave": "自动保存",
   "files.autoSaveHint": "停止输入 1 秒后保存草稿。不会覆盖磁盘上已被改动的文件。",
   "files.autoPaused": "上一次保存没有成功，因此自动保存已暂停。请自己保存一次，它就会重新开始。",
+  "files.autoSaveUnkept": "这项设置无法保存在这台电脑上，因此只在关闭应用之前有效。",
 };
