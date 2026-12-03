@@ -26,6 +26,7 @@ import { cn } from "./ko/cn";
 import { codevisit } from "./ko/codevisit";
 import { computer } from "./ko/computer";
 import { conn } from "./ko/conn";
+import { consent } from "./ko/consent";
 import { cont } from "./ko/cont";
 import { copy } from "./ko/copy";
 import { ctl } from "./ko/ctl";
@@ -64,6 +65,7 @@ import { kit } from "./ko/kit";
 import { lane } from "./ko/lane";
 import { lang } from "./ko/lang";
 import { later } from "./ko/later";
+import { linkcode } from "./ko/linkcode";
 import { list } from "./ko/list";
 import { live } from "./ko/live";
 import { lk } from "./ko/lk";
@@ -204,6 +206,7 @@ export const ko: Record<Key, string> = {
   ...codevisit,
   ...computer,
   ...conn,
+  ...consent,
   ...cont,
   ...copy,
   ...ctl,
@@ -242,6 +245,7 @@ export const ko: Record<Key, string> = {
   ...lane,
   ...lang,
   ...later,
+  ...linkcode,
   ...list,
   ...live,
   ...lk,

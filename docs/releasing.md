@@ -30,24 +30,27 @@ nightly signs with a key of its own ("The two environments and the nightly key",
 5. Publish the draft (Edit, Publish release). Nothing else publishes. From that moment `latest.json` is what installed
    apps are told, so Publish is the switch that sends an update to everyone.
 
-Never publish a draft titled UNSIGNED: macOS warns on it and it is not notarized.
+Never publish a draft titled UNSIGNED as a full release: macOS warns on it and it is not notarized. An unsigned build
+goes out only as a pre-release, on the owner's word, as 0.1.1 did (below).
 
 ## The first download: 0.1.1, unsigned, a pre-release
 
 The owner chose on 25 Nov 2026 to offer the first build from GitHub before the Apple secrets exist. So the first
 download is built unsigned and published as a pre-release, and a signed build follows as a full release. It is 0.1.1:
 0.1.0 was built from the tag `desktop-v0.1.0` and checked, and then the owner saw that its icon was still the
-placeholder "M", so it stayed an unpublished draft and the next number carries the real mark. The signed build after
-it is 0.1.2.
+placeholder "M", so it stayed an unpublished draft and the next number carries the real mark. The signed build was
+to be 0.1.2; on 3 Dec 2026 the owner chose to release 0.1.2 unsigned too, as a pre-release, and to sign a later
+version (`docs/decisions/296-desktop-0.1.2.md`).
 
 - **Opening it.** macOS does not open an unsigned app that was downloaded until the person allows it: open the
   `.dmg`, drag Manut AI to Applications, open it once (macOS says it could not verify the app), then System Settings,
   Privacy & Security, scroll to Security, Open Anyway, and confirm. It opens normally from then on. The release's notes
   on GitHub say this too.
 - **Which file.** `aarch64` is for Apple silicon (M1 and later), `x64` for Intel Macs.
-- **Updates.** GitHub's latest release is the newest one that is not a pre-release, so while this pre-release is the only one
-  the app's update check finds nothing and stays quiet. Publishing 0.1.2 as a full release is what offers it to every
-  installed 0.1.1.
+- **Updates.** GitHub's latest release is the newest one that is not a pre-release, so while only pre-releases exist
+  the app's update check finds nothing and stays quiet. An app on 0.1.1 also trusts only the 25 Nov updater key, which
+  was replaced on 3 Dec (`docs/decisions/198-updater-key.md`), so it takes the next version by hand once. The first
+  full release, signed, is what offers updates to installed apps.
 - **Publishing a pre-release:** `gh release edit desktop-v<version> --draft=false --prerelease --latest=false`, with a
   title and notes written for the people who download it, after the checks below. Only the owner, or Claude when the
   owner said so for that release, publishes. 0.1.1 was published so on 25 Nov 2026.

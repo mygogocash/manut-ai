@@ -61,8 +61,8 @@ test.describe("Home's box", () => {
   });
 
   test("Cmd+Enter sends and stays on Home, with one line that says where it went and opens it", async ({ page }) => {
-    await page.getByTestId("home-mode-pick").click();
-    await page.getByTestId("home-mode-chat").click();
+    // Chat, the mode Home opens on, sends to Buddy's main chat (the owner, 3 Dec 2026: the canvas's Chat and Team as one)
+    await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
     await ask(page).fill("Translate a message");
     await ask(page).press(CMD);
     const line = page.getByTestId("home-started");
@@ -70,13 +70,27 @@ test.describe("Home's box", () => {
     await expect(page.getByTestId("page-home")).toBeVisible();
     await expect(ask(page)).toHaveValue("");
     await expect(ask(page)).toBeFocused();
-    // a second one, while the first works: the line says the newest
+    // a second one, while the first works: the line says the newest, and Open shows Buddy's main chat holding both
     await ask(page).fill("Explain yesterday's sales");
     await ask(page).press(CMD);
     await expect(line).toContainText("Sent to Buddy: Explain yesterday's sales");
     await page.getByTestId("home-started-open").click();
+    await chatOpen(page, "buddy", "Buddy");
+    const said = page.getByTestId("bubble-user");
+    await expect(said.filter({ hasText: "Translate a message" })).toHaveCount(1);
+    await expect(said.last()).toContainText("Explain yesterday's sales");
+  });
+
+  test("Cmd+Enter in Make starts Kit's thread without opening it, and the line opens that thread", async ({ page }) => {
+    await page.getByTestId("home-mode-pick").click();
+    await page.getByTestId("home-mode-make").click();
+    await ask(page).fill("Build a pre-order page");
+    await ask(page).press(CMD);
+    await expect(page.getByTestId("home-started")).toContainText("Sent to Kit: Build a pre-order page");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await page.getByTestId("home-started-open").click();
     await expect(page.getByTestId("thread-chat")).toBeVisible();
-    await expect(page.getByTestId("bubble-user").first()).toContainText("Explain yesterday's sales");
+    await expect(page.getByTestId("bubble-user").first()).toContainText("Build a pre-order page");
   });
 
   test("Settings › General › Chat box swaps them: Enter stays, Cmd+Enter opens", async ({ page }) => {
