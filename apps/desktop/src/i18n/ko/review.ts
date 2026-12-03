@@ -85,4 +85,14 @@ export const review: Record<keyof typeof en, string> = {
   "review.merge.droppedMany": "AI 에이전트 크레딧 줄 {n}개를 뺐습니다(설정의 소스 제어). 사람 공동 작성자는 모두 남아 있습니다.",
   "review.why.not_this_project": "그 풀 리퀘스트는 이 프로젝트의 저장소에 있지 않아서 여기서 병합하지 않아요.",
   "review.why.method_not_allowed": "이 저장소는 이 방식의 병합을 허용하지 않습니다. 다른 방식을 고르세요.",
+  // A merge asked from the owner's view (item 251h): what the shell's own read refuses by the owner's rule, at the ask and at the Yes
+  "review.why.cannot.unstable": "이 변경의 검사 중 일부가 통과하지 않았습니다. Kit에게 살펴봐 달라고 요청하세요.",
+  "review.why.cannot.checks_failed": "이 변경의 검사가 실패했습니다. Kit에게 고쳐 달라고 요청하세요.",
+  "review.why.cannot.checks_pending": "이 변경의 검사가 아직 실행 중입니다. 끝나면 다시 시도하세요.",
+  "review.why.cannot.changes_requested": "누군가 이 변경의 수정을 요청했습니다. Kit에게 반영해 달라고 요청하세요.",
+  "review.why.cannot.review_required": "이 변경은 먼저 리뷰를 받아야 합니다.",
+  "review.why.cannot.unknown": "호스트가 이 변경이 준비되었음을 보여 주는 정보를 모두 알려 주지 않았습니다. 잠시 후 다시 시도하세요.",
+  "review.why.owner_rebase": "이 보기에서는 GitLab 변경을 리베이스하지 않습니다. 리베이스는 확인한 커밋에 묶을 수 없기 때문입니다. 다른 방식을 고르거나, 코드를 표시해서 리베이스하세요.",
+  "review.why.bad_mark": "앱이 어떤 커밋을 확인했는지 알 수 없어 아무것도 요청하지 않았습니다. 다시 확인하세요.",
+  "review.done.mergeRefused": "아무것도 병합하지 않았습니다. {why}",
 };
