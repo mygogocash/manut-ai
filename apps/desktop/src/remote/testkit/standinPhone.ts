@@ -9,6 +9,9 @@
 // item 108's client of a machine, which is what the study means by a phone on this Mac. Allow is the phone's own, both steps, so
 // the Mac checks a passkey as it does for a phone.
 //
+// It signs Allow only for an ask the stand-in agent made (`STANDIN_ASK_PREFIX`): the Mac it visits may have real work waiting on a
+// person, and a benchmark must never release an action that nobody meant it to. Any other open ask is left alone, and the row says so.
+//
 // Time and waiting are handed in (`Timing`), so a test moves a clock by hand and the hour's wait takes no time, while the steps
 // use the real ones. Nothing here keeps or prints a token, a key or a chat's words: a row holds a number and a fixed word.
 import { DESKTOP_NAME } from "@manut/machine-client";
@@ -67,16 +70,22 @@ function pickChat(reply: Record<string, unknown>): string | null {
   return typeof chosen?.chat === "string" ? chosen.chat : null;
 }
 
-/** The first approval a phone may allow, in a chat's view: open, and offered "once". */
-function openAsk(view: unknown): { id: string; revision: number } | null {
+/** How the stand-in agent names its asks (`scripts/standin-claude.sh`: `standin-ask-<process>-<turn>`). The Mac gives a phone the
+ *  agent's own request id as an ask's `id`, which is how the stand-in phone tells an ask of its agent from one of real work that waits
+ *  on the same Mac, and it allows only its agent's. */
+export const STANDIN_ASK_PREFIX = "standin-ask-";
+
+/** The approvals in a chat's view a phone may allow: open, and offered "once". */
+function openAsks(view: unknown): { id: string; revision: number }[] {
   const asks = view !== null && typeof view === "object" && Array.isArray((view as { asks?: unknown }).asks) ? ((view as { asks: unknown[] }).asks as Record<string, unknown>[]) : [];
+  const found: { id: string; revision: number }[] = [];
   for (const ask of asks) {
     const offers = ask.offers;
     if (ask.kind === "approval" && ask.open === true && Array.isArray(offers) && offers.includes("once") && typeof ask.id === "string" && typeof ask.revision === "number") {
-      return { id: ask.id, revision: ask.revision };
+      found.push({ id: ask.id, revision: ask.revision });
     }
   }
-  return null;
+  return found;
 }
 
 export class StandInPhone {
@@ -97,8 +106,9 @@ export class StandInPhone {
   }
 
   /** One visit: a new session, the list, the first chat that needs the person opened, a catch-up from where the last visit left
-   *  it (or from this open's own cursor on a first visit), and Allow on the ask that waits. Each move gets a row. A move that
-   *  gets no answer ends the visit, since what the Mac would say next is unknown, and the rest are rows with no time. */
+   *  it (or from this open's own cursor on a first visit), and Allow on the stand-in agent's ask that waits (no other is allowed).
+   *  Each move gets a row. A move that gets no answer ends the visit, since what the Mac would say next is unknown, and the rest
+   *  are rows with no time. */
   async visit(hidden: number): Promise<Row[]> {
     const rows: Row[] = [];
     const add = (move: Move, ms: number | null, note = "") => void rows.push({ hidden, move, ms, note });
@@ -149,9 +159,12 @@ export class StandInPhone {
       else if (caught.t === "chat") add("catchup", caughtMs, "snapshot");
       else add("catchup", null, `refused: ${String(caught.reason ?? caught.t)}`);
 
-      const waiting = openAsk(opened.view);
-      if (waiting === null) {
-        add("allow", null, "no open ask to allow");
+      // Only the stand-in agent's own ask is allowed, wherever it stands among the chat's asks: another that waits here is real work,
+      // and is left to the person
+      const open = openAsks(opened.view);
+      const waiting = open.find((a) => a.id.startsWith(STANDIN_ASK_PREFIX));
+      if (waiting === undefined) {
+        add("allow", null, open.length === 0 ? "no open ask to allow" : "an open ask that is not the stand-in agent's, left alone");
         return rows;
       }
       // Both of Allow's steps, and the stand-in's own signing (about a millisecond): a person's wait on Face ID is not in it

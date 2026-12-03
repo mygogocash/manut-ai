@@ -12,7 +12,11 @@
 //   2. hears the Mac's local address inside the opened channel, as a paired desktop does, and closes that session;
 //   3. prints when to close the app's window, waits a few seconds for it, then comes by the local door at each mark, every time with
 //      a new session, and prints the table of numbers.
-// Never printed: the link, any token, any key. After the run, "Unpair" the desktop it left, in the same page.
+// Never printed: the link, any token, any key. After the run, "Unpair" the desktop it left, in the same page: the Mac keeps it however
+// the run ends, so the reminder is printed with the digits, before anything can fail, as well as at the end. A run could unpair itself
+// with the protocol's `revoke` request, which a device may send for its own pairing with no passkey, but it learns its device id only
+// once the Mac confirms, so a run that stops before that would still leave one: the reminder covers every case, and the request does
+// not, so it is left out of a run that no helper can try against a built app.
 //
 //   caffeinate -i env STANDIN_PHONE_LINK='<the link>' pnpm --filter @manut/desktop exec vitest run src/remote/testkit/standinPhone.live.test.ts
 //
@@ -47,31 +51,42 @@ describe.skipIf(link === "")("the stand-in phone against a built app", () => {
         local: (hostId) => webSocketTo(`ws://${address}/relay/v1/hosts/${hostId}/phone`),
       });
 
-      const outcome = await phone.pair(
-        link,
-        async (code) => {
-          say(`Type ${code} into the app's pairing box and press Pair. You have ${typingSeconds} seconds.`);
-        },
-        { rp, grantWaitMs: typingSeconds * 1000 },
-      );
-      expect(outcome).toBe("paired");
+      // The Mac keeps this desktop from the moment the digits are accepted, before it confirms to this run and whatever comes of the run
+      // after: a missing confirmation, a failed step or a stop all leave it paired. So the reminder comes with the digits, ahead of
+      // anything that can fail, and again if the run stops early, and not only at the end.
+      const unpair = "Unpair the desktop this run leaves, in Settings, Sharing and access.";
+      let finished = false;
+      try {
+        const outcome = await phone.pair(
+          link,
+          async (code) => {
+            say(`Type ${code} into the app's pairing box and press Pair. You have ${typingSeconds} seconds.`);
+            say(`However this run ends, even if it stops early: ${unpair}`);
+          },
+          { rp, grantWaitMs: typingSeconds * 1000 },
+        );
+        expect(outcome).toBe("paired");
 
-      // The Mac tells a paired desktop where its local door listens, inside the channel and nowhere else
-      const first = await phone.connect();
-      const [road] = await first.roadsHeard(1, 15_000);
-      first.close();
-      const local = road?.local;
-      if (!Array.isArray(local) || local.length === 0) throw new Error("The local road is off: turn on Reach this machine over the local network in Settings, Sharing and access, then run this again");
-      // an IPv4 address when there is one: a name with a zone (`%5`) is not a URL the runtime's WebSocket takes
-      address = String(local.find((a) => typeof a === "string" && !a.startsWith("[")) ?? local[0]);
-      use("local");
+        // The Mac tells a paired desktop where its local door listens, inside the channel and nowhere else
+        const first = await phone.connect();
+        const [road] = await first.roadsHeard(1, 15_000);
+        first.close();
+        const local = road?.local;
+        if (!Array.isArray(local) || local.length === 0) throw new Error("The local road is off: turn on Reach this machine over the local network in Settings, Sharing and access, then run this again");
+        // an IPv4 address when there is one: a name with a zone (`%5`) is not a URL the runtime's WebSocket takes
+        address = String(local.find((a) => typeof a === "string" && !a.startsWith("[")) ?? local[0]);
+        use("local");
 
-      say(`Close the app's window now. The visits start counting in ${hideSeconds} seconds, and come at ${marks.join(", ")} minutes after that.`);
-      await systemTiming.wait(hideSeconds * 1000);
-      const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms) }).sweep(marks);
-      say(renderRows(rows));
-      say("Done. Unpair the desktop this run left, in Settings, Sharing and access.");
-      expect(rows.length).toBe(marks.length * 5);
+        say(`Close the app's window now. The visits start counting in ${hideSeconds} seconds, and come at ${marks.join(", ")} minutes after that.`);
+        await systemTiming.wait(hideSeconds * 1000);
+        const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms) }).sweep(marks);
+        say(renderRows(rows));
+        say(`Done. ${unpair}`);
+        expect(rows.length).toBe(marks.length * 5);
+        finished = true;
+      } finally {
+        if (!finished) say(`This run stopped before it was done. ${unpair}`);
+      }
     },
     WHOLE_RUN_MS,
   );

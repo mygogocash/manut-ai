@@ -2,6 +2,8 @@
 // by the clock it is given, over the local door and over the relay; it says what happened when the Mac is silent, refuses, or has
 // nothing to allow; it waits the hidden minutes between visits; and what it keeps holds no token, no key and no chat's words. The
 // door's own rules are tested in `localRoad.test.ts` and in Rust; this file tests the phone.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { toBase64Url } from "@manut/remote-channel";
 import { describe, expect, it, vi } from "vitest";
 import { PLAIN } from "./chats";
@@ -9,11 +11,15 @@ import { settle } from "./clock";
 import { type Harness, macHarness, RP, turnOn } from "./harness";
 import { FakeLocalDoor } from "./localDoor";
 import { PhoneSession, type PhoneSocket } from "./phone";
-import { ANSWER_MS, MOVES, type Row, StandInPhone, type Timing, type Wire, renderRows, roadPhone, webSocketTo } from "./standinPhone";
+import { ANSWER_MS, MOVES, type Row, STANDIN_ASK_PREFIX, StandInPhone, type Timing, type Wire, renderRows, roadPhone, webSocketTo } from "./standinPhone";
+
+/** An ask as the stand-in agent names its own (`standin-ask-<process>-<turn>`), the only kind a visit allows. */
+const ours = (turn: number): string => `${STANDIN_ASK_PREFIX}1234-${turn}`;
 
 /** One Mac with its local door on, and a desktop-named phone paired to it that can come by either road. `wrap` is what the local
- *  road's socket is passed through, for a test that makes the Mac late or silent on it. */
-async function rig(wrap: (socket: PhoneSocket) => PhoneSocket = (socket) => socket) {
+ *  road's socket is passed through, for a test that makes the Mac late or silent on it. The first chat's one ask is named `askId`:
+ *  the stand-in agent's, unless a test says it is some other agent's, as real work waiting on the same Mac would be. */
+async function rig(wrap: (socket: PhoneSocket) => PhoneSocket = (socket) => socket, askId: string = ours(1)) {
   const door = new FakeLocalDoor();
   const h = macHarness({ localDoor: door.shell });
   await turnOn(h);
@@ -24,6 +30,7 @@ async function rig(wrap: (socket: PhoneSocket) => PhoneSocket = (socket) => sock
   expect(await road.phone.pair(view.link, (code) => h.remote.typeCode(code), { rp: RP })).toBe("paired");
   await settle();
   expect(await h.remote.turnLocalOn()).toBe(true);
+  h.chats.update("buddy", (items) => items.map((i) => (i.kind === "approval" ? { ...i, id: askId } : i)));
   return { h, door, ...road };
 }
 
@@ -67,7 +74,7 @@ describe("a visit by the local road", () => {
     expect(moves(rows)).toEqual(MOVES.map((m) => [m, 10]));
     expect(rows.every((r) => r.hidden === 1)).toBe(true);
     // the Mac was asked, and settled the ask with the phone's passkey answer
-    expect(h.chats.done).toMatchObject([{ action: "allowOnce", chat: "buddy", ask: "req-1" }]);
+    expect(h.chats.done).toMatchObject([{ action: "allowOnce", chat: "buddy", ask: ours(1) }]);
     // the frames crossed the door, and none crossed the relay
     expect(door.carried.length).toBeGreaterThan(frames);
     expect(h.relay.carried.slice(relayFrames).filter((c) => c.from === "phone")).toEqual([]);
@@ -90,7 +97,7 @@ describe("a visit by the local road", () => {
     const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy(3).timing }).visit(15);
     const text = JSON.stringify(rows) + renderRows(rows);
     const { token, secret } = phone.secrets();
-    for (const hidden of [token!, toBase64Url(secret!), ...Object.values(PLAIN), "buddy", "req-1"]) expect(text).not.toContain(hidden);
+    for (const hidden of [token!, toBase64Url(secret!), ...Object.values(PLAIN), "buddy", ours(1)]) expect(text).not.toContain(hidden);
   });
 });
 
@@ -200,6 +207,31 @@ describe("what a visit says when the Mac does not do as asked", () => {
     expect(h.chats.done).toEqual([]);
   });
 
+  // The Mac a visit comes to may have real work waiting on a person. A benchmark that signed Allow for it would release an action
+  // nobody meant it to, so a visit allows only the stand-in agent's own ask and says what it left alone.
+  it("never Allows an ask that is not the stand-in agent's, and says it left it alone", async () => {
+    const { h, phone, use } = await rig(undefined, "req-1");
+    use("local");
+    const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy(1).timing }).visit(1);
+    expect(rows.slice(0, 4).every((r) => r.ms === 1)).toBe(true);
+    expect(rows[4]).toEqual({ hidden: 1, move: "allow", ms: null, note: "an open ask that is not the stand-in agent's, left alone" });
+    expect(h.chats.done).toEqual([]);
+  });
+
+  it("Allows the stand-in agent's ask wherever it stands among a chat's asks, and no other", async () => {
+    const { h, phone, use } = await rig(undefined, "req-1");
+    use("local");
+    withAsk(h, ours(7));
+    withAsk(h, "req-9");
+    await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy(1).timing }).visit(1);
+    expect(h.chats.done).toMatchObject([{ action: "allowOnce", chat: "buddy", ask: ours(7) }]);
+  });
+
+  it("names the stand-in agent's asks as the script that makes them does", () => {
+    const script = readFileSync(fileURLToPath(new URL("../../../scripts/standin-claude.sh", import.meta.url)), "utf8");
+    expect(script).toContain(`"${STANDIN_ASK_PREFIX}$tag"`);
+  });
+
   it("says when the Mac has no chat at all", async () => {
     const { h, phone, use } = await rig();
     use("local");
@@ -305,14 +337,14 @@ describe("the sweep through the hidden minutes", () => {
     let visits = 0;
     // each visit finds a new ask waiting, as the stand-in agent's next turn would put one
     const open = async (ms: number) => {
-      if (++visits > 1) withAsk(h, `req-${visits}`);
+      if (++visits > 1) withAsk(h, ours(visits));
       return phone.connect(ms);
     };
     const rows = await new StandInPhone({ phone, open, timing: clock.timing }).sweep([1, 15, 60]);
     expect(clock.waits).toEqual([60_000, 14 * 60_000, 45 * 60_000]);
     expect([...new Set(rows.map((r) => r.hidden))]).toEqual([1, 15, 60]);
     expect(rows).toHaveLength(15);
-    expect(h.chats.done.map((d) => d.ask)).toEqual(["req-1", "req-2", "req-3"]);
+    expect(h.chats.done.map((d) => d.ask)).toEqual([ours(1), ours(2), ours(3)]);
     expect(rows.filter((r) => r.move === "catchup").every((r) => r.ms !== null && /^(\d+ events|snapshot)$/.test(r.note))).toBe(true);
   });
 
