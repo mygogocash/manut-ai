@@ -420,6 +420,14 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     return readLaneReview(await invoke<unknown>("lane_review", { worktree }));
   }
+  async folderDiff(dir: string, since: number) {
+    const { invoke } = await this.core();
+    return readLaneFolder(await invoke<unknown>("folder_diff", { dir, since }));
+  }
+  async folderReview(dir: string, since: number) {
+    const { invoke } = await this.core();
+    return readLaneReview(await invoke<unknown>("folder_review", { dir, since }));
+  }
   async laneRemote(worktree: string) {
     const { invoke } = await this.core();
     return readLaneRemote(await invoke<unknown>("lane_remote", { worktree }));

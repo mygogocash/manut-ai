@@ -288,6 +288,13 @@ export interface SessionHost extends HistoryHost {
    *  each of the lane's own commits, newest first, each with its files, bounded and masked as `laneDiff` is. null when this host cannot
    *  read a folder; rejects for a folder the app did not make. Absent on a shell older than the item. */
   laneReview?(worktree: string): Promise<LaneReview | null>;
+  /** The same read for a session that works in the developer's own folder `dir`, which has no lane (item 249, src-tauri/src/lane_diff.rs
+   *  `read_own`): what changed there since the session began (`since`, seconds since 1970), bounded and masked as `laneDiff` is, with the
+   *  repository's top folder as `root`. null when there is nothing to read (not a repository, no git, no commit yet) or this host cannot;
+   *  rejects for a lane's own folder, and for a repository whose own config names a program git would run. Absent on a shell older than the item. */
+  folderDiff?(dir: string, since: number): Promise<LaneFolder | null>;
+  /** The same folder as sections (`laneReview`'s) for the developer's own folder: the work not committed yet and each commit since the session began. */
+  folderReview?(dir: string, since: number): Promise<LaneReview | null>;
   laneFiles?(worktree: string): Promise<LaneFiles | null>;
   laneFile?(worktree: string, path: string): Promise<FileView>;
   laneFindFiles?(worktree: string, query: string): Promise<FileSearch>;
