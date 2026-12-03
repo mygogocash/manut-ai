@@ -7,8 +7,10 @@
 //   hold back and need none. Always allow, the dial and the rest stay on the machine that does the work.
 // - A message to a coding chat and a picture are offered only where the machine's `status` says Work (or Watch for a
 //   picture); a connection narrowed there stops being offered them within seconds.
-// - A link in a reply is plain text. Nothing of a chat is kept: it is in the client's memory, greyed while the machine is away
-//   and cleared 15 minutes after it last confirmed it.
+// - A link in a reply is plain text. Nothing of a chat is written anywhere: up to 8 chats a machine are in the client's memory,
+//   each shown at once as it was left when the person comes back to it ("As of 14:32. Bringing it up to date.", its asks
+//   without buttons until the machine has answered for it, since one may have been settled there meanwhile), greyed while
+//   the machine is away and cleared 15 minutes after it last confirmed it (item 278c, docs/multi-machine.md, part 13).
 //
 // It is a sheet over the main column, as the key sheet is, so the store's own views, back and forward stay as they were.
 // `MachineChatView` draws a given machine's client so a test can drive it; `MachineChatSheet` reads the open chat.
@@ -127,7 +129,7 @@ function AskFrom({ from }: { from: string | undefined }) {
   return from ? <span className="mcs-from">{t("machines.chat.askedBy", { who: from })}</span> : null;
 }
 
-function ApprovalCard({ ask, state, live, remote }: { ask: ApprovalAsk; state: AskState | null; live: boolean; remote: MacRemote }) {
+function ApprovalCard({ ask, state, live, waiting, remote }: { ask: ApprovalAsk; state: AskState | null; live: boolean; waiting: boolean; remote: MacRemote }) {
   const busy = state?.busy ?? null;
   const offersOnce = ask.offers.includes("once") && remote.may("allow");
   const offersNo = ask.offers.includes("deny") && remote.may("reply", { no: true });
@@ -163,7 +165,7 @@ function ApprovalCard({ ask, state, live, remote }: { ask: ApprovalAsk; state: A
           )}
         </div>
       ) : !settled ? (
-        <p className="help">{t(live ? "machines.chat.onlyThere" : "machines.chat.answerWhenBack")}</p>
+        <p className="help">{t(live ? "machines.chat.onlyThere" : waiting ? "machines.chat.waitingAsk" : "machines.chat.answerWhenBack")}</p>
       ) : null}
     </article>
   );
@@ -187,7 +189,7 @@ function Choices({ idBase, question, hide, choices, multi, pick, disabled, onCha
   );
 }
 
-function QuestionCard({ ask, state, connected, remote }: { ask: QuestionAsk; state: AskState | null; connected: boolean; remote: MacRemote }) {
+function QuestionCard({ ask, state, connected, waiting, remote }: { ask: QuestionAsk; state: AskState | null; connected: boolean; waiting: boolean; remote: MacRemote }) {
   const live = connected && remote.may("reply");
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [unready, setUnready] = useState(false);
@@ -241,7 +243,7 @@ function QuestionCard({ ask, state, connected, remote }: { ask: QuestionAsk; sta
           </div>
         </form>
       ) : !settled ? (
-        <p className="help">{t("machines.chat.answerWhenBack")}</p>
+        <p className="help">{t(waiting ? "machines.chat.waitingAsk" : "machines.chat.answerWhenBack")}</p>
       ) : null}
     </article>
   );
@@ -320,6 +322,11 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
   const chat = open?.view;
   const waiting = chat?.asks.filter((a) => a.open) ?? [];
   const settled = chat?.asks.filter((a) => !a.open) ?? [];
+  // A chat kept from before is shown at once, and its asks have no buttons until the machine has answered for it on this link:
+  // one may have been settled there meanwhile (item 278c). `answerable` is that, and not only the link being up.
+  const answerable = live && !!open?.current;
+  const catchingUp = live && !!open?.loaded && !open.current && open.asOf !== null;
+  const gone = view.chatGone && !open;
   return (
     <section className="mcs" aria-label={t("machines.chat.label", { machine: machine || t("machines.aMachine") })} data-testid="machine-chat" data-live={live ? "true" : "false"}>
       <header className="mcs-head">
@@ -327,19 +334,22 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
           <Icon name="x" />
         </button>
         <div className="mcs-title">
-          <h1>{chat?.title || t("machines.chat.loading")}</h1>
+          <h1>{chat?.title || t(gone ? "machines.chat.gone" : "machines.chat.loading")}</h1>
           <span className="mcs-on" data-testid="machine-chat-machine">{t("machines.chat.on", { machine: machine || t("machines.aMachine") })}</span>
         </div>
         {chat && <span className={`mcs-tag ${chat.state}`} data-testid="machine-chat-state">{t(`machines.chat.state.${chat.state}`)}</span>}
       </header>
       <div className={`mcs-body${live ? "" : " greyed"}`}>
         {!live && <p className="mcs-note info" role="status" data-testid="machine-chat-away">{view.cleared ? t("machines.chat.cleared") : t("machines.chat.greyed")}</p>}
-        {!chat && live && <p className="help" role="status">{t("machines.chat.loading")}</p>}
+        {!live && !view.cleared && open?.loaded && open.asOf !== null && <p className="help" data-testid="machine-chat-asof">{t("machines.chat.asOf", { time: dayTime(open.asOf, now) })}</p>}
+        {catchingUp && <p className="help" role="status" data-testid="machine-chat-catching-up">{t("machines.chat.catchingUp", { time: dayTime(open!.asOf!, now) })}</p>}
+        {!chat && live && !gone && <p className="help" role="status">{t("machines.chat.loading")}</p>}
+        {open && !open.loaded && <p className="help" role="status" data-testid="machine-chat-not-loaded">{t(live ? "machines.chat.loadingNow" : "machines.chat.notLoaded")}</p>}
         {chat?.step && <p className="help">{t("machines.chat.stepNow", { step: chat.step })}</p>}
         {chat && waiting.length > 0 && (
           <section className="mcs-asks" aria-label={t("machines.chat.asks")}>
             {waiting.map((ask) =>
-              ask.kind === "approval" ? <ApprovalCard key={ask.id} ask={ask} state={open?.asks.get(ask.id) ?? null} live={live} remote={remote} /> : <QuestionCard key={ask.id} ask={ask} state={open?.asks.get(ask.id) ?? null} connected={live} remote={remote} />,
+              ask.kind === "approval" ? <ApprovalCard key={ask.id} ask={ask} state={open?.asks.get(ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} /> : <QuestionCard key={ask.id} ask={ask} state={open?.asks.get(ask.id) ?? null} connected={answerable} waiting={catchingUp} remote={remote} />,
             )}
           </section>
         )}
@@ -348,7 +358,7 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
             {settled.map((ask) => <SettledAsk key={ask.id} ask={ask} note={open?.asks.get(ask.id)?.note ?? null} />)}
           </ul>
         )}
-        {chat && (
+        {chat && open?.loaded && (
           <section className="mcs-msgs" aria-label={t("machines.chat.messages")}>
             {chat.messages.map((message) => (
               <div key={message.id}>
