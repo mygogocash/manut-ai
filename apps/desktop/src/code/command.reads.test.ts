@@ -193,9 +193,11 @@ const TABLE: Record<string, Row[]> = {
     ["docker images --digests", "alone"],
     ["docker logs -f --tail 100 web", "alone"],
     ["docker logs -n 50 -t web", "alone"],
-    ["docker compose logs -f --tail=50 web", "alone"],
-    ["docker compose ps --services", "alone"],
-    ["docker compose config --services", "alone"],
+    // ps, logs and config load the project's compose files, whose `include` Compose fetches: they ask since item 234b
+    // (`command.reads2.test.ts`), and `ls` loads none
+    ["docker compose logs -f --tail=50 web", "ask"],
+    ["docker compose ps --services", "ask"],
+    ["docker compose config --services", "ask"],
     ["docker compose ls -a", "alone"],
     ["docker version --format '{{.Server.Version}}'", "alone"],
     ["docker info -f '{{.NCPU}}'", "alone"],

@@ -313,6 +313,13 @@ export const readOptions = (key: string, args: readonly string[]) => optionsOf({
 /** The values a read's options `names` take, read with its list (`valuesOf`). */
 export const readValues = (key: string, args: readonly string[], names: string) => valuesOf(READ_OPTIONS[key] ?? {}, args, names);
 
+/** The words of a read that are no option and no option's value, read with its list (item 234b): what it names. */
+export function readOperands(key: string, args: readonly string[]): string[] {
+  const out: string[] = [];
+  optionsOf({ ...READ_OPTIONS[key], literal: true }, args, false, undefined, (w) => out.push(w));
+  return out;
+}
+
 /** A pretty format's `%G` placeholders (`%G?`, `%GS`, `%GK`, …), with the `+`, `-` or space git lets stand between `%` and a
  *  placeholder (`%+G?`), and for-each-ref's `%(signature)` atoms, a tag's dereferenced `%(*signature)` among them. */
 const SIGNATURE_FORMAT = /%[+\- ]?G|%\(\*?signature/;

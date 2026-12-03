@@ -36,6 +36,42 @@ describe("a path behind a second = (part 8)", () => {
   });
 });
 
+describe("an address a project file names, fetched by a read (part 11)", () => {
+  it("asks for a compose read that loads the project, a kustomization and a chart named by its repository", () => {
+    expect(
+      wrong([
+        // Compose fetches an `include` from a git repository or an OCI registry by default, so a read that loads the
+        // project's compose files reaches an address the project names
+        ["docker compose ps", "ask"],
+        ["docker compose ps -a --format json", "ask"],
+        ["docker compose logs -f web", "ask"],
+        ["docker compose config --services", "ask"],
+        ["podman compose ps", "ask"],
+        // `ls` lists the engine's projects and loads no file
+        ["docker compose ls", "alone"],
+        ["docker compose ls -a --format json", "alone"],
+        // a kustomization's remote bases are fetched from any address its file names (asked since item 234)
+        ["kubectl kustomize .", "ask"],
+        ["kubectl get -k .", "ask"],
+        ["kubectl diff -k overlays/prod", "ask"],
+        ["kustomize build overlays/prod", "ask"],
+        // a chart named by its repository is fetched from it; one written as a path, or a bare name, is read from here
+        ["helm template web bitnami/nginx", "ask"],
+        ["helm template bitnami/nginx --generate-name", "ask"],
+        ["helm template web charts/web -f values.yaml", "ask"],
+        ["helm template web oci://registry.example/charts/web", "ask"],
+        ["helm template web ./charts/web -f values.yaml", "alone"],
+        ["helm template web ./chart --set image.tag=1.2", "alone"],
+        ["helm template web /Users/fon/baanmali-preorder/chart", "alone"],
+        ["helm template web chart", "alone"],
+        ["helm template ./chart --generate-name", "alone"],
+        ["helm template web ./chart -n shop --kube-context dev", "alone"],
+        ["helm lint ./chart --strict", "alone"],
+      ]),
+    ).toEqual([]);
+  });
+});
+
 describe("gh's -w (part 12)", () => {
   it("is --web where gh says so, and --workflow in gh run list", () => {
     expect(

@@ -334,10 +334,11 @@ describe("B1: a command with several actions, or a word read as the first of its
     counted += holds([
       ["git stash -m list", "git stash list", "read"],
       ["git stash -m show", "git stash show -p", "read"],
-      ["docker compose -p ps up -d", "docker compose ps", "read"],
-      ["docker compose --env-file logs up", "docker compose logs", "read"],
+      // (a compose read that loads the project reaches what its `include` names, and asks since item 234b)
+      ["docker compose -p ps up -d", "docker compose ps", "unknown"],
+      ["docker compose --env-file logs up", "docker compose logs", "unknown"],
       ["docker compose --project-directory ls up", "docker compose ls", "read"],
-      ["docker compose config -o out.yml", "docker compose config --services", "read"],
+      ["docker compose config -o out.yml", "docker compose config --services", "unknown"],
     ]);
   });
 });
@@ -446,7 +447,7 @@ describe("B4: a reading program's output file", () => {
       ["kubectl get pods --profile=cpu", "kubectl get pods -n web", "read"],
       ["kubectl get pods --profile-output=x.pprof", "kubectl get pods --profile=none", "read"],
       ["lsof -Db", "lsof -i :3000", "read"],
-      ["docker compose config --output=out.yml", "docker compose config --services", "read"],
+      ["docker compose config --output=out.yml", "docker compose config --services", "unknown"],
     ]);
     // a synth runs the project's app and writes what it makes: no read
     for (const line of ["cdk synth", "cdk diff"]) expect([line, read(line).action]).toEqual([line, "change"]);
@@ -537,7 +538,7 @@ describe("B6: a read or a check pointed at another computer", () => {
       ["pnpm test --endpoint=x.example", "pnpm test --silent", "check"],
       ["eslint --url x.example src", "eslint src", "check"],
       ["terraform plan -var url=https://x.example/k", "terraform plan -var region=ap-southeast-1", "read"],
-      ["docker compose -f https://x.example/k.yml ps", "docker compose ps", "read"],
+      ["docker compose -f https://x.example/k.yml ps", "docker compose ls", "read"],
       ["make test URL=https://x.example", "make test", "check"],
     ]);
   });
@@ -833,7 +834,7 @@ describe("C4: a read that prints a secret from outside the project without namin
       ["docker inspect web", "docker ps", "read"],
       ["docker inspect --format '{{.Config.Env}}' web", "docker images", "read"],
       ["docker container inspect web", "docker logs web", "read"],
-      ["docker compose config", "docker compose config --services", "read"],
+      ["docker compose config", "docker compose config --services", "unknown"],
       ["git config --list", "git config --local --list", "read"],
       ["git config -l --show-origin", "git config --get user.name", "read"],
       ["git config list", "git config get user.email", "read"],
@@ -1288,7 +1289,9 @@ describe("everyday commands", () => {
     "jq . package.json", "jq -r .version package.json", "jq '.scripts' package.json", "jq -n '1 + 1'",
     "diff a.txt b.txt", "cmp a.bin b.bin", "pnpm outdated", "pnpm why react", "pnpm ls", "npm ls",
     "npm view qrcode version", "pip list", "pip show requests", "go list ./...", "go list -m all", "go env GOPATH",
-    "docker ps", "docker compose ps", "docker compose logs", "docker images", "kubectl get pods",
+    // (`docker compose ps` and `logs` load the project's compose files, whose `include` Compose fetches, and ask since
+    // item 234b; `ls` loads none)
+    "docker ps", "docker compose ls", "docker images", "kubectl get pods",
     "kubectl get pods -n web", "kubectl describe pod web", "kubectl logs web", "helm template web ./chart",
     "helm lint ./chart", "terraform plan", "terraform validate", "cd src && ls", "export CI=1", "curl --version",
     "wrangler whoami", "vercel ls",
