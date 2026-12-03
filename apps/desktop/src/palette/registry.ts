@@ -19,6 +19,7 @@ import type { KeyShown } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
 import type { KeyAction } from "../app/keys";
 import { laneMarkOf } from "../code/laneMark";
+import { LOOK_ICON, LOOK_VIEWS, type LookView } from "../code/paneState";
 import type { LaneRow } from "../code/Lanes";
 
 /** What the registry needs of the app: plain data and the functions the app's own buttons call. */
@@ -35,6 +36,9 @@ export interface PaletteCtx {
   /** the editor "Open in" uses now (the saved choice, else the first installed), or null while none is installed */
   editor?: EditorInfo | null;
   lanes?: { codeMode: boolean; current: string | null; rows: readonly LaneRow[]; open(id: string): void };
+  /** The lane in view, whose pane shows Diff, Preview or Tests (item 249): `show` is the press of the pane's chip, of its key and of the
+   *  lane row's menu. null while no lane in view has its pane in this window (none open, its terminal showing, or it is in its own window). */
+  lanePane?: { show(view: LookView): void } | null;
   /** The lane that is open in its own window brought back here, while there is one (item 163g); null when none is away. */
   laneAway?: { back(): void } | null;
   /** The lane in view, offered in its own window while the switch in Settings › Under the hood › Developer is on and the lane is here
@@ -171,6 +175,13 @@ export const ACTIONS: ActionDef[] = [
     id: "open-editor-session",
     elsewhere: "lane-open-editor",
     offer: (c) => (c.editor && c.places.editorSession ? [{ id: "do:open-editor:session", label: t("editor.openSession", { name: c.editor.label }), icon: "code", mark: { id: c.editor.id, title: c.editor.label }, run: () => c.places.editorSession!.open() }] : []),
+  },
+  {
+    // the pane beside the lane in view, on Diff, Preview or Tests (item 249): the lane row's menu opens the same (code/Lanes.tsx), and the
+    // pane's keys do what these rows do, so each shows the key the person set for its chip
+    id: "lane-pane",
+    elsewhere: "openLaneView(row.id, view)",
+    offer: (c) => (c.lanePane ? LOOK_VIEWS.map((view) => ({ id: `do:lane-pane:${view}`, label: t(`lane.show.${view}` satisfies Key), icon: LOOK_ICON[view], keyAction: `pane-${view}` as const, run: () => c.lanePane!.show(view) })) : []),
   },
   {
     // the side menu's Hide button and the top left button that shows it again: the same switch as ⇧⌘S

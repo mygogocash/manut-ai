@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { LANGS, setLang } from "../i18n";
+import { LANGS, setLang, t } from "../i18n";
 import { KEY_ACTIONS, resetKeys, setKeys } from "../app/keys";
 import { ACTIONS, doRows, goRows, type PaletteCtx } from "./registry";
 import { buildGroups, CHAT_LIMIT, flat } from "./groups";
@@ -243,6 +243,55 @@ describe("a row shows the key of its action (item 167d)", () => {
     const found = (q: string) => flat(buildGroups(ctx(), q, [])).map((r) => r.id);
     expect(found("every shortcut")).toContain("do:key-sheet");
     expect(found("side menu")).toContain("do:side-menu");
+  });
+});
+
+describe("the pane's Diff, Preview and Tests from the palette (item 249)", () => {
+  const lanes = (current: string | null) => ({ codeMode: true, current, rows: [{ id: "s1", title: "Shop checkout", branch: { name: "kit/qr" }, status: "working", notLooked: false }] as never, open: spy("openLane") });
+  const looks = (c: PaletteCtx) => doRows(c).filter((r) => r.id.startsWith("do:lane-pane:"));
+
+  it("lists the three looks, in the pane's order, only while the lane in view has its pane in this window", () => {
+    expect(looks(ctx())).toEqual([]);
+    expect(looks(ctx({ lanePane: null }))).toEqual([]);
+    expect(looks(ctx({ lanePane: { show: spy("show") } })).map((r) => [r.id, r.label])).toEqual([
+      ["do:lane-pane:diff", "Show the Diff"],
+      ["do:lane-pane:preview", "Show the Preview"],
+      ["do:lane-pane:tests", "Show the Tests"],
+    ]);
+  });
+
+  it("presses the chip's own function for each look, and shows the key the person set for that chip", () => {
+    const rows = looks(ctx({ lanePane: { show: spy("show") } }));
+    for (const r of rows) r.run();
+    expect(calls).toEqual(["show(diff)", "show(preview)", "show(tests)"]);
+    // the pane's keys do what these rows do, so each names its chip's key, which the key list and the key sheet hold
+    expect(rows.map((r) => r.keyAction)).toEqual(["pane-diff", "pane-preview", "pane-tests"]);
+    for (const r of rows) expect(KEY_ACTIONS).toContain(r.keyAction);
+    for (const r of rows) expect(r.icon, r.id).toBeTruthy();
+  });
+
+  it("puts them with the open lane's other actions, after Open in the editor, and not among Do", () => {
+    const c = ctx({ lanes: lanes("s1"), lanePane: { show: spy("show") }, editor: { id: "zed", label: "Zed" } }, { editorSession: { open: spy("editorSession") } });
+    const groups = buildGroups(c, "", []);
+    expect(groups.find((g) => g.key === "lane-actions")!.rows.map((r) => r.id)).toEqual(["do:open-editor:session", "do:lane-pane:diff", "do:lane-pane:preview", "do:lane-pane:tests"]);
+    expect(groups.find((g) => g.key === "do")!.rows.some((r) => r.id.startsWith("do:lane-pane:"))).toBe(false);
+  });
+
+  it("finds each by the words shown, and settles, sends and removes nothing", () => {
+    const c = ctx({ lanes: lanes("s1"), lanePane: { show: spy("show") } });
+    for (const [q, id] of [["show the diff", "do:lane-pane:diff"], ["show the preview", "do:lane-pane:preview"], ["show the tests", "do:lane-pane:tests"]] as const) {
+      expect(flat(buildGroups(c, q, []))[0].id, q).toBe(id);
+    }
+    flat(buildGroups(c, "", [])).filter((r) => r.id.startsWith("do:lane-pane:")).forEach((r) => r.run());
+    expect(calls.every((x) => x.startsWith("show("))).toBe(true);
+  });
+
+  it("is said in every language", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const rows = looks(ctx({ lang, lanePane: { show: spy("show") } }));
+      expect(rows.map((r) => r.label), lang).toEqual([t("lane.show.diff"), t("lane.show.preview"), t("lane.show.tests")]);
+    }
   });
 });
 
