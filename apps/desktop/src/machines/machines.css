@@ -358,6 +358,63 @@
   max-height: 60vh;
   object-fit: contain;
 }
+/* A remote lane's files (item 278h, Files.tsx): the local Files pane's list and viewer (code/lanepane.css `.lf-*`), copied
+   under the sheet's own names, since that sheet loads before any lane pane does. */
+.mcs-files-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.mcs-file-name {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.mcs-file-name:hover:not(:disabled) {
+  background: var(--soft);
+}
+.mcs-file {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.mcs-file-path {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.mcs-file-text {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--rad);
+  background: var(--soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.mcs-file img {
+  display: block;
+  /* Its own size, never stretched across the column: a small picture blown up only blurs. */
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+}
 
 /* New thread on a machine */
 .mcn-back {
