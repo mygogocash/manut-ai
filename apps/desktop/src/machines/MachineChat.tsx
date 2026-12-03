@@ -40,6 +40,8 @@ const NOTE_WORDS: Record<AskNote, Key> = {
   not_taken: "machines.note.not_taken",
   uncertain: "machines.note.uncertain",
   in_use: "machines.note.in_use",
+  already_open: "machines.note.already_open",
+  one_preview: "machines.note.one_preview",
   too_long: "machines.note.too_long",
   no_turn: "machines.note.no_turn",
   passkey_refused: "machines.note.passkey_refused",
@@ -66,6 +68,8 @@ const NOTE_TONE: Record<AskNote, "ok" | "info" | "warn"> = {
   not_taken: "info",
   uncertain: "warn",
   in_use: "info",
+  already_open: "info",
+  one_preview: "info",
   too_long: "warn",
   no_turn: "info",
   passkey_refused: "warn",
@@ -378,11 +382,14 @@ export function MachineChatSheet() {
   const open = useOpenMachineChat();
   const machines = useMachines();
   const remote = open ? (machines?.entries.find((e) => e.id === open.host)?.remote ?? null) : null;
+  // Read as strings so the effect starts again only when the chat or its machine changes, not for each new `open` object.
+  const host = open?.host;
+  const chat = open?.chat;
   useEffect(() => {
-    if (!open || !remote) return;
-    void remote.openChat(open.chat);
+    if (chat === undefined || !remote) return;
+    void remote.openChat(chat);
     return () => remote.closeChat();
-  }, [open?.host, open?.chat, remote]);
+  }, [host, chat, remote]);
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => {

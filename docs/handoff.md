@@ -33,12 +33,22 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   points; 108n, 108m's probe tests isolated; gated on this Mac for macOS Rust when CI's macOS runners never started)), and 163n (the second window's final pass: its
   opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191), the owner's #134 to #136 on GitHub (sign-in codes through Resend, Stripe's payment links, off), and train 22 (pull requests #129 to #131 and Dependabot's #71 and #72: 99's Shortcuts page and source control for one project, 109's threads started by a webhook, off, and 110's phone simulators; the webhook limiter moved off the namespace ids Stripe's had taken, to 2026112365 to 68; 163n's window spec reads Settings › Shortcuts; macOS Rust gated on this Mac while CI's macOS runners waited), and pilot into `main` again (182, pull request #142, at the owner's word,
   after main's #69 and #132 were merged into pilot; `docs/decisions/2026-12-02-owner-answers.md`).
-- In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). The lead's helpers, nine at once (the owner,
-  2 Dec: "please do parallel work as much as possible"): on sub2 205 (secret masking in the Rust core), 207 (the session
-  core design study), 209 (Bun measured) and the reviewer of 109b (#161); on sub4 202, 203 and 204 (every open GitHub
-  security alert), 110b and 211 (oxlint clean). Each opens its own pull request into alpha and merges alone on green CI
-  with no blocker in its review (the owner: "ok if ci pass merge it"); nothing of Claude's merges into `main` (row 200
-  promotes alpha, or the owner clicks). Built by the other lead session: 195 (`ci/alpha`, #148), then 201 and 200.
+- In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). The lead's helpers, as many as the
+  accounts allow (the owner, 3 Dec: "as we have a lot of claude account please maximize all of it"): sub2, sub4, sub20
+  and `it` (another organisation the owner asked to use); sub1 and sub9 are off for Claude Code; never Fronk's. A
+  helper stopped by one account's five-hour limit resumes on another, since every account's `projects` links to
+  `~/.claude/projects`. sub4 reached its weekly limit on the night of 2 to 3 Dec (it resets 6 Dec, 5am Bangkok). In
+  flight (3 Dec, 00:15 UTC): 208 (#178, alpha merged in by the lead, in CI), 241 (#193, its helper merging alpha in
+  over three conflicts with 109b), then 197 (#179) after 208, 205 (#197) after 241, 240 (#195) after both, and 192
+  (webhooks on in dev, the owner's yes) after 241; and new from item 220's audit and 207's study: 230, 231, 232, 234,
+  235, 236, 238, 245 and 212 (`docs/briefs/README.md`). The release pull request into `main` is #270, from
+  `release/2026-12-03` (alpha at 4ebec672), so alpha keeps moving; the other lead session runs it. A day scheduler (`/tmp/lead-cc/day-scheduler.py`) resumes a helper stopped by one account's limit
+  on another. Each merges alone on green CI with no
+  blocker in its review; nothing of Claude's merges into `main`. The other lead session's tickets (195, 201, 200) are all in.
+- `pilot/week-1` is read-only since 3 Dec ("Freeze pilot", ruleset 28602524; `docs/decisions/2026-12-03-pilot-frozen.md`).
+  Until the first release, retarget any Dependabot pull request into pilot to `alpha`.
+- The owner's morning steps (3 Dec): `docs/owner-setup.md` (two seats, the signing key, Apple, the Anthropic key, the
+  Actions switch, the dismissal requests, the release into `main`).
 - Merged into alpha (2 Dec): #143, the backlog sync editing only the board items that differ, since a sync ran out the
   owner's hourly GraphQL limit, which every session shares (checked on the real board: a run with nothing to do makes 0
   board changes); #145, item 194, the one `CI result` check `main`'s ruleset can require (on once a run into `main` has
@@ -46,7 +56,16 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   what had to be fixed before webhooks are turned on (109b holds what its three reviews left, also before 192); #154, item 110a, phone
   simulators' sessions, views and refusals and the ETXTBSY test flake (110b holds what its reviews left); #150, item 196, the
   lead's routine for one pull request per ticket with alpha as the working branch (its scripts now say alpha); #160, item 99d, what
-  99c's reviews left.
+  99c's reviews left; #148, item 195, CI on alpha (from 3 Dec a push to alpha runs CI); #173, item 203, the secret and CodeQL alerts in tests; #191, item 201, macOS Rust only where it gates (item
+  branches no longer wait for macOS runners); #194, item 200, alpha promoted to `main` on every green run (live once on `main`
+  with the owner's token); #182, item 211, oxlint clean
+  and the helper skill running `pnpm lint` before a push. On 3 Dec: #189, item 102l-4 (Buddy's real answers in dev,
+  capped at $100 a month, live once the owner's key is in and dev is deployed); #183, item 110b; #176, item 207 (the
+  session core study, rows 212 to 224); #192, item 209 (Bun measured, pnpm kept); #196, item 220 (desktop coverage, rows
+  230 to 294); #180, item 196a (`ci-wait.sh` also searches the unfiltered run listing); #175, item 202 (CodeQL's
+  product alerts); #177, item 204 (Dependabot's two); #161, item 109b (webhooks' review points; 109c holds the rest).
+  The owner's "ok to all" of 3 Dec: `docs/decisions/2026-12-03-owner-answers.md`. Since 3 Dec a pull request may merge without a second CI run
+  when alpha moved only in files it does not touch (`docs/decisions/2026-12-03-disjoint-merges.md`).
 - Next: 197 (`CI result` failing when an area is true but its job was skipped), after 195; 110b. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
   secret any pushed branch's workflow can read; it belongs in a `release` environment limited to `main`) and 199 (a
@@ -972,6 +991,18 @@ Every switch that turns a built part on, and what each needs from the owner, is 
 
 ## Known flaky tests (they fail only under heavy load)
 
+- `e2e/panel-max.spec.ts:186` "restore-slide double-click whose second press lands on bare header background maximises 10
+  of 10" (from 99c): failed on its first try and its retry on 203's push run 46929000141, shard 6, 2 Dec 17:15 UTC, during
+  GitHub's Actions outage; the resizer was still sliding in rounds 9 and 1. Row 245.
+- The `CodeMirrorFile` test flaked under load in 211's local runs, before its change (211's report).
+- Rust `local_door::tests::a_failed_start_leaves_no_door_and_closes_the_old_one` (`src/local_door.rs:393`) on CI's
+  macOS runner: failed once on 204's run 46935141499 and on 241's first attempt of run 46942572618 (2 Dec), passed on
+  re-runs. It checks a closed port with one raw 300 ms connect where its sibling waits through
+  `remote_door::nothing_listens`. Row 295.
+- Rust `terminal_daemon`'s 3-second SIGTERM exit check: failed once on an earlier head of 207 (2 Dec), passed on a re-run.
+  Row 295.
+- Rust tombstones test failing at `openpty` on CI's macOS runner (209's run 46936179345, 2 Dec), passed on a re-run;
+  `term_daemon/os.rs` drops that error, so the log names no error number. Row 295.
 - Rust `preview_view::tests::probe::the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else`
   (item 108m): on CI's macOS runner (run 46724927412, 2 Dec, on 153m's branch) the test's own shadow server could not bind
   `127.0.0.1:36000` ("is taken"). Passed in 108m's and train 20's runs. Likely a socket a child of another test kept for a

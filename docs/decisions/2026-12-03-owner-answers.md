@@ -1,0 +1,13 @@
+# The owner's answers of 3 Dec 2026: "ok to all"
+
+At 00:06 UTC on 3 Dec the lead summarised the night (what merged, what was in flight, what waited on the owner) and
+listed what needed the owner: the ten CodeQL dismissal requests, the release click, the morning checklist
+(`docs/owner-setup.md`), and two decisions with the lead's recommendation. The owner answered "ok to all".
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 3 Dec 2026 | pnpm stays; nothing moves to Bun (item 209's recommendation) | The owner's "ok to all" to the summary that named 209's recommendation; 209 found nothing clearly faster, identical and safe (`docs/decisions/209-bun.md`) | The owner, recorded by Claude Opus (lead) | The owner asks for a move; 209's numbers say where Bun gains (a cold install, the CI script tests) |
+| 3 Dec 2026 | Merging without a second CI run when alpha changed only other files stays (`docs/decisions/2026-12-03-disjoint-merges.md`) | The same answer, to the line in `docs/owner-setup.md` that asked the owner to keep or overrule it | The owner, recorded by Claude Opus (lead) | The owner overrules it; every item then merges alpha in again and waits for its own run |
+| 3 Dec 2026 | The ten CodeQL dismissal requests are approved: #12, #35 (false positive), #26, #27 (won't fix), #13, #14, #16, #19, #46, #47 (used in tests), each with the reason it was filed with | The owner's "ok to all" to the list in `docs/owner-setup.md`, step 6. The lead approved them through GitHub's API (`PATCH .../dismissal-requests/code-scanning/<n>`, status approve), which GitHub accepted from the account gh acts as, the owner's own; each review's message quotes the answer | Claude Opus (lead), on the owner's word | Reopen an alert on the Security tab |
+| 3 Dec 2026 | 232 builds the desktop's consent to cloud work with the words the approval link already shows (apps/web), instead of waiting for new words; any sentence the desktop needs beyond them is marked for the owner in 232's pull request | The pilot of 7 Dec needs it on the desktop, and the approval link's words are already the owner's | Claude Opus (lead) | The owner rewrites the words; the dictionaries hold them in one place |
+| 3 Dec 2026 | Tauri 2.13 is taken now for Dependabot's glib alert (204), though its crates were four days old | A security fix is exempt from the seven-day wait and no older release carries it; Linux builds ship. Its bundler's changes get a release rehearsal (row 296) before the next desktop release | Claude Opus (lead), with the owner's "ok to all" | Revert 204's Tauri commit and dismiss alert 2 as "not used", with the text in `docs/decisions/204-dependabot-alerts.md` |

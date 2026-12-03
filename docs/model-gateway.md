@@ -33,7 +33,9 @@ environment's `vars` in `apps/api/wrangler.jsonc`, or `.dev.vars` for `wrangler 
 file in the repository. A var may be written in quotes (`"3400"`) or as a bare number (`3400`): Wrangler hands the
 Worker a string for the first and a number for the second (checked 1 Dec 2026), and both are read the same; a bare
 number must be a whole number in range too (`33.9` stops the gateway as `"33.90"` does). The steps for dev are in
-`docs/turning-on.md`, "Turning on for Cohort A".
+`docs/turning-on.md`, "Turning on for Cohort A". Dev sets the cap to 350000 satang since 3 Dec 2026 (the owner's $100 a month
+at the default rate of 3500 satang a dollar) and leaves the rate unset, so the key is the owner's one step there; staging and
+production set neither.
 
 Other calls left to the owner, none needed to start:
 
@@ -238,7 +240,8 @@ route would let anyone holding the operator key spend money from outside, and th
   outpost's credential are refused before the gateway is asked, so nothing is held, called or counted for them.
 - The shop is the session's, never a field, so an owner spends only on their own shop, inside that shop's own cap, and
   every refusal of the gateway's (`budget_exceeded`, `not_counted_in`, `not_configured`) reaches the owner as it is.
-- It is behind its own switch (`buddyChat`), off by default; it needs the shop's consent to cloud work; and it allows 60
+- It is behind its own switch (`buddyChat`), off unless an environment's `BUDDY_CHAT` var turns it on (only dev's does, since 3
+  Dec 2026); it needs the shop's consent to cloud work; and it allows 60
   messages an hour per shop, so even the owner's session cannot run up calls faster than a person types.
 - It sends, posts, pays, deletes and starts nothing: Buddy only talks.
 

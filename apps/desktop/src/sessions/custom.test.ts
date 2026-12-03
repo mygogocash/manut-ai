@@ -3,7 +3,7 @@
 // Add; a person's own agent joins the + menu's ACP tier and opens a chat through the generic ACP adapter; removing
 // it ends its open sessions.
 import { describe, expect, it } from "vitest";
-import { acpRow, isCustom, menuOrder, missingNote, opensAs, parseAcpRow, registerAcp, terminalAgents, type AgentInfo } from "./agents";
+import { acpRow, isCustom, menuOrder, missingNote, opensAs, parseAcpRow, registerAcp, terminalAgents } from "./agents";
 import { agentsPageModel, cardCommand, mockCheck, whyOf, whyText, type CustomPreview } from "./custom";
 import { MockHost, type MockCall } from "./host";
 import { createSessions } from "./sessions";

@@ -61,8 +61,9 @@ describe("the shell's updater config", () => {
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-/** The injected host (`window.__manutUpdateHost`): each check takes the next answer, then keeps the last one. */
-type Answer = "fail" | "none" | "hold" | string;
+/** The injected host (`window.__manutUpdateHost`): each check takes the next answer, then keeps the last one. An answer is
+ *  "fail", "none", "hold" or the version that was found. */
+type Answer = string;
 let asked: number[] = [];
 let found: (string | null)[] = [];
 let release: () => void = () => {};

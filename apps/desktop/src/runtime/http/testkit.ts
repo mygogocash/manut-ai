@@ -489,7 +489,7 @@ function openReplies(tasks: unknown[], now: number) {
  *  run's claim, and each handoff note and spend report a run made. */
 export function listedJson(entry: unknown): Record<string, unknown> {
   const e = (entry && typeof entry === "object" ? entry : {}) as Record<string, any>;
-  const reads = (ev: any) => ev?.kind === "created" || /^attempt:claim:/.test(ev?.via ?? "") ||
+  const reads = (ev: any) => ev?.kind === "created" || (ev?.via ?? "").startsWith("attempt:claim:") ||
     (ev?.kind === "agent" && !!ev.event && typeof ev.event === "object" && !Array.isArray(ev.event) && (ev.event.type === "handoffNote" || ev.event.type === "spend"));
   const runs: any[] = Array.isArray(e.attempts) ? e.attempts : [];
   const pick = (a: any) => Object.fromEntries(["id", "executorId", "status", "outcome", "reason", "finishedAt", "deadline", "leaseUntil"].filter((k) => a?.[k] !== undefined).map((k) => [k, a[k]]));

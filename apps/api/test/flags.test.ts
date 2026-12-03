@@ -1,6 +1,7 @@
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { Env } from "../src/index";
 
 const OPERATOR = { authorization: "Bearer test-key" };
 let SESSION = { authorization: "" };
@@ -113,6 +114,23 @@ describe("capability flags and kill switches", () => {
     expect(((await (await adminGet()).json()) as { stripePayments?: boolean }).stripePayments).toBe(true);
     expect((await admin({ stripePayments: false })).status).toBe(200);
     expect(((await (await adminGet()).json()) as { stripePayments?: boolean }).stripePayments).toBe(false);
+  });
+
+  it("reads the var BUDDY_CHAT as buddyChat's default: exactly \"1\" is on, and \"on\" is not (item 102l-4)", async () => {
+    // wrangler.jsonc's dev block sets BUDDY_CHAT to "1" by the owner's decision of 3 Dec 2026 (scripts/one-origin-contract.mjs pins
+    // it). Only that string turns the switch on, as OFFICE_CLOUD and the others are read: written "on", as EMAIL_SIGN_IN and
+    // SELF_SERVE_SHOPS are, it would leave Buddy's chat off without a word. This only reads, and never writes the operator's
+    // record, which would win over the var.
+    const flagsWith = async (vars: Partial<Env>) => {
+      const response = await adminFetch("https://test/v1/admin/flags", { headers: OPERATOR }, { ...(env as unknown as Env), ...vars });
+      expect(response.status).toBe(200);
+      return (await response.json()) as { buddyChat?: boolean };
+    };
+    expect((await flagsWith({})).buddyChat).toBe(false);
+    expect((await flagsWith({ BUDDY_CHAT: "1" })).buddyChat).toBe(true);
+    for (const wrong of ["on", "true", "0", ""]) {
+      expect((await flagsWith({ BUDDY_CHAT: wrong })).buddyChat, `BUDDY_CHAT ${JSON.stringify(wrong)}`).toBe(false);
+    }
   });
 
   it("reads back routine and write flags", async () => {

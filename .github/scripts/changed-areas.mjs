@@ -11,17 +11,17 @@
 //   list too long for one answer from GitHub, a file no rule names, a request that failed.
 //
 // A branch CI has not passed on yet (a helper's, at its first push: the owner, 26 Nov 2026, wanted many agents' branches
-// checked at once) is measured from the newest commit CI passed on main or a pilot branch that is in its history, as
+// checked at once) is measured from the newest commit CI passed on main, alpha or a pilot branch that is in its history, as
 // GitHub's comparison says ("ahead": that commit is an ancestor of the head). That commit's green run saw every file
 // up to it, so only the branch's own changes are new. When none of the last few such commits is an ancestor, every job
 // runs.
 //
-// A push to main or a pilot branch is measured from nearer still when it can be: from a commit another branch's green run
-// checked that the push holds, when fewer files changed since it. That is the head of an item the lead just merged, so the
-// pilot branch does not check the item again (the owner, 30 Nov 2026). Any green commit in a head's history is as safe a
-// starting point as the branch's own.
+// A push to main or alpha (or a pilot branch, frozen since 2 Dec 2026) is measured from nearer still when it can be:
+// from a commit another branch's green run checked that the push holds, when fewer files changed since it. That is the
+// head of an item the lead just merged, so the branch it went into does not check the item again (the owner, 30 Nov
+// 2026). Any green commit in a head's history is as safe a starting point as the branch's own.
 //
-// One run per commit: a branch that CI runs on its pushes (main, pilot/*, cloud/*, and the helpers' feat/*, fix/*,
+// One run per commit: a branch that CI runs on its pushes (main, alpha, pilot/*, cloud/*, and the helpers' feat/*, fix/*,
 // refactor/*, test/*, docs/*, ci/* and chore/*) is checked by that run, so the pull request's run of the same commit
 // skips every job instead of doing the work twice. A pull request from any other branch, or from a fork, has no push
 // run and is checked by its own. A pull request into main runs every job, whatever its branch: main's ruleset requires
@@ -30,20 +30,45 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-/** The areas ci.yml's jobs are tied to. `phones` is Web on phones and `e2e` the desktop's Playwright shards. */
+/** The areas ci.yml's jobs are tied to. `phones` is Web on phones and `e2e` the desktop's Playwright shards. `typecheck`
+ *  is the type check and, since item 208, the lint job too: type-aware oxlint reads the same sources and tsconfig files, so
+ *  narrowing this area narrows the lint (changed-areas.test.mjs holds it to every file oxlint reads). */
 export const AREAS = ["typecheck", "api", "web", "phones", "desktop", "e2e", "rust", "packages"];
 
 const flags = (on) => Object.fromEntries(AREAS.map((area) => [area, on]));
 const only = (...areas) => ({ ...flags(false), ...Object.fromEntries(areas.map((area) => [area, true])) });
 
-/** The branch prefixes ci.yml runs on a push of (its `on.push.branches`, besides main). */
+/** The branch prefixes ci.yml runs on a push of (its `on.push.branches`, besides main and alpha). */
 export const PUSH_PREFIXES = ["pilot/", "cloud/", "feat/", "fix/", "refactor/", "test/", "docs/", "ci/", "chore/"];
 
 /** The branches ci.yml runs on a push of (its `on.push.branches`). */
-export const pushRuns = (branch) => branch === "main" || PUSH_PREFIXES.some((prefix) => branch.startsWith(prefix));
+export const pushRuns = (branch) => branch === "main" || branch === "alpha" || PUSH_PREFIXES.some((prefix) => branch.startsWith(prefix));
 
-/** The branches items are merged into: a commit CI passed on here is where a new helper's branch is measured from. */
-export const integrates = (branch) => branch === "main" || branch.startsWith("pilot/");
+/** The branches items are merged into: a commit CI passed on here is where a new helper's branch is measured from. Items
+ *  go into alpha since 2 Dec 2026 (the owner: main is production, alpha the early access before it); the pilot branches
+ *  before it are frozen, and alpha holds their green commits, so they stay starting points. */
+export const integrates = (branch) => branch === "main" || branch === "alpha" || branch.startsWith("pilot/");
+
+/** The Desktop Rust job's legs, which ci.yml's `rust` job reads from What changed's `rust_matrix`: Linux runs every test
+ *  in one job, and macOS runs them in two halves side by side (item 180). */
+export const RUST_LEGS = [
+  { label: "ubuntu-latest", os: "ubuntu-latest", half: "all" },
+  { label: "macos-latest, 1 of 2", os: "macos-latest", half: "named" },
+  { label: "macos-latest, 2 of 2", os: "macos-latest", half: "rest" },
+];
+
+/** The legs a run checks Rust on (item 201, the owner, 2 Dec 2026). Every leg runs on a push to main, alpha or a pilot
+ *  branch, on a pull request into main, and on a run started by hand. Linux alone runs anywhere else: an item branch's
+ *  push, or a pull request into alpha. GitHub often never gave the macOS halves a runner, so an item's run waited 15
+ *  minutes and then failed. A Mac-only break still shows on alpha's own push run, and on every pull request into main,
+ *  before anything reaches production. A job's `if` cannot read its matrix, and a macOS leg whose steps are all skipped
+ *  still waits for a runner, so the legs themselves are chosen here. */
+export function rustLegs(run, payload) {
+  const everyLeg = (run.event === "push" && integrates(run.branch)) ||
+    (run.event === "pull_request" && payload?.pull_request?.base?.ref === "main") ||
+    run.event === "workflow_dispatch";
+  return everyLeg ? RUST_LEGS : RUST_LEGS.filter((leg) => leg.os === "ubuntu-latest");
+}
 
 /** What one changed file needs, or null for a file no rule names, which needs everything. The first rule that matches
  *  decides. */
@@ -95,6 +120,9 @@ export function areasOf(paths) {
   return need;
 }
 
+/** A commit's own name: 40 hexadecimal characters, or 64 in a repository that names its commits with SHA-256. */
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /** GitHub answers a comparison with 300 files at most; at this many the list may be cut short, so everything runs. */
 export const MOST_FILES = 100;
 
@@ -119,10 +147,16 @@ export async function decide(run, payload, api) {
     let head = run.sha;
     // A comparison already made while looking for a new branch's starting point, and where that point is.
     let known;
+    // On a push to main or alpha, the comparison with the branch's own last green commit, kept when a nearer one is taken.
+    let own;
+    let ownBase = "";
     let from = "the last commit CI passed on";
     if (run.event === "pull_request") {
       const pr = payload?.pull_request;
-      if (!pr?.head?.sha || !pr?.base?.sha) return all("the pull request's commits could not be read");
+      // The event's file is the runner's copy of GitHub's own payload, and the two commits are all of it that go into an
+      // address on GitHub's API, so each is taken only as a commit's name: anything else there would reach the request
+      // as it stands (CodeQL #12, item 202).
+      if (!COMMIT.test(pr?.head?.sha ?? "") || !COMMIT.test(pr?.base?.sha ?? "")) return all("the pull request's commits could not be read");
       // A pull request into main runs every job. main's ruleset requires this run's CI result (item 194), so the run
       // must stand on its own. It can't be left to the push run of its branch: GitHub reads the checks of a pull
       // request's test merge commit before its head's, so a run that skipped every job here would pass the rule
@@ -145,6 +179,8 @@ export async function decide(run, payload, api) {
       else if (integrates(run.branch)) {
         known = await api(`/repos/${run.repository}/compare/${base}...${head}`);
         if (known?.status === "ahead") {
+          own = known;
+          ownBase = base;
           const closer = await closerPoint(run, base, known, api);
           if (closer) ({ base, diff: known, from } = closer);
         }
@@ -160,16 +196,29 @@ export async function decide(run, payload, api) {
     // A renamed file changed where it was as well as where it is.
     const paths = files.flatMap((file) => [file.filename, file.previous_filename].filter((name) => typeof name === "string"));
     const areas = areasOf(paths);
+    // Rust is still measured from the branch's own last green commit when a nearer one was taken (item 201). An item
+    // branch's run checks Rust on Linux alone, so a Rust change it carried is new to the macOS halves here, where every leg
+    // runs (CodeRabbit's finding on #191). A list too long to trust counts as a change.
+    let rustSinceOwn = "";
+    if (own && own !== diff && !areas.rust) {
+      const ownFiles = own.files;
+      const ownPaths = Array.isArray(ownFiles) ? ownFiles.flatMap((file) => [file.filename, file.previous_filename].filter((name) => typeof name === "string")) : [];
+      if (!Array.isArray(ownFiles) || ownFiles.length >= MOST_FILES || areasOf(ownPaths).rust) {
+        areas.rust = true;
+        rustSinceOwn = ` Rust runs too: Rust changed since ${ownBase.slice(0, 7)}, its own last green commit, whose run checked every leg, and the nearer commit's run checked Linux alone.`;
+      }
+    }
     const on = AREAS.filter((area) => areas[area]);
     const since = `${paths.length} path${paths.length === 1 ? "" : "s"} changed since ${base.slice(0, 7)}, ${from}`;
-    return { areas, why: on.length === AREAS.length ? `Every job runs: ${since}, and they reach every area.` : on.length ? `Runs ${on.join(", ")}: ${since}.` : `No job runs: ${since}, and no job can see them.` };
+    const said = on.length === AREAS.length ? `Every job runs: ${since}, and they reach every area.` : on.length ? `Runs ${on.join(", ")}: ${since}.` : `No job runs: ${since}, and no job can see them.`;
+    return { areas, why: said + rustSinceOwn };
   } catch (error) {
     return all(`what changed could not be read (${error instanceof Error ? error.message : "an error"})`);
   }
 }
 
 /**
- * Where a branch CI has not passed on yet is measured from: the newest commit CI passed on main or a pilot branch that
+ * Where a branch CI has not passed on yet is measured from: the newest commit CI passed on main, alpha or a pilot branch that
  * is an ancestor of the head, with GitHub's comparison of the two, or why every job runs instead.
  *
  * @returns {Promise<string | { base: string, diff: any, from: string }>}
@@ -185,7 +234,7 @@ async function startingPoint(run, api) {
     seen.add(sha);
     candidates.push({ sha, branch: each.head_branch });
   }
-  if (candidates.length === 0) return `${none}, nor on main or a pilot branch lately, so there is nothing to measure from`;
+  if (candidates.length === 0) return `${none}, nor on main, alpha or a pilot branch lately, so there is nothing to measure from`;
   for (const { sha, branch } of candidates.slice(0, MOST_TRIES)) {
     if (sha === run.sha) return `${none}, and this commit is one CI passed on ${branch}, asked for again here`;
     const diff = await api(`/repos/${run.repository}/compare/${sha}...${run.sha}`);
@@ -193,15 +242,15 @@ async function startingPoint(run, api) {
     // it is not a starting point, and an older one is tried.
     if (diff?.status === "ahead") return { base: sha, diff, from: `the newest commit CI passed on ${branch} that ${run.branch} holds` };
   }
-  return `${none}, and none of the last ${Math.min(candidates.length, MOST_TRIES)} commits CI passed on main or a pilot branch is in its history`;
+  return `${none}, and none of the last ${Math.min(candidates.length, MOST_TRIES)} commits CI passed on main, alpha or a pilot branch is in its history`;
 }
 
 /**
- * A nearer starting point for a push to main or a pilot branch: a commit another branch's green run checked that this
+ * A nearer starting point for a push to main, alpha or a pilot branch: a commit another branch's green run checked that this
  * push holds, with fewer files changed since it than since the branch's own last green commit. This is the lead's merge
  * (.claude/skills/lead-merge): an item's branch holds the lead's newest commit and CI passed on its head, and merging it
  * leaves a tree CI already checked, so measured from that head only what came after it (the plan marked, the handoff) is
- * new, where measured from the pilot branch's own last green commit the whole item counted again (the owner, 30 Nov 2026:
+ * new, where measured from the branch's own last green commit the whole item counted again (the owner, 30 Nov 2026:
  * do not check a tree CI already passed). Any commit CI passed on that the head holds is as safe a starting point as the
  * branch's own: its run saw every file up to it, and the comparison lists everything after it. The newest green runs are
  * tried, a few at most, and the one with the fewest changed files wins; with none nearer, the branch's own stays.
@@ -244,12 +293,10 @@ async function github(path) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const env = process.env;
   const payload = env.GITHUB_EVENT_PATH ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")) : {};
-  const { areas, why } = await decide(
-    { event: env.GITHUB_EVENT_NAME ?? "", repository: env.GITHUB_REPOSITORY ?? "", sha: env.GITHUB_SHA ?? "", branch: env.GITHUB_REF_NAME ?? "" },
-    payload,
-    github,
-  );
+  const run = { event: env.GITHUB_EVENT_NAME ?? "", repository: env.GITHUB_REPOSITORY ?? "", sha: env.GITHUB_SHA ?? "", branch: env.GITHUB_REF_NAME ?? "" };
+  const { areas, why } = await decide(run, payload, github);
   // The answer for $GITHUB_OUTPUT on stdout, and why on stderr, where the job's log and its summary step read it.
   for (const area of AREAS) console.log(`${area}=${areas[area]}`);
+  console.log(`rust_matrix=${JSON.stringify(rustLegs(run, payload))}`);
   console.error(why);
 }

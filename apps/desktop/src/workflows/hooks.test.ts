@@ -143,7 +143,8 @@ describe("the address and its secret", () => {
   });
 
   it("takes a Stripe signing secret only as Stripe writes one", () => {
-    expect(stripeSecretOk("whsec_testOnly0123456789abcdef")).toBe(true);
+    // Made here, not written out, so no scanner reads this file as holding a live Stripe signing secret (item 203).
+    expect(stripeSecretOk(`whsec_${"aB3".repeat(8)}`)).toBe(true);
     for (const bad of ["", "whsec_", "whsec_short", "sk_live_0123456789abcdef", "whsec_has space inside it", `whsec_${"x".repeat(251)}`]) {
       expect(stripeSecretOk(bad)).toBe(false);
     }

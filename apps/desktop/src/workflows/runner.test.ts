@@ -13,7 +13,7 @@ import { resetLanes } from "../code/laneStore";
 import { createWorkflows } from "./runner";
 import type { ShellFile, WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
-import { forgetTakenForTests, type HookAnswer, type HookRoad } from "./hooks";
+import { forgetTakenForTests, HOOK_ASK, type HookAnswer, type HookRoad } from "./hooks";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const DEV = "/w/shop-site";
@@ -810,15 +810,20 @@ describe("a workflow's webhook address (item 109)", () => {
   const PAY = "stripe.payment_intent.succeeded" as const;
   function road(answer: HookAnswer = "kept") {
     const kept: [string, string, string][] = [];
+    /** The version each keep named, in order (item 109b). */
+    const asks: (string | undefined)[] = [];
     const dropped: string[] = [];
+    const confirmed: [string, string][] = [];
     const r: HookRoad = {
-      keep: async (id, kind, secret) => {
+      keep: async (id, kind, secret, ask) => {
         kept.push([id, kind, secret]);
+        asks.push(ask);
         return answer;
       },
       drop: (id) => void dropped.push(id),
+      confirm: (id, ask) => void confirmed.push([id, ask]),
     };
-    return { kept, dropped, road: r };
+    return { kept, asks, dropped, confirmed, road: r };
   }
 
   it("is made only for an allowed workflow that names a webhook, kept by the relay with a secret shown once and stored nowhere", async () => {
@@ -870,7 +875,8 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(r.kept).toEqual([]);
     expect(t.wf.getState().hooks[made.id]).toMatchObject({ event: PAY, kept: false });
     expect(await t.wf.keepStripeSecret("nightly.json", "sk_live_not_a_signing_secret", r.road)).toBe("bad_secret");
-    const secret = "whsec_testOnlySigningSecret0123456789";
+    // Made here, not written out, so no scanner reads this file as holding a live Stripe signing secret (item 203).
+    const secret = `whsec_${"aB3".repeat(10)}`;
     expect(await t.wf.keepStripeSecret("nightly.json", secret, r.road)).toBeNull();
     expect(r.kept).toEqual([[made.id, "stripe", secret]]);
     expect(t.wf.getState().hooks[made.id]).toMatchObject({ kept: true });
@@ -890,6 +896,41 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(r.dropped).toEqual([made.id]);
     expect(t.wf.getState().hooks).toEqual({});
     expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
+  });
+
+  it("leaves the confirm of a new secret to the page that shows it, and confirms Stripe's once the relay kept it (item 109b)", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const r = road();
+    const made = await t.wf.makeHook("nightly.json", r.road);
+    if (!made.ok) throw new Error("not made");
+    // a new address has no secret before it to stop
+    expect(r.confirmed).toEqual([]);
+    // Only the Workflows page holds a new secret, so only it knows the person saw it (WorkflowsPage.tsx `askNewSecret`).
+    // Confirmed here, a person who opened another page while the answer was slow never saw the secret, the server dropped
+    // the one GitHub signs with, and every delivery got 401 while the card said Ready.
+    const renewed = await t.wf.newHookSecret("nightly.json", r.road);
+    expect(r.confirmed).toEqual([]);
+    // It says the version its secret was kept under, which the page's confirm names, so a later keep's secret is never
+    // settled by the page that showed this one (CodeRabbit on #161).
+    expect(r.asks.at(-1)).toMatch(HOOK_ASK);
+    expect(renewed).toEqual({ ok: true, id: made.id, secret: r.kept.at(-1)![2], ask: r.asks.at(-1) });
+    // an answer that did not come, or a refusal, has no secret to show either
+    for (const answer of ["timeout", "down", "hook_failed"] as const) {
+      const quiet = road(answer);
+      expect(await t.wf.newHookSecret("nightly.json", quiet.road)).toEqual({ ok: false, why: answer });
+      expect(quiet.confirmed).toEqual([]);
+    }
+    const s = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PAY }) }] });
+    const sr = road();
+    const stripe = await s.wf.makeHook("nightly.json", sr.road);
+    if (!stripe.ok) throw new Error("not made");
+    // built at run time, so no Stripe secret is written out for a scanner to read (item 203)
+    expect(await s.wf.keepStripeSecret("nightly.json", `whsec_${"aB3".repeat(10)}`, sr.road)).toBeNull();
+    expect(sr.asks.at(-1)).toMatch(HOOK_ASK);
+    expect(sr.confirmed).toEqual([[stripe.id, sr.asks.at(-1)]]);
+    const late = road("timeout");
+    expect(await s.wf.keepStripeSecret("nightly.json", `whsec_${"xY9".repeat(10)}`, late.road)).toBe("timeout");
+    expect(late.confirmed).toEqual([]);
   });
 
   it("is marked kept when the relay lists it at a ready, and the relay hears which addresses this Mac keeps", async () => {

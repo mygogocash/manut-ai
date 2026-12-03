@@ -6,53 +6,94 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 14, ready to build 1, waiting on another item 1, waiting on the owner 15, later 6, parked 4.
+In flight 15, ready to build 32, waiting on another item 11, waiting on the owner 33, later 14, parked 4.
 
-## In flight (14)
+## In flight (15)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 109b | `fix/hooks-review-2` | What 109a's reviews left, before 192 turns webhooks on (#149, `docs/decisions/109a-hooks-review.md`): the rotation walk racing a claim; a re-key whose claim times out ... | Opus |
-| 110b | `fix/sims-review-2` | What 110a's reviews left (#154, `docs/decisions/110a-sims-review.md`): the Mac's one preview window answering a second port's opening as `busy`, which reaches the phone ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
-| 195 | `ci/alpha` | Alpha: CI, the nightly build, the dev deploy and Dependabot move from pilot to alpha (the owner's decision of 2 Dec: `main` is production, `alpha` replaces ... | Opus |
 | 197 | `ci/result-skips` | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
-| 201 | `ci/mac-rust-on-alpha` | macOS Rust only where it gates (the owner, 2 Dec: "ok let's do that", to the lead's recommendation after GitHub's macOS runners failed to start all day, each time a ... | Opus |
-| 202 | `fix/codeql-product` | GitHub's code scanning alerts in product code and scripts (the owner, 2 Dec: "please review all security warning from github and solve all of that"): CodeQL's 14 open ... | Opus |
-| 203 | `fix/scanning-in-tests` | GitHub's secret and code scanning alerts in tests (the owner, 2 Dec): the four secret scanning alerts, Stripe webhook signing secrets that are test fixtures (synthetic ... | Sonnet |
-| 204 | `fix/dependabot-alerts` | GitHub's Dependabot alerts (the owner, 2 Dec): `ws` below 8.23.0 in `pnpm-lock.yaml` (high, #9: memory exhaustion through unbounded automatic pong replies) raised to a ... | Sonnet |
 | 205 | `fix/mask-in-rust` | Secret masking in the desktop's Rust core (the owner, 2 Dec: "ok", to the lead's advice on moving parts to Rust): `packages/mask-secrets` (404 lines) ported to Rust and ... | Opus |
-| 207 | `docs/session-core-rust` | A design study for the session core in Rust (the owner, 2 Dec): what moving `sessions.ts`, `runtime/http/host.ts` and the store's session ownership into the core would ... | Opus |
 | 208 | `ci/lint-gate` | oxlint as a gate (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"): `pnpm lint` (oxlint, type-aware, `.oxlintrc.json`) passing everywhere (it ... | Sonnet |
-| 209 | `chore/bun-measure` | Bun where it is faster and safe (the owner, 2 Dec): Bun installed on the Mac, then measured against pnpm and Node on this repository (a cold and a warm install, the test ... | Sonnet |
-| 211 | `fix/oxlint-clean` | oxlint clean (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"; split from 208 so it can start before the CI changes of 195 and 201): `pnpm ... | Sonnet |
+| 212 | `feat/core-measures` | Measures before the session core moves (item 207, `docs/session-core-rust.md`): counters kept on this computer only and shown in Report a problem, for how often main's ... | Sonnet |
+| 230 | `feat/owner-link-code` | The owner's link code in the app (`docs/several-shops.md:113`, `docs/turning-on.md:170-172`): a signed-in owner asks for the code (`POST /v1/shops/owner-code`, built in ... | Sonnet |
+| 231 | `feat/sign-in-where` | Signing in where an owner looks for it (`docs/sign-in-options.md:59-89`, plan row 33): the email code screen of Settings › Developer (`src/settings/EmailSignIn.tsx`) ... | Sonnet |
+| 232 | `feat/cloud-consent` | A shop's consent to cloud work on the desktop (`docs/turning-on.md:173`, `docs/pilot-api.md:3001-3002`): Settings › Shop reads `GET /v1/consent/cloud` and changes it ... | Opus |
+| 234 | `fix/ask-holes` | The asking rules' remaining holes (`docs/code-editor.md:469`, `:542`, `:982`, `:990`, `:2146`, `:2568`, `:2630`, `:3381`): everyday reads (cat, ls, git's, gh's ... | Opus |
+| 235 | `fix/workflow-holes` | Workflows' two safety holes (`docs/code-editor.md:3304-3306`): the workflow allowance kept where only the app writes it (the shell's own file or the keychain), not in ... | Opus |
+| 236 | `docs/docs-to-code` | The documents brought up to the code, as "Where documents disagree" lists them: `README.md`, `apps/desktop/README.md`, `docs/t3code-parity.md`'s "Today" column ... | Haiku |
+| 238 | `docs/connected-writes` | Connected's writes that answer "not yet" (`src/runtime/http/host.ts:1369-1473`; `docs/runtime-adapter.md:166`, `:537`): first a short design of which an owner needs ... | Opus |
+| 240 | `feat/iphone-app` | The iPhone app (the owner, 3 Dec, item 111e): Tauri 2's iOS target hosting the web app's Your Mac pages and the phone channel as they are; first the design's spikes (Web ... | Opus |
+| 241 | `feat/iphone-push` | Push to the iPhone app through APNs (the owner, 3 Dec): first whether a Worker reaches APNs, which speaks HTTP/2 only; then the relay's APNs client (a token JWT from the ... | Opus |
+| 245 | `fix/panel-max-flake` | `e2e/panel-max.spec.ts`'s "restore-slide double-click whose second press lands on bare header background maximises 10 of 10" failed twice on 203's push run (46929000141 ... | Sonnet |
 
-## Ready to build (1)
+## Ready to build (32)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 196a | `ci-wait.sh` finds a run GitHub has not indexed yet (2 Dec): 99d's push run (46923994373, green) stayed missing for over five minutes from GitHub's run listings filtered ... | Sonnet |
+| 109c | What 109b's reviews left in webhooks (`docs/decisions/109b-hooks-left.md`, the rows on what is left for row 109c): a confirm the Mac has not heard `confirmed` for lives ... | Opus |
+| 215 | approval-core's rules in Rust, with one case file (item 207): a script exports `packages/approval-core`'s contract suite (`test/store-contract.ts`) and model check ... | Opus |
+| 237 | The design canvas against this list: the lead, or a helper given the canvas, reads each board and adds as rows what it draws that no document promises, with this ... | Opus |
+| 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
+| 248 | The rest of the chat box (rows 80 and 95): Home's ask box drawn as the chat's box, Buddy's choices kept past a restart, and one prompt history across chats ... | Sonnet |
+| 249 | The pane's Diff for every session, and the ways into it: a session in the developer's own folder read with git, a file's several changes totalled and not only the newest ... | Sonnet |
+| 250 | Test results as the canvas draws them (`docs/code-editor.md:25`, `:71`, `:157`, `:1316`, `:1359`, `:3348-3349`): the last run's output kept (masked, bounded) with the ... | Sonnet |
+| 251 | The owner's view of Kit's work (`docs/code-editor.md:29`): an owner sees Kit's note and its one button, a developer the diff, the preview and the tests; first a short ... | Opus |
+| 252 | A lane's row as the canvas draws it (`docs/code-editor.md:20`, `:27`, `:134`, `:141`, `:3351`): the dial's level beside the agent; Ask Kit to fix it, with its effort ... | Sonnet |
+| 253 | Main moving under a lane, the rest (`docs/code-editor.md:1326`, `:3360-3364`): the note for a lane whose folder has left its branch (a branch argument in Rust); the ... | Sonnet |
+| 254 | Review, the rest (`docs/paradev-parity.md:158`, `docs/code-editor.md:1258`): lines selected on a request's own diff sent as a note to a lane, making one when there is ... | Sonnet |
+| 255 | The editor's tree and saving (`docs/paradev-parity.md:169`, `:174`): a tree of folders with git's added, modified and untracked marks; a file compared with its saved ... | Sonnet |
+| 256 | Kept lane folders, the rest (`docs/code-editor.md:3339-3345`, `docs/paradev-parity.md:91`): a lane's folder removed from its own row while the session is listed, and ... | Sonnet |
+| 258 | Starting and arranging sessions (`docs/code-editor.md:132`; `docs/paradev-parity.md:86-87`, `:127`): a coding chat with no project, in a scratch folder with git; an ... | Sonnet |
+| 259 | Waiting issue lanes resumed after an app restart (`docs/code-editor.md:2264`): the queue kept, or rebuilt at start, so a lane that waited for its turn is not lost. Size S | Sonnet |
+| 260 | Sign-in marks, meters and versions for every agent (`docs/code-editor.md:143`, `:680`, `:918`, `:3352`; `docs/paradev-parity.md:135`, `:138`): "Not signed in" on the + ... | Sonnet |
+| 261 | MCP servers and Skills for every agent (row 72, "still open"; `docs/code-editor.md:3318`): the page reads Claude Code and Codex only ... | Sonnet |
+| 262 | Titles and words by a model, the rest of row 96: commit messages, and agents other than Claude Code for titles and pull request words (`src-tauri/src/title_run.rs`). ... | Sonnet |
+| 268 | Kept lanes for oh-my-pi, the ACP agents and custom agents (`docs/terminal-daemon.md:810-813`): a replay of how each is made proved first, then each kept in the helper as ... | Opus |
+| 269 | The lane preview, the rest (`docs/code-editor.md:3368-3374`): the shell's hook telling the frame from the window, so the window loads only the app's own pages and the ... | Opus |
+| 270 | What keeps running, the rest (`docs/code-editor.md:2848`, `:3365-3368`): shown inside an open session; commands an agent runs other than by `sh -c` (OpenCode, the ACP ... | Sonnet |
+| 271 | A form to write a workflow (row 77b, "Open"): today a workflow is a JSON file in the folder the page names (`wf.folder.hint`); the form writes that same file and checks ... | Sonnet |
+| 272 | A workflow run that survives a restart (row 77b, "Open"): today `src/workflows/history.ts` ends it as `app_closed`; a run resumes at its last finished step, and a step ... | Opus |
+| 275 | The outpost's smaller slices (`docs/browser-control.md`, "Next slices" 4): a live row for a step while it runs, then sign-in forms inside frames, typed only on the ... | Opus |
+| 276 | Customize › Connections' left pane (`docs/browser-control.md`, "Next slices" 3): the shop's AI models and renaming a sign-in's site now; the shop's channels when LINE ... | Sonnet |
+| 277 | Another machine's phone simulators on the desktop client, and a machine's status naming its tools, Xcode and Android (`docs/multi-machine.md:1607` ... | Sonnet |
+| 278 | Three machine features with no design (`docs/t3code-parity.md:40`, `:73`, `:79`): switching threads on a bad connection, machines kept for a role, and opening a project ... | Opus |
+| 280 | An editor chosen for one project (`docs/backlog-notes.md:23-24`, `docs/t3code-parity.md:125`): Settings › Developer › Editor holds one choice for all projects ... | Sonnet |
+| 281 | The look's leftovers (`docs/design-audit.md:15`, `:82`, `:94`, `:146`; `docs/motion.md:75`): the 196 font sizes of 10 to 11.5px in 31 stylesheets raised or retired, with ... | Sonnet |
+| 282 | Lane review, Viewed and project-command words in ko, ja and zh (`docs/code-editor.md:1534`; rows 145, 146, 167h): the English copies left in those dictionaries ... | Sonnet |
+| 295 | Three flaky Rust tests on CI's macOS runner (the 3 Dec reports of 204, 207, 209 and 241; `docs/handoff.md`, "Known flaky tests") ... | Sonnet |
+| 296 | A release rehearsal before the next desktop release, for Tauri 2.13 (item 204, #177's "Needs the lead"): its bundler adds a pacman target to `"all"` and fetches a ... | Sonnet |
 
-## Waiting on another item (1)
+## Waiting on another item (11)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 200 | Promote alpha automatically (the owner, 2 Dec: "incase I'm the person who do anything please make it auto merge and promote"; asked when alpha should reach `main` ... | 195 | Opus |
+| 205a | What 205 left in masking (`docs/decisions/205-mask-in-rust.md`): key blocks with `\r\n` line ends, which both the package and the core show unmasked today (with the ... | 205 | Opus |
+| 213 | Adopt, do not reset: chats (item 207): a page that loads takes up the chats the app's process still runs instead of stopping them (`chat_close_all` in `reset()`). The ... | 212 | Opus |
+| 214 | Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes ... | 213 | Sonnet |
+| 216 | Asks in the core (item 207): each agent ask (`approval.request`, `clarify.request`) is opened as an approval-core record in the core when its adapter emits it, decided ... | 213, 215 | Opus |
+| 239 | Pause everyone on Connected stops at the next safe point, as the canvas draws it (`docs/runtime-adapter.md:539-543`, `:1316-1317`): today it holds routines only and a ... | 238 | Opus |
+| 242 | The Live Activity on the Dynamic Island (the owner, 3 Dec: live by push, status only): a Swift widget extension (ActivityKit) with the compact, minimal and expanded ... | 240, 241 | Opus |
+| 257 | What comes into a new lane's folder (`docs/code-editor.md:3319-3320`, `:3334`): the developer's uncommitted changes, or an ask first; other agents' project files ... | 233 | Opus |
+| 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
+| 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
+| 274 | Webhooks without the relay, and late redelivery (row 109, "Left"): a webhook-only mode, and a delivery more than a day after a pull request opened. Size M | 192 | Opus |
+| 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 
-## Waiting on the owner (15)
+## Waiting on the owner (33)
 
 | Item | What | Waits for |
 | --- | --- | --- |
 | 99 | The person's own keys, and settings for one project (`docs/t3code-parity.md`, the owner's list of 26 Nov): a page to set every shortcut, kept on this Mac; more of ... | the owner |
-| 102l-4 | Real answers: the owner's Anthropic key, cap and rate, in dev first | the owner |
-| 111e | Left of the old 111: native iPhone and Android apps (Live Activities and swipes need one) or the installed web app kept, Windows on ARM, a code-signing certificate for ... | the owner |
+| 111e | Left of the old 111 (the owner, 3 Dec, chose for the phone: a native iPhone app with Tauri 2's iOS target and small Swift parts, a Live Activity on the Dynamic Island ... | the owner |
 | 141b | Signing apart from the build (the sixth read's M3, its first fix): the release and the nightly build with `tauri build --no-sign` and no secret, then one job on a fresh ... | the first signed release |
 | 153j | Hardening and the owner's check: the code requirement on a peer's audit token on signed builds (`SecCode`), the keychain's access list (no longer a gate: the owner, 30 ... | a signed build |
-| 181 | Release signing: make the GitHub Environments `release` and `nightly` and move the signing secrets (item 141's steps in `docs/releasing.md`), and say whether a stable ... | the owner |
+| 181 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
 | 183 | Confirm the dev console behind Cloudflare Access: open the console's `/ops` on dev, sign in with the emailed code, paste the operator key; the shop list should load | the owner |
 | 184 | The coding agents on the owner's Mac for item 101's checks: Grok signed in with `permission_mode = "ask"` under `[ui]` in `~/.grok/config.toml`, Muse Code's CLI ... | the owner |
 | 185 | The Notion Agent Brief: authorize the Notion connector so agents can read and update the brief, and say whether `CLAUDE.md`'s link to it goes into the repository (it ... | the owner |
@@ -60,10 +101,29 @@ Everything each depends on is done, and nothing waits on the owner.
 | 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
 | 192 | Turn on threads started by a webhook (item 109), once 109a is merged: `HOOKS_ENABLED` with the relay on, in dev first (`docs/remote-access.md`, "Threads started by a ... | the owner |
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
-| 198 | The desktop updater's signing key out of the repository's secrets (the lead's review of 194 and 195, 2 Dec): `TAURI_SIGNING_PRIVATE_KEY` and its password are repository ... | the owner |
+| 198 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
 | 199 | A person's review of every change to `.github/` before it reaches `main` (CodeRabbit's last point on #145, 2 Dec): a pull request that edits CI can shape the very check ... | the owner |
+| 233 | Project files the other coding agents read, held to asks as Claude Code's are (`docs/code-editor.md:2676-2689`): a project's servers, hooks, rules or allow lists in ... | 184 to try each with a real sign-in |
+| 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `xyz.manut.ios` with Push Notifications and Associated ... | the owner |
+| 246 | An agent asking to share a file (row 83, "Open"; `src/runtime/artifactAsks.ts:9-10` already states the rule): a tool a coding chat can call that opens the same ... | the `artifactLinks` switch to try it |
+| 263 | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | 293 for the variables |
+| 265 | The second window answers everything main's card does (`docs/second-window.md:255-256`, `:352`): an agent's question (today refused with no effect), Allow for the ... | 191 to try it |
+| 266 | A TERMINALS terminal shown in the second window (`docs/second-window.md:660-664`, "a later item"): a placeholder in main instead of a terminal whose keys are refused ... | 191 to try it |
+| 267 | The terminal daemon reconnecting in the same run (`docs/terminal-daemon.md:831`): after its connection to the helper dies, the app reconnects and replays instead of ... | 153j to turn it on |
+| 283 | The real checks of Manut AI on more than one machine (items 108a to 108n, all switched off): an hour of the app hidden with the relay steady ... | the owner |
+| 284 | Computer use on a real Mac: the owner's hands-on steps 1 to 18 (`docs/computer-use.md:355-408`), the suggested keys, and which agents get it beyond Claude Code chats ... | the owner |
+| 285 | Manut AI's threads MCP server with a real MCP program (items 103a to 103d, off): the switch on, one program listed, a read and a message card answered. | the owner |
+| 286 | One small round of two helpers on this Mac (`docs/several-agents.md`, 102h and 102j), and the owner's yes or no to the lead's provisional answers (row 102). | the owner |
+| 287 | The asking questions the security reviews left for the owner: at "edits alone" an agent may edit a test and run it alone (88); running the scripts in an agent's drawing ... | the owner |
+| 288 | Three first runs only a person can make: a workflow with a real agent (77b), Open in an editor on a real Mac (107), and Design pressed in a real lane's preview (156). | the owner |
+| 289 | The outpost's supervised trial on a real site (`officeExternalWrites`; `docs/browser-control.md`, "Next slices" 1). | the owner |
+| 290 | iPhone simulator taps and keys: the computer-use permission, or Apple's private frameworks (`docs/phone-simulators.md:218-235`; row 110's "Left"). | the owner |
+| 291 | The phone link's words and cost: the consent sheet's marked sentence on who runs the relay (78b), the relay's Workers Paid cost, and the Tailscale road's words (78f-2). | the owner |
+| 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
+| 293 | Product calls the documents leave to the owner with no row (`docs/code-editor.md:72`, `:124`, `:142`, `:166`, `:510`, `:3325`, `:3385`): where a developer's secrets live ... | the owner |
+| 294 | A Windows machine, or a Windows runner in CI, for the Windows work waiting on one (row 190's reason; the builds of 111b and 111c never run in a release nor tried): added ... | the owner |
 
-## Later (6)
+## Later (14)
 
 | Item | What |
 | --- | --- |
@@ -73,6 +133,14 @@ Everything each depends on is done, and nothing waits on the owner.
 | 190 | The keychain's part on Windows and Linux, for the session and the sealed cache; CI has no Windows runner, so it would be built untested there (the first release is Mac ... |
 | 206 | The phone session host in the desktop's Rust core (the owner, 2 Dec): `remote/serve.ts` and `remote/host.ts` (about 1,900 lines in the page) beside `remote_door.rs`, so ... |
 | 210 | Containers and Linux on the Mac with Colima (the owner, 2 Dec, on OrbStack, which needs a paid licence for a business: "skip it maybe if u need to use docker let's use ... |
+| 217 | The journal (item 207): every event of a session kept by the core with its sequence and a cursor across sessions, bounded in memory and written to a file of its own per ... |
+| 218 | The session list in the core (item 207): the records `sessions.ts` keeps (agent, folder, account, mode, model, conversation id, lane, status, the kept flag) held and ... |
+| 219 | A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the ... |
+| 221 | The second window reads the core (item 207): a window subscribes to the core for the sessions it shows and sends their commands to it; main's drain and publish stay for ... |
+| 222 | The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers ... |
+| 223 | Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a ... |
+| 224 | A Seatbelt profile around a lane's agent (item 207; a study and a spike behind a switch that stays off): codex-rs's `sandboxing/src/seatbelt.rs` and its `.sbpl` profiles ... |
+| 244 | Android from the same Tauri code (the owner, 3 Dec: iPhone first): Tauri 2's Android target with the same pages and channel, and an ongoing notification in place of the ... |
 
 ## Parked by the owner (4)
 
@@ -83,7 +151,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (12)
+## Checks left on merged items (14)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -101,3 +169,5 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 110 | another machine's simulators on the desktop, and iPhone taps |
 | 110a | 110b |
 | 163e | a question's answer from a window, Look first focusing it |
+| 203 | a comment in `secrets.test.ts` and two sentences of its decisions file lost their escape text |
+| 211 | `no-unnecessary-type-assertion` (968 casts) |

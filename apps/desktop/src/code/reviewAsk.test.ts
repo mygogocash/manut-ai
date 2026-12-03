@@ -89,9 +89,9 @@ describe("the host's way to the shell", () => {
   it("has no call that writes without an ask: its review calls are a draft, three asks, a settle by id and a withdraw", () => {
     const names = Object.getOwnPropertyNames(TauriHost.prototype);
     // the third ask is the Pull requests list's Merge (item 100): the same ask, for a request of the project's
-    expect(names.filter((n) => /^review/.test(n)).sort()).toEqual(["reviewAsk", "reviewDraft", "reviewMerge", "reviewMergePull", "reviewSettle", "reviewWithdraw"]);
+    expect(names.filter((n) => n.startsWith("review")).sort()).toEqual(["reviewAsk", "reviewDraft", "reviewMerge", "reviewMergePull", "reviewSettle", "reviewWithdraw"]);
     // nothing else pushes, creates or merges (laneCleanMerged removes the folders of lanes that merged; it writes to no remote)
-    expect(names.filter((n) => !/^review/.test(n) && /push|Push|create|Create|[mM]erge(?!d)/.test(n))).toEqual([]);
+    expect(names.filter((n) => !n.startsWith("review") && /push|Push|create|Create|[mM]erge(?!d)/.test(n))).toEqual([]);
   });
 
   it("sends the ask's words to be checked and written down, then only the id and the answer", async () => {

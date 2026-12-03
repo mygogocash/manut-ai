@@ -204,7 +204,7 @@ describe("the key", () => {
     try {
       const k = await key("ab".repeat(32));
       expect(given).toHaveLength(1);
-      expect([...given[0]]).toEqual(new Array(32).fill(0));
+      expect([...given[0]]).toEqual(Array.from({ length: 32 }, () => 0));
       // and the key was taken before they were: it still seals and opens
       expect(await open(await seal(PLAIN, k, V, ORIGIN, TENANT), k, V, ORIGIN, TENANT)).toBe(PLAIN);
     } finally {
