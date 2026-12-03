@@ -70,10 +70,27 @@ describe("a lane's row", () => {
     expect(row({ rec: { ...input().rec, lane: undefined }, live: undefined }).branch).toBeNull();
   });
 
-  it("is Checked after a run that passed, with its count in the line", () => {
-    const r = row({ lane: feed(tests(true, PASS14)) });
+  it("is Checked after a run that passed, with its count for the tag and what Kit did for the line (item 250)", () => {
+    const r = row({ lane: feed(tests(true, PASS14)), files: 3 });
     expect(r.status).toBe("checked");
-    expect(r.line).toEqual({ key: "lane.line.checkedN", vars: { n: 14 } });
+    expect(r.passed).toBe(14);
+    expect(r.line).toEqual({ key: "lane.line.editedNRanN", vars: { files: 3, tests: 14 } });
+    // a lane that changed no file says only what it ran, and so does one whose files were not counted
+    expect(row({ lane: feed(tests(true, PASS14)), files: 0 }).line).toEqual({ key: "lane.line.ranN", vars: { tests: 14 } });
+    expect(row({ lane: feed(tests(true, PASS14)) }).line).toEqual({ key: "lane.line.ranN", vars: { tests: 14 } });
+  });
+
+  it("carries a count only while it is Checked, and none for a run that gave none", () => {
+    const go = [
+      { event: "tool.start", tool_id: "t1", name: "terminal", detail: "go test ./..." },
+      { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 40, output: "ok  \tshop/qr\t0.004s\n" },
+    ];
+    expect(row({ lane: feed(go), files: 2 })).toMatchObject({ status: "checked", passed: null, line: { key: "lane.line.editedNRanSome", vars: { files: 2 } } });
+    // not Checked: a run that failed, a lane that waits on an ask, and a lane that works have no count to say
+    expect(row({ lane: feed(tests(false, FAIL1)) })).not.toHaveProperty("passed");
+    expect(row({ lane: feed(tests(true, PASS14)), asks: ["Which year?"], turn: { status: "", startedAt: 1 } })).not.toHaveProperty("passed");
+    expect(row({ lane: feed(tests(true, PASS14)), turn: { status: "", startedAt: 1 } })).not.toHaveProperty("passed");
+    expect(row()).not.toHaveProperty("passed");
   });
 
   it("is Tests failed after a run that failed, and names the test", () => {
@@ -130,7 +147,8 @@ const html = (rows: LaneRow[]) => renderToString(createElement(LanesView, { rows
 
 /** The canvas's Code board: three lanes in baanmali-preorder, each in the state its Lanes band draws. */
 const canvas = (): LaneRow[] => [
-  laneRowOf(input({ lane: feed(tests(true, PASS14)) })),
+  // the board's first lane edited 3 files and ran 14 tests (item 250): the tag says the tests, the line says both
+  laneRowOf(input({ lane: feed(tests(true, PASS14)), files: 3 })),
   laneRowOf(input({ rec: { id: "s2", agent: "claude", cwd: "/x", status: "running", promptTitle: "Fix stock sync with Shopee", lane: { name: "kit/fix-stock-sync-shopee", base: "main" } }, live: { branch: "kit/fix-stock-sync-shopee" }, turn: { status: "Running the tests", startedAt: 28_000 } })),
   laneRowOf(input({ rec: { id: "s3", agent: "claude", cwd: "/x", status: "running", promptTitle: "Thai date format", lane: { name: "kit/thai-date-format", base: "main" } }, live: { branch: "kit/thai-date-format" }, asks: ["Which year should customers see: 2026 or 2569?"], turn: { status: "", startedAt: 1 } })),
 ];
@@ -203,7 +221,7 @@ describe("the Lanes band", () => {
 
   it("draws the canvas's three lanes: Checked, Working with its step and time, and Needs you with Answer Kit", () => {
     const out = html(canvas());
-    for (const words of ["Lanes", "PromptPay QR at checkout", "Fix stock sync with Shopee", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-stock-sync-shopee", "Checked", "14 tests passed.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
+    for (const words of ["Lanes", "PromptPay QR at checkout", "Fix stock sync with Shopee", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-stock-sync-shopee", "Checked: 14 tests passed", "Edited 3 files and ran 14 tests.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
     expect(byId(canvas(), "lane-state").map((e) => e.props.className)).toEqual(["tag ok", "tag run", "tag warn"]);
   });
 
@@ -261,13 +279,15 @@ describe("the Lanes band", () => {
 
   it("says its words in Korean, Japanese and Chinese", () => {
     setLang("ko");
-    expect(html(canvas())).toContain("확인됨");
+    expect(html(canvas())).toContain("확인됨: 테스트 14개 통과");
+    expect(html(canvas())).toContain("파일 3개를 바꾸고 테스트 14개를 실행했어요.");
     setLang("ja");
-    expect(html(canvas())).toContain("確認済み");
-    expect(html(canvas())).toContain("テスト 14 件が成功しました。");
+    expect(html(canvas())).toContain("確認済み: テスト 14 件成功");
+    expect(html(canvas())).toContain("ファイル 3 件を変更し、テスト 14 件を実行しました。");
     setLang("zh");
     const out = html(canvas());
-    expect(out).toContain("已检查");
+    expect(out).toContain("已检查：14 个测试通过");
+    expect(out).toContain("改了 3 个文件，并运行了 14 个测试。");
     expect(out).toContain("Kit 询问：Which year should customers see: 2026 or 2569?");
   });
 });
@@ -464,6 +484,14 @@ describe("a job's row (Ask several agents, item 102a)", () => {
     expect(out).toContain('aria-expanded="false"');
   });
 
+  it("says in each agent's tag how many tests passed, when it passed, as the lane's own row does (item 250)", () => {
+    const rows = [lane("s3", "codex", { lane: feed(tests(true, PASS14)) }, 3_000), lane("s2", "claude", { lane: feed(tests(false, FAIL1)) }, 2_000), lane("s1", "claude", {}, 1_000)];
+    const out = renderToString(createElement(LanesView, { rows, now: 100_000, onOpen: vi.fn() }));
+    expect(out).toContain("Checked: 14 tests passed");
+    expect(out).toContain("Tests failed");
+    expect(out).toContain("Not run yet");
+  });
+
   it("opens to show its lanes as ordinary rows that open each lane, and the press toggles it", () => {
     const onOpen = vi.fn();
     const onJob = vi.fn();
@@ -644,18 +672,18 @@ describe("the Lanes band draws one mark a lane, and a lane not looked at as the 
   });
 
   it("puts a lane not looked at in weight 600 (the title's `unread`) and says when it finished in front of what its state says", () => {
-    const out = draw([done("a", "Checked one", { lane: finished(), unseen: true }), done("b", "Looked at one", { lane: finished(), unseen: false })]);
+    const out = draw([done("a", "Checked one", { lane: finished(), unseen: true, files: 3 }), done("b", "Looked at one", { lane: finished(), unseen: false, files: 3 })]);
     const a = lane(out, "a");
     const b = lane(out, "b");
     expect(a).toContain('data-not-looked="true"');
     expect(a).toMatch(/class="grow l1 unread" data-testid="lane-title"/);
-    expect(a).toContain('data-testid="lane-finished">Finished at 14:32.</span> 14 tests passed.');
-    // the mark is the same Checked tag, with no tone of its own
-    expect(a).toMatch(/class="tag ok" data-testid="lane-state"/);
+    expect(a).toContain('data-testid="lane-finished">Finished at 14:32.</span> Edited 3 files and ran 14 tests.');
+    // the mark is the same Checked tag, with no tone of its own, and it says how many tests passed
+    expect(a).toMatch(/class="tag ok" data-testid="lane-state"[^>]*>Checked: 14 tests passed</);
     expect(b).not.toContain("data-not-looked");
     expect(b).toMatch(/class="grow l1" data-testid="lane-title"/);
     expect(b).not.toContain("lane-finished");
-    expect(b).toContain("14 tests passed.");
+    expect(b).toContain("Edited 3 files and ran 14 tests.");
   });
 
   it("says when it finished alone for a lane that has nothing else to say (Not run yet), and never over an ask or a failure", () => {

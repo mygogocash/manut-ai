@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DICT, LANGS, setLang, t } from "../i18n";
-import { COMMAND_MAX, emptyLane, failedNames, laneFactsOf, laneLine, laneStatus, laneTag, laneTests, noteLane, resultLine, testState, type LaneRecord, type LaneStatus } from "./lane";
+import { COMMAND_MAX, OUTPUT_KEEP, editedLine, emptyLane, failedNames, keptOutput, laneFactsOf, laneLine, laneStatus, laneTag, laneTests, noteLane, passedOf, resultLine, testState, type LaneRecord, type LaneStatus } from "./lane";
 
 const out = (name: string) => readFileSync(join(__dirname, "__fixtures__", "test-output", `${name}.txt`), "utf8");
 
@@ -51,7 +51,18 @@ describe("what a lane learns from its events", () => {
   it("reads a test run that failed, with how many and which", () => {
     const lane = feed(ran("pnpm test", false, out("vitest-fail")));
     expect(testState(lane)).toBe("failed");
-    expect(lane.run?.read).toEqual({ kind: "failed", failed: 1, total: 5, names: ["promptpay > locks the amount into the QR"] });
+    expect(lane.run?.read).toMatchObject({ kind: "failed", failed: 1, total: 5, names: ["promptpay > locks the amount into the QR"] });
+  });
+
+  it("keeps, with the failing test's name, the lines in which the runner said what was wrong", () => {
+    const lane = feed(ran("pnpm test", false, out("vitest-fail")));
+    const read = lane.run?.read;
+    expect(read?.kind === "failed" ? read.wrong : null).toEqual([
+      {
+        name: "promptpay > locks the amount into the QR",
+        lines: ["AssertionError: expected '59.00' to be '590.00' // Object.is equality", 'Expected: "590.00"', 'Received: "59.00"'],
+      },
+    ]);
   });
 
   it("is running tests from the step's start until its end", () => {
@@ -281,6 +292,28 @@ describe("the state the owner reads", () => {
     ];
     for (const [s, key, tone] of tags) expect(laneTag(s), s).toEqual({ key, tone });
   });
+
+  it("says how many tests passed in a Checked tag, as the canvas's one tag does (item 250)", () => {
+    expect(laneTag("checked", 14)).toEqual({ key: "lane.tag.checkedN", vars: { n: 14 }, tone: "ok" });
+    expect(laneTag("checked", 1)).toEqual({ key: "lane.tag.checked1", tone: "ok" });
+    // a run that gave no count says only Checked, and a count nobody gave is not made up
+    expect(laneTag("checked", null)).toEqual({ key: "lane.tag.checked", tone: "ok" });
+    expect(laneTag("checked")).toEqual({ key: "lane.tag.checked", tone: "ok" });
+    // no other state says a count, whatever it is handed
+    for (const s of ["needs_you", "working", "tests_failed", "failed", "reverted", "unconfirmed", "not_run"] as const) expect(laneTag(s, 14), s).toEqual(laneTag(s));
+    expect(t("lane.tag.checkedN", { n: 14 })).toBe("Checked: 14 tests passed");
+    expect(t("lane.tag.checked1")).toBe("Checked: 1 test passed");
+  });
+
+  it("reads the count from the run that passed, and from no other", () => {
+    expect(passedOf(feed(ran("pnpm test", true, out("vitest-pass"))))).toBe(2);
+    // the runner gave no count
+    expect(passedOf(feed(ran("go test ./...", true, out("go-pass"))))).toBeNull();
+    // a run that failed, one that could not be read, and no run at all have none to say
+    expect(passedOf(feed(ran("pnpm test", false, out("vitest-fail"))))).toBeUndefined();
+    expect(passedOf(feed(ran("pnpm test", true, "all done")))).toBeUndefined();
+    expect(passedOf(emptyLane())).toBeUndefined();
+  });
 });
 
 describe("the line under a lane's row", () => {
@@ -296,10 +329,40 @@ describe("the line under a lane's row", () => {
     expect(line("needs_you", emptyLane(), { ask: "Which year should customers see?" })).toEqual({ key: "lane.line.asks", vars: { ask: "Which year should customers see?" } });
   });
 
-  it("counts the tests that passed, and does not guess a count that was not given", () => {
-    expect(line("checked", withRun("pnpm test", true, out("vitest-pass")))).toEqual({ key: "lane.line.checkedN", vars: { n: 2 } });
-    expect(line("checked", withRun("vitest run", true, " Test Files  1 passed (1)\n      Tests  1 passed (1)\n"))).toEqual({ key: "lane.line.checked1" });
-    expect(line("checked", withRun("go test ./...", true, out("go-pass")))).toEqual({ key: "lane.line.checkedSome" });
+  it("says what Kit did to get a Checked: the files it edited and the tests it ran, as the canvas does (item 250)", () => {
+    const two = withRun("pnpm test", true, out("vitest-pass"));
+    expect(line("checked", two, { files: 3 })).toEqual({ key: "lane.line.editedNRanN", vars: { files: 3, tests: 2 } });
+    expect(line("checked", two, { files: 1 })).toEqual({ key: "lane.line.edited1RanN", vars: { tests: 2 } });
+    // a lane that changed no file says only what it ran
+    expect(line("checked", two)).toEqual({ key: "lane.line.ranN", vars: { tests: 2 } });
+    expect(line("checked", two, { files: 0 })).toEqual({ key: "lane.line.ranN", vars: { tests: 2 } });
+    const one = withRun("vitest run", true, " Test Files  1 passed (1)\n      Tests  1 passed (1)\n");
+    expect(line("checked", one, { files: 3 })).toEqual({ key: "lane.line.editedNRan1", vars: { files: 3 } });
+    expect(line("checked", one, { files: 1 })).toEqual({ key: "lane.line.edited1Ran1" });
+    expect(line("checked", one)).toEqual({ key: "lane.line.ran1" });
+    // a run that gave no count is not given one
+    const none = withRun("go test ./...", true, out("go-pass"));
+    expect(line("checked", none, { files: 3 })).toEqual({ key: "lane.line.editedNRanSome", vars: { files: 3 } });
+    expect(line("checked", none, { files: 1 })).toEqual({ key: "lane.line.edited1RanSome" });
+    expect(line("checked", none)).toEqual({ key: "lane.line.ranSome" });
+    // a Checked state with no passing run to read (only a test's own fixture can make one) falls back to the plain words
+    expect(line("checked", emptyLane(), { files: 3 })).toEqual({ key: "lane.line.checkedSome" });
+  });
+
+  it("writes that line as the canvas's sentence, with 1 and many each said their own way", () => {
+    const words = (tests: number | null, files: number) => {
+      const said = editedLine(tests, files);
+      return t(said.key, said.vars);
+    };
+    expect(words(14, 3)).toBe("Edited 3 files and ran 14 tests.");
+    expect(words(14, 1)).toBe("Edited 1 file and ran 14 tests.");
+    expect(words(1, 3)).toBe("Edited 3 files and ran 1 test.");
+    expect(words(1, 1)).toBe("Edited 1 file and ran 1 test.");
+    expect(words(null, 3)).toBe("Edited 3 files and ran the tests.");
+    expect(words(null, 1)).toBe("Edited 1 file and ran the tests.");
+    expect(words(14, 0)).toBe("Ran 14 tests.");
+    expect(words(1, 0)).toBe("Ran 1 test.");
+    expect(words(null, 0)).toBe("Ran the tests.");
   });
 
   it("says how many tests failed of how many, as the canvas does", () => {
@@ -402,12 +465,85 @@ describe("the command a lane keeps beside its last finished run", () => {
     expect(feed(ran("cd app\n  && pnpm   test", true, out("vitest-pass"))).run?.command).toBe("cd app && pnpm test");
   });
 
-  it("keeps none of the run's output, as before", () => {
-    const noisy = `${out("vitest-pass")}\nprinted by a test: ${KEY} and a password hunter2-MARKER\n`;
+  it("keeps the end of the run's output for the Tests view, with any key in it hidden (item 250)", () => {
+    const noisy = `${out("vitest-pass")}\nprinted by a test: ${KEY} and more words\n`;
     const lane = feed(ran("pnpm test", true, noisy));
-    expect(JSON.stringify(lane)).not.toContain("MARKER");
+    // the record never holds the key, wherever the output put it
     expect(JSON.stringify(lane)).not.toContain(KEY);
-    expect(Object.keys(lane.run ?? {}).sort()).toEqual(["at", "command", "read"]);
+    expect(lane.run?.output).toContain("printed by a test: ••••");
+    expect(lane.run?.output).toContain("Tests  2 passed (2)");
+    expect(Object.keys(lane.run ?? {}).sort()).toEqual(["at", "command", "output", "read"]);
+  });
+
+  it("keeps no output for a step that handed on none, and keeps the last run's only", () => {
+    expect(feed(ran("pnpm test", true)).run).not.toHaveProperty("output");
+    expect(feed(ran("pnpm test", true, "   \n")).run).not.toHaveProperty("output");
+    const first = feed(ran("pnpm test", false, out("vitest-fail")));
+    const second = feed([start("t2", "pnpm test"), end("t2", true, out("vitest-pass"))], first);
+    expect(second.run?.output).toContain("Tests  2 passed (2)");
+    expect(second.run?.output).not.toContain("590.00");
+  });
+
+  it("leaves the kept output as it was for a step the person refused, and for a run made in another folder", () => {
+    const before = feed(ran("pnpm test", true, out("vitest-pass")));
+    const refused = feed([start("t2", "pnpm test"), { event: "tool.end", tool_id: "t2", name: "", ok: false, ms: 0, declined: true, output: "never ran" }], before);
+    expect(refused.run).toEqual(before.run);
+    const where = { root: "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr", home: "/Users/fon" };
+    const dev = [start("t3", "cd /Users/fon/work/baanmali-preorder && pnpm test"), end("t3", true, "output of the developer's own run")];
+    const elsewhere = dev.reduce((lane, ev, i) => noteLane(lane, ev, 2_000 + i, where), before);
+    expect(elsewhere.run).toEqual(before.run);
+    expect(JSON.stringify(elsewhere)).not.toContain("developer's own run");
+  });
+});
+
+describe("what a lane keeps of a run's output (item 250)", () => {
+  const KEY = "sk-FAKE0000000000000000TEST";
+
+  it("is empty for no output, and keeps a short one as it is, without its colours and its trailing blank lines", () => {
+    expect(keptOutput(undefined)).toBe("");
+    expect(keptOutput("")).toBe("");
+    expect(keptOutput("  \n\n")).toBe("");
+    expect(keptOutput("a\nb\n\n")).toBe("a\nb");
+    expect(keptOutput("\u001b[31mred\u001b[0m\r\nnext\rlast")).toBe("red\nnext\nlast");
+  });
+
+  it("hides a key in it, wherever the output put it", () => {
+    const kept = keptOutput(`before ${KEY} after\nthe key ${KEY} again`);
+    expect(kept).not.toContain(KEY);
+    expect(kept).not.toContain("sk-");
+    expect(kept).toContain("••••");
+  });
+
+  it("cuts a line that is too long, and hides a key before the cut, so a cut cannot leave the front of one the masker does not know", () => {
+    // the key starts at character 396 of its line, and the cut at 399 falls inside it: `sk-F` is too short for the masker to know
+    const line = `${"x".repeat(395)} ${KEY} and a tail of more words`;
+    const kept = keptOutput(line);
+    expect(kept).not.toContain("sk-");
+    expect(kept.length).toBe(399 + 1);
+    expect(kept.endsWith("…")).toBe(true);
+    // a line that is not too long is whole
+    expect(keptOutput("y".repeat(400))).toBe("y".repeat(400));
+  });
+
+  it("keeps the end of a long output from the start of a line, and says the front was cut", () => {
+    const lines = Array.from({ length: 2_000 }, (_, i) => `line ${i}`);
+    const kept = keptOutput(lines.join("\n"));
+    expect(kept.length).toBeLessThanOrEqual(OUTPUT_KEEP + 2);
+    expect(kept.startsWith("…\n")).toBe(true);
+    expect(kept.endsWith("line 1999")).toBe(true);
+    const first = kept.split("\n")[1];
+    expect(first).toMatch(/^line \d+$/);
+    expect(lines).toContain(first);
+    // an output that fits is not marked as cut
+    expect(keptOutput(lines.slice(0, 100).join("\n")).startsWith("…")).toBe(false);
+  });
+
+  it("never lets a key through a cut at any place in the output", () => {
+    const filler = Array.from({ length: 199 }, () => "b".repeat(59)).join("\n");
+    for (let more = 0; more < 60; more++) {
+      const kept = keptOutput(`${"c".repeat(59)}\npre ${KEY} post\n${filler}\n${"d".repeat(more)}`);
+      for (let i = 0; i + 6 <= KEY.length; i++) expect(kept, `${more}: ${KEY.slice(i, i + 6)}`).not.toContain(KEY.slice(i, i + 6));
+    }
   });
 });
 
@@ -436,9 +572,36 @@ describe("the facts of the Tests view beside a lane", () => {
     const t1 = laneTests(feed(ran("pnpm test", true, out("vitest-pass"))));
     expect(t1).toEqual({
       running: [],
-      last: { say: { key: "lane.line.checkedN", vars: { n: 2 } }, tone: "ok", names: [], more: 0, at: 1_001, command: "pnpm test" },
+      last: { say: { key: "lane.line.checkedN", vars: { n: 2 } }, tone: "ok", names: [], more: 0, output: expect.stringContaining("Tests  2 passed (2)"), at: 1_001, command: "pnpm test" },
       stale: false,
     });
+  });
+
+  it("carries what the runner said was wrong under each failing test, and the end of what the run printed (item 250)", () => {
+    const last = laneTests(feed(ran("pnpm test", false, out("vitest-fail")))).last;
+    expect(last?.wrong).toEqual([
+      {
+        name: "promptpay > locks the amount into the QR",
+        lines: ["AssertionError: expected '59.00' to be '590.00' // Object.is equality", 'Expected: "590.00"', 'Received: "59.00"'],
+      },
+    ]);
+    expect(last?.output).toContain("Tests  1 failed | 3 passed | 1 skipped (5)");
+    // the runner's colours are not kept: the Expected line reads as it printed, without its escapes
+    expect(last?.output).toContain('Expected: "590.00"');
+    expect(last?.output).not.toContain("\u001b");
+    // a run that passed has no wrong value to carry, and one that handed on no output has no output
+    expect(laneTests(feed(ran("pnpm test", true, out("vitest-pass")))).last).not.toHaveProperty("wrong");
+    expect(laneTests(feed(ran("pnpm test", false))).last).not.toHaveProperty("output");
+  });
+
+  it("hides a key in the wrong value and in the output, as it does in a test's name", () => {
+    const leaky = out("vitest-fail").replaceAll("59.00", KEY);
+    const last = laneTests(feed(ran("pnpm test", false, leaky))).last;
+    expect(JSON.stringify(last)).not.toContain(KEY);
+    expect(last?.wrong?.[0].lines.join("\n")).toContain("expected '••••' to be '590.00'");
+    expect(last?.output).toContain("••••");
+    // the names and the wrong values are masked the same way, so the view can pair them
+    expect(last?.wrong?.[0].name).toBe(last?.names[0]);
   });
 
   it("says how many failed of how many, and names the tests the run named, with how many more there were", () => {
@@ -501,7 +664,7 @@ describe("the facts of the Tests view beside a lane", () => {
   });
 
   it("is in every language, with the same slots", () => {
-    const keys = ["lane.pane.title", "lane.pane.diff", "lane.pane.preview", "lane.pane.tests", "lane.pane.diff.none", "lane.pane.tests.none", "lane.pane.tests.running", "lane.pane.tests.at", "lane.pane.tests.stale", "lane.pane.why.no_output", "lane.pane.why.no_summary", "lane.pane.why.no_tests", "lane.pane.why.errors", "lane.pane.why.exit"] as const;
+    const keys = ["lane.pane.title", "lane.pane.diff", "lane.pane.preview", "lane.pane.tests", "lane.pane.diff.none", "lane.pane.tests.none", "lane.pane.tests.running", "lane.pane.tests.at", "lane.pane.tests.stale", "lane.pane.tests.output", "lane.pane.why.no_output", "lane.pane.why.no_summary", "lane.pane.why.no_tests", "lane.pane.why.errors", "lane.pane.why.exit"] as const;
     for (const l of LANGS) for (const k of keys) expect(DICT[l][k].trim(), `${l} ${k}`).not.toBe("");
   });
 });
@@ -529,9 +692,15 @@ describe("the failing tests a row names", () => {
   it("says its words in the owner's language", () => {
     setLang("zh");
     expect(t("lane.line.failedOf", { failed: 1, total: 14 })).toBe("14 个测试中有 1 个未通过。没有任何内容上线。");
+    expect(t("lane.line.editedNRanN", { files: 3, tests: 14 })).toBe("改了 3 个文件，并运行了 14 个测试。");
+    expect(t("lane.tag.checkedN", { n: 14 })).toBe("已检查：14 个测试通过");
     setLang("ko");
     expect(t(laneTag("checked").key)).toBe("확인됨");
+    expect(t("lane.tag.checkedN", { n: 14 })).toBe("확인됨: 테스트 14개 통과");
+    expect(t("lane.line.editedNRanN", { files: 3, tests: 14 })).toBe("파일 3개를 바꾸고 테스트 14개를 실행했어요.");
     setLang("ja");
     expect(t("lane.line.checkedN", { n: 14 })).toBe("テスト 14 件が成功しました。");
+    expect(t("lane.tag.checkedN", { n: 14 })).toBe("確認済み: テスト 14 件成功");
+    expect(t("lane.line.editedNRanN", { files: 3, tests: 14 })).toBe("ファイル 3 件を変更し、テスト 14 件を実行しました。");
   });
 });

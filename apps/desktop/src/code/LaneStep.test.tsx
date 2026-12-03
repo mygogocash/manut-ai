@@ -340,12 +340,22 @@ describe("the header's tags", () => {
   const own = { name: "kit/promptpay-qr", kind: "own" as const, base: "main" };
 
   it("draw the branch in mono, with where it was made, and the lane's state as the board's tag", () => {
-    const html = renderToString(<LaneHeadTagsView branch={own} status="checked" line={{ key: "lane.line.checkedN", vars: { n: 14 } }} />);
+    const html = renderToString(<LaneHeadTagsView branch={own} status="checked" passed={14} line={{ key: "lane.line.editedNRanN", vars: { files: 3, tests: 14 } }} />);
     expect(html).toMatch(/class="tag mono"[^>]*title="Made from main\. Kit never pushes or merges from here\."[^>]*data-testid="lane-head-branch"[^>]*>kit\/promptpay-qr</);
-    expect(html).toMatch(/class="tag ok"[^>]*data-testid="lane-head-state"[^>]*data-status="checked"[^>]*>Checked</);
+    // the canvas's one tag, with the count (item 250)
+    expect(html).toMatch(/class="tag ok"[^>]*data-testid="lane-head-state"[^>]*data-status="checked"[^>]*>Checked: 14 tests passed</);
     // what the state means, as the row's line says it, is the tag's tooltip
-    expect(html).toContain(`title="${t("lane.line.checkedN", { n: 14 })}"`);
+    expect(html).toContain(`title="${t("lane.line.editedNRanN", { files: 3, tests: 14 })}"`);
+    expect(html).toContain('title="Edited 3 files and ran 14 tests."');
     expect(renderToString(<LaneHeadTagsView branch={own} status="tests_failed" line={null} />)).toMatch(/class="tag err"[^>]*>Tests failed</);
+  });
+
+  it("say only Checked when the run gave no count, and the count of one test in its own words", () => {
+    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" passed={null} line={null} />)).toMatch(/data-status="checked"[^>]*>Checked</);
+    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" line={null} />)).toMatch(/data-status="checked"[^>]*>Checked</);
+    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" passed={1} line={null} />)).toMatch(/data-status="checked"[^>]*>Checked: 1 test passed</);
+    // a state that is not Checked says no count, whatever it is handed
+    expect(renderToString(<LaneHeadTagsView branch={own} status="tests_failed" passed={14} line={null} />)).toMatch(/data-status="tests_failed"[^>]*>Tests failed</);
   });
 
   it("are the lane's one mark in the header (item 167b): the same tone and words as the band's tag and the menu's dot, for every state it says", () => {

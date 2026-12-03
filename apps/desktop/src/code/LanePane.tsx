@@ -7,8 +7,10 @@
 // with Open in browser and Stop, its page in a frame that fills the view while it runs, and how it ended; under it the Sample
 // rows of the secrets Kit's changed code reads (PreviewSample.tsx).
 // Tests shows what the lane keeps of its tests (lane.ts): the last run that finished, as testRun.ts read it, with when it finished
-// and the command that ran it, whether a file changed since, and any run still in progress. The lane keeps none of a test's output
-// (it can print anything), so the board's sample output is not drawn: what is shown is the result that was read.
+// and the command that ran it, whether a file changed since, and any run still in progress. Under each failing test's name are the
+// lines in which the runner said what was wrong (its values as it printed them), and under a fold the end of what the run printed, as
+// the board's sample output draws it (item 250). A test can print anything, so both are what the lane kept after the app's one
+// masker hid any key in them and each line was cut (`keptOutput`), never the raw output.
 // Put up for review and Merge are not here since item 167e: the lane's top bar holds its one button (LaneStep.tsx), as the canvas's Code
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
@@ -126,11 +128,30 @@ function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => st
           )}
           {last.names.length > 0 && (
             <ul className="lnames" data-testid="lane-tests-names">
-              {last.names.map((name) => (
-                <li key={name}>{name}</li>
-              ))}
+              {last.names.map((name, i) => {
+                // what the runner said was wrong under this test, as it printed it: nothing is worked out from the lines
+                const said = last.wrong?.find((w) => w.name === name);
+                return (
+                  <li key={`${i}:${name}`}>
+                    {name}
+                    {said && (
+                      <pre className="mono lp-lines lp-wrong" tabIndex={0} data-testid="lane-tests-wrong">
+                        {said.lines.join("\n")}
+                      </pre>
+                    )}
+                  </li>
+                );
+              })}
               {last.more > 0 && <li className="mut">{t("lane.moreNames", { n: last.more })}</li>}
             </ul>
+          )}
+          {last.output && (
+            <details className="lp-output" data-testid="lane-tests-output">
+              <summary>{t("lane.pane.tests.output")}</summary>
+              <pre className="mono lp-lines lp-out" tabIndex={0} data-testid="lane-tests-output-text">
+                {last.output}
+              </pre>
+            </details>
           )}
           <div className="mut" data-testid="lane-tests-at">
             {t("lane.pane.tests.at", { time: time(last.at) })}

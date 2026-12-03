@@ -81,17 +81,23 @@ const unprefixed = (line: string): string => line.replace(PNPM_PREFIX, "");
 // rule of a report, and the notes a runner adds after its message.
 const MESSAGE_END = /^\s*(?:at \S|❯|⎯|[-=_─]{5,}\s*$|(?:>\s*)?\d+\s*\|(?:\s|$)|\|\s*\^|note: |stack backtrace:|Traceback \(|File ")/;
 
+// The lines a runner's totals are on. They come after the last failure and are never what a failure said, but a failure that printed
+// no stack and no source after its message (jest's `--noStackTrace`, a test that threw a string) is followed by them directly, so a
+// message that reached one has ended.
+const TOTALS = /^\s*(?:Test Files\s+\d|Tests\s+\d|Start at\s+\d|Duration\s+\d|Test Suites:\s|Tests:\s|Snapshots:\s|Time:\s|Ran all test suites\b|\d+ (?:passing|failing|pending)\b|Ran \d+ tests? in\b|test result: |ℹ (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\s)/;
+
 /** A line of what a runner said was wrong, cut short. */
 const cut = (text: string): string => (text.length > WRONG_LINE_MAX ? `${text.slice(0, WRONG_LINE_MAX - 1)}…` : text);
 
 /** The first lines of what the runner says about one failure, from line `from` on: the ones that say something, up to a line that
- *  ends a message (`MESSAGE_END`) or matches `stop`, which is the heading of the next failure. Each is as the runner printed it
- *  without its indent, and cut to a short line. */
+ *  ends a message (`MESSAGE_END`), a line of the run's totals (`TOTALS`) or one that matches `stop`, which is the heading of the next
+ *  failure. Each is as the runner printed it without its indent, and cut to a short line. */
 function messageFrom(lines: string[], from: number, stop?: RegExp): string[] {
   const out: string[] = [];
   for (let i = from; i < lines.length && out.length < WRONG_LINES; i++) {
     const line = unprefixed(lines[i]);
-    if (MESSAGE_END.test(line) || stop?.test(line)) break;
+    // jest's `Test Suites: ` reads as a package's prefix (`apps/web test: `), so the totals are tried on the line as it came too
+    if (MESSAGE_END.test(line) || TOTALS.test(lines[i]) || TOTALS.test(line) || stop?.test(line)) break;
     const text = line.trim();
     if (text) out.push(cut(text));
   }

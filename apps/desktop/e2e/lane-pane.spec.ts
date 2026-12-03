@@ -162,20 +162,30 @@ test("Tests shows the last result with its command and when it finished, and say
   await expect(page.getByTestId("lane-tests-result")).toHaveText("14 tests passed.");
   await ready(page);
 
-  // a run that fails, with the test the run named
+  // a run that fails, with the test the run named and, under it, the lines the runner said were wrong, as it printed them (item 250)
   await send(page, id, "/kit fail");
   await expect(page.getByTestId("lane-tests-result")).toHaveText("1 of 14 tests failed. Nothing is live.");
   await expect(page.getByTestId("lane-tests-result")).toHaveAttribute("data-tone", "err");
-  await expect(page.getByTestId("lane-tests-names")).toHaveText("promptpay > locks the amount into the QR");
+  await expect(page.getByTestId("lane-tests-names")).toContainText("promptpay > locks the amount into the QR");
+  await expect(page.getByTestId("lane-tests-wrong")).toHaveText("AssertionError: expected '59.00' to be '590.00' // Object.is equality");
   await expect(page.getByTestId("lane-tests-stale")).toHaveCount(0);
+  // the end of what the run printed is behind a fold that is shut until the person opens it, and holds the runner's own totals
+  const output = page.getByTestId("lane-tests-output");
+  await expect(output).toHaveJSProperty("open", false);
+  await expect(page.getByTestId("lane-tests-output-text")).toBeHidden();
+  await output.locator("summary").click();
+  await expect(page.getByTestId("lane-tests-output-text")).toContainText("Tests  1 failed | 13 passed (14)");
   await ready(page);
 
-  // output that no runner printed: not confirmed, with why in words, and nothing is marked as passed
+  // output that no runner printed: not confirmed, with why in words, and nothing is marked as passed; what it printed is still there to read
   await send(page, id, "/kit unread");
   await expect(page.getByTestId("lane-tests-result")).toHaveText("Kit ran the tests, but the result could not be read. Nothing is marked as passed.");
   await expect(page.getByTestId("lane-tests-why")).toHaveText("What it printed has no test summary that the app can read.");
   await expect(page.getByTestId("lane-tests-result")).toHaveAttribute("data-tone", "");
+  await expect(page.getByTestId("lane-tests-wrong")).toHaveCount(0);
   await expect(page.getByTestId("lane-view-tests")).not.toContainText(/tests? passed/);
+  // the fold the person opened for the failing run stays as they left it, and now holds this run's output
+  await expect(page.getByTestId("lane-tests-output-text")).toHaveText("Done in 2.1s");
   await ready(page);
 });
 

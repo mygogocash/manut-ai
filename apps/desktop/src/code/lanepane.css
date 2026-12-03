@@ -197,6 +197,21 @@
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
+/* The desktop's own: the Tests view's two uses of those lines (item 250). What the runner said was wrong sits under the failing test's
+   name in the ink colour, since it is what the person came to read; the end of the run's output is under a fold and scrolls inside its
+   own box, so a long run never makes the pane taller than the chat beside it. */
+.lpane .lp-wrong {
+  color: var(--ink);
+}
+.lpane .lp-out {
+  max-height: 320px;
+  overflow: auto;
+  color: var(--ink);
+}
+.lpane .lp-output > summary {
+  cursor: pointer;
+  color: var(--aui-muted);
+}
 .lpane .lp-samples {
   overflow-wrap: anywhere;
 }

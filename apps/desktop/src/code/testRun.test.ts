@@ -952,6 +952,43 @@ describe("a test run's output", () => {
     it("keeps nothing of a run that passed", () => {
       expect(read("vitest-pass")).not.toHaveProperty("wrong");
     });
+
+    it("stops at the run's totals when a failure printed no stack or source after its message, and never takes a totals line for the message", () => {
+      const vitestRun = text(
+        " FAIL  tests/promptpay.test.ts > promptpay > locks the amount into the QR",
+        "AssertionError: expected '59.00' to be '590.00'",
+        "",
+        " Test Files  1 failed (1)",
+        "      Tests  1 failed | 13 passed (14)",
+        "   Start at  10:27:39",
+        "   Duration  410ms",
+        "",
+      );
+      expect(first(readTestOutput(vitestRun))).toEqual(["AssertionError: expected '59.00' to be '590.00'"]);
+      // nothing between the heading and the totals: the failure is still named and counted, and has no wrong value
+      const bare = readTestOutput(text(" FAIL  tests/promptpay.test.ts > locks the amount into the QR", "      Tests  1 failed | 13 passed (14)", ""));
+      expect(bare).toMatchObject({ kind: "failed", failed: 1, total: 14, names: ["locks the amount into the QR"] });
+      expect(bare).not.toHaveProperty("wrong");
+      const jestRun = text(
+        "  ● promptpay › locks the amount into the QR",
+        "",
+        "    expect(received).toBe(expected)",
+        "",
+        '    Expected: "590.00"',
+        '    Received: "59.00"',
+        "",
+        "Test Suites: 1 failed, 1 total",
+        "Tests:       1 failed, 13 passed, 14 total",
+        "Snapshots:   0 total",
+        "Time:        0.5 s",
+        "Ran all test suites.",
+        "",
+      );
+      expect(first(readTestOutput(jestRun))).toEqual(["expect(received).toBe(expected)", 'Expected: "590.00"', 'Received: "59.00"']);
+      const jestBare = readTestOutput(text("  ● promptpay › a", "", "Test Suites: 1 failed, 1 total", "Tests:       1 failed, 1 total", ""));
+      expect(jestBare).toMatchObject({ kind: "failed", names: ["promptpay › a"] });
+      expect(jestBare).not.toHaveProperty("wrong");
+    });
   });
 
   describe("several runs in one output", () => {
