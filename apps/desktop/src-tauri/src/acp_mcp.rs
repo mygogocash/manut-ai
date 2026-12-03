@@ -996,4 +996,28 @@ mod tests {
         assert!(approved(&home, &d, &env).is_empty());
         let _ = fs::remove_dir_all(home);
     }
+
+    /// Slice b of docs/mcp-servers.md: the app's own servers go beside the approved ones. A name the person approved in the
+    /// project, or one the agent has of its own, keeps that server, and the app's of an alike name is not handed; an address goes
+    /// only to an agent that takes HTTP; and nothing of it shows in a debug print.
+    #[test]
+    fn the_apps_servers_go_beside_the_approved_ones_and_an_approved_or_own_name_wins() {
+        use crate::mcp_servers::testing::{list, TOKEN, VALUE};
+        let home = std::env::temp_dir().join(format!("manut-acp-app-{}", std::process::id()));
+        let approved_db = Server { name: "Shop_DB".into(), how: Transport::Stdio { command: "approved-db".into(), args: vec![], env: vec![] } };
+        let names = |v: &Value| v.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+        let with = Approved(vec![approved_db.clone()], vec![], vec![], vec![]).with_app(&list(&home, "/usr/local/bin/shop-mcp", true), &[]);
+        assert_eq!(names(&with.for_agent(true, false)), ["Shop_DB", "shop-api"]);
+        assert_eq!(with.for_agent(true, false)[0]["command"], "approved-db");
+        // an agent that takes no address is handed the program alone
+        assert_eq!(names(&with.for_agent(false, false)), ["Shop_DB"]);
+        // a name the agent has of its own (Gemini CLI's settings) keeps it too
+        let own = Approved::default().with_app(&list(&home, "/usr/local/bin/shop-mcp", true), &["SHOP-API".to_string()]);
+        assert_eq!(names(&own.for_agent(true, false)), ["shop-db"]);
+        assert_eq!(names(&Approved::default().with_app(&list(&home, "/usr/local/bin/shop-mcp", true), &[]).for_agent(true, false)), ["shop-db", "shop-api"]);
+        for printed in [format!("{with:?}"), format!("{own:?}")] {
+            assert!(!printed.contains(VALUE) && !printed.contains(TOKEN), "{printed}");
+        }
+    }
 }
