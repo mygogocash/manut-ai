@@ -106,9 +106,13 @@ and changed the code of #43, #44 and #45; 203 fixed the test-side ones.
 
 ## 7. The release into `main`
 
-The lead opens one pull request from `alpha` into `main` once the security fixes are in alpha. Merge it with **Create a
-merge commit**, never Squash (a squash loses alpha's history and the next release replays everything). CodeQL then
-scans `main` and closes the fixed alerts. Once item 200 is live, this step happens by itself.
+The other lead session opens one pull request from `alpha` into `main` once the security fixes (202, 204) are in
+alpha, checks its `CI result`, adds that check to `main`'s rules and marks the pull request ready; it says when. Merge
+it with **Create a merge commit**, never Squash (a squash loses alpha's history and the next release replays
+everything). CodeQL then scans `main` and closes the fixed alerts. Once item 200 is live, this step happens by itself.
+What it carries is listed in its description (every merge into alpha since the last release); two notes for it: 110b
+wants the web deployed before this desktop release reaches people, and Tauri 2.13 (204) gets a release rehearsal
+(row 296) before the next desktop release.
 
 ## 8. Later, when convenient
 
@@ -125,4 +129,7 @@ merge right after, and only a green alpha reaches `main`.
 
 Decisions still open, in the plan as owner rows: 199 (your review of `.github/` changes before `main`), 186 (deletion
 rules), 99 (fonts), 185 (Notion), 187 (the cloud outpost's cost), and the checks on a real Mac: 191 (second window), 193
-(phone simulators), 184 (coding agents), 183 (the dev console).
+(phone simulators), 184 (coding agents), 183 (the dev console). New overnight: 232 needs your words for a shop's
+consent to cloud work on the desktop (for the 7 Dec pilot); 209 measured Bun and recommends staying on pnpm (say if you
+want otherwise); item 220's audit of every desktop feature (`docs/desktop-coverage.md`) added owner rows 283 to 294,
+among them 294, a Windows machine or runner, which costs money.
