@@ -46,6 +46,7 @@ import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
 import { getHost, type PastChat } from "./host";
 import { useEditorChoice } from "../code/editor";
 import { getSessions, useSessions } from "./sessions";
+import { listDrawn } from "../measures/start";
 import { pickTitle } from "./titles";
 import { useTitleModel } from "../lib/titleModel";
 import { wantsTitle } from "./titleWords";
@@ -906,6 +907,8 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   useSplitPrune();
   const [confirm, setConfirm] = useState<string | null>(null);
   const [refocus, setRefocus] = useState<string | null>(null);
+  // item 212: the list's first commit is "the session list drawn" in the start's timing (src/measures/start.ts), told once a page
+  useEffect(() => listDrawn(), []);
   const current = s.ui.view === "session" ? s.ui.session : null;
   // the split the open session is in: its rows carry the split's shape
   const openSplit = current ? groupOf(sp.groups, current) : null;

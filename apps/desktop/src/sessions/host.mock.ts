@@ -11,6 +11,7 @@ import type { AskTool } from "../lib/protocol";
 import { steersOf } from "./controls";
 import { withoutHelperPolicy } from "../jobs/helperPolicy";
 import { withoutReachNote } from "../jobs/reachList";
+import { withoutShareNote } from "../jobs/shareBlocks";
 import { readHelperBrief } from "../jobs/helperBrief";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
@@ -285,6 +286,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutLanes?: MockLane[];
   /** e2e: the shell's answers for a lane's folder (`lane_diff`, `lane_review`, `lane_remote`), by worktree, `*` for any lane (item 146) */
   __manutLaneFolder?: Record<string, StagedFolder>;
+  /** e2e: what the page asked of the developer's own folder (`folder_diff`, `folder_review`), in order, with when the session began (item 249) */
+  __manutFolderReads?: { op: "diff" | "review"; dir: string; since: number }[];
   /** e2e: this computer's memory in bytes, as the shell reads `hw.memsize` (item 102h); unset = 8 GB, the smallest Mac; null = it
    *  could not be read */
   __manutMemory?: number | null;
@@ -1505,6 +1508,18 @@ export class MockHost implements SessionHost, BuddyHost {
     const staged = this.stagedFolder(worktree);
     return staged?.review ? readLaneReview(staged.review) : null;
   }
+  /** The developer's own folder (item 249): staged by the folder itself, never by `*`, which stands for lanes only, so a spec that stages
+   *  every lane's folder does not also stage the answers of a session that has no lane. `since` is recorded for a spec to read back. */
+  async folderDiff(dir: string, since: number) {
+    (this.g.__manutFolderReads ??= []).push({ op: "diff", dir, since });
+    const staged = this.g.__manutLaneFolder?.[dir];
+    return staged?.diff ? readLaneFolder(staged.diff) : null;
+  }
+  async folderReview(dir: string, since: number) {
+    (this.g.__manutFolderReads ??= []).push({ op: "review", dir, since });
+    const staged = this.g.__manutLaneFolder?.[dir];
+    return staged?.review ? readLaneReview(staged.review) : null;
+  }
   async laneRemote(worktree: string) {
     const staged = this.stagedFolder(worktree);
     return staged?.remote ? readLaneRemote(staged.remote) : null;
@@ -2024,8 +2039,8 @@ class MockChat {
       }
       if (this.how.noChat) return; // the old program reads it and says nothing
       // the lead's note in front of a message while Helpers is on (item 102e) is read as instructions, not as the command
-      // and the note naming its "Kit may reach" list (item 102k)
-      let text = withoutReachNote(withoutHelperPolicy(i.text)).trim();
+      // and the note naming its "Kit may reach" list (item 102k), and the one on sharing a file with its answers (item 246)
+      let text = withoutShareNote(withoutReachNote(withoutHelperPolicy(i.text))).trim();
       // a helper lane's brief (item 102h): what e2e set for helper lane n (`__manutMockHelpers`), else it does the task at once
       const brief = readHelperBrief(text);
       if (brief) text = (globalThis as { __manutMockHelpers?: Record<number, string> }).__manutMockHelpers?.[brief.n] ?? `/helperdone ${brief.n}`;

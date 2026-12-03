@@ -9,6 +9,7 @@ import { setLang } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
 import type { LaneReview } from "./laneFolder";
 import type { PaneScopes } from "./PaneDiff";
+import { newestFirst } from "./changes";
 import { emptyLane, laneTests, noteLane, type LaneRecord } from "./lane";
 import { isLaneChat } from "./laneStore";
 import type { LanePreviewProps } from "./LanePreview";
@@ -32,7 +33,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView } = await import("./LanePane");
+const { LanePaneView, ownFolderOf } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = "sk-FAKE0000000000000000TEST";
@@ -972,5 +973,133 @@ describe("keys on the pane chips", () => {
     const tests = byId(p, "lane-chip-tests")[0];
     expect(tests.props.title).toBe("Tests");
     expect(tests.props["aria-keyshortcuts"]).toBeUndefined();
+  });
+});
+
+describe("a file changed more than once shows its total (item 249)", () => {
+  const edit = (lines: string[], added: number, removed: number): DiffFile => ({ path: "src/cart.ts", kind: "update", lines, added, removed });
+  const FIRST = edit(["@@ -1,2 +1,4 @@", " const a = 1;", "+const b = 2;", "+const c = 3;"], 2, 0);
+  const SECOND = edit(["@@ -20,3 +22,3 @@", " end();", "-const old = 1;", "+const fresh = 1;"], 1, 1);
+
+  it("adds up what each change did, and draws the lines of every change and not only the newest", () => {
+    const out = words(props({ files: newestFirst([[FIRST], [SECOND]]) }));
+    // +2 and +1, -0 and -1: the newest change alone is +1 -1
+    expect(out).toContain("src/cart.ts +3 −1");
+    expect(out).not.toContain("src/cart.ts +1 −1");
+    for (const line of ["const b = 2;", "const c = 3;", "const fresh = 1;"]) expect(out, line).toContain(line);
+  });
+
+  it("is one file in the list however many times it changed, in the place of its newest change", () => {
+    const other = { ...edit(["@@ -1 +1 @@", "-x", "+y"], 1, 1), path: "src/other.ts" };
+    const p = props({ files: newestFirst([[FIRST], [other], [SECOND]]) });
+    expect(html(p).match(/data-testid="lane-diff-file"/g)).toHaveLength(2);
+    expect(html(p).indexOf("src/cart.ts")).toBeLessThan(html(p).indexOf("src/other.ts"));
+  });
+});
+
+describe("a line of the Diff opens its file in the editor (item 249)", () => {
+  const go = vi.fn();
+  const open = { name: "Visual Studio Code", go };
+  const diff = (over: Partial<LanePaneProps> = {}) => props({ files: [CHECKOUT], open, ...over });
+  const presses = (p: LanePaneProps) => byId(p, "lane-diff-open-line");
+  const press = (b: ReactElement<Record<string, unknown>>) => (b.props.onClick as () => void)();
+  // the hunk starts at 10 in the file before and at 20 in the file now, so a number taken from the wrong side is not the right one
+  const SHIFTED: DiffFile = { path: "src/shift.ts", kind: "update", lines: ["@@ -10,3 +20,3 @@", " a", "-b", "+c", " d"], added: 1, removed: 1 };
+  beforeEach(() => go.mockClear());
+
+  it("makes each line's number a button named for the file, the line and the editor", () => {
+    expect(presses(diff()).map((b) => b.props["aria-label"])).toEqual([12, 13, 13].map((n) => `Open src/checkout.tsx at line ${n} in Visual Studio Code`));
+    expect(presses(diff()).every((b) => b.props.type === "button")).toBe(true);
+  });
+
+  it("opens the file at the line of the number pressed: the new file's, and for a removed line where its text stood", () => {
+    presses(diff()).forEach(press);
+    expect(go.mock.calls).toEqual([[CHECKOUT, 12], [CHECKOUT, 13], [CHECKOUT, 13]]);
+  });
+
+  it("opens at the line in the file as it is now, never the number the file had before the change", () => {
+    const shifted = presses(diff({ files: [SHIFTED] }));
+    // the removed line shows the number it had (11) and opens where its text stood (21), the context lines show and open the new numbers
+    expect(shifted.map((b) => [b.props.children, b.props["aria-label"]])).toEqual([
+      [20, "Open src/shift.ts at line 20 in Visual Studio Code"],
+      [11, "Open src/shift.ts at line 21 in Visual Studio Code"],
+      [21, "Open src/shift.ts at line 21 in Visual Studio Code"],
+      [22, "Open src/shift.ts at line 22 in Visual Studio Code"],
+    ]);
+    shifted.forEach(press);
+    expect(go.mock.calls.map(([, line]) => line)).toEqual([20, 21, 21, 22]);
+    expect(go.mock.calls.every(([f]) => f === SHIFTED)).toBe(true);
+  });
+
+  it("has one button for each line side by side, on the side that has the line in the file now", () => {
+    const split = presses(diff({ files: [SHIFTED], prefs: { layout: "split", one: false } }));
+    expect(split.map((b) => b.props["aria-label"])).toEqual([20, 21, 21, 22].map((n) => `Open src/shift.ts at line ${n} in Visual Studio Code`));
+    split.forEach(press);
+    expect(go.mock.calls.map(([, line]) => line)).toEqual([20, 21, 21, 22]);
+  });
+
+  it("draws plain numbers where no editor opens the file, as the events' diffs are drawn", () => {
+    const out = html(props({ files: [CHECKOUT] }));
+    expect(out).not.toContain("lane-diff-open-line");
+    expect(out).toContain('<span class="dv-n" aria-hidden="true">13</span>');
+    expect(presses(props({ files: [CHECKOUT] }))).toHaveLength(0);
+  });
+
+  it("offers no button for a file that was deleted, nor for a line no hunk header placed", () => {
+    const gone: DiffFile = { path: "src/gone.ts", kind: "delete", lines: ["@@ -1,2 +0,0 @@", "-a", "-b"], added: 0, removed: 2 };
+    expect(presses(diff({ files: [gone] }))).toHaveLength(0);
+    const unplaced: DiffFile = { path: "src/loose.ts", kind: "update", lines: ["-x", "+y"], added: 1, removed: 1 };
+    expect(presses(diff({ files: [unplaced] }))).toHaveLength(0);
+  });
+
+  it("opens one file at a time as the list does", () => {
+    const p = diff({ files: [PROMPTPAY, CHECKOUT], prefs: { layout: "unified", one: true }, current: { key: null, was: 1 } });
+    expect(presses(p).map((b) => b.props["aria-label"])).toEqual([12, 13, 13].map((n) => `Open src/checkout.tsx at line ${n} in Visual Studio Code`));
+  });
+
+  it("offers no button in a commit's section, whose numbers are the file's as it was then, and keeps them in the lists of the folder as it is now", () => {
+    const review: LaneReview = { uncommitted: { files: [CHECKOUT], moreFiles: 0 }, commits: [{ id: "3f2a1bcd9e01", subject: "Add the QR", files: [CHECKOUT], moreFiles: 0, unread: false }], moreCommits: 0 };
+    const scoped = (scope: PaneScopes["scope"]) => html(diff({ scopes: { scope, onScope: vi.fn(), review, failed: false } }));
+    // the commit is drawn, open, its lines numbered, and none of the numbers presses: later commits and uncommitted work may have moved them
+    expect(scoped("commits")).toContain('data-commit="3f2a1bcd9e01"');
+    expect(scoped("commits")).toContain('data-kind="add" data-row="3" data-new="13"');
+    expect(scoped("commits")).not.toContain("lane-diff-open-line");
+    // the work not committed yet and the whole list are the file as it is now
+    expect(scoped("uncommitted")).toContain("lane-diff-open-line");
+    expect(scoped("all")).toContain("lane-diff-open-line");
+  });
+
+  it("says why the last press opened nothing, in the words it was given, and says nothing before", () => {
+    expect(byId(diff(), "lane-diff-open-failed")).toHaveLength(0);
+    const failed = byId(diff({ openFailed: "No editor was found on this computer, so nothing was opened." }), "lane-diff-open-failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0].props.role).toBe("alert");
+    expect(words(diff({ openFailed: "No editor was found on this computer, so nothing was opened." }))).toContain("No editor was found on this computer");
+  });
+
+  it("names the button in each language with the file, the line and the editor", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const label = String(presses(diff())[0].props["aria-label"]);
+      for (const part of ["src/checkout.tsx", "12", "Visual Studio Code"]) expect(label, `${lang} ${part}`).toContain(part);
+      expect(label, lang).not.toMatch(/^[\x20-\x7e]+$/);
+    }
+  });
+});
+
+describe("the folder a session with no lane is read in (item 249)", () => {
+  const rec = { cwd: "/Users/fon/shop", startedAt: 1_700_000_123_456 };
+
+  it("is the folder the session works in, with when it began in seconds", () => {
+    expect(ownFolderOf(rec)).toEqual({ dir: "/Users/fon/shop", since: 1_700_000_123 });
+  });
+
+  it("is the session's folder for a lane that has no folder of its own", () => {
+    expect(ownFolderOf({ ...rec, lane: { name: "kit/fix", base: "main" } })).toEqual({ dir: "/Users/fon/shop", since: 1_700_000_123 });
+  });
+
+  it("is none for a lane with a folder of its own, which is read there, and for a session with no folder", () => {
+    expect(ownFolderOf({ ...rec, lane: { name: "kit/fix", base: "main", dir: "/lanes/fix", worktree: "/lanes/fix" } })).toBeNull();
+    expect(ownFolderOf({ cwd: "", startedAt: 1 })).toBeNull();
   });
 });

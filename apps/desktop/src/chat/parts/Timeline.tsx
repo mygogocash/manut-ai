@@ -26,6 +26,7 @@ import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
 import { HelpersAskCard } from "../../jobs/HelpersCard";
 import { HelpersRestartCard } from "../../jobs/HelpersRestartCard";
 import { ReachAskCard } from "../../jobs/ReachCards";
+import { ShareAskCard } from "../../jobs/ShareCards";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { t } from "../../i18n";
 import { useBotReady } from "../connect/ready";
@@ -233,6 +234,9 @@ export function Timeline({
       case "reachAsk":
         // a coding chat's read, send or open card (item 102k)
         return <ReachAskCard item={it} />;
+      case "shareAsk":
+        // a coding chat's agent asking to share a file of its lane as a public link (item 246)
+        return <ShareAskCard item={it} />;
       case "briefNotice":
         return <BriefNotice bot={bot} />;
       case "system":
