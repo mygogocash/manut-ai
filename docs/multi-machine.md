@@ -1838,6 +1838,30 @@ own view, and a copy kept by applying each event, as today's client does, makes 
 copies kept that way had drifted from the machine's view after their replay, which is why the changes are built from
 the order now.
 
+#### What 278d built (4 Dec 2026)
+
+The slow answer, in the shared client (`packages/machine-client/src/session.ts` and `remote.ts`) and the two screens that
+read it. Nothing reaches a machine that a request did not already reach, and the machine is unchanged. "What happens
+today", above, is the code as read on 3 Dec.
+
+- **The wait is the machine's silence.** A request sent with no allowance of its own waits `REQUEST_MS` (20 seconds) from
+  its start and again from each frame the machine sends, and `REQUEST_MAX_MS` (2 minutes) in all, whichever comes first;
+  then the session ends as `lost`, as it did at 20 seconds before. A frame counts once the channel has opened it, so it
+  is the machine's own, and so does each piece of an answer that crosses in several, which is how a long chat arrives (the
+  channel hands over nothing until the last). The relay's `pong` and `host` never reach the session: the relay answers a
+  `ping` itself, so a `pong` proves nothing of the machine. A request that names its own allowance (`ms`: a simulator
+  booting, a project moving) has exactly that, with no silence rule and no frame stretching it.
+- **"Still loading".** `OpenChat.slow` is true while the machine has not answered `open` or `catchup` for the chat on
+  screen in `SLOW_MS` (3 seconds), and goes with the answer, a refusal or the link. Each client draws it under the chat's
+  title: the desktop as `machines.chat.stillLoading` in all four dictionaries, the page as `stillLoading` in its strings.
+  The chat list and a person's own actions have words of their own and do not use it.
+- **Tested** on stand-in timers: `packages/machine-client/test/macSession.test.ts` (frames every 10 seconds keep a request
+  2 minutes and no longer; 20 seconds of silence, counted from the last frame, ends the session; a `pong` or a `host` does
+  not count; the pieces of one answer do; an allowance of its own is left as it was; no timer is left once an answer comes
+  or the session ends) and `macRemote.test.ts` (3 seconds, an answer in time, a catch-up, the link going, another chat),
+  with each screen reading the flag (`apps/desktop/src/machines/slowAnswer.test.tsx`, `apps/web/test/machinesUi.test.tsx`).
+- **Not measured.** Nothing was run on a real weak link. The 3 seconds and the 2 minutes are the design's, and the first
+  long chat read over a phone's signal is what to watch.
 #### What 278c built (4 Dec 2026)
 
 The client's half of "What is kept where", and "What a person sees and does" on the web page and the desktop's sheet,
