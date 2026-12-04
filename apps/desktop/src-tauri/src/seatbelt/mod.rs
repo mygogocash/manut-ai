@@ -115,7 +115,8 @@ fn write_policy(roots: Vec<WriteRoot>, files: &[PathBuf]) -> Result<(String, Vec
     for (i, root) in roots.into_iter().enumerate() {
         let (path, is_file) = checked_root(&root.path)?;
         let key = format!("WRITABLE_ROOT_{i}");
-        params.push((key.clone(), path));
+        let mut anchored: Vec<PathBuf> = Vec::new();
+        params.push((key.clone(), path.clone()));
         let filter = if is_file { format!("(literal (param \"{key}\"))") } else { format!("(subpath (param \"{key}\"))") };
         if !is_file {
             anchors.push(format!("(deny file-write-unlink (require-all (literal (param \"{key}\")) (vnode-type DIRECTORY)))"));
@@ -130,7 +131,21 @@ fn write_policy(roots: Vec<WriteRoot>, files: &[PathBuf]) -> Result<(String, Vec
                 return Err(format!("not a plain absolute path: {}", ex.display()));
             }
             let ex_key = format!("{key}_EXCLUDED_{j}");
-            params.push((ex_key.clone(), without_top_alias(ex)));
+            let ex_path = without_top_alias(ex);
+            // Every folder between the root and an excluded path is anchored too. The exclusion follows the pathname,
+            // so an agent could otherwise rename `<root>/worktrees` aside, edit the file under the new name, and rename
+            // it back. Only the folders themselves are fenced: their contents (objects, refs, the index) stay writable.
+            let mut ancestor = ex_path.parent();
+            while let Some(dir) = ancestor.filter(|d| d.starts_with(&path) && *d != path.as_path()) {
+                if !anchored.iter().any(|a| a == dir) {
+                    let a_key = format!("{key}_ANCHOR_{}", anchored.len());
+                    anchors.push(format!("(deny file-write-unlink (require-all (literal (param \"{a_key}\")) (vnode-type DIRECTORY)))"));
+                    params.push((a_key, dir.to_path_buf()));
+                    anchored.push(dir.to_path_buf());
+                }
+                ancestor = dir.parent();
+            }
+            params.push((ex_key.clone(), ex_path));
             // Both the exact path and everything under it: `subpath` alone would still let the agent create the
             // excluded folder itself when it does not exist yet (Codex's note on `mkdir .codex`).
             all.push(format!("(require-not (literal (param \"{ex_key}\")))"));
@@ -199,6 +214,23 @@ pub fn profile(fence: &LaneFence) -> Result<(String, Vec<(String, PathBuf)>), St
             vec![]
         };
         roots.push(WriteRoot { path: home.clone(), excluded });
+    }
+    // Seatbelt allows a write when any allow filter matches, so a protected path must be excluded from every root that
+    // contains it, not only from the one that names it. An agent can forge a lane's git layout so that the repository's
+    // folder is `~/.config` or an ancestor of it, which would otherwise reopen `~/.config/git/config` through that root.
+    let protected: Vec<PathBuf> = fence
+        .homes
+        .iter()
+        .chain(&fence.scratch)
+        .filter(|h| h.file_name().is_some_and(|n| n == ".config"))
+        .flat_map(|h| CONFIG_EXECUTABLE.iter().map(|d| h.join(d)))
+        .collect();
+    for root in &mut roots {
+        for p in &protected {
+            if p.starts_with(&root.path) && !root.excluded.contains(p) {
+                root.excluded.push(p.clone());
+            }
+        }
     }
     let (writes, params) = write_policy(roots, &fence.home_files)?;
     let network = format!("(allow network-outbound)\n(allow network-inbound)\n{NETWORK_POLICY}{TLS_TRUST_POLICY}");

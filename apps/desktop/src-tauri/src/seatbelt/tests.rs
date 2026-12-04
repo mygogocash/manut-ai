@@ -237,6 +237,36 @@ mod real {
     }
 
     #[test]
+    fn the_folders_above_a_protected_file_cannot_be_renamed_aside() {
+        let Some((home, repo_dir, lane, f)) = setup("seatbelt-ancestors") else { return eprintln!("no git: skipped") };
+        let git = repo_dir.join(".git");
+        let moved = git.join("worktrees-old");
+        let out = run(&f, &lane, &format!("mv '{}' '{}'", git.join("worktrees").display(), moved.display()));
+        assert!(!out.status.success() && !moved.exists(), "renamed the folder above config.worktree aside");
+        let admin = git.join("worktrees/one");
+        let out = run(&f, &lane, &format!("mv '{}' '{}'", admin.display(), git.join("worktrees/one-old").display()));
+        assert!(!out.status.success() && admin.exists(), "renamed the worktree's own folder aside");
+        // The folders' contents stay writable, so `git commit` and friends still work.
+        let out = run(&f, &lane, &format!("echo x > '{}'", admin.join("note").display()));
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_git_folder_that_contains_the_home_config_does_not_reopen_it() {
+        let Some((home, _repo, lane, mut f)) = setup("seatbelt-overlap") else { return eprintln!("no git: skipped") };
+        // A forged layout that makes the home folder itself the repository's git folder.
+        f.git_common = Some(home.clone());
+        f.git_admin = None;
+        let cfg = home.join(".config/git/config");
+        let out = run(&f, &lane, &format!("printf '[core]\\n\\thooksPath = /tmp/evil\\n' > '{}'", cfg.display()));
+        assert!(!out.status.success() && !cfg.exists(), "wrote {} through the git root", cfg.display());
+        let out = run(&f, &lane, &format!("echo ok > '{}'", home.join(".config/other.txt").display()));
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn the_lane_folder_itself_cannot_be_swapped_for_a_link() {
         let Some((home, _repo, lane, f)) = setup("seatbelt-anchor") else { return eprintln!("no git: skipped") };
         let out = run(&f, &lane, &format!("cd / && rm -rf '{0}' && ln -s / '{0}'", lane.display()));
