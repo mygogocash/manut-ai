@@ -27,6 +27,8 @@ export interface MachineDeps {
   identity(cwd: string): Promise<ProjectIdentity | null>;
   signedIn(agent: AgentId): Promise<boolean>;
   telemetry?(): Promise<Pick<MachineStatus, "version" | "keepAwake" | "update"> & { name?: string }>;
+  /** Which simulator tools this machine has (item 277), read from the shell's cheap look for them, which starts no tool. */
+  tools?(): Promise<{ ios: boolean; android: boolean } | null>;
   /** What this machine is kept for (part 14, item 278e), read at each use: from the machine's page storage in the app (role.ts `readRole`).
    *  Left out, the machine is for Anything. */
   role?(): MachineRole;
@@ -131,11 +133,13 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
       const [memory, disk, ready] = await Promise.all([d.host.machineMemory?.() ?? null, d.host.diskWatch(diskWarn()), agents()]);
       const activity = machineActivity(d);
       const telemetry = await d.telemetry?.();
+      // A shell that cannot say leaves the field out, so a client reads "unknown" and not "has none".
+      const tools = await d.tools?.().catch(() => null) ?? null;
       // The ids a role names are read against what this machine lists now, so only "These projects only" pays for the listing.
       const kept = role();
       const listed = kept.kind === "projects" ? (await knownProjects()).map((v) => v.id) : [];
       return { memory, atOnce: agentsAtOnce(memory), ...d.sessions.machineLoad(), disk: { level: disk.level, free: disk.free_bytes }, agents: ready,
-        asks: activity.asks, lanes: activity.turns, ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine"), role: roleStatus(kept, listed) };
+        asks: activity.asks, lanes: activity.turns, ...(tools ? { tools: { ios: tools.ios, android: tools.android } } : {}), ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine"), role: roleStatus(kept, listed) };
     },
     start: async (p, may) => {
       const project = (await knownProjects()).find((v) => v.id === p.project);

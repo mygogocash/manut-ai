@@ -18,6 +18,9 @@ export interface MachineStatus {
   roads?: { relay: boolean; tailnet: boolean; local?: boolean };
   lanes?: { id: string; title: string }[];
   pairing?: { phase: string; link?: string; expiresAt?: number };
+  /** Which phone simulator tools the machine has (item 277): Xcode's for an iPhone, Android Studio's for Android. Names only, no
+   *  versions or paths. A machine built before it says nothing, which is read as unknown and never as "has none". */
+  tools?: { ios: boolean; android: boolean };
 }
 export interface MachineInfo {
   status: MachineStatus;
@@ -60,6 +63,11 @@ export function readMachine(message: Message): MachineInfo | null {
     if (!Array.isArray(s.lanes) || s.lanes.length > 1000) return null;
     extra.lanes = [];
     for (const raw of s.lanes) { const lane = object(raw); if (!lane || typeof lane.id !== "string" || typeof lane.title !== "string") return null; extra.lanes.push({ id: lane.id, title: lane.title }); }
+  }
+  if (s.tools !== undefined) {
+    const tools = object(s.tools);
+    if (!tools || typeof tools.ios !== "boolean" || typeof tools.android !== "boolean") return null;
+    extra.tools = { ios: tools.ios, android: tools.android };
   }
   if (s.update !== undefined) {
     const u = object(s.update);
