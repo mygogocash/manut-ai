@@ -1,5 +1,5 @@
 // The Work wire boundary. It reads only known fields and binds passkeys to the exact request shown on this channel.
-import { DEFAULT_GRANT, covers, isGrant, ruleFor, type Grant } from "@manut/remote-channel";
+import { DEFAULT_GRANT, covers, isGrant, readRemoteEditors, ruleFor, type Grant, type RemoteEditorId } from "@manut/remote-channel";
 import type { Message } from "./session";
 
 export interface MachineStatus {
@@ -18,6 +18,8 @@ export interface MachineStatus {
   roads?: { relay: boolean; tailnet: boolean; local?: boolean };
   lanes?: { id: string; title: string }[];
   pairing?: { phase: string; link?: string; expiresAt?: number };
+  /** The editors of item 107's list the machine has (item 278k), ids only, told to a connection that may open one. */
+  editors?: RemoteEditorId[];
 }
 export interface MachineInfo {
   status: MachineStatus;
@@ -69,6 +71,12 @@ export function readMachine(message: Message): MachineInfo | null {
     const u = object(s.update);
     if (!u || u.newest !== null && typeof u.newest !== "string" || !["idle", "waiting", "installing", "failed"].includes(String(u.state)) || u.reason !== null && typeof u.reason !== "string") return null;
     extra.update = { newest: u.newest as string | null, state: u.state as NonNullable<MachineStatus["update"]>["state"], reason: u.reason as string | null };
+  }
+  if (s.editors !== undefined) {
+    // Ids of 107's list only: a status naming anything else is not read, as any other field out of shape is not.
+    const editors = readRemoteEditors(s.editors);
+    if (!editors) return null;
+    extra.editors = editors;
   }
   if (s.pairing !== undefined) {
     const p = object(s.pairing);

@@ -315,4 +315,13 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.path_refused": "该机器不在这里显示那个文件。请刷新列表后重试。",
   "machines.note.unread": "该机器无法读取它。请重试。",
   "machines.touch.file_read": "读取 {machine} 上的文件",
+  "machines.editor.title": "在 {machine} 的编辑器中打开",
+  "machines.editor.help": "在 {machine} 自己的屏幕上打开，供在那台机器前的人使用。每次都会要求 Touch ID 或密码。",
+  "machines.editor.project": "项目",
+  "machines.editor.editor": "编辑器",
+  "machines.editor.open": "打开",
+  "machines.editor.opened": "已在 {machine} 屏幕上的 {editor} 中打开。",
+  "machines.note.no_editor": "该机器现在没有那个编辑器。",
+  "machines.note.no_project": "该项目现在不在机器的列表中。",
+  "machines.touch.editor_open": "在 {machine} 的编辑器中打开文件夹",
 };

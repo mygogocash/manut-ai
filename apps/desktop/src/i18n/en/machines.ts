@@ -313,4 +313,14 @@ export const machines = {
   "machines.note.path_refused": "The machine does not show that file from here. Refresh the list and try again.",
   "machines.note.unread": "The machine could not read that. Try again.",
   "machines.touch.file_read": "read files on {machine}",
+  // Open on that machine, in an editor there (item 278k, Editor.tsx)
+  "machines.editor.title": "Open on {machine} in an editor",
+  "machines.editor.help": "Opens on {machine}'s own screen, for someone at that machine. It asks for Touch ID or your password each time.",
+  "machines.editor.project": "Project",
+  "machines.editor.editor": "Editor",
+  "machines.editor.open": "Open",
+  "machines.editor.opened": "Opened in {editor} on {machine}'s screen.",
+  "machines.note.no_editor": "The machine does not have that editor now.",
+  "machines.note.no_project": "That project is not on the machine's list now.",
+  "machines.touch.editor_open": "open a folder in an editor on {machine}",
 };

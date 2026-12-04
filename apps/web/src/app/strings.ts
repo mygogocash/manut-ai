@@ -451,7 +451,9 @@ export type MacStrings = {
     | "too_long"
     | "no_lane"
     | "path_refused"
-    | "unread",
+    | "unread"
+    | "no_editor"
+    | "no_project",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -849,6 +851,8 @@ export const en: AppStrings = {
       no_lane: "That lane is no longer on your Mac.",
       path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
       unread: "Your Mac could not read that. Try again.",
+      no_editor: "Your Mac does not have that editor now.",
+      no_project: "That project is not on your Mac's list now.",
     },
     outcomes: { allowed: "Allowed", declined: "Declined", expired: "Nobody answered in time", answered: "Answered" },
     stop: "Stop",
