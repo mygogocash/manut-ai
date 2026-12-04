@@ -13,6 +13,7 @@
 import {
   clearAway,
   coverAt,
+  endSession,
   INVITE_LIFETIME_MS,
   invite as makeInvite,
   removeHelper,
@@ -20,7 +21,7 @@ import {
   setAway,
   type PeopleState,
 } from "@manut/people-rules";
-import { helperNameOf, identityOk, type ShopAway, type ShopInvite, type ShopPeople, type ShopRemoval } from "../people";
+import { helperNameOf, hoursOk, identityOk, type HelperDevice, type ShopAway, type ShopInvite, type ShopPeople, type ShopRemoval, type ShopSecurity, type UsualHours } from "../people";
 
 export type PeopleResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
@@ -42,6 +43,11 @@ export class PracticePeople {
   /** The name the owner gave each invite and helper, by id, as the shop's record keeps them. */
   private names: Record<string, string>;
   private seq = 0;
+  /** The helpers the owner let write their usual hours, and the hours they wrote (item 237k). Mint may, and wrote the canvas's. */
+  private mayHours = new Set<string>([MINT]);
+  private hours: Record<string, UsualHours> = { [MINT]: { from: "18:00", to: "22:00" } };
+  /** Each helper session's device, by session id, for the Security page: Mint's phone and her laptop's app. */
+  private devices: Record<string, Omit<HelperDevice, "id">> = {};
 
   /** The sample as it stands at `now` (seconds): Mint joined 22 days ago and is signed in on two devices, and Beam's invite was
    *  made 40 minutes ago, for a LINE ID. */
@@ -57,6 +63,10 @@ export class PracticePeople {
       removed: [],
     };
     this.names = { [MINT]: "Mint", [BEAM]: "Beam" };
+    this.devices = {
+      "practice-session-mint-1": { kind: "iphone", signedInAt: now - 22 * DAY, lastSeenAt: now - 12 * MINUTE },
+      "practice-session-mint-2": { kind: "app", signedInAt: now - 3 * DAY, lastSeenAt: now - 2 * DAY },
+    };
   }
 
   private invite(i: PeopleState["invites"][number], nowMs: number): ShopInvite | null {
@@ -93,6 +103,8 @@ export class PracticePeople {
         identity: h.identity.kind === "line" ? { kind: "line", id: h.identity.id } : { kind: "email", address: h.identity.address },
         joinedAt: h.joinedAt / 1000,
         devices: h.sessions.length,
+        hours: this.hours[h.id] ? { ...this.hours[h.id]! } : null,
+        mayHours: this.mayHours.has(h.id),
       })),
       invites: this.state.invites
         .map((i) => this.invite(i, nowMs))
@@ -132,6 +144,9 @@ export class PracticePeople {
     const done = removeHelper(this.state, id);
     if (!done.ok) return refused(done.refused, "That person is not a helper.");
     this.state = done.state;
+    // Their grant and their hours go with them, as the shop's record drops them.
+    this.mayHours.delete(id);
+    delete this.hours[id];
     return { ok: true, value: { helper: id, sessionsEnded: done.endSessions.length, invitesRevoked: done.revokedInvites.length, coverEnded: done.coverEnded } };
   }
 
@@ -149,5 +164,63 @@ export class PracticePeople {
   clearAway(): PeopleResult<null> {
     this.state = clearAway(this.state);
     return { ok: true, value: null };
+  }
+
+  /** Turns on or off whether a helper may write their usual hours. Turning it off takes the hours they wrote away. */
+  allowHours(helperId: unknown, allowed: unknown): PeopleResult<{ helper: string; mayHours: boolean }> {
+    const id = typeof helperId === "string" ? helperId : "";
+    if (!this.state.helpers.some((h) => h.id === id)) return refused("not_a_helper", "That person is not a helper.");
+    if (typeof allowed !== "boolean") return refused("invalid_request", "Say true or false.");
+    if (allowed) this.mayHours.add(id);
+    else {
+      this.mayHours.delete(id);
+      delete this.hours[id];
+    }
+    return { ok: true, value: { helper: id, mayHours: allowed } };
+  }
+
+  /** Each helper with the devices they are signed in on, last seen first. */
+  security(shop: string): ShopSecurity {
+    return {
+      shop,
+      helpers: this.state.helpers.map((h) => ({
+        id: h.id,
+        name: this.names[h.id] ?? "",
+        devices: h.sessions
+          .flatMap((session) => {
+            const device = this.devices[session];
+            return device ? [{ id: session, ...device }] : [];
+          })
+          .sort((a, b) => b.lastSeenAt - a.lastSeenAt),
+      })),
+    };
+  }
+
+  /** Signs one of a helper's devices out: that session ends (`endSession`, as the shop's record ends it), and no other. */
+  signOutDevice(helperId: unknown, device: unknown): PeopleResult<{ helper: string; device: string }> {
+    const id = typeof helperId === "string" ? helperId : "";
+    const session = typeof device === "string" ? device : "";
+    const done = endSession(this.state, id, session);
+    if (!done.ok) return refused("unknown_device", "That device is not signed in any more.");
+    this.state = done.state;
+    delete this.devices[session];
+    return { ok: true, value: { helper: id, device: session } };
+  }
+}
+
+/** The person's own place at Ran Pa Noi, the sample shop they help at, in Practice: Noi let them write their usual hours, and they
+ *  have not yet. */
+export class PracticeHelperPlace {
+  private hours: UsualHours | null = null;
+
+  read(shop: string) {
+    return { shop, hours: this.hours ? { ...this.hours } : null, mayHours: true };
+  }
+
+  set(hours: unknown): PeopleResult<{ hours: UsualHours | null }> {
+    const kept = hours === null ? null : hoursOk(hours);
+    if (hours !== null && !kept) return refused("bad_hours", "Choose two different times of day.");
+    this.hours = kept;
+    return { ok: true, value: { hours: kept ? { ...kept } : null } };
   }
 }

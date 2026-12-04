@@ -15,9 +15,10 @@ import { useSignIn } from "../runtime/link";
 import { t } from "../i18n";
 import { useStore, viewedShopName } from "../state/store";
 import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
+import { MAX_HELPER_NAME, type HelperPlace, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
+import { Toggle } from "./kit";
 import { formKeys } from "./formKeys";
-import { LOADING, load, type Load } from "./load";
+import { LOADING, load, unavailable, type Load } from "./load";
 import { Loading } from "./Loading";
 import { OwnerCodePane } from "./OwnerCodePane";
 import { linkOf } from "./ownerCode";
@@ -30,6 +31,8 @@ import {
   endOfDay,
   helperLines,
   helperShopWords,
+  hoursLine,
+  hoursReady,
   inviteLines,
   inviteReady,
   nameOrHelper,
@@ -68,12 +71,32 @@ export interface PeopleProps {
   onCopy: (invite: string, link: string) => void;
   onCover: () => void;
   onEndCover: () => void;
+  /** a helper's usual-hours switch, turned to `allowed` */
+  onAllowHours: (helper: string, allowed: boolean) => void;
   onRetry: () => void;
+  /** Set on a shop the person helps at: their own usual hours there (item 237k). Absent where nothing reads them. */
+  mine?: MineProps;
   /** What only the page knows about the person, for the section that links a shop to their account (OwnerCodePane.tsx): whether
    *  they signed in by email, and whether this is Practice. Absent where the runtime has no link code (the page is not drawn
    *  there at all, so this is for the tests that draw the view alone). `account` is who they are signed in as: the section is keyed by
    *  it, so a code is gone when the sign-in it was asked with ends or changes. */
   link?: { email: boolean; practice: boolean; account?: string };
+}
+
+/** A helper's own usual hours at a shop they help at, with the two fields as typed, and what Save and Clear do. */
+export interface MineProps {
+  state: Load<HelperPlace>;
+  /** the shop's owner, as the switcher names them */
+  owner: string;
+  from: string;
+  to: string;
+  busy: boolean;
+  error: string | null;
+  notice: string | null;
+  onFrom: (v: string) => void;
+  onTo: (v: string) => void;
+  onSave: () => void;
+  onClear: () => void;
 }
 
 /** The pastel behind a person's initial, as the board gives each person one of their own. */
@@ -142,6 +165,7 @@ function HelperRow({ h, p }: { h: ShopHelper; p: PeopleProps }) {
   const name = nameOrHelper(h.name);
   const [since, account] = helperLines(h, p.nowMs);
   const away = p.state.kind === "ready" ? p.state.value.away : null;
+  const hours = hoursLine(h.hours);
   return (
     <div className="rowl" data-testid="people-helper" data-helper={h.id}>
       <Avatar name={name} tone={toneOf(h.id)} />
@@ -152,6 +176,16 @@ function HelperRow({ h, p }: { h: ShopHelper; p: PeopleProps }) {
         </span>
         <span className="mut sub" data-testid="people-helper-account">
           {account}
+        </span>
+        {hours && (
+          <span className="mut sub" data-testid="people-helper-hours">
+            {hours}
+          </span>
+        )}
+        {/* Off until the owner turns it on for this one helper; the API checks it again on every write the helper makes. */}
+        <span className="mut sub hoursgrant">
+          <Toggle on={h.mayHours} label={t("people.hours.allowFor", { name })} disabled={p.ui.busy || p.ui.ask !== null} onChange={(on) => p.onAllowHours(h.id, on)} testId="people-hours-switch" />
+          <span aria-hidden="true">{t("people.hours.allow")}</span>
         </span>
       </span>
       <span className="tag">{t("shops.helper")}</span>
@@ -494,9 +528,9 @@ function CoverPane({ people, p }: { people: ShopPeople; p: PeopleProps }) {
 
 // ---- sign-in and safety ------------------------------------------------------------------------------------------------------------
 
-/** The canvas's two true rows: how everyone signs in (with Apple, which is what the app has; LINE is parked), and that every
- *  approval is recorded with who made it. Its "A helper's devices are listed in Security" is gone: there is no Security page, and
- *  each helper's row says on how many devices they are signed in. */
+/** The canvas's three rows, as they are true of the app: how everyone signs in (with Apple, which is what the app has; LINE is
+ *  parked), that every approval is recorded with who made it, and that each helper's devices are listed in Security, the owner's
+ *  page that signs one out (item 237k, SecurityPane.tsx). */
 export function SafetyPane() {
   return (
     <section className="part" aria-labelledby="people-safety" data-testid="people-safety">
@@ -507,6 +541,81 @@ export function SafetyPane() {
       </div>
       <p className="row">{t("people.safety.apple")}</p>
       <p className="row">{t("people.safety.log")}</p>
+      <p className="row" data-testid="people-safety-devices">
+        {t("people.safety.devices")}
+      </p>
+    </section>
+  );
+}
+
+// ---- a helper's own usual hours ------------------------------------------------------------------------------------------------------
+
+/** At a shop the person helps at: their own usual hours, which its owner sees as words on this page. The fields show only once the
+ *  owner let them (`mayHours`); before that the section says whom to ask. Nothing reads the hours to decide anything. */
+export function MyHoursPane({ m, shop }: { m: MineProps; shop: string }) {
+  const { state } = m;
+  const ready = hoursReady(m.from, m.to) && !m.busy;
+  return (
+    <section className="part" aria-labelledby="people-mine" data-testid="people-mine">
+      <div className="band">
+        <h2 id="people-mine" className="bh">
+          {t("people.mine.title")}
+        </h2>
+      </div>
+      {state.kind === "loading" && <Loading label={t("people.mine.loading")} testId="people-mine-loading" strip={false} />}
+      {state.kind === "unavailable" && (
+        <p className="msg err" role="status" data-testid="people-mine-unavailable" data-code={state.code}>
+          {refusalText(state.code, state.message)}
+        </p>
+      )}
+      {state.kind === "ready" && !state.value.mayHours && (
+        <p className="none" data-testid="people-mine-not-allowed">
+          {t("people.mine.notAllowed", { owner: m.owner || t("shops.owner"), shop: shop || t("people.thisShop") })}
+        </p>
+      )}
+      {state.kind === "ready" && state.value.mayHours && (
+        <form
+          className="coverform"
+          data-testid="people-mine-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready) m.onSave();
+          }}
+        >
+          <p className="hint">{t("people.mine.note", { owner: m.owner || t("shops.owner") })}</p>
+          {m.error && (
+            <p className="msg err" role="alert" data-testid="people-mine-error">
+              {m.error}
+            </p>
+          )}
+          {m.notice && (
+            <p className="msg ok" role="status" data-testid="people-mine-notice">
+              {m.notice}
+            </p>
+          )}
+          <p className="mut" data-testid="people-mine-now">
+            {hoursLine(state.value.hours) ?? t("people.mine.none")}
+          </p>
+          <div className="field">
+            <label htmlFor="people-mine-from">{t("people.mine.from")}</label>
+            <input id="people-mine-from" className="input" type="time" value={m.from} disabled={m.busy} onChange={(e) => m.onFrom(e.target.value)} data-testid="people-mine-from" />
+          </div>
+          <div className="field">
+            <label htmlFor="people-mine-to">{t("people.mine.to")}</label>
+            <input id="people-mine-to" className="input" type="time" value={m.to} disabled={m.busy} onChange={(e) => m.onTo(e.target.value)} data-testid="people-mine-to" />
+          </div>
+          <div className="chips">
+            <button type="submit" className="btn dark" disabled={!ready} data-testid="people-mine-save">
+              {m.busy ? t("people.mine.saving") : t("people.mine.save")}
+            </button>
+            {state.value.hours && (
+              <button type="button" className="btn ghost" disabled={m.busy} onClick={m.onClear} data-testid="people-mine-clear">
+                {t("people.mine.clear")}
+              </button>
+            )}
+          </div>
+        </form>
+      )}
     </section>
   );
 }
@@ -535,6 +644,7 @@ export function PeopleView({ p }: { p: PeopleProps }) {
           {p.only}
         </p>
       )}
+      {p.only && p.mine && <MyHoursPane m={p.mine} shop={p.shop} />}
       {!p.only && state.kind === "loading" && (
         <Loading label={t("people.loading")} testId="people-loading" strip={false} />
       )}
@@ -596,6 +706,9 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
   const [state, setState] = useState<Load<ShopPeople>>(LOADING);
   const [ui, dispatch] = useReducer(peopleReduce, PEOPLE_START);
   const only = row && row.role === "helper" ? helperShopWords(row) : null;
+  // A helper's own usual hours at the shop they help at (item 237k): read with their helper session, and kept in this page's state.
+  const [mine, setMine] = useState<Load<HelperPlace>>(LOADING);
+  const [mineForm, setMineForm] = useState<{ from: string; to: string; busy: boolean; error: string | null; notice: string | null }>({ from: "", to: "", busy: false, error: null, notice: null });
 
   useEffect(() => {
     if (!offered) return;
@@ -635,9 +748,21 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     if (!offered) return;
     setState(LOADING);
     dispatch({ type: "reset" });
-    // The shop a person only helps at is not read at all: it is its owner's, and the page says so.
-    if (only) return;
+    setMine(LOADING);
+    setMineForm({ from: "", to: "", busy: false, error: null, notice: null });
     let live = true;
+    // The shop a person only helps at has no list to read: it is its owner's, and the page says so. What is read there is the
+    // person's own usual hours, with their own helper session.
+    if (only) {
+      void load(() => ask("people.mine", {})).then((r) => {
+        if (!live) return;
+        setMine(r);
+        if (r.kind === "ready" && r.value.hours) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
+      });
+      return () => {
+        live = false;
+      };
+    }
     void load(() => ask("people.list", {})).then((r) => live && setState(r));
     return () => {
       live = false;
@@ -654,6 +779,33 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     remove: (at, helper) => ask("people.remove", { shop: at, helper }),
     setAway: (at, helper, until) => ask("people.setAway", { shop: at, helper, until }),
     clearAway: (at) => ask("people.clearAway", { shop: at }),
+    allowHours: (at, helper, allowed) => ask("people.allowHours", { shop: at, helper, allowed }),
+  };
+
+  /** Saves (or, with null, clears) the person's own usual hours at the shop they help at, and says how it went beside the fields. */
+  const saveHours = async (hours: { from: string; to: string } | null) => {
+    if (!shop || mine.kind !== "ready" || mineForm.busy) return;
+    const at = shop;
+    setMineForm((f) => ({ ...f, busy: true, error: null, notice: null }));
+    try {
+      const done = await ask("people.setHours", { shop: at, hours });
+      if (viewing.current !== at) return;
+      setMine({ kind: "ready", value: { ...mine.value, hours: done.hours } });
+      const owner = row?.owner || t("shops.owner");
+      setMineForm((f) => ({
+        ...f,
+        busy: false,
+        from: done.hours?.from ?? "",
+        to: done.hours?.to ?? "",
+        notice: done.hours ? t("people.mine.saved", { owner, from: done.hours.from, to: done.hours.to }) : t("people.mine.cleared"),
+      }));
+    } catch (e) {
+      if (viewing.current !== at) return;
+      const failed = unavailable(e);
+      // The owner took the grant away meanwhile: say so where the fields were, as the page now stands.
+      if (failed.kind === "unavailable" && failed.code === "owner_only") setMine({ kind: "ready", value: { ...mine.value, mayHours: false, hours: null } });
+      setMineForm((f) => ({ ...f, busy: false, error: failed.kind === "unavailable" ? refusalText(failed.code, failed.message) : t("people.err.failed") }));
+    }
   };
 
   /** Reads the list again without blanking it, so the owner sees how things stand after a refusal that says the list moved on. A
@@ -720,6 +872,22 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     onEndCover: () => {
       if (!ui.busy) void run({ what: "back" }, "cover");
     },
+    onAllowHours: (helper, allowed) => {
+      if (!ui.busy && ui.ask === null) void run({ what: "allowHours", helper, allowed }, "who");
+    },
+    mine: only
+      ? {
+          state: mine,
+          owner: row?.owner ?? "",
+          ...mineForm,
+          onFrom: (from) => setMineForm((f) => ({ ...f, from })),
+          onTo: (to) => setMineForm((f) => ({ ...f, to })),
+          onSave: () => {
+            if (hoursReady(mineForm.from, mineForm.to)) void saveHours({ from: mineForm.from, to: mineForm.to });
+          },
+          onClear: () => void saveHours(null),
+        }
+      : undefined,
     onRetry: () => {
       setState(LOADING);
       void load(() => ask("people.list", {})).then((r) => viewing.current === shop && setState(r));

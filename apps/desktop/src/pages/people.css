@@ -445,3 +445,12 @@
     padding-left: 10px;
   }
 }
+
+/* A helper's usual-hours switch sits under their lines, its words beside it (item 237k): the switch names the helper for a screen
+   reader, so the words beside it are only for the eye. */
+.people .hoursgrant {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}

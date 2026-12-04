@@ -70,13 +70,31 @@ describe("Settings' list", () => {
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
     // Practice's own shop is the person's, so its Permission is listed after its People (item 232)
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-remote", "settings-nav-machines", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-remote", "settings-nav-machines", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-security", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);
     expect(new Set(icons).size).toBe(icons.length);
     const all = [...icons, ...Object.values(LIST_ICON)];
     expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("lists Security for a shop the person owns, and not for one they help at, where a link to it opens General (item 237k)", async () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const { getStore } = await import("../state/store");
+    const { HELPED_SHOP, OWN_SHOP } = await import("../runtime/mock/shops");
+    const owned = renderToString(<Settings page="security" onClose={noop} />);
+    expect(nav(owned)).toMatch(/class="on" aria-current="page" data-testid="settings-nav-security"/);
+    expect(owned).toContain('data-testid="settings-page-security"');
+    await getStore().actions.switchShop(HELPED_SHOP);
+    try {
+      const helped = renderToString(<Settings page="security" onClose={noop} />);
+      expect(nav(helped)).not.toContain("settings-nav-security");
+      expect(helped).toContain('data-testid="settings-page-general"');
+      expect(helped).not.toContain('data-testid="security"');
+    } finally {
+      await getStore().actions.switchShop(OWN_SHOP);
+    }
   });
 
   it("lists Permission for a shop the person owns, and not for one they help at, where a link to it opens General (item 232)", async () => {

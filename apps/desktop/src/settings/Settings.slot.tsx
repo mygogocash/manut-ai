@@ -33,6 +33,7 @@ import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotIn
 import { ShopSettings } from "../onboarding/ShopSettings";
 import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
+import { SecurityPage, securityOffered } from "../pages/SecurityPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
 import { SignInGroup } from "./SignInPanel";
 import { setSuggestOn, useSuggestOn } from "../lib/suggest";
@@ -112,9 +113,11 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const asked = pageOf(page);
   // Permission is the owner's: it is listed, and opens, only while the switcher shows a shop the person owns (ConsentPane.tsx).
   const consent = consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
+  // Security, each helper's devices, is the owner's too, listed and opened only at a shop the person owns (item 237k).
+  const security = securityOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
   const current = bot
     ? `bot:${bot.name}`
-    : asked === "bots" || asked === DELETE_PAGE || (asked === "people" && peopleOffered()) || (asked === "consent" && consent) || APP_PAGES.some((p) => p.id === asked)
+    : asked === "bots" || asked === DELETE_PAGE || (asked === "people" && peopleOffered()) || (asked === "consent" && consent) || (asked === "security" && security) || APP_PAGES.some((p) => p.id === asked)
       ? asked
       : "general";
   const [hood, toggleHood] = useHood(current);
@@ -201,6 +204,12 @@ export default function Settings({ page }: SlotProps["settings"]) {
                     <span className="st-nav-n">{t("consent.nav")}</span>
                   </NavItem>
                 )}
+                {security && (
+                  <NavItem id="security" current={current} onPick={s.openSettings}>
+                    <NavIcon name={LIST_ICON.security} />
+                    <span className="st-nav-n">{t("people.sec.nav")}</span>
+                  </NavItem>
+                )}
               </>
             )}
           </>
@@ -247,6 +256,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
               <PeoplePage />
             ) : current === "consent" ? (
               <ConsentPage />
+            ) : current === "security" ? (
+              <SecurityPage />
             ) : current === DELETE_PAGE ? (
               <DeleteAccountPage />
             ) : View ? (
