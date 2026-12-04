@@ -24,6 +24,7 @@ import { standingOf } from "../workflows/allow";
 import { useWorkflowSettings } from "../workflows/settings";
 import { usePlaces } from "./places";
 import { useEditorChoice } from "../code/editor";
+import { markWords } from "../code/laneMark";
 import { getHost } from "../sessions/host";
 import { keyResult } from "./filter";
 import { buildGroups, flat, type Group } from "./groups";
@@ -143,7 +144,7 @@ export function PaletteView(p: PaletteViewProps) {
                     >
                       {r.lane ? <LaneDot mark={r.lane} testId="palette-lane-mark" /> : r.mark ? <AgentIcon id={r.mark.id} title={r.mark.title} size={16} /> : <Icon name={r.icon ?? g.icon} />}
                       <span className="pal-n">{r.label}</span>
-                      {r.lane && <span className="vh">{`, ${t(r.lane.words)}`}</span>}
+                      {r.lane && <span className="vh">{`, ${markWords(r.lane)}`}</span>}
                       {r.hint && <span className="pal-sub">{r.hint}</span>}
                       {shown && <KeyCaps shown={shown} />}
                     </li>

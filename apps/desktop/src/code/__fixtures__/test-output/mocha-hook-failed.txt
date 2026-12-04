@@ -1,0 +1,17 @@
+
+
+  promptpay
+    1) "before all" hook for "builds the payload"
+
+
+  0 passing (1ms)
+  1 failing
+
+  1) promptpay
+       "before all" hook for "builds the payload":
+     Error: no PROMPTPAY_SHOP_ID
+      at Context.<anonymous> (edge/hook.test.js:3:11)
+      at process.processImmediate (node:internal/timers:574:21)
+
+
+

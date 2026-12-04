@@ -1,0 +1,38 @@
+running 1 test from ./promptpay_test.ts
+promptpay > locks the amount into the QR ... retrying (attempt 1 failed) (Uncaught AssertionError: Values are not equal.
+
+
+    [Diff] Actual / Expected
+
+
+-   59.00
++   590.00
+
+)
+promptpay > locks the amount into the QR ... FAILED (8ms)
+
+ ERRORS 
+
+promptpay > locks the amount into the QR => ./promptpay_test.ts:3:6
+error: AssertionError: Values are not equal.
+
+
+    [Diff] Actual / Expected
+
+
+-   59.00
++   590.00
+
+
+  throw new AssertionError(message);
+        ^
+    at assertEquals (https://jsr.io/@std/assert/1.0.19/equals.ts:67:9)
+    at file:///work/shop/promptpay_test.ts:4:3
+
+ FAILURES 
+
+promptpay > locks the amount into the QR => ./promptpay_test.ts:3:6
+
+FAILED | 0 passed | 1 failed (9ms)
+
+error: Test failed
