@@ -69,7 +69,7 @@ const turn = (events: BridgeEvent[]) => events.filter((e) => ["turn.start", "mes
 const chatRows = (threads: ThreadRow[]) => threads.filter((r) => r.kind === "chat");
 /** The `thread.removed` events: a thread event is not in the bridge's own union of events, so the comparison is made on the name as text. */
 const goneEvents = (events: BridgeEvent[]) => events.filter((e) => (e.event as string) === "thread.removed");
-const answerTo = (text: string) => `Buddy's answer to: ${text}`;
+const answerTo = (text: string) => `Manut's answer to: ${text}`;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -83,8 +83,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a message to Buddy", () => {
-  it("goes to POST /v1/chat/messages with exactly { text }, trimmed, and the owner session of the shop, and Buddy's answer shows as one turn", async () => {
+describe("a message to Manut", () => {
+  it("goes to POST /v1/chat/messages with exactly { text }, trimmed, and the owner session of the shop, and Manut's answer shows as one turn", async () => {
     const { api, req, events } = await opened();
     await req("chat.open", { bot: "buddy" });
     events.length = 0;
@@ -104,7 +104,7 @@ describe("a message to Buddy", () => {
     expect(turn(events).map((e) => e.event)).toEqual(["turn.start", "message", "turn.end"]);
   });
 
-  it("says its turn began when the message went, so the line counts the time Buddy took and not the moment the answer came", async () => {
+  it("says its turn began when the message went, so the line counts the time Manut took and not the moment the answer came", async () => {
     // the API takes six seconds over the answer
     const slow = (path: string) => (path === CHAT_MESSAGES_PATH ? new Promise<void>((done) => setTimeout(done, 6_000)) : null);
     const { req, events } = await opened({}, slow);
@@ -140,7 +140,7 @@ describe("a message to Buddy", () => {
     expect(api.to("GET", `/v1/chat/threads/${chatId(1)}`).map((c) => c.bearer)).toEqual([OWNER_A]);
   });
 
-  it("says an answer the provider refused with nothing said, and one cut at its length, so neither is taken for Buddy's whole word", async () => {
+  it("says an answer the provider refused with nothing said, and one cut at its length, so neither is taken for Manut's whole word", async () => {
     const { shops, req, events } = await opened();
     await req("chat.open", { bot: "buddy" });
     shops.chatAnswer = () => ({ text: "", stopReason: "refusal" });
@@ -292,9 +292,9 @@ describe("a refused message", () => {
   });
 
   it("says the words the brief names, in English", () => {
-    expect(t("rt.chat.disabled")).toBe("Buddy's chat is not on for this shop yet.");
-    expect(t("rt.chat.notConfigured")).toBe("Buddy cannot answer yet: the team's model is not set up.");
-    expect(t("rt.chat.rateLimited", { perHour: 60, time: "14:25" })).toBe("Buddy takes at most 60 messages an hour. Try again at 14:25.");
+    expect(t("rt.chat.disabled")).toBe("Manut's chat is not on for this shop yet.");
+    expect(t("rt.chat.notConfigured")).toBe("Manut cannot answer yet: the team's model is not set up.");
+    expect(t("rt.chat.rateLimited", { perHour: 60, time: "14:25" })).toBe("Manut takes at most 60 messages an hour. Try again at 14:25.");
   });
 
   it("is refused here, with nothing sent, when it is blank or over 8,000 characters once trimmed, counted by character", async () => {
@@ -319,7 +319,7 @@ describe("a refused message", () => {
     expect(posts(api)).toHaveLength(1);
   });
 
-  it("is marked not sent with its reason under the app's own store, and an answered one shows Buddy's answer", async () => {
+  it("is marked not sent with its reason under the app's own store, and an answered one shows Manut's answer", async () => {
     const { shops, rt } = await opened();
     const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
     await store.actions.init();
@@ -368,7 +368,7 @@ describe("while only a kept read of the shop is shown", () => {
 });
 
 describe("a shop the person helps at", () => {
-  it("posts nothing, makes no conversation, lists none and reads none: Buddy's chat is its owner's", async () => {
+  it("posts nothing, makes no conversation, lists none and reads none: Manut's chat is its owner's", async () => {
     const { api, req } = await opened();
     await req("shops.switch", { shop: SHOP_B.id });
     await req("chat.open", { bot: "buddy" });
@@ -401,7 +401,7 @@ describe("a task and a conversation", () => {
     expect(reads()).toBe(1);
   });
 
-  it("says nothing to a task, and removes none: it is the team's work, kept as Buddy's notes", async () => {
+  it("says nothing to a task, and removes none: it is the team's work, kept as Manut's notes", async () => {
     const { api, req } = await opened({ [SHOP_A.id]: { tasks: [workerTaskJson({ id: "worker-task-nam" })] } });
     expect(await refusal(req("chat.send", { bot: "buddy", session: "worker-task-nam", text: "Hello" }))).toEqual({ code: "task_thread", message: t("rt.chat.taskThread") });
     expect(await refusal(req("thread.remove", { bot: "buddy", thread: "worker-task-nam" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
@@ -414,7 +414,7 @@ describe("a task and a conversation", () => {
 });
 
 describe("the shop a chat is of", () => {
-  it("is the one Buddy's main chat was opened for, after the switcher moved; opened again, it is the shop shown", async () => {
+  it("is the one Manut's main chat was opened for, after the switcher moved; opened again, it is the shop shown", async () => {
     const { api, shops, req } = await opened();
     await req("chat.open", { bot: "buddy" });
     await req("shops.switch", { shop: SHOP_C.id });
@@ -794,7 +794,7 @@ describe("what is kept", () => {
     await vi.advanceTimersByTimeAsync(130_000);
     expect(disk.files.size).toBe(1);
     const kept = JSON.stringify(await keptPlain(disk));
-    for (const word of ["Somchai", "Buddy's answer", chatId(1)]) expect(kept, word).not.toContain(word);
+    for (const word of ["Somchai", "Manut's answer", chatId(1)]) expect(kept, word).not.toContain(word);
   });
 
   it("forgets every conversation when the person signs out", async () => {
@@ -813,7 +813,7 @@ describe("reading the API's answers", () => {
   const owner = { id: "m1", from: "owner", text: "Hi", at: "2026-11-27T01:00:00.000Z" };
   const buddy = { id: "m2", from: "buddy", text: "Hello!", at: "2026-11-27T01:00:05.000Z", stopReason: "end_turn" };
 
-  it("takes an exchange only whole, the owner's message then Buddy's", () => {
+  it("takes an exchange only whole, the owner's message then Manut's", () => {
     expect(decodeExchange({ thread, message: owner, answer: buddy, costSatang: 3 })).toEqual({
       thread: { id: chatId(1), title: "Hi", createdAt: Date.parse(thread.createdAt), updatedAt: Date.parse(thread.updatedAt), messageCount: 2 },
       message: { id: "m1", from: "owner", text: "Hi", at: Date.parse(owner.at) },
@@ -851,7 +851,7 @@ describe("reading the API's answers", () => {
     expect(decodeChatThreads({ nothing: [] })).toBeNull();
   });
 
-  it("says Buddy's words as they came, but for an answer refused with nothing said or one cut short", () => {
+  it("says Manut's words as they came, but for an answer refused with nothing said or one cut short", () => {
     expect(answerText({ text: "Hello!", stopReason: "end_turn" })).toBe("Hello!");
     expect(answerText({ text: " ", stopReason: "refusal" })).toBe(t("rt.chat.answerRefused"));
     expect(answerText({ text: "I would rather not.", stopReason: "refusal" })).toBe("I would rather not.");
@@ -861,7 +861,7 @@ describe("reading the API's answers", () => {
 
 // Items 102l-3 and 102l-5: the reach cards' lines are fields of the message, never part of its words (docs/connected-chat.md, C;
 // src/jobs/reachMarks.ts). What the runtime posts, what it refuses first, and how it draws a conversation back from what the API kept.
-describe("Buddy's note and a message sent on (items 102l-3 and 102l-5)", () => {
+describe("Manut's note and a message sent on (items 102l-3 and 102l-5)", () => {
   const note = buddyNote([{ n: 1, title: "Price list for March" }], BUDDY_GRAMMAR);
   const asked = 'I will look.\n\n```manut-read\n{"chat":"1"}\n```';
 
