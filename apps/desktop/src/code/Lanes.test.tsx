@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { emptyLane, noteLane, type LaneRecord } from "./lane";
 import { sessionRowKey, type RowMarks } from "../sidebar/rows";
-import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneRowOf, paneInMain, type LaneRow, type LaneRowInput } from "./Lanes";
+import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneRowOf, paneInMain, planProgress, type LaneRow, type LaneRowInput } from "./Lanes";
 import { LOOK_VIEWS } from "./paneState";
 
 type Ev = { event: string; [k: string]: unknown };
@@ -834,5 +834,30 @@ describe("a lane's row: the dial's level, a failing check and whose plan it is (
     const out = renderToString(createElement(LanesView, { rows: working, now: 100_000, onOpen: vi.fn() }));
     expect(out).toContain("Costs nothing from the AI budget.");
     expect(out.split('data-testid="lane-plan"').length - 1).toBe(1);
+  });
+});
+
+describe("how far a lane Kit is building has got (item 328)", () => {
+  const row = (over: Partial<LaneRowInput> = {}) => laneRowOf(input(over), (ms) => `at ${ms}`);
+  const plan = (...done: boolean[]) => done.map((d) => ({ status: d ? ("completed" as const) : ("pending" as const) }));
+
+  it("is the count of the steps its agent's own list marks done, of all of them", () => {
+    expect(planProgress(plan(true, true, true, false, false))).toEqual({ done: 3, total: 5 });
+    // a step at work is not yet done
+    expect(planProgress([{ status: "completed" }, { status: "in_progress" }, { status: "pending" }])).toEqual({ done: 1, total: 3 });
+    expect(planProgress(plan(false))).toEqual({ done: 0, total: 1 });
+  });
+
+  it("is not known while the agent keeps no list, so nothing claims a number", () => {
+    expect(planProgress(undefined)).toBeNull();
+    expect(planProgress([])).toBeNull();
+  });
+
+  it("is on a lane's row only while it is working, from its turn's list", () => {
+    expect(row({ turn: { status: "Running the tests", startedAt: 1, plan: plan(true, true, true, false, false) } })).toMatchObject({ status: "working", progress: { done: 3, total: 5 } });
+    expect(row({ turn: { status: "Running the tests", startedAt: 1 } })).not.toHaveProperty("progress");
+    // a lane that asks, or one whose turn ended, has no progress, whatever its list said
+    expect(row({ asks: ["Which year?"], turn: { status: "", startedAt: 1, plan: plan(true, false) } })).not.toHaveProperty("progress");
+    expect(row({ turn: null })).not.toHaveProperty("progress");
   });
 });

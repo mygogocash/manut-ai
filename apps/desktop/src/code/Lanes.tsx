@@ -47,6 +47,7 @@ import { isLaneChat, laneOf, useLanesVersion } from "./laneStore";
 import { LOOK_ICON, LOOK_VIEWS, setPaneView, type LookView } from "./paneState";
 import { useLaneAway } from "../windows/displayState";
 import type { Say } from "./command";
+import type { PlanItem } from "../lib/protocol";
 import { useLanePulls, usePullsVersion, type LanePull } from "../tasks/pulls";
 import { asLanePull, chatPullOf, useChatPullsVersion } from "./chatPull";
 import { MoreButton, settledWhy, useRowMenu } from "../sidebar/RowMenu";
@@ -105,6 +106,9 @@ export interface LaneRow {
   since: number | null;
   /** The turn is running the tests. */
   testing: boolean;
+  /** How far a running turn has got through the agent's own todo list (item 328): what the owner's card says as "Building · 3 of 5"
+   *  and draws as its bar. Only while the lane is working and its agent keeps such a list, so a bar never moves without a real step. */
+  progress?: Progress;
   /** The session's own words for how it ended in an error. */
   error: string;
   /** The open pull request made from the lane's branch, when the app has read one (tasks/pulls.ts); set by `useLaneRows`. */
@@ -142,8 +146,8 @@ export interface LaneRowInput {
   /** How many files the lane's chat changed (`changedFiles`), which the line of a Checked lane says ("Edited 3 files and ran 14 tests").
    *  Read only for a lane whose last run passed; none counts as no file. */
   files?: number;
-  /** The chat's running turn, if one runs. */
-  turn: { status: string; startedAt: number } | null;
+  /** The chat's running turn, if one runs, with the agent's own todo list as it last stood (`Turn.plan`), when it keeps one. */
+  turn: { status: string; startedAt: number; plan?: readonly Pick<PlanItem, "status">[] | undefined } | null;
   /** The words of each ask that waits, oldest first. */
   asks: string[];
   /** The shell keeps the files as they were just before the session's last rewind (the turn book's `backs`). */
@@ -152,6 +156,19 @@ export interface LaneRowInput {
   lastMessage?: number;
   /** The sessions store says its last turn ended while the person was not looking and they have not opened the lane since. */
   unseen?: boolean;
+}
+
+/** How many of a todo list's items are done, out of all of them. */
+export interface Progress {
+  done: number;
+  total: number;
+}
+
+/** A running turn's progress through the agent's own todo list (`Turn.plan`): null with no list, or an empty one, since nothing else
+ *  says how far a turn has got and a count made up of anything else would be a guess. */
+export function planProgress(plan: readonly Pick<PlanItem, "status">[] | undefined): Progress | null {
+  if (!plan?.length) return null;
+  return { done: plan.filter((p) => p.status === "completed").length, total: plan.length };
 }
 
 /** The branch a lane works on and the branch it was made from (`lane.base`), while its folder is on that branch: what the lane's
@@ -175,6 +192,8 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
   const status = laneStatus(laneFactsOf(rec, lane, !!turn, i.asks.length));
   // the count the Checked tag says; only a lane that is Checked has one
   const passed = status === "checked" ? passedOf(lane) : undefined;
+  // how far the turn has got, only while it is the lane's state: a lane that asks mid-turn says Needs you and no count
+  const progress = status === "working" ? planProgress(turn?.plan) : null;
   const notLooked = laneMarkOf(status, i.unseen === true).notLooked;
   const lastAt = rec.startedAt !== undefined || i.lastMessage !== undefined ? Math.max(rec.startedAt ?? 0, i.lastMessage ?? 0) : undefined;
   // when the turn ended, as the lane saw it; else the last message's time, which an end the lane never saw (a program that ended) is near
@@ -203,6 +222,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     step: turn?.status ?? "",
     since: turn?.startedAt ?? null,
     testing: testState(lane) === "running",
+    ...(progress ? { progress } : {}),
     error,
     // only a rewind that put the files back has files to bring back: the agent's own rewind of the last message left them
     canBringBack: status === "reverted" && lane.revertedFiles === true && i.canBringBack === true,
@@ -266,7 +286,7 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
         lane,
         // the files the chat changed, which only the line of a lane whose last run passed says: the others do not walk the chat for it
         ...(testState(lane) === "passed" ? { files: changedFiles(app.chats[key]).length } : {}),
-        turn: turn ? { status: turn.status, startedAt: turn.startedAt } : null,
+        turn: turn ? { status: turn.status, startedAt: turn.startedAt, plan: turn.plan } : null,
         // the ask as plain words: its command sits between backticks for a place that draws markdown
         asks: asks.filter((a) => a.bot === key).map((a) => maskSecrets(askText(a.item)).replaceAll("`", "")),
         canBringBack: backs[rec.id] !== undefined,
