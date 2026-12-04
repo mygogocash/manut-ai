@@ -35,6 +35,24 @@ describe("controls.css", () => {
     expect(rings).not.toMatch(/:focus(?!-visible)/);
   });
 
+  // The general rule gives a held button (disabled, busy, or given a reason) the surface back under the pointer. Each
+  // coloured kind must give back its own resting fill over it, or its words sit on the page's colour: a held danger
+  // button showed white on white in light (CodeRabbit on #470).
+  it("keeps a held button's resting fill under the pointer, whatever its kind", () => {
+    for (const [kind, fill] of [
+      ["k-primary", "var(--aui-primary)"],
+      ["k-quiet", "transparent"],
+      ["k-danger", "var(--k-danger)"],
+    ] as const) {
+      const held = selectorsSetting("background", fill).join(",");
+      expect(held, kind).toContain(`.k-btn.${kind}:disabled:hover`);
+      expect(held, kind).toContain(`.k-btn.${kind}[aria-disabled="true"]:hover`);
+    }
+    // and the danger fill it gives back is the resting 88%, not the 80% of the hover
+    const resting = selectorsSetting("--k-danger", "color-mix(in srgb, var(--aui-red) 88%, #000)").join(",");
+    expect(resting).toContain(".k-btn.k-danger:disabled:hover");
+  });
+
   it("draws an unavailable control at 45%, a busy one at its full colour", () => {
     const faded = selectorsSetting("opacity", "0.45").join(",");
     for (const c of [".k-btn:disabled", '.k-btn[aria-disabled="true"]:not([aria-busy="true"])', ".k-chip:disabled", ".k-switch:disabled", ".k-tab:disabled", '.k-mi[aria-disabled="true"]', ".k-seg .ui-mode:disabled"]) {

@@ -98,6 +98,24 @@ test("rings a control for the keyboard only", async ({ page }) => {
   expect(await b.evaluate((e) => [document.activeElement === e, getComputedStyle(e).outlineStyle])).toEqual([true, "solid"]);
 });
 
+// A held button answers no pointer: under it, it keeps the fill, ink and opacity it has at rest, so its words never sit
+// on the page's colour (a held danger button showed white on white in light, CodeRabbit on #470).
+test("keeps a held button's look under the pointer, disabled or busy, in every kind", async ({ page }) => {
+  await page.goto("/e2e/kit.html?theme=light");
+  for (const row of ["Primary button", "Secondary button", "Quiet button", "Danger button"]) {
+    for (const state of ["disabled", "loading"]) {
+      const b = cell(page, row, state).locator("button");
+      const look = () => b.evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color, getComputedStyle(e).opacity]);
+      const rest = await look();
+      await b.hover({ force: true });
+      // two frames for the pointer to land, then every move on the button (the Hover fade) runs to its end
+      await b.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await b.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+      expect(await look(), `${row}, ${state}`).toEqual(rest);
+    }
+  }
+});
+
 test("keeps a toast 4 seconds and one with Undo 8, and stops a toast's time while the pointer is on it", async ({ page }) => {
   await page.clock.install();
   await page.goto("/e2e/kit.html");
