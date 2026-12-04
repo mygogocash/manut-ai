@@ -29,6 +29,14 @@ export type NewStep =
   | { at: "ask"; made: NewProjectMade; ask: RepoAsk; busy: boolean; why: string | null }
   | { at: "done"; made: NewProjectMade; done: ReviewDone };
 
+/** Whether the panel is in the middle of something it cannot be taken away from without losing it (CodeRabbit on #476): GitHub's ask is
+ *  opening, since the request's id is known only once the shell has answered and a panel that goes before then has nothing to take back,
+ *  so the ask is left open with nobody to answer it; or an answer to the ask is settling, since a Yes runs `gh repo create` once and its
+ *  result is shown in this panel and nowhere else. An ask waiting for the person is not held: its id is kept, and a panel that goes
+ *  withdraws it on both sides (`drop`). Nor is the folder being made on this Mac: that writes only here, and the page lists the project
+ *  whichever view is up. The Code page holds its switch of views while this is so, since the Simple view draws no New project. */
+export const cannotStop = (s: NewStep): boolean => (s.at === "repo" || s.at === "ask") && s.busy;
+
 /** The codes New project has words of its own for; the rest are the asks' (Review.tsx `whyWords`), or the line itself, masked. */
 const OWN = ["bad_path", "outside_home", "not_empty", "not_a_folder", "link", "no_home", "unreadable", "bad_repo_name", "has_origin", "not_a_repository"] as const;
 
@@ -260,10 +268,13 @@ export interface NewProjectProps {
   onClose: () => void;
   /** The shell made the project: the page lists it (the Code page passes SessionsSection's `listFolder`). */
   onMade: (folder: string) => void;
+  /** Told true when the panel `cannotStop`, so the page can hold what would take it away (its switch of views), and told false again when
+   *  that is over or the panel is gone. */
+  onHold?: (holding: boolean) => void;
 }
 
 /** New project's panel: closed until `open`, then the folder, what was made, and Make it on GitHub too through its ask. */
-export function NewProject({ host, home: given, open, onClose, onMade }: NewProjectProps) {
+export function NewProject({ host, home: given, open, onClose, onMade, onHold }: NewProjectProps) {
   const [step, setStep] = useState<NewStep>({ at: "closed" });
   const asked = useRef<string | null>(null);
   // the home folder, as the sessions know it, else asked of the host once (the sessions read it only once an agent list is read)
@@ -296,6 +307,14 @@ export function NewProject({ host, home: given, open, onClose, onMade }: NewProj
       setStep({ at: "closed" });
     }
   }, [open, home, drop]);
+  // The page holds what would take this panel away for as long as it cannot safely go. One effect says so and lets go: its cleanup runs
+  // when the hold ends and when the panel is gone, so a panel that is taken away by some other way never leaves the page held.
+  const holding = cannotStop(step);
+  useEffect(() => {
+    if (!holding) return;
+    onHold?.(true);
+    return () => onHold?.(false);
+  }, [holding, onHold]);
 
   if (!host.projectNew) return null;
 

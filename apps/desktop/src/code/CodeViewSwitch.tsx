@@ -16,6 +16,13 @@
 // a switch draws a new box, and the box's chat field takes the focus as it is drawn (Composer.tsx `autoFocus`). So the change is drawn at
 // once (`flushSync`) and the focus is then put back on the option chosen: always after an arrow, and after a press when the press had
 // put the focus on the option (a browser that does not focus a pressed button leaves the focus where it was).
+//
+// The page can hold the switch (`why`, CodeRabbit on #476). The Simple view draws no New project, so a change of view takes that panel
+// away, and it cannot safely go while its GitHub ask is opening (the request's id is not known yet, so nothing could take it back) or an
+// answer to it is settling (a Yes runs once, and its result is shown in that panel only). A held switch says why the way the kit's controls
+// do (`why` on packages/ui-kit's Button, which these options are not: they are the segmented control's): each option stays in the tab
+// order and is marked aria-disabled, the reason is its tooltip and, from beside the group, its description, and a press or a key chooses
+// nothing and moves nothing. The kit's stylesheet draws a held option as a disabled one (controls.css `.k-seg .ui-mode`).
 import { flushSync } from "react-dom";
 import { t, type Key } from "../i18n";
 import { setCodeView, useCodeView, type CodeView } from "./codeView";
@@ -37,8 +44,13 @@ export function stepTo(i: number, n: number, e: { key: string; altKey?: boolean;
   return step === undefined ? -1 : (i + step + n) % n;
 }
 
-/** The switch drawn from the view it shows. No store: a test draws it as it is and presses it. */
-export function CodeViewSwitchView({ view, onPick }: { view: CodeView; onPick: (view: CodeView) => void }) {
+/** The id the options of a held switch are described by. The page draws one switch, so one id is enough, and the view stays a plain
+ *  function of its props with no hook, which a test draws as it is. */
+const HOLD_ID = "code-view-hold";
+
+/** The switch drawn from the view it shows, held for `why` when there is one. No store: a test draws it as it is and presses it. */
+export function CodeViewSwitchView({ view, onPick, why }: { view: CodeView; onPick: (view: CodeView) => void; why?: string | undefined }) {
+  const held = why !== undefined;
   return (
     <div className="ui-modes k-seg" role="radiogroup" aria-label={t("room.view")} data-testid="code-view-switch" data-view={view}>
       {OPTIONS.map((o, i) => {
@@ -50,10 +62,13 @@ export function CodeViewSwitchView({ view, onPick }: { view: CodeView; onPick: (
             role="radio"
             className="ui-mode"
             aria-checked={on}
+            // never the browser's own `disabled`, which would take the option the person is on out of the tab order
+            aria-disabled={held || undefined}
+            aria-describedby={held ? HOLD_ID : undefined}
             tabIndex={on ? 0 : -1}
-            title={t(o.tip)}
+            title={why ?? t(o.tip)}
             onClick={(e) => {
-              if (on) return;
+              if (on || held) return;
               const button = e.currentTarget;
               const kept = typeof document !== "undefined" && document.activeElement === button;
               flushSync(() => onPick(o.view));
@@ -63,8 +78,9 @@ export function CodeViewSwitchView({ view, onPick }: { view: CodeView; onPick: (
               const to = stepTo(i, OPTIONS.length, e);
               if (to < 0) return;
               e.preventDefault();
-              // Home on the first and End on the last: the focus is there and the view is chosen already
-              if (to === i) return;
+              // Home on the first and End on the last: the focus is there and the view is chosen already. A held switch chooses nothing
+              // and moves nothing, but the keys stay its own, so an arrow does not scroll the page under it.
+              if (to === i || held) return;
               const next = OPTIONS[to]!;
               const group = e.currentTarget.parentElement;
               flushSync(() => onPick(next.view));
@@ -77,11 +93,18 @@ export function CodeViewSwitchView({ view, onPick }: { view: CodeView; onPick: (
           </button>
         );
       })}
+      {/* read as the options' description, from beside them: inside an option it would be read as part of its name too */}
+      {held && (
+        <span id={HOLD_ID} className="k-vh">
+          {why}
+        </span>
+      )}
     </div>
   );
 }
 
-/** The switch on the Code page, following the choice wherever it is made. */
-export function CodeViewSwitch() {
-  return <CodeViewSwitchView view={useCodeView()} onPick={setCodeView} />;
+/** The switch on the Code page, following the choice wherever it is made. `why` holds it: the page gives one while a panel that a change
+ *  of view would take away cannot safely go. */
+export function CodeViewSwitch({ why }: { why?: string | undefined }) {
+  return <CodeViewSwitchView view={useCodeView()} onPick={setCodeView} why={why} />;
 }

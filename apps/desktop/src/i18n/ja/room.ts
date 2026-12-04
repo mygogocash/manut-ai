@@ -6,6 +6,7 @@ export const room: Record<keyof typeof en, string> = {
   "room.view.developer": "開発者",
   "room.view.simpleTip": "Kitの作業をわかりやすい言葉で表示します。作っているものごとにボタンは1つです。",
   "room.view.developerTip": "レーンのブランチとチェック、Diff、ターミナル、プレビューを表示します。",
+  "room.view.hold": "新しいプロジェクトは GitHub での作業中です。終わってから表示を切り替えられます。",
   "room.state.building": "作成中",
   "room.state.needs": "確認待ち",
   "room.state.ready": "確認できます",

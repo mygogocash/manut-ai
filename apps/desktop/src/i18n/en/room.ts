@@ -5,6 +5,8 @@ export const room = {
   "room.view.developer": "Developer",
   "room.view.simpleTip": "Kit's work in plain words, with one button for each thing being made.",
   "room.view.developerTip": "The lanes with their branches and checks, the Diff, the terminals and the preview.",
+  // Why the switch waits: New project is in the middle of its GitHub step, which the Simple view does not draw, so a change now would lose it
+  "room.view.hold": "New project is still working with GitHub. You can change the view when it is done.",
   // A card of Kit's work in the Simple view: the lane's one mark in an owner's words, one sentence and one button ("The owner's lane: one button")
   "room.state.building": "Building",
   "room.state.needs": "Needs you",

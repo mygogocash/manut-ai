@@ -69,6 +69,9 @@ export function CodePage() {
   const closeMenu = useCallback(() => setMenu(null), []);
   const { list, home } = useSessions();
   const [making, setMaking] = useState(false);
+  // New project's GitHub step cannot safely go while its ask is opening or an answer to it is settling (NewProject.tsx `cannotStop`), and
+  // the Simple view draws no New project, so the switch of views waits for it and says why (CodeRabbit on #476)
+  const [holding, setHolding] = useState(false);
   const host = getHost();
   // New project makes a folder and a repository: the developer's, so neither its button nor its panel is drawn for the owner
   const offerNew = !owner && SESSIONS_ENTRY && !!host.projectNew;
@@ -95,7 +98,7 @@ export function CodePage() {
       acts={
         offerSwitch ? (
           <>
-            <CodeViewSwitch />
+            <CodeViewSwitch why={holding ? t("room.view.hold") : undefined} />
             {offerNew && (
               <Button aria-expanded={making} onClick={() => setMaking((v) => !v)} title={t("proj.newTip")} testId="np-open">
                 {t("proj.new")}
@@ -110,7 +113,7 @@ export function CodePage() {
         {SESSIONS_ENTRY && !online && <RoomOffline />}
         {/* a terminal helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
         {!owner && <HelperCard />}
-        {offerNew && <NewProject host={host} home={home} open={making} onClose={() => setMaking(false)} onMade={listFolder} />}
+        {offerNew && <NewProject host={host} home={home} open={making} onClose={() => setMaking(false)} onMade={listFolder} onHold={setHolding} />}
         {SESSIONS_ENTRY &&
           (firstVisit ? (
             <CodePreferences visit />

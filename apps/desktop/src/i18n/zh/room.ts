@@ -6,6 +6,7 @@ export const room: Record<keyof typeof en, string> = {
   "room.view.developer": "开发者",
   "room.view.simpleTip": "用简单的话显示 Kit 的工作，每样在做的东西只有一个按钮。",
   "room.view.developerTip": "显示泳道的分支和检查、Diff、终端和预览。",
+  "room.view.hold": "新建项目仍在处理 GitHub 上的步骤。完成后即可切换视图。",
   "room.state.building": "制作中",
   "room.state.needs": "待你处理",
   "room.state.ready": "可以查看了",
