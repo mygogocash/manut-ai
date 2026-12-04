@@ -137,7 +137,9 @@ test("shortcuts: Mod+2 opens the second bot, Mod+K opens the palette, Mod+. togg
   // the keys are on Settings' Shortcuts page (item 99), each of New chat's two keys its own
   await shortcutsPage(page);
   await expect(page.getByTestId("shortcuts-page")).toContainText(mac ? "⌘K" : "Ctrl+K");
-  await expect(page.getByTestId("keys-new-session").getByTestId("keys-now")).toHaveText(mac ? ["⌘N", "⌘T"] : ["Ctrl+N"]);
+  // item 301: ⌘N is a new chat with Buddy and ⌘⇧N a new session (the Code page's), with no ⌘T
+  await expect(page.getByTestId("keys-new-chat").getByTestId("keys-now")).toHaveText(mac ? ["⌘N", "⇧⌘O"] : ["Ctrl+N", "Ctrl+Shift+O"]);
+  await expect(page.getByTestId("keys-new-session").getByTestId("keys-now")).toHaveText(mac ? ["⇧⌘N"] : ["Ctrl+Shift+N"]);
   // no Ctrl+T new-tab key off macOS (Ctrl+Tab, the pane step, is another key)
   if (!mac) await expect(page.getByTestId("shortcuts-page")).not.toContainText(/Ctrl\+T(?![a-z])/);
   await page.keyboard.press(`${key}+,`);
