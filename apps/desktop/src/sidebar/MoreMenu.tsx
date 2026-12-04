@@ -17,13 +17,14 @@ const WORDS: Record<MoreEntry, Key> = {
 };
 
 /** Each entry's drawing: Artifacts and Customize keep the ones their pages' empty states use (menuIcons.tsx), Activity the clock
- *  History's activity log had, Automations the turning arrow, Machines a laptop. */
+ *  History's activity log had, Automations the turning arrow, Machines the drive its entry in Settings' list has (settings/pages.ts),
+ *  since both open the one page. */
 export const MORE_ICON: Record<MoreEntry, IconName> = {
   artifacts: "panels",
   customize: "sliders",
   activity: "clock",
   automations: "rotate-cw",
-  machines: "laptop",
+  machines: "hard-drive",
 };
 
 export interface MoreMenuProps {

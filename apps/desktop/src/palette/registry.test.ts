@@ -329,10 +329,12 @@ describe("the list for what is typed", () => {
   });
   const chat = (n: number) => ({ id: `chat:${n}`, label: `Refund ${n}`, hint: "Nam", run: spy(`chat${n}`) });
 
-  it("is short with nothing typed: the menu's pages and what can be done, no Settings pages and no chats", () => {
+  it("is short with nothing typed: the newest chats (item 323), the menu's pages and what can be done, no Settings pages", () => {
     const groups = buildGroups(ctx(), "", [chat(1)]);
-    expect(groups.map((g) => g.key)).toEqual(["go", "do"]);
-    expect(groups[0].rows.every((r) => !r.id.startsWith("go:settings:"))).toBe(true);
+    expect(groups.map((g) => g.key)).toEqual(["recent", "go", "do"]);
+    expect(groups.find((g) => g.key === "go")!.rows.every((r) => !r.id.startsWith("go:settings:"))).toBe(true);
+    // no chat yet: no Recent
+    expect(buildGroups(ctx(), "", []).map((g) => g.key)).toEqual(["go", "do"]);
   });
 
   it("ranks every kind together, then offers History, and finds by the words shown", () => {

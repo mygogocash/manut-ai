@@ -7,7 +7,8 @@ import { forgetKeys } from "../app/keys";
 import { setLang } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { AccountMenu, type AccountMenuProps } from "./AccountMenu";
-import { MoreMenu } from "./MoreMenu";
+import { MORE_ICON, MoreMenu } from "./MoreMenu";
+import { PAGES } from "../settings/pages";
 import { startAt } from "./SidePop";
 import { WorkspaceMenu, workspaceInitial } from "./WorkspaceMenu";
 
@@ -85,6 +86,10 @@ describe("More", () => {
     setLang("en");
     const html = renderToString(<MoreMenu helper={false} lit current="automations" onOpen={noop} startOpen />);
     expect([...html.matchAll(/aria-current="page" data-testid="([^"]+)"/g)].map((m) => m[1])).toEqual(["menu-more", "menu-automations"]);
+  });
+
+  it("draws Machines as Settings' list draws the page both open", () => {
+    expect(MORE_ICON.machines).toBe(PAGES.find((p) => p.id === "machines")!.icon);
   });
 
   it("has words in every language, Machines kept as Settings names it", () => {
