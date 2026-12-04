@@ -3,7 +3,7 @@
 // and `GET /v1/team/face`, for the shop the person owns and the shop viewed. A fake of the API answers as apps/api does (a name masked and
 // kept, a face kept under a revision that moves, the team in `GET /v1/routines` carrying `names` and `faceRevs` and never a picture).
 // Each is checked for what it sends and with whose session, what is refused here with nothing sent (a long or broken name, a picture that
-// is no PNG, JPEG or WebP label or is too large, Buddy), every refusal the API gives and the words it is said in, that a face is read
+// is no PNG, JPEG or WebP label or is too large, Manut), every refusal the API gives and the words it is said in, that a face is read
 // once per revision, and that a helper's shop has no team to change.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
@@ -180,7 +180,7 @@ describe("a member's name", () => {
     expect((await botOf(req, "nam"))?.display_name).toBe("Mook");
     // The screens are told the team moved, and the read that followed holds the same name.
     expect(events.some((e) => e.event === "bots.update")).toBe(true);
-    expect((await req("bots.list")).bots.map((b: { display_name: string }) => b.display_name)).toEqual(["Buddy", "Mook", "Pim", "Ton"]);
+    expect((await req("bots.list")).bots.map((b: { display_name: string }) => b.display_name)).toEqual(["Manut", "Mook", "Pim", "Ton"]);
 
     await settled();
     expect(await req("bots.rename", { bot: "nam", name: "" })).toEqual({ display_name: "Nam" });
@@ -195,14 +195,14 @@ describe("a member's name", () => {
     expect((await botOf(req, "pim"))?.display_name).toBe("Pim ••••");
   });
 
-  it("refuses a long name, a broken one and Buddy here, in words, with nothing sent", async () => {
+  it("refuses a long name, a broken one and Manut here, in words, with nothing sent", async () => {
     const { api, req } = await opened();
     expect(await refusal(req("bots.rename", { bot: "nam", name: "x".repeat(65) }))).toMatchObject({ code: "name_too_long", message: t("rt.name.tooLong", { max: 64 }) });
     expect(await refusal(req("bots.rename", { bot: "nam", name: "a\nb" }))).toMatchObject({ code: "name_not_one_line", message: t("rt.name.oneLine") });
     expect(await refusal(req("bots.rename", { bot: "buddy", name: "Bud" }))).toMatchObject({ code: "buddy_keeps", message: t("rt.face.buddyKeeps") });
     expect(await refusal(req("bots.rename", { bot: "zed", name: "Zed" }))).toMatchObject({ code: "unknown_bot" });
     expect(sent(api)).toEqual([]);
-    expect((await botOf(req, "buddy"))?.display_name).toBe("Buddy");
+    expect((await botOf(req, "buddy"))?.display_name).toBe("Manut");
   });
 
   it("says the API's refusal in words, and a change that got no reply is never sent again", async () => {
@@ -275,7 +275,7 @@ describe("a member's face", () => {
     expect(await req("bots.avatar", { bot: "nam" })).toEqual({ rev: 5, data: PNG });
   });
 
-  it("refuses an SVG, a picture too large, a label that is none, and Buddy here, with nothing sent", async () => {
+  it("refuses an SVG, a picture too large, a label that is none, and Manut here, with nothing sent", async () => {
     const { api, req } = await opened();
     expect(await refusal(req("bots.set_avatar", { bot: "nam", data: SVG }))).toMatchObject({ code: "invalid_face", message: "Use a PNG, JPEG or WebP picture." });
     expect(await refusal(req("bots.set_avatar", { bot: "nam", data: "not a picture" }))).toMatchObject({ code: "invalid_face" });

@@ -15,12 +15,12 @@
   border: 1px solid var(--line);
   border-radius: var(--r);
   box-shadow: var(--pop-shadow);
-  font: 12px var(--font);
+  font: var(--fs-12) var(--font);
   color: var(--ink);
 }
 .tpaste-t {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .tpaste-h {
   color: var(--muted);
@@ -32,7 +32,7 @@
   overflow: hidden;
   background: var(--raise);
   border-radius: var(--r-sm);
-  font: 12px/1.5 var(--mono);
+  font: var(--fs-12)/1.5 var(--mono);
   color: var(--body);
   white-space: pre;
   text-overflow: ellipsis;
@@ -51,7 +51,7 @@
   padding: 0 10px;
   border-radius: var(--r-sm);
   border: 1px solid var(--line);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--ink);
 }
 .tpaste-b:hover {

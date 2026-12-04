@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import "./mission.css";
 import { t } from "../i18n";
+import { memberName } from "../lib/lead";
 import type { JobRow, OlderState } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { stageTag, whenText } from "./job";
@@ -117,5 +118,5 @@ export function useJobs(): JobRow[] {
 export function MemberWork({ bot }: { bot: string }) {
   const s = useStore();
   const jobs = useJobs();
-  return <MemberWorkView rows={recentRows(jobs, { nameOf: (b) => s.bots.find((x) => x.name === b)?.display_name ?? b, nowMs: Date.now(), open: (id) => s.openJob(id), bot })} />;
+  return <MemberWorkView rows={recentRows(jobs, { nameOf: (b) => memberName(s.bots, b), nowMs: Date.now(), open: (id) => s.openJob(id), bot })} />;
 }

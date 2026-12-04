@@ -11,7 +11,13 @@ export function ConfirmDialog({ title, testId, onCancel, children, buttons, foot
   const box = useRef<HTMLDivElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    // The caller unmounts this dialog on every way out (a button, Esc, a click on the veil), so the one place that sees them all is
+    // this cleanup: the focus goes back to what held it before the dialog opened, so a keyboard user is not dropped at the page's top.
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     primary.current?.focus();
+    return () => {
+      if (before?.isConnected) before.focus();
+    };
   }, []);
   const cancel = useRef(onCancel);
   cancel.current = onCancel;

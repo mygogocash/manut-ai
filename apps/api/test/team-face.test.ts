@@ -19,7 +19,7 @@ import {
 // A member's name and face from the owner's own session (item 238h, docs/connected-writes.md, 6), through the real Worker and
 // objects in workerd: `POST /v1/team/name`, `POST /v1/team/face`, `GET /v1/team/face`, and `names` and `faceRevs` in the team
 // of `GET /v1/routines`. A face is checked by its first bytes (never SVG, never what its label says) and its size, a name is
-// one masked line, Buddy has neither to change, a helper and a person's own sign-in reach none of it, and the log names the
+// one masked line, Manut has neither to change, a helper and a person's own sign-in reach none of it, and the log names the
 // member, never the name or the picture. The global fetch answers 599 to everything, so a route that sent anything would show.
 
 const enc = encodeURIComponent;
@@ -116,7 +116,7 @@ describe("a member's name", () => {
     await refused("nam", 7);
     await refused("nam", null);
     expect((await nameAs(owner.headers, "nam", "ก".repeat(64))).status).toBe(200);
-    // Buddy and anyone who is not a member are refused the same way: the app's words name Buddy everywhere.
+    // Manut and anyone who is not a member are refused the same way: the app's words name Manut everywhere.
     await refused("buddy", "Bud");
     await refused("zed", "Zed");
     await refused(undefined, "Zed");

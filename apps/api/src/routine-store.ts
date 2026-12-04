@@ -25,6 +25,7 @@
 /// Only the Worker reaches these paths, and writes also need its `x-routines` header, the same defence in depth as
 /// `x-memory` and `x-pilot`.
 
+import { grantAllowance, revokeAllowance, type StandingAllowance } from "@manut/approval-core";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
 import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audit-log";
@@ -32,6 +33,9 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { rememberWithin } from "./memory-store";
 import { checkFace, cleanName, MAX_FACE_BODY_BYTES } from "./team-face";
+import { OWNER_SESSION } from "./people";
+import { shopSessionWorks } from "./people-store";
+import { memberRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
 import type { WorkerMember } from "./workers";
 
@@ -42,6 +46,8 @@ export const MAX_ROUTINES = 50;
 /// Runs kept per routine. The list shows the newest; the audit log keeps every run's outcome for longer.
 const RUNS_KEPT = 30;
 const MEMBERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
+/// The name each member goes by, as the removal approval names the member the owner was asked about.
+const MEMBER_NAMES: Readonly<Record<WorkerMember, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
 /// Ids this backend mints for routines (`rt-` and a sortable id): no colon, so one routine's run keys never share a
 /// prefix with another's.
 export const ROUTINE_ID = /^rt-[0-9a-z-]{1,64}$/;
@@ -65,13 +71,26 @@ export type StoredRoutine = {
   createdAt: string;
   /// The shop template it came from, when it did.
   template?: string;
+  /// The owner's standing allowance on this routine (approval-core's allowance.ts, item 237j): night replies about an
+  /// order's status may go out without asking, under approval-core's rules. Absent until the owner turns it on, so every
+  /// routine, a template's included, starts without one. A revoked one stays here with its `revokedAt` until the owner
+  /// turns it on again, so the routine's own record says when it stopped; the audit log keeps every change. It goes with
+  /// the routine when the routine is removed.
+  allowance?: StandingAllowance;
 };
+
+/// The allowance on a routine that still holds: one the owner granted and has not taken back. Null otherwise.
+export function activeAllowance(routine: StoredRoutine): StandingAllowance | null {
+  return routine.allowance !== undefined && routine.allowance.revokedAt === undefined ? routine.allowance : null;
+}
 
 export type Team = {
   paused: boolean;
   /// When everyone was paused; null while nobody is.
   since: string | null;
-  /// The members a shop template turned on; null for a shop with no template, where every worker is on.
+  /// The members on, in the roster's order. Null for a shop kept from before members were chosen, where every worker is
+  /// on and stays on (item 237e: a shop that already has its members keeps them). A shop its owner makes starts with an
+  /// empty list, and the owner adds each member from its template (`/routines/team/add`).
   members: WorkerMember[] | null;
   /// The display names the owner gave members (item 238h). Display only: no prompt reads one.
   names?: Partial<Record<WorkerMember, string>>;
@@ -177,16 +196,25 @@ export function templateSetupOf(body: Record<string, unknown>): TemplateSetup | 
 }
 
 /// What a new shop starts with when it is made from a template: the setup and nothing else. Null when the setup holds more
-/// routines than a shop keeps.
-export function newShopState(setup: TemplateSetup): RoutineState | null {
+/// routines than a shop keeps. `ownerMade`: the shop's owner is making it in the app, and then no member is made for them
+/// (the owner, 4 Dec 2026: "ok for agent just make it as template to let user spawn so not prebuilt for them"); the
+/// template's members are only the ones the app suggests, and the owner adds each.
+export function newShopState(setup: TemplateSetup | null, ownerMade: boolean): RoutineState | null {
+  if (!setup) return ownerMade ? { ...emptyState(), team: { ...emptyState().team, members: [] } } : null;
   if (setup.routines.length > MAX_ROUTINES) return null;
-  return { team: { ...emptyState().team, members: [...setup.members] }, routines: [...setup.routines],
+  return { team: { ...emptyState().team, members: ownerMade ? [] : [...setup.members] }, routines: [...setup.routines],
     questions: setup.questions };
 }
 
-/// Whether a member is on: every worker is on until a shop template says which are.
+/// Whether a member is on: every worker is on in a shop kept from before members were chosen (`members` null).
 export function memberOn(team: Team, member: WorkerMember): boolean {
   return team.members === null || team.members.includes(member);
+}
+
+/// The members on after `member` joins or leaves, in the roster's order. A shop whose `members` is null has every worker on.
+function membersWith(team: Team, member: WorkerMember, on: boolean): WorkerMember[] {
+  const now = team.members ?? MEMBERS;
+  return MEMBERS.filter((one) => (one === member ? on : now.includes(one)));
 }
 
 function isMember(value: unknown): value is WorkerMember {
@@ -238,6 +266,14 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
       return json({ runs: [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run) });
     }
+    // The allowance on one routine that holds at this instant, or null (item 237j). The task object reads it here inside
+    // a night reply's settle, so an owner's Turn off that this object has written stops any settle that reads after it.
+    if (route === "GET /routines/allowance") {
+      const routineId = url.searchParams.get("routineId") ?? "";
+      if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
+      const routine = readState(kv, tenant).routines.find((candidate) => candidate.id === routineId);
+      return json({ allowance: routine ? activeAllowance(routine) : null });
+    }
     if (route === "GET /routines/export") {
       const faces = [...kv.list<string>({ prefix: keys.allFaces(tenant) })].map(([key, data]) =>
         ({ member: key.slice(keys.allFaces(tenant).length), data }));
@@ -288,6 +324,18 @@ function changeRoutine(action: "routine.paused" | "routine.resumed", change: (ro
   };
 }
 
+/// A removal step for the owner the Worker named: the shop's own owner session, or a linked owner whose session still works,
+/// checked inside the same transaction as the approval or the removal, so a session ended in between cannot slip through
+/// (as memory-store.ts and artifact-store.ts check theirs).
+function withOwner(kv: SyncKvStorage, tenant: string, body: Record<string, unknown>,
+  step: (owner: string, now: number) => Answer): Answer {
+  if (typeof body.owner !== "string") return refuse(400, "invalid_request");
+  const now = Date.now();
+  if (body.owner !== OWNER_SESSION && (typeof body.ownerSessionHash !== "string" ||
+      !shopSessionWorks(kv, tenant, body.ownerSessionHash, now))) return refuse(403, "approval_owner_mismatch");
+  return step(body.owner, now);
+}
+
 /// Deletes a routine's runs beyond the newest `RUNS_KEPT`, oldest first.
 function pruneRuns(kv: SyncKvStorage, tenant: string, routineId: string): void {
   const all = [...kv.list({ prefix: keys.runs(tenant, routineId) })].map(([key]) => key);
@@ -310,6 +358,53 @@ const WRITES: Readonly<Record<string, Write>> = {
 
   "POST /routines/pause": changeRoutine("routine.paused", (routine) => routine.paused ? routine : { ...routine, paused: true }),
   "POST /routines/resume": changeRoutine("routine.resumed", (routine) => routine.paused ? { ...routine, paused: false } : routine),
+
+  /// `{ routineId, role, grantedBy, nowMs }`: the owner turns on night order-status replies without asking on one reply
+  /// routine (item 237j). approval-core's `grantAllowance` decides it, so a helper (`role`), a routine that does not reply
+  /// and a window that does not cross midnight are refused here too, whatever the Worker checked. One already on answers
+  /// the routine as it is, so a second press writes and logs nothing.
+  "POST /routines/allowance/grant": (kv, tenant, body, actor) => {
+    const { routineId, role, grantedBy, nowMs } = body;
+    if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || (role !== "owner" && role !== "helper") ||
+        typeof grantedBy !== "string" || !isTime(nowMs)) {
+      return refuse(400, "invalid_request");
+    }
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === routineId);
+    const before = state.routines[index];
+    if (!before) return refuse(404, "not_found");
+    if (activeAllowance(before)) return changed(kv, tenant, state, before);
+    const granted = grantAllowance({ id: `alw-${crypto.randomUUID()}`, routine: before, role, grantedBy, now: nowMs });
+    if (!granted.ok) {
+      return granted.refused === "not_permitted" ? refuse(403, "owner_only")
+        : granted.refused === "invalid" ? refuse(400, "invalid_request") : refuse(409, granted.refused);
+    }
+    const after: StoredRoutine = { ...before, allowance: granted.allowance };
+    state.routines[index] = after;
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "allowance.granted",
+      subject: { routineId, allowanceId: granted.allowance.id }, outcome: "ok" });
+    return changed(kv, tenant, state, after);
+  },
+
+  /// `{ routineId, nowMs }`: the owner turns it off. It stops at that instant (approval-core's `revokeAllowance`); a routine
+  /// with none on answers as it is, and nothing is written or logged.
+  "POST /routines/allowance/revoke": (kv, tenant, body, actor) => {
+    const { routineId, nowMs } = body;
+    if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(nowMs)) return refuse(400, "invalid_request");
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === routineId);
+    const before = state.routines[index];
+    if (!before) return refuse(404, "not_found");
+    const allowance = activeAllowance(before);
+    if (!allowance) return changed(kv, tenant, state, before);
+    const after: StoredRoutine = { ...before, allowance: revokeAllowance(allowance, nowMs) };
+    state.routines[index] = after;
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "allowance.revoked", subject: { routineId, allowanceId: allowance.id },
+      outcome: "ok" });
+    return changed(kv, tenant, state, after);
+  },
 
   /// `{ routineId }`: the routine and its runs go. The audit log keeps how each run ended.
   "POST /routines/remove": (kv, tenant, body, actor) => {
@@ -378,10 +473,58 @@ const WRITES: Readonly<Record<string, Write>> = {
     audit(kv, tenant, actor, { action: "team.face_changed", subject: { memberId: member }, outcome: "ok" });
     return ok({ member, faceRev: faceRevs[member] ?? null });
   },
-
-  /// `{ template, members, routines, questions }`: a shop template's setup, once per shop. The members it turns on,
-  /// its routines (each paused) and its first-week questions, in one write with one entry for the template and one
   /// for each routine. A new shop's setup does not come this way: it is in the write that makes the shop (pilot-store.ts).
+  /// `{ member }`: the owner adds a member to the team from its template (item 237e). A member already on is refused
+  /// `already_on`, so a second press changes nothing and writes no second entry. The member's routines, if it had any
+  /// before it was removed, run again from their next instant, as a member's routines always have while it is on.
+  "POST /routines/team/add": (kv, tenant, body, actor) => {
+    if (!isMember(body.member)) return refuse(400, "invalid_request");
+    const member = body.member;
+    const state = readState(kv, tenant);
+    if (memberOn(state.team, member)) return refuse(409, "already_on");
+    state.team = { ...state.team, members: membersWith(state.team, member, true) };
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "team.member_added", subject: { memberId: member }, outcome: "ok" });
+    return ok({ team: state.team });
+  },
+
+  /// `{ member, shopName, owner, ownerSessionHash? }`: opens the shared removal approval that names the exact member.
+  "POST /routines/team/removal": (kv, tenant, body) => withOwner(kv, tenant, body, (owner, now) => {
+    if (!isMember(body.member) || typeof body.shopName !== "string") return refuse(400, "invalid_request");
+    if (!memberOn(readState(kv, tenant).team, body.member)) return refuse(404, "not_on_team");
+    return memberRemoval.open(kv, owner, { tenant, shopName: body.shopName, memberId: body.member,
+      name: MEMBER_NAMES[body.member] }, now);
+  }),
+
+  /// `{ approval, seenRevision, approve, owner, ownerSessionHash? }`: the owner's yes or no, settled once.
+  "POST /routines/team/removal/decision": (kv, tenant, body) => withOwner(kv, tenant, body, (owner, now) => {
+    if (typeof body.approval !== "string" || typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision)) {
+      return refuse(400, "invalid_request");
+    }
+    return memberRemoval.decide(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, now);
+  }),
+
+  /// `{ member, approval, owner, ownerSessionHash? }`: the member leaves the team, only with a yes for exactly this member,
+  /// and the yes is consumed in the same write, so it removes once. Nothing of the member's is deleted: its routines stay
+  /// and skip their runs as `member_off` until the owner adds it again, and its past work stays where it is.
+  "POST /routines/team/remove": (kv, tenant, body, actor) => withOwner(kv, tenant, body, (owner, now) => {
+    if (!isMember(body.member) || typeof body.approval !== "string") return refuse(400, "invalid_request");
+    const member = body.member;
+    const permission = memberRemoval.permission(kv, tenant, owner, member, body.approval, now);
+    if (!permission.ok) return permission.answer;
+    const state = readState(kv, tenant);
+    if (!memberOn(state.team, member)) return refuse(404, "not_on_team");
+    kv.put(memberRemoval.key(tenant, body.approval), memberRemoval.consumed(permission.stored, now));
+    state.team = { ...state.team, members: membersWith(state.team, member, false) };
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "team.member_removed", subject: { memberId: member }, outcome: "ok" });
+    return ok({ team: state.team });
+  }),
+
+  /// `{ template, members, routines, questions }`: a shop template's setup, once per shop. Its routines (each paused) and
+  /// its first-week questions, in one write with one entry for the template and one for each routine. The shop's members
+  /// stay as they are: a shop that already has its members keeps them (item 237e), and a member is added only by the
+  /// owner. A new shop's setup does not come this way: it is in the write that makes the shop (pilot-store.ts).
   "POST /routines/template": (kv, tenant, body, actor) => {
     const setup = templateSetupOf(body);
     if (!setup) return refuse(400, "invalid_request");
@@ -391,7 +534,7 @@ const WRITES: Readonly<Record<string, Write>> = {
     }
     if (state.routines.length + setup.routines.length > MAX_ROUTINES) return refuse(409, "full");
     const next: RoutineState = {
-      team: { ...state.team, members: [...setup.members] },
+      team: state.team,
       routines: [...state.routines, ...setup.routines],
       questions: setup.questions,
     };
@@ -484,6 +627,7 @@ const WRITES: Readonly<Record<string, Write>> = {
 /// Part of the TenantObject's tenant wipe: the setup and every run.
 export async function wipeRoutineTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed = [keys.state(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
-    ...(await storage.list({ prefix: keys.allFaces(tenant) })).keys()];
+    ...(await storage.list({ prefix: keys.allFaces(tenant) })).keys(),
+    ...(await storage.list({ prefix: `member-removal:${enc(tenant)}:` })).keys()];
   for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
 }

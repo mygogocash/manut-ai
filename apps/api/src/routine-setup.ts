@@ -28,7 +28,7 @@ import {
 } from "@manut/routine-rules";
 import { checkTemplate, templateById, type RoutineKind, type ShopTemplate } from "@manut/shop-templates";
 import { sortableId } from "./pilot-store";
-import { memberOn, type RoutineRun, type RoutineState, type StoredRoutine, type Team } from "./routine-store";
+import { activeAllowance, memberOn, type RoutineRun, type RoutineState, type StoredRoutine, type Team } from "./routine-store";
 import { scheduleStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import type { WorkerMember } from "./workers";
 
@@ -62,6 +62,12 @@ export type RoutineView = {
   template?: string;
   createdAt: string;
   lastRun: RoutineRun | null;
+  /// The owner's standing allowance for night order-status replies while it holds, with the window it covers as granted
+  /// (item 237j); null when none is on, or it was turned off.
+  allowance: AllowanceView | null;
+  /// Whether the owner could turn one on: a reply routine whose window crosses midnight, as approval-core's
+  /// `grantAllowance` takes. The app shows the switch only then.
+  allowable: boolean;
 };
 
 export type TeamView = {
@@ -73,6 +79,16 @@ export type TeamView = {
   names: Partial<Record<WorkerMember, string>>;
   faceRevs: Partial<Record<WorkerMember, number>>;
 };
+export type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
+  grantedAt: string };
+
+/// Whether approval-core would let the owner grant an allowance on the routine: it replies, on a window that crosses
+/// midnight. The grant checks it again; this only tells the app whether to offer the switch.
+export function allowable(routine: Pick<StoredRoutine, "action" | "trigger">): boolean {
+  const { trigger } = routine;
+  return routine.action === "reply" && trigger.kind === "window" && trigger.from > trigger.to;
+}
+
 export type RoutinesView = { tenant: string; team: TeamView; routines: RoutineView[] };
 
 /// What a request may say about a new routine. Everything is checked; nothing is trusted.
@@ -153,7 +169,16 @@ export function routineView(routine: StoredRoutine, team: Team, lastRun: Routine
     ...(routine.template !== undefined ? { template: routine.template } : {}),
     createdAt: routine.createdAt,
     lastRun,
+    allowance: allowanceView(routine),
+    allowable: allowable(routine),
   };
+}
+
+function allowanceView(routine: StoredRoutine): AllowanceView | null {
+  const allowance = activeAllowance(routine);
+  if (!allowance) return null;
+  const { from, to, timeZone } = allowance.window;
+  return { id: allowance.id, scope: allowance.scope, from, to, timeZone, grantedAt: iso(allowance.grantedAt) };
 }
 
 export function routinesView(tenant: string, state: RoutineState & { lastRuns: RoutineRun[] }, nowMs: number): RoutinesView {

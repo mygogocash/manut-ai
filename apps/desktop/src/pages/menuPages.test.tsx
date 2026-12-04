@@ -9,6 +9,7 @@ import { HistoryView, historyDays, type HistoryDayView } from "./HistoryPage";
 import { CustomizePage } from "./CustomizePage";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { CodePage } from "./CodePage";
+import { resetCodeView, setCodeView } from "../code/codeView";
 import { createStore, getStore, selectAsks, type Ask } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
@@ -73,7 +74,7 @@ describe("Team", () => {
     const html = draw(
       <TeamView
         members={[
-          member({ name: "buddy", displayName: "Buddy", description: "Your assistant", status: "working" }),
+          member({ name: "buddy", displayName: "Manut", description: "Your assistant", status: "working" }),
           member({ name: "nam", displayName: "Nam", description: "Sales chat", status: "needs" }),
           member({ name: "ton", displayName: "Ton", description: "Books", status: "stuck" }),
           member({ name: "kit", displayName: "Kit", description: "Engineer", status: "offline" }),
@@ -83,7 +84,7 @@ describe("Team", () => {
     );
     const text = words(html);
     expect(html).toContain('data-testid="page-team"');
-    const names = ["Buddy", "Nam", "Ton", "Kit", "Pim"];
+    const names = ["Manut", "Nam", "Ton", "Kit", "Pim"];
     expect(names.map((n) => text.indexOf(n))).toEqual([...names.map((n) => text.indexOf(n))].sort((a, b) => a - b));
     for (const d of ["Your assistant", "Sales chat", "Books", "Engineer", "Content"]) expect(text, d).toContain(d);
     expect(html).toMatch(/class="tag run"[^>]*>Working</);
@@ -113,7 +114,7 @@ describe("History", () => {
       date: "Sunday 22 November",
       rows: [
         { key: "r1", bot: "nam", title: "Replies about late parcels", who: "Nam", status: "running", time: "09:20", open: () => {} },
-        { key: "r2", bot: "buddy", title: "Discount for a bulk order", who: "Buddy", status: "idle", time: "09:12", open: () => {} },
+        { key: "r2", bot: "buddy", title: "Discount for a bulk order", who: "Manut", status: "idle", time: "09:12", open: () => {} },
       ],
     },
     { key: "d2", label: "Friday 20 November", date: null, rows: [{ key: "r3", bot: "kit", title: "Thai date format", who: "Kit", status: "done", time: "16:40", open: () => {} }] },
@@ -151,7 +152,7 @@ describe("History", () => {
   it("says what will show here while the team has no thread", () => {
     const text = words(draw(<HistoryView days={[]} query="" hasThreads={false} onQuery={() => {}} />));
     expect(text).toContain("Nothing here yet");
-    expect(text).toContain("Threads with Buddy and the team show here, newest first.");
+    expect(text).toContain("Threads with Manut and the team show here, newest first.");
   });
 });
 
@@ -196,9 +197,13 @@ async function demoStore() {
 describe("the pages on the demo runtime", () => {
   afterEach(() => {
     vi.useRealTimers();
+    // a view chosen in a test is this run's only: the next read decides again, as a quit and a start would
+    resetCodeView();
   });
 
-  it("Code lists the terminals with their + menu, and Tasks, on the app's own store", async () => {
+  it("Code lists the terminals with their + menu, and Tasks, on the app's own store, in the developer's view", async () => {
+    // a Mac with no choice kept draws the owner's page, which has neither (item 251e, src/pages/CodePage.test.tsx draws both views)
+    setCodeView("developer");
     const store = getStore();
     await store.actions.init();
     const html = draw(<CodePage />);
@@ -235,7 +240,7 @@ describe("the pages on the demo runtime", () => {
     // member's chat.
     const team = teamRows(store.getSnapshot());
     expect(team.map((m) => [m.displayName, m.status])).toEqual([
-      ["Buddy", "idle"],
+      ["Manut", "idle"],
       ["Nam", "needs"],
       ["Pim", "idle"],
       ["Ton", "idle"],
@@ -255,7 +260,7 @@ describe("the pages on the demo runtime", () => {
     expect(id).not.toBeNull();
     const days = historyDays(store.getSnapshot(), "", Date.now());
     expect(days.map((d) => d.label)).toEqual(["Today"]);
-    expect(days[0].rows.map((r) => [r.title, r.who])).toEqual([["Discount for a bulk order", "Buddy"]]);
+    expect(days[0].rows.map((r) => [r.title, r.who])).toEqual([["Discount for a bulk order", "Manut"]]);
     expect(historyDays(store.getSnapshot(), "BULK", Date.now())[0].rows).toHaveLength(1);
     expect(historyDays(store.getSnapshot(), "refund", Date.now())).toEqual([]);
     store.actions.openPage("history");

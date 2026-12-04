@@ -10,13 +10,21 @@
 ///   recomputes the challenge from what its own screen shows (`decisionChallenge`), asks the passkey to sign it, and
 ///   sends the signature. A challenge for anything else than what the screen shows is refused here before any prompt.
 ///   Both go through one function (`#decide`), with their fields in decision.ts.
-/// - **Catch-up.** Every event carries the journal's cursor (apps/desktop/src/remote/journal.ts). The open chat keeps
-///   the cursor of the last event it holds; after a reconnect, or an event that skips a number, it asks the Mac for
+/// - **Catch-up.** Every event carries the journal's cursor (apps/desktop/src/remote/journal.ts). A chat keeps the cursor
+///   of the last event it holds; after a reconnect, or an event that skips a number, the chat on screen asks the Mac for
 ///   what came after, and takes the whole chat again when the Mac says the range is gone.
+/// - **Kept chats** (item 278c, docs/multi-machine.md part 13). The last `KEPT_CHATS` chats of this machine stay in this
+///   object with their cursors, so going back to one shows it at once, "As of" the time the Mac last answered for it, and
+///   catches it up on opening. Until the Mac has answered for it on the link that is up, its asks have no buttons, since one
+///   may have been settled at the Mac meanwhile. Each answer is applied to the chat it names, view and cursor together,
+///   and never moves a cursor back. A `state` event of a chat that is not on screen moves its row in the list and nothing
+///   else, never its kept cursor: the Mac holds back the rest of such a chat, and a cursor moved past a held-back message
+///   would never bring it.
 /// - **The greyed view.** While the Mac is not connected, what the phone last had stays on screen greyed, with no
-///   answer offered, and is cleared from memory 15 minutes after the Mac last confirmed it (GoSpark's `docs/remote.md`).
-/// - **Nothing of a chat is kept.** Chats, asks and messages are in this object only: never in storage, the address, a
-///   log or a notification.
+///   answer offered, and is cleared from memory 15 minutes after the Mac last confirmed it (GoSpark's `docs/remote.md`),
+///   the kept chats with it.
+/// - **Nothing of a chat is kept anywhere else.** Chats, asks and messages are in this object only: never in storage, the
+///   address, a log or a notification.
 /// - **"Tell me when my Mac needs me"** (item 78d, notify.ts). Turned on, the phone subscribes with the API's push key and
 ///   sends the Mac its push address inside the channel (`notify`), never to the API; the notification it gets says only
 ///   "Your Mac needs you". At every session the phone tells the Mac its address as it is now, or none, so a Mac that
@@ -31,11 +39,12 @@ import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
-import { FILES_MS, readFileList, readFileView, type RemoteFile, type RemoteFiles } from "./files";
+import { FILES_MS, readFileList, readFileView, readSaved, saveFits, textHash, type RemoteFile, type RemoteFiles } from "./files";
 import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
 import type { Timers } from "./relay";
+import { REQUEST_MS } from "./session";
 import type { MacLink, Message, SessionEnd } from "./session";
 import type { PairedMac, PhoneVault, Road } from "./vault";
 import {
@@ -43,8 +52,10 @@ import {
   type ChatRow,
   type ChatView,
   type Cursor,
+  applyChanges,
   applyEvent,
   askBinding,
+  readChanges,
   readCursor,
   readEvent,
   readRow,
@@ -53,6 +64,14 @@ import {
 
 /// How long a view the Mac no longer confirms stays on the phone, greyed.
 export const CLEAR_MS = 15 * 60_000;
+/// How many chats of one machine are kept for going back to (docs/multi-machine.md, part 13). It is the machine's own bound on
+/// what one device watches or holds (`DEVICE_CHATS` in serve.ts), so what is kept here is never more than the machine can bring up
+/// to date by a replay.
+export const KEPT_CHATS = 8;
+/// How long the machine may take to answer for the chat on screen before the screen adds "Still loading" (docs/multi-machine.md,
+/// part 13). Nothing else changes at that point: the session waits for as long as the machine's frames keep coming
+/// (`REQUEST_MS` and `REQUEST_MAX_MS` in session.ts), so this is only the person being told, and not a lost link.
+export const SLOW_MS = 3_000;
 /// How often the list is read again while it is shown and the Mac is connected: the Mac sends events only for a chat
 /// the phone has open.
 export const LIST_MS = 5_000;
@@ -154,7 +173,17 @@ export type AskNote =
   /// The machine does not show that file from afar: its lane does not list it now, or it is git's own or ignored (item 278h).
   | "path_refused"
   /// The machine could not read the lane's files or that file, or sent something this client cannot show (item 278h).
-  | "unread";
+  | "unread"
+  /// The machine is kept for other projects than the one a start named, and refused it (part 14, item 278f): its role changed after the pick was shown.
+  | "role"
+  /// The machine would show that file masked, cut or as not text, so it is not saved from afar (item 278i).
+  | "not_editable"
+  /// The text is over the 256 KiB a save carries (item 278i).
+  | "too_large"
+  /// The machine could not write the file; nothing was written (item 278i).
+  | "unwritten"
+  /// The save may have landed, and a newer local edit was kept in a temporary entry beside the file (item 278m).
+  | "displaced_kept";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -176,7 +205,21 @@ export interface OpenChat {
   readonly asks: ReadonlyMap<string, AskState>;
   readonly stopping: boolean;
   readonly stopNote: AskNote | null;
-  /// The lane's files (item 278h, files.ts), once the person asked for them: in memory only, and gone with the chat.
+  /// The machine has sent this chat. False for one nothing of is held yet: `view` is then only its row's title and state,
+  /// with no messages and no asks, and the screen says "Loading" while the link is up and that the chat is not loaded while it
+  /// is down, never an empty chat (docs/multi-machine.md, part 13).
+  readonly loaded: boolean;
+  /// The machine has answered for this chat on the link that is up now. False for a kept chat shown at once on going back, and
+  /// for every chat while the link is down: its asks show their words without their buttons, since one may have been settled at
+  /// the machine meanwhile. `allowOnce`, `no` and `answer` send nothing until it is true.
+  readonly current: boolean;
+  /// When the machine last answered for this chat, in the backend's clock; null before it has. The screen says "As of" it.
+  readonly asOf: number | null;
+  /// The machine has not answered for this chat in `SLOW_MS`, and the screen says "Still loading" until it does or the link
+  /// goes (part 13). Never true for a chat the machine answered in time.
+  readonly slow: boolean;
+  /// The lane's files (item 278h, files.ts), once the person asked for them: in memory only, and gone with the chat. They are
+  /// not part of a kept chat: going to another chat takes them, and so does opening the same chat again.
   readonly files?: FilesView;
 }
 
@@ -195,6 +238,30 @@ export interface FilesView {
 }
 
 const NO_FILES: FilesView = { list: null, listing: false, file: null, reading: null, note: null };
+
+/// The person's unsaved edits of one file on the machine (item 278i; docs/multi-machine.md, part 15, "What is kept where"). They
+/// are the person's own typing, so they are kept apart from what was read: the greyed view's clear, Back, another chat and a
+/// lower level leave them, and only Save, Discard, Forget, Revoke and the window closing take them. In memory only.
+export interface RemoteDraft {
+  readonly chat: string;
+  readonly path: string;
+  /// The edited text, whole.
+  readonly text: string;
+  /// The hash of the bytes the edits are made against: the hash the file was opened with, or the one Overwrite or Look again
+  /// moved it to. A save names it, and the machine writes only while the file's bytes still have it.
+  readonly base: string;
+  /// `saving`: a save on its way. `unknown`: the link dropped while a save was on its way, so whether it landed is not known
+  /// and it is never sent again by itself. `looking`: Look again reading the file. `conflict`: the file changed on the
+  /// machine since it was opened (item 165's banner).
+  readonly state: "editing" | "saving" | "unknown" | "looking" | "conflict";
+  /// In a conflict, the hash the file's bytes have now, which only the person's Overwrite saves against; null when the file
+  /// can no longer be saved from afar (it now reads masked or cut).
+  readonly theirs: string | null;
+  /// What Look again found the file holds, never what became of the save: the edits, the text as opened, or something else.
+  readonly found: "edits" | "opened" | "changed" | null;
+  /// The lane is no longer on the machine: the edits stay for the person to copy.
+  readonly gone: boolean;
+}
 
 export type MacView =
   | { readonly phase: "checking" }
@@ -215,16 +282,40 @@ export type MacView =
       readonly forgotten: boolean;
       readonly chats: readonly ChatRow[] | null;
       readonly open: OpenChat | null;
+      /// The chat on screen is no longer on the machine (`no_chat`): its kept copy was dropped and the person is back at the
+      /// list, which says so until the next chat is opened.
+      readonly chatGone: boolean;
       readonly forgetting: boolean;
       readonly notify: NotifyView;
       readonly machine: MachineInfo | null;
       readonly projects: readonly MachineProject[];
       readonly operation: Operation;
+      /// The person's unsaved edits of files on the machine (item 278i), which outlive the greyed view's clear.
+      readonly drafts?: readonly RemoteDraft[];
     };
 
 type Paired = Extract<MacView, { phase: "paired" }>;
 
 const IDLE: AskState = { busy: null, note: null, confirm: null };
+
+/// One chat kept for going back to (docs/multi-machine.md, part 13): what the machine last sent of it and where in its journal
+/// that was. The view and the cursor change together or not at all, so a cursor is never ahead of the chat it belongs to.
+interface Kept {
+  /// The chat as the machine last sent it; null for a chat asked about that has not been answered yet.
+  view: ChatView | null;
+  /// Where `view` stands in the chat's journal; null exactly when `view` is.
+  cursor: Cursor | null;
+  /// When the machine last answered for this chat, in the backend's clock; null before it has.
+  answeredAt: number | null;
+  /// The chat is on screen and the machine has answered for it on the link that is up now.
+  current: boolean;
+  /// Counts the times chats were on screen, so the chat longest unseen is the one a ninth pushes out.
+  seen: number;
+}
+
+/// Whether an answer's cursor stands before the one a kept chat holds, in the same journal. A cursor of another journal is
+/// not before or after: the machine started that chat's journal again, and the answer says where it stands now.
+const behind = (held: Cursor | null, answer: Cursor): boolean => held !== null && held.journal === answer.journal && answer.seq < held.seq;
 
 /// The requests whose `busy` is a view or a simulator in use (item 110a), where an opening's is a view this connection has
 /// already (item 110b) and any other request's is too many answers waiting for a passkey.
@@ -284,6 +375,18 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "path_refused";
     case "unread":
       return "unread";
+    // A start outside what the machine is kept for (part 14, item 278f): said in its own words, never as a passkey's.
+    case "role":
+      return "role";
+    // A save's refusals (item 278i): each wrote nothing.
+    case "not_editable":
+      return "not_editable";
+    case "too_large":
+      return "too_large";
+    case "unwritten":
+      return "unwritten";
+    case "displaced_kept":
+      return "displaced_kept";
     default:
       // Every passkey refusal (wrong_credential, no_verification, counter, bad_signature, ...).
       return "passkey_refused";
@@ -308,6 +411,10 @@ export class MacRemote {
    *  can still be answered after the act's answer; the web card, which numbers its listings and its acts' answers, never
    *  shows such a one (web `Simulators.tsx`). */
   #listing: { link: MacLink; acts: number; answer: Promise<SimListing | null> } | null = null;
+  /// The chat whose `open` or `catchup` has been waiting `SLOW_MS` with no answer, and the turn of that wait, so a timer or an answer
+  /// of an earlier wait cannot mark or clear a later one.
+  #slow: { readonly chat: string; readonly turn: number } | null = null;
+  #fetchTurn = 0;
   #simActs = 0;
   readonly #terminals = new Map<string, MachineTerminal>();
   #openingTerminal = false;
@@ -317,7 +424,11 @@ export class MacRemote {
   #view: MacView = { phase: "checking" };
   #mac: PairedMac | null = null;
   #link: MacLink | null = null;
-  #cursor: Cursor | null = null;
+  /// The chats kept for going back to, by chat id: at most `KEPT_CHATS`, the chat on screen among them.
+  readonly #kept = new Map<string, Kept>();
+  /// The chat on screen, which is the one the next `catchup` after a drop is for; null at the list.
+  #front: string | null = null;
+  #seenCount = 0;
   #retry: unknown = null;
   #retryMs = RETRY_FIRST_MS;
   #clearTimer: unknown = null;
@@ -332,6 +443,10 @@ export class MacRemote {
   /// the greyed view cleared and Forget need neither: with no chat open, `#setFiles` finds none to change.
   #filesTurn = 0;
   #readTurn = 0;
+  /// The save or Look again on its way (item 278i), with whether the request that writes may have gone (`#operate`'s `sent`),
+  /// and a turn moved on whenever its answer must land nowhere: the link dropped (the edits then say not known), or Forget.
+  #saving: { chat: string; path: string; sent: { maybe: boolean } } | null = null;
+  #saveTurn = 0;
   #visible = true;
   #online = true;
   #disposed = false;
@@ -417,7 +532,7 @@ export class MacRemote {
   }
 
   #fresh(): Paired {
-    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, open: null, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
+    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, open: null, chatGone: false, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
   }
 
   /// How this phone is woken: the iPhone app's APNs where the app gives it (item 241), otherwise the browser's Web Push;
@@ -641,14 +756,36 @@ export class MacRemote {
     this.#operationGeneration += 1;
     this.#pendingOperation?.(); this.#pendingOperation = null;
     const forgotten = why === "revoked" || why === "unknown_door" || (why === "refused" && this.#handshakeRefusals >= 2);
-    this.#paired((v) => ({
-      ...v,
-      link: "down",
-      down: why,
-      forgotten,
-      operation: { busy: false, note: null, confirm: null },
-      open: v.open ? { ...v.open, asks: new Map([...v.open.asks].map(([id, a]) => [id, { ...a, busy: null, confirm: null }])), stopping: false } : null,
-    }));
+    // A save on its way when the link dropped: if the request that writes may have gone, whether it landed is not known, and
+    // it is never sent again by itself; if it was still waiting for the passkey, nothing went and the edits are as they were.
+    // The save's own answer, which can come no more, is dropped (`#saveTurn`). Revoked by the machine, the edits go, as
+    // part 15 says of Revoke.
+    const saving = this.#saving;
+    this.#saving = null;
+    this.#saveTurn += 1;
+    if (why === "revoked") this.#paired((v) => ({ ...v, drafts: [] }));
+    // Look again, cut by the drop, leaves the save as not known, as it was before the look.
+    else if (saving) this.#setDraft(saving.chat, saving.path, (d) => (d.state === "looking" || d.state === "saving" && saving.sent.maybe ? { ...d, state: "unknown" } : d.state === "saving" ? { ...d, state: "editing" } : d));
+    // No chat is current once the link is gone: the one on screen is kept as of the last word the machine said on it. A machine
+    // that no longer knows this phone lets go of every kept chat at once, as Forget does (part 13: "on Forget and Revoke").
+    // A greyed chat is told by its own words, so a wait that went with the link no longer says it is still loading.
+    this.#slow = null;
+    this.#freeze();
+    if (forgotten) {
+      this.#kept.clear();
+      this.#front = null;
+    }
+    this.#paired((v) => {
+      const open = this.#frontOf(v);
+      return {
+        ...v,
+        link: "down",
+        down: why,
+        forgotten,
+        operation: { busy: false, note: null, confirm: null },
+        open: open ? { ...open, asks: new Map([...open.asks].map(([id, a]) => [id, { ...a, busy: null, confirm: null }])), stopping: false } : null,
+      };
+    });
     this.#armClear();
     if (this.#listTimer !== null) {
       this.#backend.timers.clear(this.#listTimer);
@@ -679,8 +816,10 @@ export class MacRemote {
     const v = this.#view;
     if (v.phase !== "paired" || v.link === "live" || v.cleared || v.confirmedAt === null) return;
     if (this.#backend.now() - v.confirmedAt < CLEAR_MS) return this.#armClear();
-    this.#cursor = null;
-    this.#show({ ...v, cleared: true, chats: null, open: null, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } });
+    // The kept chats go with the greyed view: the machine holds a dropped device's chats for the same 15 minutes (`HOLD_MS`).
+    this.#kept.clear();
+    this.#front = null;
+    this.#show({ ...v, cleared: true, chats: null, open: null, chatGone: false, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } });
   }
 
   /// The app came into view or went out of it. In view, a dropped session is dialled again at once.
@@ -720,24 +859,26 @@ export class MacRemote {
     return answer;
   }
 
-  /// Reads the list, and catches the open chat up: just what it missed when the Mac still holds it, the whole chat
-  /// again when not.
+  /// Reads the machine's own words, catches the chat on screen up (just what it missed when the Mac still holds it, the whole
+  /// chat again when not), and reads the list. The machine's words come first because they say whether it takes `compact`,
+  /// which the catch-up after a redial is the one to use (docs/multi-machine.md, part 13).
   async #refresh(): Promise<void> {
-    const open = this.#view.phase === "paired" ? this.#view.open : null;
-    if (open) await this.#catchUp(open.view.chat);
-    await this.#readList();
+    await this.#readMachine();
+    if (this.#front !== null) await this.#fetch(this.#front);
+    await this.#readList(false);
   }
 
-  async #readList(): Promise<void> {
+  async #readList(machine = true): Promise<void> {
     if (this.#listTimer !== null) {
       this.#backend.timers.clear(this.#listTimer);
       this.#listTimer = null;
     }
-    await this.#readMachine();
+    if (machine) await this.#readMachine();
     const answer = await this.#ask({ t: "list" });
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
-      this.#paired((v) => ({ ...v, chats }));
+      // A chat nothing of is held yet is drawn from its row, so it follows the list.
+      this.#paired((v) => { const next = { ...v, chats }; return { ...next, open: this.#frontOf(next) }; });
       this.#showActivity(chats);
     }
     if (this.#link && this.#view.phase === "paired" && this.#visible) {
@@ -758,53 +899,147 @@ export class MacRemote {
     void live.show({ needsYou: count("needs_you"), working: count("working") }).catch(() => undefined);
   }
 
-  async #catchUp(chat: string): Promise<void> {
-    const answer = await this.#ask({ t: "catchup", chat, cursor: this.#cursor });
+  /// Asks the Mac for the chat on screen: the whole chat when nothing of it is kept, and what it did since the kept cursor
+  /// when something is, in the compact form (the chat's changes) when this machine says it knows it. Only ever for the chat
+  /// on screen, since the Mac puts in front the chat its newest `open` or `catchup` names: a request for any other chat would
+  /// take that place from the one being read, and the Mac would then send only `state` events of it (part 13).
+  async #fetch(chat: string, whole = false): Promise<void> {
+    const kept = this.#kept.get(chat);
+    const compact = this.#view.phase === "paired" && this.#view.machine?.compact === true;
+    const message: Message = !whole && kept?.view && kept.cursor ? { t: "catchup", chat, cursor: kept.cursor, ...(compact ? { compact: true } : {}) } : { t: "open", chat };
+    // The timer belongs to this ask: it marks the chat slow once SLOW_MS pass with no answer, and the answer, a refusal or the
+    // session ending (which gives every waiting request null) takes the mark away again.
+    const turn = ++this.#fetchTurn;
+    const timer = this.#backend.timers.set(() => this.#setSlow(chat, turn), SLOW_MS);
+    let answer: Message | null;
+    try {
+      answer = await this.#ask(message);
+    } finally {
+      this.#backend.timers.clear(timer);
+      this.#unslow(turn);
+    }
     this.#take(chat, answer);
   }
 
-  /// Takes the Mac's answer to `open` or `catchup`: a whole view with its cursor, or the events since the cursor held.
+  #setSlow(chat: string, turn: number): void {
+    if (this.#front !== chat || turn !== this.#fetchTurn) return;
+    this.#slow = { chat, turn };
+    this.#showFront();
+  }
+
+  #unslow(turn: number): void {
+    if (this.#slow?.turn !== turn) return;
+    this.#slow = null;
+    this.#showFront();
+  }
+
+  /// Takes the Mac's answer to `open` or `catchup`, applied to the kept copy of the chat it names wherever the person is by
+  /// now (a switch can come between the asking and the answer): a whole view with its cursor, the events since the cursor
+  /// held, or the chat's changes since it. A chat on screen is brought up to date and its asks offered again; one that is
+  /// not is only updated, for the next time the person goes back to it.
   #take(chat: string, answer: Message | null): void {
-    if (!answer || this.#view.phase !== "paired") return;
-    const open = this.#view.open;
+    if (this.#view.phase !== "paired") return;
+    const kept = this.#kept.get(chat);
+    if (!kept || !answer) return;
     if (answer.t === "chat") {
       const view = readView(answer.view);
       const cursor = readCursor(answer.cursor);
-      // Taken only while that chat is still the one on screen: the person may have gone back meanwhile.
-      if (!view || !cursor || view.chat !== chat || open?.view.chat !== chat) return;
-      this.#cursor = cursor;
-      this.#paired((v) => (v.open?.view.chat === chat ? { ...v, open: { ...v.open, view } } : v));
-      this.#row(view);
+      if (view && cursor && view.chat === chat) this.#adopt(chat, kept, view, cursor);
       return;
     }
-    if (answer.t === "events" && Array.isArray(answer.events) && open?.view.chat === chat) {
+    if (answer.t === "events" && Array.isArray(answer.events)) {
+      // Events are applied to a copy that is there; a copy dropped and made again meanwhile is another asking's.
+      if (kept.view === null) return;
+      let gap = false;
       for (const item of answer.events) {
         const entry = item as { event?: unknown; cursor?: unknown } | null;
-        this.#apply(chat, readEvent(entry?.event), readCursor(entry?.cursor));
+        const event = readEvent(entry?.event);
+        const cursor = readCursor(entry?.cursor);
+        if (!event || !cursor) continue;
+        if (this.#step(kept, event, cursor) === "gap") {
+          gap = true;
+          break;
+        }
       }
+      // A chat on screen asks again for what an answer's gap left out; a chat that is not waits for the person to go back,
+      // and is not claimed to be as of now.
+      if (gap && this.#front === chat) void this.#fetch(chat);
+      if (!gap) this.#answered(chat, kept);
+      if (kept.view) this.#row(kept.view);
       return;
     }
-    if (answer.t === "refused" && answer.reason === "no_chat") this.#paired((v) => ({ ...v, open: v.open?.view.chat === chat ? null : v.open }));
+    if (answer.t === "changes") {
+      const changes = readChanges(answer.changes);
+      const cursor = readCursor(answer.cursor);
+      const built = changes && kept.view ? applyChanges(kept.view, changes) : null;
+      if (built && cursor) return this.#adopt(chat, kept, built, cursor);
+      // The kept copy was not what its cursor said, or the answer does not read: only the whole chat is sure. The chat on screen
+      // asks for it with `open`; any other is let go, and asked for whole when the person goes back to it, since a request for
+      // it now would take the place in front from the chat being read.
+      if (this.#front === chat) void this.#fetch(chat, true);
+      else this.#kept.delete(chat);
+      return;
+    }
+    if (answer.t === "refused" && answer.reason === "no_chat") {
+      // The chat is gone at the machine: nothing of it is kept, and the person is back at the list, which says so.
+      this.#kept.delete(chat);
+      if (this.#front !== chat) return;
+      this.#front = null;
+      this.#paired((v) => ({ ...v, open: null, chatGone: true }));
+      void this.#readList();
+    }
   }
 
-  #row(view: ChatView): void {
-    this.#paired((v) => ({ ...v, chats: v.chats?.map((r) => (r.chat === view.chat ? { ...r, title: view.title, state: view.state } : r)) ?? null }));
+  /// The Mac's whole view of a chat and its cursor, taken together or not at all. One that stands behind the cursor kept for
+  /// the chat is let go: an answer that crossed a switch, or came late, must never move a chat backwards.
+  #adopt(chat: string, kept: Kept, view: ChatView, cursor: Cursor): void {
+    if (behind(kept.cursor, cursor)) return;
+    kept.view = view;
+    kept.cursor = cursor;
+    this.#answered(chat, kept);
+    this.#row(view);
   }
 
-  /// One event for the open chat, in order: a repeat is skipped, and a gap asks the Mac for what was missed.
+  /// The Mac has answered for `chat`: when, and, if the chat is on screen, that its asks may be offered again.
+  #answered(chat: string, kept: Kept): void {
+    kept.answeredAt = this.#backend.now();
+    kept.current = this.#front === chat;
+  }
+
+  /// One event for a kept chat, in order: applied, with the cursor moved to it; a repeat, which is skipped; or a gap, which is
+  /// not applied since the event does not follow the kept cursor. The cursor moves only here and in `#adopt`, so it is never
+  /// ahead of the view it belongs to.
+  #step(kept: Kept, event: NonNullable<ReturnType<typeof readEvent>>, cursor: Cursor): "applied" | "repeat" | "gap" {
+    const held = kept.cursor;
+    if (!kept.view || !held) return "gap";
+    if (cursor.journal === held.journal && cursor.seq <= held.seq) return "repeat";
+    if (cursor.journal !== held.journal || cursor.seq !== held.seq + 1) return "gap";
+    kept.cursor = cursor;
+    kept.view = applyEvent(kept.view, event);
+    return "applied";
+  }
+
+  /// A chat's row in the list follows its state: from a view, or from a `state` event of a chat that is not on screen.
+  #row(view: Pick<ChatView, "chat" | "title" | "state">): void {
+    this.#paired((v) => {
+      const next = { ...v, chats: v.chats?.map((r) => (r.chat === view.chat ? { ...r, title: view.title, state: view.state } : r)) ?? null };
+      return { ...next, open: this.#frontOf(next) };
+    });
+  }
+
+  /// One event for the chat on screen, in order: a repeat is skipped, and a gap asks the Mac for what was missed.
   #apply(chat: string, event: ReturnType<typeof readEvent>, cursor: Cursor | null): boolean {
-    const open = this.#view.phase === "paired" ? this.#view.open : null;
-    if (!event || !cursor || !open || open.view.chat !== chat) return false;
-    const held = this.#cursor;
-    if (held && cursor.journal === held.journal && cursor.seq <= held.seq) return true;
-    if (!held || cursor.journal !== held.journal || cursor.seq !== held.seq + 1) {
-      void this.#catchUp(chat);
+    const kept = this.#kept.get(chat);
+    if (!event || !cursor || this.#front !== chat || !kept?.view) return false;
+    const step = this.#step(kept, event, cursor);
+    if (step === "gap") {
+      void this.#fetch(chat);
       return false;
     }
-    this.#cursor = cursor;
-    const view = applyEvent(open.view, event);
-    this.#paired((v) => (v.open?.view.chat === chat ? { ...v, open: { ...v.open, view } } : v));
-    if (event.k === "state") this.#row(view);
+    if (step === "applied") {
+      if (event.k === "state") this.#row(kept.view);
+      else this.#showFront();
+    }
     return true;
   }
 
@@ -833,30 +1068,96 @@ export class MacRemote {
     const chat = typeof message.chat === "string" ? message.chat : null;
     const event = readEvent(message.event);
     if (!chat || !event) return;
-    const open = this.#view.phase === "paired" ? this.#view.open : null;
-    if (open?.view.chat === chat) this.#apply(chat, event, readCursor(message.cursor));
+    if (this.#front === chat && this.#kept.get(chat)?.view) this.#apply(chat, event, readCursor(message.cursor));
     else if (event.k === "state") {
-      // A chat opened earlier in this session is still watched; its row follows it.
-      this.#paired((v) => ({ ...v, chats: v.chats?.map((r) => (r.chat === chat ? { ...r, title: event.title, state: event.state } : r)) ?? null }));
+      // A chat that is not on screen, or one not answered yet, only has its row follow it: never its kept copy, and never its
+      // cursor. The Mac holds back every other event of such a chat, so a cursor moved by this one would skip a message held
+      // back before it, and the catch-up on going back would never bring it (part 13).
+      this.#row({ chat, title: event.title, state: event.state });
     }
   }
 
-  /// Shows one chat: its messages, its current step and its asks.
-  async openChat(chat: string): Promise<void> {
-    if (this.#view.phase !== "paired") return;
-    const row = this.#view.chats?.find((r) => r.chat === chat);
-    const placeholder: ChatView = { chat, title: row?.title ?? "", state: row?.state ?? "done", step: null, messages: [], asks: [] };
-    this.#cursor = null;
-    this.#filesTurn += 1;
-    this.#paired((v) => ({ ...v, open: { view: placeholder, asks: new Map(), stopping: false, stopNote: null } }));
-    const answer = await this.#ask({ t: "open", chat });
-    this.#take(chat, answer);
+  /// What the screen is given of the chat on screen, made from its kept copy, with what the screen alone holds of it (the
+  /// state of each ask, a Stop in flight, the lane's files) carried over from `v` while it is the same chat. A chat with
+  /// nothing kept yet is its row and no more.
+  #frontOf(v: Paired): OpenChat | null {
+    const chat = this.#front;
+    const kept = chat === null ? undefined : this.#kept.get(chat);
+    if (chat === null || !kept) return null;
+    const row = v.chats?.find((r) => r.chat === chat);
+    const view: ChatView = kept.view ?? { chat, title: row?.title ?? "", state: row?.state ?? "done", step: null, messages: [], asks: [] };
+    const same = v.open?.view.chat === chat ? v.open : null;
+    return { view, asks: same?.asks ?? new Map(), stopping: same?.stopping ?? false, stopNote: same?.stopNote ?? null, loaded: kept.view !== null, current: kept.current, asOf: kept.answeredAt, slow: this.#slow?.chat === chat, ...(same?.files ? { files: same.files } : {}) };
   }
 
-  /// Back to the list.
+  /// Shows the chat on screen again after its kept copy changed.
+  #showFront(): void {
+    this.#paired((v) => ({ ...v, open: this.#frontOf(v) }));
+  }
+
+  /// The chat on screen was current while the link was up and now is not (the link dropped, or the person left it): it is kept
+  /// as of the last word the Mac said on that link, which is what "As of" then says. A chat that was never current keeps the
+  /// time of its last answer.
+  #freeze(): void {
+    const kept = this.#front === null ? undefined : this.#kept.get(this.#front);
+    if (!kept?.current) return;
+    kept.current = false;
+    if (this.#view.phase === "paired" && this.#view.confirmedAt !== null) kept.answeredAt = this.#view.confirmedAt;
+  }
+
+  /// Makes the kept copy of `chat` when there is none, and marks it as seen last. A ninth chat pushes out the one longest
+  /// unseen, which is how the Mac lets go of the chat longest out of front (`DEVICE_CHATS` in serve.ts).
+  #keep(chat: string): void {
+    let kept = this.#kept.get(chat);
+    if (!kept) {
+      kept = { view: null, cursor: null, answeredAt: null, current: false, seen: 0 };
+      this.#kept.set(chat, kept);
+    }
+    kept.seen = ++this.#seenCount;
+    while (this.#kept.size > KEPT_CHATS) {
+      let oldest: [string, Kept] | null = null;
+      for (const entry of this.#kept) if (entry[0] !== chat && (oldest === null || entry[1].seen < oldest[1].seen)) oldest = entry;
+      if (!oldest) break;
+      this.#kept.delete(oldest[0]);
+    }
+  }
+
+  /// The chat on screen goes off it. It is kept, as the Mac last confirmed it, and counts as the chat seen last. It is no
+  /// longer current, so when the person goes back to it its asks wait for the Mac's answer: one may have been settled meanwhile.
+  #leave(): void {
+    const kept = this.#front === null ? undefined : this.#kept.get(this.#front);
+    if (!kept) return;
+    this.#freeze();
+    kept.seen = ++this.#seenCount;
+  }
+
+  /// Shows one chat: its messages, its current step and its asks. A chat kept from before shows at once as it was left, and is
+  /// brought up to date by a `catchup` from its cursor when the link is up; any other shows its row and is asked for whole.
+  async openChat(chat: string): Promise<void> {
+    if (this.#view.phase !== "paired") return;
+    this.#leave();
+    this.#keep(chat);
+    this.#front = chat;
+    // The lane's files are not kept with the chat (item 278h): a chat opened again starts without them, whichever chat was on
+    // screen, and a list or a read on its way for the chat left lands in none.
+    this.#filesTurn += 1;
+    this.#paired((v) => {
+      let bare = v.open;
+      if (bare?.files) {
+        const { files: _gone, ...rest } = bare;
+        bare = rest;
+      }
+      const next = { ...v, chatGone: false, open: bare };
+      return { ...next, open: this.#frontOf(next) };
+    });
+    await this.#fetch(chat);
+  }
+
+  /// Back to the list. The chat stays kept.
   closeChat(): void {
     if (this.#view.phase !== "paired" || !this.#view.open) return;
-    this.#cursor = null;
+    this.#leave();
+    this.#front = null;
     this.#paired((v) => ({ ...v, open: null }));
     void this.#readList();
   }
@@ -874,10 +1175,12 @@ export class MacRemote {
     });
   }
 
-  /// The ask as the screen shows it now, if it may be answered from here.
+  /// The ask as the screen shows it now, if it may be answered from here: the link is up, and the Mac has answered for this
+  /// chat on it. A kept chat shown on going back has its asks without buttons until then, since one may have been settled at
+  /// the Mac meanwhile (part 13).
   #shown(id: string): { chat: string; ask: AskView } | null {
     const v = this.#view;
-    if (v.phase !== "paired" || v.link !== "live" || !v.open) return null;
+    if (v.phase !== "paired" || v.link !== "live" || !v.open || !v.open.current) return null;
     const ask = v.open.view.asks.find((a) => a.id === id);
     return ask && ask.open ? { chat: v.open.view.chat, ask } : null;
   }
@@ -981,7 +1284,7 @@ export class MacRemote {
     if (!this.may("stop") || v.phase !== "paired" || v.link !== "live" || !v.open || v.open.stopping || v.open.view.state === "done") return;
     const chat = v.open.view.chat;
     this.#paired((p) => (p.open?.view.chat === chat ? { ...p, open: { ...p.open, stopping: true, stopNote: null } } : p));
-    const answer = await this.#ask({ t: "stop", chat });
+    const answer = await this.#ask({ t: "stop", chat }, REQUEST_MS);
     const note: AskNote = !answer ? "no_answer" : answer.t === "done" ? "stopped" : noteFor(answer.reason);
     this.#paired((p) => (p.open?.view.chat === chat ? { ...p, open: { ...p.open, stopping: false, stopNote: note } } : p));
   }
@@ -1121,7 +1424,11 @@ export class MacRemote {
     return this.#operate("send", { chat: open.view.chat, message });
   }
   async revoke(device: string): Promise<Message | null> {
-    return this.#operate("revoke", { device }, device === this.#mac?.deviceId);
+    const own = device === this.#mac?.deviceId;
+    const answer = await this.#operate("revoke", { device }, own);
+    // This device revoked itself: the person's unsaved edits on that machine go with its access (part 15).
+    if (own && answer?.t === "done") this.#paired((v) => ({ ...v, drafts: [] }));
+    return answer;
   }
   async update(now: boolean, turns: readonly string[]): Promise<Message | null> {
     return this.#operate("update", { now, turns: [...turns] });
@@ -1205,6 +1512,130 @@ export class MacRemote {
     this.#cancelFileRead();
     this.#setFiles(open.view.chat, turn, { file: null, reading: null });
   }
+  /// The person's unsaved edits of `path` in `chat`, if any (item 278i).
+  draftOf(chat: string, path: string): RemoteDraft | null {
+    return (this.#view.phase === "paired" ? this.#view.drafts?.find((d) => d.chat === chat && d.path === path) : undefined) ?? null;
+  }
+  /// The person typed in the open file (item 278i): kept as its draft, against the hash it was opened with. Only a file the
+  /// machine gave a hash (a whole text the masker left as it was) takes edits, and only with Work and Terminal; a draft takes
+  /// typing only while nothing is on its way, it is not in a conflict or not known, and its lane is still there.
+  editFile(text: string): void {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const file = open?.files?.file;
+    if (!open || !file?.hash || !this.may("file_save")) return;
+    const chat = open.view.chat, path = file.path, draft = this.draftOf(chat, path);
+    if (draft ? draft.state !== "editing" || draft.gone : text === file.content) return;
+    this.#setDraft(chat, path, (d) => ({ ...d, text, found: null }), { chat, path, text, base: file.hash, state: "editing", theirs: null, found: null, gone: false });
+  }
+  /// Save, by the person's press: the open file's draft, against the hash its edits are made against. Also from a save that is
+  /// not known, since the press is the person's own and the machine writes only over the bytes that hash names.
+  async saveFile(): Promise<void> {
+    const draft = this.#openDraft();
+    if (!draft || (draft.state !== "editing" && draft.state !== "unknown")) return;
+    await this.#save(draft, draft.base);
+  }
+  /// Overwrite, in 165's banner: saves against the hash the file has now, only by the person's press.
+  async overwriteFile(): Promise<void> {
+    const draft = this.#openDraft();
+    if (!draft || draft.state !== "conflict" || !draft.theirs) return;
+    await this.#save(draft, draft.theirs);
+  }
+  /// Keep editing, in 165's banner: the edits stay, and the next Save is refused again until Overwrite or Load.
+  keepEditing(): void {
+    const draft = this.#openDraft();
+    if (draft?.state === "conflict") this.#setDraft(draft.chat, draft.path, (d) => ({ ...d, state: "editing", theirs: null, found: null }));
+  }
+  /// Load from the machine, in 165's banner: the file is read again as it is there now, and the edits go only once that read
+  /// has installed it. A read that fails (a cancelled confirmation, a lost link) leaves the edits, the only copy, in place.
+  async loadFromMachine(): Promise<void> {
+    const draft = this.#openDraft();
+    if (!draft || draft.state !== "conflict") return;
+    // The shown file stays until the new read replaces it, so a failed read leaves the banner and its edits to try again.
+    const before = (this.#view.phase === "paired" ? this.#view.open : null)?.files?.file;
+    await this.openFile(draft.path);
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    if (open?.view.chat === draft.chat && open.files?.file && open.files.file !== before && open.files.file.path === draft.path) this.#setDraft(draft.chat, draft.path, () => null);
+  }
+  /// Discard: the edits go from memory. Never while a save or a look is on its way, whose answer is still the edits'.
+  discardDraft(chat: string, path: string): void {
+    const draft = this.draftOf(chat, path);
+    if (draft && draft.state !== "saving" && draft.state !== "looking") this.#setDraft(chat, path, () => null);
+  }
+  /// Look again, once the link is back after a save it cut: reads the file and says what it holds now, never what became of the
+  /// save. The edits (its hash is theirs), the text as it was opened (the hash the edits were made against), or something else,
+  /// which shows 165's banner, since the save may have landed and the lane's agent written after it. The edits stay in every
+  /// case. Nothing is saved here.
+  async lookAgain(path: string): Promise<void> {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const draft = open ? this.draftOf(open.view.chat, path) : null;
+    if (!open || !draft || draft.state !== "unknown" || draft.gone || this.#saving || !open.files?.list?.paths.includes(path) || open.files.reading !== null || !this.may("file_read")) return;
+    const chat = draft.chat, turn = ++this.#saveTurn;
+    this.#saving = { chat, path, sent: { maybe: false } };
+    this.#setDraft(chat, path, (d) => ({ ...d, state: "looking", found: null }));
+    // What was shown goes first, so the file found after the read is the one this look read.
+    this.#setFiles(chat, this.#filesTurn, { file: null });
+    await this.openFile(path);
+    if (turn !== this.#saveTurn) return;
+    this.#saving = null;
+    const v = this.#view.phase === "paired" ? this.#view : null;
+    const file = v?.open?.view.chat === chat && v.open.files?.file?.path === path ? v.open.files.file : null;
+    if (!file) return this.#setDraft(chat, path, (d) => ({ ...d, state: "unknown", gone: v?.operation.note === "no_lane" }));
+    const mine = await textHash(draft.text);
+    if (turn !== this.#saveTurn) return;
+    if (file.hash === mine) return this.#setDraft(chat, path, (d) => ({ ...d, state: "editing", base: mine, found: "edits" }));
+    if (file.hash !== undefined && file.hash === draft.base) return this.#setDraft(chat, path, (d) => ({ ...d, state: "editing", found: "opened" }));
+    this.#setDraft(chat, path, (d) => ({ ...d, state: "conflict", theirs: file.hash ?? null, found: "changed" }));
+  }
+  #openDraft(): RemoteDraft | null {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const path = open?.files?.file?.path;
+    return open && path !== undefined ? this.draftOf(open.view.chat, path) : null;
+  }
+  async #save(draft: RemoteDraft, base: string): Promise<void> {
+    if (draft.gone || this.#saving || !this.may("file_save")) return;
+    // Text the machine would refuse is refused here, before the passkey, so it never costs a touch.
+    const unfit = saveFits(draft.text);
+    if (unfit) return this.#paired((v) => ({ ...v, operation: { busy: false, note: unfit === "too_large" ? "too_large" : "unwritten", confirm: null } }));
+    const { chat, path, text } = draft, sent = { maybe: false }, turn = ++this.#saveTurn;
+    this.#saving = { chat, path, sent };
+    this.#setDraft(chat, path, (d) => ({ ...d, state: "saving", found: null }));
+    const answer = await this.#operate("file_save", { chat, path, content: text, hash: base }, false, FILES_MS, FILES_MS, null, sent);
+    // The link dropped meanwhile (`#down` said what the edits are now), or Forget: this answer lands nowhere.
+    if (turn !== this.#saveTurn) return;
+    this.#saving = null;
+    const saved = answer?.t === "done" ? readSaved(answer.saved) : null;
+    if (saved?.status === "saved") {
+      // Written: the edits go, and the file, if it is still the one shown, shows the text as saved with its new hash.
+      this.#setDraft(chat, path, () => null);
+      this.#paired((v) => {
+        const files = v.open?.view.chat === chat ? v.open.files : undefined;
+        return files?.file?.path === path ? { ...v, open: { ...v.open!, files: { ...files, file: { ...files.file, content: text, hash: saved.hash } } } } : v;
+      });
+      return;
+    }
+    if (saved?.status === "conflict") return this.#setDraft(chat, path, (d) => ({ ...d, state: "conflict", theirs: saved.hash }));
+    if (answer?.t === "refused" && answer.reason === "no_lane") {
+      // The lane ended at the machine: its files close, and the edits stay for the person to copy.
+      this.#setDraft(chat, path, (d) => ({ ...d, state: "editing", gone: true }));
+      return this.#setFiles(chat, this.#filesTurn, { list: null, file: null, reading: null });
+    }
+    // No answer to a request that may have written, or an answer this client cannot read to one that did act: not known, and
+    // never sent again by itself. Anything else (a refusal, a passkey not given) wrote nothing.
+    const unknown = (!answer && sent.maybe) || (answer?.t === "done" && !saved);
+    this.#setDraft(chat, path, (d) => ({ ...d, state: unknown ? "unknown" : "editing" }));
+  }
+  /// Changes one draft in place, adds `fresh` when there is none, or removes it when `change` gives null.
+  #setDraft(chat: string, path: string, change: (draft: RemoteDraft) => RemoteDraft | null, fresh?: RemoteDraft): void {
+    this.#paired((v) => {
+      const drafts = v.drafts ?? [];
+      const at = drafts.findIndex((d) => d.chat === chat && d.path === path);
+      const was = at >= 0 ? drafts[at] : fresh;
+      if (!was) return v;
+      const next = change(was);
+      if (at < 0) return next ? { ...v, drafts: [...drafts, next] } : v;
+      return { ...v, drafts: next ? drafts.map((d, i) => (i === at ? next : d)) : drafts.filter((_, i) => i !== at) };
+    });
+  }
   #cancelFileRead(): void {
     const read = this.#readTurn++;
     const operation = this.#view.phase === "paired" ? this.#view.operation : null;
@@ -1229,7 +1660,10 @@ export class MacRemote {
   /// work a whole project (a move's bundle, item 108i); the challenge before it is always asked within the usual time.
   /** `ms` bounds the request that carries the passkey's answer; `firstMs` the first request, which within Work's session
    *  grace is the one that acts (simulators, item 110), so a slow act there does not end the session at the default. */
-  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number, read: number | null = null): Promise<Message | null> {
+  /** `sent`, for a save (item 278i), says whether a request that may write has gone without an answer this call used: set as
+   *  each request that could act goes, and cleared when the first is answered with a challenge, which acted on nothing. A
+   *  null result with it set is a save whose fate is not known. */
+  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number, read: number | null = null, sent?: { maybe: boolean }): Promise<Message | null> {
     const view = this.#view, mac = this.#mac, link = this.#link;
     if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
     const info = view.machine;
@@ -1252,7 +1686,9 @@ export class MacRemote {
       if (generation === this.#operationGeneration && this.#link === link) state({ busy: false, note: answer?.t === "done" || answer?.t === "pair_code" ? "done" : !answer ? "no_answer" : noteFor(answer.reason, name), confirm: null });
       return answer;
     };
-    const first = await this.#ask(request, firstMs);
+    if (sent) sent.maybe = true;
+    const first = await this.#ask(request, firstMs ?? (name === "revoke" ? REQUEST_MS : undefined));
+    if (sent && first?.t === "challenge") sent.maybe = false;
     if (!current()) return finish(null);
     if (first?.t !== "challenge") return finish(first);
     const option = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));
@@ -1265,9 +1701,10 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
-        return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms));
+        if (sent) sent.maybe = true;
+        return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms ?? (name === "revoke" ? REQUEST_MS : undefined)));
       } catch (error) {
         if (!current()) return finish(null);
         if (!(error instanceof PasskeyCancelled)) { state({ busy: false, note: "passkey_failed", confirm: null }); return null; }
@@ -1316,7 +1753,7 @@ export class MacRemote {
     this.#paired((v) => ({ ...v, forgetting: true }));
     try {
       // Local forgetting must work offline too. A live machine also drops this device on every road.
-      if (this.#mac && this.may("revoke", {}, true)) await this.#ask({ t: "revoke", device: this.#mac.deviceId });
+      if (this.#mac && this.may("revoke", {}, true)) await this.#ask({ t: "revoke", device: this.#mac.deviceId }, REQUEST_MS);
       await this.#backend.vault.forget(this.#mac?.hostId);
     } catch {
       this.#paired((v) => ({ ...v, forgetting: false }));
@@ -1324,7 +1761,8 @@ export class MacRemote {
     }
     this.#stopAll();
     this.#mac = null;
-    this.#cursor = null;
+    this.#kept.clear();
+    this.#front = null;
     // No Mac to be told for: the subscription (or the app's registration) ends too, and the next pairing starts with
     // notifications off.
     const waker = this.#waker();
@@ -1339,6 +1777,9 @@ export class MacRemote {
     this.#clearTerminals();
     this.#operationGeneration += 1;
     this.#pendingOperation?.(); this.#pendingOperation = null;
+    // A save's answer after Forget or the window closing lands nowhere; the edits went with the view.
+    this.#saving = null;
+    this.#saveTurn += 1;
     this.#generation += 1;
     const link = this.#link;
     this.#link = null;
@@ -1356,6 +1797,8 @@ export class MacRemote {
     this.#stopAll();
     this.#listeners.clear();
     this.#view = { phase: "unpaired", failed: null };
-    this.#mac = null; this.#cursor = null;
+    this.#mac = null;
+    this.#kept.clear();
+    this.#front = null;
   }
 }

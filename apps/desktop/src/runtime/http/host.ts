@@ -91,7 +91,9 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } 
 import type { OlderState, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, problemWords, triggerBody, type RoutineRow } from "../routines";
 import type { ApiSession, SignInState } from "./session";
-import { decodeTeam, decodeTeamRoutines, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
+import { RemovalRequests } from "./removal";
+import type { RemovalApproval } from "../removalIntent";
+import { decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import { activityOf, jobOf, jobRows, teamStateOf } from "./work";
@@ -183,6 +185,12 @@ const REMOVE_ROUTINE_PATH = "/v1/routines/remove";
 /** What the API's refusals of a new routine say in words of their own: its limit, and the package's and the API's own reasons for
  *  what is wrong with one. Any other is "did not make this change" (`not_found` is the generic 404's). */
 const routineWords = (code: string): string | null => (code === "full" ? t("routines.err.full", { max: MAX_ROUTINES }) : problemWords(code));
+/** The owner's night-replies allowance on a routine (item 237j): turned on, and taken back. */
+const ALLOW_ROUTINE_PATH = "/v1/routines/allowance";
+const REVOKE_ROUTINE_PATH = "/v1/routines/allowance/revoke";
+/** What the API's two refusals of a grant say in words of the owner's: the routine does not reply, or does not run at night. */
+const allowanceWords = (code: string): string | null =>
+  code === "not_a_reply_routine" ? t("routines.night.err.notReply") : code === "not_a_night_window" ? t("routines.night.err.notNight") : null;
 
 /** The shop a read names by id, among its shops. */
 const partOf = (s: ShopSnapshot | null, shop: string): ShopPart | undefined => s?.shops?.find((p) => p.shop.id === shop);
@@ -250,14 +258,19 @@ type Recent = { records: ShopApproval[] } | { left: Departure };
 const scheduleSig = (s: ShopSnapshot) =>
   JSON.stringify([
     s.schedules.map((x) => [x.id, x.name, x.revision, x.enabled, x.nextFire, x.hour, x.minute, x.weekdays]),
-    (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst]),
+    (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst, r.allowance?.grantedAt ?? null, r.allowable]),
   ]);
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause. */
 const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false]));
 
+/** The API's refusals of a change to who is on the team (item 237e), in words; null for one the general words cover. */
+const memberWords = (code: string): string | null =>
+  code === "already_on" ? t("team.members.alreadyOn") : code === "not_on_team" ? t("team.members.notOn")
+    : code === "approval_expired" ? t("team.members.expired") : null;
+
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["team.pause", "team.resume", "routine.create", "routine.pause", "routine.resume", "routine.remove", "automations.pause", "automations.resume", "bots.rename", "bots.set_avatar"]);
+const TEAM_CHANGES = new Set(["team.pause", "team.resume", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume", "bots.rename", "bots.set_avatar"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is: a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -272,6 +285,8 @@ export class HttpHost {
   private readonly disk: ShopCache | undefined;
   private readonly keeping: () => boolean;
   private readonly shopSessions: ShopSessions;
+  /** The removal approvals for team members this runtime opened, held live until each is consumed (removal.ts). */
+  private readonly memberRemovals = new RemovalRequests();
   private readonly devices: DeviceWatch;
   /** What the screens are answered from: the latest good read, or while the API cannot be reached the kept one. */
   private snapshot: ShopSnapshot | null = null;
@@ -1194,6 +1209,62 @@ export class HttpHost {
     return state;
   }
 
+  /** The team as a change of members answered it (`{ team }`), shown at once, and the Team page's state from it. */
+  private showMembers(shop: ShopRow, json: unknown): TeamState {
+    const answered = decodeTeam(json);
+    if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
+    this.showTeam(shop.id, (w) => ({ ...w, team: answered }));
+    const state = this.snapshot && teamStateOf(this.snapshot);
+    if (!state) throw new OpError("unavailable", t("rt.change.noReply"));
+    return state;
+  }
+
+  /** A member the viewed shop's owner may add or remove: one of the roster's (Nam, Pim, Ton), on the team (`on`) or not. */
+  private teamMember(member: unknown, on: boolean): { shop: ShopRow } {
+    const { shop, work } = this.ownedTeam(this.snapshot?.viewing);
+    if (typeof member !== "string" || !(ROSTER_ORDER as readonly string[]).includes(member) ||
+        work.team.members.includes(member) !== on) throw notFound();
+    return { shop };
+  }
+
+  /** Adds a member from its template: `POST /v1/team/add` with exactly `{ member }` (item 237e). */
+  private async addMember(member: unknown): Promise<TeamState> {
+    const { shop } = this.teamMember(member, false);
+    return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords));
+  }
+
+  /** Opens the shared removal approval for exactly this member: `POST /v1/team/removal` with `{ member }`. The request is held
+   *  here, live, until the member is removed; nothing of it is kept offline. */
+  private async memberRemoval(member: unknown): Promise<RemovalApproval> {
+    const { shop } = this.teamMember(member, true);
+    const json = await this.change(shop, "/v1/team/removal", { member }, memberWords);
+    const approval = this.memberRemovals.opened(json, shop.id, member as string, { action: "team.member.remove", memberId: member as string });
+    if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return approval;
+  }
+
+  /** The owner's yes or no to a removal this runtime opened, settled once: `POST /v1/team/removal/decision`. */
+  private async decideMemberRemoval(approval: RemovalApproval, approve: boolean): Promise<Record<string, never>> {
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    const held = isObj(approval) ? this.memberRemovals.get(approval.id, shop.id) : null;
+    if (!held || held.request.revision !== approval.revision) throw new OpError("approval_required", t("rt.change.refused"));
+    const json = await this.change(shop, "/v1/team/removal/decision",
+      { approval: approval.id, seenRevision: approval.revision, approve }, memberWords);
+    if (!this.memberRemovals.decided(approval.id, json, approve)) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return {};
+  }
+
+  /** Takes the member off only with the yes held for exactly it: `POST /v1/team/remove` with `{ member, approval }`. */
+  private async removeMember(member: unknown, approval: unknown): Promise<TeamState> {
+    const { shop } = this.teamMember(member, true);
+    const held = typeof approval === "string" ? this.memberRemovals.get(approval, shop.id, member as string) : null;
+    if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
+    if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("team.members.expired"));
+    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval }, memberWords));
+    this.memberRemovals.consumed(approval as string);
+    return state;
+  }
+
   /** Pauses or resumes one of `shop`'s routines (the shop its list was read for): `POST /v1/routines/pause` or `/v1/routines/resume`
    *  with exactly `{ routineId }`. Only a routine the read lists for that shop is sent. Its answer is the routine as it now stands,
    *  shown at once. */
@@ -1201,6 +1272,22 @@ export class HttpHost {
     const { shop, work } = this.ownedTeam(named);
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
     const json = (await this.change(shop, on ? "/v1/routines/resume" : "/v1/routines/pause", { routineId })) as { routine?: unknown } | null;
+    const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
+    if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
+    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
+    return teamRoutineRow(routine);
+  }
+
+  /** Turns the owner's night-replies allowance on or off for one of `shop`'s routines (item 237j): `POST /v1/routines/allowance` with
+   *  exactly `{ routineId, scope: "order_status_reply" }`, or `POST /v1/routines/allowance/revoke` with exactly `{ routineId }`. Only a
+   *  routine the read lists for that shop is sent, and a helper's shop is refused `owner_only` with nothing sent, as every change is.
+   *  The API's refusals for a routine that is not a reply routine or not a night window are said in words; its answer is the routine
+   *  as it now stands, shown at once. */
+  private async allowNightReplies(named: unknown, routineId: unknown, on: boolean): Promise<RoutineRow> {
+    const { shop, work } = this.ownedTeam(named);
+    if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    const body = on ? { routineId, scope: "order_status_reply" } : { routineId };
+    const json = (await this.change(shop, on ? ALLOW_ROUTINE_PATH : REVOKE_ROUTINE_PATH, body, allowanceWords)) as { routine?: unknown } | null;
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
     this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
@@ -1275,7 +1362,7 @@ export class HttpHost {
    *  read says its revision moved. Held in memory and never kept on disk (cache.ts), so a kept read shows no face. */
   private readonly faces = new Map<string, { rev: number; data: string }>();
 
-  /** The shop and member a change to a member's look is for: the shop viewed, owned by the person, and a member of its team. Buddy
+  /** The shop and member a change to a member's look is for: the shop viewed, owned by the person, and a member of its team. Manut
    *  keeps his name and face and is refused with nothing sent. */
   private lookOf(bot: unknown): { shop: ShopRow; member: string } {
     // The team is the shop's first: a person in no shop has none (not yet), and a shop they help at is its owner's.
@@ -1328,7 +1415,7 @@ export class HttpHost {
 
   /** `bots.avatar`: a member's picture, `{ rev: null, data: null }` for none. The revision is the minute's read's; the picture is the
    *  one held for it, or else read once with `GET /v1/team/face?member=`. A read that fails shows no picture and is tried again by the
-   *  next ask, never kept as an answer. Buddy has none. */
+   *  next ask, never kept as an answer. Manut has none. */
   private async faceOf(bot: unknown): Promise<OpMap["bots.avatar"]["result"]> {
     const none = { rev: null, data: null };
     const viewing = this.snapshot?.viewing;
@@ -1655,6 +1742,9 @@ export class HttpHost {
         if (!job) throw notFound();
         return job;
       },
+      // Replay as a test needs a route that runs a task again as a draft that sends nothing, which the API does not have yet
+      // (item 237a). The connected runtime's members already draft and never send, so nothing is lost by waiting for it.
+      "jobs.replay": notYet,
       "activity.list": async () => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);
@@ -1670,6 +1760,10 @@ export class HttpHost {
       },
       "team.pause": () => this.pauseTeam(true),
       "team.resume": () => this.pauseTeam(false),
+      "team.add": (p) => this.addMember(p.member),
+      "team.removal": (p) => this.memberRemoval(p.member),
+      "team.removalDecision": (p) => this.decideMemberRemoval(p.approval, p.approve),
+      "team.remove": (p) => this.removeMember(p.member, p.approval),
       // What the team knows: the shop's facts, read and changed with the owner's session (memory.ts). Held in the page that asked,
       // and in no read of the shop that is kept.
       ...memoryHandlers(this.ownerLink()),
@@ -1685,6 +1779,8 @@ export class HttpHost {
       "routine.create": (p) => this.makeRoutine(p),
       "routine.pause": async (p) => ({ routine: await this.switchRoutine(p.shop, p.routine, false) }),
       "routine.resume": async (p) => ({ routine: await this.switchRoutine(p.shop, p.routine, true) }),
+      "routine.allowNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, true) }),
+      "routine.stopNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, false) }),
       "routine.remove": (p) => this.removeRoutine(p),
       // Customize › Connections: the shop's vault and outposts, with the owner's session (connections.ts).
       ...connectionHandlers(this.ownerLink()),

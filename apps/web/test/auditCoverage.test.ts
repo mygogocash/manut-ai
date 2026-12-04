@@ -47,6 +47,8 @@ const API_AUDIT_ACTIONS = [
   "team.resumed",
   "team.renamed",
   "team.face_changed",
+  "team.member_added",
+  "team.member_removed",
   "template.applied",
   "question.answered",
   "invite.created",
@@ -58,6 +60,8 @@ const API_AUDIT_ACTIONS = [
   "away.set",
   "away.cleared",
   "request.passed_on",
+  "helper.access_granted",
+  "helper.access_revoked",
   "owner.linked",
   "owner.unlinked",
   "owner.session_opened",
@@ -100,6 +104,9 @@ const API_AUDIT_ACTIONS = [
   "chat.thread_deleted",
   "subscription_checkout.created",
   "subscription_payment.refused",
+  "allowance.granted",
+  "allowance.revoked",
+  "reply.allowed",
 ];
 
 const NOW = "2026-11-24T03:00:00.000Z";

@@ -8,7 +8,7 @@
 // - The checks here only spare a trip: the API checks the same things from the bytes it is sent, and its answer is the one believed.
 //   A picture is judged by its label here, since the page's bytes are the API's to read (a picture labelled one kind that is another
 //   is the API's 400).
-// - Buddy keeps his name and face: the app's words name him everywhere, so a request for him is refused here with nothing sent.
+// - Manut keeps his name and face: the app's words name him everywhere, so a request for him is refused here with nothing sent.
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 
