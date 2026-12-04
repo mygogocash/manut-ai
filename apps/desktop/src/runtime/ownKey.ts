@@ -101,19 +101,26 @@ export function failureSaid(kind: KeyFailure | "none" | "refused", provider: Pro
   }
 }
 
-/** The most of a conversation sent with each message, newest kept (the shell refuses more than 200 KB). */
-const SEND_CHARS = 60_000;
+/** The most of a conversation sent with each message, counted in bytes as JSON writes them, newest kept. The shell refuses a
+ *  request over 200 KB, and 150 KB leaves room for the system prompt and the JSON around the lines. */
+const SEND_BYTES = 150_000;
+const encoder = new TextEncoder();
+/** The bytes `text` takes inside a JSON string: a control character is six of them, so counting characters is not enough. */
+function jsonBytes(text: string): number {
+  return encoder.encode(JSON.stringify(text)).length - 2;
+}
 
-/** The conversation to send: what was said before, newest kept within `SEND_CHARS`, then the new message. It starts with the
+/** The conversation to send: what was said before, newest kept within `SEND_BYTES`, then the new message. It starts with the
  *  person, as both providers want. */
 export function linesFor(before: readonly BuddyLine[], text: string): BuddyLine[] {
   const kept: BuddyLine[] = [];
-  let size = text.length;
+  let size = jsonBytes(text);
   for (const l of [...before].reverse()) {
     if (!l.text.trim()) continue;
-    if (size + l.text.length > SEND_CHARS) break;
+    const bytes = jsonBytes(l.text);
+    if (size + bytes > SEND_BYTES) break;
     kept.unshift({ role: l.role, text: l.text });
-    size += l.text.length;
+    size += bytes;
   }
   while (kept.length && kept[0].role !== "user") kept.shift();
   // two lines of the same role in a row are joined, since Anthropic refuses them
@@ -274,6 +281,11 @@ export class ChoosingBuddy implements BuddyMind {
   private readonly whoListeners = new Set<() => void>();
   private readonly boxListeners = new Set<() => void>();
   private readonly used = new Map<string, BuddyMind>();
+  /** The newest call of `pick`, so a slower earlier one cannot write its road over a later one's. */
+  private picks = 0;
+  /** Turns that are still choosing a road, by conversation. Stop or close drops the entry, and a turn whose entry is not
+   *  its own does not send, so a provider is never asked (on the person's own key) after the person said Stop. */
+  private readonly pending = new Map<string, { out: BuddyOut }>();
 
   constructor(
     private readonly agent: BuddyMind,
@@ -299,18 +311,21 @@ export class ChoosingBuddy implements BuddyMind {
    *  the page in this slice (docs/buddy-ai.md, "Left"), so "auto" goes on to a key or the agent, and a choice of hosted
    *  says it is coming. */
   async pick(): Promise<BuddyMind | "hosted" | null> {
+    const seq = ++this.picks;
     const choice = this.roads.choice();
-    const keys = await this.roads.keys().catch(() => ({ openai: false, anthropic: false }));
+    // An explicit choice does not need the key status, and the read can wait on the keychain being unlocked, so it must
+    // not hold up the coding agent or the hosted message.
+    const keys = choice.runtime === "auto" || choice.runtime === "own" ? await this.roads.keys().catch(() => ({ openai: false, anthropic: false })) : { openai: false, anthropic: false };
     let next: BuddyMind | "hosted" | null;
     if (choice.runtime === "hosted") next = "hosted";
     else if (choice.runtime === "agent") next = this.agent;
     else if (choice.runtime === "own") {
-      this.key.use(choice.provider);
+      if (seq === this.picks) this.key.use(choice.provider);
       next = this.key;
     } else {
       const provider = keys[choice.provider] ? choice.provider : PROVIDERS.find((p) => keys[p]);
       if (provider) {
-        this.key.use(provider);
+        if (seq === this.picks) this.key.use(provider);
         next = this.key;
       } else {
         await this.agent.ready();
@@ -318,7 +333,7 @@ export class ChoosingBuddy implements BuddyMind {
       }
     }
     const mind = next === "hosted" || next === null ? this.agent : next;
-    if (mind !== this.road) {
+    if (seq === this.picks && mind !== this.road) {
       this.road = mind;
       this.whoChanged();
       this.boxChanged();
@@ -338,8 +353,14 @@ export class ChoosingBuddy implements BuddyMind {
   }
 
   send(turn: BuddyTurn, out: BuddyOut): void {
+    const mine = { out };
+    this.pending.set(turn.key, mine);
+    const current = () => this.pending.get(turn.key) === mine;
     void this.pick()
       .then((road) => {
+        // Stop or close came while the road was being chosen: Stop already ended the turn for the person.
+        if (!current()) return;
+        this.pending.delete(turn.key);
         if (road === "hosted") {
           out.say(t("bai.hostedSoon"));
           out.end("error");
@@ -354,6 +375,8 @@ export class ChoosingBuddy implements BuddyMind {
         road.send(turn, out);
       })
       .catch(() => {
+        if (!current()) return;
+        this.pending.delete(turn.key);
         out.say(t("bai.none"));
         out.end("error");
       });
@@ -363,6 +386,7 @@ export class ChoosingBuddy implements BuddyMind {
     return this.used.get(key) ?? this.road;
   }
   interrupt(key: string): void {
+    this.pending.delete(key);
     this.on(key).interrupt(key);
   }
   approve(key: string, id: string, choice: "once" | "deny"): void {
@@ -372,11 +396,13 @@ export class ChoosingBuddy implements BuddyMind {
     this.on(key).answer(key, id, answer);
   }
   close(key: string): void {
+    this.pending.delete(key);
     this.agent.close(key);
     this.key.close(key);
     this.used.delete(key);
   }
   closeAll(): void {
+    this.pending.clear();
     this.agent.closeAll();
     this.key.closeAll();
     this.used.clear();

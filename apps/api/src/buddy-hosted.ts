@@ -186,7 +186,10 @@ async function chat(request: Request, env: BuddyHostedEnv, shop: string, provide
   const settings = gatewaySettings(env);
   if (!price || !settings.ok) return json({ error: "not_configured" }, 503);
 
-  // The allowance, checked from the meter before the gateway holds anything: nothing is held or sent past it.
+  // The allowance, checked from the meter before the gateway holds anything. The check and the hold are two steps, so
+  // calls that overlap can read the same snapshot and each pass: the shop cap, which the hold does enforce atomically, is
+  // the hard limit, and the allowance can be passed by the calls in flight at once. Item 304 accepts that while hosted
+  // chat is off by default; moving the allowance into the meter's own hold is a follow-up (docs/buddy-ai.md, "Left").
   const month = await readMonth(env, shop, options.now ?? Date.now);
   if (month instanceof Response) return month;
   const worst = worstCaseMillisatang(price, built, settings.settings.satangPerUsd);

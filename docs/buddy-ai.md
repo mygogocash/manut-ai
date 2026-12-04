@@ -84,4 +84,6 @@ gives these roads tools, each tool call goes through approval-core's ask as the 
 2. A model menu for the own-key road, and more providers (Gemini, OpenRouter).
 3. A keychain on Windows and Linux: there the keys row says this computer cannot keep a key yet.
 4. Tools on the own-key and hosted roads, each through approval-core.
-5. A per-feature total in the meter, so the allowance counts Buddy's calls alone and not the team's too.
+5. The hosted allowance inside the meter's own hold (today it is read first and held after, so overlapping calls can pass it
+   together; the shop cap is still enforced atomically), and the month of the check carried into the hold.
+6. A per-feature total in the meter, so the allowance counts Buddy's calls alone and not the team's too.

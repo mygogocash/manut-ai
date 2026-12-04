@@ -100,9 +100,22 @@ describe("the conversation sent with each message", () => {
     ]);
     const long = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? ("assistant" as const) : ("user" as const), text: `${i}`.padEnd(5_000, "x") }));
     const sent = linesFor(long, "now");
-    expect(sent.reduce((n, l) => n + l.text.length, 0)).toBeLessThanOrEqual(60_000 + 10);
+    expect(new TextEncoder().encode(JSON.stringify(sent)).length).toBeLessThanOrEqual(150_000 + 1_000);
     expect(sent[sent.length - 1].text.endsWith("now")).toBe(true);
     expect(sent[0].role).toBe("user");
+  });
+
+  it("budgets the conversation in the bytes JSON writes, so control characters cannot push a short question over the limit", () => {
+    // 40,000 control characters are 240,000 bytes in JSON: by characters they looked small
+    const before = [
+      { role: "user" as const, text: "\u0001".repeat(20_000) },
+      { role: "assistant" as const, text: "\u0001".repeat(20_000) },
+      { role: "user" as const, text: "ok" },
+      { role: "assistant" as const, text: "fine" },
+    ];
+    const sent = linesFor(before, "and now?");
+    expect(new TextEncoder().encode(JSON.stringify(sent)).length).toBeLessThan(200_000);
+    expect(sent[sent.length - 1].text.endsWith("and now?")).toBe(true);
   });
 });
 
@@ -247,5 +260,57 @@ describe("the stand-in shell", () => {
     expect(await host.ownKeyTest("openai")).toBe("bad_key");
     await host.ownKeyClear("openai");
     expect(await host.ownKeyStatus()).toEqual({ openai: false, anthropic: false });
+  });
+
+  it("a Stop that comes while the road is still being chosen means the provider is never asked", async () => {
+    let release: (k: { openai: boolean; anthropic: boolean }) => void = () => {};
+    const slow = { choice: (): AiChoice => ({ runtime: "own", provider: "openai" }), keys: () => new Promise<{ openai: boolean; anthropic: boolean }>((r) => (release = r)), hosted: async () => false };
+    const host = shell([{ event: "delta", text: "k" }, { event: "done" }]);
+    const buddy = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => host), slow);
+    const r = recorder();
+    buddy.send(turn(), r.out);
+    buddy.interrupt("buddy");
+    release({ openai: true, anthropic: false });
+    await new Promise((res) => setTimeout(res, 20));
+    expect(host.chats).toHaveLength(0);
+    expect(r.seen.end).toBe(null);
+    // closing the conversation does the same
+    const r2 = recorder();
+    buddy.send(turn(), r2.out);
+    buddy.close("buddy");
+    release({ openai: true, anthropic: false });
+    await new Promise((res) => setTimeout(res, 20));
+    expect(host.chats).toHaveLength(0);
+  });
+
+  it("a slower earlier pick cannot write its road over a later one's", async () => {
+    const releases: Array<(k: { openai: boolean; anthropic: boolean }) => void> = [];
+    let choice: AiChoice = { runtime: "own", provider: "openai" };
+    const roadsNow = { choice: () => choice, keys: () => new Promise<{ openai: boolean; anthropic: boolean }>((r) => releases.push(r)), hosted: async () => false };
+    const buddy = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => shell([])), roadsNow);
+    // the constructor's own pick is the first, still waiting on keys
+    choice = { runtime: "agent", provider: "openai" };
+    const second = buddy.pick();
+    await second;
+    expect(buddy.who().provider).toBe("claude");
+    choice = { runtime: "own", provider: "anthropic" };
+    const third = buddy.pick();
+    releases[releases.length - 1]({ openai: false, anthropic: true });
+    await third;
+    expect(buddy.who().provider).toBe("anthropic");
+    // the first (own, openai) answers last and must not move the road back
+    releases[0]({ openai: true, anthropic: true });
+    await new Promise((res) => setTimeout(res, 10));
+    expect(buddy.who().provider).toBe("anthropic");
+  });
+
+  it("an explicit choice of the coding agent does not wait on the keychain read", async () => {
+    const stuck = { choice: (): AiChoice => ({ runtime: "agent", provider: "openai" }), keys: () => new Promise<never>(() => {}), hosted: async () => false };
+    const agent = agentMind(true);
+    const buddy = new ChoosingBuddy(agent, new KeyBuddy(() => shell([])), stuck);
+    const r = recorder();
+    buddy.send(turn(), r.out);
+    await r.ended;
+    expect(agent.sent).toBe(1);
   });
 });

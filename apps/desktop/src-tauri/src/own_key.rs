@@ -95,6 +95,11 @@ pub fn checked_key(provider: &str, key: &str) -> Result<(), &'static str> {
     if key.len() < MIN_KEY || key.len() > MAX_KEY || !key.starts_with(prefix) {
         return Err("not a key");
     }
+    // An Anthropic key also starts with `sk-`, so pasted into the OpenAI row it would pass the check above and the whole
+    // key would go to OpenAI in a header. This one known mismatch is refused; nothing else about the format is tightened.
+    if provider == "openai" && key.starts_with("sk-ant-") {
+        return Err("not a key");
+    }
     if !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err("not a key");
     }
@@ -321,6 +326,17 @@ impl Chats {
     }
 }
 
+impl Chats {
+    /// Ends every chat's request. A dropped `Child` handle does not end its process, so quit and a page reload call this,
+    /// or a provider connection would outlive the page that wanted its answer and keep spending the person's key.
+    pub fn stop_all(&self) {
+        let ids: Vec<u32> = self.live.lock().map(|m| m.keys().copied().collect()).unwrap_or_default();
+        for id in ids {
+            self.stop(id);
+        }
+    }
+}
+
 /// Streams one answer from `provider` at `url` with `key` for the conversation `lines`, on a thread of its own, and
 /// returns its id at once. `sink` hears the deltas and then one `Done` or `Error`.
 pub fn chat_at<F>(chats: &Arc<Chats>, provider: &str, url: &str, key: &str, system: &str, lines: &[Line], mut sink: F) -> Result<u32, String>
@@ -401,7 +417,8 @@ impl Child2 {
 fn settle(status: Option<u16>, ended: Option<Out>, said: bool, code: Option<i32>, other: &str) -> Out {
     match (status, ended) {
         (Some(200), Some(out)) => out,
-        (Some(200), None) if said => Out::Done,
+        // A stream that stopped before its own end marker is an interrupted answer, not a finished one, unless Stop
+        // killed curl (no exit code), so the page keeps the partial text and says it broke off.
         _ if code.is_none() => Out::Done,
         (Some(s), _) if s != 200 && s != 0 => Out::Error(failure_of(s, other)),
         _ if code.is_some_and(offline_exit) || status == Some(0) => Out::Error(Failure::Offline),
@@ -699,8 +716,40 @@ mod tests {
     }
 
     #[test]
+    fn stop_all_kills_every_live_request() {
+        let chats = Chats::new();
+        let mut slots = Vec::new();
+        for id in 1..=2u32 {
+            let child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            let slot = Arc::new(Mutex::new(Some(child)));
+            chats.live.lock().unwrap().insert(id, slot.clone());
+            slots.push(slot);
+        }
+        chats.stop_all();
+        assert!(chats.live.lock().unwrap().is_empty());
+        for slot in slots {
+            // `wait` returns at once because the child was killed, and it has no exit code
+            let status = slot.lock().unwrap().as_mut().unwrap().wait().unwrap();
+            assert!(status.code().is_none());
+        }
+    }
+
+    #[test]
+    fn a_stream_that_stops_before_its_end_marker_is_an_error_unless_stop_killed_it() {
+        // text came, HTTP 200, curl exited with 18 (partial transfer) or 0 (clean close) but no end marker was seen
+        assert_eq!(settle(Some(200), None, true, Some(18), ""), Out::Error(Failure::Failed));
+        assert_eq!(settle(Some(200), None, true, Some(0), ""), Out::Error(Failure::Failed));
+        // killed by Stop: no exit code, so that is the person's own end
+        assert_eq!(settle(Some(200), None, true, None, ""), Out::Done);
+        // the end marker seen is a finished answer
+        assert_eq!(settle(Some(200), Some(Out::Done), true, Some(0), ""), Out::Done);
+    }
+
+    #[test]
     fn a_key_that_is_not_one_is_refused_before_it_is_kept() {
         assert_eq!(save("openai", "hello"), Err("refused".to_string()));
+        assert_eq!(save("openai", ANTHROPIC_KEY), Err("refused".to_string()), "an Anthropic key is never kept as an OpenAI one");
+        assert_eq!(test_at("openai", "http://127.0.0.1:9/v1/models", ANTHROPIC_KEY), "bad_key");
         assert_eq!(save("gemini", OPENAI_KEY), Err("refused".to_string()));
         assert!(clear("gemini").is_err());
         assert!(read("../session").is_err(), "only the providers' own items, never the API's session");
