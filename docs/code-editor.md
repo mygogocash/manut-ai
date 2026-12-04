@@ -306,6 +306,24 @@ then `git push origin main` asks at every level; by its card it read as the test
 match the whole line; a long list of files is read whole, with where a move takes a file; and a file change that
 deletes a file is a delete, which only Everything in this project lets Kit do alone.
 
+#### What the card says first (item 309)
+
+A coding agent's ask is titled in one plain sentence of the business action (`chat/cards/plain.ts`): "Run a command on
+this Mac?", "Change the file notes.txt?", "Change 3 files?", "Delete the file old.csv?", "Read files on this Mac?", "Open
+a page on the web?", "Use the tool WebSearch?". The sentence is built from the step the shell named, or from its fixed
+words when it named none; a file name goes in it only when it is one, whole, as written, and a list or a name cut short
+says "files". Any other title is shown as it came: a business request (a reply, an email, a post), a plan, a computer use
+card, a browser write's sentence and an ask of one of several shops already say what they do.
+
+Under the answers, Details holds the exact action: the agent's own words ("In the agent's words: Allow Write to change
+notes.txt?"), every file the step names, the whole command (masked only as above) and the folder. It is closed for an
+ordinary step and opens by itself when the command carries a warning, may hold a key or holds hidden characters, or the
+words or folder hold hidden characters; the warning itself is always above it. It sits under the answers so Not now stays
+the card's first stop of Tab. A lane's own window says the same: the sentence as its title, the agent's words first in
+its exact action. The answers are Not now, Approve and Allow for the rest of this chat (the agent's session, which ends
+with its chat or sooner), with the same keys 1, 2, 3 and the same choices sent, so what Approve settles is byte for byte
+what Allow once did.
+
 #### What a read or a check never is (item 88)
 
 A read or a check goes alone at every level, so `src/code/command.ts` calls nothing one that writes a file, runs another

@@ -9,6 +9,7 @@ import { forgetPane, paneState, paneView, setPaneView, togglePane } from "../cod
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createSessions, type SessionsStore } from "../sessions/sessions";
 import { settleApproval } from "../chat/cards/respond";
+import { t as tr } from "../i18n";
 import { createStore, type ApprovalItem, type BridgeLike, type Store } from "../state/store";
 import { askDisplay, resetAskDisplay } from "./askDisplay";
 import { ownerLaneAccess, ownerPanePort } from "./owner";
@@ -245,7 +246,7 @@ describe("answering a lane's ask from its window", () => {
     [...t.sinks.values()][0](ask);
     const key = t.sessions.chatKey(a)!;
     const w = await windowOf(t, a);
-    expect(w.row()).toMatchObject({ requestId: "r1", state: "open", title: `Allow Edit to change ${DEV}/src/a.ts?`, options: [{ id: "deny" }, { id: "once" }] });
+    expect(w.row()).toMatchObject({ requestId: "r1", state: "open", title: tr("card.plain.change", { file: `${DEV}/src/a.ts` }), options: [{ id: "deny" }, { id: "once" }] });
     expect(askDisplay(key)).toBe("elsewhere");
     // main's card, Home and a notification may not settle it while the window holds it
     const item = t.store.getState().chats[key].items.find((i): i is ApprovalItem => i.kind === "approval")!;

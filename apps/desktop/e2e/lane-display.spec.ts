@@ -196,7 +196,7 @@ test("the lane in its window has one transcript, one box and one card: main's ch
   await expect(page.getByTestId("session-chat")).toHaveCount(0);
   await expect(composer(page)).toHaveCount(0);
   await expect(page.getByTestId("timeline")).toHaveCount(0);
-  // what the window was given is the lane: its words, and the one ask as one card with Deny and Allow once, and the draft
+  // what the window was given is the lane: its words, and the one ask as one card with Deny and Approve, and the draft
   const { published } = await stood(page);
   const lastView = published.at(-1).view;
   expect(lastView.kind).toBe("lane");

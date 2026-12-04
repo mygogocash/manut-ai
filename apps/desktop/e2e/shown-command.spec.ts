@@ -1,7 +1,7 @@
 // What an approval card shows of a command (item 117, docs/remote-access.md "An approval shows what runs"): every line of
 // it, whole, in the card's mono block, which scrolls once the command is taller than the block, by keyboard too; only a
 // key is masked, never a substitution, a pipe, a second command or a command's own operand. The card's look is the
-// board's (one black Allow once, the command in the mono block); this spec checks only how much is shown and how it
+// board's (one black Approve, the command in the mono block); this spec checks only how much is shown and how it
 // scrolls, in light and in dark.
 //
 // SHOWN_SHOTS=<dir> keeps a picture of each card as a PNG (<theme>-<name>.png). Without it the spec still checks each one.
@@ -90,6 +90,9 @@ for (const theme of THEMES) {
     for (const [i, c] of COMMANDS.entries()) {
       const card = cards.nth(i);
       await card.scrollIntoViewIfNeeded();
+      // the command is under the card's Details (item 309), open by itself only for one that needs reading first
+      const details = card.getByTestId("card-details");
+      if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open))) await details.locator("summary").click();
       const block = card.getByTestId("card-command");
       // word for word, line for line: nothing folded, cut or hidden but the keys
       expect(await block.evaluate((el) => el.textContent)).toBe(c.shown);

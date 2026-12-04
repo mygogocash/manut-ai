@@ -184,7 +184,7 @@ describe("an ask shown in a column", () => {
     expect(decided.resolved).toBe("once");
     // the second press, from any of the three places, is refused and the first answer stands. The settlement entry stops it first and
     // says who settled the ask, so the runtime is not asked twice; asked directly, the runtime would refuse it just the same.
-    expect(await settleApproval(store, ask.bot, item, "deny")).toBe("Allowed once");
+    expect(await settleApproval(store, ask.bot, item, "deny")).toBe("Approved");
     expect(store.getState().lastError).toBeNull();
     expect((store.getState().chats.nam.items.find((i) => i.id === item.id) as ApprovalItem).resolved).toBe("once");
     expect(await store.actions.respondApproval(item.request_id, "deny", ask.bot)).toMatchObject({ ok: false, code: "not_found" });

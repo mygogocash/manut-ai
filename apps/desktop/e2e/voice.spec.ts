@@ -117,7 +117,7 @@ test("voice mode sends at a pause, reads the answer aloud, listens again, and pa
 
   // decided on the card, as always: the agent goes on, its answer is read, and voice mode listens again
   const heardBefore = (await voice(page)).spoken.length;
-  await page.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).click();
+  await page.getByTestId("card-approval").getByRole("button", { name: "Approve", exact: true }).click();
   await expect.poll(async () => (await voice(page)).spoken.length, { timeout: 10_000 }).toBeGreaterThan(heardBefore);
   await expect(strip).toHaveAttribute("data-phase", "speaking");
   await page.evaluate(() => (window as any).__manutVoice.doneSpeaking());

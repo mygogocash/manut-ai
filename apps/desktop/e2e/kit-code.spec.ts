@@ -50,9 +50,9 @@ inBothViews("Kit asks before an install, says what it does, and Always allow let
   const card = page.getByTestId("card-approval");
   await expect(card.locator(".card-cmd")).toHaveText("pnpm add qrcode");
   await expect(page.getByTestId("card-kit-say")).toHaveText("Adds 1 package to the project.");
-  await expect(card.locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(card.locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
   await card.locator('[data-choice="always"]').click();
-  await expect(page.getByTestId("card-line").last()).toContainText("Allowed once");
+  await expect(page.getByTestId("card-line").last()).toContainText("Approved");
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("manut.kit.projects") ?? "{}"))).toMatchObject({ [ROOT]: { rules: [{ words: ["pnpm", "add"] }] } });
 
   await send(page, id, "/kit install");
@@ -96,7 +96,7 @@ inBothViews("the dial's level changes what Kit does alone, and going live still 
   await expect(page.getByTestId("card-line").last()).toContainText("Kit did it alone · Everything in this project");
   await send(page, id, "/kit deploy");
   await expect(page.getByTestId("card-kit-say")).toHaveText("Puts it live. Customers can see it.");
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve"]);
 });
 
 inBothViews("a script run by its name shows what the script runs, from the lane's package.json", async ({ page }) => {
@@ -110,7 +110,7 @@ inBothViews("a key typed into the code is never shown, and a commit then asks wi
   await expect(page.getByText("I put the PromptPay key in src/config.ts.")).toBeVisible();
   await send(page, id, "/kit commit");
   await expect(page.getByTestId("card-kit-key")).toHaveText("This change holds a key (src/config.ts). Move it out before it is saved.");
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve"]);
   expect(await page.evaluate(() => document.body.innerText.includes("sk-FAKE0000000000000000TEST"))).toBe(false);
 
   await openCode(page);

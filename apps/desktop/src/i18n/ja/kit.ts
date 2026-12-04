@@ -51,7 +51,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.moved.askMore": "ほか {n} 個",
   "kit.moved.ask.one": "{branch} で作業している間に {base} が変わりました。{base} を {branch} にマージしてください。両方で変わったファイル: {files}。二つの変更がぶつかるところは直し、テストを実行して、結果を diff で見せてください。私が言うまでは何もプッシュしないでください。",
   "kit.moved.ask.many": "{branch} で作業している間に {base} が変わりました。{base} を {branch} にマージしてください。両方で変わったファイル {n} 個: {files}。二つの変更がぶつかるところは直し、テストを実行して、結果を diff で見せてください。私が言うまでは何もプッシュしないでください。",
-  "kit.ask.no": "いいえ",
+  "kit.ask.no": "今はしない",
   "kit.ask.always": "このプロジェクトで常に許可",
   "kit.ask.key": "この変更にはキーが含まれています（{files}）。保存する前に取り出してください。",
   "kit.ask.script": "{name} スクリプトが実行する内容: {text}",

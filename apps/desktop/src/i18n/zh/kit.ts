@@ -51,7 +51,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.moved.askMore": "以及另外 {n} 个",
   "kit.moved.ask.one": "你在 {branch} 上工作期间，{base} 发生了变化。请把 {base} 合并到 {branch}。两边都改过的文件：{files}。请解决两处改动之间的冲突，运行测试，并把结果以 diff 的形式给我看。在我说可以之前，不要推送任何内容。",
   "kit.moved.ask.many": "你在 {branch} 上工作期间，{base} 发生了变化。请把 {base} 合并到 {branch}。两边都改过的 {n} 个文件：{files}。请解决两处改动之间的冲突，运行测试，并把结果以 diff 的形式给我看。在我说可以之前，不要推送任何内容。",
-  "kit.ask.no": "不",
+  "kit.ask.no": "暂不",
   "kit.ask.always": "在本项目中始终允许",
   "kit.ask.key": "这个改动中有密钥（{files}）。请在保存前把它移出去。",
   "kit.ask.script": "{name} 脚本运行的内容：{text}",

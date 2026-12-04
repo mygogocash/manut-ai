@@ -56,7 +56,7 @@ for (const theme of ["light", "dark"] as const) test(`back and forward through p
   await move(page, mod, -1);
   await expect(lane(page, b)).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("card-approval")).toBeVisible();
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
   await motionDone(page);
   await page.screenshot({ path: info.outputPath(`back-forward-lane-${theme}.png`), animations: "disabled" });
   await move(page, mod, -1);

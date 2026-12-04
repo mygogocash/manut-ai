@@ -62,7 +62,7 @@ describe("two choices raced on one ask", () => {
     const card = settleApprovalOutcome(store, bot, item, "deny", undefined, { from: "card" });
     const phone = settleApprovalOutcome(store, bot, item, "once", PHONE, { from: "phone" });
     expect(await card).toEqual({ kind: "accepted", choice: "deny" });
-    expect(await phone).toMatchObject({ kind: "elsewhere", how: "decided", choice: "deny", words: "Denied" });
+    expect(await phone).toMatchObject({ kind: "elsewhere", how: "decided", choice: "deny", words: "Not approved" });
     expect(reached).toHaveBeenCalledTimes(1);
     expect(reached).toHaveBeenCalledWith(item.request_id, "deny", bot);
     expect((store.getState().chats[bot].items.find((i) => i.id === item.id) as ApprovalItem).resolved).toBe("deny");
@@ -96,7 +96,7 @@ describe("two choices raced on one ask", () => {
       (["card", "home", "notification", "phone"] as const).map((from) => settleApproval(store, bot, item, "once", from === "phone" ? PHONE : undefined, { from })),
     );
     expect(lines.filter((l) => l === null)).toHaveLength(1);
-    expect(lines.filter((l) => l === "Allowed once")).toHaveLength(3);
+    expect(lines.filter((l) => l === "Approved")).toHaveLength(3);
     expect(reached).toHaveBeenCalledTimes(1);
   });
 
@@ -153,7 +153,7 @@ describe("two choices raced on one ask", () => {
 describe("what is judged before anything is sent", () => {
   it("reports an ask someone else already settled, with who and what, and sends nothing", async () => {
     const t = standIn({ resolved: "session", decidedBy: PHONE });
-    expect(await settleApprovalOutcome(t.store, "buddy", t.item, "once")).toMatchObject({ kind: "elsewhere", how: "decided", choice: "session", by: PHONE, words: "Allowed for session" });
+    expect(await settleApprovalOutcome(t.store, "buddy", t.item, "once")).toMatchObject({ kind: "elsewhere", how: "decided", choice: "session", by: PHONE, words: "Approved for the rest of this chat" });
     expect(t.calls).toEqual([]);
   });
 
@@ -292,7 +292,7 @@ describe("what an answer came to", () => {
     const ok = settleApproval(t.store, "buddy", t.item, "once");
     t.answer();
     expect(await ok).toBeNull();
-    expect(await settleApproval(t.store, "buddy", t.item, "once")).toBe("Allowed once");
+    expect(await settleApproval(t.store, "buddy", t.item, "once")).toBe("Approved");
   });
 
   it("takes a stand-in store that answers nothing as before: taken when the card shows this choice, otherwise not taken", async () => {

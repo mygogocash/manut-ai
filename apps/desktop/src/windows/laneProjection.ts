@@ -1,4 +1,5 @@
 import { computerWords } from "../chat/cards/computerCard";
+import { plainAsk, stepPaths } from "../chat/cards/plain";
 import { ALLOW_LABEL, ANSWER_BUTTONS } from "../chat/cards/respond";
 import { computerAsk } from "../computer/computer";
 import { t } from "../i18n";
@@ -62,7 +63,15 @@ function clip(text: string, max: number): string {
 function approvalLines(item: ApprovalItem): string[] {
   const comp = computerAsk(item.tool?.computer);
   const said = comp ? computerWords(comp) : null;
-  const lines = [item.plan ? t("card.startPlan") : said ? said.title : revealHidden(item.title) || t("card.approvalNeeded")];
+  // a coding agent's step is one plain sentence (item 309), and the agent's own words, with every file it names, go first in
+  // the exact action, as they do first under the card's Details
+  const plain = plainAsk(item);
+  const lines = [item.plan ? t("card.startPlan") : said ? said.title : revealHidden(plain.title) || t("card.approvalNeeded")];
+  if (plain.reworded && !said && !item.plan) {
+    if (item.title.trim()) lines.push(t("card.askedAs", { title: revealHidden(item.title) }));
+    const paths = stepPaths(item);
+    if (paths.length > 1) lines.push(t("card.files", { files: paths.map(revealHidden).join(", ") }));
+  }
   if (said) lines.push(said.lines);
   else if (item.command && item.whole) {
     const whole = revealHidden(item.command);

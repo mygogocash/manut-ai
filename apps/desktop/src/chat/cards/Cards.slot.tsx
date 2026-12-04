@@ -1,8 +1,8 @@
 // Approval and clarify cards (timeline slot "cards"). While open: a small card with buttons. Once answered
 // (or once its turn is over, or the gateway gave up on it) it collapses to one gray line.
 //
-// Keys, only while the card has focus (never global): on an approval 1 / 2 / 3 = Deny / Allow once / Allow for
-// session; on a question the digit of a numbered choice picks it ("Other…" is the last number, never while typing
+// Keys, only while the card has focus (never global): on an approval 1 / 2 / 3 = Not now / Approve / Allow for
+// the rest of this chat (item 309); on a question the digit of a numbered choice picks it ("Other…" is the last number, never while typing
 // in a field or composing) and Enter picks the focused choice or sends the text. The sidebar's Needs-you strip and ⌘J
 // scroll a card into view and focus it.
 //
@@ -11,7 +11,7 @@
 // offers Ask <owner> instead, which passes the request on with a note, once; a note passed on shows on the card, in the
 // canvas's People board words ("Passed on by Mint", "Mint: <note>").
 import "./cards.css";
-import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { useShowingCache } from "../../runtime/link";
@@ -23,6 +23,7 @@ import { choiceIndexForKey, parseChoice } from "./choices";
 import { ALLOW_LABEL, ANSWER_BUTTONS, EXPIRED_LABEL, passOn, respond, settleApproval } from "./respond";
 import { shopAskLines } from "../../lib/shops";
 import { riskOf } from "./risk";
+import { plainAsk, stepPaths } from "./plain";
 import { t, type Key } from "../../i18n";
 import { Markdown } from "../parts/Markdown";
 import { composing, holdImeEnter } from "../../lib/ime";
@@ -99,6 +100,34 @@ function CommandNotes({ unmasked, hidden }: { unmasked: boolean; hidden: boolean
         </div>
       )}
     </>
+  );
+}
+
+/** The exact action of an ask whose title is a plain sentence (item 309, plain.ts), under Details: the agent's own words,
+ *  every file the step names, the whole command and the folder, never cut. Details opens by itself when anything in it
+ *  should be read before approving: a warning about the command, a command that may hold a key or holds hidden characters,
+ *  or hidden characters in the agent's words or the folder. Closed, it is one tap or one Tab and Space away. */
+function ExactAction({ item, risky, command, cwd }: { item: ApprovalItem; risky: boolean; command: ReactNode; cwd: ReactNode }) {
+  const shown = item.command ? showCommand(item.command) : null;
+  const marked = (s: string | undefined) => !!s && revealHidden(s) !== s;
+  const open = risky || !!shown?.unmasked || !!shown?.hidden || marked(item.title) || marked(item.cwd);
+  const paths = stepPaths(item);
+  return (
+    <details className="card-details" data-testid="card-details" open={open || undefined}>
+      <summary className="card-details-s">{t("card.details")}</summary>
+      {item.title.trim() && (
+        <div className="card-asked" data-testid="card-asked">
+          {t("card.askedAs", { title: revealHidden(item.title) })}
+        </div>
+      )}
+      {paths.length > 1 && (
+        <div className="card-asked" data-testid="card-files">
+          {t("card.files", { files: paths.map(revealHidden).join(", ") })}
+        </div>
+      )}
+      {command}
+      {cwd}
+    </details>
   );
 }
 
@@ -216,8 +245,16 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
 
   // a computer use card's lines are an app's words, not a command: no command risk is read in them
   const risks = said ? [] : riskOf(item.command || "");
-  // plan mode's end asks one thing in plain words: start on the plan below
-  const title = item.plan ? t("card.startPlan") : said ? said.title : revealHidden(item.title) || t("card.approvalNeeded");
+  // plan mode's end asks one thing in plain words: start on the plan below; a coding agent's step is one plain sentence
+  // (item 309, plain.ts), with the agent's own words and the exact action under Details
+  const plain = plainAsk(item);
+  const title = item.plan ? t("card.startPlan") : said ? said.title : revealHidden(plain.title) || t("card.approvalNeeded");
+  const cwdLine = item.cwd && (
+    <div className="card-cwd" title={revealHidden(item.cwd)} data-testid="card-cwd">
+      {t("card.inCwd", { cwd: revealHidden(item.cwd) })}
+    </div>
+  );
+  const commandBlock = item.command && !said && !item.whole && <ShownCommandBlock command={item.command} />;
   return (
     <div
       ref={ref}
@@ -263,7 +300,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             <CommandNotes unmasked={false} hidden={revealHidden(item.command) !== item.command} />
           </>
         ) : (
-          <ShownCommandBlock command={item.command} />
+          !plain.reworded && commandBlock
         ))
       )}
       {kit && <KitSays card={kit} />}
@@ -273,11 +310,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           <Markdown text={revealHidden(item.plan)} />
         </div>
       )}
-      {item.cwd && (
-        <div className="card-cwd" title={revealHidden(item.cwd)} data-testid="card-cwd">
-          {t("card.inCwd", { cwd: revealHidden(item.cwd) })}
-        </div>
-      )}
+      {!plain.reworded && cwdLine}
       {passed && (
         <div className="card-passed" data-testid="card-passed">
           <div className="card-passed-h">{passed.title}</div>
@@ -354,6 +387,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         )}
         {(err ?? noted) && <span className="card-err">{t("card.notSent", { error: (err ?? noted) as string })}</span>}
       </div>
+      {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one) */}
+      {plain.reworded && <ExactAction item={item} risky={risks.length > 0} command={commandBlock} cwd={cwdLine} />}
     </div>
   );
 }

@@ -100,7 +100,7 @@ describe("a card that stopped waiting", () => {
     setLang("en");
     connected("open");
     const html = renderToString(<Cards bot="buddy" item={ask({ resolved: "once", expired: "resolved", expiredNote: "Already decided by you at 19:42" })} />);
-    expect(html).toContain("Allowed once");
+    expect(html).toContain("Approved");
     expect(html).not.toContain("Already decided");
   });
 });
