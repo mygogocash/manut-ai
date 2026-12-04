@@ -702,7 +702,7 @@
   min-width: 0;
 }
 .mpage .hist-line {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
