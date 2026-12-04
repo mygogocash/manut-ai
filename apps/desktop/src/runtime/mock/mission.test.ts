@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BridgeEvent } from "../../lib/protocol";
 import { ACTIVITY_KINDS, OWNER } from "../mission";
+import { HELPED_SHOP, OWN_SHOP } from "./shops";
 import { AgentBuddy } from "./buddy";
 import { StandInBuddyHost } from "./buddyKit";
 import { MockHost, MockRuntime } from "./index";
@@ -303,6 +304,14 @@ describe("Stop on one job", () => {
     expect(await rt.request("jobs.stop", { job: "weekend-replies" })).toEqual({ job: "weekend-replies", already: true });
     expect((await rt.request("jobs.get", { job: "weekend-replies" })).stage).toBe("paused");
     await expect(rt.request("jobs.stop", { job: "no-such-job" })).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("is refused in the shop the person only helps at, and the owned shop's job is still running on return", async () => {
+    const { rt } = await open();
+    await rt.request("shops.switch", { shop: HELPED_SHOP });
+    await expect(rt.request("jobs.stop", { job: "weekend-replies" })).rejects.toMatchObject({ code: "not_yet" });
+    await rt.request("shops.switch", { shop: OWN_SHOP });
+    expect((await rt.request("jobs.get", { job: "weekend-replies" })).stage).toBe("working");
   });
 
   it("stops it once: a second stop says it had already stopped", async () => {

@@ -146,7 +146,7 @@ export function App() {
         ) : s.ui.view === "tasks" ? (
           <TasksPage />
         ) : s.ui.view === "job" ? (
-          <JobPage />
+          <JobPage key={s.ui.job ?? ""} />
         ) : s.ui.view === "activity" ? (
           <ActivityPage />
         ) : s.ui.view === "session" ? (

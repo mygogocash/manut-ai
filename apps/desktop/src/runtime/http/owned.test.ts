@@ -314,6 +314,15 @@ describe("the owner's everyday writes", () => {
     expect(await refusal(req("jobs.stop", { job: "worker-task-pim" }))).toEqual({ code: "unavailable", message: t("rt.change.unreadable") });
   });
 
+  it("waits for the read that follows even when the stop's answer cannot be read, so the next job read is the fresh one", async () => {
+    const { api, req } = await opened();
+    api.on("POST", "/v1/jobs/stop", { status: 200, json: { taskId: "worker-task-nam" } });
+    const reads = api.to("GET", "/v1/tasks").length;
+    expect(await refusal(req("jobs.stop", { job: "worker-task-pim" }))).toMatchObject({ code: "unavailable" });
+    // no timer is advanced: the read was finished before the refusal was thrown
+    expect(api.to("GET", "/v1/tasks").length).toBeGreaterThan(reads);
+  });
+
   it("answers Stop on a task's thread as the job's stop, and `{}` in Buddy's chat with nothing sent", async () => {
     const { api, req } = await opened();
     api.on("POST", "/v1/jobs/stop", { status: 200, json: { taskId: "worker-task-pim", attemptId: "a-1", superseded: 1 } });

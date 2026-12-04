@@ -375,6 +375,7 @@ export class MockHost {
       case "thread.create":
       case "automations.add":
       case "team.pause":
+      case "jobs.stop":
         throw new OpError("not_yet", HELPED_REFUSAL);
     }
     return undefined;

@@ -224,7 +224,7 @@ describe("Stop on a job that is running", () => {
   it("draws Stop beside the job's actions while it works, for an owner, and nothing for a job that is done", async () => {
     const running = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop() });
     expect(running).toMatch(/<button[^>]*data-testid="job-stop"[^>]*>Stop<\/button>/);
-    expect(running).not.toMatch(/data-testid="job-stop"[^>]*disabled/);
+    expect(running).not.toMatch(/data-testid="job-stop"[^>]*disabled|disabled[^>]*data-testid="job-stop"/);
     const done = draw({ load: { kind: "ready", value: await demoJob("late-parcels") }, stop: stop() });
     expect(done).not.toContain('data-testid="job-stop"');
   });

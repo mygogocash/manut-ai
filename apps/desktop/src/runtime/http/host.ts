@@ -1207,10 +1207,9 @@ export class HttpHost {
       // An answer that does not name the task is never taken as a stop: the read that follows says what the API holds.
       if (!json || json.taskId !== job) throw new OpError("unavailable", t("rt.change.unreadable"));
     } catch (e) {
-      if (e instanceof OpError && e.code === "not_running") {
-        await this.refresh().catch(() => undefined);
-        return { job, already: true };
-      }
+      // Whatever the refusal, the read that follows is waited for, so the page's next job read is not the pre-stop snapshot.
+      await this.refresh().catch(() => undefined);
+      if (e instanceof OpError && e.code === "not_running") return { job, already: true };
       throw e;
     }
     await this.refresh().catch(() => undefined);

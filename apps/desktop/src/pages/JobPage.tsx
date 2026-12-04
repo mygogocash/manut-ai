@@ -12,7 +12,8 @@ import { t } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import type { Job } from "../runtime/mission";
 import { isBridgeError } from "../lib/protocol";
-import { helpedShop } from "../lib/shops";
+import { canStopJobs } from "../lib/shops";
+import { runtimeKind } from "../runtime";
 import { getStore, useStore } from "../state/store";
 import { ArrowLeft, IconButton } from "../ui";
 import { MenuPageFrame } from "./MenuPage";
@@ -323,8 +324,8 @@ export function JobPage() {
     else setAskError(store.getState().lastError || t("card.notTaken"));
   };
 
-  // A shop the person only helps at has its team and its jobs' stops with its owner, so no Stop is drawn there.
-  const helped = helpedShop(s.shops) !== null;
+  // A shop the person only helps at has its jobs' stops with its owner, and a connected person with no shop has no team to stop.
+  const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
   const stopJob = async () => {
     if (!job || stopping) return;
     setStopping(true);
@@ -369,7 +370,7 @@ export function JobPage() {
       asking={asking}
       onCopy={() => void copyTrace()}
       copy={copy}
-      stop={helped ? undefined : { onStop: () => void stopJob(), stopping, note: stopNote, error: stopError }}
+      stop={!mayStop ? undefined : { onStop: () => void stopJob(), stopping, note: stopNote, error: stopError }}
     />
   );
 }
