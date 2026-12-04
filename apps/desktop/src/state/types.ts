@@ -174,6 +174,9 @@ export type MessageItem = {
   sent?: string;
   /** user rows only: the skills its `$name` tokens called, drawn as pills in the bubble. */
   skills?: string[];
+  /** user rows only: posted for the person by the app after they pressed a card, not typed by them (`local.user`'s `posted`).
+   *  The prompt log never learns its words. */
+  posted?: boolean;
 };
 
 /** A file the person sent, as their own bubble shows it. `url` is a blob URL for pictures and video. */

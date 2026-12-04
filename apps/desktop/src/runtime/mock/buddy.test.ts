@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { BridgeEvent } from "../../lib/protocol";
 import { createStore, selectAsks } from "../../state/store";
-import { AgentBuddy, LIVE, noneSaid, whySaid, withBefore } from "./buddy";
+import { AgentBuddy, LIVE, noneSaid, parsePicks, PICKS_KEY, PICKS_MAX, whySaid, withBefore } from "./buddy";
 import { StandInBuddyHost } from "./buddyKit";
+import { lastsAcrossRuns } from "./host";
 import { MockHost, MockRuntime } from "./index";
 
 const T0 = 1_800_000_000;
@@ -361,6 +362,25 @@ describe("Buddy's chat box (item 80)", () => {
     expect(agent.sent()).toEqual(["Attached file (a copy Manut AI saved; open it with your tools): /home/you/.manut/buddy/files/2-receipt.png\n\nwhat is the total?"]);
   });
 
+  it("holds nothing for a later message when a Home send fails after attaching some of its files: a file goes only in the message that names it", async () => {
+    // CodeRabbit on #291 (item 248): no op takes an attached file back. None is needed here, since the attach keeps a copy
+    // and answers the line that names it, and only the message that carries the line hands the file on
+    const { rt, agent } = await open();
+    const store = createStore(rt, { now: () => T0 * 1000, firstRoster: "all" });
+    await store.actions.init();
+    const receipt = { name: "receipt.png", size: 5, kind: "image" as const, attach: "image" as const, url: null, read: async () => "aGVsbG8=" };
+    const moved = { ...receipt, name: "moved.png", read: () => Promise.reject(new Error("the file is not there any more")) };
+    await expect(store.actions.sendTo("buddy", "what is the total?", [receipt, moved])).rejects.toThrow("Couldn't attach moved.png");
+    // the first file was attached, so its copy was kept, and nothing was sent
+    expect(agent.files.map((f) => f.name)).toEqual(["receipt.png"]);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(agent.sent()).toEqual([]);
+    // the next message, from Home or from the chat, goes with its own words and nothing of the failed one
+    await store.actions.sendTo("buddy", "and the tax?");
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(agent.sent()).toEqual(["and the tax?"]);
+  });
+
   it("in the app's store, a box read once follows what the agent lists, and a refused choice says why and changes nothing", async () => {
     const agent = new StandInBuddyHost();
     agent.answer = null;
@@ -383,6 +403,59 @@ describe("Buddy's chat box (item 80)", () => {
     expect(store.getState().agentBox.nam).toBeNull();
   });
 
+  describe("a thread made with the picks of Home's box (item 248, `newThreadWith`)", () => {
+    /** The app's store over Buddy's stand-in agent, after one message in the main chat so that the agent has listed its models. */
+    async function started() {
+      const { rt, agent } = await open();
+      agent.answer = null;
+      // watched before the store is made, so that every request it sends goes through the spy
+      const request = vi.spyOn(rt, "request");
+      const store = createStore(rt, { now: () => T0 * 1000, firstRoster: "all" });
+      await store.actions.init();
+      await store.actions.send("hi");
+      await vi.advanceTimersByTimeAsync(10);
+      listed(agent);
+      await vi.advanceTimersByTimeAsync(0);
+      /** How many times the app asked the runtime to set a chat's box. */
+      const sets = () => request.mock.calls.filter((call) => call[0] === "agent.set").length;
+      return { store, agent, sets };
+    }
+
+    it("is set to them before its first message goes, the model once its agent has listed it, and the main chat keeps its own", async () => {
+      const { store, agent } = await started();
+      // away: made without opening it, as Cmd+Enter does
+      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { model: "opus", effort: "max", approval: "plan" } });
+      expect(thread).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(agent.starts).toHaveLength(2);
+      listed(agent, 2);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(kinds(agent, 2)).toEqual(['{"kind":"mode","mode":"plan"}', '{"kind":"effort","effort":"max"}', '{"kind":"model","model":"opus"}', "send plan my sale"]);
+      // Buddy's main chat was not the one picked for
+      expect(kinds(agent, 1)).toEqual(["send hi"]);
+      expect(store.getState().agentBox.buddy).not.toMatchObject({ approval: "plan" });
+    });
+
+    it("says in the thread that a pick was refused, and its first message still goes at the agent's own settings", async () => {
+      const { store, agent } = await started();
+      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { approval: "bypassPermissions" } });
+      expect(thread).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
+      const items = store.getState().chats[`fold:buddy:${thread}`].items;
+      expect(items.some((i) => i.kind === "system" && /^Not changed: .*not an approval level Buddy offers/.test(i.text))).toBe(true);
+    });
+
+    it("asks the runtime to set nothing when nothing was picked, so no empty request can come back refused and be said in the thread", async () => {
+      const { store, agent, sets } = await started();
+      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: {} });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sets()).toBe(0);
+      expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
+      expect(store.getState().chats[`fold:buddy:${thread}`].items.some((i) => i.kind === "system")).toBe(false);
+    });
+  });
+
   it("lists the agent's own commands and skills after the demo's in the / menu", async () => {
     const { rt, agent } = await open();
     agent.answer = null;
@@ -392,6 +465,194 @@ describe("Buddy's chat box (item 80)", () => {
     const names = (await rt.request("commands.list", { bot: "buddy" })).commands.map((c) => c.name);
     expect(names).toEqual(["approve", "clarify", "interview", "delegate", "shops", "price-check"]);
     expect((await rt.request("commands.list", { bot: "nam" })).commands.map((c) => c.name)).not.toContain("price-check");
+  });
+
+  // Buddy's choices past a restart (item 248). What the box chose for a chat is kept in this page's storage, and a Buddy made
+  // over the same storage, as the app is when it starts anew, puts it back. "Buddy's choices" here are the box's model,
+  // effort and approval level (row 80), not the cards Buddy shows, which are never kept (so none can be answered twice).
+  describe("kept past a restart (item 248)", () => {
+    /** A page storage that outlives the Buddy made over it, as the page's own does when the app restarts. */
+    const pageStorage = (seed?: unknown) => {
+      const data = new Map<string, string>(seed === undefined ? [] : [[PICKS_KEY, typeof seed === "string" ? seed : JSON.stringify(seed)]]);
+      return {
+        data,
+        getItem: (k: string) => data.get(k) ?? null,
+        setItem: (k: string, v: string) => void data.set(k, v),
+        removeItem: (k: string) => void data.delete(k),
+      };
+    };
+    type PageStore = ReturnType<typeof pageStorage>;
+    /** The app started over `storage` with a new agent, as the shell starts one: nothing running, nothing listed yet. */
+    async function start(storage: PageStore, agent = new StandInBuddyHost()) {
+      agent.answer = null;
+      const host = new MockHost({ now: () => T0, buddy: new AgentBuddy(() => agent, { store: storage, lasts: lastsAcrossRuns }) });
+      const rt = new MockRuntime(host);
+      await rt.connect();
+      return { rt, agent, raw: rt.request.bind(rt) as unknown as Raw };
+    }
+    /** What the storage holds now, as the choices of each chat that is kept, oldest chosen first. */
+    const kept = (storage: PageStore) => (JSON.parse(storage.data.get(PICKS_KEY) ?? "null") as { v: number; picks: [string, Record<string, string>][] } | null);
+    /** The first message in a new app: it starts the agent, which lists what it offers. */
+    async function started(run: Awaited<ReturnType<typeof start>>, text = "hi") {
+      await run.rt.request("chat.send", { bot: "buddy", text });
+      await vi.advanceTimersByTimeAsync(10);
+      listed(run.agent);
+    }
+
+    it("puts the main chat's model, effort and approval level back after a restart, and sets the new agent to them before its first message", async () => {
+      const storage = pageStorage();
+      const first = await start(storage);
+      await started(first, "the invoice for Somchai is 4471");
+      await first.rt.request("agent.set", { bot: "buddy", model: "haiku", effort: "low", approval: "plan" });
+      // what is kept is those three choices of that chat, and nothing of what was said in it
+      expect(kept(storage)).toEqual({ v: 1, picks: [["buddy", { approval: "plan", effort: "low", model: "haiku" }]] });
+      expect(storage.data.get(PICKS_KEY)).not.toMatch(/Somchai|4471/);
+      // the app starts anew: a new Buddy over the same storage, and an agent that has listed nothing
+      const again = await start(storage);
+      expect(await box(again.rt)).toMatchObject({ models: [], model: "haiku", effort: "low", approval: "plan", running: "" });
+      await again.rt.request("chat.send", { bot: "buddy", text: "next" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(kinds(again.agent, 1)).toEqual(['{"kind":"mode","mode":"plan"}', '{"kind":"effort","effort":"low"}']);
+      listed(again.agent, 1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(kinds(again.agent, 1)).toEqual(['{"kind":"mode","mode":"plan"}', '{"kind":"effort","effort":"low"}', '{"kind":"model","model":"haiku"}', "send next"]);
+    });
+
+    it("lets go of a kept model or effort the agent no longer lists once it lists, keeps the rest, and never sends the model", async () => {
+      const storage = pageStorage({ v: 1, picks: [["buddy", { model: "opus-retired", effort: "turbo", approval: "plan" }]] });
+      const run = await start(storage);
+      // before the agent has listed there is nothing to check a name against: the choices show as kept
+      expect(await box(run.rt)).toMatchObject({ model: "opus-retired", effort: "turbo", approval: "plan" });
+      await run.rt.request("chat.send", { bot: "buddy", text: "hi" });
+      await vi.advanceTimersByTimeAsync(10);
+      listed(run.agent, 1);
+      await vi.advanceTimersByTimeAsync(0);
+      // the box shows what the agent runs, not a name it does not offer; the level that was kept stays
+      expect(await box(run.rt)).toMatchObject({ model: "", effort: "high", approval: "plan" });
+      expect(kept(storage)).toEqual({ v: 1, picks: [["buddy", { approval: "plan" }]] });
+      expect(run.agent.inputs.filter((x) => x.input.kind === "model")).toEqual([]);
+    });
+
+    it("never brings back an approval level Buddy does not offer, whatever the storage holds", async () => {
+      for (const approval of ["acceptEdits", "bypassPermissions", "dontAsk", "auto", "--dangerously-skip-permissions"]) {
+        const run = await start(pageStorage({ v: 1, picks: [["buddy", { approval, effort: "low" }]] }));
+        expect((await box(run.rt)).approval).toBe("default");
+        await run.rt.request("chat.send", { bot: "buddy", text: "hi" });
+        await vi.advanceTimersByTimeAsync(10);
+        // the effort that read as a choice goes; no level goes at all, so the agent stays in asking first
+        expect(kinds(run.agent, 1)).toEqual(['{"kind":"effort","effort":"low"}', "send hi"]);
+      }
+    });
+
+    it("keeps what the agent took the level back to, not the plan it left", async () => {
+      const storage = pageStorage();
+      const first = await start(storage);
+      await started(first);
+      await first.rt.request("agent.set", { bot: "buddy", approval: "plan" });
+      first.agent.emit(1, { event: "session.info", mode: "plan" });
+      expect(kept(storage)?.picks[0][1].approval).toBe("plan");
+      // the person says yes to the plan: Claude Code goes back to asking first by itself, and that is what is kept
+      first.agent.emit(1, { event: "session.info", mode: "default" });
+      expect(kept(storage)?.picks[0][1].approval).toBe("default");
+      expect((await box((await start(storage)).rt)).approval).toBe("default");
+    });
+
+    it("does not keep a choice the shell refused", async () => {
+      const storage = pageStorage();
+      const first = await start(storage);
+      await started(first);
+      // the shell checks again what the page's list let through (buddy_chat::check), and here refuses the effort
+      const real = first.agent.buddyInput.bind(first.agent);
+      first.agent.buddyInput = async (id, input) => {
+        if (input.kind === "effort") throw new Error("not an effort level Claude Code has");
+        return real(id, input);
+      };
+      await first.rt.request("agent.set", { bot: "buddy", effort: "low", approval: "plan" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(kept(storage)).toEqual({ v: 1, picks: [["buddy", { approval: "plan" }]] });
+      expect(await box((await start(storage)).rt)).toMatchObject({ effort: "", approval: "plan" });
+    });
+
+    it("keeps nothing of a thread: a thread made after a restart, given the same id, starts empty", async () => {
+      const storage = pageStorage();
+      const first = await start(storage);
+      const made = (await first.raw("thread.create", { bot: "buddy", key: "t1" })).thread as string;
+      await started(first);
+      await first.rt.request("agent.set", { bot: "buddy", session: made, model: "opus", approval: "plan" });
+      await first.rt.request("agent.set", { bot: "buddy", approval: "plan" });
+      expect(await box(first.rt, made)).toMatchObject({ model: "opus", approval: "plan" });
+      expect(kept(storage)?.picks.map(([key]) => key)).toEqual(["buddy"]);
+      // the app starts anew, and the first thread it makes is given that id again
+      const again = await start(storage);
+      const next = (await again.raw("thread.create", { bot: "buddy", key: "t1" })).thread as string;
+      expect(next).toBe(made);
+      expect(await box(again.rt, next)).toMatchObject({ model: "", effort: "", approval: "default" });
+      // the main chat's own came back
+      expect((await box(again.rt)).approval).toBe("plan");
+    });
+
+    it("keeps only the chats that exist again at the next start: a bot's main chat, not a thread or a folder chat", () => {
+      expect(lastsAcrossRuns("buddy")).toBe(true);
+      expect(lastsAcrossRuns("buddy\u0000thread-1")).toBe(false);
+      expect(lastsAcrossRuns("buddy\u0000f-2")).toBe(false);
+    });
+
+    it("goes on with its choices for this run when the page's storage cannot be read or written", async () => {
+      const blocked = () => {
+        throw new Error("blocked");
+      };
+      const agent = new StandInBuddyHost();
+      const rt = new MockRuntime(new MockHost({ now: () => T0, buddy: new AgentBuddy(() => agent, { store: { getItem: blocked, setItem: blocked, removeItem: blocked }, lasts: lastsAcrossRuns }) }));
+      await rt.connect();
+      await rt.request("agent.set", { bot: "buddy", approval: "plan" });
+      expect((await box(rt)).approval).toBe("plan");
+    });
+
+    it("keeps at most PICKS_MAX chats, the one chosen in longest ago going first", () => {
+      const storage = pageStorage();
+      const mind = new AgentBuddy(() => new StandInBuddyHost(), { store: storage, lasts: () => true });
+      for (let k = 0; k < PICKS_MAX + 10; k++) mind.set(`c${k}`, { approval: "plan" });
+      expect(kept(storage)?.picks).toHaveLength(PICKS_MAX);
+      expect(kept(storage)?.picks[0][0]).toBe("c10");
+      // a chat chosen in again moves to the newest place, so the next one in lets go of the one after it
+      mind.set("c10", { approval: "default" });
+      mind.set(`c${PICKS_MAX + 10}`, { approval: "plan" });
+      const keys = kept(storage)?.picks.map(([key]) => key) ?? [];
+      expect(keys).toHaveLength(PICKS_MAX);
+      expect(keys).toContain("c10");
+      expect(keys).not.toContain("c11");
+    });
+
+    describe("reading what was kept", () => {
+      const main = (key: string) => !key.includes("\u0000");
+      it("reads nothing from text that is not the kept form", () => {
+        for (const raw of [null, "", "not json", "[]", "7", '{"v":2,"picks":[["buddy",{"approval":"plan"}]]}', '{"v":1}', '{"v":1,"picks":{"buddy":{"approval":"plan"}}}'])
+          expect([...parsePicks(raw, main)]).toEqual([]);
+      });
+
+      it("takes only the fields that read as a choice, and only for chats that last", () => {
+        const raw = JSON.stringify({
+          v: 1,
+          picks: [
+            ["buddy", { model: "opus", effort: "low", approval: "plan", text: "what was said" }],
+            ["buddy\u0000thread-1", { approval: "plan" }],
+            ["nam", { approval: "acceptEdits", model: 7, effort: "x".repeat(101) }],
+            [7, { approval: "plan" }],
+            ["kami", "plan"],
+          ],
+        });
+        expect([...parsePicks(raw, main)]).toEqual([["buddy", { model: "opus", effort: "low", approval: "plan" }]]);
+      });
+
+      it("never reads more than PICKS_MAX chats, the newest chosen kept, and a chat named twice keeps its later entry", () => {
+        const many = Array.from({ length: PICKS_MAX + 10 }, (_, k) => [`c${k}`, { approval: "plan" }]);
+        const read = parsePicks(JSON.stringify({ v: 1, picks: [...many, ["c0", { approval: "default" }]] }), main);
+        expect(read.size).toBe(PICKS_MAX);
+        expect([...read.keys()].at(-1)).toBe("c0");
+        expect(read.get("c0")).toEqual({ approval: "default" });
+        expect(read.has("c10")).toBe(false);
+      });
+    });
   });
 });
 
