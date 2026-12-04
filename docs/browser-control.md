@@ -103,14 +103,14 @@ fill a shop's log from outside.
 
 An outpost's browser visits only the origins of the sign-ins it was granted, and on them it reads: opening pages,
 searching, reading orders and parcel status. A step that would submit anything other than a read is a write: placing
-or changing an order, sending a customer a reply, asking for a refund, publishing a post, changing a shop setting. A
+or changing an order, sending a customer a reply, asking for a refund, publishing a post, changing a workspace setting. A
 write goes the way every write goes:
 
 - `@manut/member-grants`' `decide` says whether the member does that job at all, and whether it is in practice mode
   (draft only) or asks.
 - The worker stops before the write and asks for it through the port, as an approval-core request that names the
   exact action: the site, the page, and exactly what will be submitted. The request's kind comes from the write
-  (`reply`, `money`, `public_post`, `message`, or `command` for a shop setting), never from the worker.
+  (`reply`, `money`, `public_post`, `message`, or `command` for a workspace setting), never from the worker.
 - The owner decides it once. The outpost submits only for an approved request, once, through the same one-use begin
   gate the broker uses, and reports how it went.
 

@@ -5,7 +5,7 @@ import { captureDownloads } from "./helpers";
 const AT = "2026-11-23T03:00:00Z";
 
 describe("the export's file name", () => {
-  it("is the shop's name and the export's day on the shop's calendar", () => {
+  it("is the workspace's name and the export's day on the workspace's calendar", () => {
     expect(exportFileName("Baan Mali", "shop_baanmali", AT)).toBe("baan-mali-export-2026-11-23.json");
     // 00:30 on 24 November in Bangkok is still 23 November in UTC.
     expect(exportFileName("Baan Mali", "shop_baanmali", "2026-11-23T17:30:00Z")).toBe(
@@ -13,7 +13,7 @@ describe("the export's file name", () => {
     );
   });
 
-  it("keeps letters in any script, turns everything else into dashes, and falls back to the shop's id", () => {
+  it("keeps letters in any script, turns everything else into dashes, and falls back to the workspace's id", () => {
     expect(exportFileName("ร้านบ้านมะลิ", "shop_x", AT)).toBe("ร้านบ้านมะลิ-export-2026-11-23.json");
     expect(exportFileName("  Sabai Tea & Co. / 2 ", "shop_x", AT)).toBe("sabai-tea-co-2-export-2026-11-23.json");
     expect(exportFileName("!!!", "pilot:6f1c-22aa", AT)).toBe("pilot-6f1c-22aa-export-2026-11-23.json");

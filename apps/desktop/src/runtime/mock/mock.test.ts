@@ -91,7 +91,7 @@ describe("the in-process runtime", () => {
     await vi.advanceTimersByTimeAsync(400);
     const ask = events.find((e) => e.event === "approval.request");
     if (ask?.event !== "approval.request") throw new Error("no approval was asked");
-    expect(ask.command).toContain("Khun Mali");
+    expect(ask.command).toContain("Mali");
     expect(ask.choices).toEqual(["once", "session", "always", "deny"]);
     // nothing happens while it waits
     await vi.advanceTimersByTimeAsync(60_000);

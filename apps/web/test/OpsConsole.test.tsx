@@ -25,7 +25,7 @@ describe("the operator console", () => {
     vi.mocked(promptPayPayload).mockClear();
   });
 
-  it("keeps the operator key in sessionStorage only, then loads the shops and messages newest first", async () => {
+  it("keeps the operator key in sessionStorage only, then loads the workspaces and messages newest first", async () => {
     renderWithApi(<OpsConsole />, fakeApi());
 
     const field = screen.getByLabelText("Operator key");
@@ -96,7 +96,7 @@ describe("the operator console", () => {
     renderWithApi(<OpsConsole />, api);
 
     fireEvent.click(await screen.findByRole("tab", { name: "PromptPay" }));
-    const id = (await screen.findByLabelText("Shop's PromptPay id")) as HTMLInputElement;
+    const id = (await screen.findByLabelText("Workspace's PromptPay id")) as HTMLInputElement;
     await waitFor(() => expect(id.value).toBe("0812345678"));
 
     fireEvent.change(screen.getByLabelText("Amount in baht", { selector: "#pp-amount" }), { target: { value: "1,290" } });

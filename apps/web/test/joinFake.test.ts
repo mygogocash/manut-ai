@@ -137,7 +137,7 @@ describe("the practice fake, accepting an invite", () => {
     expect((await refusal(api.signOut(access))).code).toBe("invalid_session");
   });
 
-  it("answers each demo link as its name says, whoever signs in, naming the shop only where the API does", async () => {
+  it("answers each demo link as its name says, whoever signs in, naming the workspace only where the API does", async () => {
     const api = createFakeApi({ now: () => NOW });
     const access = await signIn(api, "noi@khaosoi.example");
     const accept = (inviteToken: string) => api.acceptInvite({ accessToken: access, inviteToken });
@@ -165,7 +165,7 @@ describe("the practice fake, accepting an invite", () => {
     expect((await refusal(api.endShopSession(joined.session.accessToken))).code).toBe("unauthorized");
   });
 
-  it("answers a practice invite's own link from its shop's people, and joining makes a helper the People page lists", async () => {
+  it("answers a practice invite's own link from its workspace's people, and joining makes a helper the People page lists", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
     const made = await api.createInvite({ tenant: BAAN_MALI, name: "Ploy", identity: { kind: "email", address: "Ploy@BaanMali.example" } });
     const token = made.inviteUrl.split("/join/")[1]!;

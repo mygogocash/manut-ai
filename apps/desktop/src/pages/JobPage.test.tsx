@@ -93,9 +93,9 @@ describe("the job view while it waits and when it cannot be shown", () => {
 describe("a job that is done: the owner's side", () => {
   it("opens with the job's title and the owner's goal, who does it, and the timeline", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("late-parcels") } });
-    expect(html).toMatch(/<h1[^>]*>Replies about late parcels<\/h1>/);
+    expect(html).toMatch(/<h1[^>]*>Replies about overdue invoices<\/h1>/);
     expect(words(html)).toContain("Nam");
-    expect(words(html)).toContain("Reply to customers whose parcels are late.");
+    expect(words(html)).toContain("Reply to clients whose invoices are overdue.");
     expect(words(after(html, "job-timeline"))).toMatch(/^ *Proposed 09:10 You approved 09:14 Sent 09:14 Checked 09:20/);
     // the last step is the one coloured for where the job stands
     expect(html).toMatch(/<span class="tag ok">Checked 09:20<\/span>/);
@@ -105,10 +105,10 @@ describe("a job that is done: the owner's side", () => {
   it("says what happened, and who it went to with how each message stands", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("late-parcels") } });
     const text = words(html);
-    expect(text).toContain("Nam found 3 customers whose parcels were more than 2 days late");
+    expect(text).toContain("Nam found 3 clients whose invoices were more than 2 weeks overdue");
     expect(text).toContain("All three were delivered and two have been read.");
     expect(text).toMatch(/Sent to 3 customers/);
-    expect(text).toMatch(/P Khun Ploy Read M Khun Mint Read T Khun Tee Delivered/);
+    expect(text).toMatch(/P Ploy Read M Mint Read T Tee Delivered/);
     expect(html).toMatch(/<span class="tag ok">Read<\/span>/);
     expect(html).toMatch(/<span class="tag">Delivered<\/span>/);
   });
@@ -121,10 +121,10 @@ describe("a job that is done: the owner's side", () => {
     expect(html).not.toMatch(/฿1\.2\b(?!0)/);
   });
 
-  it("offers the three actions: Something was wrong, Do this whenever parcels are late, and Ask about this job", async () => {
+  it("offers the three actions: Something was wrong, Do this whenever invoices are overdue, and Ask about this job", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("late-parcels") } });
     expect(html).toMatch(/<button[^>]*data-testid="job-wrong"[^>]*>Something was wrong<\/button>/);
-    expect(html).toMatch(/<button[^>]*data-testid="job-again"[^>]*>Do this whenever parcels are late<\/button>/);
+    expect(html).toMatch(/<button[^>]*data-testid="job-again"[^>]*>Do this whenever invoices are overdue<\/button>/);
     expect(html).toMatch(/<label[^>]*for="job-follow"[^>]*>Ask about this job<\/label>/);
     expect(html).toMatch(/<input[^>]*id="job-follow"[^>]*placeholder="Ask about this job"[^>]*data-testid="job-ask"/);
     expect(html).toMatch(/<button type="submit"[^>]*aria-label="Send"[^>]*disabled=""[^>]*data-testid="job-ask-send"/);
@@ -139,8 +139,8 @@ describe("a job that is done: the owner's side", () => {
   });
 
   it("puts the question to the member who did the job, in the owner's language, naming the job", async () => {
-    expect(jobQuestion("Replies about late parcels", "Why Tuesday?")).toBe("About “Replies about late parcels”: Why Tuesday?");
-    expect(jobQuestion("Replies about late parcels", "  Why Tuesday?  ")).toBe("About “Replies about late parcels”: Why Tuesday?");
+    expect(jobQuestion("Replies about overdue invoices", "Why Tuesday?")).toBe("About “Replies about overdue invoices”: Why Tuesday?");
+    expect(jobQuestion("Replies about overdue invoices", "  Why Tuesday?  ")).toBe("About “Replies about overdue invoices”: Why Tuesday?");
     setLang("zh");
     expect(jobQuestion("给晚到包裹的回复", "为什么是周二？")).toContain("给晚到包裹的回复");
   });
@@ -200,7 +200,7 @@ describe("Do this whenever", () => {
     const html = draw({ load: { kind: "ready", value }, panel: "again", routine: { ...ROUTINES_START, form: routineFormFor(value) } });
     expect(html).toContain('data-testid="job-again-panel"');
     expect(html).toContain('data-testid="routine-form"');
-    expect(html).toContain('value="When parcels are late: Reply to customers whose parcels are late."');
+    expect(html).toContain('value="When invoices are overdue: Reply to clients whose invoices are overdue."');
     expect(html).toMatch(/<option value="reply" selected="">/);
     expect(html).toContain('data-testid="routine-asks"');
     expect(words(html)).toContain("Pressing here starts nothing: it runs at the time you choose, and anything that replies or sends asks you first.");
@@ -241,11 +241,11 @@ describe("a job's depth for developers", () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("late-parcels") } });
     expect(html.split('data-testid="job-trace-row"').length - 1).toBe(6);
     const text = words(html);
-    expect(text).toMatch(/shopee\.list_orders late > 2 days, 3 found 0\.8 s/);
-    expect(text).toMatch(/carrier\.track × 3 new arrival: Tuesday 1\.9 s/);
+    expect(text).toMatch(/invoices\.list overdue > 14 days, 3 found 0\.8 s/);
+    expect(text).toMatch(/calendar\.check × 3 new due day: Friday 1\.9 s/);
     expect(text).toMatch(/draft_reply demo-standard, 1,412 tokens 31 s ฿0\.98/);
     expect(text).toMatch(/approval\.wait allow once, by you 4 min/);
-    expect(text).toMatch(/line\.send × 3 3 accepted 1\.1 s/);
+    expect(text).toMatch(/email\.send × 3 3 accepted 1\.1 s/);
     expect(text).toMatch(/verify\.delivery 3 of 3 delivered 5\.0 s ฿0\.22 pass/);
     expect(text).toMatch(/Total 1,964 tokens ฿1\.20/);
     // the top of the page and the total under the hood are the same figure
@@ -266,7 +266,7 @@ describe("a job's depth for developers", () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("late-parcels") }, hood: false });
     expect(html).not.toContain('aria-label="Under the hood"');
     expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*data-testid="job-hood"[^>]*>Open the hood<\/button>/);
-    expect(words(html)).toContain("Reply to customers whose parcels are late.");
+    expect(words(html)).toContain("Reply to clients whose invoices are overdue.");
   });
 });
 

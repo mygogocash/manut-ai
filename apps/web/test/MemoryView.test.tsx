@@ -56,7 +56,7 @@ function fact(id: string, text: string, overrides: Partial<Fact> = {}): Fact {
 }
 
 describe("the Memory page", () => {
-  it("opens from the side menu beside Audit, and shows the board's groups for the chosen shop, newest first", async () => {
+  it("opens from the side menu beside Audit, and shows the board's groups for the chosen workspace, newest first", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     renderWithApi(<OpsConsole />, fakeApi(readOperatorKey));
 
@@ -113,7 +113,7 @@ describe("the Memory page", () => {
     expect(screen.getByText(/Correct or forget a fact only when Fon asks you to\./)).toBeTruthy();
   });
 
-  it("has nothing waiting, and no waiting group, for a shop whose team knows nothing yet", async () => {
+  it("has nothing waiting, and no waiting group, for a workspace whose team knows nothing yet", async () => {
     memoryView(fakeApi(), SHOPS, "shop_sabaitea");
     expect(await screen.findByText("Nothing yet. Tell Buddy something to remember below.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: KNOWN })).toBeNull();
@@ -340,7 +340,7 @@ describe("what goes wrong", () => {
     expect(onForget).toHaveBeenCalledTimes(1);
   });
 
-  it("starts again from the newest when refreshed or when another shop is chosen, and says when there are no shops", async () => {
+  it("starts again from the newest when refreshed or when another workspace is chosen, and says when there are no workspaces", async () => {
     const api = memoryView();
     await screen.findByRole("list", { name: KNOWN });
     await api.rememberFact({ tenant: "shop_baanmali", text: "Added somewhere else" });
@@ -348,13 +348,13 @@ describe("what goes wrong", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(texts(KNOWN)).toHaveLength(6));
 
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "shop_sabaitea" } });
     expect(await screen.findByText("Nothing yet. Tell Buddy something to remember below.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: WAITING })).toBeNull();
   });
 
-  it("says there are no shops when there are none to read", async () => {
+  it("says there are no workspaces when there are none to read", async () => {
     memoryView(stubApi({}), [], null);
-    expect(await screen.findByText("No shops yet.")).toBeTruthy();
+    expect(await screen.findByText("No workspaces yet.")).toBeTruthy();
   });
 });

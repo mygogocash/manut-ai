@@ -19,7 +19,7 @@ const run = (actions: WrongAction[], from: WrongUi = WRONG_START) => actions.red
 
 describe("what the member reads", () => {
   it("names the job and holds the owner's words, trimmed, in the owner's language", () => {
-    expect(correctionText("Replies about late parcels", "  Tuesday was wrong  ")).toBe("Something was wrong with “Replies about late parcels”: Tuesday was wrong");
+    expect(correctionText("Replies about overdue invoices", "  Tuesday was wrong  ")).toBe("Something was wrong with “Replies about overdue invoices”: Tuesday was wrong");
     setLang("ja");
     expect(correctionText("遅れた荷物への返信", "火曜日ではない")).toContain("遅れた荷物への返信");
     expect(t("job.wrongAbout", { title: "x", words: "y" }, "zh")).not.toBe(t("job.wrongAbout", { title: "x", words: "y" }, "en"));
@@ -27,11 +27,11 @@ describe("what the member reads", () => {
 });
 
 describe("the routine a job fills in", () => {
-  const late = { goal: "Reply to customers whose parcels are late.", again: "parcels are late", recipients: [{ name: "Khun Ploy", status: "read" as const }] };
+  const late = { goal: "Reply to clients whose invoices are overdue.", again: "invoices are overdue", recipients: [{ name: "Ploy", status: "read" as const }] };
 
   it("is a reply that asks first when the job wrote to customers, named from the rule and the goal, with the form's own timing", () => {
     const f = routineFormFor(late);
-    expect(f.name).toBe("When parcels are late: Reply to customers whose parcels are late.");
+    expect(f.name).toBe("When invoices are overdue: Reply to clients whose invoices are overdue.");
     expect(f.action).toBe("reply");
     expect(mustAskFirst(f.action)).toBe(true);
     expect({ when: f.when, at: f.at }).toEqual({ when: FORM_START.when, at: FORM_START.at });
@@ -108,8 +108,8 @@ describe("the steps, against Practice and a runtime that refuses", () => {
         return "thread-1";
       },
     };
-    expect(await tellStep(actions, { bot: "nam", title: "Replies about late parcels" }, "Tuesday was wrong", () => "")).toEqual({ type: "sent" });
-    expect(asked).toEqual([["nam", "Something was wrong with “Replies about late parcels”: Tuesday was wrong", true]]);
+    expect(await tellStep(actions, { bot: "nam", title: "Replies about overdue invoices" }, "Tuesday was wrong", () => "")).toEqual({ type: "sent" });
+    expect(asked).toEqual([["nam", "Something was wrong with “Replies about overdue invoices”: Tuesday was wrong", true]]);
     const refused = { ...actions, newThreadWith: async () => null };
     expect(await tellStep(refused, { bot: "nam", title: "x" }, "y", () => "Nam is paused")).toEqual({ type: "failed", message: "Nam is paused" });
     expect(await tellStep(refused, { bot: "nam", title: "x" }, "y", () => "")).toEqual({ type: "failed", message: t("card.notTaken") });
@@ -150,7 +150,7 @@ describe("the steps, against Practice and a runtime that refuses", () => {
     const step = await routineDo(routineCallsFor(actions, listed.shop), [], { what: "save", form: routineFormFor(job) });
     expect(step.action).toEqual({ type: "done", what: "save" });
     expect(step.rows).toHaveLength(1);
-    expect(step.rows[0]).toMatchObject({ name: "When parcels are late: Reply to customers whose parcels are late.", asksFirst: true, enabled: true });
+    expect(step.rows[0]).toMatchObject({ name: "When invoices are overdue: Reply to clients whose invoices are overdue.", asksFirst: true, enabled: true });
     expect((await actions.routineList()).routines).toHaveLength(listed.routines.length + 1);
     // making it started no job: History is as it was
     expect((await actions.missionJobs()).jobs).toEqual(jobsBefore);
@@ -159,7 +159,7 @@ describe("the steps, against Practice and a runtime that refuses", () => {
   it("replays a job in Practice as a test job, and says a refusal in the runtime's own words", async () => {
     const actions = await demoStore();
     const made = await replayStep(actions, "late-parcels");
-    expect(made).toMatchObject({ busy: false, error: null, made: { title: "Test run: Replies about late parcels" } });
+    expect(made).toMatchObject({ busy: false, error: null, made: { title: "Test run: Replies about overdue invoices" } });
     expect(await actions.missionJob(made.made!.id)).toMatchObject({ stage: "drafted", recipients: [] });
     const refusing = { missionReplay: () => Promise.reject(new OpError("not_yet", t("rt.notYet"))) };
     expect(await replayStep(refusing, "task-1")).toEqual({ busy: false, made: null, error: t("rt.notYet") });

@@ -19,7 +19,7 @@ describe("what the store asks of the runtime for what the team knows", () => {
     const { actions } = await demoStore();
     const { shop, facts } = await actions.memoryList();
     expect(shop).toBe(OWN_SHOP);
-    expect(facts.map((f) => f.text)).toContain("Free shipping on orders over ฿800");
+    expect(facts.map((f) => f.text)).toContain("Rush work costs 25% more");
     expect(facts.filter((f) => f.status === "waiting").map((f) => f.text)).toEqual(["Closed on Mondays"]);
   });
 
@@ -41,7 +41,7 @@ describe("what the store asks of the runtime for what the team knows", () => {
     const { actions } = await demoStore();
     await expect(actions.memoryRemember(OWN_SHOP, "   ")).rejects.toMatchObject({ code: "invalid_text" });
     await expect(actions.memoryConfirm(OWN_SHOP, "f999")).rejects.toMatchObject({ code: "not_found" });
-    await expect(actions.memoryRemember(OWN_SHOP, "jasmine is the best seller")).rejects.toMatchObject({ code: "already_known" });
+    await expect(actions.memoryRemember(OWN_SHOP, "brand identity is the most asked for project")).rejects.toMatchObject({ code: "already_known" });
   });
 
   it("refuses a shop the person only helps at, and one that is not theirs, and keeps what the team knows as it was", async () => {
@@ -49,7 +49,7 @@ describe("what the store asks of the runtime for what the team knows", () => {
     for (const act of [
       () => actions.memoryRemember(HELPED_SHOP, "We ship on weekdays"),
       () => actions.memoryConfirm(HELPED_SHOP, "f5"),
-      () => actions.memoryCorrect(HELPED_SHOP, "f1", "Free shipping on orders over ฿900"),
+      () => actions.memoryCorrect(HELPED_SHOP, "f1", "Rush work costs 25% more ฿900"),
       () => actions.memoryForget(HELPED_SHOP, "f1"),
     ])
       await expect(act()).rejects.toMatchObject({ code: "owner_only" });
@@ -73,9 +73,9 @@ describe("what the store asks of the runtime for the team's routines", () => {
     expect(routines.map((r) => r.name)).toEqual([
       "Morning brief",
       "Weekly growth brief",
-      "Tell me and draft a restock order",
+      "Tell me when supplies run low and draft a reorder",
       "Send the books to FlowAccount",
-      "Answer order-status questions",
+      "Answer project-status questions",
     ]);
     // every one of the team's routines can be removed
     expect(routines.every((r) => r.removable)).toBe(true);

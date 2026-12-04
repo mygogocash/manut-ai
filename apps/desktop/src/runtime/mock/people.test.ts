@@ -1,7 +1,7 @@
 // Practice's people (people.ts), through the in-process runtime as Settings › People asks for them: the canvas's sample, Fon the
 // owner, Mint a helper and Beam invited, and each change by the same rules as the shop's record, because they are the same code
 // (`@manut/people-rules`): one invite for one account at a time, cancelling one that waits, removing a helper (which ends their
-// sessions, their invites and their cover), cover until a day that has not passed, and Ran Pa Noi, where the person helps, refused
+// sessions, their invites and their cover), cover until a day that has not passed, and Noi Photography, where the person helps, refused
 // as a helper's session is on the connected runtime.
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../../i18n";
@@ -33,7 +33,7 @@ describe("Practice's people", () => {
         {
           id: "practice-invite-beam",
           name: "Beam",
-          identity: { kind: "line", id: "beam.baanmali" },
+          identity: { kind: "line", id: "beam.northlight" },
           state: "pending",
           createdAt: T0 - 40 * 60,
           expiresAt: T0 - 40 * 60 + 7 * DAY,
@@ -58,7 +58,7 @@ describe("Practice's people", () => {
     expect((await rt.request("people.list", {})).invites.map((i) => i.name)).toEqual(["Tum", "Beam"]);
     // the same account in other letters, and Beam's LINE ID, each already has an invite waiting; Mint is already a helper
     expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Tum again", identity: { kind: "email", address: "tum@example.com" } }))).toBe("already_invited");
-    expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Beam again", identity: { kind: "line", id: "beam.baanmali" } }))).toBe("already_invited");
+    expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Beam again", identity: { kind: "line", id: "beam.northlight" } }))).toBe("already_invited");
     expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Mint again", identity: { kind: "email", address: "MINT@example.com" } }))).toBe("already_helper");
     // Mint, Beam's invite and Tum's take the three places, invites that wait included (item 237i)
     const beamB = { shop: OWN_SHOP, name: "Beam B", identity: { kind: "line" as const, id: "Beam.Baanmali" } };
@@ -100,7 +100,7 @@ describe("Practice's people", () => {
     expect(await refusal(rt.request("people.cancelInvite", { shop: OWN_SHOP, invite: "practice-invite-beam" }))).toBe("not_pending");
     expect(await refusal(rt.request("people.cancelInvite", { shop: OWN_SHOP, invite: "nowhere" }))).toBe("unknown_invite");
     // Beam can be invited again once the first invite is cancelled
-    expect((await rt.request("people.invite", { shop: OWN_SHOP, name: "Beam", identity: { kind: "line", id: "beam.baanmali" } })).invite.state).toBe("pending");
+    expect((await rt.request("people.invite", { shop: OWN_SHOP, name: "Beam", identity: { kind: "line", id: "beam.northlight" } })).invite.state).toBe("pending");
   });
 
   it("removes a helper: their sessions end and their cover goes, and nothing brings them back but a new invite", async () => {
@@ -147,7 +147,7 @@ describe("Practice's people", () => {
     expect(beam).toMatchObject({ id: "practice-invite-beam", state: "expired", link: null });
   });
 
-  it("refuses Ran Pa Noi, where the person helps, and any other shop, as a helper's session is on the connected runtime", async () => {
+  it("refuses Noi Photography, where the person helps, and any other shop, as a helper's session is on the connected runtime", async () => {
     const { rt } = await open();
     await rt.request("shops.switch", { shop: HELPED_SHOP });
     expect(await refusal(rt.request("people.list", {}))).toBe("owner_only");

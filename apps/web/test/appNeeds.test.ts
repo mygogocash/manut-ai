@@ -12,7 +12,7 @@ const ask = (shop = OWNED, over: Parameters<typeof approvalJson>[0] = {}): Ask =
   ({ shop, approval: decodeApprovals({ approvals: [approvalJson(over)] }, [])[0]! });
 
 describe("reading what waits", () => {
-  it("reads each ready shop with its own name, oldest asked first, and keeps answered ones apart", async () => {
+  it("reads each ready workspace with its own name, oldest asked first, and keeps answered ones apart", async () => {
     const webApprovals = vi.fn(async (shop: string, state: string): Promise<WebAnswer> => {
       if (state === "recent") {
         return listing("recent", approvalJson({ id: `${shop}-old`, createdAt: T0, standing: { state: "decided", reason: "decided",
@@ -35,7 +35,7 @@ describe("reading what waits", () => {
     expect(webApprovals.mock.calls.map(([shop]) => shop)).not.toContain("pilot:not-ready");
   });
 
-  it("opens an ended session again once for the whole read, and reads that shop again", async () => {
+  it("opens an ended session again once for the whole read, and reads that workspace again", async () => {
     let reopened = false;
     const webShops = vi.fn(async () => {
       reopened = true;
@@ -50,7 +50,7 @@ describe("reading what waits", () => {
     expect(read.ok && read.shops).toEqual([OWNED, HELPED]);
   });
 
-  it("says why a shop is not shown: removed, unlinked, or unreadable now", async () => {
+  it("says why a workspace is not shown: removed, unlinked, or unreadable now", async () => {
     const webApprovals = vi.fn(async (shop: string): Promise<WebAnswer> => shop === OWNED.id
       ? { status: 401, body: { error: "unlinked", unlinkedAt: new Date(T0).toISOString(), shop } }
       : { status: 503, body: { error: "approvals_unavailable" } });
@@ -59,7 +59,7 @@ describe("reading what waits", () => {
       { shop: OWNED, why: "left", left: { why: "unlinked", at: T0 } }, { shop: HELPED, why: "unavailable" }] });
   });
 
-  it("is offline when any read gets no answer, and signed out when the shops say so", async () => {
+  it("is offline when any read gets no answer, and signed out when the workspaces say so", async () => {
     const offline = await readNeeds(stubApi({ webApprovals: async () => Promise.reject(new ApiError(0, "network")) }), [OWNED]);
     expect(offline).toEqual({ ok: false, why: "offline" });
     const ended = await readNeeds(stubApi({
@@ -71,7 +71,7 @@ describe("reading what waits", () => {
 });
 
 describe("answering one ask", () => {
-  it("sends the answer to the ask's own shop, by the option's effect, at the revision shown", async () => {
+  it("sends the answer to the ask's own workspace, by the option's effect, at the revision shown", async () => {
     const sent: WebDecision[] = [];
     const webDecide = vi.fn(async (input: WebDecision): Promise<WebAnswer> => {
       sent.push(input);
@@ -88,7 +88,7 @@ describe("answering one ask", () => {
     ]);
   });
 
-  it("opens the shop again and sends once more when its session had ended, and never a third time", async () => {
+  it("opens the workspace again and sends once more when its session had ended, and never a third time", async () => {
     const webDecide = vi.fn(async (input: WebDecision): Promise<WebAnswer> => ({ status: 401, body: { error: "session_ended", shop: input.shop } }));
     const webShops = vi.fn(async () => ({ signedIn: true as const, shops: [OWNED] }));
     expect(await decideAsk(stubApi({ webDecide, webShops }), ask(), "approve")).toEqual({ kind: "session_ended" });

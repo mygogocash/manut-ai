@@ -42,14 +42,14 @@ test("No declines the reply, and nothing is sent", async ({ page }) => {
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
-test("Keep my data keeps the shop's data", async ({ page }) => {
+test("Keep my data keeps the workspace's data", async ({ page }) => {
   await page.goto("/delete/demo-delete");
   await tap(page, "Keep my data");
   await shows(page, "You kept your data. Nothing was deleted.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
-test("Delete everything deletes the shop's data (a practice shop's)", async ({ page }) => {
+test("Delete everything deletes the workspace's data (a practice workspace's)", async ({ page }) => {
   await page.goto("/delete/demo-delete");
   await tap(page, "Delete everything");
   await shows(page, "Done. Khao Soi Nimman's data is deleted.");
@@ -93,14 +93,14 @@ test("the owner's app: Approve sends a reply, Decline says no, and a helper's bo
   await card("practice-ksn-hours").getByRole("button", { name: "Decline", exact: true }).tap();
   await expect(card("practice-ksn-hours").getByText("You said no. Nothing was sent.")).toBeVisible();
   // Ton's books at the shop Noi helps at: approval-core's rule leaves them to the owner, so there is nothing to press.
-  await shows(page, "Only the owner can approve changes to the shop's own records. It waits for Lek.");
+  await shows(page, "Only the owner can approve changes to the workspace's own records. It waits for Lek.");
   await expect(card("practice-ksn-books").getByRole("button")).toHaveCount(0);
 });
 
 test("the owner's app: Sign out goes back to signing in", async ({ page }) => {
   await page.goto("/app/");
   await signIn(page);
-  await page.getByRole("link", { name: "Shops", exact: true }).tap();
+  await page.getByRole("link", { name: "Workspaces", exact: true }).tap();
   await tap(page, "Sign out");
   await shows(page, "Sign in to Manut AI");
 });
@@ -110,5 +110,5 @@ test("the join page: Switch account goes back to signing in", async ({ page }) =
   await signIn(page);
   await shows(page, "This invite to Khao Soi Nimman is for another email address.");
   await tap(page, "Switch account");
-  await shows(page, "You've been invited to help with a shop on Manut AI");
+  await shows(page, "You've been invited to help with a workspace on Manut AI");
 });

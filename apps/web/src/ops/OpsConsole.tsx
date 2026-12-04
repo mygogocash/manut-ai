@@ -272,7 +272,7 @@ export function OpsConsole() {
             </button>
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 10px 4px" }}>
               <span className="mut" style={{ flex: 1, fontSize: 12 }} id="shops-label">
-                Shops
+                Workspaces
               </span>
               <button
                 type="button"
@@ -320,7 +320,7 @@ export function OpsConsole() {
                 ))}
               </ul>
             ) : shops.loading ? (
-              <div className="skel" style={{ height: 34, margin: "0 6px" }} aria-label="Loading shops" />
+              <div className="skel" style={{ height: 34, margin: "0 6px" }} aria-label="Loading workspaces" />
             ) : null}
           </>
         )}
@@ -368,7 +368,7 @@ export function OpsConsole() {
         ) : (
           <>
             <div className="top">
-              <h1>{shop?.name ?? "Shops"}</h1>
+              <h1>{shop?.name ?? "Workspaces"}</h1>
               {shop && (
                 <>
                   <span className="mut" style={{ fontSize: 13 }}>
@@ -492,7 +492,7 @@ export function OpsConsole() {
                 <span className="ico">
                   <StoreIcon />
                 </span>
-                <h3>No shops yet</h3>
+                <h3>No workspaces yet</h3>
                 <p>Add one with the form above, then connect its LINE account.</p>
               </div>
             ) : shop ? (

@@ -1,6 +1,6 @@
 // Practice's Google Sheets (google.ts), through the in-process runtime as Customize › Connections asks for it: the person's own shop
 // connected to its sample sheet with two months already sent, Disconnect and Connect with the sheet and what was sent left where
-// they are, asking Ton for a month answering with a draft and sending nothing, each state the sample can start in, and Ran Pa Noi,
+// they are, asking Ton for a month answering with a draft and sending nothing, each state the sample can start in, and Noi Photography,
 // where the person helps, refused as a helper's session is on the connected runtime.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../../i18n";
@@ -31,7 +31,7 @@ describe("Practice's Google Sheets", () => {
       state: "working",
       connectedAt: T0 - 9 * DAY,
       sheet: {
-        title: "Manut AI books: Baan Mali",
+        title: "Manut AI books: Northlight Studio",
         url: "https://docs.google.com/spreadsheets/d/practice-sample/edit",
         sent: [
           { month: "2026-12", at: T0 - 2 * DAY, rows: 41, outcome: "confirmed" },
@@ -51,7 +51,7 @@ describe("Practice's Google Sheets", () => {
     // No Google page opens in Practice, so there is no address, and the connection is made at once, as the owner's coming back is.
     expect(await rt.request("google.connect", { shop: OWN_SHOP })).toEqual({ url: null, expiresAt: T0 + 600 });
     const back = await rt.request("google.status", {});
-    expect(back).toMatchObject({ state: "working", sheet: { title: "Manut AI books: Baan Mali" } });
+    expect(back).toMatchObject({ state: "working", sheet: { title: "Manut AI books: Northlight Studio" } });
     expect(back.state === "working" && back.sheet?.sent.map((one) => one.month)).toEqual(["2026-12", "2026-11"]);
   });
 
@@ -76,7 +76,7 @@ describe("Practice's Google Sheets", () => {
     expect(again.state === "working" && again.sheet?.sent.map((one) => one.month)).toEqual(["2026-12", "2026-11"]);
   });
 
-  it("is the person's own shop's alone: Ran Pa Noi, where they help, is refused as a helper is, and any other shop is not theirs", async () => {
+  it("is the person's own shop's alone: Noi Photography, where they help, is refused as a helper is, and any other shop is not theirs", async () => {
     const { rt } = await open();
     for (const [op, params] of [
       ["google.connect", { shop: HELPED_SHOP }],
@@ -91,7 +91,7 @@ describe("Practice's Google Sheets", () => {
     expect(await refusal(rt.request("google.status", {}))).toBe("owner_only");
   });
 
-  it("is the sample shop's alone: a shop the person made in Practice has no sample sheet, and says so", async () => {
+  it("is the sample workspace's alone: a shop the person made in Practice has no sample sheet, and says so", async () => {
     const { rt } = await open();
     const { shop } = await rt.request("shops.make", { name: "Baan Dao", ownerName: "Dao", template: null });
     expect(await refusal(rt.request("google.status", {}))).toBe("not_yet");
@@ -130,7 +130,7 @@ describe("where the sample can start", () => {
 
   it("broken: Google refused the grant, nothing is asked, and connecting again mends it", () => {
     const g = start("broken");
-    expect(g.status(OWN_SHOP, T0)).toMatchObject({ state: "broken", reason: "invalid_grant", since: T0 - 3 * 3600, sheet: { title: "Manut AI books: Baan Mali" } });
+    expect(g.status(OWN_SHOP, T0)).toMatchObject({ state: "broken", reason: "invalid_grant", since: T0 - 3 * 3600, sheet: { title: "Manut AI books: Northlight Studio" } });
     expect(g.books("2026-12", T0 * 1000)).toEqual({ ok: true, value: { outcome: "failed", reason: "google_broken" } });
     expect(g.connect(T0).ok).toBe(true);
     expect(g.status(OWN_SHOP, T0)).toMatchObject({ state: "working" });

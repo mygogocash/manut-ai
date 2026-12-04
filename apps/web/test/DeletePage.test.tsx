@@ -23,7 +23,7 @@ describe("the owner's deletion page", () => {
     const card = await screen.findByRole("article", { name: "Delete everything Manut AI stores for Baan Mali?" });
     expect(getDeletion).toHaveBeenCalledWith(TOKEN);
     expect(within(card).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "Your shop's details",
+      "Your workspace's details",
       "7 customer messages",
       "6 replies",
       "2 payment records",
@@ -34,15 +34,15 @@ describe("the owner's deletion page", () => {
     expect(keepButton().className).toBe("btn");
     expect(within(card).getByText(/^If you do not answer by \d\d:\d\d (today|tomorrow), nothing is deleted\.$/))
       .toBeTruthy();
-    expect(document.title).toBe("Delete your shop's data");
+    expect(document.title).toBe("Delete your workspace's data");
   });
 
-  it("names only what the shop has, one at a time", async () => {
+  it("names only what the workspace has, one at a time", async () => {
     const view = sampleDeletionView({ goes: { messages: 1, replies: 0, payments: 1, lineConnected: false } });
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => Promise.resolve(view) }));
     const card = await screen.findByRole("article");
     expect(within(card).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "Your shop's details",
+      "Your workspace's details",
       "1 customer message",
       "1 payment record",
     ]);

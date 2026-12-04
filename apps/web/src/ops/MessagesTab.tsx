@@ -83,8 +83,8 @@ export function MessagesTab({
               <h3>No messages yet</h3>
               <p>
                 {shop.lineConnectionId
-                  ? "Messages customers send to the shop's LINE account show here."
-                  : "This shop has no LINE account connected yet, so no messages can arrive."}
+                  ? "Messages customers send to the workspace's LINE account show here."
+                  : "This workspace has no LINE account connected yet, so no messages can arrive."}
               </p>
             </div>
           ) : (

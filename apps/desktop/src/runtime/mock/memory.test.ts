@@ -34,17 +34,17 @@ describe("the staged memory", () => {
     const { facts } = await open();
     const all = await facts();
     expect(all.map((f) => [f.text, f.status])).toEqual([
-      ["Free shipping on orders over ฿800", "confirmed"],
+      ["Rush work costs 25% more", "confirmed"],
       ["Reply warmly and end with ค่ะ", "confirmed"],
-      ["Jasmine is the best seller", "confirmed"],
-      ["A jasmine candle costs ฿118 to make", "confirmed"],
+      ["Brand identity is the most asked for project", "confirmed"],
+      ["A logo project takes about 12 hours", "confirmed"],
       ["Closed on Mondays", "waiting"],
     ]);
     const bySource = Object.fromEntries(all.map((f) => [f.text, f.source]));
-    expect(bySource["Free shipping on orders over ฿800"]).toMatchObject({ kind: "document", name: "price list" });
+    expect(bySource["Rush work costs 25% more"]).toMatchObject({ kind: "document", name: "rate card" });
     expect(bySource["Reply warmly and end with ค่ะ"]).toEqual({ kind: "edits", count: 12 });
-    expect(bySource["Jasmine is the best seller"]).toEqual({ kind: "orders", days: 90 });
-    expect(bySource["A jasmine candle costs ฿118 to make"]).toEqual({ kind: "connection", name: "Google Sheets", detail: "cost sheet" });
+    expect(bySource["Brand identity is the most asked for project"]).toEqual({ kind: "orders", days: 90 });
+    expect(bySource["A logo project takes about 12 hours"]).toEqual({ kind: "connection", name: "Google Sheets", detail: "time sheet" });
     expect(bySource["Closed on Mondays"]).toMatchObject({ kind: "customer" });
   });
 
@@ -75,7 +75,7 @@ describe("the staged memory", () => {
     expect(new Set(first.map((f) => f.id)).size).toBe(first.length);
     first[0].text = "changed by the caller";
     first.pop();
-    expect((await facts())[0].text).toBe("Free shipping on orders over ฿800");
+    expect((await facts())[0].text).toBe("Rush work costs 25% more");
     expect(await facts()).toHaveLength(5);
     const { fact } = await rt.request("memory.remember", { shop: OWN_SHOP, text: "We ship on weekdays" });
     fact.text = "changed too";
@@ -118,7 +118,7 @@ describe("Remember: the owner's own fact", () => {
 
   it("answers already_known for a fact it already has, however it is spaced or cased", async () => {
     const { rt, facts } = await open();
-    const err = await refusal(rt.request("memory.remember", { shop: OWN_SHOP, text: "  free shipping on  orders OVER ฿800 " }));
+    const err = await refusal(rt.request("memory.remember", { shop: OWN_SHOP, text: "  rush  work costs 25%  MORE " }));
     expect(err).toMatchObject({ code: "already_known" });
     expect(err?.message.trim()).not.toBe("");
     expect(await facts()).toHaveLength(5);
@@ -183,8 +183,8 @@ describe("Correct: the owner's new words for a fact", () => {
     const { rt, facts } = await open(() => now);
     const before = (await facts())[0];
     now = T0 + 120;
-    const { fact } = await rt.request("memory.correct", { shop: OWN_SHOP, fact: before.id, text: " Free shipping on orders over ฿1,000 " });
-    expect(fact).toMatchObject({ id: before.id, text: "Free shipping on orders over ฿1,000", status: "confirmed", source: before.source, at: T0 + 120, correctedAt: T0 + 120 });
+    const { fact } = await rt.request("memory.correct", { shop: OWN_SHOP, fact: before.id, text: " Rush work costs 25% more ฿1,000 " });
+    expect(fact).toMatchObject({ id: before.id, text: "Rush work costs 25% more ฿1,000", status: "confirmed", source: before.source, at: T0 + 120, correctedAt: T0 + 120 });
     expect((await facts()).find((f) => f.id === before.id)).toEqual(fact);
     expect(await facts()).toHaveLength(5);
   });
@@ -199,8 +199,8 @@ describe("Correct: the owner's new words for a fact", () => {
   it("lets the owner fix the case or spacing of a fact's own words", async () => {
     const { rt, facts } = await open();
     const f = (await facts())[2];
-    const { fact } = await rt.request("memory.correct", { shop: OWN_SHOP, fact: f.id, text: "JASMINE IS THE BEST SELLER" });
-    expect(fact.text).toBe("JASMINE IS THE BEST SELLER");
+    const { fact } = await rt.request("memory.correct", { shop: OWN_SHOP, fact: f.id, text: "BRAND IDENTITY IS THE MOST ASKED FOR PROJECT" });
+    expect(fact.text).toBe("BRAND IDENTITY IS THE MOST ASKED FOR PROJECT");
   });
 
   it("refuses words another fact already has, empty words, too-long words and a fact it does not have", async () => {
@@ -248,7 +248,7 @@ describe("Forget: nothing of the fact stays", () => {
     await rt.request("memory.remember", { shop: OWN_SHOP, text: "We ship on weekdays" });
     const waiting = (await facts()).find((f) => f.status === "waiting") as MemoryFact;
     await rt.request("memory.confirm", { shop: OWN_SHOP, fact: waiting.id });
-    await rt.request("memory.correct", { shop: OWN_SHOP, fact: (await facts())[0].id, text: "Free shipping on orders over ฿900" });
+    await rt.request("memory.correct", { shop: OWN_SHOP, fact: (await facts())[0].id, text: "Rush work costs 25% more ฿900" });
     expect(JSON.stringify(await facts())).not.toContain("jasmine candle");
     const err = await refusal(rt.request("memory.confirm", { shop: OWN_SHOP, fact: target.id }));
     expect(err).toMatchObject({ code: "not_found" });
