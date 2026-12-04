@@ -200,6 +200,8 @@ export function NameEditor({ bot }: { bot: Bot }) {
           // Enter that commits an IME composition (Chinese, Japanese, Korean input) is not a save
           if (e.key === "Enter" && !composing(e)) void save();
           if (e.key === "Escape") {
+            // the edit is closed by this Esc, and the Settings window around it stays (item 326)
+            e.preventDefault();
             setEditing(false);
             setErr("");
           }

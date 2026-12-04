@@ -6,11 +6,17 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import "./window.css";
 import { t } from "../../i18n";
+import { composing } from "../../lib/ime";
 import { CloseIcon, IconButton } from "../../ui";
 
 /** What can take the keyboard inside the window. A tab the list keeps out of the Tab order (`tabindex="-1"`) is not one. */
 const FOCUSABLE =
   'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
+/** A popover, menu or list that is open in the window (the kit's Popover, packages/ui-kit/src/Popover.tsx; one that is fading out
+ *  carries `data-leaving`). It closes on an Esc it hears at the document, which is after the window has heard it, so the window
+ *  has to leave that first Esc to it. */
+const OPEN_POPOVER = ".ui-pop:not([data-leaving])";
 
 /** The person's name in the sidebar: the button that opens Settings, and where the keyboard goes back to. The sidebar's own tests
  *  and the browser specs find it by this id, so it is the one stable hook for it. */
@@ -29,8 +35,9 @@ export function SettingsWindow({ onClose, children }: { onClose: () => void; chi
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const own = box.current;
-    // the keyboard starts on the page that is open (the list's one stop), so the arrow keys move the list at once
-    (own?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? own)?.focus();
+    // the keyboard starts on the page that is open (the list's one stop), so the arrow keys move the list at once. A page that took it
+    // as it opened keeps it: its effects run before this one, so the key sheet's Change, focused in its row, is already there.
+    if (own && !own.contains(document.activeElement)) (own.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? own).focus();
     return () => {
       // This runs on every way out: Esc, the ✕, a press outside, ⌘, and a link that opens another page. The window is gone by now,
       // so a keyboard that is nowhere goes back to the person's name; one that something else took already (the page the person
@@ -51,8 +58,11 @@ export function SettingsWindow({ onClose, children }: { onClose: () => void; chi
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
-      // a menu, a field or a search that is open took Esc first, and said so
-      if (e.defaultPrevented) return;
+      // a menu, a field or a search that is open took Esc first, and said so; and an Esc that only cancels what an input method
+      // is composing (Japanese, Korean, Chinese) is that method's, not a way out of the window
+      if (e.defaultPrevented || composing(e)) return;
+      // and a popover that is open is nearer than the window: its own Esc closes it, and the window stays for the next one
+      if (box.current?.querySelector(OPEN_POPOVER)) return;
       e.preventDefault();
       e.stopPropagation();
       leave();

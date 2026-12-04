@@ -47,7 +47,7 @@ import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
 import { currentKeys, familyDigit, isBareEsc, keysRecording, matches, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
 import { keepsFind, openChatFind } from "../chat/find/host";
-import { focusSettingsSearch } from "../settings/search/state";
+import { focusSettingsSearch, keepsFindInSettings } from "../settings/search/state";
 import { openLane } from "../code/Lanes";
 import { menuLaneIds } from "../sidebar/laneGroups";
 import { menuLanesNow } from "../sidebar/MenuLanes";
@@ -251,12 +251,15 @@ export function onShortcutKey(e: KeyboardEvent): void {
     // ⌘F is first the place that already took it (a terminal's find says so with preventDefault, as does a field with its own),
     // then any place that keeps it (a terminal, its bar, a pane marked data-own-find, an open menu or dialog); the chat's bar
     // opens only where none of them did, and only with a chat on screen. With none, the key is left as it was. While Settings
-    // is the page, no chat is on screen and the key is the search field's, which takes the keyboard (item 167i).
-    if (e.defaultPrevented || keepsFind(e.target)) return;
+    // is open, no chat is on screen and the key is the search field's, which takes the keyboard (item 167i). The window is a
+    // dialog, which the chat's rule keeps ⌘F from, so there only a place nearer than the window keeps it (item 326).
+    if (e.defaultPrevented) return;
     if (getStore().getState().ui.view === "settings") {
+      if (keepsFindInSettings(e.target)) return;
       if (focusSettingsSearch()) e.preventDefault();
       return;
     }
+    if (keepsFind(e.target)) return;
     if (openChatFind(e.target)) e.preventDefault();
     return;
   }

@@ -361,6 +361,16 @@ describe("⌘F in Settings (item 167i)", () => {
     off();
   });
 
+  it("is the field's from inside the Settings window, which is itself a dialog and keeps nothing (item 326)", async () => {
+    await ready("settings");
+    const { focus, off } = await field();
+    // the nearest place that keeps ⌘F is the window: what `closest` finds for a key pressed anywhere in it
+    const win = { matches: (sel: string) => sel === '[data-testid="settings-window"]' };
+    expect(await press({ closest: () => win })).toBe(true);
+    expect(focus).toHaveBeenCalledTimes(1);
+    off();
+  });
+
   it("is not the field's while the palette is open or while an input method composes", async () => {
     await ready("settings");
     const { focus, off } = await field();

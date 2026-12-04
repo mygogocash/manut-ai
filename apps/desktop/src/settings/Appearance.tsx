@@ -1,4 +1,5 @@
-// Settings > General > Appearance: theme, bubble style, text size, chat width and colours, with a live preview. The colours
+// Settings > Appearance (a page of its own in the window's You group since item 326; it was a part of General): theme, bubble
+// style, text size, chat width and colours, with a live preview. The colours
 // are the brand's look or a theme of the person's own (item 99b: the owner chose full themes on 27 Nov 2026, lifting item
 // 85i's "no accent for the person to pick"): one made from the look in force and edited here, or one imported from a VS
 // Code theme file. Every choice only changes how manut looks on this computer (saved in localStorage); nothing goes to
@@ -265,7 +266,12 @@ function ThemeEditor({ theme, mode, onDeleted }: { theme: UserTheme; mode: Kind;
           onBlur={rename}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
-            if (e.key === "Escape") setName(theme.name);
+            // A name that was changed takes the Esc to put the old one back; one that was not has nothing to undo, so the Esc goes
+            // on to the Settings window, which closes (item 326).
+            if (e.key === "Escape" && name !== theme.name) {
+              e.preventDefault();
+              setName(theme.name);
+            }
           }}
           data-testid="theme-name"
         />
