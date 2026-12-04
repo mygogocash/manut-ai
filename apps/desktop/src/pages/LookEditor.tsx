@@ -8,7 +8,7 @@
 // Keyboard and screen reader, as the flow asks: the colours and the things are radio groups named by their legends, each radio
 // by its colour's or thing's name; the face is an image whose words say the look ("Mali, peach, with a headset"); ⌘Enter (Ctrl+
 // Enter) saves from anywhere in the editor, Enter in the name too; Esc closes, or answers the question Keep editing.
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ACCESSORIES, MANUT_LOOK, SWATCHES, lookOf, type Accessory, type SwatchId } from "@manut/faces";
 import { t, tx, type Key } from "../i18n";
@@ -66,7 +66,9 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
   const open = choicesOpen(block);
   // The runtime this app started with renames members, or the name is shown as it is (the choice is read once per start).
   const renames = can("rename");
-  const dirty = open && changed(start, draft);
+  // Whether the person changed anything, whatever they may do now: a shop that turns into one they only help at while the
+  // editor holds their changes (the runtime moved them) closes Save, but closing still asks before the changes go.
+  const dirty = changed(start, draft);
   const look = useMemo(() => (manut ? MANUT_LOOK : lookOf({ colour: draft.colour, accessory: draft.accessory })), [manut, draft.colour, draft.accessory]);
   const things = useMemo(() => ACCESSORIES.map((a) => ({ a, look: lookOf({ colour: draft.colour, accessory: a }) })), [draft.colour]);
   const id = useId();
@@ -103,10 +105,18 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
     if (dirty) setAsking(true);
     else onClose();
   };
+  // Keep editing hands the focus back to where the editor starts it (the chosen colour, or Close where nothing can be
+  // chosen), once the question has gone and the buttons it stood in place of are back.
+  const refocus = useRef(false);
   const keep = () => {
+    refocus.current = true;
     setAsking(false);
-    first.current?.focus();
   };
+  useEffect(() => {
+    if (asking || !refocus.current) return;
+    refocus.current = false;
+    (open ? first : closeRef).current?.focus();
+  }, [asking, open]);
   useDialogFocus(box, open ? first : closeRef, () => (asking ? keep() : close()));
 
   const pick = (next: Partial<LookDraft>) => {
@@ -225,7 +235,15 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
             <span id={`${id}-q`} className="le-q">
               {t("face.unsaved", { name: shown })}
             </span>
-            <button type="button" className="upd-dlg-btn primary" disabled={!!block} onClick={() => void save()} data-testid="look-unsaved-save">
+            {/* While Save waits (offline, or a shop the person only helps at), its answer here waits too, saying why. */}
+            <button
+              type="button"
+              className="upd-dlg-btn primary"
+              disabled={!!block}
+              aria-describedby={why ? `${id}-why` : undefined}
+              onClick={() => void save()}
+              data-testid="look-unsaved-save"
+            >
               {t("id.save")}
             </button>
             <button type="button" className="upd-dlg-btn" onClick={onClose} data-testid="look-discard">
@@ -258,7 +276,7 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
                 </button>
               </>
             ) : (
-              <button ref={closeRef} type="button" className="upd-dlg-btn primary" onClick={onClose} data-testid="look-close">
+              <button ref={closeRef} type="button" className="upd-dlg-btn primary" onClick={close} data-testid="look-close">
                 {t("face.close")}
               </button>
             )}

@@ -398,3 +398,44 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "false");
   });
 });
+
+test.describe("on the mock bridge, in a shop of their own and one they help at", () => {
+  const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
+  test.beforeEach(async () => {
+    await mock("mock.reset");
+    await mock("mock.shops", { shops: [OWNED, HELPED], current: OWNED.id });
+  });
+
+  test("a shop where they become a helper while the editor holds changes still asks before the changes go", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("menu-team").click();
+    await page.getByTestId("team-more-kami").click();
+    await page.getByTestId("team-menu-look-kami").click();
+    const ed = page.getByTestId("look-editor");
+    await expect(ed).toBeVisible();
+    // Kami wears mint, the third free colour on this team, so rose is a change
+    await page.getByTestId("look-colour-rose").click();
+    await expect(page.getByTestId("look-preview")).toHaveAttribute("aria-label", "Kami, rose");
+    // the shop is read again, and the person is now a helper there: the same shop, so the page stays (a switch to another
+    // shop opens its chat instead), nothing can be chosen and Save waits, but the change they made is still theirs to keep
+    // or let go
+    await mock("mock.shops", { shops: [{ ...OWNED, role: "helper" }, HELPED], current: OWNED.id });
+    await mock("mock.emit", { events: [{ event: "shops.update", bot: "kami" }] });
+    await expect(page.getByTestId("look-why-helper")).toHaveText("Helpers can't edit looks.");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    // the question's Save waits as the editor's does, and says why
+    await expect(page.getByTestId("look-unsaved-save")).toBeDisabled();
+    await expect(page.getByTestId("look-unsaved-save")).toHaveAccessibleDescription("Helpers can't edit looks.");
+    // Keep editing gives the focus back to Close, the one thing to press here
+    await page.getByTestId("look-keep").click();
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(page.getByTestId("look-close")).toBeFocused();
+    // Close asks too, and Discard lets the change go
+    await page.getByTestId("look-close").click();
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    await page.getByTestId("look-discard").click();
+    await expect(ed).toHaveCount(0);
+  });
+});
