@@ -9,5 +9,9 @@ export const tl: Record<keyof typeof en, string> = {
   "tl.jumpNew": "新着 {n} 件",
   "tl.pinnedOwn": "あなたのメッセージ: {text}",
   "tl.sayHi": "{bot} にあいさつしてみましょう",
+  "tl.greet.label": "はじめ方",
+  "tl.greet.1": "いま取り組んでいることを教えてください",
+  "tl.greet.2": "何を手伝ってもらえますか？",
+  "tl.greet.3": "お客さまへの返信を書くのを手伝ってください",
   "tl.rowFailed": "This part of the chat could not be shown.",
 };

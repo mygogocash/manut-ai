@@ -173,6 +173,19 @@ export function askLines(item: ApprovalItem | ClarifyItem): { title: string; act
   };
 }
 
+/** Whether an action is a person's words (a customer's message or a draft reply, as in `Reply to Khun Mali on LINE: "..."`), which
+ *  read in the reading face as a quote (item 306), and not a command, which stays in the mono face. A browser write's sentence is
+ *  always words; any other action is words only when it names its quoted text after a colon, and that colon is not itself inside a
+ *  quoted shell argument (`printf 'Status: "ok"'` is a command, so an open quote before the colon rules the words out). */
+export function isQuote(action: string, whole?: boolean): boolean {
+  return whole || /^[^"'`\u201c\u300c]*:\s*["\u201c\u300c]/.test(action);
+}
+
+/** The class an ask's action is drawn with: `act` (a command, mono), `quote` (words, reading face) and `whole` (never cut). */
+export function actClass(action: string, whole?: boolean): string {
+  return ["act", whole ? "whole" : "", isQuote(action, whole) ? "quote" : ""].filter(Boolean).join(" ");
+}
+
 /** How many open asks Home lists; the rest are a press away on Needs you. Three two-line rows fit, as they did in the
  *  sidebar's old Needs-you list. */
 const HOME_ASKS = 3;

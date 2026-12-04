@@ -5,6 +5,7 @@ import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useS
 import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { Bubble } from "./Bubble";
+import { Greeting } from "./Greeting";
 import type { QueueChoice, QueueOffReasons } from "./QueueMark";
 import type { MessageItem } from "../../state/store";
 
@@ -331,7 +332,7 @@ export function Timeline({
           {t("tl.noModel", { bot: bot.display_name })}
         </div>
       )}
-      {chat?.loaded && !chat.openError && items.length === 0 && (emptyHint ?? <div className="day">{t("tl.sayHi", { bot: bot.display_name })}</div>)}
+      {chat?.loaded && !chat.openError && items.length === 0 && (emptyHint ?? <Greeting bot={bot} />)}
       {items.map((it, i) => {
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return null;

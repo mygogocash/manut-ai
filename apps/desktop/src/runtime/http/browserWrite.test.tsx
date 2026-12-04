@@ -199,13 +199,13 @@ describe("every surface that can approve a browser write shows its whole text", 
       <HomeView mode="chat" modes={["chat", "make"]} box={null} onMode={noop} onChip={noop} asks={[row]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
     );
     expect(homeHtml).toContain('data-testid="home-approve"');
-    expect(homeHtml).toContain(`<code class="act whole">${escaped(TEXT)}</code>`);
+    expect(homeHtml).toContain(`<code class="act whole quote">${escaped(TEXT)}</code>`);
 
     // Needs you: the whole sentence under what is asked
     const { NeedsView, needRows } = await import("../../pages/NeedsPage");
     const needs = needRows(store.getSnapshot(), NOW);
     expect(needs[0]).toMatchObject({ action: TEXT, whole: true });
-    expect(renderToString(<NeedsView rows={needs} />)).toContain(`<code class="act whole">${escaped(TEXT)}</code>`);
+    expect(renderToString(<NeedsView rows={needs} />)).toContain(`<code class="act whole quote">${escaped(TEXT)}</code>`);
 
     // A block marked whole grows with its words: no height it is cut at, nothing scrolled out of sight.
     for (const [file, selector] of [
