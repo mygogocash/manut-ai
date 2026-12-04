@@ -190,7 +190,8 @@ for (const view of ["owner", "developer"] as const) {
     expect(await answers(page)).toEqual([]);
 
     await open.click();
-    await expect(page.getByTestId("lane-pane")).toBeVisible();
+    // the lane itself shows it opened: the owner's view draws no pane beside it (item 251b)
+    await expect(page.getByTestId("session-lane")).toBeVisible();
     // the card names the exact action and waits: opening a lane answers nothing, and no row has a button that answers
     const card = page.getByTestId("card-approval");
     await expect(card.locator(".card-cmd")).toHaveText("pnpm add qrcode");
@@ -219,7 +220,7 @@ test("a lane whose turn ended while the person was elsewhere has its title in we
   await expect(r.getByTestId("owner-lane-state")).toHaveAttribute("data-tone", "ok");
 
   await r.getByTestId("owner-lane-open").click();
-  await expect(page.getByTestId("lane-pane")).toBeVisible();
+  await expect(page.getByTestId("session-lane")).toBeVisible();
   await openCode(page);
   await expect(row(page, id)).not.toHaveAttribute("data-not-looked", "true");
   await expect(row(page, id).getByTestId("owner-lane-title")).not.toHaveCSS("font-weight", "600");
@@ -236,7 +237,7 @@ test("the box starts a lane in the owner's view, whether or not the project has 
   await expect(box.getByTestId("next-folder")).toHaveAttribute("title", ROOT);
   await box.getByTestId("composer").fill("Add a PromptPay QR to the checkout.");
   await box.getByTestId("composer").press("Enter");
-  await expect(page.getByTestId("lane-pane")).toBeVisible();
+  await expect(page.getByTestId("session-lane")).toBeVisible();
   await expect(page.getByTestId("session-branch")).toContainText(BRANCH);
   await openCode(page);
   await expect(page.getByTestId("owner-lanes").locator("li")).toHaveCount(2);

@@ -635,6 +635,7 @@ function joinAnswerOf(body: unknown): JoinAnswer | null {
       return { answer: "wrong_account", shop: { name: shop.name, ownerName: shop.ownerName }, invitedOn };
     }
     case "already_used":
+    case "helper_limit":
     case "expired":
     case "revoked":
     case "unknown":

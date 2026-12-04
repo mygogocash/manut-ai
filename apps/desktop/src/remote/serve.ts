@@ -67,13 +67,17 @@
 //                  only when this Mac's `status` says "compact":true (project.ts `ChatChanges`)
 //                  {"t":"challenge","id",chat,ask,revision,option,nonce,expiresAt} | {"t":"done","id"}
 //                  {"t":"refused","id",request,reason}
-//   and, unasked, {"t":"event",chat,event,cursor} for each change to a chat the phone has open. A challenge's `option` is
-//   `once` for an Allow and `answerOption(answer)` for an answer; the phone computes it itself from what it shows.
+//   and, unasked, {"t":"event",chat,event,cursor} for each change to the chat in front on that channel, and for each
+//   `state` change to the device's other chats (item 278b). A challenge's `option` is `once` for an Allow and
+//   `answerOption(answer)` for an answer; the phone computes it itself from what it shows.
 //
 // Each chat a device opens or catches up on stays watched, at most `DEVICE_CHATS` a device (item 278a,
 // docs/multi-machine.md part 13). When its last channel closes by itself its chats are held `HOLD_MS`, numbered and sent
 // nothing, so a redial catches up from its cursor; its next request ends the hold. Unpair, Revoke and the switch close
-// them at once.
+// them at once. Each channel has one chat in front, the one its newest `open` or `catchup` named, and is sent every
+// event of it but only the `state` events of the device's other chats (item 278b): every event is still numbered in its
+// journal, so the catch-up on going back brings what was held back, and a device is recorded as shown only what it was
+// sent, so an ask held back is answered only once a catch-up has carried it.
 import {
   type DecisionChallenges,
   type QuestionAnswer,
@@ -115,7 +119,8 @@ interface DeviceWatch {
   /** Its chats, at most `DEVICE_CHATS`, in the order they last went out of front, the longest out first. A chat in front
    *  is somewhere among them and is passed over when one must go. */
   readonly chats: Set<string>;
-  /** Each of its channels' chat in front: the one that channel's newest `open` or `catchup` named. */
+  /** Each of its channels' chat in front: the one that channel's newest `open` or `catchup` named. That channel is sent
+   *  every event of it, and only the `state` events of the device's other chats (item 278b, `publish`). */
   readonly fronts: Map<string, string>;
   /** Set while it has no channel open: when its chats are let go, and the timer that does it. Its chats are numbered all
    *  the while and sent nothing, and its next request, which comes by a channel, ends the hold. */
@@ -186,7 +191,8 @@ export interface ServeDeps {
   readonly phones: PhoneRecords;
   readonly rp: RelyingParty;
   now(): number;
-  /** Sends an unasked message to every channel of a device. */
+  /** Sends an unasked message to every channel of a device: since item 278b only a chat's `state` events, a channel that
+   *  has named no chat included. */
   push(deviceId: string, message: Record<string, unknown>): void;
   readonly journal?: EventJournal<ChatEvent>;
   /** The revisions and what each phone was shown, kept by the RemoteMac across this server's life (project.ts). */
@@ -211,6 +217,9 @@ export interface ServeDeps {
   readonly manage?: MachineManagement;
   readonly devices?: ManageDevices;
   readonly timers?: Timers;
+  /** Sends an unasked message to one channel of a device: its status (`publishStatus`), a terminal's output, and since
+   *  item 278b every event of the chat that channel has in front. Without it none of them is offered, and a device's
+   *  channels are sent only the `state` events of its chats, by `push`. */
   pushSession?(device: string, session: string, message: Record<string, unknown>): void | Promise<void>;
 }
 
@@ -1000,8 +1009,9 @@ export class Server {
     for (const chat of watch.chats) this.#unwatch(device, chat);
   }
 
-  /** The device has a channel again: what it held, it watches again, and it is sent each event of those chats from now on.
-   *  A client brings a chat up to date when it goes back to it, by `catchup` from the cursor it kept. */
+  /** The device has a channel again: what it held, it watches again. It is sent the `state` events of those chats from
+   *  now on, and every event of the one each channel names by `open` or `catchup` (item 278b), which a client brings up
+   *  to date when it goes back to it, by `catchup` from the cursor it kept. */
   #back(device: string): void {
     const watch = this.#devices.get(device);
     if (!watch?.held) return;
@@ -1218,9 +1228,14 @@ export class Server {
     return out;
   }
 
-  /** The store changed: each chat a device watches or holds is projected again and its changes numbered in the journal,
-   *  and sent, as they happen, to every device watching it. A device holding it is sent nothing and so is recorded as shown
-   *  nothing: it is brought up to date by its catch-up. */
+  /** The store changed: each chat a device watches or holds is projected again and every one of its changes numbered in
+   *  the journal, and sent as it happens by the chat in front (part 13, item 278b). A channel is sent every event of the
+   *  chat its newest `open` or `catchup` named, and only the `state` events of the device's other chats, which are all a
+   *  client keeps of a chat not on its screen; the catch-up on going back brings the rest, so the chat being read never
+   *  waits behind the ones the person left. A device is recorded as shown only the asks it was sent: one held back is
+   *  answered only once a catch-up has carried it, since recording less than was shown can only make the Mac refuse an
+   *  answer as changed, never take one for an ask the device did not see (R1). A device holding its chats is sent nothing,
+   *  and so is recorded as shown nothing. */
   publish(): void {
     this.publishStatus();
     this.#releaseDue();
@@ -1228,10 +1243,21 @@ export class Server {
       const source = this.#deps.chats.get(chat);
       if (!source) continue;
       for (const { event, cursor } of this.#advance(chat, watched, this.#projector.view(source))) {
+        const message = { t: "event", chat, event, cursor };
         for (const device of watched.devices) {
-          if (this.#devices.get(device)?.held) continue;
+          const watch = this.#devices.get(device);
+          if (!watch || watch.held) continue;
+          // A chat's state is its row in the list, which every channel of the device shows: each is sent it, a channel
+          // that named no chat yet included. A state event carries no ask, so it records nothing as shown.
+          if (event.k === "state") {
+            this.#deps.push(device, message);
+            continue;
+          }
+          const fronts = [...watch.fronts].filter(([, front]) => front === chat).map(([session]) => session);
+          // Out of front on every channel of the device: held back, numbered all the same, and not recorded as shown.
+          if (fronts.length === 0 || !this.#deps.pushSession) continue;
           this.#projector.sent(device, chat, asksOf([event]));
-          this.#deps.push(device, { t: "event", chat, event, cursor });
+          for (const session of fronts) void this.#deps.pushSession(device, session, message);
         }
       }
     }

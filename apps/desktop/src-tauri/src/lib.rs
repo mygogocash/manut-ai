@@ -76,6 +76,7 @@ mod running;
 mod session_core;
 mod session_files;
 mod sessions;
+mod seatbelt;
 mod terminal_scripts;
 mod measures;
 mod report_system;
@@ -2149,6 +2150,24 @@ fn main_only(webview: &tauri::Webview) -> Result<(), String> {
     if webview.label() == MAIN { Ok(()) } else { Err("only the main window reads the journal or takes up a chat".into()) }
 }
 
+/// The notice of chat `id`'s turn end numbered `seq` (item 216b): how it ended and the last thing the agent said, given to the
+/// first page that asks and to none after it, so a turn's notification fires once across reloads. `null` once taken.
+#[tauri::command]
+fn chat_notice(shell: State<'_, Shell>, id: u32, seq: u64) -> Result<Option<agent_chat::Notice>, String> {
+    shell.chats.notice(id, seq)
+}
+
+/// Answer an ask of chat `id` (item 216): `command` names the ask, the option, the revision the surface saw, who decided and a
+/// command id of the page's own. The core decides it once under approval-core's rules and only then delivers it to the agent;
+/// the receipt says `accepted`, `refused` (with approval-core's word and, when someone decided first, who) or `undelivered`
+/// (decided, and never sent again). The same command id gets the same receipt. Every surface's answer comes here through
+/// `respond.ts`, never through `chat_input`.
+#[tauri::command]
+async fn core_answer(shell: State<'_, Shell>, id: u32, command: session_core::agent_asks::Answer) -> Result<session_core::agent_asks::Receipt, String> {
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.answer(id, &command)).await.map_err(|e| e.to_string())?
+}
+
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
 /// folder that exists crosses from the page.
 #[tauri::command]
@@ -2612,6 +2631,8 @@ pub fn run() {
                 previews: preview::Previews::new(),
                 journal,
             });
+            // the chats' turns keep the Mac awake from the core, whether or not a page is open (item 216b, session_core/turns.rs)
+            app.state::<Shell>().chats.on_busy(app.state::<power::Power>().chats_edge());
             Ok(())
         })
         .build(context)
@@ -2876,6 +2897,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_subscribe,
         journal_read,
         journal_prune,
+        chat_notice,
+        core_answer,
         buddy_start,
         buddy_input,
         buddy_file_save,

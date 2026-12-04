@@ -1,9 +1,9 @@
 // Item 110a: a phone's session survives a slow simulator act, through the real RemoteMac (host.ts), the real Server and the
-// test phone. A phone ends its whole session when a request is not answered within 20 seconds (machine-client
-// `REQUEST_MS`), and it polls `status` and `list` every 5, so a cold boot of minutes, or a shut down that waits a minute for
-// adb, must hold neither those nor the device's other acts behind it. Item 110b: beside the line a session still runs one
-// listing at a time, as it did in it. The simulators and the view host are stand-ins that finish when the test lets them:
-// nothing real is started (docs/phone-simulators.md, "Tested how").
+// test phone. A phone ends its whole session when a request waits and the machine says nothing for 20 seconds (machine-client
+// `REQUEST_MS`; a request with an allowance of its own has exactly that), and it polls `status` and `list` every 5, so a cold
+// boot of minutes, or a shut down that waits a minute for adb, must hold neither those nor the device's other acts behind it.
+// Item 110b: beside the line a session still runs one listing at a time, as it did in it. The simulators and the view host
+// are stand-ins that finish when the test lets them: nothing real is started (docs/phone-simulators.md, "Tested how").
 import { type Channel, decisionChallenge, fromBase64Url, toBase64Url } from "@manut/remote-channel";
 import type { SimListing } from "@manut/machine-client";
 import { expect, it, vi } from "vitest";

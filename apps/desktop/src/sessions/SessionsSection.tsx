@@ -65,6 +65,7 @@ import { TermLinkGone } from "./termLinkOpen";
 import type { Account, AccountGroup } from "../lib/protocol";
 import { SESSION_CLI } from "./sessionCli";
 import { agentSignedOut, signedOutTip, signedOutWord } from "./signedOut";
+import { readProviderSignins, useProviderSignins } from "./providerSignins";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { accountForNewSessions } from "../settings/accounts/rules";
 import { Icon, type IconName } from "../ui/icons";
@@ -289,9 +290,12 @@ function useMoreBelow(el: RefObject<HTMLDivElement | null>, on: boolean, shape: 
 function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trigger: RefObject<HTMLButtonElement | null>; start?: NewMenuStart }) {
   const ss = useSessions();
   const accounts = useAccounts();
+  // Cursor's and Antigravity's own sign-in reads (item 260), written by this menu on opening and by Settings › Providers
+  const own = useProviderSignins();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ss.agents === null) void getSessions().loadAgents();
+    else void readProviderSignins(getHost(), ss.agents);
   }, [ss.agents]);
   const parts = ss.agents ? terminalAgents(offeredAgents(ss.agents), ss.recent) : null;
   const agents = parts ? [...parts.shown, ...parts.more] : null;
@@ -416,7 +420,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
     const account = sessionAccountSuffix(accounts.groups, a.id);
     const missing = !a.path;
     // installed, and the app has read that it is not signed in: said before the first message, and still pickable
-    const signedOut = !missing && agentSignedOut(accounts, a.id);
+    const signedOut = !missing && agentSignedOut(accounts, a.id, own);
     return (
       <button
         key={a.id}
@@ -484,7 +488,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
         <p className="ss-from mono" data-testid="lane-source" title={sourceName(source)}>{sourceName(source)}</p>
         <div className="ss-scroll" style={fit ? { maxHeight: fit.max } : undefined}>
           <button type="button" role="menuitem" className="ss-item" onClick={() => { setSource(undefined); setBranches(false); }}>{t("lane.from.back")}</button>
-          {ready && <ChatWay agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))} onPick={pickChat} />}
+          {ready && <ChatWay agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id, own) }))} onPick={pickChat} />}
         </div>
       </div>
     </Popover>;
@@ -589,7 +593,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
         {branches && <FromBranch cwd={at} onPick={(s) => { setSource(s); setBranches(false); }} />}
         {ready && (
           <ChatWay
-            agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))}
+            agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id, own) }))}
             onPick={pickChat}
           />
         )}

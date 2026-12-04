@@ -18,7 +18,7 @@ import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from ".
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
-import type { ChatInput, ChatEvent, HeldChat, JournalRead, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, JournalRead, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 
 // ---- Tauri ----------------------------------------------------------------------------------
 
@@ -60,6 +60,14 @@ export class TauriHost implements SessionHost, BuddyHost {
   async journalPrune(keep: string[]) {
     const { invoke } = await this.core();
     await invoke("journal_prune", { keep });
+  }
+  async chatNotice(id: number, seq: number) {
+    const { invoke } = await this.core();
+    return invoke<import("./turnNotice").TurnNotice | null>("chat_notice", { id, seq });
+  }
+  async coreAnswer(id: number, command: CoreAnswer) {
+    const { invoke } = await this.core();
+    return invoke<CoreReceipt>("core_answer", { id, command });
   }
   async daemonEnabled() {
     const { invoke } = await this.core();

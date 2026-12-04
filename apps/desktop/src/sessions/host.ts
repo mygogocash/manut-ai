@@ -91,6 +91,27 @@ export interface PastMsg {
  *  its saved copy's path in the text), Stop, an answer, and the chat box's choices: a model Claude Code listed in that
  *  chat, one of its own effort levels, and an approval level of `BUDDY_MODES` (src/runtime/mock/buddy.ts). The shell
  *  checks each against its own fixed list and refuses anything else. */
+/** One answer to an agent's ask, as the core takes it (`session_core/agent_asks.rs`, `Answer`). */
+export interface CoreAnswer {
+  /** Made for this press: the same id always gets the same receipt, and nothing more is sent for it. */
+  command_id: string;
+  request_id: string;
+  /** a choice for an approval; "answer" for a question */
+  option: string;
+  answer?: string | ClarifyAnswers;
+  /** an agent's ask is never revised, so every surface saw revision 1 */
+  seen_revision: number;
+  /** "local:owner" for a press on this Mac, or a paired phone's device id once its passkey answer checked out */
+  by: string;
+}
+
+/** What became of an answer in the core: decided and delivered, refused with nothing sent (approval-core's word, and who
+ *  decided first when someone did), or decided and not delivered, which is never sent again. */
+export type CoreReceipt =
+  | { status: "accepted" }
+  | { status: "refused"; code: string; decided_by?: string; option?: string }
+  | { status: "undelivered"; why: string };
+
 export type BuddyChatInput =
   | { kind: "send"; text: string }
   | { kind: "interrupt" }
@@ -146,6 +167,13 @@ export interface SessionHost extends HistoryHost {
   journalRead?(session: string, before?: number): Promise<JournalRead>;
   /** Forget the journal of every row but those in `keep` (item 217). */
   journalPrune?(keep: string[]): Promise<void>;
+  /** The notice of chat `id`'s turn end whose `chat_seq` is `seq` (item 216b, `chat_notice`): given to the first page that asks and
+   *  to none after it, null once taken. A host without it sends no `chat_seq`, and its chats notify as they always did. */
+  chatNotice?(id: number, seq: number): Promise<import("./turnNotice").TurnNotice | null>;
+  /** Answer an ask of chat `id` in the core (item 216, `core_answer`): decided there once under approval-core's rules and only
+   *  then delivered to the agent. Only a chat of the app's own process keeps its asks there; a host without it (the browser
+   *  specs' mock) answers through `chatInput`. */
+  coreAnswer?(id: number, command: CoreAnswer): Promise<CoreReceipt>;
   /** Reads the existing switch before trying a saved daemon lane; missing support keeps today's Resume. */
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;

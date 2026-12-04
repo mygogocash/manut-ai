@@ -353,6 +353,8 @@ describe("Nightly desktop: when it runs and what it may do", () => {
     assert.equal([...code.matchAll(/vars\.NIGHTLY_UPDATER_PUBKEY/g)].length, 1, "read once, in the decide job, through the environment");
     assert.doesNotMatch(workflow, /dW50cnVzdGVkIGNvbW1lbnQ/, "no public key is written into the workflow");
     assert.match(jobText("feed"), /PUBKEY: \$\{\{ needs\.decide\.outputs\.pubkey \}\}/);
+    // item 111f: the build bakes the same checked key in as the Alpha channel's
+    assert.match(jobText("build"), /NIGHTLY_UPDATER_PUBKEY: \$\{\{ needs\.decide\.outputs\.pubkey \}\}/);
     assert.match(jobText("feed"), /nightly\.mjs feed "\$work\/latest\.json" "\$work\/nightly\.json" "\$VERSION" "\$PUBKEY"/);
   });
 

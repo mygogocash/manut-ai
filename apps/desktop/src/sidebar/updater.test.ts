@@ -235,7 +235,7 @@ describe("an app left open keeps looking for a newer release", () => {
     };
     vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
     expect(await tauriHost().check()).toBeNull();
-    expect(sent.map(([cmd, args]) => [cmd, args.timeout])).toEqual([["plugin:updater|check", 30_000]]);
+    expect(sent.map(([cmd, args]) => [cmd, args.timeout])).toEqual([["check_update_channel", 30_000]]);
   });
 
   it("is on in the desktop app: outside Tauri nothing is asked, inside it the shell's updater is the host", async () => {
@@ -247,7 +247,7 @@ describe("an app left open keeps looking for a newer release", () => {
     const host = updateHost();
     expect(host).not.toBeNull();
     expect(await host!.check()).toBeNull();
-    expect(sent).toEqual(["plugin:updater|check"]);
+    expect(sent).toEqual(["check_update_channel"]);
   });
 
   it("asks nothing in the Mac App Store edition, inside Tauri or with e2e's stand-in host (Guideline 2.4.5(vii))", async () => {

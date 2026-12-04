@@ -364,6 +364,7 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
         {!live && !view.cleared && open?.loaded && open.asOf !== null && <p className="help" data-testid="machine-chat-asof">{t("machines.chat.asOf", { time: dayTime(open.asOf, now) })}</p>}
         {catchingUp && <p className="help" role="status" data-testid="machine-chat-catching-up">{t("machines.chat.catchingUp", { time: dayTime(open!.asOf!, now) })}</p>}
         {!chat && live && !gone && <p className="help" role="status">{t("machines.chat.loading")}</p>}
+        {open?.slow && live && <p className="help" role="status" data-testid="machine-chat-slow">{t("machines.chat.stillLoading")}</p>}
         {open && !open.loaded && <p className="help" role="status" data-testid="machine-chat-not-loaded">{t(live ? "machines.chat.loadingNow" : "machines.chat.notLoaded")}</p>}
         {chat?.step && <p className="help">{t("machines.chat.stepNow", { step: chat.step })}</p>}
         {chat && waiting.length > 0 && (

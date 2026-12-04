@@ -1,5 +1,13 @@
-//! The session core (item 207, `docs/session-core-rust.md`): what the app's own process owns of each session, so that the
-//! page is a view of it. Row 217 starts the module with the journal; the later rows (218's session list, 219's outbox) join
-//! it here, and row 213's `agent_chat/adopt.rs` is meant to move in beside the journal when 216 settles asks in the core.
+//! The session core in the app's own process (the study `docs/session-core-rust.md`, item 207), built one area per
+//! ticket, so that the page is a view of what the core owns of each session. Item 215 brings approval-core's rules
+//! ([`asks`]); item 216 opens each agent ask as one of its records and settles it there ([`agent_asks`]); item 216b keeps
+//! the Mac awake while any of those chats is mid-turn ([`turns`]); item 217 keeps every event of a session in the
+//! [`journal`]. The later rows (218's session list, 219's outbox) join it here.
 
+// Only the store and its transitions are used so far; the rest of the rules (standing for a surface, the binding to a
+// turn) are held to the package's case file by the tests in the module, and wait for the rows that read them.
+#[allow(dead_code)]
+pub mod asks;
+pub mod agent_asks;
 pub mod journal;
+pub mod turns;

@@ -44,6 +44,7 @@ import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
 import type { Timers } from "./relay";
+import { REQUEST_MS } from "./session";
 import type { MacLink, Message, SessionEnd } from "./session";
 import type { PairedMac, PhoneVault, Road } from "./vault";
 import {
@@ -67,6 +68,10 @@ export const CLEAR_MS = 15 * 60_000;
 /// what one device watches or holds (`DEVICE_CHATS` in serve.ts), so what is kept here is never more than the machine can bring up
 /// to date by a replay.
 export const KEPT_CHATS = 8;
+/// How long the machine may take to answer for the chat on screen before the screen adds "Still loading" (docs/multi-machine.md,
+/// part 13). Nothing else changes at that point: the session waits for as long as the machine's frames keep coming
+/// (`REQUEST_MS` and `REQUEST_MAX_MS` in session.ts), so this is only the person being told, and not a lost link.
+export const SLOW_MS = 3_000;
 /// How often the list is read again while it is shown and the Mac is connected: the Mac sends events only for a chat
 /// the phone has open.
 export const LIST_MS = 5_000;
@@ -208,6 +213,9 @@ export interface OpenChat {
   readonly current: boolean;
   /// When the machine last answered for this chat, in the backend's clock; null before it has. The screen says "As of" it.
   readonly asOf: number | null;
+  /// The machine has not answered for this chat in `SLOW_MS`, and the screen says "Still loading" until it does or the link
+  /// goes (part 13). Never true for a chat the machine answered in time.
+  readonly slow: boolean;
   /// The lane's files (item 278h, files.ts), once the person asked for them: in memory only, and gone with the chat. They are
   /// not part of a kept chat: going to another chat takes them, and so does opening the same chat again.
   readonly files?: FilesView;
@@ -398,6 +406,10 @@ export class MacRemote {
    *  can still be answered after the act's answer; the web card, which numbers its listings and its acts' answers, never
    *  shows such a one (web `Simulators.tsx`). */
   #listing: { link: MacLink; acts: number; answer: Promise<SimListing | null> } | null = null;
+  /// The chat whose `open` or `catchup` has been waiting `SLOW_MS` with no answer, and the turn of that wait, so a timer or an answer
+  /// of an earlier wait cannot mark or clear a later one.
+  #slow: { readonly chat: string; readonly turn: number } | null = null;
+  #fetchTurn = 0;
   #simActs = 0;
   readonly #terminals = new Map<string, MachineTerminal>();
   #openingTerminal = false;
@@ -751,6 +763,8 @@ export class MacRemote {
     else if (saving) this.#setDraft(saving.chat, saving.path, (d) => (d.state === "looking" || d.state === "saving" && saving.sent.maybe ? { ...d, state: "unknown" } : d.state === "saving" ? { ...d, state: "editing" } : d));
     // No chat is current once the link is gone: the one on screen is kept as of the last word the machine said on it. A machine
     // that no longer knows this phone lets go of every kept chat at once, as Forget does (part 13: "on Forget and Revoke").
+    // A greyed chat is told by its own words, so a wait that went with the link no longer says it is still loading.
+    this.#slow = null;
     this.#freeze();
     if (forgotten) {
       this.#kept.clear();
@@ -888,7 +902,30 @@ export class MacRemote {
     const kept = this.#kept.get(chat);
     const compact = this.#view.phase === "paired" && this.#view.machine?.compact === true;
     const message: Message = !whole && kept?.view && kept.cursor ? { t: "catchup", chat, cursor: kept.cursor, ...(compact ? { compact: true } : {}) } : { t: "open", chat };
-    this.#take(chat, await this.#ask(message));
+    // The timer belongs to this ask: it marks the chat slow once SLOW_MS pass with no answer, and the answer, a refusal or the
+    // session ending (which gives every waiting request null) takes the mark away again.
+    const turn = ++this.#fetchTurn;
+    const timer = this.#backend.timers.set(() => this.#setSlow(chat, turn), SLOW_MS);
+    let answer: Message | null;
+    try {
+      answer = await this.#ask(message);
+    } finally {
+      this.#backend.timers.clear(timer);
+      this.#unslow(turn);
+    }
+    this.#take(chat, answer);
+  }
+
+  #setSlow(chat: string, turn: number): void {
+    if (this.#front !== chat || turn !== this.#fetchTurn) return;
+    this.#slow = { chat, turn };
+    this.#showFront();
+  }
+
+  #unslow(turn: number): void {
+    if (this.#slow?.turn !== turn) return;
+    this.#slow = null;
+    this.#showFront();
   }
 
   /// Takes the Mac's answer to `open` or `catchup`, applied to the kept copy of the chat it names wherever the person is by
@@ -1045,7 +1082,7 @@ export class MacRemote {
     const row = v.chats?.find((r) => r.chat === chat);
     const view: ChatView = kept.view ?? { chat, title: row?.title ?? "", state: row?.state ?? "done", step: null, messages: [], asks: [] };
     const same = v.open?.view.chat === chat ? v.open : null;
-    return { view, asks: same?.asks ?? new Map(), stopping: same?.stopping ?? false, stopNote: same?.stopNote ?? null, loaded: kept.view !== null, current: kept.current, asOf: kept.answeredAt, ...(same?.files ? { files: same.files } : {}) };
+    return { view, asks: same?.asks ?? new Map(), stopping: same?.stopping ?? false, stopNote: same?.stopNote ?? null, loaded: kept.view !== null, current: kept.current, asOf: kept.answeredAt, slow: this.#slow?.chat === chat, ...(same?.files ? { files: same.files } : {}) };
   }
 
   /// Shows the chat on screen again after its kept copy changed.
@@ -1242,7 +1279,7 @@ export class MacRemote {
     if (!this.may("stop") || v.phase !== "paired" || v.link !== "live" || !v.open || v.open.stopping || v.open.view.state === "done") return;
     const chat = v.open.view.chat;
     this.#paired((p) => (p.open?.view.chat === chat ? { ...p, open: { ...p.open, stopping: true, stopNote: null } } : p));
-    const answer = await this.#ask({ t: "stop", chat });
+    const answer = await this.#ask({ t: "stop", chat }, REQUEST_MS);
     const note: AskNote = !answer ? "no_answer" : answer.t === "done" ? "stopped" : noteFor(answer.reason);
     this.#paired((p) => (p.open?.view.chat === chat ? { ...p, open: { ...p.open, stopping: false, stopNote: note } } : p));
   }
@@ -1645,7 +1682,7 @@ export class MacRemote {
       return answer;
     };
     if (sent) sent.maybe = true;
-    const first = await this.#ask(request, firstMs);
+    const first = await this.#ask(request, firstMs ?? (name === "revoke" ? REQUEST_MS : undefined));
     if (sent && first?.t === "challenge") sent.maybe = false;
     if (!current()) return finish(null);
     if (first?.t !== "challenge") return finish(first);
@@ -1662,7 +1699,7 @@ export class MacRemote {
         const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         if (sent) sent.maybe = true;
-        return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms));
+        return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms ?? (name === "revoke" ? REQUEST_MS : undefined)));
       } catch (error) {
         if (!current()) return finish(null);
         if (!(error instanceof PasskeyCancelled)) { state({ busy: false, note: "passkey_failed", confirm: null }); return null; }
@@ -1711,7 +1748,7 @@ export class MacRemote {
     this.#paired((v) => ({ ...v, forgetting: true }));
     try {
       // Local forgetting must work offline too. A live machine also drops this device on every road.
-      if (this.#mac && this.may("revoke", {}, true)) await this.#ask({ t: "revoke", device: this.#mac.deviceId });
+      if (this.#mac && this.may("revoke", {}, true)) await this.#ask({ t: "revoke", device: this.#mac.deviceId }, REQUEST_MS);
       await this.#backend.vault.forget(this.#mac?.hostId);
     } catch {
       this.#paired((v) => ({ ...v, forgetting: false }));
