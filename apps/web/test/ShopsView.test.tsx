@@ -447,6 +447,24 @@ describe("the states of the table", () => {
     expect(table()[0]![1]).toBe("Free trialDay 5 of 14");
   });
 
+  it("keeps the plans of the shops that stay when a shop leaves the list while offline, and reads the gate again when the browser is back", async () => {
+    const api = reads();
+    const { rerender } = show(api);
+    await loaded();
+    expect(table().map((row) => row[1])).toEqual(["Free trialDay 5 of 14", "PaidPaid 20 November"]);
+    // The connection drops, and Baan Mali is deleted just then: the table loses its row, and Sabai Tea keeps its plan.
+    rerender({ online: false });
+    rerender({ online: false, shops: [SHOPS[1]!] });
+    expect(table().map((row) => row[0])).toEqual(["Sabai Tea"]);
+    expect(table()[0]![1]).toBe("PaidPaid 20 November");
+    expect(api.getGate).toHaveBeenCalledTimes(1);
+    // Back online, the gate is read again for the list as it is now (the key changes and the hold ends together, so it may be asked twice).
+    rerender({ online: true, shops: [SHOPS[1]!] });
+    await waitFor(() => expect(vi.mocked(api.getGate).mock.calls.length).toBeGreaterThan(1));
+    await loaded();
+    expect(table()[0]![1]).toBe("PaidPaid 20 November");
+  });
+
   it("keeps the Plan cells as they were when the gate answers after the connection dropped, and takes the answer on return", async () => {
     const slow = deferred<PilotGate>();
     const api = reads({ getGate: vi.fn(() => slow.promise) });
@@ -482,6 +500,28 @@ describe("the states of the table", () => {
     expect(screen.getByRole("button", { name: "Baan Mali" }).hasAttribute("disabled")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
     expect(await screen.findByRole("heading", { name: "Baan Mali" })).toBeTruthy();
+  });
+
+  it("draws no skeleton and does not say it is still loading while offline with nothing loaded, and does for a slow read once the browser is back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { rerender } = show(stubApi({}), { shops: null, list: list({ loadedAt: null }), online: false });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    // Nothing is on its way, so nothing is slow: the banner says when it will load, and that is all.
+    expect(screen.queryByText("Still loading. You can leave this page.")).toBeNull();
+    expect(screen.queryByText(/Loading shops/)).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Offline. Shops will load when you are back. Actions are off.");
+    rerender({ online: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(screen.getByText(/Loading shops/)).toBeTruthy();
+    expect(screen.queryByText("Still loading. You can leave this page.")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.getByText("Still loading. You can leave this page.")).toBeTruthy();
   });
 
   it("says so when nothing was ever loaded while offline", async () => {
@@ -553,6 +593,22 @@ describe("a long table", () => {
     fireEvent.click(within(screen.getByRole("columnheader", { name: "Shop" })).getByRole("button"));
     fireEvent.click(within(screen.getByRole("columnheader", { name: "Shop" })).getByRole("button"));
     expect(table()[0]![0]).toBe("Shop 612");
+  });
+
+  it("opens the matches of a search on their first page, when Next was pressed before the typing took effect", async () => {
+    show(manyReads(), { shops: MANY });
+    await screen.findByText("Showing 1 to 50 of 612 shops");
+    // The search is typed and Next is pressed at once, before the 0.15 s that the search waits: it moves the old results to their second page.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search shops" }), { target: { value: "Shop 0" } });
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Pages of shops" })).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 51 to 100 of 612 shops");
+    // When the search takes effect its matches (ninety-nine) start at their own first page, and none of them is skipped.
+    await screen.findByText("Showing 1 to 50 of 99 shops");
+    expect(screen.getByText("Page 1 of 2")).toBeTruthy();
+    expect(table()[0]![0]).toBe("Shop 001");
+    // And the next page of them is still there to be asked for.
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Pages of shops" })).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 51 to 99 of 99 shops");
   });
 
   it("searches every shop and pages the matches, with the count of them", async () => {

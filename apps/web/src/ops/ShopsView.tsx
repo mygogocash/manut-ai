@@ -69,6 +69,14 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   const applied = query === "" ? "" : typed;
   const [sort, setSort] = useState<SortState | null>(null);
   const [page, setPage] = useState(1);
+  // The page belongs to the search that is applied, not to the one being typed. Typing puts the page back at the first at once, but a Next
+  // pressed before the typing has taken effect moves the old results on, and the new ones would open on that page and skip their first
+  // fifty. When the applied search changes the page goes back to the first, in the same render, before anything is drawn from it.
+  const [pagedFor, setPagedFor] = useState(applied);
+  if (pagedFor !== applied) {
+    setPagedFor(applied);
+    setPage(1);
+  }
   const [selected, setSelected] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const returnTo = useRef<string | null>(null);
@@ -78,11 +86,13 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
 
   // Held while offline, like the shops' own reads: the Plan cells and the gate's banner stay as they were, and the gate is read
   // again when the browser is back.
-  const gate = useLoad(
-    shops && shops.length > 0 ? () => api.getGate() : null,
-    `gate:${shops?.map((shop) => shop.tenant).join(",") ?? ""}`,
-    { hold: !online },
-  );
+  // The gate is read afresh when the shop list changes, so its key follows the list; but while offline it keeps the key it had. A shop
+  // that leaves the list as the connection drops (a deletion confirmed just then) would otherwise wipe the Plan of every shop that stays,
+  // with nothing able to read the gate again until the browser is back.
+  const tenantsKey = shops?.map((shop) => shop.tenant).join(",") ?? "";
+  const gateKey = useRef(tenantsKey);
+  if (online) gateKey.current = tenantsKey;
+  const gate = useLoad(shops && shops.length > 0 ? () => api.getGate() : null, `gate:${gateKey.current}`, { hold: !online });
   const gateRead = useMemo(
     () => readingOf({ data: gate.data, error: gate.error, loadedAt: gate.loadedAt }),
     [gate.data, gate.error, gate.loadedAt],
@@ -146,8 +156,9 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   }, [chosen]);
 
   const loadingList = shops === null && !list.error;
-  const showSkeleton = useDelayed(loadingList, SKELETON_AFTER_MS);
-  const stillLoading = useDelayed(loadingList, STILL_LOADING_AFTER_MS);
+  // Only a read that is on its way is slow. Offline the list is held and nothing is on its way, and the banner says when it will load.
+  const showSkeleton = useDelayed(loadingList && online, SKELETON_AFTER_MS);
+  const stillLoading = useDelayed(loadingList && online, STILL_LOADING_AFTER_MS);
 
   function refresh() {
     list.reload();
