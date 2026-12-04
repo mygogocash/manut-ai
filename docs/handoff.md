@@ -21,6 +21,65 @@ helpers, its queue merged, its state written below). Carried over on 4 Dec, abou
 - Helpers' Claude sessions (their transcripts) stay on the Mac Studio, so a helper on the new Mac starts from its
   branch, its pull request and its brief in `docs/briefs/`, not from its old session.
 
+### The other lead session's state at the move (4 Dec, about 00:50 UTC)
+
+That session (the fork) merged into alpha on 3 Dec, one pull request at a time on green CI: #283 (230), #282 (232), #278
+(234), #302, #289 (245), #308 (278's design), #286 (259), #288 (246), #307 (251's design), #287 (249), #284 (212), #318
+(238a), #310 (242), #347 (278a), #303 (oxlint 1.95.0), #346 (251a), #345 (259b), #348 (251h), #350 (278h), #352 (278e),
+and #317 is not among them (below). Reviews are CodeRabbit's since the owner's word of 3 Dec ("reserve AI credits for
+building"); the lead reads the diff of anything under the approval and secret rules before it merges.
+
+What each open pull request needs:
+
+- #355 (278c) and #291 (248): green-ready, in the queue that was running on the Mac Studio; merge each once its CI on the
+  current alpha is green. #291's last red was a lint error in CodeRabbit's own fix, fixed in 54d60c11. #355's one review
+  finding (a status timeout ends the catch-up) is accepted as a known limit, in a comment on the pull request.
+- #317 (255): red after it took the alpha that has #350 (278h): `files.more` is no longer a dictionary key (TS2345 at
+  `src/machines/Files.tsx:91` and `Files.test.tsx:105`), and `Files.test.tsx` "draws 200 paths at a time" throws reading
+  `replace`. 255's dictionary edits dropped 278h's `files.more`; put it back in the four dictionaries, typecheck, push.
+- #351 (278d): CodeRabbit fixed the reopen race (069647eb). Its review body also says Stop and Revoke now inherit the
+  slow-answer wait (up to 2 minutes while unrelated frames arrive); they are safety controls, so they keep their own 20
+  seconds before this merges. Asked of CodeRabbit in plain words on the pull request at 23:13 UTC; if no commit came, a
+  small Sonnet helper does it with a test.
+- #349 (251g): CodeRabbit's one finding is in its review body (the readiness cache does not key on the gh account), so
+  `fix comments` skips it ("No comments left to fix"). Asked in plain words at 23:39 UTC. Low risk (251h reads the request
+  again before any merge); if no commit came, fix it or write it as a follow-up and merge.
+- #354 (251b): the review body found that the owner's view hides a running preview's state and its Stop. The lead's call,
+  asked of CodeRabbit at 23:57 UTC: while the lane's preview is starting or running, the owner's header shows one line
+  ("Preview starting" / "Preview running") with Stop; nothing when there is none. If no commit came, a Sonnet helper.
+- #321 (298b, MCP slice b): round 3 done, CI green on both runs (the dispatched one ran the real-keychain tests on
+  macOS). CodeRabbit was asked to review round 3 at 23:08 UTC. The lead's call on its open question is a comment on the
+  pull request: the folder rule stays strict, and row 298c (written for the plan) is the way out. Read any change to
+  secret handling before it merges.
+- #320 (250), #356 (251e), #280 (235): their helpers were mid-task (above); #320 and #356 hold everything they did.
+- #304 to #306 (xterm beta bumps): parked on purpose, green on their heads; merge when CI is quiet (the repository already
+  mixes add-on betas, so moving three alone is safe).
+- #358: the release of alpha into main, the owner's.
+
+Next rows, under the owner's Sonnet-first rule until 5 Dec (Opus only for design and safety): 298c after #321, 251c and
+251d after #354 (251d is an approval item: Opus), 278k (passkey: Opus); 278g and 278j wait on the owner's questions 10
+and 11.
+
+What only that session knew, for the new lead:
+
+- CodeRabbit: `@coderabbitai fix comments` posted on the pull request fixes every unresolved review thread, and posted as
+  a reply in one thread fixes that thread, CodeQL's too. A finding written only in the review body is not a thread: ask for
+  it in plain words ("@coderabbitai Please make a commit on this branch for your review-body finding ..."). CodeRabbit
+  does not review its own commits, so read them. With nothing to say it posts a plain comment ("No actionable comments
+  were generated") instead of a review. Its plan allows 10 reviews an hour. Never `@coderabbitai autofix`: it keeps
+  pushing, which fights a helper or the queue.
+- The merge queue (`/tmp/lead-cc/pipeline-q.sh` with `q-add.sh`; copy them into the lead-merge skill): it merges first
+  whatever is already green on the current alpha, keeps one run in flight (refreshing only the front entry), cancels the CI
+  runs of entries behind the front that are not on the current alpha, re-runs a red run once, starts a run by hand on
+  Dependabot's branches (CI runs on no push of theirs), and holds an entry with the reason instead of stopping. It runs
+  detached with `nohup`, since tracked background tasks stop after two hours.
+- GitHub's GraphQL budget is per person, shared by every session and helper: `gh api graphql -f query='{rateLimit{remaining
+  resetAt}}'` shows the real one (the REST `rate_limit` reported thousands left while every GraphQL call failed).
+  `finish-item.sh` needs it for `gh pr ready`, so a queue that merges while it is spent holds every entry.
+- `finish-item.sh` takes only worktrees named `cc-item…`; a Dependabot branch gets one with that name.
+- `.agents/` (a skills mirror a session tool writes into each worktree) is in the repository's local exclude file, since
+  untracked it made `git worktree remove` refuse.
+
 ## Now (2 Dec 2026, morning): train 22 merged (99, 109, 110 and two Dependabot bumps); its reviews' points are 99c, 109a and 110a
 
 **`alpha` is the working branch since 2 Dec (the owner).** `main` is production; `alpha` replaces `pilot/week-1`, which is
