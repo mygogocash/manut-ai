@@ -4143,13 +4143,12 @@ A developer who wants to see what an owner sees turns "Show the code" off.
 - A view for each project or each lane: one choice per Mac until someone needs more.
 - Kit's secrets, a preview with the shop's own data, and going live from a lane: row 293's, each the owner's.
 
-### Open questions for the owner
+### Open questions for the owner (all three answered on 3 Dec, as recommended)
 
 1. **The default.** Recommended: the owner's view for a person who never chose, and the developer's for anyone who used Code before
    this change, decided once. The other way, the developer's view until someone chooses, changes nothing for anyone, but leaves the
-   owner's view to those who find it under the hood, which an owner who is not technical never opens. Row 251a waits on this answer,
-   and so do the rows after it that read the choice (251b to 251f): a default written to a Mac before the answer stays there, since
-   it cannot be told from the person's own choice.
+   owner's view to those who find it under the hood, which an owner who is not technical never opens. Answered on 3 Dec, as
+   recommended (`docs/decisions/251-kit-owner-view.md`), and built in 251a (#346).
 2. **Merge from the owner's view.** Should an owner who does not read code be offered Merge at all? Recommended: yes, for a request
    the host has said is ready only (above, and the shell asks again at the ask and at the Yes): its checks and any review are what an
    owner can trust in place of the diff, and the merge still asks with its method and message. The checks are the ones the host has registered, so a workflow that has not
