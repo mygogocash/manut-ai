@@ -33,6 +33,11 @@
 .con-row{cursor:pointer}
 .con-row:hover,.con-row:focus-within{background:var(--hov)}
 .con-name{font-weight:500;text-align:left;overflow-wrap:anywhere}
+/* Offline, a shop cannot be opened (its page is read when it opens, and every read would fail), so its row and card stop looking
+   pressable and its name is muted. */
+.con-row.con-off{cursor:default}
+.con-row.con-off:hover{background:transparent}
+.con-name:disabled{color:var(--mut);cursor:default}
 .con-num{white-space:nowrap}
 .con-sub{display:block;color:var(--mut);font-size:12px;font-weight:400}
 .con-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;font-weight:400}
@@ -47,6 +52,7 @@
 .con-cards{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
 .con-card{position:relative;display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:var(--rad-lg);background:var(--bg)}
 .con-card:hover,.con-card:focus-within{background:var(--hov)}
+.con-card.con-off:hover{background:var(--bg)}
 .con-card .con-name{align-self:flex-start;font-size:14px}
 /* the whole card opens the shop, from one button, so there is one stop for the keyboard */
 .con-card .con-name::after{content:"";position:absolute;inset:0;border-radius:var(--rad-lg)}

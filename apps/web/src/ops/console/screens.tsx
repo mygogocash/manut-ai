@@ -72,8 +72,9 @@ export function OfflineBanner({ children }: { children: ReactNode }) {
 }
 
 /// A read that could not be made, or only in part, said in words with what is safe and the one thing to do, never left out in
-/// silence. `err` is for a page that could not be drawn at all, `warn` for one drawn without a part of it. `disabled` is for
-/// while offline, when trying again would only fail.
+/// silence. `err` is for a page that could not be drawn at all, and is announced at once, as an alert. `warn` is for one drawn
+/// without a part of it, and is said politely, as a status, so it does not cut across what the person is reading. `disabled` is
+/// for while offline, when trying again would only fail.
 export function ReadBanner({ tone, children, tryAgain, onTryAgain, disabled }: {
   tone: "err" | "warn";
   children: ReactNode;
@@ -82,7 +83,7 @@ export function ReadBanner({ tone, children, tryAgain, onTryAgain, disabled }: {
   disabled?: boolean;
 }) {
   return (
-    <div className={`banner ${tone}`} role="alert">
+    <div className={`banner ${tone}`} role={tone === "err" ? "alert" : "status"}>
       <span className="grow">{children}</span>
       <button type="button" className="btn" disabled={disabled} onClick={onTryAgain}>
         {tryAgain}

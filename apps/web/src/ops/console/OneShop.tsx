@@ -40,18 +40,34 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
   onRefused: () => void;
 }) {
   const api = useApi();
-  const routines = useLoad(() => api.getRoutines(shop.tenant), `one:routines:${shop.tenant}`);
-  const usage = useLoad(() => api.getModelUsage(shop.tenant), `one:usage:${shop.tenant}`);
-  const actions = useLoad(() => api.listActions(shop.tenant), `one:actions:${shop.tenant}`);
+  // Held while offline, as the table's reads are: an answer that lands after the browser went offline does not move a page that
+  // says it is frozen, and the page reads again when the browser is back.
+  const routines = useLoad(() => api.getRoutines(shop.tenant), `one:routines:${shop.tenant}`, { hold: !online });
+  const usage = useLoad(() => api.getModelUsage(shop.tenant), `one:usage:${shop.tenant}`, { hold: !online });
+  const actions = useLoad(() => api.listActions(shop.tenant), `one:actions:${shop.tenant}`, { hold: !online });
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pauseError, setPauseError] = useState<string | null>(null);
-  /// The reason that was typed, once the team is paused.
-  const [done, setDone] = useState<string | null>(null);
+  /// The reason that was typed, once the team is paused, and the routines read that was on screen at that moment: it says nothing
+  /// about the pause, so only another read, made after it, may outdate the confirmation (see below). A read is told from another
+  /// by being a different object, not by its time, which two reads may share and a clock may take back.
+  const [done, setDone] = useState<{ reason: string; readBefore: RoutinesView | null } | null>(null);
+  const routinesOnScreen = useRef(routines.data);
+  routinesOnScreen.current = routines.data;
+  /// False once the page is gone, whether it was left or the key was forgotten. A pause that was on its way then is not applied to
+  /// the console, which may by now hold another key: a refusal of the old one must not turn the new session into Not staff.
+  const live = useRef(true);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const doneBox = useRef<HTMLDivElement>(null);
   const focusOpener = useRef(false);
+
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
 
   // The page opened on a click or a key, so a screen reader is taken to what it opened on.
   useEffect(() => {
@@ -80,6 +96,15 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
   const refused = [routines.error, usage.error, actions.error].some(isAuthError);
   const couldntRead = !refused && [routines.error, usage.error, actions.error].some(Boolean);
 
+  // The confirmation is about one pause. A read made after it that shows the team on again (the owner resumed it, and Refresh was
+  // pressed) has outdated it, so it goes and the pause button comes back, rather than staying hidden behind a note that is no
+  // longer true. The read that was on screen when the pause was acknowledged, and a read that failed, change nothing here.
+  const teamPaused = view ? view.team.paused : null;
+  useEffect(() => {
+    if (done === null || view === done.readBefore || teamPaused !== false) return;
+    setDone(null);
+  }, [done, view, teamPaused]);
+
   function refresh() {
     routines.reload();
     usage.reload();
@@ -91,14 +116,22 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
     setPauseError(null);
     try {
       await api.pauseTeam({ tenant: shop.tenant });
-      setDone(reason);
+      if (!live.current) return;
+      setDone({ reason, readBefore: routinesOnScreen.current });
       setAsking(false);
       routines.reload();
     } catch (error) {
-      if (isAuthError(error)) onRefused();
-      else setPauseError(routinesErrorText(error, "change"));
+      if (!live.current) return;
+      if (isAuthError(error)) {
+        onRefused();
+      } else {
+        setPauseError(routinesErrorText(error, "change"));
+        // The answer may have been lost on its way back, with the pause made: the team is read again, so the page shows what is
+        // true (paused, and nothing to ask) before anyone tries again.
+        routines.reload();
+      }
     } finally {
-      setBusy(false);
+      if (live.current) setBusy(false);
     }
   }
 
@@ -221,7 +254,7 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
         {done !== null ? (
           <div ref={doneBox} className="banner ok con-done" role="status" tabIndex={-1}>
             <p>{W.pause.done(shop.name)}</p>
-            <p>{W.pause.yourReason(done)}</p>
+            <p>{W.pause.yourReason(done.reason)}</p>
             <p>{W.pause.ownerNotTold}</p>
             <p>{W.pause.resumeWhere}</p>
           </div>

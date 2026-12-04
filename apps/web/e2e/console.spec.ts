@@ -22,11 +22,14 @@ async function openConsole(page: Page): Promise<void> {
   await page.getByRole("navigation", { name: "Console" }).waitFor();
 }
 
-/// The Shops page, from the side menu, as an operator would open it.
+/// The Shops page, from the side menu, as an operator would open it, with its shops on it. While the list is still being read
+/// there is no row to say Checking…, so a wait for the shops to be read in full (below) would pass on nothing, and a spec that
+/// went offline then would find a skeleton on the page and no shops "as they were".
 async function openShops(page: Page): Promise<void> {
   await openConsole(page);
   await page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Shops", exact: true }).tap();
   await page.getByRole("heading", { name: "Shops", exact: true }).waitFor();
+  await expect(page.getByRole("list", { name: "Every shop" }).getByRole("listitem")).not.toHaveCount(0);
 }
 
 /// Waits until every shop has been read in full: no state still Checking and no figure still a bar.
@@ -136,6 +139,8 @@ test.describe("the Shops page at phone width", () => {
     await expect(page.getByRole("status")).toContainText(/Offline\. Showing shops as of \d\d:\d\d\. Actions are off\./);
     await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeDisabled();
     await expect(page.getByRole("list", { name: "Every shop" }).getByRole("listitem")).toHaveCount(2);
+    // A shop's page reads three things when it opens and each would only fail offline, so the table is frozen: its names do not open.
+    await expect(page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true })).toBeDisabled();
     expect(await layoutProblems(page)).toEqual([]);
   });
 });

@@ -33,12 +33,14 @@ function SelfServe() {
 /// The shops as a real table: a row header for each shop's name, which is also the one button that opens it, so the keyboard has
 /// one stop in a row while a click anywhere in the row does the same. Sortable column headers carry `aria-sort` (`none` until
 /// sorted) over a button, which is how a screen reader is told they sort.
-export function ShopsTable({ rows, sort, sortable, onSort, onOpen }: {
+export function ShopsTable({ rows, sort, sortable, onSort, onOpen, canOpen = true }: {
   rows: readonly Row[];
   sort: SortState | null;
   sortable: Readonly<Record<SortColumn, boolean>>;
   onSort: (column: SortColumn) => void;
   onOpen: (tenant: string) => void;
+  /// False while offline: a shop's page is read when it opens, so it cannot be opened, by its name or by a click in its row.
+  canOpen?: boolean;
 }) {
   return (
     <div className="tblw con-tbl">
@@ -67,13 +69,13 @@ export function ShopsTable({ rows, sort, sortable, onSort, onOpen }: {
           {rows.map((row) => (
             <tr
               key={row.tenant}
-              className="con-row"
+              className={canOpen ? "con-row" : "con-row con-off"}
               onClick={(event) => {
-                if (!isSelecting(event)) onOpen(row.tenant);
+                if (canOpen && !isSelecting(event)) onOpen(row.tenant);
               }}
             >
               <th scope="row">
-                <button type="button" className="con-name" data-tenant={row.tenant}>
+                <button type="button" className="con-name" data-tenant={row.tenant} disabled={!canOpen}>
                   {row.name}
                 </button>
                 {row.selfServe ? <SelfServe /> : null}
@@ -97,12 +99,17 @@ export function ShopsTable({ rows, sort, sortable, onSort, onOpen }: {
 
 /// The same shops, with the same four facts, as a real list of cards, for a phone. Each card's name is the one button that opens
 /// it, stretched over the whole card by the stylesheet.
-export function ShopCards({ rows, onOpen }: { rows: readonly Row[]; onOpen: (tenant: string) => void }) {
+export function ShopCards({ rows, onOpen, canOpen = true }: {
+  rows: readonly Row[];
+  onOpen: (tenant: string) => void;
+  /// False while offline, as for the table: a shop's page is read when it opens.
+  canOpen?: boolean;
+}) {
   return (
     <ul className="con-cards" aria-label={W.tableLabel}>
       {rows.map((row) => (
-        <li key={row.tenant} className="con-card">
-          <button type="button" className="con-name" data-tenant={row.tenant} onClick={() => onOpen(row.tenant)}>
+        <li key={row.tenant} className={canOpen ? "con-card" : "con-card con-off"}>
+          <button type="button" className="con-name" data-tenant={row.tenant} disabled={!canOpen} onClick={() => onOpen(row.tenant)}>
             {row.name}
           </button>
           {row.selfServe ? <SelfServe /> : null}

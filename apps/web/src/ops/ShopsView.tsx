@@ -76,7 +76,13 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   const total = shops?.length ?? 0;
   const paged = total > PAGING_OVER;
 
-  const gate = useLoad(shops && shops.length > 0 ? () => api.getGate() : null, `gate:${shops?.map((shop) => shop.tenant).join(",") ?? ""}`);
+  // Held while offline, like the shops' own reads: the Plan cells and the gate's banner stay as they were, and the gate is read
+  // again when the browser is back.
+  const gate = useLoad(
+    shops && shops.length > 0 ? () => api.getGate() : null,
+    `gate:${shops?.map((shop) => shop.tenant).join(",") ?? ""}`,
+    { hold: !online },
+  );
   const gateRead = useMemo(
     () => readingOf({ data: gate.data, error: gate.error, loadedAt: gate.loadedAt }),
     [gate.data, gate.error, gate.loadedAt],
@@ -139,6 +145,8 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   }
 
   function open(tenant: string) {
+    // A shop's page reads three things when it opens, and offline each would only fail: the table is frozen, and says so.
+    if (!online) return;
     returnTo.current = tenant;
     setSelected(tenant);
   }
@@ -246,10 +254,11 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
             ) : null}
           </div>
         ) : narrow ? (
-          <ShopCards rows={visible} onOpen={open} />
+          <ShopCards rows={visible} onOpen={open} canOpen={online} />
         ) : (
           <ShopsTable
             rows={visible}
+            canOpen={online}
             sort={shownSort}
             sortable={sortable}
             onSort={(column) => {

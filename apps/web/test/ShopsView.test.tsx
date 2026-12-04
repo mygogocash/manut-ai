@@ -300,16 +300,18 @@ describe("the states of the table", () => {
       }),
     });
     show(api);
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Some shops could not be read in full: Sabai Tea (health). Try again.");
+    // A shop read in part is a warning, said politely as a status: it is not an alert that cuts across what is being read.
+    const banner = await screen.findByRole("status");
+    expect(banner.textContent).toContain("Some shops could not be read in full: Sabai Tea (health). Try again.");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(table()[1]![3]).toBe("Checking…");
     expect(table()[1]![3]).not.toBe("OK");
     // The rest of the shop's row is still there.
     expect(table()[1]![2]).toContain("฿1,204.00");
     failing = false;
-    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(banner).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(table()[1]![3]).toBe("OK"));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("names a shop whose spend could not be read, in its own cell, and still shows the rest", async () => {
@@ -319,8 +321,8 @@ describe("the states of the table", () => {
         return usage(tenant, 41250, 100000);
       }),
     }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Some shops could not be read in full: Sabai Tea (model spend). Try again.");
+    const banner = await screen.findByRole("status");
+    expect(banner.textContent).toContain("Some shops could not be read in full: Sabai Tea (model spend). Try again.");
     expect(table()[1]![2]).toBe("Could not be read");
     expect(table()[0]![2]).toBe("฿412.50");
   });
@@ -330,12 +332,13 @@ describe("the states of the table", () => {
       throw new ApiError(503, "gate_unavailable");
     });
     show(reads({ getGate }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("The pilot gate could not be read, so plans are not shown. Try again.");
+    const banner = await screen.findByRole("status");
+    expect(banner.textContent).toContain("The pilot gate could not be read, so plans are not shown. Try again.");
+    expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(table()[0]![3]).toBe("1 failed"));
     expect(table().map((row) => row[1])).toEqual(["Could not be read", "Could not be read"]);
     expect(table()[0]![2]).toBe("฿412.50");
-    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(banner).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(getGate).toHaveBeenCalledTimes(2));
   });
 
@@ -382,6 +385,55 @@ describe("the states of the table", () => {
     rerender({ online: true });
     await waitFor(() => expect(vi.mocked(api.getRoutines).mock.calls.length).toBe(calls + 2));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("does not read the pilot gate while offline, draws no gate banner, and reads it when the browser is back", async () => {
+    const api = reads();
+    const { rerender } = show(api, { online: false });
+    await settle();
+    expect(api.getGate).not.toHaveBeenCalled();
+    expect(screen.queryByText(/pilot gate could not be read/)).toBeNull();
+    rerender({ online: true });
+    await waitFor(() => expect(api.getGate).toHaveBeenCalledTimes(1));
+    await loaded();
+    expect(table()[0]![1]).toBe("Free trialDay 5 of 14");
+  });
+
+  it("keeps the Plan cells as they were when the gate answers after the connection dropped, and takes the answer on return", async () => {
+    const slow = deferred<PilotGate>();
+    const api = reads({ getGate: vi.fn(() => slow.promise) });
+    const { rerender } = show(api);
+    await waitFor(() => expect(api.getGate).toHaveBeenCalledTimes(1));
+    rerender({ online: false });
+    await act(async () => {
+      slow.resolve(GATE);
+    });
+    await settle();
+    // The answer came after the page said it was frozen: no plan is drawn from it.
+    expect(table()[0]![1]).not.toContain("Free trial");
+    rerender({ online: true });
+    await waitFor(() => expect(api.getGate).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(table()[0]![1]).toBe("Free trialDay 5 of 14"));
+  });
+
+  it("cannot open a shop while offline, by its name or a click in its row, and can again when the browser is back", async () => {
+    const api = reads();
+    const { rerender } = show(api);
+    await loaded();
+    rerender({ online: false });
+    const name = screen.getByRole("button", { name: "Baan Mali" });
+    expect(name.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(name);
+    fireEvent.click(within(screen.getByRole("table", { name: "Every shop" })).getAllByRole("row")[1]!);
+    await settle(50);
+    // Nothing opened, so none of the three reads a shop's page makes was made.
+    expect(screen.queryByRole("heading", { name: "Baan Mali" })).toBeNull();
+    expect(api.listActions).not.toHaveBeenCalled();
+
+    rerender({ online: true });
+    expect(screen.getByRole("button", { name: "Baan Mali" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
+    expect(await screen.findByRole("heading", { name: "Baan Mali" })).toBeTruthy();
   });
 
   it("says so when nothing was ever loaded while offline", async () => {
@@ -508,6 +560,20 @@ describe("the table at phone width", () => {
     expect(items[0]!.querySelectorAll(".skel")).toHaveLength(4);
     // Nothing is named and no figure is drawn, so a zero is never shown while loading.
     expect(status.textContent).not.toMatch(/\d/);
+  });
+
+  it("cannot open a shop from its card while offline", async () => {
+    stubNarrow(true);
+    const api = reads();
+    const { rerender } = show(api);
+    const cards = await screen.findByRole("list", { name: "Every shop" });
+    rerender({ online: false });
+    const name = within(cards).getByRole("button", { name: "Sabai Tea" });
+    expect(name.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(name);
+    await settle(50);
+    expect(screen.queryByRole("heading", { name: "Sabai Tea" })).toBeNull();
+    expect(api.listActions).not.toHaveBeenCalled();
   });
 
   it("opens a shop from the one button on its card", async () => {
