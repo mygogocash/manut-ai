@@ -473,7 +473,14 @@ impl Journal {
         let mut picked = Vec::new();
         let mut used = 0;
         for e in all.into_iter().rev().filter(|e| before.is_none_or(|b| e.seq < b)) {
-            let n = size_of(&e);
+            let mut e = e;
+            let mut n = size_of(&e);
+            if n > READ_MAX {
+                // one entry above the bridge's hard limit (a long completed message) is sent as a marker that keeps its place in
+                // the session, so the page's paging moves on and the response never carries more than the limit
+                e.event = json!({"event": "truncated", "bytes": n});
+                n = size_of(&e);
+            }
             if !picked.is_empty() && used + n > max {
                 break;
             }
@@ -584,6 +591,21 @@ mod tests {
 
     fn texts(entries: &[Entry]) -> Vec<String> {
         entries.iter().map(|e| e.event["text"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    #[test]
+    fn an_entry_above_the_read_limit_is_sent_as_a_marker_and_paging_moves_on() {
+        let dir = temp("oversized");
+        let j = Journal::open(dir.join("journal"));
+        j.append("s1", msg("small")).unwrap();
+        let big = j.append("s1", msg(&"x".repeat(READ_MAX + 1))).unwrap();
+        j.append("s1", msg("last")).unwrap();
+        let r = j.read("s1", None, READ_MAX);
+        assert_eq!(r.entries.len(), 3, "the oversized entry keeps its place");
+        assert_eq!(r.entries[1].seq, big.seq);
+        assert_eq!(r.entries[1].event["event"], "truncated");
+        assert!(r.entries.iter().map(size_of).sum::<usize>() <= READ_MAX, "the response stays within the limit");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -56,6 +56,9 @@ pub struct Codex {
     queued: Vec<(String, Vec<Picture>, String)>,
     /// open approvals and questions by our request id
     pending: HashMap<String, CodexAsk>,
+    /// questions in agent messages that a message just answered, kept until Codex accepts that message: a refused `turn/start`
+    /// puts them back in `pending`, so the card stays answerable and a reload still shows it
+    answered: Vec<(String, CodexAsk)>,
     /// the sub-agent thread that asked each pending request, when one did
     ask_helpers: HashMap<String, String>,
     /// diff summaries of fileChange items, shown on their approval card
@@ -110,6 +113,7 @@ impl Codex {
             labels: HashMap::new(),
             queued: vec![],
             pending: HashMap::new(),
+            answered: vec![],
             ask_helpers: HashMap::new(),
             changes: HashMap::new(),
             change_paths: HashMap::new(),
@@ -448,6 +452,8 @@ impl Adapter for Codex {
                     self.revert_to = None;
                     st.emit(ev("session.error", json!({"message": clip(&format!("Not taken back: {msg}"), 200)})));
                 } else if what == "turn/start" {
+                    // the answer never reached Codex: its question is open again
+                    self.pending.extend(std::mem::take(&mut self.answered));
                     self.end(&mut st, "error", Some(clip(&msg, 200)));
                 } else if what == "turn/steer" {
                     // the turn ended or moved on first: the message never reached it, and says so
@@ -528,6 +534,7 @@ impl Adapter for Codex {
                     }
                 }
                 "turn/start" => {
+                    self.answered.clear();
                     if let Some(t) = r["turn"].get("id").and_then(Value::as_str) {
                         self.named(&mut st, t);
                     }
@@ -847,7 +854,12 @@ impl Adapter for Codex {
             Input::Send { text, images, id } => {
                 // a normal message answers a question asked in an agent message: left pending, the question would still be
                 // reported to a page that adopts the chat, and the chat would never count as idle
-                self.pending.retain(|_, a| !matches!(a, CodexAsk::Message));
+                let asked: Vec<String> = self.pending.iter().filter(|(_, a)| matches!(a, CodexAsk::Message)).map(|(k, _)| k.clone()).collect();
+                for k in asked {
+                    if let Some(a) = self.pending.remove(&k) {
+                        self.answered.push((k, a));
+                    }
+                }
                 // a message sent while a turn runs joins it once Codex records it
                 self.waiting.push(&mut st, id.clone(), self.turn);
                 if !self.turn {
@@ -899,6 +911,7 @@ impl Adapter for Codex {
                     st.out(json!({"id": rpc_id, "result": {"answers": answers}}));
                 }
                 Some(CodexAsk::Message) => {
+                    self.answered.push((request_id.clone(), CodexAsk::Message));
                     let text = answers_by_qid(&answer, &["q1".to_string()]).into_iter().filter_map(|(_, a)| a).collect::<Vec<_>>().join("\n");
                     let thread = self.thread.clone().unwrap_or_default();
                     match self.turn_id.clone() {
@@ -1249,6 +1262,32 @@ mod tests {
         assert_eq!(x.pending_requests(), [s(&q, "request_id")]);
         x.on_input(Input::send("just this")).unwrap();
         assert!(x.pending_requests().is_empty(), "the answered question is not still open");
+    }
+
+    #[test]
+    fn a_refused_turn_start_leaves_the_answered_question_open() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = s(&of(&st.events, "clarify.request")[0], "request_id");
+        let sent = x.on_input(Input::send("just this")).unwrap();
+        let call = written(&sent).into_iter().find(|v| v["method"] == "turn/start").expect("the answer is sent")["id"].clone();
+        assert!(x.pending_requests().is_empty());
+        x.on_line(&json!({"id": call, "error": {"code": -32600, "message": "not signed in"}}).to_string());
+        assert_eq!(x.pending_requests(), [q], "Codex refused the answer, so the question can be answered again");
+    }
+
+    #[test]
+    fn an_accepted_turn_start_settles_the_answered_question() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        run(&mut x, &real("codex-5-question.jsonl"));
+        let sent = x.on_input(Input::send("just this")).unwrap();
+        let call = written(&sent).into_iter().find(|v| v["method"] == "turn/start").expect("the answer is sent")["id"].clone();
+        x.on_line(&json!({"id": call, "result": {"turn": {"id": "turn_2"}}}).to_string());
+        assert!(x.pending_requests().is_empty());
+        x.on_line(&json!({"id": 9999, "error": {"message": "late"}}).to_string());
+        assert!(x.pending_requests().is_empty(), "an accepted answer is never restored");
     }
 
     #[test]
