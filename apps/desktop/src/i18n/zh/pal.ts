@@ -2,7 +2,7 @@ import type { pal as en } from "../en/pal";
 
 export const pal: Record<keyof typeof en, string> = {
   "pal.title": "命令面板",
-  "pal.ph": "搜索聊天、文件和操作",
+  "pal.ph": "搜索聊天、团队成员和操作",
   "pal.go": "前往",
   "pal.do": "操作",
   "pal.chats": "聊天",

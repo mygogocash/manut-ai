@@ -33,16 +33,19 @@ const TITLES = ["Late parcels", "The 12.12 teaser", "Check the books"];
 
 /** Kami's chat open, with three of Kami's chats from the last few minutes in the sidebar, each a conversation the way the
  *  connected runtime marks one (`kind: "chat"`), so its row offers Delete…. */
-async function begin(page: Page, theme: "light" | "dark" = "light") {
+async function begin(page: Page, theme: "light" | "dark" = "light", threads = TITLES.map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" }))) {
   await mock("mock.reset");
-  await mock("mock.threads", { bot: "kami", threads: TITLES.map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" })) });
+  await mock("mock.threads", { bot: "kami", threads });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript((t) => localStorage.setItem("manut.theme", t), theme);
   await usePlatform(page);
   await page.goto("/");
   await chatOpen(page);
-  await expect(row(page, "Late parcels")).toBeVisible();
+  await expect(row(page, threads[0]!.title)).toBeVisible();
 }
+/** More chats than one page draws (CHAT_PAGE, 50), all from the last half hour: "Order 01" the newest. */
+const LONG = Array.from({ length: 53 }, (_, i) => ({ title: `Order ${String(i + 1).padStart(2, "0")}`, ago: 30 * (i + 1), kind: "chat" }));
+const drawnTitles = (page: Page) => page.locator(".sb-recent .rec-li .rec-t").allTextContents();
 const isMac = (page: Page) => page.evaluate(() => /Mac/.test(navigator.platform));
 const row = (page: Page, title: string) => page.locator(".sb-recent .rec-li").filter({ hasText: title });
 
@@ -135,6 +138,36 @@ test("Pin from the keyboard moves the chat out of Today into Pinned, and the foc
   await expect(pinned).toHaveCount(1);
   await expect(page.getByTestId("menu-day-today").locator(".rec-li").filter({ hasText: "Check the books" })).toHaveCount(0);
   await expect(pinned.getByTestId("row-more")).toBeFocused();
+});
+
+test("a long list: Done for now and Archive take a chat where it is not drawn, and the focus goes to the chat below it", async ({ page }) => {
+  await begin(page, "light", LONG);
+  // more chats than one page: Done for now's group comes after the last, so it is not drawn yet
+  await expect(page.getByTestId("menu-more-chats")).toHaveCount(1);
+  await expect(page.getByTestId("menu-settled")).toHaveCount(0);
+  for (const [title, choice, below] of [["Order 03", "row-settle", "Order 04"], ["Order 04", "row-archive", "Order 05"]] as const) {
+    const r = row(page, title);
+    await r.getByTestId("menu-recent").focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.getByTestId("row-menu").getByTestId(choice).press("Enter");
+    await expect(page.getByTestId("row-menu")).toHaveCount(0);
+    await expect(row(page, title)).toHaveCount(0);
+    // not left on the page: on the chat that took its place, so the arrows and ⌘Z go on from there
+    await expect(row(page, below).getByTestId("menu-recent")).toBeFocused();
+  }
+});
+
+test("a long list: Show more, reached from the keyboard, hands the focus to the first chat it draws", async ({ page }) => {
+  await begin(page, "light", LONG);
+  const before = await drawnTitles(page);
+  // Tab reaching the button scrolls the list's end into view, which draws the next page too; this one is the last, so the
+  // button goes
+  await page.getByTestId("menu-more-chats").focus();
+  await expect(page.getByTestId("menu-more-chats")).toHaveCount(0);
+  const fresh = (await drawnTitles(page)).filter((title) => !before.includes(title));
+  expect(fresh.length).toBeGreaterThan(0);
+  await expect(row(page, fresh[0]!).getByTestId("menu-recent")).toBeFocused();
 });
 
 test("More opens from the keyboard, its arrows move, Escape gives the focus back, and each entry opens its page with More lit", async ({ page }) => {

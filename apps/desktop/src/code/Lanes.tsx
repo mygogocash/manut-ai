@@ -705,9 +705,9 @@ function LaneLookActions({ row, done }: { row: Pick<LaneRow, "id">; done: () => 
  *  is the button's: the band's `lane-more`, or the side menu's `rec-more` for a lane listed there (item 167a). */
 export function LaneMore({ row, mark, className = "lane-more" }: { row: LaneRow; mark: RowMark | undefined; className?: string }) {
   // Open in <editor>, for the lane's own folder (never the developer's), only while an editor is installed here (code/editor.ts)
-  const editor = useEditorChoice(getHost());
-  const [why, setWhy] = useState("");
   const folder = row.folder ?? row.dir;
+  const editor = useEditorChoice(getHost(), folder);
+  const [why, setWhy] = useState("");
   const menu = useRowMenu({
     rowKey: laneKey(row),
     kind: "lane",

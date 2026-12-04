@@ -29,7 +29,8 @@ import { getHost } from "../sessions/host";
 import { keyResult } from "./filter";
 import { buildGroups, flat, noneWords, resultCount, type Group } from "./groups";
 import { HOME_BOX } from "../pages/home";
-import type { PaletteCtx, Row } from "./registry";
+import { moreRoutes, type PaletteCtx, type Row } from "./registry";
+import { helpedShop } from "../lib/shops";
 import { Icon } from "../ui/icons";
 import { AgentIcon } from "../ui/AgentIcon";
 import { LaneDot } from "../code/LaneDot";
@@ -198,7 +199,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const windowOn = useSecondWindowOn();
   const codeView = useCodeView();
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
-  const editor = useEditorChoice(getHost());
+  const editor = useEditorChoice(getHost(), places.editorSession?.folder ?? places.editorProject?.folder);
   const { jobs } = useJobList();
   const wf = useWorkflows();
   const wfOn = useWorkflowSettings().on;
@@ -261,9 +262,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       },
       // a member found by name opens their main chat, as My team's list does (item 323)
       openMember: (bot) => void s.selectBot(bot),
-      // More's Activity and Automations, as its menu opens them
-      openActivity: () => s.openActivity(),
-      openAutomations: () => s.openAutomations(),
+      // More's Activity and Automations, as its menu opens them and to the same people: none to a helper
+      ...moreRoutes(!!helpedShop(s.shops), { activity: () => s.openActivity(), automations: () => s.openAutomations() }),
       // nothing matched: Home's box takes the words, unsent, as a chip of Home's puts its words there; the person sends them, and a
       // new chat starts with them. Only while the lead can take a new chat, as New chat with them is offered.
       askManut: leadBot && leadBot.status !== "offline" && !leadBot.host ? (words) => {

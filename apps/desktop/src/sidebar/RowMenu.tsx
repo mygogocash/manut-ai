@@ -267,15 +267,26 @@ export function useRowMenu(props: { rowKey: string; kind: RowKind; mark: RowMark
       // key in the same list, so ⌘Z still acts on it; but only if the focus went with the old row, never from where the person
       // has put it since. A row that stays in its list ends the watch after a while.
       if (!rowKey || typeof MutationObserver === "undefined") return;
-      const scope: HTMLElement = el.closest<HTMLElement>("[data-select-scope]") ?? document.body;
+      const own = el.closest<HTMLElement>("[data-select-scope]");
+      const scope: HTMLElement = own ?? document.body;
       const testId = el.dataset.testid;
+      // The rows drawn around it now, nearest first (those after it, then those before), in its list: where the focus goes when
+      // the choice leaves the row drawn nowhere (Archive and Snooze take it out of the list, and Done for now puts it in a group a
+      // long list has not drawn yet), so the keyboard keeps its place and ⌘Z still reaches the side menu. Rows the choice took
+      // away too, as a selection's, are drawn nowhere either and are passed over.
+      const list = own ?? el.closest<HTMLElement>("[data-row-key]")?.parentElement ?? null;
+      const drawn = list ? [...list.querySelectorAll<HTMLElement>("[data-row-key]")].map((r) => r.dataset.rowKey ?? "") : [];
+      const at = drawn.indexOf(rowKey);
+      const nearby = at < 0 ? [] : [...drawn.slice(at + 1), ...drawn.slice(0, at).reverse()].filter(Boolean);
       const watch = new MutationObserver(() => {
         if (el.isConnected) return;
         watch.disconnect();
         const now = document.activeElement;
         if (now && now !== document.body) return;
         const row = scope.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(rowKey)}"]`);
-        const again = (testId ? row?.querySelector<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`) : null) ?? row;
+        const again = row
+          ? ((testId ? row.querySelector<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`) : null) ?? row)
+          : nearby.map((k) => list?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(k)}"]`) ?? null).find((r) => r?.isConnected);
         if (again) focusIn(again);
       });
       watch.observe(scope, { childList: true, subtree: true });

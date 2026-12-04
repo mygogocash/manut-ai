@@ -352,6 +352,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
               setEditorWhy("");
               void openFolderInEditor(getHost(), root).catch((e: unknown) => setEditorWhy(e instanceof Error ? e.message : ""));
             },
+            folder: root,
           }
         : null,
     [root],
