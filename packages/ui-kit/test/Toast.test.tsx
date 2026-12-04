@@ -4,6 +4,7 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { LEAVE_MS } from "../src/leave";
 import { TOAST_MS, TOAST_UNDO_MS, ToastShelf, useToasts, type ToastNote } from "../src/Toast";
+import { ENGLISH, KitWordsProvider } from "../src/words";
 
 const wait = (ms: number) =>
   act(() => {
@@ -88,6 +89,24 @@ describe("Toast", () => {
     // a note leaving takes its words out without anything new to read, and the other's stay as they were
     view.rerender(<ToastShelf notes={[{ id: 7, text: "Removed", undo: () => {} }]} onGone={() => {}} />);
     expect([...region.children].map((c) => c.textContent)).toEqual(["Removed. Undo available."]);
+  });
+
+  it("joins a note that ends with a full stop to Undo available with one stop, and leaves the note on screen as written", () => {
+    shelf([{ id: 8, text: "Ploy was removed from the team.", undo: () => {} }]);
+    const region = screen.getByRole("status");
+    expect([...region.children].map((c) => c.textContent)).toEqual(["Ploy was removed from the team. Undo available."]);
+    // the note on screen keeps the stop the person was given; only the sentence made for a screen reader drops it
+    expect(document.querySelector(".k-toast-msg")?.textContent).toBe("Ploy was removed from the team.");
+  });
+
+  it("does the same where the language's stop is its own", () => {
+    render(
+      <KitWordsProvider words={{ ...ENGLISH, undoAvailable: (note) => `${note}。元に戻せます。` }}>
+        <ToastShelf notes={[{ id: 9, text: "チームから外しました。", undo: () => {} }]} onGone={() => {}} />
+      </KitWordsProvider>,
+    );
+    const region = screen.getByRole("status");
+    expect([...region.children].map((c) => c.textContent)).toEqual(["チームから外しました。元に戻せます。"]);
   });
 
   it("offers one next thing to do beside the note, stays 8 seconds for it, does it and leaves at once", () => {

@@ -28,6 +28,10 @@ export interface ToastNote {
 export const TOAST_MS = 4000;
 export const TOAST_UNDO_MS = 8000;
 
+/** The note without the full stop it may end with. The dictionary's sentence joins the note to "Undo available" with a stop of
+ *  its own (how the two join is the language's), so a note that ends with one would be read with a double stop. */
+const withoutStop = (text: string) => text.replace(/[.。]+\s*$/u, "");
+
 /** The notes on show and how to add and remove one; a host keeps one list near its root and one shelf to draw it. */
 export function useToasts() {
   const [notes, setNotes] = useState<ToastNote[]>([]);
@@ -58,7 +62,7 @@ export function ToastShelf({ notes, onGone, inline, testId }: ToastShelfProps) {
     <div className="k-toasts" data-inline={inline ? "" : undefined} data-testid={testId}>
       <div role="status" aria-atomic="false" className="k-vh">
         {notes.map((n) => (
-          <span key={n.id}>{n.say ?? (n.undo ? words.undoAvailable(n.text) : n.text)}</span>
+          <span key={n.id}>{n.say ?? (n.undo ? words.undoAvailable(withoutStop(n.text)) : n.text)}</span>
         ))}
       </div>
       {notes.map((n) => (
