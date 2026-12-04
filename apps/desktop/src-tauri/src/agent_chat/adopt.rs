@@ -289,6 +289,8 @@ mod tests {
         let got: Arc<Mutex<Vec<ChatOut>>> = Arc::default();
         let g = got.clone();
         let pending: Vec<String> = pending.iter().map(|s| s.to_string()).collect();
+        // each adoption is a reload's: the page before is let go first, as main's page load does
+        p.detach();
         p.adopt(1, &pending, Box::new(move |o| g.lock().unwrap().push(o))).unwrap();
         let v = got.lock().unwrap().clone();
         v
