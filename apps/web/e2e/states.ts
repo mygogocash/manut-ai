@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 
 // Every state of the owner's pages, and how an owner gets there: the approval and deletion pages a link opens, the page
-// an invite link opens (join), and the owner's web app (`/app/`). The practice home page ("/") has one link for each
+// an invite link opens (join), the page Stripe sends an owner back to (paid), a payment's receipt and the hand-off to the
+// app (both practice pages), and the owner's web app (`/app/`). The practice home page ("/") has one link for each
 // state a link can open; the states an owner reaches by pressing a button (the permission step, a send under way, a send
 // that failed, signing in with the practice code) are reached here the same way, by tapping. The specs run each state on
 // every phone, so adding a demo link to the practice home page without a line here fails `home page lists only states
@@ -9,7 +10,7 @@ import type { Page } from "@playwright/test";
 //
 // This file imports nothing but a type, so a plain script can load it too (the screenshots in the report do).
 
-export type OwnerPage = "approval" | "deletion" | "join" | "app";
+export type OwnerPage = "approval" | "deletion" | "join" | "paid" | "receipt" | "open" | "app";
 
 export type PageState = {
   page: OwnerPage;
@@ -478,6 +479,101 @@ export const STATES: PageState[] = [
     reach: signIn,
     shows: "You have not joined yet. Check your connection and try again.",
     buttons: ["Try again"],
+  },
+  // The page Stripe sends an owner to after paying: one card that thanks them and claims nothing.
+  {
+    page: "paid",
+    name: "the thanks after paying on Stripe",
+    path: "/paid",
+    shows: "You can close this page.",
+    buttons: [],
+  },
+  // A payment's receipt, a practice page: paid with its VAT and total, the PDF pressed (where practice makes no file), a payment
+  // still settling, a refund, a visitor who may not see it, a receipt that cannot be loaded, and one that has not answered yet.
+  {
+    page: "receipt",
+    name: "a paid receipt",
+    path: "/receipt/demo-receipt",
+    shows: "Paid 4 Dec 2026 14:05 · approved by Fon",
+    buttons: ["Download PDF"],
+  },
+  {
+    page: "receipt",
+    name: "Download PDF, where practice makes no file",
+    path: "/receipt/demo-receipt",
+    reach: async (page) => {
+      await tap(page, "Download PDF");
+      // The button stays, and the ui-kit shrinks a pressed one (`.btn:active`) and lets it spring back over a moment: a size
+      // measured in that moment is not the button's, so the state is reached once it is back at rest.
+      await page.waitForFunction(() => {
+        const button = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === "Download PDF");
+        return button !== undefined && getComputedStyle(button).transform === "none";
+      });
+    },
+    shows: "Practice mode: there is no file to download here.",
+    buttons: ["Download PDF"],
+  },
+  {
+    page: "receipt",
+    name: "a payment still settling",
+    path: "/receipt/demo-receipt-pending",
+    shows: "The payment is still settling. The PDF is ready when it is final.",
+    buttons: [],
+  },
+  {
+    page: "receipt",
+    name: "a refunded payment",
+    path: "/receipt/demo-receipt-refunded",
+    shows: "Refunded 5 Dec",
+    buttons: ["Download PDF"],
+  },
+  {
+    page: "receipt",
+    name: "a visitor with no right to the receipt sees only a sign-in",
+    path: "/receipt/demo-receipt-signed-out",
+    shows: "Receipts are not public.",
+    buttons: [],
+    links: ["Sign in"],
+  },
+  {
+    page: "receipt",
+    name: "the receipt cannot be loaded",
+    path: "/receipt/demo-receipt-error",
+    shows: "Couldn't load this receipt.",
+    buttons: ["Try again"],
+  },
+  {
+    page: "receipt",
+    name: "the receipt is loading",
+    path: "/receipt/demo-receipt-loading",
+    shows: "Practice mode. This page uses sample data and no file is made.",
+    buttons: [],
+  },
+  // The page a link to a chat opens first, a practice page: opening, a chat that is missing or not the visitor's, and a
+  // terminal, which only the Mac has.
+  {
+    page: "open",
+    name: "opening Manut AI, with the browser to use instead",
+    path: "/open/demo-open",
+    shows: "If nothing happens:",
+    buttons: [],
+    links: ["Use the browser instead"],
+  },
+  {
+    page: "open",
+    name: "the chat does not exist or is not the visitor's",
+    path: "/open/demo-open-missing",
+    shows: "This chat doesn't exist or you can't see it.",
+    buttons: [],
+    links: ["Go to my chats"],
+  },
+  {
+    page: "open",
+    name: "a terminal, which opens on the Mac",
+    path: "/open/demo-open-mac",
+    shows: "Terminals and local files live on your Mac, so the browser cannot show them.",
+    buttons: [],
+    links: ["Go to my chats"],
   },
   // The owner's web app, which a person adds to their home screen: signing in, then Today, Needs you across a shop they
   // own and one they help at, the answers, Chat and their shops. Practice's person owns Baan Mali and helps at Khao Soi

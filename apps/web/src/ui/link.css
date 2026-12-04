@@ -49,6 +49,15 @@
 .lc-wait { display: flex; align-items: center; gap: 10px; }
 .lc-note { margin: 0; text-align: center; }
 
+/* A receipt's lines: what each is for at the start, its amount at the end in figures that line up, and a heavier total row
+   under a rule. An amount never breaks, a description may. */
+.lc-table { width: 100%; border-collapse: collapse; }
+.lc-table th, .lc-table td { padding: 10px 0; vertical-align: baseline; }
+.lc-table tbody tr + tr > *, .lc-table tfoot > tr > * { border-top: 1px solid var(--line); }
+.lc-table th { text-align: start; font-weight: 400; padding-inline-end: 12px; }
+.lc-table td { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lc-table tfoot th, .lc-table tfoot td { font-weight: 600; }
+
 /* The buttons: the first is the primary one, each as wide as the card. A label that is long, in Thai or at a larger text
    size, wraps inside its button instead of running out of the card. */
 .lc-actions { display: flex; flex-direction: column; gap: 8px; }

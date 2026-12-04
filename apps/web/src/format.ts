@@ -57,6 +57,25 @@ export function formatDate(iso: string, locale = "en-GB"): string {
   return format.format(new Date(iso));
 }
 
+const shortDateFormats = new Map<string, Intl.DateTimeFormat>();
+
+/// 4 Dec 2026 (and 4 ธ.ค. 2569 in Thai, whose calendar counts from the Buddhist era, as a Thai receipt is dated), or 4 Dec when
+/// `withYear` is false: a day on the shop's calendar for a receipt.
+export function formatShortDate(iso: string, locale = "en-GB", withYear = true): string {
+  const key = `${locale}|${withYear}`;
+  let format = shortDateFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, {
+      timeZone: SHOP_TIME_ZONE,
+      day: "numeric",
+      month: "short",
+      ...(withYear ? { year: "numeric" as const } : {}),
+    });
+    shortDateFormats.set(key, format);
+  }
+  return format.format(new Date(iso));
+}
+
 /// 2026-11-24: the shop's calendar day as an ISO 8601 date, for file names. Built from the parts, so it
 /// never depends on how a locale happens to order or punctuate a date.
 export function formatIsoDate(iso: string): string {
