@@ -71,7 +71,8 @@ export interface PaletteCtx {
   openActivity?(): void;
   openAutomations?(): void;
   /** Home's box with these words in it, unsent, for the way forward when nothing matches (chat.md "Search everything": "Ask Manut
-   *  instead"); none while no member can take a new chat. The palette still sends nothing: the person sends from the box. */
+   *  instead"); none while no member can take a new chat. The palette still sends nothing: the person sends from the box, and Home's
+   *  mode says where the words go (it opens on Chat, which asks the lead in its main chat). */
   askManut?(words: string): void;
 }
 
