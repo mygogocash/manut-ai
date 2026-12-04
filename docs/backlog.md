@@ -6,18 +6,16 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 47, waiting on another item 13, waiting on the owner 34, later 16, parked 4.
+In flight 6, ready to build 47, waiting on another item 13, waiting on the owner 34, later 16, parked 4.
 
-## In flight (8)
+## In flight (6)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 | 234b | `` | The asking rules' remaining holes, second slice (item 234's first slice put the everyday reads on option allow-lists; docs/decisions/234-ask-holes.md): a push read by ... | Opus |
 | 235 | `fix/workflow-holes` | Workflows' two safety holes (`docs/code-editor.md:3304-3306`): the workflow allowance kept where only the app writes it (the shell's own file or the keychain), not in ... | Opus |
-| 251e | `` | Kit's work on the Code page in the owner's view: item 167g's "What should Kit build?" over the project's lanes as rows of work (the title, the one mark in words, the ... | Sonnet |
 | 251g | `` | What the host has said of one request, kept as said (`docs/code-editor.md`, "The owner's view of Kit's work", "The one button"): a read-only read of one request by ... | Sonnet |
 | 255 | `` | The editor's tree and saving (`docs/paradev-parity.md:169`, `:174`): a tree of folders with git's added, modified and untracked marks; a file compared with its saved ... | Sonnet |
 | 278d | `` | A slow answer keeps the session (`session.ts`, part 13): a request's wait starts again at each frame from the machine, up to 2 minutes in all; 20 seconds with no frame ... | Sonnet |
