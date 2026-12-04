@@ -449,6 +449,11 @@ describe("saving a remote lane's file", () => {
       await s.remote.saveFile();
       const reads = sent(s, "file_read").length;
       s.state.read = (m) => ({ t: "done", file: file(String(m.path), { content: "theirs", hash: THEIRS }) });
+      // a read that fails keeps the edits, the only copy of them
+      s.state.read = () => ({ t: "refused", reason: "unwritten" }) as never;
+      await s.remote.loadFromMachine();
+      expect(draftsOf(s)).toHaveLength(1);
+      s.state.read = (m) => ({ t: "done", file: file(String(m.path), { content: "theirs", hash: THEIRS }) });
       await s.remote.loadFromMachine();
       expect(draftsOf(s)).toEqual([]);
       expect(sent(s, "file_read").length).toBeGreaterThan(reads);

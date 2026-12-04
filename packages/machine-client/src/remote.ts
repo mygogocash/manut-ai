@@ -1499,13 +1499,16 @@ export class MacRemote {
     const draft = this.#openDraft();
     if (draft?.state === "conflict") this.#setDraft(draft.chat, draft.path, (d) => ({ ...d, state: "editing", theirs: null, found: null }));
   }
-  /// Load from the machine, in 165's banner: the edits go, and the file is read again as it is there now.
+  /// Load from the machine, in 165's banner: the file is read again as it is there now, and the edits go only once that read
+  /// has installed it. A read that fails (a cancelled confirmation, a lost link) leaves the edits, the only copy, in place.
   async loadFromMachine(): Promise<void> {
     const draft = this.#openDraft();
     if (!draft || draft.state !== "conflict") return;
-    this.#setDraft(draft.chat, draft.path, () => null);
-    this.#setFiles(draft.chat, this.#filesTurn, { file: null });
+    // The shown file stays until the new read replaces it, so a failed read leaves the banner and its edits to try again.
+    const before = (this.#view.phase === "paired" ? this.#view.open : null)?.files?.file;
     await this.openFile(draft.path);
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    if (open?.view.chat === draft.chat && open.files?.file && open.files.file !== before && open.files.file.path === draft.path) this.#setDraft(draft.chat, draft.path, () => null);
   }
   /// Discard: the edits go from memory. Never while a save or a look is on its way, whose answer is still the edits'.
   discardDraft(chat: string, path: string): void {

@@ -388,27 +388,44 @@ mod disk {
         // and report what they wrote. Where the platform cannot exchange, fall back to a plain rename, which keeps
         // the check done just before it as the only guard.
         pub fn replace_if(self, expected: &str) -> Result<Option<String>, String> {
-            if !self.swap() {
-                return self.replace().map(|_| None);
+            match self.swap() {
+                Ok(()) => {}
+                // Only a kernel or volume that cannot exchange falls back. Any other failure (the file removed or
+                // renamed by a local writer, an interrupted call) must not turn into an unconditional rename that
+                // would discard that writer's change.
+                Err(e) if matches!(e, libc::ENOSYS | libc::EINVAL | libc::ENOTSUP | libc::EOPNOTSUPP) => {
+                    return self.replace().map(|_| None);
+                }
+                Err(_) => return Err("unwritten".into()),
             }
             let displaced = match self.parent.read_leaf(&self.leaf) {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    self.swap();
+                    self.rollback()?;
                     return Err(e);
                 }
             };
             let latest = hash(&displaced);
             if latest != expected {
-                if !self.swap() {
-                    return Err("unwritten".into());
-                }
+                self.rollback()?;
                 return Ok(Some(latest));
             }
             // The displaced original is now the temporary entry, which dropping `self` unlinks.
             Ok(None)
         }
-        fn swap(&self) -> bool {
+        // Exchange back so the other writer's bytes are the file again. If that fails after retries, the draft
+        // stays at the destination, so the displaced bytes must stay recoverable: the temporary entry is kept on
+        // disk (its drop is skipped) and the word says so, instead of claiming nothing was written.
+        fn rollback(self) -> Result<(), String> {
+            for _ in 0..3 {
+                if self.swap().is_ok() {
+                    return Ok(());
+                }
+            }
+            std::mem::forget(self);
+            Err("displaced_kept".into())
+        }
+        fn swap(&self) -> Result<(), i32> {
             let (fd, a, b) = (
                 self.parent.folder.as_raw_fd(),
                 self.leaf.as_ptr(),
@@ -425,7 +442,11 @@ mod disk {
                 let _ = (fd, a, b);
                 -1
             };
-            result == 0
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO))
+            }
         }
         fn replace(&self) -> Result<(), String> {
             if unsafe {
@@ -625,6 +646,20 @@ mod tests {
             assert_eq!(temps, 0);
         }
         let _ = old;
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn item278m_a_file_removed_before_the_exchange_is_not_recreated_from_the_draft() {
+        let (home, wt) = lane("edit-removed");
+        let dir = wt.to_str().unwrap();
+        fs::write(wt.join("a.txt"), "opened").unwrap();
+        BEFORE_REPLACE.with(|h| {
+            *h.borrow_mut() = Some(Box::new(|real: &Path| fs::remove_file(real).unwrap()));
+        });
+        let got = save(&home, dir, "a.txt", "my draft", &hash(b"opened"));
+        BEFORE_REPLACE.with(|h| *h.borrow_mut() = None);
+        assert_eq!(got.err().as_deref(), Some("unwritten"));
+        assert!(!wt.join("a.txt").exists());
         fs::remove_dir_all(home).unwrap();
     }
     #[test]
