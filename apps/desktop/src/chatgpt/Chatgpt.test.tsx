@@ -169,5 +169,9 @@ describe("History's rows for the imported chats", () => {
     expect(html).toContain('data-kind="chatgpt"');
     expect(html).toContain('data-testid="history-from-chatgpt"');
     expect(words(html)).toContain("Showing the newest 50 chats from ChatGPT. Search finds the rest.");
+    const found = renderToString(<HistoryView days={historyDays(s, "chat", Date.now())} query="chat" hasThreads onQuery={noop} gptFoundMore />);
+    expect(found).toContain('data-testid="history-gpt-found-more"');
+    expect(words(found)).toContain("Showing the first 200 chats from ChatGPT that match.");
+    expect(html).not.toContain("history-gpt-found-more");
   });
 });

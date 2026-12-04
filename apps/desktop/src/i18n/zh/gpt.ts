@@ -50,6 +50,7 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.carry": "接着我在 ChatGPT 的对话“{title}”继续：",
   "gpt.carryCut": "（更早的消息已省略。）",
   "gpt.more": "显示来自 ChatGPT 的最新 {n} 个对话。其余的可以通过搜索找到。",
+  "gpt.moreFound": "显示与搜索匹配的前 {n} 个 ChatGPT 对话。请添加更多关键词来缩小范围。",
   "gpt.memTitle": "ChatGPT 记得的关于你的事",
   "gpt.memHow": "在 ChatGPT 中打开 设置 › 个性化 › 记忆 › 管理，选中列表并复制，然后粘贴到这里。",
   "gpt.memLabel": "ChatGPT 记得的内容",

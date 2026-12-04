@@ -50,6 +50,7 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.carry": "ChatGPT のチャット「{title}」の続きです:",
   "gpt.carryCut": "(それより前のメッセージは省略しています。)",
   "gpt.more": "ChatGPT からのチャットは新しい {n} 件を表示しています。残りは検索で見つかります。",
+  "gpt.moreFound": "一致した ChatGPT のチャットのうち最初の {n} 件を表示しています。言葉を足して絞り込んでください。",
   "gpt.memTitle": "ChatGPT があなたについて覚えていること",
   "gpt.memHow": "ChatGPT で 設定 › パーソナライズ › メモリ › 管理する を開き、一覧を選択してコピーし、ここに貼り付けてください。",
   "gpt.memLabel": "ChatGPT が覚えていること",

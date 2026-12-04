@@ -82,6 +82,27 @@ describe("the zip", () => {
       expect(await new Response(await entryStream(blob, entries[0])).text()).toBe("hello");
     }
   });
+
+  it("finds the real end record when the archive's comment holds a record-shaped signature", async () => {
+    const zip = await zipOf({ "conversations.json": JSON.stringify(FIXTURE) });
+    const fake = new Uint8Array(30);
+    new DataView(fake.buffer).setUint32(0, 0x06054b50, true);
+    const out = new Uint8Array(zip.length + fake.length);
+    out.set(zip);
+    out.set(fake, zip.length);
+    new DataView(out.buffer).setUint16(zip.length - 22 + 20, fake.length, true);
+    expect(await scanExport(new Blob([out as BlobPart]), new Set())).toMatchObject({ chats: 3 });
+  });
+
+  it("refuses an entry whose bytes do not match the recorded CRC, though the JSON is still valid", async () => {
+    const text = JSON.stringify([numbered(1)]);
+    const zip = await zipOf({ "conversations.json": text }, true);
+    const at = new TextDecoder().decode(zip).indexOf("Answer 1");
+    zip[at] = "B".charCodeAt(0);
+    const blob = new Blob([zip as BlobPart]);
+    await expect(scanExport(blob, new Set())).rejects.toMatchObject({ why: "not_zip" });
+    await expect(importExport(blob, memoryChatStore(), new Set())).rejects.toMatchObject({ why: "not_zip" });
+  });
 });
 
 describe("the look and the import", () => {
@@ -134,5 +155,20 @@ describe("the look and the import", () => {
     const stop = new AbortController();
     stop.abort();
     await expect(scanExport(file, new Set(), { signal: stop.signal })).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("a cancel that lands after the last chat was read writes nothing more and reports no success", async () => {
+    const file = await exportZip(FIXTURE, true);
+    // while the last piece is read: the final batch is not written
+    const early = new AbortController();
+    const store = memoryChatStore();
+    await expect(importExport(file, store, new Set(), { signal: early.signal, onProgress: (d, t) => d === t && early.abort() })).rejects.toMatchObject({ name: "AbortError" });
+    expect(await store.heads()).toHaveLength(0);
+    // while the final batch is written: no success is reported, and what was written stays
+    const late = new AbortController();
+    const inner = memoryChatStore();
+    const slow = { ...inner, put: async (c: Parameters<typeof inner.put>[0]) => (await inner.put(c), late.abort()) };
+    await expect(importExport(file, slow, new Set(), { signal: late.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(await inner.heads()).toHaveLength(3);
   });
 });

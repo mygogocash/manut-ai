@@ -97,6 +97,7 @@ async function eachChat(file: Blob, onChat: (c: ImportedChat) => void | Promise<
       }
     } catch (e) {
       if (e instanceof NotArray) throw new ExportError("not_export");
+      if (e instanceof ZipError) throw new ExportError(e.why);
       // a deflated entry that is damaged fails in the webview's own decompression, with its own error
       if (e instanceof TypeError || (e instanceof Error && /decompress|inflate|zlib|corrupt/i.test(e.message))) throw new ExportError("not_zip");
       throw e;
@@ -160,6 +161,10 @@ export async function importExport(file: Blob, store: ChatStore, have: ReadonlyS
     },
     opts,
   );
+  // Cancel may land while the last piece is being read or written, when no conversation is left to notice it: it is checked
+  // before the last batch is written and again before success is reported. Batches already kept stay kept.
+  aborted(opts.signal);
   await flush();
+  aborted(opts.signal);
   return { added, replaced, skipped };
 }

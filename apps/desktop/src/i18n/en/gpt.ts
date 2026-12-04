@@ -51,6 +51,7 @@ export const gpt = {
   "gpt.carry": "Carrying on from my ChatGPT chat “{title}”:",
   "gpt.carryCut": "(Earlier messages left out.)",
   "gpt.more": "Showing the newest {n} chats from ChatGPT. Search finds the rest.",
+  "gpt.moreFound": "Showing the first {n} chats from ChatGPT that match. Search for more words to narrow them down.",
   // what ChatGPT remembers, pasted (ChatgptMemory.tsx)
   "gpt.memTitle": "What ChatGPT remembers about you",
   "gpt.memHow": "In ChatGPT, open Settings › Personalization › Memory › Manage, select the list and copy it, then paste it here.",

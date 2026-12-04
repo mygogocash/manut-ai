@@ -25,6 +25,8 @@ export interface ZipEntry {
   /** where the entry's local header starts */
   localOffset: number;
   encrypted: boolean;
+  /** the CRC-32 the zip records for the entry's inflated bytes */
+  crc: number;
 }
 
 const EOCD = 0x06054b50;
@@ -53,7 +55,8 @@ export async function zipEntries(blob: Blob): Promise<ZipEntry[]> {
   let at = -1;
   // The record is searched for backwards, so a comment that happens to hold its signature is passed over.
   for (let i = tail.byteLength - 22; i >= 0; i--) {
-    if (tail.getUint32(i, true) === EOCD) {
+    // A candidate counts only when its own comment length runs exactly to the file's end, so a signature inside a comment is not it.
+    if (tail.getUint32(i, true) === EOCD && i + 22 + tail.getUint16(i + 20, true) === tail.byteLength) {
       at = i;
       break;
     }
@@ -78,6 +81,7 @@ export async function zipEntries(blob: Blob): Promise<ZipEntry[]> {
   for (let n = 0; n < count; n++) {
     if (p + 46 > dir.byteLength || dir.getUint32(p, true) !== CENTRAL) throw new ZipError("not_zip");
     const flags = dir.getUint16(p + 8, true);
+    const crc = dir.getUint32(p + 16, true);
     const method = dir.getUint16(p + 10, true);
     let compressedSize = dir.getUint32(p + 20, true);
     let entrySize = dir.getUint32(p + 24, true);
@@ -108,10 +112,35 @@ export async function zipEntries(blob: Blob): Promise<ZipEntry[]> {
       }
       e += 4 + len;
     }
-    out.push({ name, method, compressedSize, size: entrySize, localOffset, encrypted: (flags & 1) === 1 });
+    out.push({ name, method, compressedSize, size: entrySize, localOffset, encrypted: (flags & 1) === 1, crc });
     p = extraEnd + commentLen;
   }
   return out;
+}
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+/** Passes the bytes through and, at the end, refuses them with `not_zip` when their CRC-32 is not the one the zip records: a
+ *  flipped character leaves the JSON valid, and would otherwise be imported over a good chat. */
+function crcCheck(expected: number): TransformStream<Uint8Array, Uint8Array> {
+  let c = 0xffffffff;
+  return new TransformStream({
+    transform(chunk, ctl) {
+      for (let i = 0; i < chunk.length; i++) c = CRC_TABLE[(c ^ chunk[i]) & 0xff] ^ (c >>> 8);
+      ctl.enqueue(chunk);
+    },
+    flush() {
+      if (((c ^ 0xffffffff) >>> 0) !== expected) throw new ZipError("not_zip");
+    },
+  });
 }
 
 /** One entry's bytes, inflated as they are read. `onRead` hears how many of its compressed bytes have been read so far, for a
@@ -132,7 +161,8 @@ export async function entryStream(blob: Blob, entry: ZipEntry, onRead?: (done: n
       },
     }),
   );
-  if (entry.method === 0) return counted;
+  const checked = (s: ReadableStream<Uint8Array>) => s.pipeThrough(crcCheck(entry.crc));
+  if (entry.method === 0) return checked(counted);
   // An older system's webview without a raw-deflate decoder cannot open the entry: said as such, not as a damaged file.
   let inflate: TransformStream<Uint8Array, Uint8Array>;
   try {
@@ -140,5 +170,5 @@ export async function entryStream(blob: Blob, entry: ZipEntry, onRead?: (done: n
   } catch {
     throw new ZipError("unsupported");
   }
-  return counted.pipeThrough(inflate);
+  return checked(counted.pipeThrough(inflate));
 }

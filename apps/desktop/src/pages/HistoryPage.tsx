@@ -17,7 +17,7 @@ import { rowStatus } from "../threads/ThreadTree";
 import type { ThreadStatus } from "../threads/status";
 import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
 import { Avatar } from "../ui";
-import { chatgptRows, GPT_LISTED } from "../chatgpt/history";
+import { chatgptRows, GPT_FOUND, GPT_LISTED } from "../chatgpt/history";
 import { openChatgpt } from "../chatgpt/open";
 import { chatgptHeadsNow, useChatgptHeads } from "../chatgpt/store";
 import { Empty, MenuPageFrame } from "./MenuPage";
@@ -314,6 +314,7 @@ export function HistoryView({
   nowMs = Date.now(),
   helped = null,
   gptMore = false,
+  gptFoundMore = false,
   onNeeds,
   select = NO_SELECT,
   onImport,
@@ -328,6 +329,8 @@ export function HistoryView({
   helped?: Pick<ShopRow, "name" | "owner"> | null;
   /** More chats were brought over from ChatGPT than the list shows with nothing typed (item 311): a line says the search finds them */
   gptMore?: boolean;
+  /** A search matched more imported chats than the list shows (item 311): a line asks for more words to narrow it */
+  gptFoundMore?: boolean;
   /** opens Needs you, from the words a helper's shop shows */
   onNeeds?: () => void;
   /** Several chats selected at once (item 94, sidebar/useRowSelect.ts); none: a click opens its row. */
@@ -501,6 +504,11 @@ export function HistoryView({
             {t("gpt.more", { n: GPT_LISTED })}
           </p>
         )}
+        {gptFoundMore && (
+          <p className="none" data-testid="history-gpt-found-more">
+            {t("gpt.moreFound", { n: GPT_FOUND })}
+          </p>
+        )}
         {archive && archive.length > 0 && <HistoryArchive rows={archive} />}
         {older && <ShowOlder view={older} />}
       </div>
@@ -548,6 +556,7 @@ export function HistoryPage() {
     <HistoryView
       select={select}
       gptMore={!query.trim() && (lane === "all" || lane === "chat") && gptHeads.length > GPT_LISTED}
+      gptFoundMore={!!query.trim() && chatgptRows(gptHeads, query, lane, t("thread.untitled"), () => {}).more}
       days={days}
       archive={historyArchive(s, marks)}
       query={query}
