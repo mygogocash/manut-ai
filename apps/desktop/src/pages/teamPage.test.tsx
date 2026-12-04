@@ -29,6 +29,16 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return [el, ...drawn(el.props.children as ReactNode)];
 }
 
+/** Presses the page's Try again: it is in the error banner's `action`, which `drawn` does not open, so the banner is taken by its test id
+ *  and the button read from its action. It fails when there is no banner or no button, so a page without one cannot pass. */
+function pressRetry(page: ReactNode): void {
+  const [banner] = drawn(page).filter((e) => e.props.testId === "team-load-error");
+  expect(banner, "the error banner").toBeDefined();
+  const retry = banner!.props.action as ReactElement<{ onClick: () => void; testId: string }> | undefined;
+  expect(retry?.props.testId, "Try again in the banner's action").toBe("team-retry");
+  retry!.props.onClick();
+}
+
 const member = (over: Partial<TeamRow> = {}): TeamRow => ({ name: "nam", displayName: "Nam", description: "Sales chat", status: "idle", open: noop, ...over });
 const lead = member({ name: "buddy", displayName: "Manut", description: "Your assistant", lead: true });
 const team = (over: Partial<TeamState> = {}): TeamState => ({ paused: false, since: null, members: ["nam"], routines: 0, running: [], holds: "routines", templates: ["pim", "ton"], ...over });
@@ -78,9 +88,10 @@ describe("the error", () => {
     expect(said).toContain("Couldn't load the team");
     expect(said).toContain("Your members are still working. Only this page failed.");
     expect(html).toContain('data-testid="team-retry"');
-    const [retry] = drawn(TeamView({ members: [], load: "error", onRetry, pause: pause(LOADING) })).filter((e) => e.props.testId === "team-retry");
-    // the button sits in the banner's action, which a plain call does not open; the string shows it, and the handler is the one given
-    expect(retry === undefined || retry.props.onClick === onRetry).toBe(true);
+    // the button sits in the banner's action, which a walk of the children does not open: take the banner, require the button in its
+    // action, press it, and the handler given runs once (CodeRabbit, 5 Dec 2026)
+    pressRetry(TeamView({ members: [], load: "error", onRetry, pause: pause(LOADING) }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("draws no tiles and no pause details with it, and no Try again when nothing can retry", () => {
@@ -88,6 +99,31 @@ describe("the error", () => {
     expect(html).not.toContain('data-testid="team-row-nam"');
     expect(html).not.toContain('data-testid="pause-side"');
     expect(html).not.toContain('data-testid="team-retry"');
+  });
+});
+
+describe("the team's own read, refused on an open connection (CodeRabbit, 5 Dec 2026)", () => {
+  const refused: Load<TeamState> = { kind: "unavailable", code: "unavailable", message: "Try again in a moment." };
+
+  it("keeps the tiles and says the team did not load, with Try again that runs the retry", () => {
+    setLang("en");
+    const onRetry = vi.fn();
+    const html = draw(<TeamView members={[lead, member()]} load="unread" onRetry={onRetry} pause={pause(refused)} add={add} />);
+    // the members are the store's and still working, so their tiles are there, under the one banner that says only the team failed
+    expect(html).toContain('data-testid="team-row-nam"');
+    expect(count(html, 'data-testid="team-load-error"')).toBe(1);
+    expect(after(html, 'data-testid="team-load-error"')).toContain("Couldn't load the team");
+    expect(after(html, 'data-testid="team-load-error"')).toContain("Your members are still working. Only this page failed.");
+    expect(html.indexOf('data-testid="team-load-error"')).toBeLessThan(html.indexOf('data-testid="team-row-nam"'));
+    pressRetry(TeamView({ members: [lead, member()], load: "unread", onRetry, pause: pause(refused), add }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no Try again that nothing runs, and draws no such banner for a team that was read", () => {
+    const html = draw(<TeamView members={[lead, member()]} load="unread" pause={pause(refused)} add={add} />);
+    expect(html).toContain('data-testid="team-load-error"');
+    expect(html).not.toContain('data-testid="team-retry"');
+    expect(draw(<TeamView members={[lead, member()]} load="ready" pause={ready()} add={add} />)).not.toContain('data-testid="team-load-error"');
   });
 });
 

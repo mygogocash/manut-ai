@@ -6,7 +6,8 @@
 //
 // The state is read here when the app starts, whenever a member is paused or resumed, from any page, and whenever the connection
 // opens again, and My team puts what it reads in the same place (pages/pauseShared.ts), so the banner follows the team without a
-// page of its own having to know of it.
+// page of its own having to know of it. The state is the shop's that is shown: a person with two shops sees the pause of the one in
+// view, a switch reads the other's, and nothing read for one is drawn over the other (pages/pauseShared.ts).
 // A shop the person only helps at has no pause to show: its team and Pause everyone are its owner's.
 import { useEffect, useState } from "react";
 import { Banner, Button } from "@manut/ui-kit";
@@ -49,13 +50,24 @@ export function PauseBannerView({ state, nowMs, busy, error, onResume }: { state
   );
 }
 
+/** The banner of the shop shown. A team is a shop's, and the runtime's team ops name no shop (they act on the one it shows), so another
+ *  shop is another banner: what a Resume was doing when the switcher moved, and what it said, are not carried to it (CodeRabbit, 5 Dec
+ *  2026). */
 export function PauseBanner() {
+  const shop = useStore().shops.current;
+  return <ShopPauseBanner key={shop ?? ""} shop={shop} />;
+}
+
+function ShopPauseBanner({ shop }: { shop: string | null }) {
   const s = useStore();
-  const state = useSharedPause();
+  // Only this shop's team is drawn, and only this shop's is read and settled here: a state read for another shop, or one that has not been
+  // read for this one yet, draws nothing, so a Resume is never offered for a pause that is not the one shown.
+  const state = useSharedPause(shop);
   const helped = helpedShop(s.shops);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Who is paused, by name: the team is read again whenever that changes, from anywhere, and when the switcher shows another shop.
+  // Who is paused, by name: the team is read again whenever that changes, from anywhere, and when the switcher shows another shop. Two
+  // shops can hold the same names (a pause that holds routines alone flags no member), so the shop is a dependency of its own below.
   const held = s.bots.map((b) => (b.paused ? b.name : "")).join();
   // The connection too: nothing is asked of one that is down, and when it opens again the team is read again, since a pause made
   // meanwhile, or a read that failed for want of the connection, would otherwise leave the banner missing over a paused team until a
@@ -64,28 +76,30 @@ export function PauseBanner() {
   const online = s.conn === "open";
   useEffect(() => {
     if (helped) {
-      sharedPause.set(null);
+      sharedPause.set(null, shop);
       return;
     }
     if (!online) return;
     let live = true;
-    const at = sharedPause.mark();
+    const at = sharedPause.mark(shop);
     void load(() => getStore().actions.teamState()).then((r) => {
       // A read that failed or is still on its way says nothing: the last state read stays, and no page is told the team is not paused.
       // One that an operation (a Resume here, or on My team) answered ahead of is older than the operation, so it says nothing too.
-      if (live && r.kind === "ready" && sharedPause.since(at)) sharedPause.set(r.value);
+      if (live && r.kind === "ready" && sharedPause.since(at)) sharedPause.set(r.value, shop);
     });
     return () => {
+      // a switch to another shop lets the read of this one go (it is another banner then), so it cannot publish after the switch
       live = false;
     };
     // `helped` is read by its id: a new object for the same shop reads nothing again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, helped?.id, online]);
+  }, [held, helped?.id, online, shop]);
   const resume = async () => {
     setBusy(true);
     setError(null);
     const step = await pauseStep(() => s.teamResume(), true);
-    if (step.state) sharedPause.settle(step.state);
+    // kept for the shop the button was pressed in, which is the one drawn, whichever shop is shown by the time the runtime answers
+    if (step.state) sharedPause.settle(step.state, shop);
     if (step.action.type === "failed") setError(step.action.message);
     // The banner goes as the team resumes, so something has to say why: a toast, which stays when the page is another one's.
     // My team's own Resume says it under its title instead (pages/TeamPage.tsx, `pause-back`).

@@ -225,3 +225,91 @@ test("mock.calls records chat.send without any session id; mock.emit broadcasts"
   await c.ok("mock.reset");
   expect((await c.ok("mock.calls")).calls).toEqual([]);
 });
+
+// My team (item 327): what a spec leans on when it takes a member off the team, brings it back, or has two shops. The team ops are the
+// connected runtime's, and the bridge stands in for them, so the stand-in has to behave as they do or a spec proves nothing.
+const approvedRemoval = async (member: string) => {
+  const approval = await c.ok("team.removal", { member });
+  await c.ok("team.removalDecision", { approval, approve: true });
+  await c.ok("team.remove", { member, approval: approval.id });
+};
+const botNamed = async (name: string) => ((await c.ok("bots.list")).bots as any[]).find((b) => b.name === name);
+
+test("a member taken off the team stops its turn and what waits behind it, so no timer calls back into a roster it has left", async () => {
+  await c.ok("mock.team", { on: true });
+  // a recorded answer that, 320 ms into its turn, makes a thread for the bot: a call that needs the bot to be on the roster
+  await c.ok("mock.answer", { bot: "friren", text: 'Splitting this off.\n```manut-thread {"title":"Count the candles","task":"Count what is left"}```' });
+  await c.ok("chat.send", { bot: "friren", text: "split" });
+  await c.ok("chat.send", { bot: "friren", text: "and then this" }); // behind the first
+  await approvedRemoval("friren");
+  const end = await c.waitFor((e) => e.event === "turn.end" && e.bot === "friren");
+  expect(end.outcome).toBe("interrupted");
+  // past the moment the scripted turn would have made its thread, and past the moment the queued message would have started its own
+  await new Promise((r) => setTimeout(r, 800));
+  // the bridge still serves (a timer that threw would have stopped it), the member is not on the roster, and nothing ran for it after the stop
+  expect(((await c.ok("bots.list")).bots as any[]).map((b) => b.name)).not.toContain("friren");
+  expect(c.events.filter((e) => e.event === "turn.start" && e.bot === "friren")).toHaveLength(1);
+  expect(c.events.filter((e) => e.event === "turn.end" && e.bot === "friren")).toHaveLength(1);
+  expect(c.events.some((e) => e.event === "thread.split" || e.event === "thread.added")).toBe(false);
+  // its history stays for Undo
+  await c.ok("team.add", { member: "friren" });
+  const chat = await c.ok("chat.open", { bot: "friren" });
+  expect(chat.messages.some((m: any) => m.role === "user" && m.text === "split")).toBe(true);
+});
+
+test("a member taken off the team comes back as it left, with its own model; only a member made from its template takes the lead's", async () => {
+  await c.ok("mock.team", { on: true });
+  const lead = await botNamed("default");
+  const before = await botNamed("friren");
+  expect(before.model).toBe("Sonnet 5.5");
+  expect(before.model).not.toBe(lead.model);
+  await approvedRemoval("friren");
+  expect(await botNamed("friren")).toBeUndefined();
+  await c.ok("team.add", { member: "friren" });
+  // the whole record, not the template's and not the lead's
+  expect(await botNamed("friren")).toEqual(before);
+  // a role added for the first time starts on the lead's model
+  await c.ok("team.add", { member: "pim" });
+  expect((await botNamed("pim")).model).toBe(lead.model);
+  // and keeps what it was given afterwards, through a removal and an Undo
+  await c.ok("chat.set_model", { bot: "pim", model: "Opus 5.5" });
+  await approvedRemoval("pim");
+  await c.ok("team.add", { member: "pim" });
+  expect((await botNamed("pim")).model).toBe("Opus 5.5");
+});
+
+test("the team ops act on the shop the runtime shows: each shop has the pause it was given, and a switch shows the other's", async () => {
+  const a = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const b = { id: "pilot:b", name: "Ran Dok", owner: "Fon", role: "owner" };
+  await c.ok("mock.shops", { shops: [a, b], current: a.id });
+  await c.ok("mock.team", { on: true, shops: { [a.id]: { paused: true }, [b.id]: { paused: false } } });
+  // A is paused with the members flagged, as a team-wide pause flags them; B is not
+  expect(await c.ok("team.state")).toMatchObject({ paused: true, holds: "team" });
+  expect(((await c.ok("bots.list")).bots as any[]).filter((x) => x.paused).map((x) => x.name)).toEqual(["kami", "friren"]);
+  await c.ok("shops.switch", { shop: b.id });
+  expect((await c.ok("team.state")).paused).toBe(false);
+  expect(((await c.ok("bots.list")).bots as any[]).some((x) => x.paused)).toBe(false);
+  // a pause here is this shop's alone, and a resume there is that shop's alone
+  await c.ok("team.pause");
+  expect((await c.ok("team.state")).paused).toBe(true);
+  await c.ok("shops.switch", { shop: a.id });
+  await c.ok("team.resume");
+  expect((await c.ok("team.state")).paused).toBe(false);
+  await c.ok("shops.switch", { shop: b.id });
+  expect((await c.ok("team.state")).paused).toBe(true);
+});
+
+test("a pause that holds routines alone says so and flags no member; a shop with no pause of its own shares the team's", async () => {
+  const a = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const b = { id: "pilot:b", name: "Ran Dok", owner: "Fon", role: "owner" };
+  await c.ok("mock.shops", { shops: [a, b], current: a.id });
+  await c.ok("mock.team", { on: true, paused: true, holds: "routines" });
+  expect(await c.ok("team.state")).toMatchObject({ paused: true, holds: "routines" });
+  expect(((await c.ok("bots.list")).bots as any[]).some((x) => x.paused)).toBe(false);
+  // no shop is named, so both share the one pause, and a resume ends it for both
+  await c.ok("shops.switch", { shop: b.id });
+  expect((await c.ok("team.state")).paused).toBe(true);
+  await c.ok("team.resume");
+  await c.ok("shops.switch", { shop: a.id });
+  expect((await c.ok("team.state")).paused).toBe(false);
+});

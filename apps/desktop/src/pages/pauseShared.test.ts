@@ -1,14 +1,24 @@
-// What the app knows of Pause everyone, shared by the banner over every page and My team (pauseShared.ts).
+// What the app knows of Pause everyone, shared by the banner over every page and My team (pauseShared.ts), kept for each shop.
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TeamState } from "../runtime/mission";
-import { sharedPause } from "./pauseShared";
+import { sharedPause, useSharedPause } from "./pauseShared";
 
 const paused: TeamState = { paused: true, since: 1_000, members: ["nam"], routines: 0, running: [], holds: "team" };
-afterEach(() => sharedPause.set(null));
+/** Two shops of one owner, as `shops.current` names them. */
+const A = "pilot:baan-mali";
+const B = "pilot:ran-dok";
+afterEach(() => sharedPause.clear());
+
+/** A place that draws one shop's pause, as the banner does: a word for a pause it was given, and another for nothing. */
+function Shown({ shop }: { shop: string | null }) {
+  return createElement("i", null, useSharedPause(shop)?.paused ? "paused" : "none");
+}
 
 describe("the shared pause state", () => {
   it("is null until somebody reads the team: no banner is drawn for a state nobody has read", () => {
-    expect(sharedPause.get()).toBeNull();
+    expect(sharedPause.get(A)).toBeNull();
   });
 
   it("holds what was read and tells every listener once per change", () => {
@@ -16,24 +26,84 @@ describe("the shared pause state", () => {
     const b = vi.fn();
     const offA = sharedPause.subscribe(a);
     sharedPause.subscribe(b);
-    sharedPause.set(paused);
-    expect(sharedPause.get()).toBe(paused);
+    sharedPause.set(paused, A);
+    expect(sharedPause.get(A)).toBe(paused);
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).toHaveBeenCalledTimes(1);
     // the same state set again is no change
-    sharedPause.set(paused);
+    sharedPause.set(paused, A);
     expect(a).toHaveBeenCalledTimes(1);
     // a resume is a change, and a listener that left hears nothing more
     offA();
-    sharedPause.set({ ...paused, paused: false, since: null });
+    sharedPause.set({ ...paused, paused: false, since: null }, A);
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).toHaveBeenCalledTimes(2);
   });
 
   it("can be put back to unknown, as when the switcher shows a shop the person only helps at", () => {
-    sharedPause.set(paused);
-    sharedPause.set(null);
-    expect(sharedPause.get()).toBeNull();
+    sharedPause.set(paused, A);
+    sharedPause.set(null, A);
+    expect(sharedPause.get(A)).toBeNull();
+  });
+
+  it("forgets every shop's team at once, and says so once", () => {
+    sharedPause.set(paused, A);
+    sharedPause.set(paused, B);
+    const heard = vi.fn();
+    const off = sharedPause.subscribe(heard);
+    sharedPause.clear();
+    expect([sharedPause.get(A), sharedPause.get(B)]).toEqual([null, null]);
+    expect(heard).toHaveBeenCalledTimes(1);
+    sharedPause.clear();
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
+  });
+});
+
+describe("a team is a shop's (CodeRabbit, 5 Dec 2026)", () => {
+  const resumed: TeamState = { ...paused, paused: false, since: null };
+
+  it("holds each shop's own state: the pause of one is not the other's", () => {
+    sharedPause.set(paused, A);
+    expect(sharedPause.get(B)).toBeNull();
+    sharedPause.set(resumed, B);
+    expect(sharedPause.get(A)).toBe(paused);
+    expect(sharedPause.get(B)).toBe(resumed);
+  });
+
+  it("holds the runtime that shows no shops as a place of its own, not as every shop", () => {
+    sharedPause.set(paused, null);
+    expect(sharedPause.get(null)).toBe(paused);
+    expect(sharedPause.get(A)).toBeNull();
+    sharedPause.set(resumed, A);
+    expect(sharedPause.get(null)).toBe(paused);
+  });
+
+  it("is drawn for the shop that is shown and for no other, so the banner of one shop never stands over another", () => {
+    const shown = (shop: string | null) => renderToString(createElement(Shown, { shop }));
+    sharedPause.set(paused, A);
+    expect(shown(A)).toContain("paused");
+    // the switcher moved to B, whose team has not been read yet: nothing is drawn, and so no Resume is offered for A's pause
+    expect(shown(B)).toContain("none");
+    sharedPause.set(resumed, B);
+    expect(shown(B)).toContain("none");
+    expect(shown(A)).toContain("paused");
+  });
+
+  it("is not outranked by an operation on another shop: a Resume at A leaves a read of B's team standing", () => {
+    const readB = sharedPause.mark(B);
+    const readA = sharedPause.mark(A);
+    sharedPause.settle(resumed, A);
+    expect(sharedPause.since(readB)).toBe(true);
+    expect(sharedPause.since(readA)).toBe(false);
+  });
+
+  it("keeps a late answer for the shop that was left from taking the place of the one now shown", () => {
+    // B was read, and then the answer of a read made for A, which the person had already left, arrives
+    sharedPause.set(paused, B);
+    sharedPause.set(resumed, A);
+    expect(sharedPause.get(B)).toBe(paused);
+    expect(sharedPause.get(A)).toBe(resumed);
   });
 });
 
@@ -41,44 +111,44 @@ describe("an operation outranks the reads that were on their way when it answere
   const resumed: TeamState = { ...paused, paused: false, since: null };
 
   /** The banner's way of reading: take the mark as the read begins, and put what it found only if it is still the newest word. */
-  const read = (found: TeamState) => {
-    const at = sharedPause.mark();
+  const read = (found: TeamState, shop: string | null = A) => {
+    const at = sharedPause.mark(shop);
     return () => {
-      if (sharedPause.since(at)) sharedPause.set(found);
+      if (sharedPause.since(at)) sharedPause.set(found, shop);
     };
   };
 
   it("drops a read that began before a Resume answered and was answered after it, so the banner does not come back", () => {
     // whether the read was sent before the Resume or while it was on its way, nothing says which the runtime met first, so the
     // operation's answer stands
-    sharedPause.set(paused);
+    sharedPause.set(paused, A);
     const answers = read(paused);
-    sharedPause.settle(resumed);
+    sharedPause.settle(resumed, A);
     answers();
-    expect(sharedPause.get()).toBe(resumed);
+    expect(sharedPause.get(A)).toBe(resumed);
   });
 
   it("keeps a read that began after the operation answered, and one that was answered before it", () => {
     const early = read(paused);
     early();
-    expect(sharedPause.get()).toBe(paused);
-    sharedPause.settle(resumed);
+    expect(sharedPause.get(A)).toBe(paused);
+    sharedPause.settle(resumed, A);
     read(paused)();
-    expect(sharedPause.get()).toBe(paused);
+    expect(sharedPause.get(A)).toBe(paused);
   });
 
   it("is counted for every operation, so a read is dropped by the second of two that answered while it waited", () => {
     const answers = read(paused);
-    sharedPause.settle(resumed);
-    sharedPause.settle({ ...resumed, members: ["nam", "pim"] });
+    sharedPause.settle(resumed, A);
+    sharedPause.settle({ ...resumed, members: ["nam", "pim"] }, A);
     answers();
-    expect(sharedPause.get()?.members).toEqual(["nam", "pim"]);
+    expect(sharedPause.get(A)?.members).toEqual(["nam", "pim"]);
   });
 
   it("tells the listeners as it settles, once", () => {
     const heard = vi.fn();
     const off = sharedPause.subscribe(heard);
-    sharedPause.settle(paused);
+    sharedPause.settle(paused, A);
     expect(heard).toHaveBeenCalledTimes(1);
     off();
   });

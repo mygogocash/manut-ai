@@ -5,7 +5,7 @@ import { powersOf } from "@manut/member-grants";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
-import { addMemberOffer, addsAt, addTeamMember, finalName, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName } from "./addMemberRules";
+import { addMemberOffer, addsAt, addTeamMember, finalName, focusStart, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoRemoval } from "./addMemberRules";
 
 afterEach(() => setLang("en"));
 
@@ -181,6 +181,31 @@ describe("the steps", () => {
   });
 });
 
+describe("where the focus starts at each step (CodeRabbit, 5 Dec 2026)", () => {
+  it("is the role, then the name where the runtime renames or Next where the name is its own, then Connect", () => {
+    expect(focusStart("role", true)).toBe("role");
+    expect(focusStart("role", false)).toBe("role");
+    expect(focusStart("name", true)).toBe("name");
+    expect(focusStart("name", false)).toBe("next");
+    expect(focusStart("connect", true)).toBe("connect");
+    expect(focusStart("connect", false)).toBe("connect");
+  });
+
+  // `useDialogFocus` moves the focus only to a target that is not the one before it, and the button that was pressed goes with its step: two
+  // steps that start on the same target leave the focus on the page body. Every move between steps the dialog makes, forward or back, for
+  // a runtime that renames and for one that does not, is a move to another target.
+  it.each([true, false])("never starts two neighbouring steps on the same target (renames: %s)", (renames) => {
+    for (const role of ["pim", "buddy"]) {
+      const steps = stepsFor(role);
+      for (let i = 1; i < steps.length; i += 1) {
+        const [from, to] = [steps[i - 1]!, steps[i]!];
+        expect(focusStart(from, renames), `${from} to ${to}`).not.toBe(focusStart(to, renames));
+        expect(focusStart(to, renames), `${to} back to ${from}`).not.toBe(focusStart(from, renames));
+      }
+    }
+  });
+});
+
 describe("adding the member", () => {
   const team = { paused: false, since: null, members: ["pim"], routines: 0, running: [], holds: "team" as const, templates: ["ton"] };
   const pim = { name: "pim", displayName: "Pim" };
@@ -287,5 +312,49 @@ describe("adding the member", () => {
       }),
     ).rejects.toMatchObject({ code: "not_yet" });
     expect(renamed).toEqual([]);
+  });
+});
+
+describe("Undo for a removal (CodeRabbit, 5 Dec 2026)", () => {
+  const back = { paused: false, since: null, members: ["pim"], routines: 0, running: [], holds: "team" as const, templates: [] };
+
+  it("adds the member again from its own template, in the shop that removed it", async () => {
+    const asked: string[] = [];
+    const out = await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => "pilot:baan-mali", add: async (m) => (asked.push(m), back) });
+    expect(out).toEqual({ kind: "restored", team: back });
+    expect(asked).toEqual(["pim"]);
+  });
+
+  it("asks the runtime nothing once another of the owner's shops is shown: team.add names no shop, so it would add the member there", async () => {
+    const add = vi.fn(async () => back);
+    const out = await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => "pilot:ran-dok", add });
+    expect(out).toEqual({ kind: "elsewhere" });
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("reads the shop as Undo is pressed, not as the toast was made, so a switch and a switch back leave it working", async () => {
+    let shown = "pilot:baan-mali";
+    const add = vi.fn(async () => back);
+    shown = "pilot:ran-dok";
+    expect(await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => shown, add })).toEqual({ kind: "elsewhere" });
+    shown = "pilot:baan-mali";
+    expect(await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => shown, add })).toEqual({ kind: "restored", team: back });
+    expect(add).toHaveBeenCalledTimes(1);
+  });
+
+  it("works where the runtime shows no shops, which is the same place before and after", async () => {
+    expect(await undoRemoval({ member: "pim", shop: null, viewing: () => null, add: async () => back })).toEqual({ kind: "restored", team: back });
+  });
+
+  it("says failed when the runtime refuses, and does not throw", async () => {
+    const out = await undoRemoval({
+      member: "pim",
+      shop: null,
+      viewing: () => null,
+      add: async () => {
+        throw Object.assign(new Error("Not yet"), { code: "not_yet" });
+      },
+    });
+    expect(out).toEqual({ kind: "failed" });
   });
 });

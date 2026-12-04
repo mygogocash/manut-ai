@@ -120,11 +120,14 @@ The app has one shelf of toasts, `AppToasts` in `src/ui/toasts.tsx`, drawn at th
 `PauseBanner` (`src/app/PauseBanner.tsx`) is the first thing in the main column on every page, with Resume the first stop
 for the keyboard (a pause that arrives over a maximised panel gives the chat column back, so it is never left inert); it and
 My team read the team's state into one place (`src/pages/pauseShared.ts`), so the banner follows a pause made on the page.
-Both read it when the connection opens and not while it is down, and an operation's answer outranks a read that began before
-it (`settle`, `mark` and `since` there). My team (`src/pages/TeamPage.tsx`) is the members' tiles, with People under them
-(`TeamPeople.tsx`) and the Add a member dialog (`AddMember.tsx`); the rules for a name and for what a role may do are in
-`addMemberRules.ts` and `@manut/member-grants`. The mock bridge answers the team's ops after `mock.team` (`e2e/mock-bridge.mjs`),
-which `e2e/team-page.spec.ts` uses; People is Practice's (`e2e/team-people.spec.ts`).
+The team ops name no shop and act on the one the runtime shows, so that place keeps one team for each shop, and the banner and
+the page are drawn with the shop as their key: a switch shows the other shop's, never the last one's. Both read it when the
+connection opens and not while it is down, and an operation's answer outranks a read that began before it (`settle`, `mark`
+and `since` there). My team (`src/pages/TeamPage.tsx`) is the members' tiles, with People under them (`TeamPeople.tsx`) and
+the Add a member dialog (`AddMember.tsx`); the rules for a name and for what a role may do are in `addMemberRules.ts` and
+`@manut/member-grants`. The mock bridge answers the team's ops after `mock.team` (`e2e/mock-bridge.mjs`; it keeps a pause for
+each shop, a removed member whole for Undo, and its own tests are in `e2e/mock.spec.ts`), which `e2e/team-page.spec.ts` uses;
+People is Practice's (`e2e/team-people.spec.ts`).
 
 ## Settings
 

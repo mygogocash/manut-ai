@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { MemberMenuItem, MemberStatus } from "./team";
 import type { TeamLine } from "./teamLine";
-import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberMenu, nextTile, offlineLine, orderTiles, sameNames, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
+import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberMenu, mendsByRetry, nextTile, offlineLine, orderTiles, removable, sameNames, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
 
 const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
 const at = (h: number, m: number, day = 5) => new Date(2026, 11, day, h, m).getTime() / 1000;
@@ -192,6 +192,42 @@ describe("how reading the team stands", () => {
     expect(teamLoad({ conn: "closed", read: true, members: 3 })).toBe("offline");
     expect(teamLoad({ conn: "connecting", read: true, members: 3 })).toBe("offline");
     expect(teamLoad({ conn: "closed", read: false, members: 2 })).toBe("offline");
+  });
+
+  it("is unread when the members are known and the connection is open but the team's own read was refused in a way that asking again may mend (CodeRabbit, 5 Dec 2026)", () => {
+    expect(teamLoad({ conn: "open", read: true, members: 3, retry: true })).toBe("unread");
+    expect(teamLoad({ conn: "open", read: false, members: 3, retry: true })).toBe("unread");
+    // the other states keep their own words: no connection is offline whatever the read said, and nothing known yet is still loading
+    expect(teamLoad({ conn: "closed", read: true, members: 3, retry: true })).toBe("offline");
+    expect(teamLoad({ conn: "open", read: false, members: 0, retry: true })).toBe("loading");
+    expect(teamLoad({ conn: "open", read: true, members: 3, retry: false })).toBe("ready");
+  });
+});
+
+describe("a refused read of the team", () => {
+  it("is worth asking again when the connection or the runtime failed for the moment", () => {
+    for (const code of ["disconnected", "offline", "unavailable", "internal"]) expect(mendsByRetry(code), code).toBe(true);
+  });
+
+  it("is not when a runtime has no team ops or will not show its team to this person, since it would say the same again", () => {
+    for (const code of ["unknown_op", "not_yet", "owner_only", "not_permitted", "no_shop"]) expect(mendsByRetry(code), code).toBe(false);
+  });
+});
+
+describe("who a menu offers Remove… for", () => {
+  const members = ["nam", "friren"];
+  it("is a member the team's state lists, where the runtime lets the owner choose the team and the tile is not the lead's", () => {
+    expect(removable({ templates: ["pim"], lead: false, name: "friren", members })).toBe(true);
+    expect(removable({ templates: [], lead: false, name: "nam", members })).toBe(true);
+  });
+
+  it("is not a standalone profile that is on the page and not on the team, which team.removal would refuse before it opened an approval (CodeRabbit, 5 Dec 2026)", () => {
+    expect(removable({ templates: ["pim"], lead: false, name: "omh-tui", members })).toBe(false);
+  });
+
+  it("is not the lead, and not where the runtime lists no templates", () => {
+    expect(removable({ templates: ["pim"], lead: true, name: "friren", members })).toBe(false);
+    expect(removable({ templates: undefined, lead: false, name: "friren", members })).toBe(false);
   });
 });
 

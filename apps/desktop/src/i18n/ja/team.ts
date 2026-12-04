@@ -66,6 +66,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.removing": "外しています…",
   "team.members.restored": "{name}がチームに戻りました。",
   "team.undoFailed": "{name}を戻せませんでした。もう一度{name}を追加できます。",
+  "team.undoElsewhere": "{name}は別のお店から外しました。{name}を戻すには、そのお店に切り替えてください。",
   // タイルの下の「メンバー」セクション（「手伝う人を招待」と「ヘルパーの権限と時間」）
   "team.people": "メンバー",
   "team.people.saved": "保存しました",

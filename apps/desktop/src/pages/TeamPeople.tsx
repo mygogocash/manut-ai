@@ -124,8 +124,15 @@ function HelperItem({ h, p, online }: { h: ShopHelper; p: PeopleProps; online: b
           <h3 id={`${id}-rm`}>{t("people.removeTitle", { name })}</h3>
           <p>{t("people.removeEffect", { name, shop: p.shop || t("people.thisShop") })}</p>
           <p className="mut">{t("people.removeKept", { name })}</p>
+          {/* The question stays open if the connection goes while it is read, but a removal is a change and waits for the connection, as
+              every other change on this section does: the reason is said, and the person can still keep (CodeRabbit, 5 Dec 2026). */}
+          {!online && (
+            <p id={`${id}-rm-off`} className="ppl-why" data-testid="team-people-remove-offline">
+              {t("team.why.offline")}
+            </p>
+          )}
           <div className="chips">
-            <button type="button" className="btn danger solid" disabled={p.ui.busy} onClick={p.onRemove} data-testid="team-people-remove-yes">
+            <button type="button" className="btn danger solid" disabled={p.ui.busy || !online} aria-describedby={!online ? `${id}-rm-off` : undefined} onClick={p.onRemove} data-testid="team-people-remove-yes">
               {t("people.removeYes", { name })}
             </button>
             <button type="button" className="btn" autoFocus disabled={p.ui.busy} onClick={cancel} data-testid="team-people-remove-keep">
@@ -209,9 +216,15 @@ function InviteItem({ i: stored, p, online }: { i: ShopInvite; p: PeopleProps; o
   );
 }
 
-/** The invite, as a dialog over the page: a name, a LINE ID or an email, and what the invite lets them do. Nothing is made until
- *  Make invite link, which is disabled until the name and the address are both valid. */
-function InviteDialog({ ask, p }: { ask: { name: string; contact: string }; p: PeopleProps }) {
+/** The invite, as a dialog over the page. */
+function InviteDialog(props: { ask: { name: string; contact: string }; p: PeopleProps; online: boolean }) {
+  return createPortal(<InviteCard {...props} />, document.body);
+}
+
+/** The invite's card, drawn where it is put (InviteDialog puts it over the app; a test draws it on its own): a name, a LINE ID or an
+ *  email, and what the invite lets them do. Nothing is made until Make invite link, which is held until the name and the address are
+ *  both valid, and while the connection is down. */
+export function InviteCard({ ask, p, online }: { ask: { name: string; contact: string }; p: PeopleProps; online: boolean }) {
   const id = useId();
   const box = useRef<HTMLFormElement>(null);
   const first = useRef<HTMLElement | null>(null);
@@ -225,7 +238,7 @@ function InviteDialog({ ask, p }: { ask: { name: string; contact: string }; p: P
   const long = nameTooLong(ask.name);
   // The address is checked as the person leaves the field, never while they type (the kit's Field); the name is checked at once.
   const badContact = ask.contact.trim() !== "" && !inviteReady("x", ask.contact);
-  return createPortal(
+  return (
     <div className="upd-veil" data-testid="team-people-veil" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
       <form
         ref={box}
@@ -237,7 +250,9 @@ function InviteDialog({ ask, p }: { ask: { name: string; contact: string }; p: P
         data-testid="team-people-invite-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready && !ui.busy) p.onInvite();
+          // Enter in a field submits too, so the held button is not the only guard: an invite is a change and waits for the connection
+          // (CodeRabbit, 5 Dec 2026).
+          if (ready && online && !ui.busy) p.onInvite();
         }}
         onKeyDown={formKeys()}
       >
@@ -279,13 +294,12 @@ function InviteDialog({ ask, p }: { ask: { name: string; contact: string }; p: P
           <Button kind="quiet" disabled={ui.busy} onClick={cancel} testId="team-people-form-cancel">
             {t("people.form.cancel")}
           </Button>
-          <Button kind="primary" type="submit" busy={ui.busy} busyLabel={t("people.form.making")} why={ready ? undefined : t("people.err.invite")} testId="team-people-make">
+          <Button kind="primary" type="submit" busy={ui.busy} busyLabel={t("people.form.making")} why={!online ? t("team.why.offline") : ready ? undefined : t("people.err.invite")} testId="team-people-make">
             {t("people.form.make")}
           </Button>
         </div>
       </form>
-    </div>,
-    document.body,
+    </div>
   );
 }
 
@@ -351,7 +365,7 @@ export function PeopleSection({ p, online }: { p: PeopleProps; online: boolean }
               {t("team.people.empty")}
             </p>
           )}
-          {ui.ask?.kind === "invite" && <InviteDialog ask={ui.ask} p={p} />}
+          {ui.ask?.kind === "invite" && <InviteDialog ask={ui.ask} p={p} online={online} />}
         </>
       )}
     </section>

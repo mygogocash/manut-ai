@@ -140,7 +140,7 @@ export function App() {
   // panel folds away and makes inert, so a pause that arrives gives the column back (the panel stays open) and the person is told, with
   // Resume in reach. Only the arrival does it: the panel's own button is the person's, and pressing it while paused is theirs to choose
   // (CodeRabbit, 5 Dec 2026).
-  const teamPaused = useSharedPause()?.paused === true;
+  const teamPaused = useSharedPause(s.shops.current)?.paused === true;
   useEffect(() => {
     if (teamPaused && getStore().getState().ui.panelMax) getStore().actions.setPanelMax(false);
   }, [teamPaused]);

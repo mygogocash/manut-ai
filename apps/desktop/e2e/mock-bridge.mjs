@@ -48,9 +48,12 @@
 // team.removal / team.removalDecision / team.remove. Off, and after every reset, they answer unknown_op as the Hermes bridge does, which
 // is what most specs want: the team page then says it could not read the team. On, Pause everyone holds every member but the lead, a
 // member is added from its template (nam, pim, ton) and a removal is an approval that settles once; `templates` limits which are on offer,
-// `paused` starts the team paused. mock.teamRefuse {which, code, message, times?} makes the next `times` calls (one by default) of the team op
-// `which` refuse with that code (`which`, since the frame's own `op` already says it is mock.teamRefuse). A member taken off keeps its
-// template, so it can be added again),
+// `paused` starts the team paused; `holds: "routines"` makes the pause hold routines alone, which flags no member (the Connected
+// runtime's pause); `shops: {<shop id>: {paused}}` gives each of the person's shops (mock.shops) a pause of its own, as the team ops name
+// no shop and act on the one `shops.current` shows (a shop not named shares `paused`). mock.teamRefuse {which, code, message, times?} makes
+// the next `times` calls (one by default) of the team op `which` refuse with that code (`which`, since the frame's own `op` already says it
+// is mock.teamRefuse). A member taken off keeps its template, its own record, its model and its history, so it can be added again as it was;
+// its turns and what waits behind them stop as it goes),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -861,14 +864,18 @@ function needTeam(op) {
     throw new OpError(refusal.code, refusal.message);
   }
 }
+/** The pause of the shop the runtime shows now. The team ops name no shop, they act on the one shown (`shops.switch`), so a person with two
+ *  shops has one pause for each: the one `mock.team {shops}` gave that shop, or the one every other shop shares. */
+const pauseNow = () => team.byShop.get(shops.current ?? "") ?? team;
 function teamState() {
+  const shown = pauseNow();
   return {
-    paused: team.paused,
-    since: team.paused ? team.since : null,
+    paused: shown.paused,
+    since: shown.paused ? shown.since : null,
     members: teamNames(),
     routines: 0,
     running: [],
-    holds: "team",
+    holds: team.holds,
     templates: [...new Set([...team.templates, ...team.kept.keys()])].filter((n) => !bots[n]),
   };
 }
@@ -887,8 +894,9 @@ function teamTemplate(member, on) {
 }
 function teamPause(on) {
   needTeam(on ? "team.pause" : "team.resume");
-  team.paused = on;
-  team.since = on ? now() : null;
+  const own = pauseNow();
+  own.paused = on;
+  own.since = on ? now() : null;
   broadcast({ event: "bots.update", bot: "" });
   return teamState();
 }
@@ -897,8 +905,14 @@ function teamAdd(member) {
   teamTemplate(member, false);
   const t = templateOf(member);
   const lead = bots.default;
-  bots[member] = { name: member, display_name: t.display_name, is_default: false, model: lead.model, provider: lead.provider, description: t.description, status: "online", running: false, reasoning: "medium" };
-  models[member] = { model: lead.model, provider: lead.provider, reasoning: "medium" };
+  // A member the runtime kept comes back as it left (its own record, its own model, its history): that is what Undo on a removal is
+  // for, and a bridge that handed it the lead's model would hide a restore that changes the member (CodeRabbit, 5 Dec 2026). Only a
+  // member made from its template for the first time takes the lead's model.
+  const kept = team.kept.get(member)?.bot;
+  bots[member] = kept
+    ? { ...kept, running: false }
+    : { name: member, display_name: t.display_name, is_default: false, model: lead.model, provider: lead.provider, description: t.description, status: "online", running: false, reasoning: "medium" };
+  models[member] ??= { model: lead.model, provider: lead.provider, reasoning: "medium" };
   history[member] ??= [];
   broadcast({ event: "bots.update", bot: member });
   return teamState();
@@ -926,7 +940,16 @@ function teamRemove(member, approval) {
   if (!held || held.member !== member || held.decided !== true) throw new OpError("approval_required", "That removal was not approved.");
   // consumed in the same write: the one yes takes one member off, and nothing of the member's is deleted
   team.removals.delete(approval);
-  team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description });
+  // Its work stops as it goes, whole: the turn it is in, what waits behind it and the asks it was holding, in the main chat and in every
+  // folder chat or thread. A turn left scripted would call back into a roster the member is no longer in (a recorded answer that makes a
+  // thread asks for the bot, which is gone) from a timer, where nothing catches the refusal and the bridge stops for the test worker
+  // (CodeRabbit, 5 Dec 2026). Its history and its threads stay, for the Undo that brings it back.
+  for (const key of new Set([...Object.keys(turns), ...Object.keys(queues)])) {
+    if (key !== member && !key.startsWith(`${member}\u0000`)) continue;
+    endTurn(key, "interrupted", { drop: true });
+    delete queues[key];
+  }
+  team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description, bot: { ...bots[member] } });
   delete bots[member];
   broadcast({ event: "bots.update", bot: member });
   return teamState();
@@ -959,7 +982,8 @@ const peerAsk = (text) =>
   !text.includes("manut-peer") && /(?<![A-Za-z])ssh(?![A-Za-z])|맥\s*미니|mac\s*mini|다른\s*컴퓨터|another\s+(computer|machine)/i.test(text) && /hermes|헤르메스|bot|봇|붙|연결|connect|attach|add/i.test(text);
 const publicBot = ({ reasoning, ...b }) => ({
   ...b,
-  ...(team?.paused && isTeamMember(b) ? { paused: true } : {}),
+  // a pause that holds routines alone (`mock.team {holds: "routines"}`) flags no member, as the Connected runtime's does
+  ...(team && team.holds === "team" && pauseNow().paused && isTeamMember(b) ? { paused: true } : {}),
   model: models[b.name].model,
   provider: models[b.name].provider,
   avatar_rev: avatars[b.name]?.rev ?? null,
@@ -2088,7 +2112,10 @@ const OPS = {
   },
   "mock.team": (p) => {
     const templates = Array.isArray(p.templates) ? p.templates.filter((n) => Object.hasOwn(TEAM_TEMPLATES, n)) : Object.keys(TEAM_TEMPLATES);
-    team = p.on === false ? null : { paused: p.paused === true, since: p.paused === true ? now() : null, templates, removals: new Map(), refuse: new Map(), kept: new Map() };
+    // `shops`: { <shop id>: { paused } }, the pause each of the person's shops has of its own; a shop not named shares `paused`
+    const own = p.shops && typeof p.shops === "object" ? Object.entries(p.shops) : [];
+    const byShop = new Map(own.map(([id, s]) => [id, { paused: s?.paused === true, since: s?.paused === true ? now() : null }]));
+    team = p.on === false ? null : { paused: p.paused === true, since: p.paused === true ? now() : null, holds: p.holds === "routines" ? "routines" : "team", byShop, templates, removals: new Map(), refuse: new Map(), kept: new Map() };
     broadcast({ event: "bots.update", bot: "" });
     return {};
   },
@@ -2290,8 +2317,10 @@ function endTurn(bot, outcome, { drop = false } = {}) {
   ev(bot, "turn.end", { outcome });
   ev(bot, "bot.status", { status: bots[bot]?.status, running: false });
   const next = queues[bot]?.shift();
-  const [, session] = bot.split("\u0000");
-  if (next !== undefined) setTimeout(() => startTurn(bot, next, session !== undefined ? folders.get(session) : undefined), 50);
+  const [owner, session] = bot.split("\u0000");
+  // a message that was taken off the queue a moment ago still starts its turn, unless its bot has left the roster since (a member taken
+  // off the team): a turn for a bot that is not there would call into a roster it is not in
+  if (next !== undefined) setTimeout(() => bots[owner] && startTurn(bot, next, session !== undefined ? folders.get(session) : undefined), 50);
 }
 
 function say(bot, text) {

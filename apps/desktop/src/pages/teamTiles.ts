@@ -115,15 +115,38 @@ export const offlineLine = (readAtMs: number | null): string =>
 /** How reading the team stands, for what the page draws (the flow's Loading, Error, Offline and Success). The team is the store's:
  *  it is read when the app starts, and kept by the bridge's events after that. So: loading until the first read has come
  *  (never a skeleton once there is a team to show), an error when the app could not reach the runtime and never read it, and
- *  offline when it did read the team and has lost the connection since, which shows the team as it last was. */
-export type TeamLoad = "loading" | "error" | "offline" | "ready";
+ *  offline when it did read the team and has lost the connection since, which shows the team as it last was. A fourth state is the
+ *  one between: the members are known and the connection is open, but the runtime refused its own read of the team in a way that
+ *  asking again may mend, so the tiles stay and the page says it did not load, with Try again (CodeRabbit, 5 Dec 2026). */
+export type TeamLoad = "loading" | "error" | "offline" | "ready" | "unread";
 
-export function teamLoad(i: { conn: RuntimeStatus; /** the runtime's hello was read: the team's first read has been made */ read: boolean; members: number }): TeamLoad {
+export function teamLoad(i: {
+  conn: RuntimeStatus;
+  /** the runtime's hello was read: the team's first read has been made */
+  read: boolean;
+  members: number;
+  /** the team's own state was refused on an open connection, and asking again may mend it (`mendsByRetry`) */
+  retry?: boolean;
+}): TeamLoad {
   if (i.conn !== "open") {
     if (i.read || i.members > 0) return "offline";
     return i.conn === "connecting" ? "loading" : "error";
   }
-  return !i.read && i.members === 0 ? "loading" : "ready";
+  if (!i.read && i.members === 0) return "loading";
+  return i.retry ? "unread" : "ready";
+}
+
+/** Whether a refused read of the team is one that asking again may mend: the connection or the runtime failed for the moment
+ *  (`disconnected`, `offline`, `unavailable`, or an internal failure). A runtime that has no team ops (`unknown_op`) or will not show
+ *  its team to this person (`not_yet`, `owner_only`) says the same again, so the tiles stay as they are and Pause and Add say why in
+ *  its own words, with no button that cannot help. */
+export const mendsByRetry = (code: string): boolean => code === "disconnected" || code === "offline" || code === "unavailable" || code === "internal";
+
+/** Whether a member's menu offers Remove…: the runtime lets the owner choose the team (its state lists templates), the tile is not the
+ *  lead's, and the member is one the team's state lists. A tile can be a profile that is not on the team (a standalone one), which
+ *  `team.state` leaves out and `team.removal` refuses before it opens an approval, so it has no Remove (CodeRabbit, 5 Dec 2026). */
+export function removable(i: { templates: readonly string[] | undefined; lead: boolean; name: string; members: readonly string[] }): boolean {
+  return i.templates !== undefined && !i.lead && i.members.includes(i.name);
 }
 
 /** What the skeleton keeps from last time: how many tiles the grid had, so the shape does not jump when the team arrives. */

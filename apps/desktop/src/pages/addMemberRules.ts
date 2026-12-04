@@ -130,6 +130,18 @@ export function stepsFor(role: string | null): AddStep[] {
   return role === null || needsSignIn(role) ? ["role", "name", "connect"] : ["role", "name"];
 }
 
+/** Where the focus starts at a step: the first role, the name field (where the runtime renames members), the primary button (where the
+ *  name is the runtime's and there is no field), or the sign-in step's Connect. `useDialogFocus` moves the focus only when it is given
+ *  another target than before, and the button that was pressed goes with its step, so two steps that start on the same target leave the
+ *  focus on the page body when the person moves from one to the other: that is the one rule here, and every `renames` keeps it
+ *  (CodeRabbit, 5 Dec 2026). */
+export type FocusStart = "role" | "name" | "next" | "connect";
+export function focusStart(step: AddStep, renames: boolean): FocusStart {
+  if (step === "role") return "role";
+  if (step === "connect") return "connect";
+  return renames ? "name" : "next";
+}
+
 /** What the primary button does at a step, which is how the dialog moves on: Add on the last step the role has, and on the one
  *  before a sign-in step, a step on. A role that needs no sign-in adds at the name step. Picking a role adds nothing, whatever
  *  the steps are: the role step has no primary button, and a role that is not chosen yet has no steps after it. */
@@ -166,4 +178,28 @@ export async function addTeamMember(i: {
     }
   }
   return { team, displayName: i.member.displayName };
+}
+
+/** What Undo for a removal found: the member is back on the team, it was not tried (the shop shown is not the one that removed it), or
+ *  the runtime refused. */
+export type UndoResult = { kind: "restored"; team: TeamState } | { kind: "elsewhere" } | { kind: "failed" };
+
+/** Undo for a removal: the member added again from its own template, and only in the shop that removed it. The removal's toast
+ *  outlives the page and the switcher, and the runtime's `team.add` names no shop (it adds to the one it shows), so pressed after a
+ *  switch to another of the owner's shops it would put the member on that team and say it was restored, while the shop that removed it
+ *  stayed without. So the runtime is asked nothing for another shop, and the person is told to go back to it (CodeRabbit, 5 Dec 2026). */
+export async function undoRemoval(i: {
+  member: string;
+  /** the shop the removal was made in (`shops.current` then) */
+  shop: string | null;
+  /** the shop shown now, read as Undo is pressed */
+  viewing: () => string | null;
+  add: (template: string) => Promise<TeamState>;
+}): Promise<UndoResult> {
+  if (i.viewing() !== i.shop) return { kind: "elsewhere" };
+  try {
+    return { kind: "restored", team: await i.add(i.member) };
+  } catch {
+    return { kind: "failed" };
+  }
 }

@@ -60,9 +60,11 @@ import {
   lastTileCount,
   MANY_MEMBERS,
   memberMenu,
+  mendsByRetry,
   nextTile,
   offlineLine,
   orderTiles,
+  removable,
   sameNames,
   teamLoad,
   TILE_TONE,
@@ -75,6 +77,7 @@ import {
 } from "./teamTiles";
 import { Icon } from "../ui/icons";
 import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
+import { undoRemoval } from "./addMemberRules";
 import { TeamPeople } from "./TeamPeople";
 
 /** How long a member just added reads "Just joined" and its face waves, before the tile is as any other. */
@@ -652,22 +655,27 @@ export function TeamView({
     </section>
   );
 
+  // The flow's Error: the team did not load, the members are still working, and Try again. Alone when there are no tiles to show, and
+  // above the tiles when the members are known and only the team's own read was refused (teamTiles.ts `teamLoad`, "unread").
+  const loadError = (
+    <Banner
+      tone="bad"
+      icon={<Icon name="circle-alert" />}
+      action={
+        onRetry && (
+          <Button kind="secondary" onClick={onRetry} testId="team-retry">
+            {t("team.load.retry")}
+          </Button>
+        )
+      }
+      testId="team-load-error"
+    >
+      <strong>{t("team.load.errorTitle")}.</strong> {t("team.load.errorLine")}
+    </Banner>
+  );
   const states =
     loadState === "error" ? (
-      <Banner
-        tone="bad"
-        icon={<Icon name="circle-alert" />}
-        action={
-          onRetry && (
-            <Button kind="secondary" onClick={onRetry} testId="team-retry">
-              {t("team.load.retry")}
-            </Button>
-          )
-        }
-        testId="team-load-error"
-      >
-        <strong>{t("team.load.errorTitle")}.</strong> {t("team.load.errorLine")}
-      </Banner>
+      loadError
     ) : loadState === "loading" ? (
       <TeamSkeleton count={skeleton} />
     ) : (
@@ -679,6 +687,7 @@ export function TeamView({
             </Banner>
           </div>
         )}
+        {loadState === "unread" && <div className="tt-note">{loadError}</div>}
         {members.length ? (
           <>
             {grid}
@@ -728,7 +737,15 @@ export function TeamView({
   );
 }
 
+/** My team for the shop shown. A team is a shop's, and the runtime's team ops name no shop (they act on the one it shows), so another shop
+ *  is another page: a switch starts it afresh, loading, with no menu, question or dialog left open about the shop that was left, and
+ *  reads the team of the one now shown (CodeRabbit, 5 Dec 2026). */
 export function TeamPage() {
+  const shop = useStore().shops.current;
+  return <ShopTeam key={shop ?? ""} shop={shop} />;
+}
+
+function ShopTeam({ shop }: { shop: string | null }) {
   const s = useStore();
   const [state, setState] = useState<Load<TeamState>>(LOADING);
   const [ui, dispatch] = useReducer(pauseReduce, PAUSE_START);
@@ -737,7 +754,7 @@ export function TeamPage() {
   // What an operation of this page found (Pause, Resume, Add, Remove): the team as the runtime has it after the change. It outranks every
   // read of the team still on its way, here and in the banner, so a slow read cannot put an older team back (pages/pauseShared.ts).
   const settled = (next: TeamState) => {
-    sharedPause.settle(next);
+    sharedPause.settle(next, shop);
     setState({ kind: "ready", value: next });
   };
   // A press anywhere but the open menu and its button closes it. The focus goes to the first entry as the menu opens and
@@ -836,6 +853,8 @@ export function TeamPage() {
     setSaved(didSave);
   };
   const online = s.conn === "open";
+  // The members the team's state lists: a tile that is not one of them (a standalone profile) is on the page but not on the team.
+  const listed = state.kind === "ready" ? state.value.members : [];
   const rows = teamRows(s, { jobs, pausedSince }).map((r) => {
     const lead = !!r.lead;
     const own = (r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) }));
@@ -845,22 +864,21 @@ export function TeamPage() {
         own,
         look: r.name !== BUDDY && !helped ? () => openLook(r.name) : null,
         pause: !lead && !helped,
-        remove: templates && !lead ? () => askRemove(r.name, r.displayName) : null,
+        remove: removable({ templates, lead, name: r.name, members: listed }) ? () => askRemove(r.name, r.displayName) : null,
         offline: !online,
       }),
     };
   });
-  // Undo for a removal: the member comes back from its template, which is all a removal ever took away. It is the toast's, so
-  // it still works after the person has left this page; a refusal is said by a toast of its own.
+  // Undo for a removal: the member comes back from its template, which is all a removal ever took away, and only in the shop that
+  // removed it (addMemberRules.ts `undoRemoval`). It is the toast's, so it still works after the person has left this page; a refusal,
+  // or a press made after another shop was shown, is said by a toast of its own.
   const undoRemove = async (name: string, displayName: string) => {
-    try {
-      const next = await getStore().actions.teamAdd(name);
-      settled(next);
+    const done = await undoRemoval({ member: name, shop, viewing: () => getStore().getState().shops.current, add: getStore().actions.teamAdd });
+    if (done.kind === "restored") {
+      settled(done.team);
       setJoined(name);
       sayToast(t("team.members.restored", { name: displayName }));
-    } catch {
-      sayToast(t("team.undoFailed", { name: displayName }));
-    }
+    } else sayToast(t(done.kind === "elsewhere" ? "team.undoElsewhere" : "team.undoFailed", { name: displayName }));
   };
   const roster: TeamRosterProps | undefined = templates && {
     busy,
@@ -901,13 +919,13 @@ export function TeamPage() {
   useEffect(() => {
     if (helped || !online) return;
     let live = true;
-    const at = sharedPause.mark();
+    const at = sharedPause.mark(shop);
     void load(() => getStore().actions.teamState()).then((r) => {
       if (!live) return;
       if (sharedPause.since(at)) setState(r);
       else {
         // An operation answered while this read was on its way: its answer is the team, and the page takes it from the shared place.
-        const newer = sharedPause.get();
+        const newer = sharedPause.get(shop);
         if (newer) setState({ kind: "ready", value: newer });
       }
     });
@@ -919,15 +937,18 @@ export function TeamPage() {
   }, [held, memberKey, helped?.id, reads, online]);
   // Whatever the page learns of the team, the banner over every page learns with it.
   useEffect(() => {
-    if (state.kind === "ready") sharedPause.set(state.value);
-  }, [state]);
+    if (state.kind === "ready") sharedPause.set(state.value, shop);
+  }, [state, shop]);
 
   // How the read of the team stands. The team is the store's: it is read when the app starts and kept by the bridge's events, so
   // the page is loading until that first read, an error when the runtime was never reached, and offline once the connection is
   // lost, with the team as it last was. The moment the team was last live is when the page last saw the connection open.
   const lastLive = useRef<number | null>(null);
   if (s.conn === "open") lastLive.current = Date.now();
-  const loadState = teamLoad({ conn: s.conn, read: s.hello !== null, members: s.bots.length });
+  // The team's own read, refused on an open connection in a way that asking again may mend, is Try again's too: the tiles stay, since the
+  // members are the store's and are still working (CodeRabbit, 5 Dec 2026). A runtime with no team ops says the same on every try.
+  const retry = state.kind === "unavailable" && mendsByRetry(state.code);
+  const loadState = teamLoad({ conn: s.conn, read: s.hello !== null, members: s.bots.length, retry });
   // What the skeleton keeps of this team for next time.
   const count = rows.length;
   useEffect(() => keepTileCount(count), [count]);

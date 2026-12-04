@@ -66,6 +66,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.removing": "내보내는 중…",
   "team.members.restored": "{name}이(가) 다시 팀에 돌아왔어요.",
   "team.undoFailed": "{name}을(를) 되돌리지 못했어요. {name}을(를) 다시 추가할 수 있어요.",
+  "team.undoElsewhere": "{name}은(는) 다른 가게에서 뺐어요. {name}을(를) 되돌리려면 그 가게로 바꿔 주세요.",
   // 타일 아래 '사람' 섹션("도와줄 사람 초대"와 "도우미의 권한과 시간")
   "team.people": "사람",
   "team.people.saved": "저장됨",

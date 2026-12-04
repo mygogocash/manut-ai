@@ -11,7 +11,7 @@ import type { ShopAway, ShopHelper, ShopInvite, ShopPeople } from "../runtime/pe
 import { LOADING } from "./load";
 import { PEOPLE_START, refusalText, type PeopleUi } from "./people";
 import type { PeopleProps } from "./PeoplePane";
-import { PeopleSection } from "./TeamPeople";
+import { InviteCard, PeopleSection } from "./TeamPeople";
 
 /** Tuesday 24 November 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
@@ -335,6 +335,47 @@ describe("offline", () => {
     const html = draw(props({ state: { kind: "ready", value: people({ helpers: [mint], invites: [beam, tum] }) } }), false);
     expect(tag(html, "team-people-invite-open")).toContain("You&#x27;re offline");
     expect(html).not.toContain("This shop has its 3 helpers");
+  });
+
+  it("holds the removal's Remove when the connection goes while its question is open, says why beside it, and leaves Keep to press (CodeRabbit, 5 Dec 2026)", () => {
+    setLang("en");
+    const asking = ui({ ask: { kind: "remove", helper: "helper-mint" } });
+    const off = draw(props({ ui: asking }), false);
+    expect(tag(off, "team-people-remove-yes")).toMatch(/disabled/);
+    // the reason is the one a screen reader hears with the button, and it is on the page for everyone else
+    expect(tag(off, "team-people-remove-yes")).toMatch(/aria-describedby="[^"]*-rm-off"/);
+    expect(after(off, 'data-testid="team-people-remove-offline"')).toContain("You're offline");
+    expect(tag(off, "team-people-remove-keep")).not.toMatch(/\sdisabled/);
+    // with the connection open there is nothing to say, and Remove can be pressed
+    const on = draw(props({ ui: asking }), true);
+    expect(on).not.toContain('data-testid="team-people-remove-offline"');
+    expect(tag(on, "team-people-remove-yes")).not.toMatch(/\sdisabled/);
+  });
+});
+
+describe("the invite's card (CodeRabbit, 5 Dec 2026)", () => {
+  const ask = { name: "Beam", contact: "beam.baanmali" };
+  const card = (online: boolean) => renderToString(<InviteCard ask={ask} p={props()} online={online} />);
+
+  it("holds Make invite link while the connection is down, with the one reason, though the name and the address are fine", () => {
+    setLang("en");
+    const html = card(false);
+    expect(tag(html, "team-people-make")).toMatch(/aria-disabled="true"/);
+    expect(tag(html, "team-people-make")).toContain("You&#x27;re offline");
+    // cancelling stays possible
+    expect(tag(html, "team-people-form-cancel")).not.toMatch(/aria-disabled|\sdisabled/);
+  });
+
+  it("makes the link when the connection is open and the name and the address are valid", () => {
+    setLang("en");
+    expect(tag(card(true), "team-people-make")).not.toMatch(/aria-disabled/);
+  });
+
+  it("still says what is missing before it says anything else when the connection is open", () => {
+    setLang("en");
+    const html = renderToString(<InviteCard ask={{ name: "", contact: "" }} p={props()} online />);
+    expect(tag(html, "team-people-make")).toMatch(/aria-disabled="true"/);
+    expect(tag(html, "team-people-make")).not.toContain("offline");
   });
 });
 

@@ -66,6 +66,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.removing": "正在移除…",
   "team.members.restored": "{name} 回到团队了。",
   "team.undoFailed": "无法让 {name} 回来。你可以重新添加 {name}。",
+  "team.undoElsewhere": "{name} 是从另一家店铺移除的。请切换回那家店铺，再让 {name} 回来。",
   // 卡片下面的“人员”部分（“邀请别人来帮忙”和“帮手的权限和时间”）
   "team.people": "人员",
   "team.people.saved": "已保存",

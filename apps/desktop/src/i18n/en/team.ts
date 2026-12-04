@@ -65,6 +65,8 @@ export const team = {
   "team.removing": "Removing…",
   "team.members.restored": "{name} is back on the team.",
   "team.undoFailed": "Couldn't bring {name} back. You can add {name} again.",
+  // Undo pressed after another shop was shown: the runtime adds to the shop it shows, so nothing is asked of it (item 327)
+  "team.undoElsewhere": "{name} was removed from another shop. Switch back to that shop to bring {name} back.",
   // the People section under the tiles (the redesign's "Invite a person to help" and "A helper's powers and hours")
   "team.people": "People",
   "team.people.saved": "Saved",

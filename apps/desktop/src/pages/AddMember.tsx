@@ -20,7 +20,7 @@ import { useStore } from "../state/store";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
-import { addsAt, addTeamMember, finalName, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
+import { addsAt, addTeamMember, finalName, focusStart, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
 export { addMemberOffer, type AddMemberOffer } from "./addMemberRules";
 
 export interface AddMemberProps {
@@ -68,11 +68,16 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   // Set at once, where `busy` waits for the next draw: a second press before it is never a second member.
   const adding = useRef(false);
 
-  // Where the focus starts at each step: the first role, the name (or Add, where the name is the runtime's), or the first answer.
+  // Where the focus starts at each step: the first role, the name (or Add, where the name is the runtime's), or the first answer. Each
+  // step has a target of its own, since `useDialogFocus` moves the focus when the target it is given is another one: two steps that
+  // shared one would leave the focus on the page body when the button that was pressed went with its step, as it does where the name
+  // is the runtime's and Next is followed by Connect (addMemberRules.ts `focusStart` is the rule, and is tested for both) (CodeRabbit,
+  // 5 Dec 2026).
   const roleFocus = useRef<HTMLElement | null>(null);
   const nameFocus = useRef<HTMLElement | null>(null);
   const primaryFocus = useRef<HTMLElement | null>(null);
-  const startFocus = step === "role" ? roleFocus : step === "name" && offer.renames ? nameFocus : primaryFocus;
+  const connectFocus = useRef<HTMLElement | null>(null);
+  const startFocus = { role: roleFocus, name: nameFocus, next: primaryFocus, connect: connectFocus }[focusStart(step, offer.renames)];
   const close = () => {
     if (!busy) onClose();
   };
@@ -87,8 +92,10 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   const steps = stepsFor(role);
   const n = steps.indexOf(step) + 1;
   // Why the primary button cannot be pressed: offline, or no name yet, or a name that is not one. It stays reachable by the
-  // keyboard, so the reason is read (the kit's Button).
-  const blocked = offer.why ?? (step === "name" ? (problemText ?? null) : null);
+  // keyboard, so the reason is read (the kit's Button). The name is checked at every step after the role's, since the team can change
+  // while the dialog is open: a name that becomes another member's after the person has moved on would otherwise be added, refused as a
+  // rename, and lost, with nothing said (CodeRabbit, 5 Dec 2026).
+  const blocked = offer.why ?? (step === "role" ? null : (problemText ?? null));
 
   const pick = (r: AddRole) => {
     // Back keeps the choice, and a second role starts from its own name: a name typed for another is not carried over.
@@ -240,6 +247,14 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
           </div>
         )}
 
+        {/* The name field is on the step before, so a name that has become another member's while the dialog stayed open is said here, where
+            Connect and Later are held for it, and Back goes to the field. */}
+        {step === "connect" && problemText && (
+          <div className="am-err" role="alert" data-testid="addm-name-problem">
+            <strong>{problemText}</strong>
+          </div>
+        )}
+
         {failed && (
           <div className="am-err" role="alert" data-testid="addm-error">
             <strong>{failed.text}</strong>
@@ -269,7 +284,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
               <Button kind="secondary" busy={busy} busyLabel={t("addm.adding")} why={blocked ?? undefined} onClick={() => void add(false)} testId="addm-later">
                 {t("addm.connect.later")}
               </Button>
-              <span ref={(el) => void (primaryFocus.current = el?.querySelector("button") ?? null)}>
+              <span ref={(el) => void (connectFocus.current = el?.querySelector("button") ?? null)}>
                 <Button kind="primary" busy={busy} busyLabel={t("addm.adding")} why={blocked ?? undefined} onClick={() => void add(true)} testId="addm-connect">
                   {failed ? t("addm.again") : t("addm.connect.yes")}
                 </Button>

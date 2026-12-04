@@ -8,7 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expectMaxed, isMaxed, openPanel } from "./panel-max";
-import { chatOpen, homeOpen, openHistory, settingsFromMenu } from "./start";
+import { chatOpen, homeOpen, openHistory, settingsFromMenu, startDone } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -122,17 +122,50 @@ test.describe("See the team", () => {
     await expect(page.getByTestId("team-add-tile")).toBeFocused();
     await page.keyboard.press("Home");
     await expect(page.getByTestId("team-kami")).toBeFocused();
-    // Down goes to the tile a row below, which is the same column of the next row where there is one (or stays where there is none)
-    const top = (id: string) => page.getByTestId(id).evaluate((e) => e.getBoundingClientRect().top);
-    const first = await top("team-kami");
-    await page.keyboard.press("ArrowDown");
-    const at = await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid ?? "");
-    if ((await top("team-add-tile")) > first) expect(await top(at)).toBeGreaterThan(first);
-    else expect(at).toBe("team-kami");
     // Enter on a tile opens that member's chat
     await page.getByTestId("team-friren").focus();
     await page.keyboard.press("Enter");
     await chatOpen(page, "friren");
+  });
+
+  test("ArrowDown goes to the tile under the focused one, to the last tile from a column with nothing under it, and stays on the bottom row (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    // A fixed window and a team of five members, so the grid is a shape the assertions can name: the page's grid stops at 800px, which is four
+    // tiles to a row, so the second row is Pim's tile under Kami's and the Add tile under Friren's, with nothing under the other two columns.
+    await page.setViewportSize({ width: 1280, height: 820 });
+    // Pim is on the team in the runtime and on this computer's roster, which is the list the page draws its tiles from
+    await mock("team.add", { member: "pim" });
+    await page.addInitScript(() => localStorage.setItem("manut.roster", JSON.stringify(["kami", "friren", "default", "omh-tui", "pim"])));
+    await openTeam(page);
+    const order =["team-kami", "team-friren", "team-default", "team-omh-tui", "team-pim", "team-add-tile"];
+    await expect.poll(() => tiles(page).evaluateAll((els) => els.map((e) => e.querySelector("[data-tile]")?.getAttribute("data-testid")))).toEqual(order);
+    // the layout is read from the page, so a grid that changed its shape fails here and not as a focus that went somewhere else
+    const at = await Promise.all(order.map((id) => page.getByTestId(id).evaluate((e) => ({ left: Math.round(e.getBoundingClientRect().left), top: Math.round(e.getBoundingClientRect().top) }))));
+    expect(new Set(at.slice(0, 4).map((p) => p.top)).size, "four tiles in the first row").toBe(1);
+    expect(at[4]!.top, "Pim under the first row").toBeGreaterThan(at[0]!.top);
+    expect(at[5]!.top, "the Add tile beside Pim").toBe(at[4]!.top);
+    expect(at[4]!.left, "Pim under Kami").toBe(at[0]!.left);
+    expect(at[5]!.left, "the Add tile under Friren").toBe(at[1]!.left);
+
+    const down = async (from: string, to: string) => {
+      await page.getByTestId(from).focus();
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByTestId(to), `Down from ${from}`).toBeFocused();
+    };
+    // the tile in the same column of the next row
+    await down("team-kami", "team-pim");
+    await down("team-friren", "team-add-tile");
+    // a column with no tile under it: the last tile, which is the short row's end, and not nowhere
+    await down("team-default", "team-add-tile");
+    await down("team-omh-tui", "team-add-tile");
+    // the bottom row has no row under it: the focus stays where it is
+    await down("team-pim", "team-pim");
+    await down("team-add-tile", "team-add-tile");
+    // and Up is the way back: the same column of the row above
+    await page.keyboard.press("ArrowUp");
+    await expect(page.getByTestId("team-friren")).toBeFocused();
+    await page.getByTestId("team-pim").focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(page.getByTestId("team-kami")).toBeFocused();
   });
 
   test("Shift+F10 opens the focused tile's menu, whose first entry has the focus; Escape closes it and gives the focus back", async ({ page }) => {
@@ -357,6 +390,63 @@ test.describe("Add a member", () => {
     await expect(page.getByTestId("team-nam").locator(".tt-name")).toHaveText("Mali");
   });
 
+  test("the focus follows the dialog's steps: to Connect after Next, and to the name again after Back, never to the page behind", async ({ page }) => {
+    // The bridge's runtime renames members, so this is the walk with a name field. Where the name is the runtime's (Connected) the two steps
+    // would start on one target if the rule were not kept, and a browser here cannot be that runtime: addMemberRules.test.ts `focusStart`
+    // holds the rule for both.
+    await openTeam(page);
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-ton").click();
+    await expect(page.getByTestId("addm-name")).toBeFocused();
+    // Next is pressed and goes with its step, and the focus is not left on the page body: the keyboard goes on from the new step's first answer
+    await page.getByTestId("addm-add").click();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "connect");
+    await expect(page.getByTestId("addm-connect")).toBeFocused();
+    // Tab stays inside the dialog from there
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="addm"]'))).toBe(true);
+    // Back goes to the name, which has the focus again
+    await page.getByTestId("addm-back").click();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "name");
+    await expect(page.getByTestId("addm-name")).toBeFocused();
+  });
+
+  test("a name that another member takes while the dialog waits on its last step is said there, holds Connect and Later, and adds nobody (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-ton").click();
+    await page.getByTestId("addm-name").fill("Mali");
+    await page.getByTestId("addm-add").click();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "connect");
+    await expect(page.getByTestId("addm-name-problem")).toHaveCount(0);
+    await expect(page.getByTestId("addm-connect")).not.toHaveAttribute("aria-disabled", "true");
+    // Friren is given that name from somewhere else, and the team here hears of it while the dialog is open
+    await mock("bots.rename", { bot: "friren", name: "Mali" });
+    const taken = "You already have a Mali. Try another name.";
+    await expect(page.getByTestId("addm-name-problem")).toHaveText(taken);
+    await shot(page, "add-3-name-taken");
+    for (const id of ["addm-connect", "addm-later"]) {
+      await expect(page.getByTestId(id)).toHaveAttribute("aria-disabled", "true");
+      await expect(page.getByTestId(id)).toHaveAccessibleDescription(taken);
+    }
+    // a press on either does nothing: nobody is added, with the name or without it
+    await page.getByTestId("addm-later").click({ force: true });
+    await page.getByTestId("addm-connect").click({ force: true });
+    await expect(page.getByTestId("addm")).toBeVisible();
+    expect(await calls("team.add")).toHaveLength(0);
+    // Back goes to the field, which says the same, and another name frees the buttons
+    await page.getByTestId("addm-back").click();
+    await expect(page.getByTestId("addm-name")).toHaveAccessibleDescription(taken);
+    await page.getByTestId("addm-name").fill("Mint");
+    await page.getByTestId("addm-add").click();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "connect");
+    await expect(page.getByTestId("addm-name-problem")).toHaveCount(0);
+    await expect(page.getByTestId("addm-later")).not.toHaveAttribute("aria-disabled", "true");
+    await page.getByTestId("addm-later").click();
+    await expect(page.getByTestId("team-row-ton")).toBeVisible();
+    expect((await calls("team.add")).map((c) => c.params)).toEqual([{ member: "ton" }]);
+  });
+
   test("offline, Add says why and opens nothing", async ({ page }) => {
     await openTeam(page);
     await bridgeGoes();
@@ -484,6 +574,8 @@ test.describe("Pause everyone", () => {
     await expect(page.getByTestId("team-status-friren")).toHaveText("Paused");
     await expect(page.getByTestId("pause-banner")).toHaveCount(0);
     await expect(page.getByTestId("pause-resume")).toHaveCount(0);
+    // and the page does not pretend it read it: it says so above the tiles
+    await expect(page.getByTestId("team-load-error")).toBeVisible();
     // the connection goes and comes back: the team is read again, and now the page and the banner both know
     await bridgeGoes();
     await expect(page.getByTestId("team-offline")).toBeVisible({ timeout: 15_000 });
@@ -491,6 +583,32 @@ test.describe("Pause everyone", () => {
     await expect(page.getByTestId("pause-banner")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("pause-resume")).toBeVisible();
     await expect(page.getByTestId("pause-side")).toBeVisible();
+    await expect(page.getByTestId("team-load-error")).toHaveCount(0);
+  });
+
+  test("a read of the team that the runtime refuses on an open connection is said above the tiles, with Try again, which reads it (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await expect(page.getByTestId("team-load-error")).toHaveCount(0);
+    const before = await reads();
+    await mock("mock.teamRefuse", { which: "team.state", code: "unavailable", message: "Try again in a moment.", times: 2 });
+    await mock("team.pause");
+    await expect.poll(reads).toBeGreaterThanOrEqual(before + 2);
+    const note = page.getByTestId("team-load-error");
+    await expect(note).toBeVisible();
+    await expect(note).toContainText("Couldn't load the team.");
+    await expect(note).toContainText("Your members are still working. Only this page failed.");
+    await shot(page, "read-refused");
+    // the members are the app's own and are still on the page, which is not the empty state of a team that could not be reached at all
+    await expect(tiles(page)).toHaveCount(5);
+    await expect(page.getByTestId("pause-resume")).toHaveCount(0);
+    // Try again asks the runtime once more; the refusal was for two calls, so this one answers, and the page then knows the team is paused
+    const asked = await reads();
+    await page.getByTestId("team-retry").click();
+    await expect.poll(reads).toBeGreaterThan(asked);
+    await expect(note).toHaveCount(0);
+    await expect(page.getByTestId("pause-side")).toBeVisible();
+    // what the page reads is what the banner shows, so Resume is there too
+    await expect(page.getByTestId("pause-banner")).toBeVisible();
   });
 
   test("when the connection comes back the team is read again, by the page and by the banner, and the page is as it was (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
@@ -541,6 +659,8 @@ test.describe("Remove a member", () => {
   });
 
   test("removes through one approval that settles once, says so with Undo, and Undo puts the member back from its template", async ({ page }) => {
+    const modelOf = async (bot: string) => (((await mock("bots.list")).bots as { name: string; model: string }[]).find((b) => b.name === bot) ?? { model: "" }).model;
+    expect(await modelOf("friren")).toBe("Sonnet 5.5");
     await openTeam(page);
     await page.getByTestId("team-more-friren").click();
     await page.getByTestId("team-menu-remove-friren").click();
@@ -561,6 +681,19 @@ test.describe("Remove a member", () => {
     await expect(page.getByTestId("team-row-friren")).toBeVisible();
     await expect(toasts(page).last()).toContainText("Friren is back on the team.");
     expect((await calls("team.add")).map((c) => c.params)).toEqual([{ member: "friren" }]);
+    // the member is the one it was: its own model, and not the lead's that a member made from a template starts on (CodeRabbit, 5 Dec 2026)
+    expect(await modelOf("friren")).toBe("Sonnet 5.5");
+  });
+
+  test("a standalone profile is on the page but not on the team, so its menu has no Remove…, and a member's has (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await page.getByTestId("team-more-omh-tui").click();
+    await expect(page.getByTestId("team-menu-omh-tui")).toBeVisible();
+    await expect(page.getByTestId("team-menu-remove-omh-tui")).toHaveCount(0);
+    await expect(page.getByTestId("team-menu-omh-tui").getByRole("menuitem").filter({ hasText: "Remove" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.getByTestId("team-more-friren").click();
+    await expect(page.getByTestId("team-menu-remove-friren")).toBeVisible();
   });
 
   test("a removal the runtime refuses says why under the page and leaves the member where they were", async ({ page }) => {
@@ -579,6 +712,9 @@ test.describe("when the team cannot be read", () => {
     await mock("mock.team", { on: false });
     await openTeam(page);
     await expect(tiles(page)).toHaveCount(5);
+    // a runtime with no team ops says the same on every try, so the page offers no Try again that could not mend it (CodeRabbit, 5 Dec 2026)
+    await expect(page.getByTestId("team-load-error")).toHaveCount(0);
+    await expect(page.getByTestId("team-retry")).toHaveCount(0);
     await page.getByTestId("pause-open").click();
     await expect(page.getByTestId("pause-error")).toBeVisible();
     await page.getByTestId("team-add-open").click();
@@ -587,5 +723,89 @@ test.describe("when the team cannot be read", () => {
     // and a member's menu has no Remove: the runtime does not let the owner choose the team
     await page.getByTestId("team-more-friren").click();
     await expect(page.getByTestId("team-menu-remove-friren")).toHaveCount(0);
+  });
+});
+
+// A person with two shops of their own. The team ops name no shop: the runtime acts on the one it shows, so every team the app holds (the
+// banner's, the page's, the one an Undo adds a member back to) is one shop's, and is never carried to the other (CodeRabbit, 5 Dec 2026).
+test.describe("two shops of one owner", () => {
+  const MALI = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const DOK = { id: "pilot:b", name: "Ran Dok", owner: "Fon", role: "owner" };
+  /** The switcher as a person uses it: the workspace's name, then the other shop. */
+  async function switchTo(page: Page, name: string) {
+    await page.getByTestId("shop-switch").click();
+    await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: name }).click();
+    await expect(page.getByTestId("shop-switch")).toContainText(name);
+  }
+  /** The app, started in Baan Mali with its whole start done, so a switch is not racing it. */
+  async function openApp(page: Page) {
+    await page.goto("/");
+    await chatOpen(page);
+    await startDone(page);
+  }
+  test.beforeEach(async () => {
+    await mock("mock.shops", { shops: [MALI, DOK], current: MALI.id });
+  });
+  // A worker's bridge outlives this file: a spec that starts with no shops would find the person at these two.
+  test.afterAll(async () => {
+    await mock("mock.reset");
+  });
+
+  test("the banner is the shop shown's: one shop's pause is not drawn over the other, and comes back with its shop", async ({ page }) => {
+    // Baan Mali is paused and Ran Dok is not, and the pause holds routines alone, which flags no member: nothing the app already knew changes
+    // with the switch, so only a read of the shop that is shown can say which banner is true
+    await mock("mock.team", { on: true, holds: "routines", shops: { [MALI.id]: { paused: true }, [DOK.id]: { paused: false } } });
+    await openApp(page);
+    const banner = page.getByTestId("pause-banner");
+    await expect(banner).toBeVisible();
+    await switchTo(page, DOK.name);
+    await expect(banner).toHaveCount(0);
+    await switchTo(page, MALI.name);
+    await expect(banner).toBeVisible();
+    await expect(page.getByTestId("pause-banner-resume")).toBeVisible();
+  });
+
+  test("a Resume in one shop does not resume the other: its banner is there when the switcher shows it, and the shop that was resumed stays resumed", async ({ page }) => {
+    await mock("mock.team", { on: true, holds: "routines", shops: { [MALI.id]: { paused: true }, [DOK.id]: { paused: true } } });
+    await openApp(page);
+    const banner = page.getByTestId("pause-banner");
+    await expect(banner).toBeVisible();
+    await page.getByTestId("pause-banner-resume").click();
+    await expect(banner).toHaveCount(0);
+    await switchTo(page, DOK.name);
+    await expect(banner).toBeVisible();
+    await switchTo(page, MALI.name);
+    await expect(banner).toHaveCount(0);
+    // the one Resume went to the runtime while it showed Baan Mali
+    expect(await calls("team.resume")).toHaveLength(1);
+  });
+
+  test("My team draws the pause of the shop shown, and reads the other's when the switcher shows it", async ({ page }) => {
+    await mock("mock.team", { on: true, holds: "routines", shops: { [MALI.id]: { paused: true }, [DOK.id]: { paused: false } } });
+    await openTeam(page);
+    await expect(page.getByTestId("pause-side")).toBeVisible();
+    await expect(page.getByTestId("pause-open")).toHaveCount(0);
+    await switchTo(page, DOK.name);
+    await page.getByTestId("menu-team").click();
+    await expect(page.getByTestId("page-team")).toBeVisible();
+    await expect(page.getByTestId("team-row-friren")).toBeVisible();
+    await expect(page.getByTestId("pause-side")).toHaveCount(0);
+    await expect(page.getByTestId("pause-open")).toBeVisible();
+  });
+
+  test("Undo for a removal made in one shop is not carried out in the other: a toast says so and nobody is added", async ({ page }) => {
+    await openTeam(page);
+    await startDone(page);
+    await page.getByTestId("team-more-friren").click();
+    await page.getByTestId("team-menu-remove-friren").click();
+    await page.getByTestId("team-remove-confirm").click();
+    const removed = toasts(page).filter({ hasText: "Friren was removed from the team." });
+    await expect(removed).toHaveCount(1);
+    // the person moves to their other shop before the 8 seconds are up, and the toast is still there, as a toast outlives its page
+    await switchTo(page, DOK.name);
+    await removed.getByRole("button", { name: "Undo" }).click();
+    await expect(toasts(page).filter({ hasText: "Friren was removed from another shop. Switch back to that shop to bring Friren back." })).toHaveCount(1);
+    expect(await calls("team.add")).toHaveLength(0);
+    expect(await calls("team.remove")).toHaveLength(1);
   });
 });
