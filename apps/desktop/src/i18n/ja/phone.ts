@@ -1,0 +1,34 @@
+import type { phone as en } from "../en/phone";
+
+export const phone: Record<keyof typeof en, string> = {
+  // The iPhone app's frame (item 330): the same meaning as the English, for when the app follows the phone's language.
+  // the top bar and the drawer
+  "phone.menu": "メニュー",
+  "phone.closeMenu": "メニューを閉じる",
+  "phone.newChat": "新しいチャット",
+  "phone.manut": "Manut",
+  "phone.needsYou": "対応が必要",
+  "phone.needsYouCount": "対応が必要、{count} 件待ち",
+  "phone.more": "その他",
+  "phone.today": "今日",
+  "phone.yesterday": "昨日",
+  "phone.earlier": "それ以前",
+  "phone.onMachine": "{machine} 上",
+  "phone.practice": "練習",
+  // Manut's page
+  "phone.morning": "おはようございます",
+  "phone.afternoon": "こんにちは",
+  "phone.evening": "こんばんは",
+  "phone.waitingOne": "1 件があなたを待っています。",
+  "phone.waitingMany": "{count} 件があなたを待っています。",
+  "phone.allClear": "対応が必要なものはありません",
+  "phone.allClearBody": "チームが何かをする前に確認するときは、ここに表示されます。",
+  "phone.recent": "最近のチャット",
+  // the chat
+  "phone.boxLocked": "メッセージは Mac から送ってください。この電話では見ることと答えることができます。",
+  "phone.showAll": "すべて表示",
+  "phone.showLess": "折りたたむ",
+  "phone.backOnline": "オンラインに戻りました。",
+  // the approval's sheet
+  "phone.answerLater": "あとで答える",
+};

@@ -105,6 +105,7 @@ import { paste } from "./zh/paste";
 import { pause } from "./zh/pause";
 import { peer } from "./zh/peer";
 import { people } from "./zh/people";
+import { phone } from "./zh/phone";
 import { pl } from "./zh/pl";
 import { plan } from "./zh/plan";
 import { plans } from "./zh/plans";
@@ -290,6 +291,7 @@ export const zh: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
