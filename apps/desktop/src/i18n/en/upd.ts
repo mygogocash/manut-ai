@@ -21,4 +21,6 @@ export const upd = {
   "upd.offline": "You’re on {version}. Updates need a connection.",
   "upd.offlineBare": "Updates need a connection.",
   "upd.checkFailed": "Couldn’t check for updates. Will try again later.",
+  // said after the person's name by a screen reader when the quiet dot is there: "Fon, Settings, update ready" (the flow's Updates)
+  "upd.dotName": "update ready",
 };

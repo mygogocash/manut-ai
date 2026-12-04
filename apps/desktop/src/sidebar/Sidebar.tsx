@@ -51,6 +51,7 @@ import { DiskChip } from "./DiskChip";
 import { ModeLine } from "./ModeLine";
 import { ShopSwitcher } from "./ShopSwitcher";
 import { UpdateButton } from "./UpdateButton";
+import { UpdateDot } from "./UpdateDot";
 import { satangText } from "../pages/job";
 import { setSideHidden, useSide } from "./sideState";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
@@ -312,6 +313,7 @@ export function SideMenu({
               </span>
             )}
             <span className="vh">, {t("nav.settings")}</span>
+            <UpdateDot />
           </button>
           {shops && <ShopSwitcher list={shops.list} current={shops.current} onSwitch={shops.onSwitch} />}
         </div>

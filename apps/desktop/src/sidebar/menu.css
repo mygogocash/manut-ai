@@ -257,6 +257,15 @@
   color: var(--aui-muted);
   font-size: var(--fs-11);
 }
+/* The quiet dot for an update that is ready (UpdateDot.tsx): the accent, small, still. It never moves or blinks, so it holds for a person
+   who asked for less motion, and it is not the only sign: a screen reader is told "update ready" after the name. */
+.sb .acct-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--rad-pill);
+  background: var(--accent);
+}
 .sb .acct-switch {
   flex: none;
   margin-left: 0;

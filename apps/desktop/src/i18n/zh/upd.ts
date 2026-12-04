@@ -22,4 +22,5 @@ export const upd: Record<keyof typeof en, string> = {
   "upd.offline": "你正在使用 {version}。更新需要网络连接。",
   "upd.offlineBare": "更新需要网络连接。",
   "upd.checkFailed": "无法检查更新。稍后会再试。",
+  "upd.dotName": "更新已就绪",
 };

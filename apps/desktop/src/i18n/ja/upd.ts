@@ -22,4 +22,5 @@ export const upd: Record<keyof typeof en, string> = {
   "upd.offline": "バージョン {version} をお使いです。アップデートには接続が必要です。",
   "upd.offlineBare": "アップデートには接続が必要です。",
   "upd.checkFailed": "アップデートを確認できませんでした。あとでもう一度試します。",
+  "upd.dotName": "アップデートの準備ができました",
 };
