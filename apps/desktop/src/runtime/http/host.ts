@@ -519,6 +519,8 @@ export class HttpHost {
     if (!left.length) return;
     this.feeds?.drop(left.map((l) => l.shop));
     const was = this.snapshot;
+    // when the shop shown is one the person left, another is shown instead, and a file held at it is dropped as at a switch
+    if (left.some((l) => l.shop === (was?.viewing ?? this.viewing))) this.chat.dropFiles();
     for (const { shop, departure } of left) {
       const row = partOf(was, shop)?.shop ?? listed.find((r) => r.id === shop) ?? { id: shop, name: "", owner: "", role: "helper" as const };
       this.departed = [{ shop: row, departure }, ...this.departed.filter((d) => d.shop.id !== shop)];
@@ -970,6 +972,8 @@ export class HttpHost {
     if (p.template !== null && !isShopTemplateId(p.template)) throw new OpError("unknown_template", t("make.fail.unknown_template"));
     const made = await this.shopSessions.make({ name, ownerName, template: p.template });
     if (made.kind === "made") {
+      // the made shop is shown from now on, so a file held at the shop shown until now never goes to its chat
+      this.chat.dropFiles();
       this.viewing = made.shop.id;
       await this.refresh().catch(() => undefined);
       return { shop: made.shop, ...(made.teamWaits ? { teamWaits: true as const } : {}) };

@@ -1022,6 +1022,34 @@ describe("a text file to Buddy (item 238d)", () => {
     expect(await refusal(req("chat.send", { bot: "buddy", text: "Late", files: [d.id] }))).toMatchObject({ code: "file_gone" });
   });
 
+  it("drops a held file when the shop shown changes by making a shop or by the shown shop's place ending, and keeps it when making is refused", async () => {
+    const { api, shops, host, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const made = shopToken("pilot:made-1", "owner", 9);
+    let refuse = true;
+    api.on("POST", "/v1/shops/new", (call): FakeAnswer => {
+      if (refuse) return { status: 400, json: { error: "invalid_name" } };
+      const body = call.body as { name: string; ownerName: string; template: string | null };
+      shops.list.push({ id: "pilot:made-1", name: body.name, ownerName: body.ownerName, role: "owner" });
+      shops.tokens.set(made, { shop: "pilot:made-1", role: "owner" });
+      return { status: 201, json: { shop: { id: "pilot:made-1", name: body.name, ownerName: body.ownerName, template: body.template }, role: "owner", account: { id: "acc-9" }, session: { accessToken: made, expiresAt: new Date(NOW + 86_400_000).toISOString() } } };
+    });
+    const params = { name: "New shop", ownerName: "Dao", template: null };
+    const first = await attach(req, "a.txt", "one");
+    await refusal(req("shops.make", params));
+    // a refused creation changes nothing shown, so the file stays held
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Still", files: [first.id] }))).not.toMatchObject({ code: "file_gone" });
+    refuse = false;
+    const second = await attach(req, "b.txt", "two");
+    await req("shops.make", params);
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Made", files: [second.id] }))).toMatchObject({ code: "file_gone" });
+    // the shown shop's place ending shows another shop, which never gets the file either
+    await req("chat.open", { bot: "buddy" });
+    const third = await attach(req, "c.txt", "three");
+    (host as unknown as { depart(left: { shop: string; departure: { why: string; at: null } }[]): void }).depart([{ shop: "pilot:made-1", departure: { why: "removed", at: null } }]);
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Gone", files: [third.id] }))).toMatchObject({ code: "file_gone" });
+  });
+
   it("says the API's refusals of a file in the person's words", async () => {
     for (const [answer, code, words] of [
       [{ status: 409, json: { error: "files_full", maxFiles: 10 } }, "files_full", () => t("rt.chat.filesFull", { max: 10 })],
