@@ -1130,6 +1130,43 @@ describe("the API client, for a shop's routines and team", () => {
     await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
   });
 
+  it("reports a read that was taken back after its headers came, while its body was still on its way, as a request that got no answer too", async () => {
+    const controller = new AbortController();
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      // The headers are in and the body is not: as the browser's does, the body errors with an AbortError when the signal is aborted
+      // then, so `json()` rejects with it.
+      fetch: async (_input, init) =>
+        new Response(
+          new ReadableStream({
+            start(body) {
+              init?.signal?.addEventListener("abort", () => body.error(new DOMException("The operation was aborted.", "AbortError")));
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const usage = api.getModelUsage("t1", undefined, { signal: controller.signal });
+    const routines = api.getRoutines("t1", { signal: controller.signal });
+    // Both calls have their headers and are waiting for the rest.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+    await expect(usage).rejects.toMatchObject({ status: 0, code: "network" });
+    await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
+  });
+
+  it("still calls an answer that is not JSON the API failing, when the read was not taken back", async () => {
+    const controller = new AbortController();
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      fetch: async () => new Response("<html>bad gateway</html>", { status: 200, headers: { "content-type": "text/html" } }),
+    });
+    await expect(api.getRoutines("t1", { signal: controller.signal })).rejects.toMatchObject({ status: 200, code: "bad_response" });
+    await expect(api.getModelUsage("t1", undefined, { signal: controller.signal })).rejects.toMatchObject({ status: 200, code: "bad_response" });
+  });
+
   it("refuses every routine route with no key and sends nothing", async () => {
     const { api, fetch } = harnessOf(null);
     await expect(everyRoutineRoute(api)).rejects.toMatchObject({ code: "operator_key_missing" });

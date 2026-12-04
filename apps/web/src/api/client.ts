@@ -164,7 +164,9 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     try {
       return (await response.json()) as T;
     } catch {
-      throw new ApiError(response.status, "bad_response");
+      // A read that is taken back while its body is still on its way fails here, with the status of the answer whose headers had come. It
+      // got no answer, as one taken back before its headers did (`send`), and it is not the API sending something that is not JSON.
+      throw req.signal?.aborted ? new ApiError(0, "network") : new ApiError(response.status, "bad_response");
     }
   }
 
