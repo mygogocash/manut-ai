@@ -270,3 +270,7 @@ request's rules (`open-pr.sh`, the check in `finish-item.sh`, `delete-merged.sh`
 up (tools checked, the clone, the lead's worktree, one worktree per item in flight, the helper accounts' folders).
 The scripts the lead kept in `/tmp/lead-cc` until then are here now: `claude-resume.sh`, `merge-disjoint.sh`,
 `merge-queue.sh`, `day-scheduler.py` and `watch-helpers.sh`; that document says what each does.
+The other lead session's queue of 3 Dec is here too: `pipeline-q.sh` (merges in turn, re-merging alpha into each entry
+whose run went stale; `LEAD_WORKTREE` is the worktree it merges in, the lead's by default), `q-add.sh` (adds an entry
+while it runs), `pr-state.sh`, `resolve.sh`, `cr-events2.sh` (CodeRabbit's events on a pull request) and
+`watch-done.sh`; `docs/handoff.md`, "The other lead session's state at the move", says how it was run.
