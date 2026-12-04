@@ -391,5 +391,6 @@ describe("how an ask's action is drawn", () => {
     expect(actClass("On shop.example, type the name Mali", true)).toBe("act whole quote");
     expect(actClass("rm -rf build && pnpm test", false)).toBe("act");
     expect(isQuote("git commit -m fix", false)).toBe(false);
+    expect(actClass("printf 'Status: \"ok\"'", false)).toBe("act");
   });
 });

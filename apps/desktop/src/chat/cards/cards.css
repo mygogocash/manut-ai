@@ -18,13 +18,13 @@
   border-radius: var(--rad-lg);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.5;
 }
 /* What it asks, as the kit's .big: the one line that says what follows. */
 .card-title {
   color: var(--ink);
-  font-size: 17px;
+  font-size: var(--fs-17);
   line-height: 1.4;
   font-weight: 500;
   word-break: keep-all;
@@ -34,7 +34,7 @@
 .card-who,
 .card-shop {
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
 /* A command that cannot be undone says so in the kit's red tag (.tag.err): red is what cannot be undone. Only this tag
@@ -48,7 +48,7 @@
   border-radius: var(--rad-pill);
   background: var(--errbg);
   color: var(--aui-danger);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -70,7 +70,7 @@
   border-radius: var(--rad-lg);
   background: var(--soft);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.6;
   color: var(--ink);
   white-space: pre-wrap;
@@ -124,7 +124,7 @@
 }
 /* plan mode's plan: rendered as an answer is, in the kit's quiet panel, in its own scroll; the card keeps its width */
 .card-plan {
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.55;
   color: var(--ink);
   background: var(--soft);
@@ -142,13 +142,13 @@
 .card-plan h2,
 .card-plan h3,
 .card-plan h4 {
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 600;
 }
 /* The folder the command runs in, whole: a long path wraps rather than hiding its end behind a hover. */
 .card-cwd {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
   overflow-wrap: anywhere;
 }
@@ -172,7 +172,7 @@
   border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -218,7 +218,7 @@
   border-radius: var(--rad);
   border: 1px solid var(--line-strong);
   background: var(--aui-surface);
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--ink);
   outline: 0;
 }
@@ -233,13 +233,13 @@
 }
 /* why an answer did not go: red is what did not go */
 .card-err {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-danger);
 }
 /* an ask shown from a kept read, one this version cannot answer, or one only the owner may decide: it says why, quietly
    (it is not a failure) */
 .card-note {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 /* collapsed: one quiet line; an Allow's tick is the green of done */
@@ -247,7 +247,7 @@
   color: var(--aui-muted);
 }
 .card-line .line-ic {
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .card-line.ok .line-ic {
   color: var(--aui-success);
@@ -265,7 +265,7 @@
 }
 .card-keys {
   margin-left: 4px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   opacity: 0;
@@ -292,7 +292,7 @@
 }
 .iv-text {
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -305,13 +305,13 @@
   border-radius: var(--rad-sm);
   background: var(--aui-subtle);
   color: var(--aui-muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   vertical-align: 1px;
 }
 .iv-hint {
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* one choice per row, numbered, full width; long text wraps inside the card */
 .iv-chips {
@@ -338,7 +338,7 @@
   min-height: 40px;
   padding: 9px 12px;
   border-radius: var(--rad);
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 400;
   line-height: 1.45;
   text-align: left;
@@ -354,7 +354,7 @@
   flex: none;
   min-width: 12px;
   color: var(--aui-muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 20px;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -379,7 +379,7 @@
 }
 .iv-desc {
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 400;
 }
 /* "Recommended": the kit's quiet .tag, on the hover grey so it reads on a row in both themes */
@@ -389,7 +389,7 @@
   border-radius: var(--rad-pill);
   background: var(--hov);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -416,7 +416,7 @@
   box-shadow: inset 0 0 0 1.5px var(--line-strong);
   display: inline-grid;
   place-items: center;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1;
 }
 .iv-chip.on .iv-box {
@@ -429,7 +429,7 @@
   flex: none;
 }
 .iv-count {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--muted);
 }
 
@@ -486,12 +486,12 @@
   min-width: 0;
 }
 .th-route .th-route-l {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .th-route .th-route-text {
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -506,7 +506,7 @@
   background: var(--soft);
 }
 .card-passed-h {
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
 }
