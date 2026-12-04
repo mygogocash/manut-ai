@@ -199,6 +199,11 @@ fn sweep_tmp(dir: &Path) {
 pub fn write_record(home: &Path, account: &str, record: &Value, now: f64) -> Result<bool, String> {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let file = record_path(home, account).ok_or("bad account")?;
+    // A session still running for an account that was removed must not bring its meter back: only the default account
+    // has no folder, so an added account whose folder is gone is refused (a later `add` may reuse the id).
+    if account != "default" && !home.join(".manut").join("accounts").join("claude").join(account).is_dir() {
+        return Err("account removed".into());
+    }
     let dir = file.parent().ok_or("no folder")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     sweep_tmp(dir);
@@ -589,6 +594,7 @@ mod tests {
     #[test]
     fn an_account_s_meter_is_its_own_record_in_the_page_s_shape() {
         let home = tmp("meter");
+        std::fs::create_dir_all(home.join(".manut/accounts/claude/work")).unwrap();
         assert_eq!(meter(&home, "default", 1000.0), None);
         let ev = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
             "seven_day": {"utilization": 0.2, "resetsAt": 5000, "status": "allowed"},
@@ -660,6 +666,8 @@ mod tests {
     #[test]
     fn the_record_is_replaced_whole_only_under_manut_usage_and_old_temporaries_go() {
         let home = tmp("write");
+        std::fs::create_dir_all(home.join(".manut/accounts/claude/work")).unwrap();
+        std::fs::create_dir_all(home.join(".manut/accounts/claude/chatonly")).unwrap();
         let r = |at: f64, pct: f64| json!({"at": at, "windows": {"seven_day": {"used_percent": pct, "resets_at": 1795420800.0}}, "status": "allowed", "source": "chat"});
         assert!(write_record(&home, "default", &r(1.0, 6.0), 0.0).unwrap());
         assert!(write_record(&home, "work", &r(2.0, 9.0), 0.0).unwrap());
@@ -686,6 +694,9 @@ mod tests {
         for bad in ["", "../x", "Work", "a/b", "..", "default/.."] {
             assert!(write_record(&home, bad, &r(1.0, 1.0), 0.0).is_err(), "{bad:?}");
         }
+        // a removed account (no folder) cannot get its meter back from a session that is still writing
+        assert_eq!(write_record(&home, "gone", &r(1.0, 1.0), 0.0), Err("account removed".to_string()));
+        assert!(!record_path(&home, "gone").unwrap().exists());
         // a chat line that is not a rate_limit_event writes nothing
         record_chat_line(&home, "chatonly", r#"{"type":"assistant","message":{}}"#);
         assert!(!dir.join("chatonly.json").exists());
@@ -910,6 +921,7 @@ mod tests {
         for d in [&home, &config, &project] {
             std::fs::create_dir_all(d).unwrap();
         }
+        std::fs::create_dir_all(home.join(".manut/accounts/claude/work")).unwrap();
         let input = json!({"workspace": {"project_dir": project}, "rate_limits": {"seven_day": {"used_percentage": 6, "resets_at": 4102444800u64}}}).to_string() + "\n";
         // no status line of their own: nothing printed, but the record is written
         assert_eq!(relay(input.as_bytes(), &home, Some("default"), &config, None, None), (Vec::new(), 0));
