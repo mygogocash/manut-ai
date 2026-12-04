@@ -330,7 +330,9 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove");
 
-  expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal").map(c => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, title: "How were sales today?" }]]);
+  // the question shows at once and opens its approval as it shows (removeAsk.ts `ask`), so the request is waited for, not read
+  // the moment the card is drawn
+  await expect.poll(async () => (await calls(page)).filter(c => c.path === "/v1/chat/threads/removal").map(c => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, title: "How were sales today?" }]]);
   expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision")).toEqual([]);
   expect(await removals(page)).toEqual([]);
   // Cancel, Escape and a press outside each settle no, and the conversation stays open.
