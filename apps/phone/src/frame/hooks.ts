@@ -1,7 +1,7 @@
 // The frame's small hooks: whether the screen is a tablet's, how much of it the keyboard covers, one finger's swipe, the
 // clock the page's times are read against, and the note that a Mac is back.
 import type { Machines } from "@manut/machine-client";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { swipeOf } from "./model";
 
 /** How often the page's times ("Today", "5 minutes ago") are read again while nothing else changes. */
@@ -82,9 +82,16 @@ type Swipe = NonNullable<ReturnType<typeof swipeOf>>;
 /** One finger's drag that starts on an element, read when it lifts: `onSwipe` hears what it was (model.ts `swipeOf`). `from`
  *  may refuse a drag by where it starts. Pointer events carry a touch on iOS and a mouse in the tests' browsers alike.
  *  The lift is heard on the window, wherever it lands: capturing the pointer instead would send a tap's click to the
- *  element that captured it, not to the row tapped. A drag the browser takes for a scroll is cancelled, and is no swipe. */
+ *  element that captured it, not to the row tapped. A drag the browser takes for a scroll is cancelled, and is no swipe.
+ *  What the element says by then is what hears it, not what it said at the touch: a sheet that an answer made busy while a
+ *  finger held its handle must refuse that finger's lift. */
 export function useSwipe(onSwipe: (swipe: Swipe) => void, from: (x: number, y: number) => boolean = () => true) {
   const end = useRef<(() => void) | null>(null);
+  const latest = useRef(onSwipe);
+  // In a layout effect, so no lift falls between a draw and the passive effects that follow it.
+  useLayoutEffect(() => {
+    latest.current = onSwipe;
+  });
   useEffect(() => () => end.current?.(), []);
   return {
     onPointerDown(e: ReactPointerEvent<HTMLElement>) {
@@ -96,7 +103,7 @@ export function useSwipe(onSwipe: (swipe: Swipe) => void, from: (x: number, y: n
         if (lift.pointerId !== id) return;
         stop();
         const swipe = swipeOf(x, y, lift.clientX, lift.clientY);
-        if (swipe) onSwipe(swipe);
+        if (swipe) latest.current(swipe);
       };
       const cancel = (gone: PointerEvent) => {
         if (gone.pointerId === id) stop();

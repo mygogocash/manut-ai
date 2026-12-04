@@ -235,6 +235,15 @@ describe("while an answer is on its way", () => {
     expect(close).not.toHaveBeenCalled();
   });
 
+  it("is not closed by a drag on the handle that began before the answer did: the guard is read at the lift, not at the touch", () => {
+    const { close, remote, view } = show();
+    fireEvent.pointerDown(screen.getByTestId("phone-sheet-grab"), { pointerId: 5, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    // Another input pressed Allow once while the finger held the handle, so the sheet drew again, busy.
+    view.rerender(<AskSheet m={m} words={f} ask={ask()} state={{ busy: "allow", note: null, confirm: null }} remote={remote} live close={close} />);
+    fireEvent.pointerUp(window, { pointerId: 5, pointerType: "touch", clientX: 102, clientY: 200 });
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("is not busy when nothing is on its way", () => {
     show();
     expect(sheet().getAttribute("aria-busy")).toBeNull();

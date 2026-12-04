@@ -225,6 +225,18 @@ describe("a swipe", () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 
+  it("is heard by what the element says when the finger lifts, not by what it said when the finger went down", () => {
+    const before = vi.fn(), after = vi.fn();
+    const { rerender } = render(<Pad onSwipe={before} />);
+    down(10, 300);
+    // The element drew again with new state behind its callback while the finger was down (a sheet an answer made busy).
+    rerender(<Pad onSwipe={after} />);
+    lift(200, 300);
+    expect(before).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(after).toHaveBeenCalledWith("open");
+  });
+
   it("does not take a click away from what was tapped: only the window hears the finger lift", () => {
     const clicked = vi.fn();
     render(
