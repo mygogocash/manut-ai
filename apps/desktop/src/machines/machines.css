@@ -407,6 +407,32 @@
   max-height: 60vh;
   overflow-y: auto;
 }
+/* Item 165's editor for a remote lane's file (item 278i): its frame as lanepane.css draws it, which this sheet does not load. */
+.mcs-edit .lf-cm {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+/* One unsaved draft in the list under the files: its path and "Not saved on ..." on one line, apart, then its note and buttons. */
+.mcs-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.mcs-draft-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.mcs-conflict {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
 .mcs-file img {
   display: block;
   /* Its own size, never stretched across the column: a small picture blown up only blurs. */
