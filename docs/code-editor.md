@@ -1828,6 +1828,14 @@ session closed.
   the frame loads, whatever the CSP says, and it also keeps anything from taking the window to another site. It cannot tell the
   frame from the window, so it lets both load loopback pages and the app's own pages: the sandbox keeps the frame from moving the
   window, and the CSP keeps the app's pages out of the frame.
+- **The window told from the frame (item 269).** On macOS each of the two app windows also gets a hook in front of wry's as its
+  webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
+  `on_webview_ready`). It reads WebKit's navigation action, which names the frame a navigation is for, and asks
+  `app_window_may_load_for`: the window loads only the app's own pages, `about:blank` and, in a debug build, the dev server that
+  serves them (its origin as Tauri's config names it at run time); a frame loads only `about:blank`, `about:srcdoc` and loopback
+  pages by `loopback_url`'s rule with any path, never the app's own pages nor, in a debug build, the dev server's origin. It cancels
+  what that refuses and hands the rest to wry's delegate, which still asks the one rule above, so a navigation goes ahead only when
+  both allow it. On Linux and Windows the hook is not put in place and wry's hook alone judges, as before.
 - **No way into the app.** Tauri (2.12.5) puts its scripts, the invoke key among them, in the main frame only on macOS and Linux
   (WKWebView's and WebKitGTK's main-frame user scripts), so the frame has no `__TAURI_INTERNALS__`. It can still reach wry's `ipc`
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
@@ -1853,10 +1861,12 @@ session closed.
 
 The tests: `previewFrame.test.ts` (the shared table, which address is framed and why not, the sandbox's tokens, the CSP),
 `LanePane.test.tsx` (the frame in each state, Reload, the words why, the four languages), `previewHost.test.ts` (the mock's address,
-the stubbed shell, and that only a plain browser reads it), `preview.rs` (the shared table, and what the app's window may load),
-and lib.rs's tests: every command the page may call, and twelve plugin commands, sent through Tauri's own check from a preview's
-origin are refused and none runs, in Tauri's mock runtime with the app's own capabilities (`tauri`'s `test` feature, for tests
-only), and the window's hook refuses another site in the main window and leaves the outpost's to its own.
+the stubbed shell, and that only a plain browser reads it), `preview.rs` (the shared table, what the app's window may load, and
+what the window and a frame each may load, never more than the one rule lets through), and lib.rs's tests: every command the page
+may call, and twelve plugin commands, sent through Tauri's own check from a preview's origin are refused and none runs, in Tauri's
+mock runtime with the app's own capabilities (`tauri`'s `test` feature, for tests only), the window's hook refuses another site in
+the main window and leaves the outpost's to its own, and the frame hook's decision tells the window from its frames. That the
+delegate is really asked with the frame is not tested in a test: the mock runtime has no WKWebView (see the item 269 pull request).
 
 ### Where a lane works
 
@@ -3596,8 +3606,8 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   would be listed as a command; and so might a helper a shell's startup file leaves running (not seen yet).
 - The preview of a lane, past its second slice: Windows (an environment list of its own and the package manager's `.cmd` shim,
   and for the page in the pane, a frame that does not hold Tauri's scripts, which WebView2 puts in every frame); the page in the
-  pane at `[::1]` (no CSP source names it); the shell's hook telling the frame from the window, so the window could load only the
-  app's own pages and the frame only loopback ones (on macOS the outpost's delegate in front of wry's shows how); a
+  pane at `[::1]` (no CSP source names it); on Linux, the shell's hook telling the frame from the window (macOS has it since item
+  269; WebKitGTK's own decide-policy signal would be the way); a
   preview from the Code page's lane row, where only the session view has one; the owner's own secrets once a vault exists
   (`previewSecrets` already takes them as `added`); an address read from the ports a preview listens on when it prints none; a
   preview kept through a reload or a restart of the app (every one stops); and a lane that runs in its own terminal, which has no

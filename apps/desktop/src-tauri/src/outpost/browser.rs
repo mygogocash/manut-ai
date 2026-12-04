@@ -11,8 +11,9 @@
 //!   is never part of any script WebKit keeps.
 //! - **Staying on the step's origins.** The guard (origin.rs) is the window's navigation hook. Pop-ups are refused,
 //!   nothing is downloaded (with no download handler wry cancels every download), and the web inspector is off.
-//! - **The page told from its frames.** wry's hook is told only a navigation's address. On macOS a hook of the outpost's
-//!   own is put in front of wry's as the WKWebView's navigation delegate (`hook` below): it reads the navigation
+//! - **The page told from its frames.** wry's hook is told only a navigation's address. On macOS a hook is put in front
+//!   of wry's as the WKWebView's navigation delegate (`crate::frame_hook`, lifted out of here in item 269 so the app's
+//!   own windows use it too): it reads the navigation
 //!   action's target frame, so the guard knows whether the page or one of its frames was refused, cancels what the guard
 //!   refuses, and hands everything else to wry's delegate unchanged, which then asks wry's hook as before. If it could not
 //!   be put in place, wry's hook alone judges, and every refusal counts as the page's.
@@ -97,15 +98,19 @@ impl WebviewBrowser {
 
 /// Puts the hook that knows frames in front of wry's (macOS only; elsewhere wry's hook alone judges).
 fn tell_frames_apart(window: &WebviewWindow, guard: Arc<Guard>) {
-    #[cfg(target_os = "macos")]
-    {
-        // SAFETY: Tauri runs the closure on the main thread, with the window's WKWebView alive for the call.
-        let _ = window.with_webview(move |webview| unsafe { hook::install(webview.inner(), guard) });
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (window, guard);
-    }
+    crate::frame_hook::install(window.as_ref(), outpost_decide(guard));
+}
+
+/// The outpost's guard as the frame hook asks it: an address that could not be read is refused, and noted for what it
+/// was for, as every refusal is.
+fn outpost_decide(guard: Arc<Guard>) -> crate::frame_hook::Decide {
+    Arc::new(move |url: Option<&Url>, navigating| match url {
+        Some(url) => guard.decide_for(url, navigating),
+        None => {
+            guard.refuse(navigating);
+            false
+        }
+    })
 }
 
 impl Browser for WebviewBrowser {
@@ -313,178 +318,6 @@ mod mac {
     pub unsafe fn stop_loading(webview: *mut c_void) {
         if !webview.is_null() {
             unsafe { (*(webview as *const WKWebView)).stopLoading() }
-        }
-    }
-}
-
-/// The hook that knows frames (macOS). WebKit asks the WKWebView's navigation delegate about every navigation, with a
-/// navigation action that names the frame it is for, and wry's delegate passes only the address on to wry's hook. This
-/// puts a delegate of the outpost's own in that place: it asks the guard with the frame, cancels what the guard refuses,
-/// and hands everything else, and every other message wry's delegate takes, to wry's delegate as it came.
-///
-/// It lives as long as the webview: the webview's delegate property does not keep what it names, so the hook is kept on
-/// the WKWebView itself (an associated object), and it holds wry's delegate weakly, so neither keeps the other, or the
-/// webview, alive. wry keeps its own delegate for as long as the webview lives; should it be gone, nothing is let through.
-#[cfg(target_os = "macos")]
-mod hook {
-    use super::super::origin::{Guard, Navigating};
-    use block2::DynBlock;
-    use objc2::rc::{Retained, Weak};
-    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-    use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
-    use objc2_web_kit::{
-        WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-        WKNavigationResponsePolicy, WKWebView,
-    };
-    use std::ffi::c_void;
-    use std::sync::Arc;
-    use tauri::Url;
-
-    pub struct Ivars {
-        guard: Arc<Guard>,
-        wry: Weak<ProtocolObject<dyn WKNavigationDelegate>>,
-    }
-
-    define_class!(
-        // SAFETY: NSObject has no subclassing requirements, and the hook does not implement Drop.
-        #[unsafe(super(NSObject))]
-        #[thread_kind = MainThreadOnly]
-        #[ivars = Ivars]
-        struct Hook;
-
-        // SAFETY: NSObjectProtocol has no safety requirements.
-        unsafe impl NSObjectProtocol for Hook {}
-
-        // SAFETY: each method's signature is the protocol's, as wry's delegate declares it, and each handler is called
-        // exactly once, by the hook or by wry's delegate.
-        unsafe impl WKNavigationDelegate for Hook {
-            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
-            fn decide(&self, webview: &WKWebView, action: &WKNavigationAction, handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
-                // SAFETY: WebKit hands the method a live navigation action.
-                let (address, navigating) = unsafe { what(action) };
-                let guard = &self.ivars().guard;
-                let allowed = match address.as_deref().map(Url::parse) {
-                    Some(Ok(url)) => guard.decide_for(&url, navigating),
-                    _ => {
-                        guard.refuse(navigating);
-                        false
-                    }
-                };
-                match self.wry(sel!(webView:decidePolicyForNavigationAction:decisionHandler:)) {
-                    // SAFETY: wry's delegate takes this message (just asked), with what WebKit handed the hook.
-                    Some(wry) if allowed => unsafe { wry.webView_decidePolicyForNavigationAction_decisionHandler(webview, action, handler) },
-                    _ => handler.call((WKNavigationActionPolicy::Cancel,)),
-                }
-            }
-
-            #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
-            fn respond(&self, webview: &WKWebView, response: &WKNavigationResponse, handler: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
-                match self.wry(sel!(webView:decidePolicyForNavigationResponse:decisionHandler:)) {
-                    // SAFETY: as above.
-                    Some(wry) => unsafe { wry.webView_decidePolicyForNavigationResponse_decisionHandler(webview, response, handler) },
-                    None => handler.call((WKNavigationResponsePolicy::Cancel,)),
-                }
-            }
-
-            #[unsafe(method(webView:didCommitNavigation:))]
-            fn committed(&self, webview: &WKWebView, navigation: Option<&WKNavigation>) {
-                if let Some(wry) = self.wry(sel!(webView:didCommitNavigation:)) {
-                    // SAFETY: as above.
-                    unsafe { wry.webView_didCommitNavigation(webview, navigation) }
-                }
-            }
-
-            #[unsafe(method(webView:didFinishNavigation:))]
-            fn finished(&self, webview: &WKWebView, navigation: Option<&WKNavigation>) {
-                if let Some(wry) = self.wry(sel!(webView:didFinishNavigation:)) {
-                    // SAFETY: as above.
-                    unsafe { wry.webView_didFinishNavigation(webview, navigation) }
-                }
-            }
-
-            #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
-            fn action_download(&self, webview: &WKWebView, action: &WKNavigationAction, download: &WKDownload) {
-                if let Some(wry) = self.wry(sel!(webView:navigationAction:didBecomeDownload:)) {
-                    // SAFETY: as above.
-                    unsafe { wry.webView_navigationAction_didBecomeDownload(webview, action, download) }
-                }
-            }
-
-            #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
-            fn response_download(&self, webview: &WKWebView, response: &WKNavigationResponse, download: &WKDownload) {
-                if let Some(wry) = self.wry(sel!(webView:navigationResponse:didBecomeDownload:)) {
-                    // SAFETY: as above.
-                    unsafe { wry.webView_navigationResponse_didBecomeDownload(webview, response, download) }
-                }
-            }
-
-            #[unsafe(method(webViewWebContentProcessDidTerminate:))]
-            fn terminated(&self, webview: &WKWebView) {
-                if let Some(wry) = self.wry(sel!(webViewWebContentProcessDidTerminate:)) {
-                    // SAFETY: as above.
-                    unsafe { wry.webViewWebContentProcessDidTerminate(webview) }
-                }
-            }
-        }
-    );
-
-    impl Hook {
-        fn new(mtm: MainThreadMarker, guard: Arc<Guard>, wry: &ProtocolObject<dyn WKNavigationDelegate>) -> Retained<Self> {
-            let this = mtm.alloc::<Hook>().set_ivars(Ivars { guard, wry: Weak::new(wry) });
-            // SAFETY: NSObject's init, on a hook whose ivars are set.
-            unsafe { msg_send![super(this), init] }
-        }
-
-        /// wry's delegate, while it is there and takes `selector`.
-        fn wry(&self, selector: Sel) -> Option<Retained<ProtocolObject<dyn WKNavigationDelegate>>> {
-            self.ivars().wry.load().filter(|wry| wry.respondsToSelector(selector))
-        }
-    }
-
-    /// The address a navigation is for, and whether it is for the page or one of its frames. A navigation with no
-    /// target frame would open a new window, which counts as the page.
-    ///
-    /// SAFETY: `action` is a live navigation action, as WebKit hands one to the delegate.
-    unsafe fn what(action: &WKNavigationAction) -> (Option<String>, Navigating) {
-        // SAFETY: the caller's promise.
-        let navigating = match unsafe { action.targetFrame() } {
-            // SAFETY: a frame info WebKit answered.
-            Some(frame) if !unsafe { frame.isMainFrame() } => Navigating::Frame,
-            _ => Navigating::Page,
-        };
-        // SAFETY: the caller's promise.
-        let request = unsafe { action.request() };
-        (request.URL().and_then(|url| url.absoluteString()).map(|address| address.to_string()), navigating)
-    }
-
-    /// Where the hook is kept on its webview: the address of this byte, which nothing else uses.
-    static KEY: u8 = 0;
-
-    /// Puts a hook in front of the navigation delegate wry gave `webview`, once per webview.
-    ///
-    /// SAFETY: on the main thread, with `webview` a live WKWebView (Tauri's `PlatformWebview::inner`).
-    pub unsafe fn install(webview: *mut c_void, guard: Arc<Guard>) {
-        let (Some(mtm), false) = (MainThreadMarker::new(), webview.is_null()) else {
-            return;
-        };
-        // SAFETY: the caller's promise.
-        let view: &WKWebView = unsafe { &*(webview as *const WKWebView) };
-        let key = &KEY as *const u8 as *const c_void;
-        let object = webview as *mut AnyObject;
-        // SAFETY: a live object, and a key only this module uses. A second hook would only stand in front of the first.
-        if !unsafe { objc2::ffi::objc_getAssociatedObject(object, key) }.is_null() {
-            return;
-        }
-        // SAFETY: on the main thread, with a live webview.
-        let Some(wry) = (unsafe { view.navigationDelegate() }) else {
-            return;
-        };
-        let hook = Hook::new(mtm, guard, &wry);
-        // SAFETY: the webview keeps the hook (retained) for as long as it lives, and then names it as its delegate.
-        unsafe {
-            objc2::ffi::objc_setAssociatedObject(object, key, Retained::as_ptr(&hook) as *mut AnyObject,
-                objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*hook)));
         }
     }
 }
