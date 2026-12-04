@@ -122,9 +122,8 @@ describe("a turn that waits on an ask", () => {
   });
 
   it("never lets the cards' own file depend on the view, so no view can hide an ask", () => {
-    const here = new URL(".", import.meta.url).pathname;
     for (const file of ["../cards/Cards.slot.tsx", "../cards/ThreadNotes.tsx"]) {
-      const src = readFileSync(here + file, "utf8");
+      const src = readFileSync(new URL(file, import.meta.url), "utf8");
       expect(src, file).not.toMatch(/codeView|ownerLane|viewChoice/);
     }
   });
