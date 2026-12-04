@@ -1,0 +1,141 @@
+/* The Code room (item 328; docs/design/redesign/flows/code.md): the switch between its two views in the page's top bar, Kit's work as
+   cards in the Simple view, and the room's own states (its two loading cards and its offline line). Drawn with the approved tokens the
+   desktop already names (src/theme/tokens.css, the --aui-* and short names packages/ui-kit keeps), so the room follows when item 321
+   brings their new values. Rows, tags, bands and the buttons' own look are the menu pages' (menuPages.css, home.css); only the room's
+   own pieces are here. */
+
+/* The switch: a two-option radio group, top right ("Choose your view"). The chosen view is the surface with a hairline; hover fills
+   the other, as the flow draws it. */
+.mpage .room-view {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+}
+.mpage .room-view-o {
+  position: relative;
+  min-height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--rad-pill);
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.4;
+}
+/* the press area reaches past the 28px pill to the 44px the design asks of every control */
+.mpage .room-view-o::after {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}
+.mpage .room-view-o:hover {
+  background: var(--hov);
+  color: var(--ink);
+}
+.mpage .room-view-o[aria-checked="true"] {
+  border-color: var(--line);
+  background: var(--aui-surface);
+  color: var(--ink);
+}
+.mpage .room-view-o:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+
+/* Kit's work as cards, two or more across as the column allows, one on a narrow window. */
+.kitp .room-cards {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.kitp .room-card-in {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.kitp .room-card-t {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* a lane whose turn ended while the person was elsewhere (item 167b): weight 600, the brand's one emphasis, and no colour of its own */
+.kitp .room-card-t.unread {
+  font-weight: 600;
+}
+.kitp .room-card .tag {
+  white-space: normal;
+}
+/* the thin bar under Building: the share of the agent's own todo list that is done, in the colour of work in progress */
+.kitp .room-bar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  overflow: hidden;
+}
+.kitp .room-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--aui-blue);
+}
+.kitp .room-card-line {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.kitp .room-card-req {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  line-height: 1.4;
+}
+.kitp .room-card .btn {
+  margin-top: auto;
+}
+/* a settled lane is quiet, as its row in the Lanes band is */
+.kitp .room-card.settled {
+  opacity: 0.7;
+}
+
+/* Loading: two cards in the shape of what is coming, in the Motion board's Loading shimmer (motion.css .mo-loading). */
+.mpage .room-skel {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.mpage .room-skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.mpage .room-skel-card .skel {
+  width: var(--w, 60%);
+  height: 12px;
+}
+
+/* Offline: a line that lasts, at the top of the column, in the ground of something you should know (the design system's Banner). */
+.mpage .room-offline {
+  border-color: transparent;
+  background: var(--warnbg);
+  color: var(--ink);
+}
