@@ -105,6 +105,7 @@ import { paste } from "./ja/paste";
 import { pause } from "./ja/pause";
 import { peer } from "./ja/peer";
 import { people } from "./ja/people";
+import { phone } from "./ja/phone";
 import { pl } from "./ja/pl";
 import { plan } from "./ja/plan";
 import { plans } from "./ja/plans";
@@ -291,6 +292,7 @@ export const ja: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
