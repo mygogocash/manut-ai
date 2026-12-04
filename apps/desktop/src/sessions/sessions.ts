@@ -35,7 +35,7 @@ import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./t
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
-import { foldJournal, olderThan } from "./journalFold";
+import { foldJournal, newerThan, olderThan } from "./journalFold";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type OutboxEffect, type PastChat, type SessionHost } from "./host";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
 import { answerInCore, LOCAL_OWNER } from "./coreAnswer";
@@ -1129,7 +1129,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  (`session_core/journal.rs`), folded by the store's own reducer on a chat of its own (`journalFold.ts`); what goes above is
    *  messages only, through `chat.older`, so nothing automatic runs. Ids keep the `r-` of a restored message, which a new run of the
    *  agent never gives. A host with no journal, a read that fails, or a journal with nothing older changes nothing. */
-  const fillFromJournal = async (id: string) => {
+  const fillFromJournal = async (id: string, tail = false) => {
     if (!host.journalRead) return;
     const got = await host.journalRead(id).catch(() => null);
     const key = keys.get(id);
@@ -1139,6 +1139,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const held = chat.messages.map((m) => m.id.replace(/^(r-)+/, ""));
     const older = olderThan(foldJournal(got.entries), held);
     if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
+    // Only where no live chat will bring the rest: what the agent kept after the snapshot was saved goes at the end, or the row
+    // stays paused with an incomplete conversation.
+    if (tail) {
+      const newer = newerThan(foldJournal(got.entries), held);
+      if (newer.length) store().dispatch({ type: "chat.newer", bot: key, messages: newer.map((m) => ({ ...m, id: `r-${m.id}` })) });
+    }
   };
 
   /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
@@ -2835,7 +2841,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
         chatNotContinuing(id);
         // its history then comes from the journal, as for any chat the app started again (item 217)
-        void fillFromJournal(id);
+        void fillFromJournal(id, true);
         await closeKept(id);
       }));
     });

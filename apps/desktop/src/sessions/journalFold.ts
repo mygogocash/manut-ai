@@ -48,3 +48,13 @@ export function olderThan(folded: readonly FoldedMsg[], held: readonly string[])
   const first = folded.findIndex((m) => have.has(m.id));
   return first < 0 ? [...folded] : folded.slice(0, first);
 }
+
+/** The folded messages that belong below `held`: every message after the last one the chat holds. Used only where a chat could not
+ *  be taken up live, so an answer the agent kept in the journal after the snapshot was saved still shows. With none in common
+ *  nothing is below, since `olderThan` already put all of it above. */
+export function newerThan(folded: readonly FoldedMsg[], held: readonly string[]): FoldedMsg[] {
+  const have = new Set(held);
+  let last = -1;
+  folded.forEach((m, i) => { if (have.has(m.id)) last = i; });
+  return last < 0 ? [] : folded.slice(last + 1);
+}

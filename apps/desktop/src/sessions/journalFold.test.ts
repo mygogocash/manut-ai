@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
-import { foldJournal, olderThan } from "./journalFold";
+import { foldJournal, newerThan, olderThan } from "./journalFold";
 import type { Entry } from "./journalProtocol.gen";
 
 type Replay = { name: string; agent: string; events: Record<string, unknown>[] };
@@ -73,5 +73,19 @@ describe("a journal folded into a chat", () => {
     expect(olderThan(folded, ["c", "d"]).map((m) => m.id)).toEqual(["a", "b"]);
     expect(olderThan(folded, ["a", "b", "c", "d"])).toEqual([]);
     expect(olderThan(folded, []).map((m) => m.id)).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("newerThan", () => {
+  it("gives what comes after the last message a chat shows, and nothing when none is shared", () => {
+    const folded = foldJournal(entries([
+      { event: "user.message", id: "a", text: "1" },
+      { event: "message", id: "b", text: "2" },
+      { event: "user.message", id: "c", text: "3" },
+      { event: "message", id: "d", text: "4" },
+    ]));
+    expect(newerThan(folded, ["a", "b", "c"]).map((m) => m.id)).toEqual(["d"]);
+    expect(newerThan(folded, ["a", "b", "c", "d"])).toEqual([]);
+    expect(newerThan(folded, [])).toEqual([]);
   });
 });
