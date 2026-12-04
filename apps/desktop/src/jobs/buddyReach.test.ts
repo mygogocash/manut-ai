@@ -52,7 +52,7 @@ async function rig(approvals: Record<string, unknown[]> = {}, opts: { learn?: bo
       buddy.next = null;
       return { text: said, stopReason: "end_turn" };
     }
-    return { text: `Buddy's answer to: ${text.split("\n")[0]}`, stopReason: "end_turn" };
+    return { text: `Manut's answer to: ${text.split("\n")[0]}`, stopReason: "end_turn" };
   };
   let reach: BuddyReach | null = null;
   const store = createStore(
@@ -112,8 +112,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Buddy's list on Connected (item 102l-3)", () => {
-  it("is offered to the owner in Buddy's main chat and each conversation; not where the person helps, and not off Connected", async () => {
+describe("Manut's list on Connected (item 102l-3)", () => {
+  it("is offered to the owner in Manut's main chat and each conversation; not where the person helps, and not off Connected", async () => {
     const r = await rig();
     const prices = await r.conversation("Price list for March");
     expect(r.reach.offered("buddy")).toBe(true);
@@ -146,7 +146,7 @@ describe("Buddy's list on Connected (item 102l-3)", () => {
     expect(r.reach.rows(key, "").map((x) => x.title)).toEqual([]);
   });
 
-  it("tells Buddy its list with each message as a note of its own beside the owner's words, and nothing of it is kept in the words or the name", async () => {
+  it("tells Manut its list with each message as a note of its own beside the owner's words, and nothing of it is kept in the words or the name", async () => {
     const r = await rig();
     const prices = await r.conversation("Price list for March");
     r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
@@ -166,7 +166,7 @@ describe("Buddy's list on Connected (item 102l-3)", () => {
     expect(r.store.getState().threads.buddy.find((x) => x.thread === made.id)?.title).toBe("Which prices changed?");
     expect(r.chat().items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Which prices changed?"]);
     const back = { messages: await r.store.actions.readThread("buddy", made.id) };
-    expect(back.messages.map((m) => m.text)).toEqual(["Which prices changed?", "Buddy's answer to: Which prices changed?"]);
+    expect(back.messages.map((m) => m.text)).toEqual(["Which prices changed?", "Manut's answer to: Which prices changed?"]);
     // with nothing listed, nothing goes with a message
     r.reach.remove("buddy", 1);
     await r.say("And today?");
@@ -201,14 +201,14 @@ describe("a read (R10 on Connected)", () => {
       await r.say(`Read ${name}`);
       // only the owner's own message went
       expect(r.posts()).toHaveLength(posted + 1);
-      expect(r.lines().at(-1)).toBe(`Buddy asked to read “${name}”, which is not on the list of conversations it may reach. Nothing was read.`);
+      expect(r.lines().at(-1)).toBe(`Manut asked to read “${name}”, which is not on the list of conversations it may reach. Nothing was read.`);
     }
     expect(r.calls).toEqual([]);
     expect(reads()).toBe(readsBefore);
     expect(r.cards()).toEqual([]);
   });
 
-  it("shows item 97's text on its card and posts nothing until Let Buddy read; then exactly that text, once, to the asking chat", async () => {
+  it("shows item 97's text on its card and posts nothing until Let Manut read; then exactly that text, once, to the asking chat", async () => {
     const r = await rig();
     const prices = await r.conversation("Price list for March");
     r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
@@ -218,7 +218,7 @@ describe("a read (R10 on Connected)", () => {
     expect(card.ask.kind).toBe("read");
     const text = card.ask.kind === "read" ? card.ask.text : "";
     expect(text).toContain("Price list for March");
-    expect(text).toContain("Buddy's answer to: Price list for March");
+    expect(text).toContain("Manut's answer to: Price list for March");
     // the block is never in the bubble: the card stands for it
     expect(r.chat().items.filter((i) => i.kind === "assistant").map((i) => (i as { text: string }).text)).toEqual(["I will look at the price list."]);
     // the card is the only thing that happened: nothing more was posted, however long it waits
@@ -243,7 +243,7 @@ describe("a read (R10 on Connected)", () => {
     expect(r.posts()).toHaveLength(posted + 1);
   });
 
-  it("No reads nothing into Buddy, and a card the next message moved past is taken back", async () => {
+  it("No reads nothing into Manut, and a card the next message moved past is taken back", async () => {
     const r = await rig();
     const prices = await r.conversation("Price list for March");
     r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
@@ -307,7 +307,7 @@ describe("a message sent on (R10 on Connected)", () => {
     expect(await r.reach.answer("buddy", card.id, true)).toEqual({ ok: true });
     await vi.advanceTimersByTimeAsync(120_000);
     expect(r.api.to("POST", CHAT_MESSAGES_PATH)).toHaveLength(tries + 1);
-    expect(r.cards()[1]).toMatchObject({ done: "yes", error: expect.stringContaining("Buddy takes at most 60 messages an hour") });
+    expect(r.cards()[1]).toMatchObject({ done: "yes", error: expect.stringContaining("Manut takes at most 60 messages an hour") });
   });
 
   it("names the asking chat on the wire as the bubble's mark names it, masked, on one line and with no quote, however the chat was titled", async () => {
@@ -439,7 +439,7 @@ describe("what a press checks first", () => {
     expect(r.reach.listOf("buddy")).toEqual([]);
   });
 
-  it("a block Buddy writes with a key outside its own, or a second block, is refused whole with a line and no card", async () => {
+  it("a block Manut writes with a key outside its own, or a second block, is refused whole with a line and no card", async () => {
     const r = await rig();
     const prices = await r.conversation("Price list for March");
     r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
@@ -452,7 +452,7 @@ describe("what a press checks first", () => {
     expect(r.cards()).toEqual([]);
   });
 
-  it("with nothing listed, a block is Buddy's own words and no card shows", async () => {
+  it("with nothing listed, a block is Manut's own words and no card shows", async () => {
     const r = await rig();
     await r.say("Hello");
     r.shops.chatAnswer = () => ({ text: block("read", { chat: "1" }), stopReason: "end_turn" });
@@ -473,7 +473,7 @@ describe("nothing on disk", () => {
     await settle();
     await vi.advanceTimersByTimeAsync(61_000);
     const kept = JSON.stringify(await keptPlain(r.disk));
-    for (const word of ["Somchai", "Price list", "Buddy's answer", BUDDY_NOTE_HEAD, chatId(1)]) expect(kept, word).not.toContain(word);
+    for (const word of ["Somchai", "Price list", "Manut's answer", BUDDY_NOTE_HEAD, chatId(1)]) expect(kept, word).not.toContain(word);
     expect(OWNER_A).toBeTruthy();
   });
 
@@ -500,7 +500,7 @@ describe("nothing on disk", () => {
       await r.say("What did we say about prices?");
       const read = r.cards()[0];
       const content = read.ask.kind === "read" ? read.ask.text : "";
-      expect(content).toContain("Buddy's answer to: Price list for March");
+      expect(content).toContain("Manut's answer to: Price list for March");
       expect(await r.reach.answer("buddy", read.id, true)).toEqual({ ok: true });
       await settle();
       expect(rows("buddy").at(-1)).toMatchObject({ text: content, posted: true });
@@ -525,7 +525,7 @@ describe("nothing on disk", () => {
       const typed = ["Price list for March", "What did we say about prices?", "Ask the price list", "Can we plan a sale?"];
       expect(typedByTheOwner()).toEqual(typed);
       expect((JSON.parse(saved.get(HISTORY_KEY) ?? "[]") as { text: string }[]).map((e) => e.text)).toEqual(typed);
-      for (const word of ["Please check the March prices", "Songkran sale", "Buddy's answer"]) expect(saved.get(HISTORY_KEY), word).not.toContain(word);
+      for (const word of ["Please check the March prices", "Songkran sale", "Manut's answer"]) expect(saved.get(HISTORY_KEY), word).not.toContain(word);
     } finally {
       delete (globalThis as { localStorage?: unknown }).localStorage;
       reloadPromptLog();
