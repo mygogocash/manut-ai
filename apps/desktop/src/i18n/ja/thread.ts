@@ -44,6 +44,6 @@ export const thread: Record<keyof typeof en, string> = {
   // the question before a conversation is deleted for good (item 102l-6)
   "thread.chatRemoveTitle": "このチャットを削除しますか?",
   "thread.chatRemoveName": "“{title}”",
-  "thread.chatRemoveBody": "This deletes every message in it for good. It cannot be taken back.",
+  "thread.chatRemoveBody": "このチャットのメッセージはすべて完全に削除され、元に戻せません。",
   "thread.chatRemoveYes": "チャットを削除",
 };

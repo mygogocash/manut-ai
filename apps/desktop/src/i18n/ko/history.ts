@@ -4,8 +4,8 @@ export const history: Record<keyof typeof en, string> = {
   "history.find": "기록 검색",
   "history.findPh": "제목과 최근 메시지 검색",
   "history.emptyTitle": "아직 기록이 없어요",
-  "history.emptyText": "Buddy와 팀의 채팅가 최신순으로 여기에 표시돼요.",
-  "history.none": "“{q}”와 맞는 채팅가 없어요",
+  "history.emptyText": "Buddy와 팀의 채팅이 최신순으로 여기에 표시돼요.",
+  "history.none": "“{q}”와 맞는 채팅이 없어요",
   // where a job's page and the activity log are opened from
   "history.kind.job": "작업",
   "history.show": "표시",

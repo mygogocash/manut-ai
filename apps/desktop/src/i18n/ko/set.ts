@@ -31,7 +31,7 @@ export const set: Record<keyof typeof en, string> = {
   "set.changeInChat": "채팅에서 바꾸기",
   "set.work": "작업",
   "set.mainChat": "메인 채팅",
-  "set.mainChatHint": "팀원마다 채팅은 하나예요. 다른 곳의 대화는 여기서 읽기만 해요",
+  "set.mainChatHint": "팀원마다 채팅은 하나예요. 다른 곳의 채팅은 여기서 읽기만 해요",
   "set.messages1": "메시지 1개",
   "set.messages": "메시지 {n}개",
   "set.routines": "루틴",
@@ -68,7 +68,7 @@ export const set: Record<keyof typeof en, string> = {
   "set.addToList": "목록에 추가",
   "set.inList": "목록에 있음",
   "set.notifyErrors": "오류도 알림",
-  "set.notifyErrorsHint": "끄면 오류로 끝난 턴은 대화에 표시만 해요",
+  "set.notifyErrorsHint": "끄면 오류로 끝난 턴은 채팅에 표시만 해요",
   "set.worktrees": "Worktrees",
   // Settings › Source control (item 75): git, gh and glab, each with its version and who is signed in (SourceControlPage.tsx)
   "set.source": "소스 제어",

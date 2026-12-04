@@ -11,7 +11,7 @@ export const box: Record<keyof typeof en, string> = {
   "box.folderLine": "文件夹：{path}",
   "box.folderFailed": "无法选择文件夹 · {error}",
   "box.approval": "审批",
-  "box.appliesChat": "应用于此对话",
+  "box.appliesChat": "应用于此聊天",
   "box.modelsLater": "{agent} 启动后会列出它的模型。先发送一条消息，再在这里选择。",
   "box.noModels": "还没有能回答的编程代理，所以没有可选的模型。",
   "box.hint.ask": "在更改、发送或运行任何内容之前先问你",

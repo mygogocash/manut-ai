@@ -79,14 +79,32 @@ describe("the everyday words in the other languages", () => {
 });
 
 describe("the retired words in ja, ko and zh", () => {
-  // bot, thread and teammate in each language's own words (the Chinese had three words for thread).
-  const RETIRED = { ja: /ボット|スレッド/, ko: /봇|스레드/, zh: /机器人|线程|消息列|话题|队友/ } as const;
+  // bot, thread, teammate and conversation in each language's own words (the Chinese had three words for thread).
+  const RETIRED = { ja: /ボット|スレッド|会話/, ko: /봇|스레드|대화/, zh: /机器人|线程|消息列|话题|队友|对话/ } as const;
 
   it("are gone from every everyday key", async () => {
     const { DICT } = await import("./index");
     for (const l of ["ja", "ko", "zh"] as const) {
       const hits = everyday.filter(([key]) => RETIRED[l].test(DICT[l][key as keyof (typeof DICT)[typeof l]] ?? "")).map(([key]) => `${l} ${key}`);
       expect(hits).toEqual([]);
+    }
+  });
+});
+
+describe("review fixes on the other languages (item 308)", () => {
+  it("writes Korean particles that agree with chat, which ends in a consonant", async () => {
+    const { DICT } = await import("./index");
+    const bad = Object.entries(DICT.ko).filter(([, v]) => /채팅(로|가|를|예요)/.test(v)).map(([k]) => k);
+    expect(bad).toEqual([]);
+  });
+
+  it("translates the permanent-deletion warning and gives watch errors a next step in every language", async () => {
+    const { DICT } = await import("./index");
+    for (const l of ["ja", "ko", "zh"] as const) expect(DICT[l]["thread.chatRemoveBody"], l).not.toBe(en["thread.chatRemoveBody"]);
+    expect(en["watch.why.scope"]).toContain("Ask the team member");
+    expect(en["watch.why.noToken"]).toContain("Ask the team member");
+    for (const l of ["ja", "ko", "zh"] as const) {
+      for (const k of ["watch.why.scope", "watch.why.noToken"] as const) expect(DICT[l][k].length, `${l} ${k}`).toBeGreaterThan(DICT[l][k].split(/[。.]/)[0].length + 3);
     }
   });
 });

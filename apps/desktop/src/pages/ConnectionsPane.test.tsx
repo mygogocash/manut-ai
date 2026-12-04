@@ -347,7 +347,7 @@ describe("renaming and removing, step by step", () => {
     expect(vault(outpostsSaid)).not.toContain("Renamed to Counter Mac.");
     const vaultSaid = props({ ui: { ...CONN_START, at: "vault", error: "That sign-in is no longer saved. Add it again to use it." } });
     expect(vault(vaultSaid)).toContain('role="alert"');
-    expect(outposts(vaultSaid)).not.toContain("no longer in the vault");
+    expect(outposts(vaultSaid)).not.toContain("That sign-in is no longer saved");
   });
 
   it("lets nothing new be asked while a change is on its way", () => {

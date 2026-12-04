@@ -68,7 +68,7 @@ export const set: Record<keyof typeof en, string> = {
   "set.addToList": "添加到列表",
   "set.inList": "已在列表",
   "set.notifyErrors": "出错时也通知",
-  "set.notifyErrorsHint": "关闭时，以错误结束的回合只在对话上标记。",
+  "set.notifyErrorsHint": "关闭时，以错误结束的回合只在聊天上标记。",
   "set.worktrees": "Worktrees",
   // Settings › Source control (item 75): git, gh and glab, each with its version and who is signed in (SourceControlPage.tsx)
   "set.source": "源代码管理",
