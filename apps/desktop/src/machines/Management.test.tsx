@@ -112,3 +112,10 @@ it("names the simulator tools a machine has, and says unknown for a machine that
   expect(renderToString(<MachineTelemetry info={none} lastSeen={1} live />)).toMatch(/Phone simulator tools: None/i);
   expect(renderToString(<MachineTelemetry info={info} lastSeen={1} live />)).toMatch(/Phone simulator tools: Not reported/);
 });
+
+it("adds each tool's version when the machine names one, and the plain name when it does not (item 277b)", () => {
+  const withVersions: MachineInfo = { ...info, status: { ...info.status, tools: { ios: true, android: true, versions: { xcode: "16.2", emulator: "35.4.9" } } } };
+  expect(renderToString(<MachineTelemetry info={withVersions} lastSeen={1} live />)).toContain("Phone simulator tools: Xcode 16.2, Android Studio (emulator 35.4.9)");
+  const partly: MachineInfo = { ...info, status: { ...info.status, tools: { ios: true, android: true, versions: { xcode: "16.2" } } } };
+  expect(renderToString(<MachineTelemetry info={partly} lastSeen={1} live />)).toContain("Phone simulator tools: Xcode 16.2, Android Studio<");
+});

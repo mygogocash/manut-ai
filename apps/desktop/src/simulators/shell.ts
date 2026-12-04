@@ -8,7 +8,7 @@
 // caps (`validateRaster`).
 //
 // In a plain browser (dev, e2e) with `window.__manutSimulators` set, that object stands in for the shell.
-import { PREVIEW_MAX_BYTES, SIM_ID, readSimListing, simTextRefusal, simTypable, validateRaster, type SimDevice, type SimListing, type SimPlatform, type SimPower, type SimTool } from "@manut/machine-client";
+import { PREVIEW_MAX_BYTES, SIM_ID, readSimListing, readToolVersions, type ToolVersions, simTextRefusal, simTypable, validateRaster, type SimDevice, type SimListing, type SimPlatform, type SimPower, type SimTool } from "@manut/machine-client";
 import { fromBase64Url } from "@manut/remote-channel";
 import { inTauri } from "../lib/tauri";
 
@@ -24,6 +24,8 @@ export type SimInput = { kind: "click"; x: number; y: number } | { kind: "text";
 /** What the band and the phone's view host need of the shell. */
 export interface SimulatorShell {
   found(): Promise<Found>;
+  /** The tools' versions from their own files, plain numbers only (item 277b); nothing when none can be read. */
+  versions(): Promise<ToolVersions | undefined>;
   list(): Promise<Listing>;
   start(id: string): Promise<void>;
   stop(id: string): Promise<void>;
@@ -84,6 +86,7 @@ export function simulatorShell(): SimulatorShell | null {
     };
     return {
       found: async () => readFound(await call("found")),
+      versions: async () => readToolVersions(await call("versions")),
       list: async () => readListing(await call("list")),
       start: async (id) => { await call("start", id); },
       stop: async (id) => { await call("stop", id); },
@@ -101,6 +104,7 @@ export function simulatorShell(): SimulatorShell | null {
   };
   return {
     found: async () => readFound(await invoke("simulators_found")),
+    versions: async () => readToolVersions(await invoke("simulators_versions")),
     list: async () => readListing(await invoke("simulators_list")),
     start: (id) => invoke("simulators_start", { id }),
     stop: (id) => invoke("simulators_stop", { id }),

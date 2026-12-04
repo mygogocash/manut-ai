@@ -323,6 +323,8 @@ export const machines = {
   "machines.sims.tools": "Phone simulator tools: {tools}",
   "machines.sims.tool.ios": "Xcode",
   "machines.sims.tool.android": "Android Studio",
+  "machines.sims.version.ios": "Xcode {version}",
+  "machines.sims.version.android": "Android Studio (emulator {version})",
   "machines.touch.view_open": "view a preview on {machine}",
   "machines.touch.view_input": "control a preview on {machine}",
   // A remote lane's files, read only (item 278h, Files.tsx)

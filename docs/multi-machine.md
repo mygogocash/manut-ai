@@ -1622,8 +1622,7 @@ Pushes ("A machine needs you", with no content) are 78d's, unchanged except for 
 **Item 110, phone simulators.** Built on 2 Dec 2026: `docs/phone-simulators.md`. The shell runs `simctl`, the emulator and
 adb by their full paths (never `xcrun`), a simulator's screen reaches a client as 108g's pictures through `view_open` with
 `simulator`, Take control works on an Android device only (`simctl` has no tap), `sim_list` and `sim_power` join the table,
-and erasing stays on the machine. Built in item 277: the machine's `status` names its tools (`tools`, two booleans) and the desktop client shows a machine's simulators. Not built of what follows: the tools' versions and the freest rule's
-filter. The design as written before it:
+and erasing stays on the machine. Built in item 277: the machine's `status` names its tools (`tools`, two booleans) and the desktop client shows a machine's simulators. Built in item 277b: the tools' versions (`status.tools.versions`, read from Xcode's `version.plist` and the SDK's `source.properties`, plain numbers only) and the freest rule's filter (`pickMachine`'s `needs`, which leaves out a machine that did not say it has the tools). Not built of what follows: nothing that asks for a simulator yet (item 109). The design as written before it:
 
 A simulator runs on a machine with Xcode, or Android's tools: the machine's `status` adds
 which tools it has (names and versions only), and the freest rule gains that filter. Its screen reaches the client by

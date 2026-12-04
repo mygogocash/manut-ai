@@ -20,7 +20,20 @@ export interface MachineStatus {
   pairing?: { phase: string; link?: string; expiresAt?: number };
   /** Which phone simulator tools the machine has (item 277): Xcode's for an iPhone, Android Studio's for Android. Names only, no
    *  versions or paths. A machine built before it says nothing, which is read as unknown and never as "has none". */
-  tools?: { ios: boolean; android: boolean };
+  tools?: { ios: boolean; android: boolean; versions?: ToolVersions };
+}
+/** The versions of the phone simulator tools (item 277b): Xcode's, and the Android SDK's emulator and platform-tools. Each is dot
+ *  separated numbers only, since it reaches another machine's screen; one that is anything else is left out. */
+export interface ToolVersions { xcode?: string; emulator?: string; platformTools?: string }
+const VERSION = /^\d{1,9}(\.\d{1,9}){0,3}$/;
+/** Reads versions from anything, keeping only the three names and only plain numbers. A bad one costs that version, never the status:
+ *  it is shown to the person and nothing decides on it. Undefined when none is left. */
+export function readToolVersions(raw: unknown): ToolVersions | undefined {
+  const r = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  if (!r) return undefined;
+  const out: ToolVersions = {};
+  for (const k of ["xcode", "emulator", "platformTools"] as const) { const v = r[k]; if (typeof v === "string" && v.length <= 24 && VERSION.test(v)) out[k] = v; }
+  return Object.keys(out).length ? out : undefined;
 }
 export interface MachineInfo {
   status: MachineStatus;
@@ -71,7 +84,8 @@ export function readMachine(message: Message): MachineInfo | null {
   if (s.tools !== undefined) {
     const tools = object(s.tools);
     if (!tools || typeof tools.ios !== "boolean" || typeof tools.android !== "boolean") return null;
-    extra.tools = { ios: tools.ios, android: tools.android };
+    const versions = readToolVersions(tools.versions);
+    extra.tools = { ios: tools.ios, android: tools.android, ...(versions ? { versions } : {}) };
   }
   if (s.update !== undefined) {
     const u = object(s.update);

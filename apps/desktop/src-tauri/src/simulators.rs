@@ -205,6 +205,67 @@ pub fn this_computer() -> Tools {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// The tools' versions (item 277b)
+
+/// Each tool's version as the tool's own files say it, for a machine's status. Nothing is run: Xcode's `version.plist` and
+/// the SDK's `source.properties` files hold them, so a status never waits on a process. A version a file does not give
+/// cleanly is left out, never guessed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Versions {
+    pub xcode: Option<String>,
+    pub emulator: Option<String>,
+    pub platform_tools: Option<String>,
+}
+
+/// The most of a version file that is read: both are far smaller, and a file that is not is not one of theirs.
+const VERSION_FILE_CAP: u64 = 8 * 1024;
+/// The longest version kept, and what it may hold: dot separated numbers ("16.2", "35.4.9"). Whatever else a file says
+/// (a path, a sentence, markup) is masked by leaving the version out, since the string reaches another machine's screen.
+const VERSION_MAX: usize = 24;
+
+fn version_ok(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= VERSION_MAX
+        && v.split('.').all(|part| !part.is_empty() && part.len() <= 9 && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `CFBundleShortVersionString` from an Xcode `version.plist`: the `<string>` right after that key.
+pub fn plist_version(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let after = &text[text.find("<key>CFBundleShortVersionString</key>")? + "<key>CFBundleShortVersionString</key>".len()..];
+    let open = after.find("<string>")?;
+    // Only whitespace may sit between the key and its string, or the string belongs to another key.
+    if !after[..open].trim().is_empty() {
+        return None;
+    }
+    let rest = &after[open + "<string>".len()..];
+    let v = rest[..rest.find("</string>")?].trim();
+    version_ok(v).then(|| v.to_string())
+}
+
+/// `Pkg.Revision` from an SDK package's `source.properties`: "35.4.9" for the emulator.
+pub fn revision_version(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let v = text.lines().find_map(|l| l.strip_prefix("Pkg.Revision="))?.trim();
+    version_ok(v).then(|| v.to_string())
+}
+
+/// What the files of `tools` say, read through `read` (the real one caps what it takes).
+pub fn versions_of(tools: &Tools, read: impl Fn(&Path) -> Option<Vec<u8>>) -> Versions {
+    let xcode = tools.xcode.as_ref().and_then(|x| read(&x.developer.parent()?.join("version.plist"))).and_then(|b| plist_version(&b));
+    let revision = |sub: &str| tools.android.as_ref().and_then(|a| read(&a.sdk.join(sub).join("source.properties"))).and_then(|b| revision_version(&b));
+    Versions { xcode, emulator: revision("emulator"), platform_tools: revision("platform-tools") }
+}
+
+fn read_capped(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    std::fs::File::open(path).ok()?.take(VERSION_FILE_CAP).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Running them
 
 /// What a program answered: its exit code and at most the cap of its standard output.
@@ -563,6 +624,11 @@ impl Simulators {
     pub fn found(&self) -> Found {
         let tools = (self.tools)();
         Found { ios: tools.xcode.is_some(), android: tools.android.is_some() }
+    }
+
+    /// The tools' versions, from their files (item 277b).
+    pub fn versions(&self) -> Versions {
+        versions_of(&(self.tools)(), read_capped)
     }
 
     fn simctl(&self, xcode: &Xcode, argv: &[&str], limit: Duration, cap: u64) -> Result<Output, String> {
@@ -942,6 +1008,12 @@ async fn blocking<T: Send + 'static>(sims: &Arc<Simulators>, work: impl FnOnce(&
 #[tauri::command]
 pub async fn simulators_found(sims: State<'_, Arc<Simulators>>) -> Result<Found, String> {
     blocking(&sims, |s| Ok(s.found())).await
+}
+
+/// The versions of those tools, from their files: nothing is run.
+#[tauri::command]
+pub async fn simulators_versions(sims: State<'_, Arc<Simulators>>) -> Result<Versions, String> {
+    blocking(&sims, |s| Ok(s.versions())).await
 }
 
 #[tauri::command]
@@ -1841,6 +1913,53 @@ mod tests {
         // it ran on its own after the call, and its end was told once it ended
         assert!(ended.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(std::fs::read_to_string(&marker).unwrap_or_default().trim(), "/S");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn versions_come_from_the_tools_files_and_only_when_they_are_plain_numbers() {
+        let plist = b"<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>16.2</string>\n</dict>";
+        assert_eq!(plist_version(plist).as_deref(), Some("16.2"));
+        // a string that belongs to another key, markup, a path or a sentence is no version
+        assert_eq!(plist_version(b"<key>CFBundleShortVersionString</key><key>x</key><string>16.2</string>"), None);
+        assert_eq!(plist_version(b"<key>CFBundleShortVersionString</key><string>16.2 /Users/me</string>"), None);
+        assert_eq!(plist_version(b"<key>CFBundleShortVersionString</key><string><b>1</b></string>"), None);
+        assert_eq!(plist_version(b"\xff\xfe"), None);
+        assert_eq!(revision_version(b"Pkg.Desc=Emulator\nPkg.Revision=35.4.9\n").as_deref(), Some("35.4.9"));
+        assert_eq!(revision_version(b"Pkg.Revision=35.4.9-rc1\n"), None);
+        assert_eq!(revision_version(b"Pkg.Revision=1.2.3.4.5.6.7.8.9.1.2.3.4.5\n"), None);
+        assert_eq!(revision_version(b"Pkg.Revision=\n"), None);
+        assert_eq!(revision_version(b"nothing here"), None);
+    }
+
+    #[test]
+    fn versions_are_read_through_the_files_beside_each_tool_and_never_by_running_it() {
+        let files = |p: &Path| match p.to_str()? {
+            "/X/version.plist" => Some(b"<key>CFBundleShortVersionString</key><string>16.2</string>".to_vec()),
+            "/S/sdk/emulator/source.properties" => Some(b"Pkg.Revision=35.4.9\n".to_vec()),
+            "/S/sdk/platform-tools/source.properties" => Some(b"Pkg.Revision=<script>\n".to_vec()),
+            _ => None,
+        };
+        assert_eq!(
+            versions_of(&tools(true, true), files),
+            Versions { xcode: Some("16.2".into()), emulator: Some("35.4.9".into()), platform_tools: None }
+        );
+        assert_eq!(versions_of(&tools(false, false), files), Versions::default());
+        // the page reads these names, so the wire spelling is pinned
+        assert_eq!(serde_json::to_string(&versions_of(&tools(true, true), files)).unwrap(), r#"{"xcode":"16.2","emulator":"35.4.9","platformTools":null}"#);
+        // `versions` asks the real files, so a stand-in tool whose files are not there says nothing and runs nothing
+        let r = rig(true, true);
+        assert_eq!(r.sims.versions(), Versions::default());
+        assert!(r.stand.calls().is_empty());
+    }
+
+    #[test]
+    fn a_version_file_is_read_to_its_cap_and_no_further() {
+        let dir = std::env::temp_dir().join(format!("manut-ver-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big");
+        std::fs::write(&big, vec![b'a'; 100_000]).unwrap();
+        assert_eq!(read_capped(&big).map(|b| b.len()), Some(VERSION_FILE_CAP as usize));
+        assert!(read_capped(&dir.join("missing")).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

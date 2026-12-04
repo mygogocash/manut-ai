@@ -86,12 +86,12 @@ describe("the shell", () => {
     tauri.on = true;
     tauri.invoke.mockImplementation(async (command: string) => (command === "simulators_picture" ? { mime: "image/png", data: toBase64Url(PNG), width: 2, height: 4 } : command === "simulators_list" ? { ios: "missing", android: "missing", devices: [] } : command === "simulators_found" ? { ios: false, android: false } : undefined));
     const shell = simulatorShell()!;
-    await shell.found(); await shell.list();
+    await shell.found(); await shell.versions(); await shell.list();
     await shell.start(PIXEL); await shell.stop(PIXEL); await shell.erase(IPHONE);
     expect(await shell.picture(PIXEL)).toEqual({ bytes: PNG, width: 2, height: 4 });
     await shell.input(PIXEL, { kind: "click", x: 0.25, y: 0.5 });
     expect(tauri.invoke.mock.calls).toEqual([
-      ["simulators_found", undefined], ["simulators_list", undefined],
+      ["simulators_found", undefined], ["simulators_versions", undefined], ["simulators_list", undefined],
       ["simulators_start", { id: PIXEL }], ["simulators_stop", { id: PIXEL }], ["simulators_erase", { id: IPHONE }],
       ["simulators_picture", { id: PIXEL }], ["simulators_input", { id: PIXEL, input: { kind: "click", x: 0.25, y: 0.5 } }],
     ]);
@@ -118,5 +118,15 @@ describe("a phone's hold on a simulator", () => {
     off();
     holds.set(`${PIXEL}#2`, true);
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the tools' versions (item 277b)", () => {
+  it("keeps only plain numbers from what the shell says, and nothing when none is left", async () => {
+    tauri.on = true;
+    tauri.invoke.mockImplementation(async () => ({ xcode: "16.2", emulator: "35.4.9 extra", platformTools: "35.0.2" }));
+    expect(await simulatorShell()!.versions()).toEqual({ xcode: "16.2", platformTools: "35.0.2" });
+    tauri.invoke.mockImplementation(async () => ({ xcode: null }));
+    expect(await simulatorShell()!.versions()).toBeUndefined();
   });
 });

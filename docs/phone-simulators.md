@@ -241,9 +241,10 @@ The one promise holds: anything public, costly or irreversible asks first, throu
   keyevent`, `input swipe`), left for when someone asks.
 - **A simulator on another machine shown in this desktop app** is built (item 277): Settings, Machines shows each paired
   machine's card (`apps/desktop/src/machines/Simulators.tsx`), the phone page's own, on the same client calls. The machine's
-  `status` names which tools it has (`tools: { ios, android }`, two booleans, shown in the machine's telemetry). Not built:
-  the tools' versions (a process on every status) and the freest rule's filter, which waits for a request that names a
-  simulator (item 109); see `docs/decisions/277-remote-simulators.md`.
+  `status` names which tools it has (`tools: { ios, android }`, two booleans, shown in the machine's telemetry). Item 277b adds
+  the tools' versions to it (`versions`, read from Xcode's `version.plist` and the SDK's `source.properties`, never by running a tool,
+  plain numbers only) and the freest rule's `needs` filter on `pickMachine`; nothing calls that filter until a request names a
+  simulator (item 109); see `docs/decisions/277-remote-simulators.md` and `277b-simulator-tools.md`.
 - **Shutting simulators down when the app quits.** Xcode and Android Studio do not either, and a quit that waits on
   `simctl` would be slower.
 - **An app in an iPhone simulator asking for the microphone** makes macOS ask the person (Simulator's own prompt); an

@@ -245,3 +245,11 @@ it("names the simulator tools in status as two words only, and leaves them out w
   s.d.tools = async () => { throw new Error("no shell"); };
   expect((await s.work.status()).tools).toBeUndefined();
 });
+
+it("sends the tools' versions as plain numbers only, whatever the shell handed over (item 277b)", async () => {
+  const s = setup();
+  s.d.tools = async () => ({ ios: true, android: true, versions: { xcode: "16.2", emulator: "/Users/me/sdk", platformTools: "35.0.2" } });
+  expect((await s.work.status()).tools).toEqual({ ios: true, android: true, versions: { xcode: "16.2", platformTools: "35.0.2" } });
+  s.d.tools = async () => ({ ios: true, android: false, versions: { xcode: "no" } });
+  expect((await s.work.status()).tools).toEqual({ ios: true, android: false });
+});

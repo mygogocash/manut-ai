@@ -2861,6 +2861,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         threads_mcp::threads_mcp_reply,
         tailscale::tailscale_state,
         simulators::simulators_found,
+        simulators::simulators_versions,
         simulators::simulators_list,
         simulators::simulators_start,
         simulators::simulators_stop,

@@ -324,6 +324,8 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.sims.tools": "Phone simulator tools: {tools}",
   "machines.sims.tool.ios": "Xcode",
   "machines.sims.tool.android": "Android Studio",
+  "machines.sims.version.ios": "Xcode {version}",
+  "machines.sims.version.android": "Android Studio (emulator {version})",
   "machines.touch.view_open": "查看 {machine} 上的预览",
   "machines.touch.view_input": "控制 {machine} 上的预览",
   // A remote lane's files, read only (item 278h, Files.tsx)

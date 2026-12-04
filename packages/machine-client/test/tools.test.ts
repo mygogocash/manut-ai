@@ -14,3 +14,12 @@ it("leaves tools out for a machine that says nothing, and refuses a status whose
   expect(readMachine(base)?.status.tools).toBeUndefined();
   for (const bad of [null, "yes", [], { ios: true }, { ios: "true", android: false }]) expect(readMachine(withTools(bad))).toBeNull();
 });
+
+it("reads the tools' versions as plain numbers only, dropping the others and never the status (item 277b)", () => {
+  const read = (versions: unknown) => readMachine(withTools({ ios: true, android: true, versions }))?.status.tools;
+  expect(read({ xcode: "16.2", emulator: "35.4.9", platformTools: "35.0.2", path: "/x" })?.versions).toEqual({ xcode: "16.2", emulator: "35.4.9", platformTools: "35.0.2" });
+  expect(read({ xcode: "16.2 /Users/me", emulator: "<b>1</b>", platformTools: 35 })).toEqual({ ios: true, android: true });
+  expect(read({ xcode: "1".repeat(30) })).toEqual({ ios: true, android: true });
+  expect(read("16.2")).toEqual({ ios: true, android: true });
+  expect(read({ xcode: "16.2", emulator: "x" })?.versions).toEqual({ xcode: "16.2" });
+});
