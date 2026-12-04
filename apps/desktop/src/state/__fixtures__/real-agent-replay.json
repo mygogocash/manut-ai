@@ -6716,6 +6716,8 @@
         }
       },
       {
+        "command": "ls -la",
+        "declined": true,
         "event": "tool.end",
         "ms": 0,
         "name": "",
@@ -6747,10 +6749,12 @@
         }
       },
       {
+        "command": "echo hi",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": true,
+        "output": "hi\n",
         "tool_id": "call_bash_1"
       },
       {
@@ -6778,10 +6782,12 @@
         }
       },
       {
+        "command": "pwd",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": true,
+        "output": "/w/proj\n",
         "tool_id": "call_bash_2"
       },
       {
@@ -7027,10 +7033,12 @@
         "tool_id": "call_bash_0"
       },
       {
+        "command": "definitely-not-a-command-xyz --flag",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": false,
+        "output": "bash: line 1: definitely-not-a-command-xyz: command not found\n\n\nCommand exited with code 127",
         "tool_id": "call_bash_0"
       },
       {
@@ -7102,10 +7110,12 @@
         "tool_id": "call_bash_0"
       },
       {
+        "command": "sleep 30; echo finished",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": false,
+        "output": "Command aborted",
         "tool_id": "call_bash_0"
       },
       {
@@ -7254,10 +7264,12 @@
         "tool_id": "call_bash_0"
       },
       {
+        "command": "ls -la",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": true,
+        "output": "total 16\ndrwxr-xr-x@  5 u  staff  160 Nov 10 13:24 .\ndrwxr-xr-x@ 18 u  staff  576 Nov 10 13:37 ..\ndrwxr-xr-x@ 12 u  staff  384 Nov 10 13:24 .git\n-rw-r--r--@  1 u  staff    7 Nov 10 13:24 README.md\n-rw-r--r--@  1 u  staff   12 Nov 10 13:24 hello.py\n",
         "tool_id": "call_bash_0"
       },
       {
@@ -7267,10 +7279,12 @@
         "tool_id": "call_bash_1"
       },
       {
+        "command": "echo hi",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": true,
+        "output": "hi\n",
         "tool_id": "call_bash_1"
       },
       {
@@ -7280,10 +7294,12 @@
         "tool_id": "call_bash_2"
       },
       {
+        "command": "pwd",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": true,
+        "output": "/w/proj\n",
         "tool_id": "call_bash_2"
       },
       {
@@ -7511,10 +7527,12 @@
         "tool_id": "call_bash_0"
       },
       {
+        "command": "definitely-not-a-command-xyz --flag",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": false,
+        "output": "/bin/bash: definitely-not-a-command-xyz: command not found\n\n\nCommand exited with code 127",
         "tool_id": "call_bash_0"
       },
       {
@@ -7587,10 +7605,12 @@
         "tool_id": "call_bash_0"
       },
       {
+        "command": "sleep 30; echo finished",
         "event": "tool.end",
         "ms": 0,
         "name": "",
         "ok": false,
+        "output": "Command aborted",
         "tool_id": "call_bash_0"
       },
       {

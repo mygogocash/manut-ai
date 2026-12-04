@@ -7,6 +7,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { changes } from "../lib/changes";
+import { readStorage, writeStorage } from "../lib/storage";
+import { pathKey } from "../sessions/folders";
 
 export interface EditorInfo {
   id: string;
@@ -56,13 +58,100 @@ export function setEditorPref(id: string): void {
   }
   listeners.emit();
 }
-export function useEditorPref(): string {
+
+// One project can name an editor of its own (item 280), kept on this computer by the project's folder as `pathKey` spells it, as
+// the source-control and worktree choices of a project are. A project with none follows the choice for all projects. Only an id of
+// the fixed list is ever kept, so this is no way to name a command.
+const PROJECTS_KEY = "manut.editor.projects";
+/** At most this many projects keep an editor of their own. */
+const MAX_PROJECTS = 100;
+
+/** The projects' own editors as kept, each checked as it is read: an unknown id or a folder that is not absolute is left out. */
+export function parseProjectEditors(text: string | null): Record<string, string> {
+  let v: unknown;
+  try {
+    v = text ? JSON.parse(text) : {};
+  } catch {
+    return {};
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: Record<string, string> = {};
+  for (const [project, id] of Object.entries(v as Record<string, unknown>).slice(0, MAX_PROJECTS)) {
+    if (!/^([/]|[A-Za-z]:[\\/]|\\\\)/.test(project)) continue;
+    if (typeof id === "string" && (EDITOR_IDS as readonly string[]).includes(id)) out[project] = id;
+  }
+  return out;
+}
+
+function projectEditors(): Record<string, string> {
+  return parseProjectEditors(readStorage(PROJECTS_KEY));
+}
+
+/** The editor project `project` named for itself, or null while it follows the choice for all projects. */
+export const projectEditor = (project: string): string | null => projectEditors()[pathKey(project)] ?? null;
+
+/** The projects that named an editor of their own. */
+export const projectsWithOwnEditor = (): string[] => Object.keys(projectEditors());
+
+/** Names project `project`'s editor, or puts it back to the choice for all projects with `null`. True when this computer kept it:
+ *  false for an id outside the list, more than `MAX_PROJECTS` projects, or storage that refused, so the page can say so. */
+export function setProjectEditor(project: string, id: string | null): boolean {
+  if (!project || (id !== null && !(EDITOR_IDS as readonly string[]).includes(id))) return false;
+  const all = projectEditors();
+  const key = pathKey(project);
+  if (id === null) delete all[key];
+  else all[key] = id;
+  writeStorage(PROJECTS_KEY, JSON.stringify(parseProjectEditors(JSON.stringify(all))));
+  listeners.emit();
+  return projectEditor(project) === id;
+}
+
+/** Forgets project `project`'s editor, as when its folder is removed from the list: a choice kept by the path would go to whatever
+ *  is checked out there next. */
+export const forgetProjectEditor = (project: string): boolean => setProjectEditor(project, null);
+
+/** A row of the sessions list, as far as finding a folder's project goes. */
+export interface FolderRow {
+  cwd: string;
+  lane?: { dir?: string };
+}
+
+/** The project a folder belongs to: the folder (`cwd`) of the session whose own working folder it is, or that it holds, else the
+ *  folder itself. A lane works in a folder of its own, and a project's choice must reach it. The longest working folder that holds
+ *  `folder` wins, so a lane inside another project's folder is not taken for it. */
+export function projectOfFolder(folder: string, rows: readonly FolderRow[]): string {
+  const f = pathKey(folder);
+  let best: { cwd: string; len: number } | null = null;
+  for (const r of rows) {
+    if (!r.cwd) continue;
+    for (const dir of [r.lane?.dir || r.cwd, r.cwd]) {
+      const d = pathKey(dir);
+      const holds = f === d || f.startsWith(d.endsWith("/") || d.endsWith("\\") ? d : d + (d.includes("\\") ? "\\" : "/"));
+      if (holds && (!best || d.length > best.len)) best = { cwd: pathKey(r.cwd), len: d.length };
+    }
+  }
+  return best?.cwd ?? f;
+}
+
+let folderRows: () => readonly FolderRow[] = () => [];
+/** Where the app's sessions are read from, set once by the sessions store so this file needs no import of it. */
+export function setFolderRows(read: () => readonly FolderRow[]): void {
+  folderRows = read;
+}
+
+/** The choice that applies to `folder`: its project's own editor, else the one for all projects (`readEditorPref`). With no folder
+ *  it is the one for all projects. */
+export function editorPrefFor(folder?: string | null): string {
+  if (!folder) return readEditorPref();
+  return projectEditor(projectOfFolder(folder, folderRows())) ?? readEditorPref();
+}
+
+export function useEditorPref(folder?: string | null): string {
+  // read through a string, so a store that compares by value sees no change when another project's choice moves
   return useSyncExternalStore(
-    (l) => {
-      return listeners.subscribe(l);
-    },
-    readEditorPref,
-    readEditorPref,
+    (l) => listeners.subscribe(l),
+    () => editorPrefFor(folder),
+    () => editorPrefFor(folder),
   );
 }
 
@@ -110,9 +199,9 @@ export function useEditors(host: EditorHost): EditorInfo[] | null {
 }
 
 /** The editor the menus offer now: the saved choice or the first installed, or null while none is installed (no menu item then). */
-export function useEditorChoice(host: EditorHost): EditorInfo | null {
+export function useEditorChoice(host: EditorHost, folder?: string | null): EditorInfo | null {
   const list = useEditors(host);
-  const pref = useEditorPref();
+  const pref = useEditorPref(folder);
   return list ? resolveEditor(pref, list) : null;
 }
 
@@ -127,7 +216,7 @@ export function editorWhy(e: unknown): string {
 
 /** Open `folder` in the editor the saved choice names (else the first installed) through `host`. Rejects with the app's plain
  *  words. With no editor installed it rejects too, though no menu offers it then. */
-export async function openFolderInEditor(host: EditorHost, folder: string, pref: string = readEditorPref()): Promise<void> {
+export async function openFolderInEditor(host: EditorHost, folder: string, pref: string = editorPrefFor(folder)): Promise<void> {
   if (!host.openInEditor) throw new Error(t("editor.fail.missing"));
   const choice = resolveEditor(pref, await editorsOf(host));
   if (!choice) throw new Error(t("editor.fail.missing"));
@@ -142,7 +231,7 @@ export async function openFolderInEditor(host: EditorHost, folder: string, pref:
  *  the editor's own documentation says how (the shell knows which; item 148). The editor is always one the shell found, from its
  *  fixed list: a saved choice that is not one of them is Automatic, never an id the page makes up. Rejects with the app's plain
  *  words, as `openFolderInEditor` does. */
-export async function openFileInEditor(host: EditorHost, folder: string, at: EditorAt, pref: string = readEditorPref()): Promise<void> {
+export async function openFileInEditor(host: EditorHost, folder: string, at: EditorAt, pref: string = editorPrefFor(folder)): Promise<void> {
   if (!host.openInEditor) throw new Error(t("editor.fail.missing"));
   const choice = resolveEditor(pref, await editorsOf(host));
   if (!choice) throw new Error(t("editor.fail.missing"));

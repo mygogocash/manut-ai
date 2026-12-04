@@ -93,4 +93,6 @@ export const kit = {
   "kit.say.script": "Runs the project's {name} script, which is not checked in advance.",
   "kit.say.unknown": "Runs {program}, which is not checked in advance.",
   "kit.say.opaque": "Runs a command that can't be read in advance.",
+  // item 251e: the owner's view draws the project's lanes as rows of work under this heading
+  "kit.work": "Kit's work",
 };

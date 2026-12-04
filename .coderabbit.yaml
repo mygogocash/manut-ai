@@ -1,0 +1,12 @@
+# CodeRabbit is the reviewer of helpers' pull requests (the owner, 4 Dec 2026: "for code reviewer please use coderabbit
+# to do it so we can focus on building"). Helpers open drafts into alpha, which CodeRabbit by default neither reviews
+# (drafts) nor reviews automatically (only the default branch, main). Asking by comment instead ran into CodeRabbit's
+# hourly limit of chat messages on 4 Dec, and an ask past the limit is dropped, so drafts into alpha are reviewed on
+# their own, each push included.
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  auto_review:
+    enabled: true
+    drafts: true
+    base_branches:
+      - alpha

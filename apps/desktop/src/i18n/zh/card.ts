@@ -54,6 +54,7 @@ export const card: Record<keyof typeof en, string> = {
   "card.answeredElsewhere": "已在其他地方回答",
   "card.notAnswered": "未回答",
   "card.notTaken": "未被接收",
+  "card.notDelivered": "已决定，但没有送达代理。请停止本轮以继续",
   "card.answeredWith": "已回答：{answer}",
   // an ask from one of several shops: a note passed on with it, and a helper asking the owner
   "card.passedBy": "由 {name} 转交",
