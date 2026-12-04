@@ -1,7 +1,8 @@
 // The look editor's rules (item 322, lookDraft.ts): what counts as a change, why Save waits, and the words the face is read by.
+import type { FacePick } from "@manut/faces";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { changed, choicesOpen, cleanName, draftOf, lookChanged, lookWords, nameChanged, saveBlock, savePlan } from "./lookDraft";
+import { changed, choicesOpen, cleanName, commitLook, draftOf, lookChanged, lookWords, nameChanged, saveBlock, savePlan } from "./lookDraft";
 
 afterEach(() => setLang("en"));
 
@@ -41,6 +42,50 @@ describe("what a Save does", () => {
   it("never renames on a runtime that cannot, so a new look there is kept and never refused for a name", () => {
     expect(savePlan(nam, { ...nam, colour: "mint", name: "Namm" }, false)).toEqual({ rename: null, look: true });
     expect(savePlan(nam, { ...nam, name: "Namm" }, false)).toEqual({ rename: null, look: false });
+  });
+});
+
+describe("a Save's steps", () => {
+  /** A store that records what a Save asks of it, its rename answering when the test says. */
+  function fakeStore(refuse?: string) {
+    const calls: string[] = [];
+    let answer = () => {};
+    const store = {
+      renameBot: (bot: string, name: string) => {
+        calls.push(`rename ${bot} to ${name}`);
+        return new Promise<void>((done, fail) => (answer = () => (refuse ? fail(new Error(refuse)) : done())));
+      },
+      setFaceLook: (bot: string, pick: FacePick | null, team?: string) => void calls.push(`look ${bot} ${pick?.colour}/${pick?.accessory} for ${team}`),
+    };
+    return { store, calls, answer: () => answer() };
+  }
+
+  it("renames first, then keeps the look for the team the editor opened on, whichever shop is shown when the rename answers", async () => {
+    const f = fakeStore();
+    const saving = commitLook(f.store, "nam", "https://dev.manut.xyz s1", { ...nam, colour: "mint", name: "Namm" }, { rename: "Namm", look: true });
+    // nothing is kept while the rename is on its way
+    expect(f.calls).toEqual(["rename nam to Namm"]);
+    f.answer();
+    await saving;
+    // the team it was given, never read again from the store: a shop switched meanwhile cannot take the look
+    expect(f.calls).toEqual(["rename nam to Namm", "look nam mint/headset for https://dev.manut.xyz s1"]);
+  });
+
+  it("keeps nothing when the runtime refuses the name, and the refusal reaches the editor", async () => {
+    const f = fakeStore("name is too long (65 characters, max 64)");
+    const saving = commitLook(f.store, "nam", "practice", { ...nam, colour: "mint", name: "x".repeat(65) }, { rename: "x".repeat(65), look: true });
+    f.answer();
+    await expect(saving).rejects.toThrow("name is too long");
+    expect(f.calls).toEqual([`rename nam to ${"x".repeat(65)}`]);
+  });
+
+  it("keeps the look at once where there is no rename, and asks nothing when nothing changed", async () => {
+    const f = fakeStore();
+    await commitLook(f.store, "nam", "practice", { ...nam, accessory: "cap" }, { rename: null, look: true });
+    expect(f.calls).toEqual(["look nam peach/cap for practice"]);
+    const g = fakeStore();
+    await commitLook(g.store, "nam", "practice", nam, { rename: null, look: false });
+    expect(g.calls).toEqual([]);
   });
 });
 

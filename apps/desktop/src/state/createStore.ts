@@ -248,9 +248,10 @@ export interface Actions {
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
   /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
-   *  draws it at once. Kept for the team being viewed (runtime/index.ts `teamKey`), since every team has a Nam, and saved
-   *  on this computer (`manut.faces`). */
-  setFaceLook(bot: string, pick: FacePick | null): void;
+   *  draws it at once. Kept for `team` (runtime/index.ts `teamKey`), since every team has a Nam: the team being viewed
+   *  unless the caller names one, as the editor names the team it opened on, so a shop switched in the meantime never
+   *  takes the look. Saved on this computer (`manut.faces`). */
+  setFaceLook(bot: string, pick: FacePick | null, team?: string): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -1459,8 +1460,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.pin", bot, on });
       saveList("manut.pinned", state.ui.pinned);
     },
-    setFaceLook(bot, pick) {
-      dispatch({ type: "ui.face", team: teamKey(state.shops.current), bot, pick });
+    setFaceLook(bot, pick, team = teamKey(state.shops.current)) {
+      dispatch({ type: "ui.face", team, bot, pick });
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem(FACES_KEY, JSON.stringify(state.ui.faces));
       } catch {

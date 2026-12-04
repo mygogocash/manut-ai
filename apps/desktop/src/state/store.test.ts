@@ -707,6 +707,10 @@ describe("store", () => {
       store.actions.setFaceLook("nam", null);
       expect(store.getState().ui.faces).toEqual({ [teamKey(null)]: { nam: cap } });
       expect(parseFaces(saved.get(FACES_KEY) ?? null)).toEqual({ [teamKey(null)]: { nam: cap } });
+      // a team named by the caller (the look editor names the one it opened on) is kept for, whatever shop is shown
+      store.actions.setFaceLook("nam", bow, teamKey(null));
+      expect(store.getState().ui.faces).toEqual({ [teamKey(null)]: { nam: bow } });
+      expect(store.getState().shops.current).toBe("s1");
     } finally {
       vi.unstubAllGlobals();
     }

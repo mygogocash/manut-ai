@@ -1,7 +1,8 @@
 // The look editor (item 322; the redesign's team flow, "Change a member's look and name"): the member's face large on the left,
 // and on the right the colours of the fixed set, the things it may wear and its name. A choice repaints the face at once and
 // nothing is kept until Save, which renames the member through the runtime first (the one step that can fail) and only then
-// keeps the look on this computer, so a save is all or nothing. A runtime that cannot rename members (`can("rename")`:
+// keeps the look on this computer, for the team the editor opened on (lookDraft.ts `commitLook`), so a save is all or
+// nothing and a shop switched meanwhile never takes it. A runtime that cannot rename members (`can("rename")`:
 // Connected, for now) gets the name read-only with why, so Save there keeps the look alone. Closing with changes asks once.
 //
 // Keyboard and screen reader, as the flow asks: the colours and the things are radio groups named by their legends, each radio
@@ -12,14 +13,14 @@ import { createPortal } from "react-dom";
 import { ACCESSORIES, MANUT_LOOK, SWATCHES, lookOf, type Accessory, type SwatchId } from "@manut/faces";
 import { t, tx, type Key } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
+import { memberName } from "../lib/lead";
 import { helpedShop } from "../lib/shops";
-import { can } from "../runtime";
+import { can, teamKey } from "../runtime";
 import { useStore } from "../state/store";
 import { DrawnFace } from "../ui";
 import { useDialogFocus } from "../ui/ConfirmDialog";
-import { memberName } from "../lib/lead";
 import { BUDDY, pickIn, shownId } from "../ui/face";
-import { changed, choicesOpen, draftOf, lookWords, saveBlock, savePlan, type LookDraft } from "./lookDraft";
+import { changed, choicesOpen, commitLook, draftOf, lookWords, saveBlock, savePlan, type LookDraft } from "./lookDraft";
 import "./lookEditor.css";
 
 const msg = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
@@ -51,6 +52,9 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
   const shown = memberName(s.bots, member);
   // What the member wears and is called as the editor opens: every change is told against it, for the editor's life.
   const [start] = useState<LookDraft>(() => draftOf(pickIn(s, member), shown));
+  // The team the member is on as the editor opens (runtime/index.ts `teamKey`): the look is kept for it, whichever shop is
+  // shown by the time Save is pressed or the rename answers (lookDraft.ts `commitLook`).
+  const [team] = useState(() => teamKey(s.shops.current));
   const [draft, setDraft] = useState<LookDraft>(start);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -83,10 +87,8 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
     busy.current = true;
     setSaving(true);
     setError(null);
-    const plan = savePlan(start, draft, renames);
     try {
-      if (plan.rename !== null) await s.renameBot(member, plan.rename);
-      if (plan.look) s.setFaceLook(member, { colour: draft.colour, accessory: draft.accessory });
+      await commitLook(s, member, team, draft, savePlan(start, draft, renames));
     } catch (e) {
       // The editor stays open with the person's choices, and says why in the runtime's own words.
       setError(msg(e));
