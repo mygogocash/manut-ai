@@ -695,8 +695,12 @@ impl ChatSessions {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("not a folder: {}", cwd.display()));
         }
+        // Item 224's Seatbelt spike: while its switch is off (always, unless the owner writes the file by hand) this
+        // hands argv back untouched. The error message below still names the agent's own program, not sandbox-exec.
+        let program = argv.first().cloned().unwrap_or_default();
+        let argv = crate::seatbelt::around_chat(argv, cwd, account_env)?;
         let mut cmd = command_for(&argv, cwd, path_env, account_env)?;
-        let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", Path::new(&argv[0]).display()))?;
+        let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", Path::new(&program).display()))?;
         let tree = Arc::new(ProcessTree::adopt(&child));
         let mut stdout = child.stdout.take().ok_or("no stdout")?;
         let stderr = child.stderr.take().ok_or("no stderr")?;
