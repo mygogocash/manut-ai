@@ -20,7 +20,8 @@ import { availableChannels, holdsAlphaKey, parseChannel, pickChannel, setUpdateC
 import { installUpdate, UPDATED_FOR_MS, useUpdates, type UpdateView } from "../sidebar/updateState";
 import { Row } from "./DevRow";
 import { SavedRow } from "./window/SavedRow";
-import { keptOrThrow, NO_CHANGE } from "./window/save";
+import { kept } from "./window/kept";
+import { NO_CHANGE } from "./window/save";
 import { useRowSave } from "./window/rowSave";
 
 const subscribeOnline = (changed: () => void) => {
@@ -174,13 +175,7 @@ function ChannelControl({ channel, onChannel }: { channel: UpdateChannel; onChan
   // `setUpdateChannel` drops a choice that the storage will not take, and the channel is read back from the storage, so a dropped choice
   // reads back as the old channel: the row says "Couldn't save" and the control stays on what is kept, where it said "Saved" for a
   // channel that did not change (CodeRabbit on #478). The control follows what is kept in either case.
-  const choose = (next: UpdateChannel) => {
-    try {
-      keptOrThrow(() => setUpdateChannel(next), updateChannel, next, t("set.saveNotKept"));
-    } finally {
-      onChannel(updateChannel());
-    }
-  };
+  const choose = (next: UpdateChannel) => kept(() => setUpdateChannel(next), updateChannel, next, onChannel);
   return (
     <>
       <Modes

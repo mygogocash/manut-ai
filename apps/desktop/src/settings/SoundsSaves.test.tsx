@@ -57,6 +57,22 @@ describe("Settings › Sounds and chimes, used", () => {
     }
   };
 
+  /** Make the storage refuse every read as well as every write, as one does that was shut off or cleared under the page. */
+  const unreadable = async (attempt: () => Promise<void>) => {
+    const refuse = (): never => {
+      throw new Error("storage is shut");
+    };
+    const reads = vi.spyOn(Storage.prototype, "getItem").mockImplementation(refuse);
+    const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(refuse);
+    try {
+      await attempt();
+      expect(reads).toHaveBeenCalled();
+    } finally {
+      reads.mockRestore();
+      writes.mockRestore();
+    }
+  };
+
   beforeEach(async () => {
     setLang("en");
     localStorage.clear();
@@ -122,6 +138,30 @@ describe("Settings › Sounds and chimes, used", () => {
     expect(localStorage.getItem(PREF_KEYS.settle)).toBe("off");
     expect(chosen("sound-settle-seg")).toBe("Off");
     expect(whyOf("sound-settle-seg")?.textContent).toBe(WHY);
+  });
+
+  // The getters answer their default when a read throws, so with the storage shut a change back to the default would read back as kept
+  // while the old choice is still stored (CodeRabbit on #478): it is a change that was not kept, and the control stays where it was.
+  it("stays on Off, and says it could not save, when the storage can no longer be read and On is what every read answers", async () => {
+    await choose("sound-settle-seg", "Off");
+    expect(localStorage.getItem(PREF_KEYS.settle)).toBe("off");
+    await unreadable(() => choose("sound-settle-seg", "On"));
+    expect(localStorage.getItem(PREF_KEYS.settle)).toBe("off");
+    expect(chosen("sound-settle-seg")).toBe("Off");
+    expect(markOf("sound-settle-seg").dataset.phase).toBe("failed");
+    expect(whyOf("sound-settle-seg")?.textContent).toBe(WHY);
+  });
+
+  it("stays on the sound that is kept, and does not read the default's file ahead, when the storage can no longer be read", async () => {
+    await pick("krypton");
+    expect(localStorage.getItem(PREF_KEYS.tone)).toBe("krypton");
+    warmed.mockClear();
+    await unreadable(() => pick("default"));
+    expect(localStorage.getItem(PREF_KEYS.tone)).toBe("krypton");
+    expect(q<HTMLSelectElement>("sound-tone").value).toBe("krypton");
+    expect(markOf("sound-tone").dataset.phase).toBe("failed");
+    expect(whyOf("sound-tone")?.textContent).toBe(WHY);
+    expect(warmed).not.toHaveBeenCalled();
   });
 
   it("clears the reason when the next try is kept", async () => {

@@ -28,7 +28,7 @@ import { GROUPS, mayOpen, pagesOf, type Viewer } from "./window/groups";
 import { tabKeys } from "./window/tabKeys";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
-import { hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
+import { formatQuiet, hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
 import { awakePreference, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { machineSetting } from "../remote/machine";
 import { AvatarEditor, BotFacts, LookLink, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
@@ -44,6 +44,7 @@ import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../li
 import { Icon, type IconName } from "../ui/icons";
 import { Row } from "./DevRow";
 import { SavedRow } from "./window/SavedRow";
+import { kept } from "./window/kept";
 import { useRowSave } from "./window/rowSave";
 import { SEARCH_PAGES } from "./search/entries";
 import { searchSettings } from "./search/find";
@@ -520,35 +521,18 @@ function BotCard({ bot }: { bot: Bot }) {
   );
 }
 
+// The preferences below are kept on this computer by writers that drop a storage that refuses them, and are read back from it, so each is
+// made with `kept` (window/kept.ts): a choice the storage did not keep is "Couldn't save" and the control stays on what is kept, where
+// it said "Saved" for a change that was gone at the next start (CodeRabbit on #478).
 function NotifySeg() {
   const [on, setOn] = useState(notifyEnabled());
   // An on/off setting is a toggle, never a two-way segment (item 307).
-  return (
-    <Toggle
-      on={on}
-      label={t("set.notify")}
-      onChange={(v) => {
-        setNotifyEnabled(v);
-        setOn(v);
-      }}
-      testId="notify-seg"
-    />
-  );
+  return <Toggle on={on} label={t("set.notify")} onChange={(v) => kept(() => setNotifyEnabled(v), notifyEnabled, v, setOn)} testId="notify-seg" />;
 }
 
 function NotifyErrorsSeg() {
   const [on, setOn] = useState(notifyErrorsEnabled());
-  return (
-    <Toggle
-      on={on}
-      label={t("set.notifyErrors")}
-      onChange={(v) => {
-        setNotifyErrorsEnabled(v);
-        setOn(v);
-      }}
-      testId="notify-errors-seg"
-    />
-  );
+  return <Toggle on={on} label={t("set.notifyErrors")} onChange={(v) => kept(() => setNotifyErrorsEnabled(v), notifyErrorsEnabled, v, setOn)} testId="notify-errors-seg" />;
 }
 
 /** "Hide details": a notification shows no names, amounts or customers, only how many requests need you. Off by default. */
@@ -558,15 +542,7 @@ export function HideDetailsView({ on, onChange }: { on: boolean; onChange: (on: 
 
 export function HideDetailsToggle() {
   const [on, setOn] = useState(hideDetails());
-  return (
-    <HideDetailsView
-      on={on}
-      onChange={(v) => {
-        setHideDetails(v);
-        setOn(v);
-      }}
-    />
-  );
+  return <HideDetailsView on={on} onChange={(v) => kept(() => setHideDetails(v), hideDetails, v, setOn)} />;
 }
 
 /** A start and an end, as two time fields. An emptied field says nothing: the hours stay as they were. */
@@ -583,11 +559,7 @@ export function QuietHoursView({ start, end, onStart, onEnd }: { start: string; 
 export function QuietHoursInputs() {
   const [hours, setHours] = useState(quietHours());
   const run = useRowSave();
-  const save = (next: { start: string; end: string }) =>
-    run(() => {
-      setQuietHours(next);
-      setHours(next);
-    });
+  const save = (next: { start: string; end: string }) => run(() => kept(() => setQuietHours(next), () => formatQuiet(quietHours()), formatQuiet(next), () => setHours(quietHours())));
   return <QuietHoursView start={hours.start} end={hours.end} onStart={(start) => save({ ...hours, start })} onEnd={(end) => save({ ...hours, end })} />;
 }
 
@@ -624,15 +596,7 @@ function SoundsSeg() {
       <button type="button" className="st-btn" disabled={!on} onClick={() => appSounds().preview()} data-testid="sounds-play">
         {t("sounds.play")}
       </button>
-      <Toggle
-        on={on}
-        label={t("sounds.title")}
-        onChange={(v) => {
-          setSoundsEnabled(v);
-          setOn(v);
-        }}
-        testId="sounds-seg"
-      />
+      <Toggle on={on} label={t("sounds.title")} onChange={(v) => kept(() => setSoundsEnabled(v), soundsEnabled, v, setOn)} testId="sounds-seg" />
     </span>
   );
 }
@@ -645,10 +609,7 @@ function DiskWarnSeg() {
       label={t("disk.setting")}
       value={String(v)}
       options={DISK_WARN_CHOICES.map((n) => ({ value: String(n), label: n ? t("disk.gb", { n }) : t("set.off") }))}
-      onChange={(x) => {
-        setV(Number(x));
-        setDiskWarn(Number(x));
-      }}
+      onChange={(x) => kept(() => setDiskWarn(Number(x)), diskWarn, Number(x), setV)}
       testId="set-disk-warn"
     />
   );
@@ -670,10 +631,7 @@ function CloseSeg({ machine }: { machine: boolean }) {
         { value: "tray", label: t("win.closeTray") },
         { value: "quit", label: t("win.closeQuit") },
       ]}
-      onChange={(v) => {
-        setCloseHides(v === "tray");
-        setHide(v === "tray");
-      }}
+      onChange={(v) => kept(() => setCloseHides(v === "tray"), closeHides, v === "tray", setHide)}
       testId="window-close-seg"
     />
   );
@@ -686,10 +644,7 @@ function AwakeToggle({ machine }: { machine: boolean }) {
       on={machine || on}
       disabled={machine}
       label={t("awake.title")}
-      onChange={(v) => {
-        setAwakeEnabled(v);
-        setOn(v);
-      }}
+      onChange={(v) => kept(() => setAwakeEnabled(v), awakePreference, v, setOn)}
       testId="set-awake"
     />
   );
