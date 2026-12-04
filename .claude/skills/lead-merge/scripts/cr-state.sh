@@ -32,6 +32,13 @@ if [ "$on_head" -eq 0 ] && [ "$processing" -gt 0 ]; then echo pending
 elif [ "$reviewed" -eq 0 ]; then
   if [ "${2:-}" = "--ask" ]; then
     mark="/tmp/lead-cc/cr-asked-$pr-$head"
+    # CodeRabbit drops an ask past its hourly limit of chat messages ("Rate Limit Exceeded ... Send it again after <time>
+    # UTC") and never comes back to it, so an ask it refused is sent again once that time has passed.
+    again=$(jq -r '[.data.repository.pullRequest.comments.nodes[] | select(.author.login | test("coderabbit"))] | last |
+      .body // "" | select(test("Rate Limit Exceeded")) | capture("after \\*\\*(?<t>[0-9-]+ [0-9:]+) UTC") | .t' <<< "$data" 2>/dev/null)
+    if [ -n "$again" ] && [ -e "$mark" ]; then
+      [ "$(date -u '+%Y-%m-%d %H:%M:%S')" \> "$again" ] && rm -f "$mark"
+    fi
     [ -e "$mark" ] || { gh pr comment "$pr" --repo "$repo" --body "@coderabbitai review" > /dev/null && touch "$mark"; }
   fi
   echo none
