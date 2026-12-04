@@ -58,6 +58,9 @@ pub struct ChatSessions {
     /// Every ask of a chat this process runs, an approval-core record decided once before its answer is delivered (item 216,
     /// `session_core/agent_asks.rs`). A chat's events reach it before any page hears them ([`ChatSessions::spawn`]).
     pub(super) asks: Arc<crate::session_core::agent_asks::AgentAsks>,
+    /// Which of those chats are mid-turn, and the keep-awake edges that follow (item 216b, `session_core/turns.rs`): seen as the
+    /// asks are, before any page, so the Mac stays awake through a turn whether or not a page is open.
+    pub(super) turns: Arc<crate::session_core::turns::Turns>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
     pub(super) next: AtomicU32,
@@ -116,15 +119,22 @@ fn deliver(sink: &ChatSink, events: Vec<Event>) {
 }
 
 /// A chat's sink with the core in front (item 216): each of chat `id`'s events is seen by its asks before the page is given
-/// it, so an ask is a record before anyone can answer it, and the chat's end withdraws every ask it still had open.
-fn observed<F>(asks: Arc<crate::session_core::agent_asks::AgentAsks>, id: u32, mut sink: F) -> impl FnMut(ChatOut) + Send + 'static
+/// it, so an ask is a record before anyone can answer it, and the chat's end withdraws every ask it still had open. Its turns
+/// are counted there too (item 216b), so the keep-awake edges never wait on a page.
+fn observed<F>(asks: Arc<crate::session_core::agent_asks::AgentAsks>, turns: Arc<crate::session_core::turns::Turns>, id: u32, mut sink: F) -> impl FnMut(ChatOut) + Send + 'static
 where
     F: FnMut(ChatOut) + Send + 'static,
 {
     move |out| {
         match &out {
-            ChatOut::Event(e) => asks.observe(id, e),
-            ChatOut::Exit(..) => asks.ended(id),
+            ChatOut::Event(e) => {
+                asks.observe(id, e);
+                turns.observe(id, e);
+            }
+            ChatOut::Exit(..) => {
+                asks.ended(id);
+                turns.ended(id);
+            }
         }
         sink(out)
     }
@@ -388,6 +398,19 @@ impl ChatSessions {
         page.adopt(id, &pending, Box::new(out))?;
         drop(a);
         Ok(id)
+    }
+
+    /// Where the keep-awake edges of this process's chats go (item 216b): `true` when the first chat starts a turn, `false` when
+    /// the last one's turn or program ends.
+    pub fn on_busy(&self, f: impl Fn(bool) + Send + 'static) {
+        self.turns.on_edge(f);
+    }
+
+    /// The notice of chat `id`'s turn end numbered `seq`, to the first page that asks for it and never again (item 216b,
+    /// [`super::adopt::Page::take_notice`]).
+    pub fn notice(&self, id: u32, seq: u64) -> Result<Option<super::adopt::Notice>, String> {
+        let page = self.pages.lock().unwrap().get(&id).cloned().ok_or("no such chat")?;
+        Ok(page.take_notice(seq))
     }
 
     /// The page handled chat `id`'s turn ends up to ordinal `seq` (the `chat_seq` of a `turn.end`).
@@ -845,7 +868,7 @@ impl ChatSessions {
         // The id is taken before the first event can be sent, so the core files each of the chat's asks under it (item 216).
         // An id a failed start took is simply never used.
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        let sink: ChatSink = Arc::new(Mutex::new(Box::new(observed(self.asks.clone(), id, sink))));
+        let sink: ChatSink = Arc::new(Mutex::new(Box::new(observed(self.asks.clone(), self.turns.clone(), id, sink))));
         let first = adapter.start();
         let adapter: Arc<Mutex<Box<dyn Adapter>>> = Arc::new(Mutex::new(adapter));
         let exited = Arc::new(AtomicBool::new(false));

@@ -1,6 +1,7 @@
 //! Keep the computer awake while agents work (Settings › General, on by default). The page sends `power_busy` edges
-//! (a TERMINALS agent printing, a bot turn running; never one call per output) and this holds one OS power assertion
-//! from the first busy edge until LINGER after the last idle edge, and lets it go on quit.
+//! (a TERMINALS agent printing, a bot turn running; never one call per output), the core sends its own for the chats the
+//! app's process runs (item 216b, [`Power::chats_edge`]), and this holds one OS power assertion from the first busy edge of
+//! either until LINGER after both are idle, and lets it go on quit.
 //!
 //! macOS: `IOPMAssertionCreateWithName(PreventUserIdleSystemSleep)` (IOKit, linked here, no crate). Windows:
 //! `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` (kernel32, linked here), always from the one worker
@@ -183,6 +184,8 @@ mod os {
 
 enum Msg {
     Busy { busy: bool, now: bool },
+    /// The core's edge: some chat of the app's own process is mid-turn, or none is.
+    Chats(bool),
     Enabled(bool),
     Machine(bool),
     Status(Sender<Status>),
@@ -214,20 +217,40 @@ impl Power {
                 let mut m = Awake::new(backend);
                 let mut enabled = true;
                 let mut machine = false;
+                // The two sources of work, kept apart so neither's idle edge ends the other's hold: the page's edges, and the
+                // core's for the chats the app's own process runs (item 216b, `session_core/turns.rs`).
+                let mut page = false;
+                let mut chats = false;
                 loop {
                     let msg = match m.deadline() {
                         Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
                         None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     };
                     match msg {
-                        Ok(Msg::Busy { busy, now }) => m.set_busy(busy && (enabled || machine), now, Instant::now()),
+                        Ok(Msg::Busy { busy, now }) => {
+                            page = busy;
+                            m.set_busy((page || chats) && (enabled || machine), now, Instant::now());
+                        }
+                        Ok(Msg::Chats(busy)) => {
+                            chats = busy;
+                            m.set_busy((page || chats) && (enabled || machine), false, Instant::now());
+                        }
                         Ok(Msg::Enabled(on)) => {
                             enabled = on;
-                            if !(enabled || machine) { m.set_busy(false, true, Instant::now()); }
+                            if !(enabled || machine) {
+                                m.set_busy(false, true, Instant::now());
+                            } else if chats {
+                                // turned back on mid-turn: the core sends no new edge until the turns change, so it holds now
+                                m.set_busy(true, false, Instant::now());
+                            }
                         }
                         Ok(Msg::Machine(on)) => {
                             machine = on;
-                            if !(enabled || machine) { m.set_busy(false, true, Instant::now()); }
+                            if !(enabled || machine) {
+                                m.set_busy(false, true, Instant::now());
+                            } else if chats {
+                                m.set_busy(true, false, Instant::now());
+                            }
                         }
                         Ok(Msg::Status(reply)) => { let _ = reply.send(Status { enabled: enabled || machine, held: m.held() }); }
                         Err(RecvTimeoutError::Timeout) => m.tick(Instant::now()),
@@ -245,6 +268,17 @@ impl Power {
     pub fn busy(&self, busy: bool, now: bool) {
         if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(Msg::Busy { busy, now });
+        }
+    }
+
+    /// Where the core's edges go (`ChatSessions::on_busy`, item 216b): a sender of its own, so an edge never waits on a lock the
+    /// page's command holds. After quit an edge goes nowhere.
+    pub fn chats_edge(&self) -> impl Fn(bool) + Send + 'static {
+        let tx = self.tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        move |busy| {
+            if let Some(tx) = tx.as_ref() {
+                let _ = tx.send(Msg::Chats(busy));
+            }
         }
     }
 
@@ -370,6 +404,32 @@ mod tests {
         p.quit();
         assert_eq!(f.log(), ["hold", "release"]);
         p.busy(true, false); // after quit: ignored, no panic
+    }
+
+    #[test]
+    fn the_cores_chats_hold_it_beside_the_page_and_neither_idle_edge_ends_the_others_hold() {
+        let f = Fake::default();
+        let p = Power::start_with(f.clone());
+        let chats = p.chats_edge();
+        chats(true);
+        assert!(p.status().unwrap().held, "a chat's turn holds it with no page at all");
+        // the page says busy and then idle, even at once (its setting): the chat's turn still holds it
+        p.busy(true, false);
+        p.busy(false, true);
+        assert!(p.status().unwrap().held);
+        assert_eq!(f.log(), ["hold"]);
+        // the last chat's turn ends: let go a minute later, as for the page
+        chats(false);
+        assert!(p.status().unwrap().held, "the linger");
+        // the setting off lets go at once, and back on mid-turn holds again without waiting for an edge
+        chats(true);
+        p.enabled(false);
+        assert_eq!(p.status().unwrap(), Status { enabled: false, held: false });
+        p.enabled(true);
+        assert_eq!(p.status().unwrap(), Status { enabled: true, held: true });
+        p.quit();
+        chats(false); // after quit: goes nowhere, no panic
+        assert_eq!(f.log(), ["hold", "release", "hold", "release"]);
     }
 
     #[test]

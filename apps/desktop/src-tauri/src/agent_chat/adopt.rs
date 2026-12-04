@@ -28,7 +28,29 @@ pub(crate) const CHAT_RECORD: usize = 16 * 1024 * 1024;
 /// it, so more than one waits only when several turns end while no page listens; the most recent are the ones worth a line.
 const UNACKED_ENDS: usize = 8;
 
+/// How many turn ends' notices no page has taken are kept. More than one waits only when several turns end while no page is
+/// open; the newest are the ones worth telling.
+const NOTICES: usize = 8;
+
+/// How much of a turn's last message a notice keeps. A notification shows its first line or so (`say` in `lib/notify.ts`
+/// clips it to 140 characters); the rest is the page's.
+const NOTICE_TEXT: usize = 2000;
+
 type Out = Box<dyn FnMut(ChatOut) + Send>;
+
+/// What a turn's end tells the person outside the window (item 216b): how it ended, its error, and the last message the agent
+/// said in it. The core keeps one per turn end until a page takes it ([`Page::take_notice`]), and gives it once, so the
+/// notification fires once whether the turn ended while a page listened, during a reload, or both. The words of the
+/// notification are the page's own, in its language, and so are the rules for showing it (quiet hours, Hide details, the
+/// chat the person is looking at): the core never shows one itself.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Notice {
+    pub outcome: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
 
 /// One chat's record and the page that listens to it, shared between the chat's sink and [`super::ChatSessions`].
 #[derive(Clone)]
@@ -60,6 +82,10 @@ struct Held {
     acked: u64,
     /// How the chat's program ended, when it did, so a page that adopts it afterwards learns that too.
     exit: Option<(Option<i32>, String)>,
+    /// The last message the agent said in the turn running now, for its end's notice.
+    said: String,
+    /// Each turn end's notice no page has taken yet, by the end's ordinal, the newest [`NOTICES`].
+    notices: VecDeque<(u64, Notice)>,
 }
 
 /// What [`Page::list`] tells a page that loads about one chat it may adopt.
@@ -69,6 +95,15 @@ pub struct Listed {
     pub session: String,
     pub agent: String,
     pub exited: bool,
+}
+
+/// `text` cut to at most `max` bytes, at a character's edge.
+fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let end = (0..=max).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    text[..end].to_string()
 }
 
 fn is_ask(kind: &str) -> bool {
@@ -100,6 +135,8 @@ impl Page {
             ends: VecDeque::new(),
             acked: 0,
             exit: None,
+            said: String::new(),
+            notices: VecDeque::new(),
         };
         Page { inner: Arc::new(Mutex::new(held)) }
     }
@@ -126,7 +163,17 @@ impl Page {
         h.events.clear();
         h.asks.clear();
         h.ends.clear();
+        h.notices.clear();
         h.bytes = 0;
+    }
+
+    /// The notice of the turn end numbered `seq`, to the first page that asks and never again: a page takes it before it shows the
+    /// notification, so a page that reloads after showing it, or two pages that both saw the end, can never show it twice. A
+    /// page that took it and went before showing it loses that one notification, which is the side to err on.
+    pub(crate) fn take_notice(&self, seq: u64) -> Option<Notice> {
+        let mut h = self.held();
+        let at = h.notices.iter().position(|(n, _)| *n == seq)?;
+        h.notices.remove(at).map(|(_, notice)| notice)
     }
 
     pub(crate) fn session(&self) -> Option<String> {
@@ -207,13 +254,31 @@ impl Held {
                     self.seq += 1;
                     let n = self.seq;
                     let kind = s(&e, "event");
-                    if kind == "turn.end" {
-                        // the ordinal the page acknowledges once it has handled this end
-                        e["chat_seq"] = json!(n);
-                        self.ends.push_back((n, e.clone()));
-                        while self.ends.len() > UNACKED_ENDS {
-                            self.ends.pop_front();
+                    match kind.as_str() {
+                        "turn.start" => self.said.clear(),
+                        "message" => {
+                            let text = s(&e, "text");
+                            if !text.trim().is_empty() {
+                                self.said = clip(&text, NOTICE_TEXT);
+                            }
+                            // Numbered, so the page knows the core holds this chat's notification for its turn's end and sends
+                            // none for the message itself (item 216b).
+                            e["chat_seq"] = json!(n);
                         }
+                        "turn.end" => {
+                            // the ordinal the page acknowledges once it has handled this end, and takes its notice by
+                            e["chat_seq"] = json!(n);
+                            self.ends.push_back((n, e.clone()));
+                            while self.ends.len() > UNACKED_ENDS {
+                                self.ends.pop_front();
+                            }
+                            let notice = Notice { outcome: s(&e, "outcome"), error: s(&e, "error"), text: std::mem::take(&mut self.said) };
+                            self.notices.push_back((n, notice));
+                            while self.notices.len() > NOTICES {
+                                self.notices.pop_front();
+                            }
+                        }
+                        _ => {}
                     }
                     let rid = s(&e, "request_id");
                     if is_ask(&kind) && !rid.is_empty() {
@@ -271,6 +336,10 @@ impl Held {
             e["daemon_event"] = json!(format!("{process}:{n}"));
             if s(e, "event") == "turn.end" && unhandled(*n) {
                 e["unhandled"] = Value::Bool(true);
+            }
+            // a turn end whose notice no page has taken: the adopting page takes it, once (item 216b)
+            if s(e, "event") == "turn.end" && self.notices.iter().any(|(m, _)| m == n) {
+                e["notice"] = Value::Bool(true);
             }
         }
         let mut out = vec![ev("session.kept", json!({"history_missing": self.dropped, "idle": false, "adopted": true, "local": true}))];
@@ -674,6 +743,118 @@ mod tests {
         c.adopt(id, "s16", move |o| if let ChatOut::Event(e) = o { a2.lock().unwrap().push(e) }).unwrap();
         assert!(after.lock().unwrap().iter().filter(|e| s(e, "event") == "approval.request").all(|e| s(e, "request_id") != rid));
         c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn seq_of(e: &Event) -> u64 {
+        e["chat_seq"].as_u64().unwrap()
+    }
+
+    #[test]
+    fn a_turn_ends_notice_is_given_once_whether_a_page_took_it_live_or_after_a_reload() {
+        let (p, seen, mut sink) = page(CHAT_RECORD);
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        sink(line("looking"));
+        sink(line("all done"));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        let live = events(&seen.lock().unwrap());
+        assert!(live.iter().filter(|e| s(e, "event") == "message").all(|e| e.get("chat_seq").is_some()), "the page knows the core holds the note");
+        let end = seq_of(live.iter().find(|e| s(e, "event") == "turn.end").unwrap());
+        // the live page takes it; the page that loads next is not offered it, and asking again gets nothing
+        assert_eq!(p.take_notice(end), Some(Notice { outcome: "done".into(), error: String::new(), text: "all done".into() }));
+        assert_eq!(p.take_notice(end), None);
+        let back = events(&adopt(&p, &[]));
+        assert!(back.iter().filter(|e| s(e, "event") == "turn.end").all(|e| e.get("notice").is_none()), "{back:?}");
+
+        // a turn that ends while no page listens: the adopting page is offered its notice, and only the first take gets it
+        p.detach();
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        sink(line("trying"));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "error", "error": "API Error: 529 overloaded"}))));
+        let first = events(&adopt(&p, &[]));
+        let ends: Vec<&Event> = first.iter().filter(|e| s(e, "event") == "turn.end").collect();
+        assert_eq!(ends.iter().filter(|e| e["notice"] == true).count(), 1, "{ends:?}");
+        let late = seq_of(ends.last().unwrap());
+        assert_eq!(p.take_notice(late), Some(Notice { outcome: "error".into(), error: "API Error: 529 overloaded".into(), text: "trying".into() }));
+        // the page reloads again before it acknowledged the end: offered no notice, though the end is still unhandled
+        let second = events(&adopt(&p, &[]));
+        let again: Vec<&Event> = second.iter().filter(|e| s(e, "event") == "turn.end").collect();
+        assert_eq!(again.last().unwrap()["unhandled"], true);
+        assert!(again.iter().all(|e| e.get("notice").is_none()), "{again:?}");
+        assert_eq!(p.take_notice(late), None);
+    }
+
+    #[test]
+    fn a_turn_with_nothing_said_has_an_empty_notice_and_only_the_newest_notices_wait() {
+        let (p, seen, mut sink) = page(CHAT_RECORD);
+        p.detach();
+        for _ in 0..NOTICES + 2 {
+            sink(ChatOut::Event(ev("turn.start", json!({}))));
+            sink(ChatOut::Event(ev("turn.end", json!({"outcome": "interrupted"}))));
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        let back = events(&adopt(&p, &[]));
+        let offered: Vec<u64> = back.iter().filter(|e| s(e, "event") == "turn.end" && e["notice"] == true).map(seq_of).collect();
+        assert_eq!(offered.len(), NOTICES);
+        assert_eq!(p.take_notice(offered[0]), Some(Notice { outcome: "interrupted".into(), error: String::new(), text: String::new() }));
+        assert_eq!(serde_json::to_value(Notice { outcome: "done".into(), error: String::new(), text: String::new() }).unwrap(), json!({"outcome": "done"}));
+    }
+
+    #[test]
+    fn a_long_last_message_is_cut_at_a_characters_edge() {
+        let thai = "สวัสดี".repeat(400);
+        let cut = clip(&thai, NOTICE_TEXT);
+        assert!(cut.len() <= NOTICE_TEXT && thai.starts_with(&cut) && !cut.is_empty());
+        assert_eq!(clip("short", NOTICE_TEXT), "short");
+    }
+
+    #[test]
+    fn keep_awake_and_the_notice_follow_a_real_chat_with_no_page_open() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::agent_chat::ChatSessions;
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-core-turns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let edges: Arc<Mutex<Vec<bool>>> = Arc::default();
+        let e2 = edges.clone();
+        c.on_busy(move |b| e2.lock().unwrap().push(b));
+        let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let s2 = seen.clone();
+        let id = c.start_recorded_mine("claude", &project, "s52", &mine, CHAT_RECORD, move |o| if let ChatOut::Event(e) = o { s2.lock().unwrap().push(e) }).unwrap();
+        let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
+
+        // a turn the page watches: awake from its start to its end, and its notice taken once
+        send("fill 3", "local-1");
+        assert!(wait_for(|| *edges.lock().unwrap() == [true, false], 10), "{:?}", edges.lock().unwrap());
+        let end = seen.lock().unwrap().iter().find(|e| s(e, "event") == "turn.end").map(seq_of).unwrap();
+        let taken = c.notice(id, end).unwrap().expect("the live page's notice");
+        assert_eq!(taken.outcome, "done");
+        assert!(!taken.text.is_empty());
+        assert_eq!(c.notice(id, end).unwrap(), None);
+
+        // a turn that starts and ends while no page is open: the Mac is kept awake for it all the same
+        c.detach_pages();
+        send("fill 2", "local-2");
+        assert!(wait_for(|| edges.lock().unwrap().len() == 4, 10), "{:?}", edges.lock().unwrap());
+        assert_eq!(*edges.lock().unwrap(), [true, false, true, false]);
+        assert_eq!(c.turns.busy(), 0);
+        let back: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let b2 = back.clone();
+        c.adopt(id, "s52", move |o| if let ChatOut::Event(e) = o { b2.lock().unwrap().push(e) }).unwrap();
+        let offered: Vec<u64> = back.lock().unwrap().iter().filter(|e| s(e, "event") == "turn.end" && e["notice"] == true).map(seq_of).collect();
+        assert_eq!(offered.len(), 1, "only the turn no page took the notice of");
+        assert!(c.notice(id, offered[0]).unwrap().is_some());
+        assert_eq!(c.notice(id, offered[0]).unwrap(), None, "it fires once");
+        c.close(id);
+        assert!(c.notice(id, offered[0]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
