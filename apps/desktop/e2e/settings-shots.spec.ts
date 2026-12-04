@@ -72,6 +72,91 @@ for (const theme of THEMES) {
   });
 }
 
+for (const theme of THEMES) {
+  test(`Voice, with the Mac's listening stood in for (${theme})`, async ({ page }) => {
+    test.skip(!SHOTS, "SETTINGS_SHOTS=<dir> keeps the pictures");
+    await keepTheme(page, theme);
+    await page.addInitScript(() => {
+      (window as unknown as { __manutVoiceMock: boolean }).__manutVoiceMock = true;
+    });
+    await page.goto("/");
+    await chatOpen(page);
+    await page.getByTestId("nav-settings").click();
+    await page.getByTestId("settings-nav-voice").click();
+    await expect(page.getByTestId("voice-page")).toBeVisible();
+    await page.getByTestId("voice-where").getByRole("radio", { name: "Apple when needed" }).click();
+    await shot(page, `voice-offered-${theme}`);
+  });
+}
+
+type StandIn = { version?: string; check?: "hold" | "none"; hold?: boolean; fails?: string };
+
+/** The app's updater stood in for, as update.spec.ts does (no Tauri here): a check that answers as the plan says, and an install that
+ *  waits or fails, so the Updates page can be drawn in each state the flow names. */
+async function standInUpdater(page: Page, plan: StandIn) {
+  await page.addInitScript((plan: StandIn) => {
+    const w = window as unknown as Record<string, unknown>;
+    let go: () => void = () => {};
+    const gate = new Promise<void>((r) => (go = r));
+    w.__updGo = () => go();
+    w.__manutUpdateHost = {
+      check: async () => {
+        if (plan.check === "hold") await new Promise<void>(() => {});
+        if (plan.check === "none" || !plan.version) return null;
+        return {
+          version: plan.version,
+          install: async (onProgress: (p: { done: number; total: number | null }) => void) => {
+            onProgress({ done: 0, total: 1000 });
+            onProgress({ done: 600, total: 1000 });
+            if (plan.hold) await gate;
+            if (plan.fails) throw new Error(plan.fails);
+            onProgress({ done: 1000, total: 1000 });
+          },
+        };
+      },
+      relaunch: async () => {},
+      version: async () => "1.7.2",
+    };
+  }, plan);
+}
+
+/** Press Restart to update and answer its question with yes, as a person does. */
+const restartNow = async (page: Page) => {
+  await page.getByTestId("update-restart").click();
+  await page.getByTestId("update-go").click();
+};
+
+/** Each state of the Updates page: what the stand-in does, what the page shows before a person acts (`first`), what they do (`then`) and
+ *  the page's own name for the state it ends in (`shows`, its `data-state`). */
+const UPDATE_STATES: { name: string; plan: StandIn; first?: string; then?: (page: Page) => Promise<void>; shows: string }[] = [
+  { name: "checking", plan: { check: "hold" }, shows: "checking" },
+  { name: "current", plan: { check: "none" }, shows: "current" },
+  { name: "ready", plan: { version: "1.8.0" }, shows: "ready" },
+  { name: "downloading", plan: { version: "1.8.0", hold: true }, first: "ready", then: restartNow, shows: "installing" },
+  { name: "failed", plan: { version: "1.8.0", fails: "The signature did not match" }, first: "ready", then: restartNow, shows: "failed" },
+  { name: "offline", plan: { check: "none" }, first: "current", then: (page) => page.context().setOffline(true), shows: "offline" },
+];
+
+for (const theme of THEMES) {
+  for (const state of UPDATE_STATES) {
+    test(`Updates, ${state.name} (${theme})`, async ({ page }) => {
+      test.skip(!SHOTS, "SETTINGS_SHOTS=<dir> keeps the pictures");
+      await keepTheme(page, theme);
+      await standInUpdater(page, state.plan);
+      await page.goto("/");
+      await chatOpen(page);
+      await page.getByTestId("nav-settings").click();
+      await page.getByTestId("settings-nav-updates").click();
+      await expect(page.getByTestId("updates-page")).toBeVisible();
+      const status = page.getByTestId("update-status");
+      if (state.first) await expect(status).toHaveAttribute("data-state", state.first);
+      await state.then?.(page);
+      await expect(status).toHaveAttribute("data-state", state.shows);
+      await shot(page, `updates-${state.name}-${theme}`);
+    });
+  }
+}
+
 test("a narrow app: the list stacks above the page (light and dark)", async ({ page }) => {
   test.skip(!SHOTS, "SETTINGS_SHOTS=<dir> keeps the pictures");
   for (const theme of THEMES) {

@@ -71,6 +71,26 @@ test("a change made in a row is saved at once and the row says Saved, then goes 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
+test("a select says Saved too, and so do Voice's choices (the Mac's listening stood in for)", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __manutVoiceMock: boolean }).__manutVoiceMock = true;
+  });
+  await open(page);
+  await page.getByTestId("nav-settings").click();
+  // the chime's tone is a select
+  const tone = page.getByTestId("sound-tone");
+  await tone.scrollIntoViewIfNeeded();
+  await tone.selectOption({ index: 1 });
+  await expect(savedBy(tone)).toHaveText("Saved");
+  // Voice is drawn on a Mac, or with its stand-in
+  await page.getByTestId("settings-nav-voice").click();
+  const where = page.getByTestId("voice-where");
+  await where.getByRole("radio", { name: "Apple when needed" }).click();
+  await expect(where.getByRole("radio", { name: "Apple when needed" })).toHaveAttribute("aria-checked", "true");
+  await expect(savedBy(where)).toHaveText("Saved");
+  await shot(page, "voice-saved");
+});
+
 test("a switch on General saves from the keyboard too, and says Saved by its own row and no other", async ({ page }) => {
   await open(page);
   await page.getByTestId("nav-settings").click();
