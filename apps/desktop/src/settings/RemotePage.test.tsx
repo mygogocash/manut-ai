@@ -50,10 +50,11 @@ afterEach(() => {
 });
 
 describe("Settings › Sharing and access", () => {
-  it("is one App page, an everyday one after Voice, never under the hood", () => {
+  it("is one App page, an everyday one in the window's App group right after Updates, never under the hood", () => {
     const ids = APP_PAGES.map((p) => p.id);
     expect(ids.filter((id) => id === "remote")).toHaveLength(1);
-    expect(ids.indexOf("remote")).toBe(ids.indexOf("voice") + 1);
+    expect(ids.indexOf("remote")).toBe(ids.indexOf("updates") + 1);
+    expect(APP_PAGES.find((p) => p.id === "remote")?.group).toBe("app");
     expect(inHood("remote")).toBe(false);
   });
 

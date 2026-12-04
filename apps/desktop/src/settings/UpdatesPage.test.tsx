@@ -1,0 +1,222 @@
+// @vitest-environment jsdom
+// Settings › Updates (UpdatesPage.tsx, item 326): every state of the flow's "Updates", in its words: checking, up to date, "You're on
+// 1.8." for a day after an update, a version ready with Restart to update or Later, a download with its bar, a download that failed,
+// no connection, a check that could not be made; and the Mac App Store edition, which updates through the store.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "../i18n";
+import { resetUpdates } from "../sidebar/updateState";
+import type { PendingUpdate, UpdateHost } from "../sidebar/updater";
+import { UpdatesPage } from "./UpdatesPage";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const saveResumeNow = vi.hoisted(() => vi.fn());
+vi.mock("../app/resumeBoot", () => ({ saveResumeNow }));
+// the restart confirm names the sessions that are running; none are, and the sessions store is not what this page is about
+vi.mock("../sessions/sessions", () => ({ getSessions: () => ({ getState: () => ({ list: [], agents: {} }) }) }));
+
+describe("Settings › Updates", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  const q = <T extends HTMLElement>(testId: string, within: ParentNode = document) => within.querySelector<T>(`[data-testid="${testId}"]`);
+  const text = () => host.textContent ?? "";
+  const pending = (version: string, install: PendingUpdate["install"] = async () => {}): PendingUpdate => ({ version, install });
+  const withHost = (over: Partial<UpdateHost> = {}) => {
+    const stand: UpdateHost = { check: async () => null, relaunch: vi.fn(async () => {}), version: async () => "1.7.2", ...over };
+    (window as unknown as { __manutUpdateHost?: UpdateHost }).__manutUpdateHost = stand;
+    return stand;
+  };
+  const open = () => act(async () => void root.render(<UpdatesPage />));
+  const click = (el: Element | null) => act(async () => void (el as HTMLElement).click());
+  const setOnline = (on: boolean) => {
+    Object.defineProperty(navigator, "onLine", { value: on, configurable: true });
+    act(() => void window.dispatchEvent(new Event(on ? "online" : "offline")));
+  };
+
+  beforeEach(() => {
+    setLang("en");
+    localStorage.clear();
+    saveResumeNow.mockClear();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    delete (window as unknown as { __manutUpdateHost?: UpdateHost }).__manutUpdateHost;
+    delete (globalThis as { __manutAppStore?: unknown }).__manutAppStore;
+    setOnline(true);
+    resetUpdates();
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("says it is checking until the first check comes back", async () => {
+    withHost({ check: () => new Promise(() => {}) });
+    await open();
+    expect(q("update-status", host)?.dataset.state).toBe("checking");
+    expect(text()).toContain("Checking for updates");
+  });
+
+  it("says one line when nothing is newer, with the version running", async () => {
+    withHost();
+    await open();
+    expect(q("update-status", host)?.dataset.state).toBe("current");
+    expect(text()).toContain("You’re up to date.");
+    expect(text()).toContain("1.7.2");
+  });
+
+  it("says You're on 1.8. for a day after an update, then one line again", async () => {
+    localStorage.setItem("manut.update.seen", JSON.stringify({ version: "1.7.2", since: 1, updated: false }));
+    withHost({ version: async () => "1.8.0" });
+    await open();
+    expect(text()).toContain("You’re on 1.8.0.");
+    expect(text()).not.toContain("You’re up to date.");
+    // two days on, the same note says it was an update long ago: just the version
+    resetUpdates();
+    act(() => root.unmount());
+    root = createRoot(host);
+    localStorage.setItem("manut.update.seen", JSON.stringify({ version: "1.8.0", since: Date.now() - 2 * 24 * 60 * 60 * 1000, updated: true }));
+    withHost({ version: async () => "1.8.0" });
+    await open();
+    expect(text()).toContain("You’re up to date.");
+    expect(text()).toContain("1.8.0");
+  });
+
+  it("offers Restart to update and Later when a version is ready, and Later leaves the restart for when the person likes", async () => {
+    withHost({ check: async () => pending("1.8.0") });
+    await open();
+    expect(q("update-status", host)?.dataset.state).toBe("ready");
+    expect(text()).toContain("Version 1.8.0 is ready");
+    expect(text()).toContain("Restart to update. Your chats, panels and sessions pick up where you left off.");
+    await click(q("update-later", host));
+    expect(q("update-later", host)).toBeNull();
+    expect(q("update-restart", host)).not.toBeNull();
+    expect(text()).toContain("Restart whenever you like.");
+  });
+
+  it("asks before it restarts, and gives the keyboard back to the button when the person cancels", async () => {
+    const stand = withHost({ check: async () => pending("1.8.0") });
+    await open();
+    await click(q("update-restart", host));
+    const confirm = q("update-confirm");
+    expect(confirm).not.toBeNull();
+    expect(confirm?.textContent).toContain("Update to 1.8.0?");
+    await click(q("update-cancel"));
+    expect(q("update-confirm")).toBeNull();
+    expect(document.activeElement).toBe(q("update-restart", host));
+    expect(stand.relaunch).not.toHaveBeenCalled();
+  });
+
+  it("shows a download with its bar and its number, and restarts when it is done", async () => {
+    let step!: (done: number) => void;
+    let finish!: () => void;
+    const stand = withHost({
+      check: async () =>
+        pending("1.8.0", (onProgress) => {
+          step = (done) => onProgress({ done, total: 100 });
+          return new Promise<void>((r) => (finish = r));
+        }),
+    });
+    await open();
+    await click(q("update-restart", host));
+    await click(q("update-go"));
+    // the size is not known until the first chunk: a ring, no number
+    expect(q("update-status", host)?.dataset.state).toBe("installing");
+    expect(text()).toContain("Downloading 1.8.0…");
+    expect(q("update-status", host)?.getAttribute("role")).toBeNull();
+    await act(async () => step(60));
+    expect(text()).toContain("Downloading 1.8.0… 60%");
+    const bar = q("update-bar", host);
+    expect(bar?.getAttribute("role")).toBe("progressbar");
+    expect(bar?.getAttribute("aria-valuenow")).toBe("60");
+    expect(bar?.querySelector("i")?.getAttribute("style")).toContain("width: 60%");
+    await act(async () => finish());
+    expect(q("update-status", host)?.dataset.state).toBe("restarting");
+    expect(text()).toContain("Restarting…");
+    expect(saveResumeNow).toHaveBeenCalledTimes(1);
+    expect(stand.relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a download that failed in the flow's words, as an alert, with the reason, and Retry update tries it again", async () => {
+    let tries = 0;
+    withHost({
+      check: async () =>
+        pending("1.8.0", async () => {
+          tries += 1;
+          if (tries === 1) throw new Error("The signature did not match");
+        }),
+    });
+    await open();
+    await click(q("update-restart", host));
+    await click(q("update-go"));
+    const status = q("update-status", host);
+    expect(status?.dataset.state).toBe("failed");
+    expect(status?.getAttribute("role")).toBe("alert");
+    expect(text()).toContain("Couldn’t download the update. Will try again later.");
+    expect(text()).toContain("The signature did not match");
+    await click(q("update-retry", host));
+    expect(tries).toBe(2);
+    expect(q("update-status", host)?.dataset.state).toBe("restarting");
+  });
+
+  it("says Updates need a connection, with the version running, while there is none", async () => {
+    withHost();
+    await open();
+    setOnline(false);
+    expect(q("update-status", host)?.dataset.state).toBe("offline");
+    expect(text()).toContain("You’re on 1.7.2. Updates need a connection.");
+    setOnline(true);
+    expect(q("update-status", host)?.dataset.state).toBe("current");
+  });
+
+  it("says it could not check, not that it is up to date, when a check could not be made", async () => {
+    withHost({
+      check: async () => {
+        throw new Error("down");
+      },
+    });
+    await open();
+    expect(q("update-status", host)?.dataset.state).toBe("check-failed");
+    expect(text()).toContain("Couldn’t check for updates. Will try again later.");
+    expect(text()).not.toContain("You’re up to date.");
+  });
+
+  it("has the channel under the status, with the same test ids as when it was a row of General", async () => {
+    withHost();
+    await open();
+    expect(q("update-channel-seg", host)).not.toBeNull();
+    expect(text()).toContain("Channel");
+  });
+
+  it("is only the channel in a build with no updater (a browser): there is no update to speak of", async () => {
+    await open();
+    expect(q("update-status", host)).toBeNull();
+    expect(q("update-channel-seg", host)).not.toBeNull();
+  });
+
+  it("says the Mac App Store updates this edition, and offers nothing else: no status, no channel", async () => {
+    (globalThis as { __manutAppStore?: unknown }).__manutAppStore = true;
+    withHost({ check: async () => pending("1.8.0") });
+    await open();
+    expect(text()).toContain("This edition comes from the Mac App Store, which keeps it up to date.");
+    expect(text()).toContain("Mac App Store");
+    expect(q("update-status", host)).toBeNull();
+    expect(q("update-channel-seg", host)).toBeNull();
+  });
+
+  it("has every word of the page in all four dictionaries", async () => {
+    const { DICT, LANGS } = await import("../i18n");
+    const keys = Object.keys(DICT.en).filter((k) => k.startsWith("upd."));
+    expect(keys.length).toBeGreaterThanOrEqual(20);
+    for (const lang of LANGS) {
+      for (const key of keys) {
+        const words = (DICT[lang] as Record<string, string>)[key];
+        expect(words, `${lang} ${key}`).toBeTruthy();
+        // the version and the number are said in every language
+        for (const slot of (DICT.en as Record<string, string>)[key]!.match(/\{[a-z]+\}/g) ?? []) expect(words, `${lang} ${key}`).toContain(slot);
+      }
+    }
+  });
+});

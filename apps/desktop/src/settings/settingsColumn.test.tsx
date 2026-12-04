@@ -25,10 +25,11 @@ const noop = () => {};
 
 describe("Settings' pages", () => {
   it("lists the everyday pages first and the developer pages under the hood, every id kept", () => {
-    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "shortcuts", "voice", "remote", "machines"]);
+    // Appearance and Updates became pages of their own in item 326 (they were groups and a row of General); every other id is kept
+    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "voice", "updates", "remote", "machines"]);
     expect(HOOD_PAGES.map((p) => p.id)).toEqual(["terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     // Code joins the developer pages without changing the other pages' order or ids.
-    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "shortcuts", "voice", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "voice", "updates", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     expect(inHood("terminal")).toBe(true);
     expect(inHood("code")).toBe(true);
     expect(inHood("general")).toBe(false);
@@ -93,15 +94,35 @@ describe("Settings' list", () => {
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
-    // You (General, Shortcuts, Voice), then Shop (the team, People, and Permission, which Practice's own shop has because the person owns it,
-    // item 232), then App (Sharing and access, Machines), then the hood (item 326)
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-remote", "settings-nav-machines", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    // You (General, Appearance, Shortcuts, Voice), then Shop (the team, People, and Permission, which Practice's own shop has because the
+    // person owns it, item 232), then App (Updates, Sharing and access, Machines), then the hood (item 326)
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-updates", "settings-nav-remote", "settings-nav-machines", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);
     expect(new Set(icons).size).toBe(icons.length);
     const all = [...icons, ...Object.values(LIST_ICON)];
     expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("draws Appearance and the update channel on pages of their own, and General no longer draws them (item 326)", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const general = renderToString(<Settings page="general" onClose={noop} />);
+    // the language row stays in General; the look of the app and how it updates have moved
+    expect(general).toContain('data-testid="language"');
+    expect(general).not.toContain('data-testid="appearance"');
+    expect(general).not.toContain('data-testid="theme-pick"');
+    expect(general).not.toContain('data-testid="update-channel-seg"');
+    expect(general).not.toContain(">Appearance</div>");
+    const look = renderToString(<Settings page="appearance" onClose={noop} />);
+    expect(look).toContain('data-testid="settings-page-appearance"');
+    expect(look).toContain('data-testid="appearance"');
+    expect(look).toContain('data-testid="theme-pick"');
+    expect(look).toContain('<h2 class="st-h" data-testid="settings-title">Appearance</h2>');
+    const updates = renderToString(<Settings page="updates" onClose={noop} />);
+    expect(updates).toContain('data-testid="settings-page-updates"');
+    expect(updates).toContain('data-testid="update-channel-seg"');
+    expect(updates).toContain('<h2 class="st-h" data-testid="settings-title">Updates</h2>');
   });
 
   it("lists Permission for a shop the person owns, and not for one they help at, where a link to it opens General (item 232)", async () => {

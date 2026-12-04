@@ -1,9 +1,11 @@
-// Settings view (main column while `ui.view === "settings"`), as the design canvas's Settings board draws it (item
-// 85h): a quiet list of its pages beside one reading column. The list leads with the everyday pages (General, Voice),
-// then the team (Bots: one page per bot, Profile, Model, Work) and the shop's People; the developer pages (Terminal,
-// Code, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Developer) live under one entry,
-// "Under the hood", which opens their list. Each App page is one entry in pages.ts, with the component that draws it
-// (item 128), so a new page adds nothing here. Providers (item 74) is the coding agents with their settings, the person's
+// The content of the Settings window (the frame is window/SettingsWindow.tsx, item 326; `ui.view === "settings"` draws it over the
+// app): a list of its pages beside one reading column, as the design system's SettingsWindow draws it (item 85h drew the page
+// it replaced). The list is a tab list in three groups, You (General, Appearance, Shortcuts, Voice), Shop (the team: Bots, one
+// page per bot with its Profile, Model and Work; the shop's People; Permission) and App (Updates, Sharing and access, Machines),
+// then the developer pages (Terminal, Code, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills,
+// Workflows, Developer, Report) under one entry, "Under the hood", which opens their list. Which pages a person is shown is
+// `window/groups.ts`. Each App page is one entry in pages.ts, with the component that draws it (item 128), so a new page adds
+// nothing here. Providers (item 74) is the coding agents with their settings, the person's
 // own agents and the accounts, in every mode; the page ids of the two pages it replaced, `agents` and `accounts`, open
 // it (`accounts` at its accounts). Pages are `bot:<name>` and the App page names; the page lives in the store
 // (`ui.settingsPage`) so the model popover can deep-link to a bot, and a link to a page under the hood opens the hood.
@@ -20,18 +22,15 @@ import { Avatar, ModelIcon, SourceIcon } from "../ui";
 import { Modes } from "../ui/Modes";
 import { SoundsRows } from "./SoundsRows";
 import { reasoningLabel } from "../chat/model/levels";
-import { Appearance } from "./Appearance";
-import { APP_PAGES, LIST_ICON, inHood } from "./pages";
-import { GROUPS, hoodFor, mayOpen, pagesOf, type Viewer } from "./window/groups";
+import { APP_PAGES, HOOD_PAGES, LIST_ICON, inHood } from "./pages";
+import { GROUPS, mayOpen, pagesOf, type Viewer } from "./window/groups";
 import { tabKeys } from "./window/tabKeys";
-import { helpedShop } from "../lib/shops";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
 import { Toggle } from "../pages/kit";
 import { awakePreference, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { machineSetting } from "../remote/machine";
-import { isAppStore } from "../appStore";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { ShopSettings } from "../onboarding/ShopSettings";
 import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
@@ -44,8 +43,6 @@ import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
 import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../lib/titleModel";
 import { Icon, type IconName } from "../ui/icons";
 import { Row } from "./DevRow";
-import { availableChannels, holdsAlphaKey, parseChannel, pickChannel, setUpdateChannel, showsBackNote, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
-import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { SEARCH_PAGES } from "./search/entries";
 import { searchSettings } from "./search/find";
 import { SearchBanner } from "./search/SearchBanner";
@@ -116,9 +113,9 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const asked = pageOf(page);
   // Permission is the owner's: it is listed, and opens, only while the switcher shows a shop the person owns (ConsentPane.tsx).
   const consent = consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
-  // Which pages are the person's (window/groups.ts): a helper at someone else's shop is shown You and App and nothing of the shop's
-  // or the hood's, and a link to a page that is not theirs opens General, as a page the list does not know always did.
-  const who: Viewer = { helping: !!helpedShop(s.shops), people: peopleOffered(), consent };
+  // Which pages are the person's (window/groups.ts): Permission is the owner's and People is where the runtime has them, and a link to
+  // a page that is not theirs opens General, as a page the list does not know always did.
+  const who: Viewer = { people: peopleOffered(), consent };
   const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked === DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
   const [hood, toggleHood] = useHood(current);
   // Delete account is General's own page, reached from its row: General stays marked in the list while it shows.
@@ -170,7 +167,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // The list (window/groups.ts): each group's pages the person is shown. While a search is on only the pages with a result stay, and the
   // shop's own pages (the team, its people) are not covered by it, so they leave; the team's members follow "All members".
   const groups = GROUPS.map((g) => ({ ...g, ids: pagesOf(g.id, who).filter(shown) })).filter((g) => g.ids.length > 0);
-  const hoodPages = APP_PAGES.filter((p) => hoodFor(who).includes(p.id) && shown(p.id));
+  const hoodPages = HOOD_PAGES.filter((p) => shown(p.id));
   const hoodShown = found.active || hood;
   const listed = [
     ...groups.flatMap((g) => g.ids.flatMap((id) => (id === "bots" ? ["bots", ...s.bots.map((b) => `bot:${b.name}`)] : [id]))),
@@ -677,67 +674,6 @@ function CloseSeg({ machine }: { machine: boolean }) {
   );
 }
 
-/** Settings › General › Updates (item 111f): Stable, or Alpha when this build holds the alpha key. Alpha is the person's own
- *  opt-in: choosing it asks once with the shared confirm card, and nothing else turns it on. Going back to Stable is one
- *  click and says what happens on an Alpha build: the updater never installs an older version, so the next Stable release
- *  newer than this build is the one that comes (docs/decisions/111f-alpha-channel.md). */
-function UpdatesRow() {
-  const [channel, setChannel] = useState<UpdateChannel>(updateChannel());
-  const [asking, setAsking] = useState(false);
-  const choose = (next: UpdateChannel) => {
-    setUpdateChannel(next);
-    setChannel(updateChannel());
-  };
-  const alpha = holdsAlphaKey();
-  return (
-    <Row
-      title={t("set.updates")}
-      hint={t(alpha ? "set.updatesAlphaNote" : "set.updatesStableNote")}
-      hints={[showsBackNote(channel) ? t("set.updatesBackNote") : null]}
-    >
-      <Modes
-        label={t("set.updatesChannel")}
-        value={channel}
-        options={availableChannels().map((value) => ({ value, label: t(value === "stable" ? "set.channelStable" : "set.channelAlpha") }))}
-        onChange={(v) => {
-          const next = parseChannel(v);
-          const what = pickChannel(channel, next);
-          if (what === "ask") setAsking(true);
-          else if (what === "set") choose(next);
-        }}
-        testId="update-channel-seg"
-      />
-      {asking && (
-        <ConfirmDialog
-          title={t("set.alphaAskTitle")}
-          testId="alpha-ask"
-          onCancel={() => setAsking(false)}
-          buttons={(primary) => (
-            <>
-              <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={() => setAsking(false)} data-testid="alpha-ask-no">
-                {t("set.alphaAskNo")}
-              </button>
-              <button
-                type="button"
-                className="upd-dlg-btn"
-                onClick={() => {
-                  setAsking(false);
-                  choose("nightly");
-                }}
-                data-testid="alpha-ask-yes"
-              >
-                {t("set.alphaAskYes")}
-              </button>
-            </>
-          )}
-        >
-          {t("set.alphaAskBody")}
-        </ConfirmDialog>
-      )}
-    </Row>
-  );
-}
-
 function AwakeToggle({ machine }: { machine: boolean }) {
   const [on, setOn] = useState(awakePreference());
   return (
@@ -875,8 +811,6 @@ function GeneralPage() {
       <SignInGroup />
       {/* The account, and deleting it (item 124, App Review 5.1.1(v)): where the "You" row leads, so it is easy to find. */}
       <AccountRows />
-      <div className="st-gh">{t("set.appearance")}</div>
-      <Appearance />
       <div className="st-grp st-grp-lang">
         <Row title={t("lang.title")} hint={t("lang.hint")}>
           <Modes
@@ -954,17 +888,6 @@ function GeneralPage() {
         <Row title={t("awake.title")} hint={t(machine ? "machine.general" : "awake.hint")}>
           <AwakeToggle machine={machine} />
         </Row>
-        {/* the App Store edition's updates come from the store, so it says so where a person looks for updates
-            (docs/app-store.md); the GitHub build's own updater shows itself in the side menu when one is found */}
-        {isAppStore() ? (
-          <Row title={t("set.updates")} hint={t("set.updatesHint")}>
-            <Value>{t("set.updatesValue")}</Value>
-          </Row>
-        ) : (
-          // the channel is kept on this Mac and read at every check (src/sidebar/updateChannel.ts); the App Store
-          // edition has none, since the store updates it
-          <UpdatesRow />
-        )}
       </div>
       <div className="st-gh">{t("set.runtime")}</div>
       <div className="st-grp">

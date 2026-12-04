@@ -352,6 +352,22 @@
 .st-val.st-off {
   color: var(--aui-muted);
 }
+/* Settings › Updates (UpdatesPage.tsx): a download's bar, a track with the accent over it as wide as the part that has come. The accent is
+   the colour of work in progress (app.css), and the bar does not animate: it is as wide as the download is, at each step it reports. */
+.upd-bar {
+  display: block;
+  width: 160px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--aui-subtle);
+  overflow: hidden;
+}
+.upd-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
 .st-tag {
   border: 1px solid var(--line);
   border-radius: var(--rad-sm);

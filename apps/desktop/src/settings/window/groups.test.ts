@@ -1,14 +1,15 @@
 // Which pages the Settings window's list shows a person (groups.ts, item 326): You, Shop and App, the developer pages under the hood,
-// and for a helper at someone else's shop only what is theirs, with nothing greyed in the place of the rest.
+// and for a helper at someone else's shop what the app always showed them, with Permission (the owner's) left out and nothing greyed
+// in its place.
 import { describe, expect, it } from "vitest";
 import { APP_PAGES, HOOD_PAGES } from "../pages";
-import { GROUPS, hoodFor, mayOpen, pagesOf, type Viewer } from "./groups";
+import { GROUPS, HOOD_IDS, mayOpen, pagesOf, type Viewer } from "./groups";
 
-const owner: Viewer = { helping: false, people: true, consent: true };
+const owner: Viewer = { people: true, consent: true };
 /** an owner whose runtime has no shop people and no cloud work (the demo runtime, a websocket one) */
-const bare: Viewer = { helping: false, people: false, consent: false };
-/** a helper at someone else's shop: the runtime has people, but they are not the owner, so no Permission either */
-const helper: Viewer = { helping: true, people: true, consent: false };
+const bare: Viewer = { people: false, consent: false };
+/** a helper at someone else's shop: the runtime has people, but they are not the owner, so no Permission */
+const helper: Viewer = { people: true, consent: false };
 
 describe("the groups", () => {
   it("are You, then Shop, then App, each named in the dictionary", () => {
@@ -25,14 +26,18 @@ describe("the groups", () => {
     // and a developer page is never in a group: it is under the hood
     for (const p of HOOD_PAGES) for (const g of GROUPS) expect(pagesOf(g.id, owner), `${p.id} in ${g.id}`).not.toContain(p.id);
   });
+
+  it("list the developer pages under the hood, in the order pages.ts has them", () => {
+    expect(HOOD_IDS).toEqual(HOOD_PAGES.map((p) => p.id));
+    expect(HOOD_IDS.length).toBeGreaterThan(0);
+  });
 });
 
 describe("what an owner is shown", () => {
   it("is You (their details, their keys, their voice), the Shop's team, people and permission, then the App's own pages", () => {
-    expect(pagesOf("you", owner)).toEqual(["general", "shortcuts", "voice"]);
+    expect(pagesOf("you", owner)).toEqual(["general", "appearance", "shortcuts", "voice"]);
     expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent"]);
-    expect(pagesOf("app", owner)).toEqual(["remote", "machines"]);
-    expect(hoodFor(owner)).toEqual(HOOD_PAGES.map((p) => p.id));
+    expect(pagesOf("app", owner)).toEqual(["updates", "remote", "machines"]);
   });
 
   it("leaves out the people and the permission where the runtime has none, and keeps the team", () => {
@@ -43,11 +48,13 @@ describe("what an owner is shown", () => {
 });
 
 describe("what a helper is shown", () => {
-  it("is You and App only: the Shop's pages and the developer pages are not theirs, and are not drawn greyed either", () => {
+  // The drawing shows a helper You and App only; the app has always shown a helper the team and the page that says whose the shop
+  // is, so the code wins (groups.ts): a helper's list is the owner's without Permission.
+  it("is the owner's list without Permission, which is not drawn greyed either", () => {
     expect(pagesOf("you", helper)).toEqual(pagesOf("you", owner));
     expect(pagesOf("app", helper)).toEqual(pagesOf("app", owner));
-    expect(pagesOf("shop", helper)).toEqual([]);
-    expect(hoodFor(helper)).toEqual([]);
+    expect(pagesOf("shop", helper)).toEqual(["bots", "people"]);
+    expect(pagesOf("shop", helper)).not.toContain("consent");
   });
 });
 
@@ -66,8 +73,10 @@ describe("whether a page may be opened", () => {
     expect(mayOpen("nope", owner)).toBe(false);
   });
 
-  it("is not the Shop's, a team member's or the hood's for a helper, and is theirs for You and App", () => {
-    for (const id of ["bots", "people", "consent", "bot:kami", "terminal", "providers", "developer"]) expect(mayOpen(id, helper), id).toBe(false);
-    for (const id of ["shortcuts", "voice", "remote", "machines"]) expect(mayOpen(id, helper), id).toBe(true);
+  it("is everything but Permission for a helper: their own pages, the team, People, App and the developer pages", () => {
+    expect(mayOpen("consent", helper)).toBe(false);
+    for (const id of ["appearance", "shortcuts", "voice", "updates", "remote", "machines", "bots", "people", "bot:kami", "terminal", "providers", "developer"]) {
+      expect(mayOpen(id, helper), id).toBe(true);
+    }
   });
 });

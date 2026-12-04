@@ -1,0 +1,232 @@
+// Settings › Updates (item 326, the flow's "Updates"): the app keeps itself current without interrupting work, and this page says how
+// that is going, in the flow's words: a check being made, up to date, a version ready with Restart to update or Later, a download
+// with its bar, a download that failed, no connection, and "You're on 1.8." for a day after an update. How it is going is
+// sidebar/updateState.ts's, which the side menu's Update button reads too, so the two never disagree. Below it is the channel
+// (Stable, or Alpha when this build holds the alpha key), which used to be a row of General › System.
+//
+// An update never restarts the app by itself: Restart to update asks first with the same confirm the button asks with, which names
+// the sessions that are running and what becomes of them. The Mac App Store edition never updates itself (the store does), so
+// its page says so and offers nothing else (docs/app-store.md).
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { t } from "../i18n";
+import { Spinner } from "../ui";
+import { Modes } from "../ui/Modes";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { isAppStore } from "../appStore";
+import { getSessions } from "../sessions/sessions";
+import { sessionMode } from "../sessions/agents";
+import { runningLine, UpdateConfirm } from "../sidebar/UpdateConfirm";
+import { availableChannels, holdsAlphaKey, parseChannel, pickChannel, setUpdateChannel, showsBackNote, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
+import { installUpdate, UPDATED_FOR_MS, useUpdates, type UpdateView } from "../sidebar/updateState";
+import { Row } from "./DevRow";
+
+const subscribeOnline = (changed: () => void) => {
+  window.addEventListener("online", changed);
+  window.addEventListener("offline", changed);
+  return () => {
+    window.removeEventListener("online", changed);
+    window.removeEventListener("offline", changed);
+  };
+};
+/** Whether the computer says it has a connection. A browser that does not say is taken to have one. */
+const useOnline = () => useSyncExternalStore(subscribeOnline, () => typeof navigator === "undefined" || navigator.onLine !== false, () => true);
+
+/** A download's bar: a track and the accent over it as wide as the part that has come. The accent is for work in progress. */
+function Bar({ pct, label }: { pct: number; label: string }) {
+  return (
+    <span className="upd-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} data-testid="update-bar">
+      <i style={{ width: `${pct}%` }} />
+    </span>
+  );
+}
+
+/** What the page says of the update, by how it is going: one row, which a screen reader hears when it changes (a download's
+ *  percentage is a bar, not a sentence to read out at every step). */
+function Status({ v, online }: { v: UpdateView; online: boolean }) {
+  const [asking, setAsking] = useState(false);
+  const [later, setLater] = useState(false);
+  const restart = useRef<HTMLButtonElement>(null);
+  /** Cancel and Esc give the keyboard back to the button once the confirm and its focus trap are gone. */
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (asking || !refocus.current) return;
+    refocus.current = false;
+    restart.current?.focus();
+  }, [asking]);
+
+  const { state } = v;
+  const version = v.version;
+  /** The one row, named by `kind` for the browser specs; a polite live region unless it is an alert, or a download (null). */
+  const row = (kind: string, children: ReactNode, live: "status" | "alert" | null = "status") => (
+    <div role={live ?? undefined} data-testid="update-status" data-state={kind}>
+      {children}
+    </div>
+  );
+
+  if (state.kind === "installing") {
+    const named = state.update.version;
+    const label = state.pct === null ? t("upd.downloading", { version: named }) : t("upd.downloadingPct", { version: named, n: state.pct });
+    return row(
+      "installing",
+      <Row title={label}>{state.pct === null ? <Spinner size={14} label={label} /> : <Bar pct={state.pct} label={t("upd.downloading", { version: named })} />}</Row>,
+      null,
+    );
+  }
+  if (state.kind === "restarting") {
+    return row(
+      "restarting",
+      <Row title={t("upd.restarting")}>
+        <Spinner size={14} label={t("upd.restarting")} />
+      </Row>,
+    );
+  }
+  if (state.kind === "failed") {
+    const update = state.update;
+    return row(
+      "failed",
+      <Row title={t("upd.downloadFailed")} hint={state.error}>
+        <button type="button" className="st-btn" onClick={() => void installUpdate(update)} data-testid="update-retry">
+          {t("upd.retry")}
+        </button>
+      </Row>,
+      "alert",
+    );
+  }
+  if (state.kind === "ready") {
+    const update = state.update;
+    const ss = asking ? getSessions().getState() : null;
+    return row(
+      "ready",
+      <>
+        <Row title={t("upd.ready", { version: update.version })} hint={t(later ? "upd.laterHint" : "upd.readyHint")}>
+          <span className="st-pair">
+            <button ref={restart} type="button" className="st-btn dark" onClick={() => setAsking(true)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-restart">
+              {t("upd.restartNow")}
+            </button>
+            {!later && (
+              <button type="button" className="st-btn" onClick={() => setLater(true)} data-testid="update-later">
+                {t("upd.later")}
+              </button>
+            )}
+          </span>
+        </Row>
+        {asking && ss && (
+          <UpdateConfirm
+            version={update.version}
+            running={runningLine(ss.list, (r) => sessionMode(ss.agents, r))}
+            onCancel={() => {
+              refocus.current = true;
+              setAsking(false);
+            }}
+            onConfirm={() => {
+              setAsking(false);
+              void installUpdate(update);
+            }}
+          />
+        )}
+      </>,
+    );
+  }
+  // nothing to install: say what is known, the offline words before a failed check's before a check still on its way
+  if (!online) return row("offline", <Row title={version ? t("upd.offline", { version }) : t("upd.offlineBare")} />);
+  if (v.checkFailed) return row("check-failed", <Row title={t("upd.checkFailed")} />);
+  if (!v.checked)
+    return row(
+      "checking",
+      <Row title={t("upd.checking")}>
+        <Spinner size={14} label={t("upd.checking")} />
+      </Row>,
+    );
+  // "You're on 1.8." for a day after an update, then one line
+  const fresh = version !== null && v.updatedAt !== null && Date.now() - v.updatedAt < UPDATED_FOR_MS;
+  return row(
+    "current",
+    <Row title={fresh ? t("upd.on", { version }) : t("upd.upToDate")}>{version && <span className="st-val mono">{version}</span>}</Row>,
+  );
+}
+
+/** The channel (item 111f): Stable, or Alpha when this build holds the alpha key. Alpha is the person's own opt-in: choosing it asks
+ *  once with the shared confirm card, and nothing else turns it on. Going back to Stable is one click and says what happens on an
+ *  Alpha build: the updater never installs an older version, so the next Stable release newer than this build is the one that comes
+ *  (docs/decisions/111f-alpha-channel.md). Kept on this Mac and read at every check (sidebar/updateChannel.ts). */
+function ChannelRow() {
+  const [channel, setChannel] = useState<UpdateChannel>(updateChannel());
+  const [asking, setAsking] = useState(false);
+  const choose = (next: UpdateChannel) => {
+    setUpdateChannel(next);
+    setChannel(updateChannel());
+  };
+  const alpha = holdsAlphaKey();
+  return (
+    <Row
+      title={t("set.updatesChannel")}
+      hint={t(alpha ? "set.updatesAlphaNote" : "set.updatesStableNote")}
+      hints={[showsBackNote(channel) ? t("set.updatesBackNote") : null]}
+    >
+      <Modes
+        label={t("set.updatesChannel")}
+        value={channel}
+        options={availableChannels().map((value) => ({ value, label: t(value === "stable" ? "set.channelStable" : "set.channelAlpha") }))}
+        onChange={(v) => {
+          const next = parseChannel(v);
+          const what = pickChannel(channel, next);
+          if (what === "ask") setAsking(true);
+          else if (what === "set") choose(next);
+        }}
+        testId="update-channel-seg"
+      />
+      {asking && (
+        <ConfirmDialog
+          title={t("set.alphaAskTitle")}
+          testId="alpha-ask"
+          onCancel={() => setAsking(false)}
+          buttons={(primary) => (
+            <>
+              <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={() => setAsking(false)} data-testid="alpha-ask-no">
+                {t("set.alphaAskNo")}
+              </button>
+              <button
+                type="button"
+                className="upd-dlg-btn"
+                onClick={() => {
+                  setAsking(false);
+                  choose("nightly");
+                }}
+                data-testid="alpha-ask-yes"
+              >
+                {t("set.alphaAskYes")}
+              </button>
+            </>
+          )}
+        >
+          {t("set.alphaAskBody")}
+        </ConfirmDialog>
+      )}
+    </Row>
+  );
+}
+
+export function UpdatesPage() {
+  const v = useUpdates();
+  const online = useOnline();
+  // the store's own page: the App Store edition has no updater, so the page says who updates it and nothing else
+  if (isAppStore())
+    return (
+      <div className="st-page" data-testid="updates-page">
+        <div className="st-grp">
+          <Row title={t("set.updates")} hint={t("set.updatesHint")}>
+            <span className="st-val">{t("set.updatesValue")}</span>
+          </Row>
+        </div>
+      </div>
+    );
+  return (
+    <div className="st-page" data-testid="updates-page">
+      {/* a build with no updater (a browser) has no update to speak of: only the channel is left */}
+      <div className="st-grp">
+        {v.watching && <Status v={v} online={online} />}
+        <ChannelRow />
+      </div>
+    </div>
+  );
+}

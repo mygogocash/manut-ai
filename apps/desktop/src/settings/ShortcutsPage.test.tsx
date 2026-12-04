@@ -41,9 +41,9 @@ const rowOf = (html: string, action: KeyAction) => {
 const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 describe("the page", () => {
-  it("is one of Settings' everyday pages, right after General", () => {
-    expect(EVERYDAY_PAGES.map((p) => p.id).slice(0, 2)).toEqual(["general", "shortcuts"]);
-    expect(EVERYDAY_PAGES[1]).toMatchObject({ label: "set.shortcuts", icon: "keyboard" });
+  it("is one of Settings' everyday pages, in the You group right after General and Appearance", () => {
+    expect(EVERYDAY_PAGES.map((p) => p.id).slice(0, 3)).toEqual(["general", "appearance", "shortcuts"]);
+    expect(EVERYDAY_PAGES[2]).toMatchObject({ label: "set.shortcuts", icon: "keyboard", group: "you" });
   });
 
   it("lists every action the person can set, by group, and says where their keys are kept", () => {

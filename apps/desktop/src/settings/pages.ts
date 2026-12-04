@@ -18,6 +18,8 @@ import { ArtifactLinksPage } from "./ArtifactLinksPage";
 import { RemotePage } from "./RemotePage";
 import { MachinesPage } from "./MachinesPage";
 import { VoicePage } from "./VoicePage";
+import { AppearancePage } from "./AppearancePage";
+import { UpdatesPage } from "./UpdatesPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { ComputerPage } from "./ComputerPage";
 import { McpSkillsPage } from "./mcp/McpSkillsPage";
@@ -44,10 +46,14 @@ const CodeView = () => createElement(CodePreferences);
 export const PAGES: Page[] = [
   // drawn by Settings.slot.tsx itself (GeneralPage), which is also what an id it does not know shows
   { id: "general", label: "set.general", icon: "gear", where: "everyday", group: "you" },
+  // light or dark, the bubbles, text size, chat width and colours, with a preview: only how this computer looks (AppearancePage.tsx)
+  { id: "appearance", label: "set.appearance", icon: "eye", where: "everyday", group: "you", view: AppearancePage },
   // every keyboard shortcut by group: set, add, remove and reset a key, kept on this Mac only (item 99, ShortcutsPage.tsx)
   { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", group: "you", view: ShortcutsPage },
   // the chat box's microphone and voice mode: the language spoken, this Mac or Apple, the voice (VoicePage.tsx)
   { id: "voice", label: "set.voice", icon: "mic", where: "everyday", group: "you", view: VoicePage },
+  // how the app's own update is going and which channel it follows (UpdatesPage.tsx)
+  { id: "updates", label: "set.updates", icon: "rotate-cw", where: "everyday", group: "app", view: UpdatesPage },
   // reaching this Mac from a paired phone: the switch behind a consent sheet, off by default, pairing with the typed code,
   // the paired phones and Unpair (item 78b, RemotePage.tsx). An owner's page, not a developer's, so it is not under the hood.
   { id: "remote", label: "set.remote", icon: "smartphone", where: "everyday", group: "app", view: RemotePage },

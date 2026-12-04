@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+// How the app's own update is going, in the one place the side menu's button and Settings › Updates both read (updateState.ts, item 326):
+// what a first run, an update and a failed check each leave, and the steps of an install.
+import { act, createElement as h } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installUpdate, noteVersion, resetUpdates, UPDATED_FOR_MS, useUpdates, type UpdateView } from "./updateState";
+import type { PendingUpdate, UpdateHost } from "./updater";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const saveResumeNow = vi.hoisted(() => vi.fn());
+vi.mock("../app/resumeBoot", () => ({ saveResumeNow }));
+
+const NOTE = "manut.update.seen";
+
+/** a storage of one note, to read what was written */
+function noteStore(raw?: string) {
+  const kept = new Map<string, string>();
+  if (raw) kept.set(NOTE, raw);
+  return {
+    kept,
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, v),
+  };
+}
+
+describe("noteVersion", () => {
+  const now = 1_700_000_000_000;
+
+  it("says a first run was not an update, and remembers the version it saw", () => {
+    const s = noteStore();
+    expect(noteVersion("1.7.2", now, s)).toBeNull();
+    expect(JSON.parse(s.kept.get(NOTE)!)).toEqual({ version: "1.7.2", since: now, updated: false });
+  });
+
+  it("says an update happened when the version is not the one seen before, and when it was first seen", () => {
+    const s = noteStore(JSON.stringify({ version: "1.7.2", since: now - 5 * UPDATED_FOR_MS, updated: false }));
+    expect(noteVersion("1.8.0", now, s)).toBe(now);
+    expect(JSON.parse(s.kept.get(NOTE)!)).toEqual({ version: "1.8.0", since: now, updated: true });
+  });
+
+  it("keeps saying so from the same moment while that version stays, so the page can stop after a day", () => {
+    const s = noteStore(JSON.stringify({ version: "1.8.0", since: now - 1000, updated: true }));
+    expect(noteVersion("1.8.0", now, s)).toBe(now - 1000);
+    // nothing was written: it is the same note
+    expect(JSON.parse(s.kept.get(NOTE)!).since).toBe(now - 1000);
+  });
+
+  it("says nothing for a version that stayed since a first run", () => {
+    const s = noteStore(JSON.stringify({ version: "1.7.2", since: now - 1000, updated: false }));
+    expect(noteVersion("1.7.2", now, s)).toBeNull();
+  });
+
+  it("reads a note it cannot read, or no storage at all, as no note: a first run", () => {
+    expect(noteVersion("1.7.2", now, noteStore("{not json"))).toBeNull();
+    expect(noteVersion("1.7.2", now, noteStore(JSON.stringify({ version: 4 })))).toBeNull();
+    expect(noteVersion("1.7.2", now, null)).toBeNull();
+  });
+
+  it("does not fail when the note cannot be written, and still says whether it was an update", () => {
+    const full = {
+      getItem: () => JSON.stringify({ version: "1.7.2", since: now - 1, updated: false }),
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+    expect(noteVersion("1.8.0", now, full)).toBe(now);
+  });
+});
+
+describe("the shared state", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  let view: UpdateView;
+  const Probe = () => {
+    view = useUpdates();
+    return null;
+  };
+  const pending = (version: string, install: PendingUpdate["install"] = async () => {}): PendingUpdate => ({ version, install });
+  const withHost = (over: Partial<UpdateHost> = {}) => {
+    const stand: UpdateHost = { check: async () => null, relaunch: vi.fn(async () => {}), version: async () => "1.7.2", ...over };
+    (window as unknown as { __manutUpdateHost?: UpdateHost }).__manutUpdateHost = stand;
+    return stand;
+  };
+  const mount = () => act(async () => void root.render(h(Probe)));
+
+  beforeEach(() => {
+    localStorage.clear();
+    saveResumeNow.mockClear();
+    host = document.createElement("div");
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    delete (window as unknown as { __manutUpdateHost?: UpdateHost }).__manutUpdateHost;
+    resetUpdates();
+    act(() => root.unmount());
+  });
+
+  it("is not watching in a build with no updater, so the page has no update to speak of", async () => {
+    await mount();
+    expect(view).toMatchObject({ watching: false, checked: false, checkFailed: false, version: null, state: { kind: "none" } });
+  });
+
+  it("is watching and not yet checked until a check comes back; then nothing is to install and it was checked", async () => {
+    let answer!: (u: PendingUpdate | null) => void;
+    withHost({ check: () => new Promise((r) => (answer = r)) });
+    await mount();
+    expect(view).toMatchObject({ watching: true, checked: false, checkFailed: false, version: "1.7.2" });
+    await act(async () => answer(null));
+    expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "none" } });
+  });
+
+  it("offers the update a check finds", async () => {
+    withHost({ check: async () => pending("1.8.0") });
+    await mount();
+    expect(view.state).toMatchObject({ kind: "ready", update: { version: "1.8.0" } });
+  });
+
+  it("says a check could not be made, and does not say it was checked", async () => {
+    withHost({
+      check: async () => {
+        throw new Error("offline");
+      },
+    });
+    await mount();
+    expect(view).toMatchObject({ watching: true, checked: false, checkFailed: true, state: { kind: "none" } });
+  });
+
+  it("reads the version running and whether it is new: a version that differs from the one seen last is an update", async () => {
+    localStorage.setItem(NOTE, JSON.stringify({ version: "1.7.0", since: 1, updated: false }));
+    withHost({ version: async () => "1.7.2" });
+    const before = Date.now();
+    await mount();
+    expect(view.version).toBe("1.7.2");
+    expect(view.updatedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it("leaves the version out when the shell cannot say it", async () => {
+    withHost({
+      version: async () => {
+        throw new Error("no shell");
+      },
+    });
+    await mount();
+    expect(view).toMatchObject({ watching: true, version: null, updatedAt: null });
+  });
+
+  it("installs with progress, saves what is open, and restarts", async () => {
+    const stand = withHost({ check: async () => pending("1.8.0") });
+    await mount();
+    let progress!: (done: number) => void;
+    let finish!: () => void;
+    const update = pending("1.8.0", (onProgress) => {
+      progress = (done) => onProgress({ done, total: 100 });
+      return new Promise<void>((r) => (finish = r));
+    });
+    // each step apart, so each state is drawn: the size is not known until the first chunk, then the percent grows
+    await act(async () => void installUpdate(update));
+    expect(view.state).toMatchObject({ kind: "installing", pct: null });
+    await act(async () => progress(30));
+    expect(view.state).toMatchObject({ kind: "installing", pct: 30 });
+    await act(async () => progress(100));
+    expect(view.state).toMatchObject({ kind: "installing", pct: 100 });
+    expect(saveResumeNow).not.toHaveBeenCalled();
+    await act(async () => finish());
+    expect(view.state.kind).toBe("restarting");
+    expect(saveResumeNow).toHaveBeenCalledTimes(1);
+    expect(stand.relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why a failed install failed in one line, restarts nothing, and can be tried again", async () => {
+    const stand = withHost({ check: async () => pending("1.8.0") });
+    await mount();
+    let tries = 0;
+    const update = pending("1.8.0", async () => {
+      tries += 1;
+      if (tries === 1) throw new Error("signature mismatch\nmore detail");
+    });
+    await act(async () => installUpdate(update));
+    expect(view.state).toMatchObject({ kind: "failed", error: "signature mismatch" });
+    expect(stand.relaunch).not.toHaveBeenCalled();
+    expect(saveResumeNow).not.toHaveBeenCalled();
+    await act(async () => installUpdate(update));
+    expect(tries).toBe(2);
+    expect(view.state.kind).toBe("restarting");
+  });
+
+  it("starts one install at a time: a second press while one runs does nothing", async () => {
+    withHost({ check: async () => pending("1.8.0") });
+    await mount();
+    let release!: () => void;
+    const install = vi.fn(() => new Promise<void>((r) => (release = r)));
+    const update = pending("1.8.0", install);
+    await act(async () => void installUpdate(update));
+    await act(async () => void installUpdate(update));
+    expect(install).toHaveBeenCalledTimes(1);
+    await act(async () => release());
+  });
+});

@@ -10,7 +10,7 @@
 //
 // The Mac App Store edition never asks (`isAppStore`, docs/app-store.md): the App Store updates it, an app that updates
 // itself is refused there (Guideline 2.4.5(vii)), and its shell does not even carry the updater plugin. Settings ›
-// General › System says so instead.
+// Updates says so instead.
 import { isAppStore } from "../appStore";
 import { t } from "../i18n";
 import { inTauri } from "../lib/tauri";
@@ -29,6 +29,8 @@ export interface UpdateHost {
   /** A newer signed release, or null when this is the newest. */
   check(): Promise<PendingUpdate | null>;
   relaunch(): Promise<void>;
+  /** The version running now, for Settings › Updates to say "You're on 1.7.2". A host that cannot say leaves it out. */
+  version?(): Promise<string>;
 }
 
 const MIN = 60 * 1000;
@@ -79,6 +81,10 @@ export function tauriHost(): UpdateHost {
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
     },
+    async version() {
+      const { getVersion } = await import("@tauri-apps/api/app");
+      return getVersion();
+    },
   };
 }
 
@@ -101,11 +107,14 @@ export function retryDelay(failures: number): number {
  * one (see `retryDelay`), and when the window is shown or focused again while the last good check is half an hour
  * old or more. That last one does not depend on a timer, so it also covers a Mac that slept and a window that was
  * hidden. One request at a time; `paused` (an install is running) skips a check. Returns the stop function.
+ * A check that fails stays quiet to the person but tells `failed`, so Settings › Updates can say it could not check (item 326)
+ * instead of saying "up to date" about a check that never came back.
  */
 export function watchForUpdates(
   host: UpdateHost,
   found: (u: PendingUpdate | null) => void,
   paused: () => boolean = () => false,
+  failed: () => void = () => {},
 ): () => void {
   let live = true;
   let flying = false;
@@ -134,6 +143,7 @@ export function watchForUpdates(
     } catch {
       // offline or the endpoint is down: stay quiet and try again soon
       failures += 1;
+      if (live) failed();
       plan(retryDelay(failures));
     } finally {
       flying = false;
