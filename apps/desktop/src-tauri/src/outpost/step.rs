@@ -679,7 +679,7 @@ fn sign_in(step: &OutpostStep, origins: &[String], browser: &dyn Browser, api: &
     // Is there a form to type into? Asked before the redeem, so a password is never fetched for a page it cannot go into;
     // looked for again for a while, as a write's form is, since many sign-in pages draw their form with their own script.
     let appear = Instant::now() + pace.appear;
-    let (place, two_pages, at) = loop {
+    let (mut place, mut two_pages, mut at) = loop {
         let form: FormWire = serde_json::from_str(&browser.call(FORM, vec![("o", Zeroizing::new(origins_json(origins)))], until)?)
             .map_err(|_| Failure::BrowserError)?;
         match (form.f.as_deref(), form.a, form.e.as_deref()) {
@@ -701,31 +701,40 @@ fn sign_in(step: &OutpostStep, origins: &[String], browser: &dyn Browser, api: &
     let Redeemed { origins: theirs, username, password } = api.redeem(grant).map_err(|_| Failure::GrantRefused)?;
     // It is typed only on the sign-in's own origins as the vault answered them, which are also this step's.
     let typing: Vec<String> = origin::clean(&theirs).into_iter().filter(|o| origins.contains(o)).collect();
-    let on_typing = || match place {
+    let on_typing = |place: Place| match place {
         Place::Page => browser.address().is_some_and(|address| origin::allowed(&address, &typing)),
         Place::Frame(_) => frame_on(place, &typing, browser, until),
     };
-    if !on_typing() {
-        // Dropping the username and password here wipes them.
-        return Err(Failure::OriginNotAllowed);
+    if !on_typing(place) {
+        // The frame first found may be on a step origin that is not one of the sign-in's (the vault's origins are known only
+        // once the grant is redeemed), while a later frame is on the right one: it is chosen among those before anything is
+        // typed, and only the sign-in's own origins are looked at.
+        // Returning here drops the username and password, which wipes them.
+        let Place::Frame(_) = place else { return Err(Failure::OriginNotAllowed) };
+        let Some(found) = form_in_frames(&typing, browser, until) else { return Err(Failure::OriginNotAllowed) };
+        (place, two_pages, at) = found;
     }
     if !two_pages {
+        let was = browser.address();
         let typed = call_at(browser, place, TYPE, vec![("o", Zeroizing::new(origins_json(&typing))), ("u", username), ("p", password)],
             until)?;
         typed_as(&typed)?;
-        return settle(place, origins, &at, browser, watch, until, pace, false);
+        return settle(place, origins, &at, was.as_deref(), browser, watch, until, pace, false);
     }
     // The first page: the account's name alone. The password stays here, in its wiped buffer, until a page asks for it.
     let typed = call_at(browser, place, TYPE_USER, vec![("o", Zeroizing::new(origins_json(&typing))), ("u", username)], until)?;
     typed_as(&typed)?;
-    next(place, &typing, browser, watch, until, pace)?;
+    // The password page may be the top-level page the frame's form sent the browser to, so the place it is typed in (and
+    // rechecked, and settled) is the one `next` found it at, not the frame it left.
+    place = next(place, &typing, browser, watch, until, pace)?;
     // Looked at again before the password moves: the next page must be on the sign-in's own origins too.
-    if !on_typing() {
+    if !on_typing(place) {
         return Err(Failure::OriginNotAllowed);
     }
+    let was = browser.address();
     let typed = call_at(browser, place, TYPE_PASS, vec![("o", Zeroizing::new(origins_json(&typing))), ("p", password)], until)?;
     let at = typed_as(&typed)?.ok_or(Failure::BrowserError)?;
-    settle(place, origins, &at, browser, watch, until, pace, true)
+    settle(place, origins, &at, was.as_deref(), browser, watch, until, pace, true)
 }
 
 /// Where a sign-in's form is: the page itself, or one of its frames, by the browser's id for it.
@@ -785,15 +794,20 @@ fn typed_as(answer: &str) -> Result<Option<String>, Failure> {
 /// which decides nothing: never a refusal. Anything else that holds for `pace.settled` (a check that you are a person, a
 /// box for a code, "verify it's you", a choice of accounts) stops the step (`sign_in_interrupted`): the outpost cannot
 /// answer it, and guessing would put the password where it was not asked for.
-fn next(place: Place, typing: &[String], browser: &dyn Browser, watch: &Watch, until: &Until, pace: &Pace) -> Result<(), Failure> {
-    let answer = answered(browser, place, watch, Blocked::Page, NEXT, &|| vec![("o", Zeroizing::new(origins_json(typing)))], until, pace,
+fn next(place: Place, typing: &[String], browser: &dyn Browser, watch: &Watch, until: &Until, pace: &Pace) -> Result<Place, Failure> {
+    let answer = answered(browser, place, None, watch, Blocked::Page, NEXT, &|| vec![("o", Zeroizing::new(origins_json(typing)))], until, pace,
         &|answer| match answer {
             "password" => Some(Duration::ZERO),
             "code" | "other" | "away" => Some(pace.settled),
             _ => None,
         })?;
     match answer.as_str() {
-        "password" => Ok(()),
+        // A frame that no longer answers was answered for by the page, so the page is where the password goes.
+        "password" => match place {
+            Place::Frame(_) if matches!(call_at(browser, place, FORM, vec![("o", Zeroizing::new(origins_json(typing)))], until),
+                Err(Failure::PageUnavailable)) => Ok(Place::Page),
+            _ => Ok(place),
+        },
         "away" => Err(Failure::OriginNotAllowed),
         _ => Err(Failure::SignInInterrupted),
     }
@@ -806,10 +820,10 @@ fn next(place: Place, typing: &[String], browser: &dyn Browser, watch: &Watch, u
 /// `timed_out`, never a refusal: a refusal marks the sign-in broken for everyone until the owner types a new password.
 /// The page going off the step's origins ends the wait at once. A sign-in in a frame is answered by the frame while it is
 /// there, and by the page once it has gone (a site that signed in often replaces the page, frame and all).
-fn settle(place: Place, origins: &[String], at: &str, browser: &dyn Browser, watch: &Watch, until: &Until, pace: &Pace,
+fn settle(place: Place, origins: &[String], at: &str, was: Option<&str>, browser: &dyn Browser, watch: &Watch, until: &Until, pace: &Pace,
     two_pages: bool) -> Result<Option<String>, Failure> {
     let args = || vec![("o", Zeroizing::new(origins_json(origins))), ("a", Zeroizing::new(at.to_owned()))];
-    let answer = answered(browser, place, watch, Blocked::Page, CHECK, &args, until, pace, &|answer| match answer {
+    let answer = answered(browser, place, was, watch, Blocked::Page, CHECK, &args, until, pace, &|answer| match answer {
         "in" | "user" | "code" | "refused" | "away" => Some(pace.settled),
         _ => None,
     })?;
@@ -956,8 +970,12 @@ fn press(browser: &dyn Browser, watch: &Watch, args: &dyn Fn(Option<&str>) -> Ve
 /// that answer must hold, while nothing loads. An answer `hold` gives no time to decides nothing, and the step's time
 /// running out ends the wait as it ended (`timed_out`, or a browser error when the outpost stopped). The guard refusing
 /// a navigation at least as weighty as `stops` ends it at once (`origin_not_allowed`). `place` is where `script` runs; a
-/// frame that is no longer there is answered for by the page.
-fn answered(browser: &dyn Browser, place: Place, watch: &Watch, stops: Blocked, script: &'static str,
+/// frame that is no longer there is answered for by the page, but only as far as the page can know: it never had the form, so
+/// "no password field" on it proves nothing (a site that refused the password may rebuild its frame, and a frame can be
+/// pushed out of the browser's cache). With `was`, the page's address before the password went, such an answer of "in" or
+/// "user" counts only when the page has since moved off that address; otherwise it is "pending". "away" always counts.
+/// A `None` `was` is no such sign-in.
+fn answered(browser: &dyn Browser, place: Place, was: Option<&str>, watch: &Watch, stops: Blocked, script: &'static str,
     args: &dyn Fn() -> Vec<(&'static str, Zeroizing<String>)>, until: &Until, pace: &Pace, hold: &dyn Fn(&str) -> Option<Duration>)
     -> Result<String, Failure> {
     let mut seen: Option<(String, Instant)> = None;
@@ -975,7 +993,17 @@ fn answered(browser: &dyn Browser, place: Place, watch: &Watch, stops: Blocked, 
         }
         // A page between two loads cannot be read; it is looked at again.
         let looked = match call_at(browser, place, script, args(), until) {
-            Err(Failure::PageUnavailable) if place != Place::Page => browser.call(script, args(), until),
+            Err(Failure::PageUnavailable) if place != Place::Page => {
+                let page = browser.call(script, args(), until).ok().and_then(|s| serde_json::from_str::<CheckWire>(&s).ok());
+                Ok(page.map(|state| {
+                    let moved = match (was, browser.address()) {
+                        (Some(was), Some(now)) => now != was,
+                        _ => false,
+                    };
+                    let decided = state.s != "in" && state.s != "user" || moved || was.is_none();
+                    serde_json::json!({ "s": if decided { state.s.as_str() } else { "pending" } }).to_string()
+                }).unwrap_or_default())
+            }
             looked => looked,
         };
         let Some(state) = looked.ok().and_then(|s| serde_json::from_str::<CheckWire>(&s).ok()) else {
@@ -1002,7 +1030,7 @@ fn answered(browser: &dyn Browser, place: Place, watch: &Watch, stops: Blocked, 
 /// (`saved`): the only way to tell a settings page that saved and kept its form from one that never answered.
 fn sent(browser: &dyn Browser, watch: &Watch, args: &dyn Fn(Option<&str>) -> Vec<(&'static str, Zeroizing<String>)>, at: &str,
     url: &str, origins: &[String], until: &Until, pace: &Pace) -> Result<Option<String>, Failure> {
-    let answer = answered(browser, Place::Page, watch, Blocked::Frame, SENT, &|| args(Some(at)), until, pace, &|answer| match answer {
+    let answer = answered(browser, Place::Page, None, watch, Blocked::Frame, SENT, &|| args(Some(at)), until, pace, &|answer| match answer {
         "sent" | "refused" | "away" => Some(pace.settled),
         "kept" => Some(pace.kept),
         _ => None,
@@ -1025,7 +1053,7 @@ fn saved(browser: &dyn Browser, watch: &Watch, args: &dyn Fn() -> Vec<(&'static 
     browser.blank(until).map_err(after_press)?;
     browser.open(url, origins, until).map_err(after_press)?;
     browser.keep_on(origins);
-    let answer = answered(browser, Place::Page, watch, Blocked::Frame, SAVED, args, until, pace, &|answer| match answer {
+    let answer = answered(browser, Place::Page, None, watch, Blocked::Frame, SAVED, args, until, pace, &|answer| match answer {
         "saved" | "away" => Some(pace.settled),
         _ => None,
     })?;
@@ -1753,6 +1781,21 @@ mod tests {
     /// A shop page with no sign-in form of its own and two frames: frame 1 is from elsewhere (its own origin off the
     /// step's), and frame 2 holds the sign-in form, on `frame_at` (origin and path), and answers the site's `after`.
     fn framed_sign_in(frame_at: &'static str, after: Result<&'static str, Failure>) -> FakeBrowser {
+        framed_sign_in_moving(frame_at, after, None)
+    }
+
+    /// As `framed_sign_in`, with the page moving to the address in `moves` once the password is typed in the frame.
+    fn framed_sign_in_moving(frame_at: &'static str, after: Result<&'static str, Failure>, moves: Option<&'static str>) -> FakeBrowser {
+        let page = std::sync::Arc::new(Mutex::new(Some(format!("{SHOP}/portal"))));
+        let moving = page.clone();
+        FakeBrowser { page: page.clone(), ..framed_sign_in_on(frame_at, after, move || {
+            if let Some(to) = moves {
+                *moving.lock().unwrap() = Some(to.to_owned());
+            }
+        }) }
+    }
+
+    fn framed_sign_in_on(frame_at: &'static str, after: Result<&'static str, Failure>, typed: impl Fn() + Send + Sync + 'static) -> FakeBrowser {
         FakeBrowser::framed(Some(&format!("{SHOP}/portal")), Box::new(move |name, _| match name {
             "form" => json_answer(json!({ "f": "none", "a": format!("{SHOP}/portal") })),
             // The frame gone, the page answers: no password field left on it.
@@ -1769,7 +1812,10 @@ mod tests {
                     json_answer(json!({ "e": "origin" }))
                 }
             }
-            (2, "type") => json_answer(json!({ "r": "typed" })),
+            (2, "type") => {
+                typed();
+                json_answer(json!({ "r": "typed" }))
+            }
             (2, "check") => after.clone().and_then(|s| json_answer(json!({ "s": s }))),
             _ => unreachable!("{name} in frame {frame}"),
         }))
@@ -1827,7 +1873,7 @@ mod tests {
                 _ => unreachable!("{name}"),
             }));
         assert_eq!(run(&sign_in_step(), &moving, &vault(&[ACCOUNTS])), Outcome::Failed(Failure::OriginNotAllowed));
-        assert_eq!(moving.frame_names(), [(7, "form"), (7, "form")]);
+        assert_eq!(moving.frame_names(), [(7, "form"), (7, "form"), (7, "form")]);
     }
 
     #[test]
@@ -1842,7 +1888,8 @@ mod tests {
     fn a_sign_in_frame_that_goes_is_answered_by_the_page_and_a_refusal_by_the_frame() {
         let api = vault(&[ACCOUNTS]);
         // The site signed in and replaced the page, frame and all: the page shows no password field.
-        let replaced = framed_sign_in("https://accounts.shopee.co.th/embed/login", Err(Failure::PageUnavailable));
+        let replaced = framed_sign_in_moving("https://accounts.shopee.co.th/embed/login", Err(Failure::PageUnavailable),
+            Some("https://seller.shopee.co.th/home"));
         assert_eq!(run(&sign_in_step(), &replaced, &api), Outcome::Done(None));
         assert!(replaced.names().contains(&"check"));
         // The frame kept its form, emptied: the site refused the password.
@@ -1852,6 +1899,67 @@ mod tests {
         let unread = framed_sign_in("https://accounts.shopee.co.th/embed/login", Err(Failure::BrowserError));
         assert_eq!(run(&sign_in_step(), &unread, &api), Outcome::Failed(Failure::TimedOut));
         assert_eq!(unread.names(), ["form"]);
+    }
+
+    #[test]
+    fn a_frame_that_goes_never_proves_the_password_was_taken_while_the_page_has_not_moved() {
+        // The frame is gone (pushed out of the cache, or rebuilt by a site that refused the password) and the page, which
+        // never had the form, shows no password field. That says nothing about the sign-in, so it is never `Done`.
+        let unclear = framed_sign_in("https://accounts.shopee.co.th/embed/login", Err(Failure::PageUnavailable));
+        assert_eq!(run(&sign_in_step(), &unclear, &vault(&[ACCOUNTS])), Outcome::Failed(Failure::TimedOut));
+        assert!(unclear.names().contains(&"check"));
+    }
+
+    #[test]
+    fn a_username_frame_that_sends_the_browser_to_a_top_level_password_page_gets_the_password_there() {
+        // The account's name goes into a frame, whose form then submits to a permitted top-level password page: the frame is
+        // gone, and the password must be typed, rechecked and settled on the page, not refused as a missing frame.
+        let sent = std::sync::Arc::new(AtomicBool::new(false));
+        let page = std::sync::Arc::new(Mutex::new(Some(format!("{SHOP}/portal"))));
+        let (sent_in, page_in) = (sent.clone(), page.clone());
+        let browser = FakeBrowser { page: page.clone(), ..FakeBrowser::framed(Some(&format!("{SHOP}/portal")), Box::new(|name, _| match name {
+            "form" => json_answer(json!({ "f": "none", "a": format!("{SHOP}/portal") })),
+            "next" => json_answer(json!({ "s": "password" })),
+            "type_pass" => json_answer(json!({ "r": "typed", "a": format!("{ACCOUNTS}/signin/password") })),
+            "check" => json_answer(json!({ "s": "in" })),
+            _ => unreachable!("{name}"),
+        }), &[2], Box::new(move |_, name, _| match name {
+            "form" if sent_in.load(Ordering::SeqCst) => Err(Failure::PageUnavailable),
+            "form" => json_answer(json!({ "f": "username", "a": format!("{ACCOUNTS}/embed/login") })),
+            "type_user" => {
+                sent_in.store(true, Ordering::SeqCst);
+                *page_in.lock().unwrap() = Some(format!("{ACCOUNTS}/signin/password"));
+                json_answer(json!({ "r": "typed" }))
+            }
+            _ => Err(Failure::PageUnavailable),
+        })) };
+        assert_eq!(run(&sign_in_step(), &browser, &vault(&[ACCOUNTS])), Outcome::Done(None));
+        assert!(browser.names().contains(&"type_pass"), "{:?}", browser.names());
+        assert!(!browser.frame_names().iter().any(|(_, n)| *n == "type_pass"));
+    }
+
+    #[test]
+    fn a_frame_on_a_step_origin_that_is_not_the_sign_ins_does_not_win_over_a_later_one_that_is() {
+        // The step's origins are the shop and the accounts site; the vault's sign-in is the accounts site's alone. Frame 5
+        // holds a form on the shop, frame 6 one on the accounts site: the password goes into frame 6, and only there.
+        let browser = FakeBrowser::framed(Some(&format!("{SHOP}/portal")), Box::new(|_, _| json_answer(json!({ "f": "none", "a": "x" }))),
+            &[5, 6], Box::new(|frame, name, args| match name {
+                "form" => {
+                    let at = if frame == 5 { format!("{SHOP}/embed") } else { format!("{ACCOUNTS}/embed") };
+                    let origins: Vec<String> = serde_json::from_str(&args["o"]).unwrap();
+                    if origins.iter().any(|o| at.starts_with(&format!("{o}/"))) {
+                        json_answer(json!({ "f": "password", "a": at }))
+                    } else {
+                        json_answer(json!({ "e": "origin" }))
+                    }
+                }
+                "type" => json_answer(json!({ "r": "typed" })),
+                "check" => json_answer(json!({ "s": "in" })),
+                _ => unreachable!("{name}"),
+            }));
+        assert_eq!(run(&sign_in_step(), &browser, &vault(&[ACCOUNTS])), Outcome::Done(None));
+        let typed: Vec<u64> = browser.frame_names().into_iter().filter(|(_, n)| *n == "type").map(|(f, _)| f).collect();
+        assert_eq!(typed, [6]);
     }
 
     /// The approved page, answering each script as a site would: the values go in, the press answers `presses` in order
