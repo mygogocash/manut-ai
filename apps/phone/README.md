@@ -2,7 +2,8 @@
 
 Manut AI for the iPhone and the iPad (item 240, `docs/ios-design.md`): Tauri 2's iOS target hosting the web app's Your
 Mac pages (`apps/web/src/app/mac`) and the phone channel as they are, imported from where they live rather than
-copied. What the app adds is small: its frame and Practice mode's door (`src/PhoneApp.tsx`), the paired Macs kept in
+copied. What the app adds is small: its frame, which opens on the chat with a drawer for everything else and each
+approval as a bottom sheet (`src/frame`, item 330), Practice mode's door (`src/PhoneApp.tsx`), the paired Macs kept in
 the iOS Keychain behind Face ID (`src-tauri/vault`, `src/keychain.ts`), Apple's notifications and the Live Activity on
 the Lock Screen and in the Dynamic Island (`src-tauri/push`, `src/nativePush.ts`, the widget extension
 `src-tauri/gen/apple/ManutActivity`; items 241 and 242), and its floor of Watch and Answer under every session
@@ -14,14 +15,15 @@ it is named for the device's role, not one platform.
 | Path | What it is |
 | --- | --- |
 | `src/main.tsx` | The page: the kit's styles, the bundled fonts, the app's setup, and the spike or tour builds' switches |
-| `src/PhoneApp.tsx`, `src/phone.css` | The app's one screen: the pages in the web app's frame, "Try without a Mac", Leave practice, Unlock after Face ID was closed, the iPad's one column |
+| `src/PhoneApp.tsx` | The app's one screen: the frame over the paired Macs, "Try without a Mac", Leave practice, Unlock after Face ID was closed |
+| `src/frame/` | The chat-first frame (item 330, `docs/design/redesign/flows/machines.md`): `PhoneFrame.tsx` (what opens first, the top bar, the pages, the sheet's rules), `ChatPage.tsx` (one chat with its states, asks, working line, Stop and the locked box), `AskSheet.tsx` (an approval as a bottom sheet: closing is never an answer), `Drawer.tsx` (Manut, Needs you, the chats by day, More; a tablet keeps it beside the page), `Pages.tsx` (Manut's greeting, Needs you, the notes on a Mac that is away, More), `model.ts` (the rules without the drawing: the first chat, the all-clear rule, which approval is the sheet's next, swipes), `hooks.ts` (the clock, the keyboard's inset, the tablet, one finger's swipe), `Face.tsx` and `icons.tsx` (the family's faces from `packages/faces` and the frame's own SVGs), and `frame.css` (the kit's variables only: 44 point targets, the keyboard and safe areas, no keyframes; the iPad's one column) |
 | `src/setup.ts` | The API the build may reach, the name the app pairs by, the live backend and Practice mode's pretend Mac |
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
 | `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
-| `src/tour.ts` | The Simulator tour's taps and its Live Activity stops (a build made with `VITE_PHONE_TOUR=1` only) |
+| `src/tour.ts` | The Simulator tour's taps (pairing, Practice, the sheet, the chat, the drawer, Needs you, More) and its Live Activity stops (a build made with `VITE_PHONE_TOUR=1` only) |
 | `spike/` | Item 240's spikes: Web Crypto, the secure context, the channel's handshake and Practice mode in the iOS web view |
 | `src-tauri/` | The Tauri shell: `tauri.conf.json` (the content policy, iOS 17), `capabilities/default.json`, and `gen/apple`, the Xcode project, with its `Info.plist`, entitlements and icon set |
 | `src-tauri/vault/` | The Keychain plugin: the crate (`src`, `build.rs`, `permissions`), its Swift plugin (`ios`) and the Keychain logic as a Swift package of its own (`core`), tested on any Mac |
