@@ -38,6 +38,14 @@ pub(crate) struct Page {
     inner: Arc<Mutex<Held>>,
 }
 
+/// Each chat's ordinals begin in a room of their own, so two chats of one session that reach a turn end at the same count still
+/// give their effects different ids, and the second turn's work is never taken for the first's.
+fn next_chat_base() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // 2^32 events to a chat; the page reads the ordinals as numbers, which hold up to 2^53, so 2^21 chats of one run
+    (N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % (1 << 20)) << 32
+}
+
 struct Held {
     /// The agent's id and the page's SESSIONS id (`s<digits>`), which is how a page that loads finds the chat it had.
     agent: String,
@@ -48,7 +56,8 @@ struct Held {
     /// holds): nothing is kept for it and its events pass straight to the page.
     recording: bool,
     bound: usize,
-    /// The ordinal of the last event recorded. Ordinals start at 1 and never repeat for one chat.
+    /// The ordinal of the last event recorded. Ordinals never repeat for one chat, nor across the chats of one run (each chat's
+    /// begin past the last chat's room, [`next_chat_base`]), since a turn end's ordinal names its effects in a session's outbox.
     seq: u64,
     events: VecDeque<(u64, Event, usize)>,
     bytes: usize,
@@ -96,7 +105,7 @@ impl Page {
             out: None,
             recording: true,
             bound,
-            seq: 0,
+            seq: next_chat_base(),
             events: VecDeque::new(),
             bytes: 0,
             dropped: false,
@@ -427,6 +436,19 @@ mod tests {
         let s2 = seen.clone();
         let sink = p.recorder(move |o| s2.lock().unwrap().push(o));
         (p, seen, sink, outbox, kept)
+    }
+
+    #[test]
+    fn two_chats_of_one_session_ending_a_turn_at_the_same_count_raise_work_of_their_own() {
+        let (_p1, _s1, mut first, outbox, _k) = worked(CHAT_RECORD);
+        // a second chat of the same session, into the same outbox
+        let second_page = Page::bounded("claude", Some("s7"), CHAT_RECORD)
+            .with_turn_end(Some(Arc::new(crate::session_core::turn_end::TurnEnd::new(outbox.clone(), None))));
+        let mut second = second_page.recorder(|_| {});
+        first(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        second(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        // each chat's first event is its first count, yet the work of both turns is held, the first's left unchanged
+        assert_eq!(outbox.take("main", "s7").len(), 8);
     }
 
     #[test]

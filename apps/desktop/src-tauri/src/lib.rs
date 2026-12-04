@@ -2664,7 +2664,7 @@ pub fn run() {
             // the session list is read from its file now, at start, before any page asks for it (item 218)
             let table = Arc::new(match user_home() {
                 Ok(home) => session_core::table::Table::open(home.join(".manut").join("sessions.json")),
-                Err(_) => session_core::table::Table::memory(),
+                Err(_) => session_core::table::Table::unstored(),
             });
             let chats = ChatSessions::for_app(user_home().unwrap_or_default());
             chats.set_journal(journal.clone());

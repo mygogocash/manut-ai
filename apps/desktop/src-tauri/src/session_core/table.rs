@@ -90,6 +90,8 @@ struct State {
 pub struct Table {
     /// None keeps memory only (tests, and a computer with no home folder).
     path: Option<PathBuf>,
+    /// False for a list that is never written anywhere, whose saves say so.
+    durable: bool,
     inner: Mutex<State>,
 }
 
@@ -155,12 +157,20 @@ impl Table {
             Some((at, list)) => (true, at, list),
             None => (false, 0, Vec::new()),
         };
-        Table { path: Some(path), inner: Mutex::new(State { saved, at, list, last: None }) }
+        Table { path: Some(path), durable: true, inner: Mutex::new(State { saved, at, list, last: None }) }
     }
 
     /// A list kept in memory only.
     pub fn memory() -> Table {
-        Table { path: None, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None }) }
+        Table { path: None, durable: true, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None }) }
+    }
+
+    /// The list when the app has no folder to keep it in. It holds what is saved for this run, but every save says it was not
+    /// stored (`not_durable`), so the page keeps the whole list in its own snapshot and a restart does not lose it.
+    pub fn unstored() -> Table {
+        let mut t = Table::memory();
+        t.durable = false;
+        t
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -197,9 +207,17 @@ impl Table {
             return Err("too_large".into());
         }
         let mut s = self.state();
+        if s.saved && at < s.at {
+            // Saves run on separate threads and can arrive out of order; an older list must not replace the newer one (its
+            // sender already has the newer list's answer, so this is not an error).
+            return Ok(());
+        }
         s.saved = true;
         s.at = at;
         s.list = list;
+        if !self.durable {
+            return Err("not_durable".into());
+        }
         if s.last.as_deref() == Some(text.as_str()) {
             return Ok(());
         }
@@ -254,6 +272,23 @@ mod tests {
         json!({ "id": id, "agent": "claude", "cwd": "/w/till", "startedAt": 1, "view": "chat", "running": true,
                 "agentSession": "11111111-2222-4333-8444-555555555555", "account": "work", "mode": "default", "model": "opus",
                 "lane": { "name": "kit/a", "base": "main", "dir": "/w/lanes/a", "worktree": "/w/lanes" } })
+    }
+
+    #[test]
+    fn a_list_with_no_folder_to_keep_it_in_says_every_save_was_not_stored() {
+        let t = Table::unstored();
+        assert_eq!(t.save(1, vec![row("s1")]), Err("not_durable".to_string()));
+        assert_eq!(t.read().list.len(), 1, "it still serves this run");
+    }
+
+    #[test]
+    fn an_older_save_arriving_late_does_not_replace_a_newer_list() {
+        let t = Table::memory();
+        t.save(20, vec![row("s2")]).unwrap();
+        t.save(10, vec![row("s1")]).unwrap();
+        let got = t.read();
+        assert_eq!(got.at, 20);
+        assert_eq!(got.list[0]["id"], "s2");
     }
 
     #[test]

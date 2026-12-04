@@ -1135,7 +1135,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const key = keys.get(id);
     const chat = key ? store().getState().chats[key] : undefined;
     if (!key || !chat || !got?.entries.length) return;
-    const held = chat.messages.map((m) => (m.id.startsWith("r-") ? m.id.slice(2) : m.id));
+    // every restore adds one "r-", and a snapshot saves the ids as shown, so a message restored twice carries several
+    const held = chat.messages.map((m) => m.id.replace(/^(r-)+/, ""));
     const older = olderThan(foldJournal(got.entries), held);
     if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
   };

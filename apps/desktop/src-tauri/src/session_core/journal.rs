@@ -304,6 +304,11 @@ impl Journal {
             std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
             let mut f = o.open(&path)?;
             let mut text = String::new();
+            if !log.marked && has_newer_marker(&path) {
+                // A newer app wrote this file. Appending after its marker would hide this run's entries from every reader and let
+                // a compaction drop the newer history, so the file is left as it is and these entries stay in memory.
+                return Ok(0);
+            }
             if !log.marked {
                 // a line a crash cut short gets its end, so this run's first line is a line of its own
                 if !ends_a_line(&mut f)? {
@@ -338,6 +343,15 @@ impl Journal {
             }
             used += text.len() + 1;
             kept.push((started, text));
+        }
+        if kept.is_empty() {
+            // The newest entry alone is past the target: it is still kept, or the file would be emptied and the next run would
+            // have no sequence to continue from.
+            if let Some((started, entry)) = read_lines(path).pop() {
+                if let Ok(text) = serde_json::to_string(&entry) {
+                    kept.push((started, text));
+                }
+            }
         }
         kept.reverse();
         let mut out = String::new();
@@ -477,6 +491,27 @@ impl Journal {
     }
 }
 
+/// Whether the file holds a marker of a newer version than this one reads.
+fn has_newer_marker(path: &Path) -> bool {
+    let Ok(f) = File::open(path) else { return false };
+    let mut reader = BufReader::new(f);
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => return false,
+            Ok(_) => {}
+        }
+        if let Ok(line) = std::str::from_utf8(&raw) {
+            if let Some(Line::Marker { version, .. }) = parse_line(line.trim_end_matches(['\n', '\r'])) {
+                if version > VERSION as u64 {
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 /// Whether the file is empty or its last byte ends a line.
 fn ends_a_line(f: &mut File) -> std::io::Result<bool> {
     let len = f.metadata()?.len();
@@ -495,9 +530,18 @@ fn read_lines(path: &Path) -> Vec<(String, Entry)> {
     let Ok(f) = File::open(path) else { return vec![] };
     let mut out = Vec::new();
     let mut started = String::new();
-    for line in BufReader::new(f).lines() {
-        let Ok(line) = line else { break };
-        match parse_line(&line) {
+    let mut reader = BufReader::new(f);
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        // Bytes, not `lines()`: a crash can cut an entry inside a multibyte character, and one line that is not UTF-8 must be
+        // passed over, not end the reading before the next run's marker.
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let Ok(line) = std::str::from_utf8(&raw) else { continue };
+        match parse_line(line.trim_end_matches(['\n', '\r'])) {
             Some(Line::Marker { version, .. }) if version > VERSION as u64 => break,
             Some(Line::Marker { started: s, .. }) => started = s,
             Some(Line::Entry(e)) => out.push((started.clone(), e)),
@@ -715,6 +759,50 @@ mod tests {
         writeln!(f, "{}", json!({"journal": VERSION + 1, "session": "s2", "started": "new"})).unwrap();
         writeln!(f, "{}", json!({"cursor": 1, "session": "s2", "seq": 3, "event": msg("unknown")})).unwrap();
         assert_eq!(texts(&j.read("s2", None, READ_MAX).entries), ["kept", "next"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_cut_inside_a_character_does_not_hide_the_next_runs_entries() {
+        let dir = temp("utf8");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s3.jsonl");
+        let mut bytes = format!("{}\n", json!({"journal": 1, "session": "s3", "started": "old"})).into_bytes();
+        // the first byte of a three-byte character, where a crash cut the line
+        bytes.extend_from_slice(b"{\"cursor\":1,\"text\":\"\xE0");
+        fs::write(&path, bytes).unwrap();
+        let j = Journal::open(dir.clone());
+        j.append("s3", msg("after"));
+        assert_eq!(texts(&Journal::open(dir.clone()).read("s3", None, READ_MAX).entries), ["after"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_with_a_newer_versions_marker_is_left_as_it_is() {
+        let dir = temp("newer");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s4.jsonl");
+        let before = format!(
+            "{}\n{}\n",
+            json!({"journal": VERSION + 1, "session": "s4", "started": "new"}),
+            json!({"cursor": 1, "session": "s4", "seq": 1, "event": msg("theirs")})
+        );
+        fs::write(&path, &before).unwrap();
+        let j = Journal::open(dir.clone());
+        j.append("s4", msg("mine"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), before, "nothing is appended after a newer marker");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_past_the_compaction_target_is_kept_not_the_whole_file_dropped() {
+        let dir = temp("big");
+        let j = Journal::with_bounds(Some(dir.clone()), 10_000, 100_000, 400);
+        let big = "x".repeat(300);
+        j.append("s5", msg(&big));
+        let again = Journal::with_bounds(Some(dir.clone()), 10_000, 100_000, 400);
+        assert_eq!(again.read("s5", None, READ_MAX).entries.len(), 1);
+        assert_eq!(again.append("s5", msg("n")).unwrap().seq, 2, "the sequence continues from the disk");
         let _ = fs::remove_dir_all(&dir);
     }
 
