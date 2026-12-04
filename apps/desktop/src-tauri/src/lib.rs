@@ -2165,6 +2165,17 @@ fn main_only(webview: &tauri::Webview) -> Result<(), String> {
     if webview.label() == MAIN { Ok(()) } else { Err("only the main window reads the journal".into()) }
 }
 
+/// Answer an ask of chat `id` (item 216): `command` names the ask, the option, the revision the surface saw, who decided and a
+/// command id of the page's own. The core decides it once under approval-core's rules and only then delivers it to the agent;
+/// the receipt says `accepted`, `refused` (with approval-core's word and, when someone decided first, who) or `undelivered`
+/// (decided, and never sent again). The same command id gets the same receipt. Every surface's answer comes here through
+/// `respond.ts`, never through `chat_input`.
+#[tauri::command]
+async fn core_answer(shell: State<'_, Shell>, id: u32, command: session_core::agent_asks::Answer) -> Result<session_core::agent_asks::Receipt, String> {
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.answer(id, &command)).await.map_err(|e| e.to_string())?
+}
+
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
 /// folder that exists crosses from the page.
 #[tauri::command]
@@ -2900,6 +2911,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         journal_prune,
         core_sessions,
         core_sessions_save,
+        core_answer,
         buddy_start,
         buddy_input,
         buddy_file_save,
