@@ -21,6 +21,54 @@ pub(super) fn valid_lane_key(key: &str) -> bool {
         && key[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Which family of adapter a kept lane's agent speaks, and so how its replay is rebuilt (item 268). Claude Code and Codex
+/// were audited in 153h; oh-my-pi (pi's RPC), the ACP agents and the custom agents (ACP too) were audited in item 268, each
+/// replay proved in `daemon/tests.rs` before the agent was let into the helper. pi and OmO stay refused by the no-ask rule,
+/// and DeepSeek Harness, which runs one process per turn, has nothing to keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Claude,
+    Codex,
+    Omp,
+    Acp,
+    Custom,
+}
+
+/// The kind of agent `agent` as a kept lane, or `None` when it stays local.
+pub(super) fn keepable(agent: &str) -> Option<Kind> {
+    match agent {
+        "claude" => Some(Kind::Claude),
+        "codex" => Some(Kind::Codex),
+        "omp" => Some(Kind::Omp),
+        _ if crate::sessions::NO_ASKS.contains(&agent) => None,
+        _ if acp_agent(agent).is_some() => Some(Kind::Acp),
+        // An id that names no built-in agent may be one the person added (Settings › Agents). The start itself looks it up
+        // and refuses one that is not there; the adapter is then made from what the seed recorded of it.
+        _ if crate::sessions::agent(agent).is_none() && crate::custom_agents::id_ok(agent) => Some(Kind::Custom),
+        _ => None,
+    }
+}
+
+/// What a custom agent's adapter is made from: its name and its program, which its adapter row names as its sign-in line
+/// (`custom_agents::adapter_row`). The replay makes the row from these, never from the agent's entry as it is now, so an
+/// entry the person edited or removed since the start cannot change how its running process is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CustomSeed {
+    label: String,
+    program: String,
+}
+
+/// The names an ACP lane's start said about its MCP servers (`acp_mcp::Approved`): those whose entry in the lane differs from
+/// the approved one, and those that would run the lane's own files. Only the names, which its first events show: the servers'
+/// commands, variables and headers, which may hold a key, only ever go into the agent's own write, which a replay discards.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct McpNotes {
+    differs: Vec<String>,
+    lane_files: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Seed {
@@ -32,6 +80,12 @@ pub(super) struct Seed {
     fork: bool,
     key: String,
     account_home: Option<String>,
+    /// Item 268's fields. Absent from a Claude Code or Codex seed, so a tape written before it still reads, and one written
+    /// now reads the same as before for those two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom: Option<CustomSeed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mcp: Option<McpNotes>,
 }
 
 impl Seed {
@@ -43,7 +97,8 @@ impl Seed {
         fork: bool,
         key: &str,
     ) -> Option<Self> {
-        if !matches!(agent, "claude" | "codex") || !valid_lane_key(key) {
+        keepable(agent)?;
+        if !valid_lane_key(key) {
             return None;
         }
         Some(Self {
@@ -55,42 +110,103 @@ impl Seed {
             fork,
             key: key.into(),
             account_home: None,
+            custom: None,
+            mcp: None,
         })
     }
 
+    /// The account home the agent runs with, from the variable that agent reads for it (`accounts::home_var`); none for an
+    /// agent without accounts. It is compared on every attach, so a lane is never handed to another account's chat.
     pub(super) fn with_account(mut self, env: &[(String, String)]) -> Self {
-        let name = if self.agent == "claude" {
-            "CLAUDE_CONFIG_DIR"
-        } else {
-            "CODEX_HOME"
-        };
-        self.account_home = env
-            .iter()
-            .rev()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.clone())
-            .or_else(|| std::env::var(name).ok())
-            .filter(|value| !value.is_empty());
+        self.account_home = crate::accounts::home_var(&self.agent).and_then(|name| {
+            env.iter()
+                .rev()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+                .or_else(|| std::env::var(name).ok())
+                .filter(|value| !value.is_empty())
+        });
         self
     }
 
+    /// The custom agent this lane starts, as it is at the start.
+    pub(super) fn with_custom(mut self, c: &crate::custom_agents::CustomAgent) -> Self {
+        self.custom = Some(CustomSeed {
+            label: c.label.clone(),
+            program: c.program.clone(),
+        });
+        self
+    }
+
+    /// The names an ACP lane's start says about its MCP servers, so the replay's first events are the live ones.
+    pub(super) fn with_mcp(mut self, mcp: &crate::acp_mcp::Approved) -> Self {
+        self.mcp = Some(McpNotes {
+            differs: mcp.differs().to_vec(),
+            lane_files: mcp.lane_files().to_vec(),
+        });
+        self
+    }
+
+    fn mcp_notes(&self) -> crate::acp_mcp::Approved {
+        let notes = self.mcp.clone().unwrap_or_default();
+        crate::acp_mcp::Approved::notes_only(notes.differs, notes.lane_files)
+    }
+
+    /// A fresh adapter made exactly as the start made the live one, from the seed alone: the same agent row, folder,
+    /// conversation, mode and first events. It reads no setting, file or entry as it is now.
     fn adapter(&self) -> Result<Box<dyn Adapter>, String> {
+        let unavailable = || "lane reconstruction is unavailable".to_string();
+        let kind = keepable(&self.agent).ok_or_else(|| "lane adapter has not been audited for replay".to_string())?;
+        // A conversation id of the form that agent reports: a UUID for Claude Code and Codex, an ACP session id for the ACP
+        // and custom agents, and none for oh-my-pi, which the app never resumes.
+        let resume_ok = match (kind, self.resume.as_deref()) {
+            (_, None) => true,
+            (Kind::Claude | Kind::Codex, Some(r)) => is_uuid(r),
+            (Kind::Acp | Kind::Custom, Some(r)) => is_acp_session_id(r),
+            (Kind::Omp, Some(_)) => false,
+        };
         if self.version != 1
             || !valid_lane_key(&self.key)
             || !Path::new(&self.cwd).is_absolute()
-            || self.resume.as_deref().is_some_and(|r| !is_uuid(r))
+            || !resume_ok
+            || (self.fork && !matches!(kind, Kind::Claude | Kind::Codex))
+            || (self.custom.is_some() != (kind == Kind::Custom))
+            || (self.mcp.is_some() && !matches!(kind, Kind::Acp | Kind::Custom))
         {
-            return Err("lane reconstruction is unavailable".into());
+            return Err(unavailable());
         }
         let mode = start_mode(&self.agent, self.mode.as_deref())?;
-        match self.agent.as_str() {
-            "claude" => Ok(Box::new(Claude::new(&self.cwd))),
-            "codex" => Ok(Box::new(
+        match kind {
+            Kind::Claude => Ok(Box::new(Claude::new(&self.cwd))),
+            Kind::Codex => Ok(Box::new(
                 Codex::new(&self.cwd, self.resume.as_deref())
                     .forking(self.fork)
                     .starting_in(mode.unwrap_or("ask")),
             )),
-            _ => Err("lane adapter has not been audited for replay".into()),
+            // as `adapter_for` makes it: pi's RPC under oh-my-pi's own name
+            Kind::Omp => {
+                let label = crate::sessions::agent("omp").map(|a| a.label).ok_or_else(unavailable)?;
+                Ok(Box::new(Pi::new(&self.cwd, label)))
+            }
+            Kind::Acp => {
+                let row = acp_agent(&self.agent).ok_or_else(unavailable)?;
+                Ok(Box::new(Acp::new(row, &self.cwd, self.resume.as_deref()).with_mcp(self.mcp_notes())))
+            }
+            Kind::Custom => {
+                let c = self.custom.as_ref().ok_or_else(unavailable)?;
+                if !crate::custom_agents::label_ok(&c.label) {
+                    return Err(unavailable());
+                }
+                let entry = crate::custom_agents::CustomAgent {
+                    id: self.agent.clone(),
+                    label: c.label.clone(),
+                    program: c.program.clone(),
+                    args: vec![],
+                    install: String::new(),
+                };
+                let row = crate::custom_agents::adapter_row(&entry);
+                Ok(Box::new(Acp::new(row, &self.cwd, self.resume.as_deref()).with_mcp(self.mcp_notes())))
+            }
         }
     }
 }
@@ -163,13 +279,20 @@ struct Automatic {
     only_reads: bool,
 }
 
+/// Whether every line of an unsent automatic write is a read the agent never waits for: Claude Code's context and settings
+/// queries, and oh-my-pi's reads on the side (`Pi::read`: its usage after a turn, its thinking levels and its commands), whose
+/// answers only refresh the meter and the lists. An ACP agent's automatic writes all answer the agent or open its conversation,
+/// so none is such a read.
 fn only_reads(lines: &[String]) -> bool {
     lines.iter().all(|l| {
         serde_json::from_str::<Value>(l).ok().is_some_and(|v| {
             matches!(
                 v["request"]["subtype"].as_str(),
                 Some("get_context_usage" | "get_settings")
-            )
+            ) || (matches!(
+                v["type"].as_str(),
+                Some("get_session_stats" | "get_available_thinking_levels" | "get_commands")
+            ) && v["id"].as_str().is_some_and(|id| id.starts_with("manut-r")))
         })
     })
 }
@@ -542,14 +665,15 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
 }
 
 /// The most an input's write to agent `agent` can hold, known before the adapter takes the input: its text as JSON escapes it
-/// and, for Claude Code, which sends a picture inline, each picture's base64 (Codex reads the saved copy itself, by its path),
+/// and, for Claude Code and oh-my-pi, which send a picture inline, each picture's base64 (Codex reads the saved copy itself, by its path),
 /// with room for the line around them and anything the adapter writes with it.
 fn write_bound(agent: &str, input: &Input) -> usize {
     const ROOM: usize = 64 * 1024;
     let escaped = |text: &str| serde_json::to_string(text).map_or(usize::MAX, |s| s.len());
     let body = match input {
         Input::Send { text, images, .. } => images.iter().fold(escaped(text), |n, p| {
-            let inline = if agent == "claude" { p.data.len().saturating_add(p.mime.len()) } else { 0 };
+            // oh-my-pi takes a picture inline as Claude Code does (its rpc prompt's `images`); an ACP agent takes none here
+            let inline = if matches!(agent, "claude" | "omp") { p.data.len().saturating_add(p.mime.len()) } else { 0 };
             n.saturating_add(escaped(&p.path)).saturating_add(inline)
         }),
         Input::Steer { text, .. } => escaped(text),
@@ -619,9 +743,7 @@ impl ChatSessions {
         must_reach: bool,
         sink: Sink,
     ) -> Option<Result<u32, String>> {
-        if !matches!(agent, "claude" | "codex") {
-            return None;
-        }
+        keepable(agent)?;
         let client = self
             .daemon
             .lock()
@@ -650,7 +772,19 @@ impl ChatSessions {
         if record.label != agent || Path::new(&record.folder) != cwd {
             return Some(Err("kept lane identity differs".into()));
         }
-        let seed = Seed::new(agent, cwd, None, None, false, key)?.with_account(account_env);
+        let mut seed = Seed::new(agent, cwd, None, None, false, key)?.with_account(account_env);
+        // A custom agent's adapter until the replay makes the real one from the tape's seed: its entry as it is now, or its id
+        // when the person has removed it since. Only an exit before a replay finishes reads it, for its words.
+        if keepable(agent) == Some(Kind::Custom) {
+            let entry = crate::custom_agents::lookup(agent).unwrap_or_else(|| crate::custom_agents::CustomAgent {
+                id: agent.into(),
+                label: agent.into(),
+                program: agent.into(),
+                args: vec![],
+                install: String::new(),
+            });
+            seed = seed.with_custom(&entry);
+        }
         let (state, _) = match State::new(seed, true) {
             Ok(s) => s,
             Err(e) => return Some(Err(e)),

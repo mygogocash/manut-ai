@@ -928,16 +928,16 @@ export class MockHost implements SessionHost, BuddyHost {
     if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
     // as the shell's `try_attach_lane`: a session the page saved as kept, or comes back to, starts nothing when the helper cannot be
     // asked (the switch off, a refused hand-over), never a second agent beside a kept one
-    if (session && (agent === "claude" || agent === "codex") && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
+    if (session && keptInHelper(agent) && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
     // as `try_attach_lane` when the helper is asked and its list or attach fails partway: the start fails with the shell's own words
-    if (session && (agent === "claude" || agent === "codex") && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
+    if (session && keptInHelper(agent) && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
     if (fork) mode = agent === "claude" ? "default" : "ask";
     const id = ++this.next;
     this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
-    // as the shell's `start_lane_with`: a Claude Code or Codex session still kept by the helper is handed back by any
+    // as the shell's `start_lane_with`: a session still kept by the helper is handed back by any
     // start of that session, never started beside it; only an adoption-only start fails when there is none. A helper that cannot be
     // asked hands nothing back, so a start that does not say the session is kept starts afresh, as the shell's does
-    const kept = session && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && (agent === "claude" || agent === "codex") ? this.g.__manutMockKeptChats?.[session] : undefined;
+    const kept = session && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && keptInHelper(agent) ? this.g.__manutMockKeptChats?.[session] : undefined;
     if (kept) {
       delete this.g.__manutMockKeptChats![session!];
       this.keptChats.set(id, onEvent);
@@ -1740,6 +1740,10 @@ const CODEX_MOCK_POLICY: Record<string, { approval: string; sandbox: string }> =
 };
 /** The mode a chat starts in when the page names none, as the shell's `careful_mode`. */
 const MOCK_CAREFUL: Partial<Record<AgentId, string>> = { claude: "default", codex: "ask" };
+/** As the shell's `daemon::keepable` (item 268): every agent whose chat the terminal helper may keep, which is every chat agent
+ *  but these. pi and OmO never ask, and DeepSeek Harness and Oh My Hermes run no process the helper could keep. */
+const NOT_KEPT_IN_HELPER: readonly string[] = ["pi", "omo", "dsh", "omh"];
+export const keptInHelper = (agent: string): boolean => !NOT_KEPT_IN_HELPER.includes(agent);
 
 /** One mock chat agent. `/approve` asks to run `rm -rf ./build`; `/slow` streams long enough to stop with
  *  Esc; `/exit` ends the program; `/title <name>` names the conversation as the agent; anything else gets a
