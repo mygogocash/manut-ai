@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../../i18n";
 import type { TimelineItem } from "../../state/store";
-import { endWords, turnEnds, type TurnEnd } from "./turnEnd";
+import { endWords, hearEnds, startHeard, turnEnds, type TurnEnd } from "./turnEnd";
 
 const item = (over: Record<string, unknown>) => ({ ts: 1, ...over }) as unknown as TimelineItem;
 const user = (id: string, text: string, over: Record<string, unknown> = {}) => item({ kind: "user", id, text, ...over });
@@ -57,6 +57,33 @@ describe("turnEnds", () => {
     expect(ends.get("act-t2")).toMatchObject({ allowed: 0 });
   });
 
+  it("does not end a turn at a message the person typed while it ran: what came after it was still the turn's", () => {
+    // a message typed mid-turn is a held row the moment it is typed, so an ask allowed after it is in the list after it
+    const held = turnEnds([user("u1", "post it"), run("t1", "interrupted"), user("u2", "and then this", { held: true }), ask("p1", { resolved: "once" })]);
+    expect([...held.keys()]).toEqual(["p1"]);
+    expect(held.get("p1")).toMatchObject({ kind: "stopped", allowed: 1 });
+    expect(endWords(held.get("p1") as TurnEnd, true)).toBe("You stopped this turn. 1 approved action had already gone out.");
+    // queued, dropped and a steer that got no answer wait the same way
+    for (const over of [{ wait: "queued" }, { wait: "dropped" }, { steerUnknown: true }, { steered: true }]) {
+      const ends = turnEnds([user("u1", "post it"), run("t1", "interrupted"), user("u2", "more", over), ask("p1", { resolved: "once" })]);
+      expect(ends.get("p1"), JSON.stringify(over)).toMatchObject({ allowed: 1 });
+    }
+  });
+
+  it("puts the line after the turn's last row, and not after a message that only waits", () => {
+    const ends = turnEnds([user("u1", "hi"), run("t1", "interrupted"), bot("a1", "Half an", { partial: "stopped" }), user("u2", "and this", { held: true })]);
+    expect([...ends.keys()]).toEqual(["a1"]);
+    expect(ends.get("a1")).toMatchObject({ kept: true });
+    // with nothing of the turn's after its activity row, the line is that row's
+    const bare = turnEnds([user("u1", "hi"), run("t1", "interrupted"), user("u2", "and this", { held: true })]);
+    expect([...bare.keys()]).toEqual(["act-t1"]);
+  });
+
+  it("still ends a turn at a message that was sent, which starts the next one", () => {
+    const ends = turnEnds([user("u1", "one"), run("t1", "interrupted"), user("u2", "two"), ask("p2", { resolved: "once" })]);
+    expect(ends.get("act-t1")).toMatchObject({ allowed: 0 });
+  });
+
   it("says a failed turn's own words, and whether any answer was kept", () => {
     const half = turnEnds([user("u1", "hi"), run("t1", "error", { error: "rate limit" }), bot("a1", "The first", { partial: "failed" })]);
     expect(half.get("a1")).toMatchObject({ kind: "failed", kept: true, why: "rate limit" });
@@ -91,6 +118,10 @@ describe("turnEnds", () => {
       expect(turnEnds([user("u1", "hi"), run("t1", "interrupted")]).get("act-t1")).not.toHaveProperty("retry");
     });
 
+    it("is not offered while a message of the person's waits behind the turn", () => {
+      expect(turnEnds([user("u1", "Post the sale"), run("t1", "error", { error: "offline" }), user("u2", "then", { held: true })]).get("act-t1")).not.toHaveProperty("retry");
+    });
+
     it("is not offered once the chat has moved on", () => {
       const ends = turnEnds([user("u1", "one"), run("t1", "error"), user("u2", "two"), run("t2", "done"), bot("a2", "ok")]);
       expect(ends.get("act-t1")).not.toHaveProperty("retry");
@@ -102,6 +133,53 @@ describe("turnEnds", () => {
       }
       expect(turnEnds([user("u1", "  "), run("t1", "error")]).get("act-t1")).not.toHaveProperty("retry");
     });
+  });
+});
+
+describe("hearEnds: which endings a screen reader is told", () => {
+  const stopped = (id: string) => turnEnds([user("u", "hi"), run(id, "interrupted")]);
+  const both = (...ids: string[]) => new Map(ids.flatMap((id) => [...stopped(id)]));
+
+  it("says an ending that comes while the person is here, once", () => {
+    let heard = startHeard("kami", true, new Map());
+    let look = hearEnds(heard, "kami", true, stopped("t1"));
+    expect(look.say).toHaveLength(1);
+    heard = look.heard;
+    look = hearEnds(heard, "kami", true, stopped("t1"));
+    expect(look.say).toHaveLength(0);
+  });
+
+  it("does not say the endings already there when the chat opened, they are history", () => {
+    const heard = startHeard("kami", true, stopped("t1"));
+    expect(hearEnds(heard, "kami", true, stopped("t1")).say).toHaveLength(0);
+    // a later one is said, the earlier still is not
+    expect(hearEnds(heard, "kami", true, both("t1", "t2")).say).toHaveLength(1);
+  });
+
+  it("does not say the endings in a history that arrives after the chat opened, and says nothing while it is read", () => {
+    let heard = startHeard("kami", false, new Map());
+    // read in part, or not at all: the rows may already be there, and nothing is said yet
+    let look = hearEnds(heard, "kami", false, stopped("t1"));
+    expect(look.say).toHaveLength(0);
+    heard = look.heard;
+    // the history arrives with that ending in it: heard, not said
+    look = hearEnds(heard, "kami", true, stopped("t1"));
+    expect(look.say).toHaveLength(0);
+    heard = look.heard;
+    // an ending after that is said
+    look = hearEnds(heard, "kami", true, both("t1", "t2"));
+    expect(look.say).toHaveLength(1);
+    expect(look.say[0]).toMatchObject({ kind: "stopped" });
+  });
+
+  it("starts again for another chat, whose history is its own", () => {
+    const heard = startHeard("kami", true, stopped("t1"));
+    // the same box shows another chat: its endings are history to it, and it is not said that kami's went
+    expect(hearEnds(heard, "friren", true, stopped("t9")).say).toHaveLength(0);
+    // another chat that has not arrived yet says nothing until it does
+    const next = hearEnds(heard, "buddy", false, stopped("t9")).heard;
+    expect(next.chat).toBe("buddy");
+    expect(hearEnds(next, "buddy", true, stopped("t9")).say).toHaveLength(0);
   });
 });
 

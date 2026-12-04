@@ -271,6 +271,47 @@ test.describe("Manut's chat in Practice", () => {
     expect(c.filter((x) => x.op === "buddy.file").map((x) => x.path)).toEqual([expect.stringMatching(/message\.txt$/)]);
   });
 
+  /** A paste past the limit, made a file by Attach as file: the box is empty again and the file is a chip above it. */
+  async function pasteAsFile(page: Page, letter: string) {
+    const field = page.getByTestId("composer");
+    await field.fill(letter.repeat(20_001));
+    await page.getByTestId("composer-as-file").click();
+    await expect(field).toHaveValue("");
+  }
+  /** Leaves the chat for the team page and comes back to it, as a person does between two chats. */
+  async function leaveAndReturn(page: Page) {
+    await page.getByTestId("menu-team").click();
+    await expect(page.getByTestId("composer")).toHaveCount(0);
+    await openChat(page, "buddy", "Manut");
+  }
+
+  test("the words of a file made by Attach as file come back as the chat's draft when the person leaves before sending (item 324)", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+    await leaveAndReturn(page);
+    // the file is not kept with the box, so its words are (a draft holds 20,000 characters, the most a message does)
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+  });
+
+  test("of two files made that way, the one taken out on purpose does not come back and the one still in the box does", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await pasteAsFile(page, "b");
+    await expect(page.getByTestId("attach-chip")).toHaveCount(2);
+    await page.getByTestId("attach-chip").nth(1).getByTestId("attach-remove").click();
+    await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+  });
+
+  test("of two files made that way and both still unsent, the words come back in the order they were made, as much as a draft holds", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await pasteAsFile(page, "b");
+    await leaveAndReturn(page);
+    // each file is past the draft's size, so the first fills it: the second's words go with its chip, which no draft can keep
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+  });
+
   test("the + menu by keyboard: Enter opens it on Files, the arrows walk it, a row's key picks it, Esc goes back to the + (item 324)", async ({ page }) => {
     const plus = page.getByTestId("attach");
     await plus.focus();

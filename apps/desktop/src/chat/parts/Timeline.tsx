@@ -21,7 +21,7 @@ import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { regenerateTarget } from "./regenerate";
 import { TurnEndLine } from "./TurnEndLine";
-import { endWords, turnEnds } from "./turnEnd";
+import { endWords, hearEnds, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
 import { askModelMenu, useModelMenuOffered } from "../box/askModel";
 import { takeJump } from "./jump";
@@ -153,16 +153,15 @@ export function Timeline({
     else if (next.say === "quiet") setSaid("");
   }, [bot.name, bot.display_name, sayable, working]);
   // a turn that ends stopped or failed while the person is here is said once, politely, in the same region: what the line says. A
-  // turn already ended when the chat opened is history and is never said.
-  const heard = useRef<{ chat: string; ids: Set<string> }>({ chat: bot.name, ids: new Set(ends.keys()) });
+  // turn already ended when the chat opened is history and is never said, and neither is one in the history that arrives after it
+  // opened (`chat.loaded`): the endings there when it arrives are marked as heard, not said, and nothing is said while it is read.
+  const loaded = !!chat?.loaded;
+  const heard = useRef(startHeard(bot.name, loaded, ends));
   useEffect(() => {
-    if (heard.current.chat !== bot.name) heard.current = { chat: bot.name, ids: new Set(ends.keys()) };
-    for (const [id, end] of ends) {
-      if (heard.current.ids.has(id)) continue;
-      heard.current.ids.add(id);
-      setSaid(endWords(end, member));
-    }
-  }, [bot.name, ends, member]);
+    const next = hearEnds(heard.current, bot.name, loaded, ends);
+    heard.current = next.heard;
+    for (const end of next.say) setSaid(endWords(end, member));
+  }, [bot.name, ends, member, loaded]);
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark

@@ -422,8 +422,13 @@ export function Composer({
   const mAt = Math.min(mActive, Math.max(mItems.length - 1, 0));
   // a paused member that was picked: the list gives way to the offer to resume first; typing on, or moving the caret, drops it
   const [offer, setOffer] = useState<{ member: Member; busy: boolean; error: string | null; at: 0 | 1 } | null>(null);
+  // The resume the offer is waiting on, one object for each press of Resume everyone. The offer going away (typing on, moving the
+  // caret, Esc, Mention anyway) ends the wait: the team is resumed all the same, but the answer that comes after puts no name in, as
+  // it would into whatever `@` is at the caret by then.
+  const resuming = useRef<object | null>(null);
   useEffect(() => {
     setMActive(0);
+    resuming.current = null;
     setOffer(null);
   }, [mKey]);
   const insertMention = (m: Member) => {
@@ -433,8 +438,8 @@ export function Composer({
     setCaret(r.caret);
     edit(r.text);
   };
-  // the offer's answer comes after a call, when the box may have moved on: the newest render's insert is the one that runs, and it
-  // does nothing once the `@` it was for is no longer at the caret
+  // the offer's answer comes after a call, when the box may have moved on: the newest render's insert is the one that runs, and an
+  // answer for an offer that is gone never gets here (`resuming`, above)
   const insertLatest = useRef(insertMention);
   insertLatest.current = insertMention;
   const pickMention = (m: Member) => {
@@ -445,12 +450,17 @@ export function Composer({
     if (!offer || offer.busy) return;
     const member = offer.member;
     if (choice === "anyway") {
+      resuming.current = null;
       setOffer(null);
       insertMention(member);
       return;
     }
+    const ticket = {};
+    resuming.current = ticket;
     setOffer({ ...offer, busy: true, error: null });
     const why = await onResumeMember?.();
+    if (resuming.current !== ticket) return;
+    resuming.current = null;
     if (why) {
       setOffer((o) => (o ? { ...o, busy: false, error: why } : o));
       return;
@@ -603,6 +613,8 @@ export function Composer({
   // The chips as the last render drew them: what `add` checks a new file against, and what the cleanup below lets go of.
   const latest = useRef(chips);
   latest.current = chips;
+  // The words each Attach as file chip was made of, by the chip's id, in the order they were made (the effect below puts them back).
+  const asWords = useRef(new Map<string, string>());
 
   // Files from the picker, a drop, a paste or a draft. One that is the same file as one already in the box (or earlier in the same
   // batch) is left out and the box says so, in a toast: the flow's "The same file twice: the second is ignored with a toast
@@ -626,12 +638,15 @@ export function Composer({
     [say],
   );
 
-  const remove = (id: string) =>
+  const remove = (id: string) => {
+    // a file the person took out is not one whose words come back when they leave
+    asWords.current.delete(id);
     setChips((cur) => {
       const gone = cur.find((c) => c.id === id);
       if (gone?.url) URL.revokeObjectURL(gone.url);
       return cur.filter((c) => c.id !== id);
     });
+  };
 
   // A draft taken from Home's Drafts into this chat (app/stash.ts): its files join the box, read back from their saved
   // copies. Its words came as the chat's draft.
@@ -687,16 +702,17 @@ export function Composer({
     };
   }, []);
   // Words put in a file by Attach as file (item 324), while that file is in the box unsent: a box's files are not kept when the
-  // person leaves its chat, so leaving puts the words back as the chat's draft, before anything typed after them, as much of
-  // them as a draft holds (app/drafts.ts, the same 20,000 characters any long paste is kept to).
-  const asWords = useRef<{ id: string; text: string } | null>(null);
+  // person leaves its chat, so leaving puts the words of every such file back as the chat's draft, in the order they were made and
+  // before anything typed after them, as much of them as a draft holds (app/drafts.ts, the same 20,000 characters any long paste
+  // is kept to). There can be several: each Attach as file makes its own, and one that is sent or taken out is not among them.
   const textNow = useRef(text);
   textNow.current = text;
   useEffect(
     () => () => {
-      const w = asWords.current;
-      if (!w || !latest.current.some((c) => c.id === w.id)) return;
-      setDraft(bot.name, textNow.current.trim() ? `${w.text}\n\n${textNow.current}` : w.text);
+      const kept = [...asWords.current].filter(([id]) => latest.current.some((c) => c.id === id)).map(([, words]) => words);
+      asWords.current.clear();
+      if (!kept.length) return;
+      setDraft(bot.name, [...kept, textNow.current].filter((words) => words.trim()).join("\n\n"));
     },
     [bot.name],
   );
@@ -925,6 +941,7 @@ export function Composer({
               }
               if (e.key === "Escape") {
                 e.preventDefault();
+                resuming.current = null;
                 setOffer(null);
                 return;
               }
@@ -1072,7 +1089,9 @@ export function Composer({
    *  it. Until that file is sent its words are still this chat's: leaving the chat puts them back as its draft (above). */
   const asFile = () => {
     const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], chips.filter((c) => !c.reason).length);
-    asWords.current = { id: chip.id, text };
+    // a file that was sent since is no longer in the box, and its words need no keeping
+    for (const id of asWords.current.keys()) if (!latest.current.some((c) => c.id === id)) asWords.current.delete(id);
+    asWords.current.set(chip.id, text);
     setErr(null);
     setChips((cur) => [...cur, chip]);
     edit("");

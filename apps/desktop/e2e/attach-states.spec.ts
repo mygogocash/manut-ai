@@ -159,9 +159,9 @@ test("a file taken off the disk before sending turns its chip red and the messag
   await expect(chips(page)).toHaveCount(0);
 });
 
-test("a red chip among ten or more is never hidden in the one chip", async ({ page }) => {
+test("a red chip among ten or more is never hidden in the one chip, and the row stays open when it is taken out by the keyboard", async ({ page }) => {
   const dir = mkdtempSync(join(tmpdir(), "manut-attach-states-"));
-  const paths = Array.from({ length: 10 }, (_, i) => {
+  const paths = Array.from({ length: 11 }, (_, i) => {
     const p = join(dir, `f${i + 1}.txt`);
     writeFileSync(p, `file ${i + 1}`);
     return p;
@@ -176,7 +176,15 @@ test("a red chip among ten or more is never hidden in the one chip", async ({ pa
   await expect(page.locator('[data-testid=attach-chip][data-broken="true"]')).toHaveCount(1);
   await expect(page.locator('[data-testid=attach-chip][data-broken="true"]')).toHaveAttribute("data-name", "f7.txt");
   expect(await sendOps()).toEqual([]);
-  expect(await names(page)).toHaveLength(10);
+  expect(await names(page)).toHaveLength(11);
+  // Delete on the red chip takes it out and puts the focus on a neighbour: the other ten stay shown, with the focus on one of them,
+  // and not shut into the one chip with the focus lost to the page
+  await page.locator('[data-testid=attach-chip][data-broken="true"]').getByTestId("attach-remove").focus();
+  await page.keyboard.press("Delete");
+  await expect(chips(page)).toHaveCount(10);
+  await expect(page.getByTestId("attach-many")).toHaveAttribute("aria-expanded", "true");
+  expect(await page.evaluate(() => !!document.activeElement?.closest("[data-testid=attach-chips]"))).toBe(true);
+  await expect(page.getByTestId("attach-error")).toHaveCount(0);
 });
 
 test("while the files are read each one shows a small ring, the row is busy and Send waits; then they go", async ({ page }) => {

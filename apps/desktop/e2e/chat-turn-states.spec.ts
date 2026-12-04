@@ -119,6 +119,26 @@ test("Stop says how many approved actions had already gone out, and the card for
   await expect(tl(page).getByText("Allowed once · line.post sale")).toBeVisible();
 });
 
+test("a message typed while the turn runs does not hide what had gone out: Stop still counts the approved action that came after it", async ({ page }) => {
+  await open(page);
+  await startManual(page);
+  // the person types again while Kami works and asks it to wait (Cmd+Enter, as Enter adds it to the answer): the message is held in the
+  // thread, and is in the list from that moment
+  await page.getByTestId("composer").fill("and post it to the page too");
+  await page.getByTestId("composer").press("ControlOrMeta+Enter");
+  await expect(tl(page).getByTestId("queued-chip")).toBeVisible();
+  // an action is asked, allowed and goes out after that message in the list, then the turn is stopped
+  await emit(ev("approval.request", { request_id: "ts-q", title: "Post the sale to LINE", command: "line.post sale", choices: ["once", "deny"] }));
+  await allowOnce(page, "ts-q");
+  await page.getByTestId("stop").click();
+  const line = tl(page).getByTestId("turn-stopped");
+  await expect(line).toHaveText("You stopped this turn. 1 approved action had already gone out.");
+  await expect(line).toHaveAttribute("data-allowed", "1");
+  await expect(line).not.toContainText("Nothing was sent");
+  // and the screen reader is told the same line, once
+  await expect(page.getByTestId("answer-said")).toHaveText("You stopped this turn. 1 approved action had already gone out.");
+});
+
 test("a turn that fails halfway keeps what arrived and says why in red, and Try again is on the answer", async ({ page }) => {
   await open(page);
   await emit(ev("turn.start"), ev("delta", { text: "First the stock count.\nThen the" }));

@@ -112,7 +112,8 @@ for (const theme of ["light", "dark"] as const) {
       await shot(page, "send-7-answer");
       await box.fill("And one for LINE, shorter");
       await box.press("Enter");
-      await expect(page.getByTestId("bubble-bot")).toHaveCount(2, { timeout: 15_000 });
+      // the opening greeting, the first answer and this one
+      await expect(page.getByTestId("bubble-bot")).toHaveCount(3, { timeout: 15_000 });
       await expect(page.getByTestId("stop")).toHaveCount(0, { timeout: 15_000 });
       // the first answer of the person's own (the opening greeting is the first bubble): its row, Copy alone, shows on hover
       await page.getByTestId("bubble-bot").nth(1).hover();
