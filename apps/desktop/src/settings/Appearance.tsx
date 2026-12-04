@@ -16,6 +16,7 @@ import { BRAND_ID, cleanName, copyOf, editKind, fullColors, kindsOf, ROLE_TOKEN,
 import { importVsCode, VSCODE_MAX_BYTES, type ImportRefusal } from "../theme/vscode";
 import { SavedRow } from "./window/SavedRow";
 import { useRowSave } from "./window/rowSave";
+import { composing } from "../lib/ime";
 
 const BUBBLE_NAME: Record<BubbleStyle, Key> = { soft: "look.soft", solid: "look.solid", open: "look.open" };
 const BUBBLE_HINT: Record<BubbleStyle, Key> = { soft: "look.softHint", solid: "look.solidHint", open: "look.openHint" };
@@ -307,7 +308,10 @@ function ThemeNameField({ theme }: { theme: UserTheme }) {
       onChange={(e) => setName(e.currentTarget.value)}
       onBlur={rename}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+        // A key that only steers an input method (the Enter that commits a word, the Esc that cancels it) is the method's: neither saves
+        // the name nor puts the old one back, so a draft is not lost to the Esc of a Japanese, Korean or Chinese keyboard (CodeRabbit on #478)
+        if (composing(e)) return;
+        if (e.key === "Enter") e.currentTarget.blur();
         // A name that was changed takes the Esc to put the old one back; one that was not has nothing to undo, so the Esc goes
         // on to the Settings window, which closes (item 326).
         if (e.key === "Escape" && name !== theme.name) {

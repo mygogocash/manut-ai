@@ -206,6 +206,40 @@ describe("Settings > Appearance, used", () => {
       expect(key(field(), "Escape").defaultPrevented).toBe(false);
     });
 
+    // A key that steers an input method (Japanese, Korean, Chinese) is the method's, not the field's: the browser marks it `isComposing`,
+    // and Safari, the Mac's web view, sends the Enter that commits a word as keyCode 229 once the composition has ended (lib/ime.ts).
+    const imeKey = (el: HTMLInputElement, name: string, how: "marked" | "committing") => {
+      const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, isComposing: how === "marked" });
+      if (how === "committing") Object.defineProperty(event, "keyCode", { value: 229 });
+      act(() => {
+        el.dispatchEvent(event);
+      });
+      return event;
+    };
+
+    it("keeps a draft the Esc of an input method cancelled, and puts the old name back only for the Esc after it", () => {
+      type(field(), "ハーバー");
+      const cancelled = imeKey(field(), "Escape", "marked");
+      expect(cancelled.defaultPrevented).toBe(false);
+      expect(field().value).toBe("ハーバー");
+      const esc = key(field(), "Escape");
+      expect(esc.defaultPrevented).toBe(true);
+      expect(field().value).toBe("Harbor Night");
+    });
+
+    it("does not keep the name for an Enter that only commits a word, marked as composing or sent as keyCode 229, but does for the Enter after it", () => {
+      type(field(), "ハーバー");
+      for (const how of ["marked", "committing"] as const) {
+        imeKey(field(), "Enter", how);
+        expect(document.activeElement, how).toBe(field());
+        expect(themeById(harbor.id)?.name, how).toBe("Harbor Night");
+        expect(markOf("theme-name").textContent, how).toBe("");
+      }
+      key(field(), "Enter");
+      expect(themeById(harbor.id)?.name).toBe("ハーバー");
+      expect(markOf("theme-name").textContent).toBe("Saved");
+    });
+
     it("saves nothing, and says nothing, for a name left as it was or cleared (the old name comes back)", () => {
       leave(field());
       type(field(), "   ");
