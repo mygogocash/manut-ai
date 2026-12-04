@@ -20,6 +20,8 @@ scripts="$lw/.claude/skills/lead-merge/scripts"
 q=/tmp/lead-cc/merge-queue.txt; held=/tmp/lead-cc/merge-held.txt; lock=/tmp/lead-cc/merge-queue.lock
 dispatched=/tmp/lead-cc/merge-dispatched.txt; rerun=/tmp/lead-cc/merge-rerun.txt
 touch "$q" "$held" "$dispatched" "$rerun"
+# Each entry's merge message lives here; a missing folder held #317 on 4 Dec 2026 instead of merging it.
+mkdir -p -m 700 /tmp/lead-cc/merge-msgs
 export CI_WAIT_MINUTES=30   # finish-item is called only on a head whose run is already green
 log() { echo "$(date -u +%H:%M:%S)Z $*"; }
 locked() { local i; for i in $(seq 1 100); do mkdir "$lock" 2>/dev/null && { "$@"; local r=$?; rmdir "$lock"; return $r; }; sleep 0.2; done; log "queue lock stuck"; return 1; }
@@ -126,7 +128,7 @@ while :; do
 
   if [ -n "$ready" ]; then
     msg="/tmp/lead-cc/merge-msgs/$ready_pr.txt"
-    [ -s "$msg" ] || printf 'Merge #%s (item %s): %s\n\nReviewed and merged by the fork session for the owner (3 Dec 2026: "spawn sub agents to do all of it"), while\nthe lead session was waiting. CI green on the merged head; the review findings answered on the pull request.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$ready_pr" "$ready_item" "$ready_title" > "$msg"
+    [ -s "$msg" ] || printf 'Merge #%s (item %s): %s\n\nMerged by the merge queue of the lead session for the owner: CI green on the merged head, the review findings\nanswered on the pull request.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$ready_pr" "$ready_item" "$ready_title" > "$msg"
     log "merging #$ready_pr ($ready_item): green on the current alpha"
     if ! (cd "$lw" && LEAD_WORKTREE="$lw" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "/tmp/lead-cc/finish-$ready_pr.log" 2>&1); then
       [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] || { log "the merge worktree moved off alpha after #$ready_pr was refused: stop"; exit 1; }
