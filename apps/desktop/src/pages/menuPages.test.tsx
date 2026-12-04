@@ -9,6 +9,7 @@ import { HistoryView, historyDays, type HistoryDayView } from "./HistoryPage";
 import { CustomizePage } from "./CustomizePage";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { CodePage } from "./CodePage";
+import { resetCodeView, setCodeView } from "../code/codeView";
 import { createStore, getStore, selectAsks, type Ask } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
@@ -196,9 +197,13 @@ async function demoStore() {
 describe("the pages on the demo runtime", () => {
   afterEach(() => {
     vi.useRealTimers();
+    // a view chosen in a test is this run's only: the next read decides again, as a quit and a start would
+    resetCodeView();
   });
 
-  it("Code lists the terminals with their + menu, and Tasks, on the app's own store", async () => {
+  it("Code lists the terminals with their + menu, and Tasks, on the app's own store, in the developer's view", async () => {
+    // a Mac with no choice kept draws the owner's page, which has neither (item 251e, src/pages/CodePage.test.tsx draws both views)
+    setCodeView("developer");
     const store = getStore();
     await store.actions.init();
     const html = draw(<CodePage />);

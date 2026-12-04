@@ -9,9 +9,11 @@ use super::subagents::{
     Subagents,
     answer_text,
     call_detail,
+    command_end,
     input_diff,
     last_line,
     plan_event,
+    result_text,
     thinking_event,
     tool_detail,
     tool_kind,
@@ -95,6 +97,14 @@ fn pi_approval(title: &str, options: &[String]) -> Option<(String, String, Strin
         _ => (format!("Allow {tool}?"), rest.join("\n").trim().to_string()),
     };
     Some((tool, title, command, PiAsk::Approve { once, session, deny }))
+}
+
+/// Whether a tool's result is oh-my-pi's refusal of a step the person said no to (their Deny in the approval dialog; the
+/// words of a real recording, `omp-2-approvals.jsonl`): the command never ran. The words must be exactly those, with this
+/// call's own tool name, so a command that ran and printed them is no refusal. pi's own extension dialogs and OmO's have
+/// no refusal recorded yet, so one of theirs reads as a step that ended in error, which is never a pass.
+fn pi_refused(tool: &str, text: &str) -> bool {
+    text.trim() == format!("Tool call denied by user: {tool}")
 }
 
 /// OmO's own folder: `~/.omo`.
@@ -563,14 +573,23 @@ impl Adapter for Pi {
             "tool_execution_end" => {
                 let ok = !v.get("isError").and_then(Value::as_bool).unwrap_or(false);
                 let call = s(&v, "toolCallId");
-                self.running.remove(&call);
+                let started = self.running.remove(&call);
                 if self.todo_calls.remove(&call) {
                     if let Some(items) = omo_todo(&v["result"]["details"]) {
                         st.emit(plan_event(&items));
                     }
                     return st;
                 }
-                st.emit(ev("tool.end", json!({"tool_id": call, "name": "", "ok": ok, "ms": 0})));
+                // a command's step carries what it printed, for the page to read a test run's result from, as Claude Code's
+                // and Codex's do; any other tool's end says only how it went
+                let end = match started.filter(|(name, _)| tool_kind(name) == "terminal") {
+                    Some((name, args)) => {
+                        let text = result_text(&v["result"]);
+                        command_end(&call, ok, 0, &s(&args, "command"), &text, !ok && pi_refused(&name, &text))
+                    }
+                    None => json!({"tool_id": call, "name": "", "ok": ok, "ms": 0}),
+                };
+                st.emit(ev("tool.end", end));
                 self.task_end(&mut st, &call, &v);
             }
             // what still runs after the turn: background commands (subagents have their own rows)
@@ -758,7 +777,7 @@ pub(super) fn omo_pi() -> Pi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_chat::subagents::DIFF_LINES;
+    use crate::agent_chat::subagents::{DIFF_LINES, OUTPUT_TAIL};
     use crate::agent_chat::tests::{
         ask_tools,
         ends,
@@ -928,6 +947,51 @@ mod tests {
         assert_eq!(tools(&st.events), [("terminal", "ls -la"), ("terminal", "echo hi"), ("terminal", "pwd")].map(|(a, b)| (a.to_string(), b.to_string())));
         assert!(of(&st.events, "approval.request").is_empty());
         assert_eq!(ends(&st.events), [("done".into(), "".into())]);
+        // each command's end carries its whole line and what it printed (the result's text blocks), for the page to read a test
+        // run from; a command that ran is no refusal
+        let printed: Vec<(String, String)> = of(&st.events, "tool.end").iter().map(|e| (s(e, "command"), s(e, "output"))).collect();
+        assert_eq!(printed[1], ("echo hi".to_string(), "hi\n".to_string()));
+        assert_eq!(printed[2], ("pwd".to_string(), "/w/proj\n".to_string()));
+        assert!(printed[0].0 == "ls -la" && printed[0].1.starts_with("total 16\n"));
+        assert!(of(&st.events, "tool.end").iter().all(|e| e["ok"] == true && e.get("declined").is_none()));
+    }
+
+    #[test]
+    fn a_tests_output_goes_with_its_end_and_only_a_commands_does() {
+        let mut p = pi_up("pi", &["pi-init.jsonl"]);
+        p.on_input(Input::send("test")).unwrap();
+        let start = |id: &str, tool: &str, args: Value| json!({"type": "tool_execution_start", "toolCallId": id, "toolName": tool, "args": args}).to_string();
+        let end = |id: &str, tool: &str, text: &str, err: bool| {
+            json!({"type": "tool_execution_end", "toolCallId": id, "toolName": tool, "result": {"content": [{"type": "text", "text": text}]}, "isError": err}).to_string()
+        };
+        let long = format!("{}\n      Tests  14 passed (14)\n", "x".repeat(70_000));
+        let st = run(
+            &mut p,
+            &[
+                start("a", "bash", json!({"command": "pnpm test"})),
+                end("a", "bash", &long, false),
+                start("b", "read", json!({"path": "/w/proj/a.txt"})),
+                end("b", "read", "file text", false),
+            ],
+        );
+        let ends_of = of(&st.events, "tool.end");
+        // the end of a long output, as Claude Code's is cut (starting at a character), with the command whole
+        assert_eq!(s(ends_of[0], "command"), "pnpm test");
+        let out = s(ends_of[0], "output");
+        assert!(out.len() <= OUTPUT_TAIL && out.ends_with("Tests  14 passed (14)\n") && long.ends_with(&out), "{}", out.len());
+        // a file tool's end says only how it went: what it read is never handed on
+        assert_eq!(ends_of[1], &json!({"event": "tool.end", "tool_id": "b", "name": "", "ok": true, "ms": 0}));
+    }
+
+    #[test]
+    fn a_refusal_is_exactly_ohmypis_words_for_this_calls_own_tool() {
+        assert!(pi_refused("bash", "Tool call denied by user: bash"));
+        assert!(pi_refused("bash", "  Tool call denied by user: bash\n"));
+        // a command that ran and printed them, another tool's refusal and a stopped command are no refusal of this one
+        assert!(!pi_refused("bash", "ran\nTool call denied by user: bash"));
+        assert!(!pi_refused("bash", "Tool call denied by user: edit"));
+        assert!(!pi_refused("bash", "Command aborted"));
+        assert!(!pi_refused("bash", ""));
     }
 
     #[test]
@@ -949,6 +1013,9 @@ mod tests {
         assert_eq!(written(&p.on_input(Input::Interrupt).unwrap())[0]["type"], "abort");
         let st = run(&mut p, &real("pi-4-stopped.jsonl"));
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], false);
+        // a command the person stopped did run: its end says so with what pi printed, and it is no refusal
+        assert_eq!((s(of(&st.events, "tool.end")[0], "command"), s(of(&st.events, "tool.end")[0], "output")), ("sleep 30; echo finished".into(), "Command aborted".into()));
+        assert!(of(&st.events, "tool.end")[0].get("declined").is_none());
         assert_eq!(ends(&st.events), [("interrupted".into(), "".into())]);
         assert!(!p.in_turn());
     }
@@ -1031,6 +1098,13 @@ mod tests {
         assert_eq!(values, ["Deny", "Approve", "Approve bash for this session"]);
         assert_eq!(tools(&st.events).iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["ls -la", "echo hi", "pwd"]);
         assert_eq!(ends(&st.events), [("done".into(), "".into())]);
+        // the first command was denied: its end says it never ran (oh-my-pi's own words, which the end then leaves out); the
+        // two the person allowed hand on what they printed
+        let steps = of(&st.events, "tool.end");
+        assert_eq!((steps[0]["ok"].clone(), steps[0]["declined"].clone(), s(steps[0], "command")), (json!(false), json!(true), "ls -la".to_string()));
+        assert!(steps[0].get("output").is_none());
+        assert_eq!((s(steps[1], "output"), s(steps[2], "output")), ("hi\n".to_string(), "/w/proj\n".to_string()));
+        assert!(steps[1].get("declined").is_none() && steps[2].get("declined").is_none());
     }
 
     #[test]
@@ -1068,6 +1142,9 @@ mod tests {
         p.on_input(Input::send("bad")).unwrap();
         let st = replay(&mut p, &["omp-6-error.jsonl"], &[]);
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], false);
+        // a command that exited with an error says what it printed, with the exit code: that is a failure to read, no refusal
+        assert!(s(of(&st.events, "tool.end")[0], "output").ends_with("Command exited with code 127"));
+        assert!(of(&st.events, "tool.end")[0].get("declined").is_none());
         assert_eq!(ends(&st.events), [("done".into(), "".into())]);
     }
 

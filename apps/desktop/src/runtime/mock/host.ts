@@ -526,6 +526,39 @@ export class MockHost {
     return copy({ ...j, stage: "paused" as const, at: since, steps: [...j.steps, { stage: "paused" as const, at: since }] });
   }
 
+  /** Replay as a test: the job done again as a new one that drafts and sends nothing. It writes to nobody, so it has no
+   *  recipients, and it is not a rule to keep, so it offers no "Do this whenever". Its one trace step says what it did instead of
+   *  copying the first job's sends, which a test never makes. Practice spends nothing on it. A paused member starts nothing new,
+   *  as Pause everyone promises, so the replay is refused while the job's member is held. */
+  private replayJob(id: string): Job {
+    const from = this.jobs.find((j) => j.id === id);
+    if (!from) throw new OpError("not_found", `no job ${id}`);
+    this.refusePaused(from.bot);
+    const at = this.now();
+    const who = this.bots[from.bot]?.display_name ?? from.bot;
+    this.seq += 1;
+    const job: Job = {
+      id: `${from.id}-test-${this.seq}`,
+      title: t("job.replayTitle", { title: from.title }),
+      bot: from.bot,
+      stage: "drafted",
+      at,
+      goal: from.goal,
+      again: null,
+      steps: [
+        { stage: "proposed", at },
+        { stage: "drafted", at },
+      ],
+      summary: t("job.replaySummary", { who }),
+      recipients: [],
+      costSatang: 0,
+      tookSeconds: 0,
+      trace: [{ tool: "replay.practice", found: t("job.replayTrace"), ms: 0, costSatang: null, tokens: null, result: "pass" }],
+    };
+    this.jobs.push(job);
+    return copy(job);
+  }
+
   /** The jobs running now, or while paused the ones that were running when it began. */
   private runningJobs(): Job[] {
     return this.jobs.filter((j) => (this.paused ? this.paused.stopped.includes(j.id) : j.stage === "working"));
@@ -1269,6 +1302,7 @@ export class MockHost {
       if (!job) throw new OpError("not_found", `no job ${id}`);
       return this.jobView(job);
     },
+    "jobs.replay": (p) => this.replayJob(this.needText(p.job, "job")),
     "activity.list": () => ({ events: copy([...this.activity].sort((x, y) => y.at - x.at)), keptMonths: ACTIVITY_KEPT_MONTHS }),
     // Practice's lists hold everything the sample shop has and never say there is more, so no screen asks; if one did, there is
     // nothing older to read.

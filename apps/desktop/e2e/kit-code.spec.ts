@@ -3,6 +3,8 @@
 // started in the canvas's project. What Kit's dial settles by itself still shows in the chat, settled. The session
 // runs as a chat, as the canvas's Code board draws Kit's lane. The spec starts it through the sessions store, as the + menu's
 // Chat with Kit does (kit-lanes.spec.ts walks the menu itself).
+// Each test runs in both views of the Code page (item 251e): what Kit may do, what it was stopped from and what a key found in a change
+// says are Kit's permissions and the record of its asks, which a view never hides. code-owner-view.spec.ts holds what differs.
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
@@ -31,7 +33,19 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
 });
 
-test("Kit asks before an install, says what it does, and Always allow lets the next one run alone", async ({ page }) => {
+/** A test run once in each view. The view is kept before the page reads it, so the page loads again for it (playwright.config.ts seeds
+ *  the developer's, which is what every other spec sees). */
+function inBothViews(name: string, body: (args: { page: Page }) => Promise<void>) {
+  for (const view of ["developer", "owner"] as const) {
+    test(`${name} (${view}'s view)`, async ({ page }) => {
+      await page.evaluate((v) => localStorage.setItem("manut.code.view", v), view);
+      await page.reload();
+      await body({ page });
+    });
+  }
+}
+
+inBothViews("Kit asks before an install, says what it does, and Always allow lets the next one run alone", async ({ page }) => {
   const id = await startIn(page, "/kit install");
   const card = page.getByTestId("card-approval");
   await expect(card.locator(".card-cmd")).toHaveText("pnpm add qrcode");
@@ -47,7 +61,7 @@ test("Kit asks before an install, says what it does, and Always allow lets the n
   await expect(page.getByTestId("card-line").last()).toContainText("Kit did it alone · it changes nothing");
 });
 
-test("a read outside the project is stopped, shown on the Code page, and its folder can be allowed", async ({ page }) => {
+inBothViews("a read outside the project is stopped, shown on the Code page, and its folder can be allowed", async ({ page }) => {
   const id = await startIn(page, "/kit test");
   await expect(page.getByTestId("card-line").last()).toContainText("Kit did it alone");
   await send(page, id, "/kit outside");
@@ -62,7 +76,7 @@ test("a read outside the project is stopped, shown on the Code page, and its fol
   await expect(panel.getByTestId("kit-folder")).toContainText("~/Documents");
 });
 
-test("the dial's level changes what Kit does alone, and going live still asks", async ({ page }) => {
+inBothViews("the dial's level changes what Kit does alone, and going live still asks", async ({ page }) => {
   const id = await startIn(page, "/kit edit");
   await expect(page.getByTestId("card-kit-say")).toHaveText("Changes src/checkout.tsx.");
   await page.getByTestId("card-approval").locator('[data-choice="deny"]').click();
@@ -85,13 +99,13 @@ test("the dial's level changes what Kit does alone, and going live still asks", 
   await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once"]);
 });
 
-test("a script run by its name shows what the script runs, from the lane's package.json", async ({ page }) => {
+inBothViews("a script run by its name shows what the script runs, from the lane's package.json", async ({ page }) => {
   await startIn(page, "/kit build");
   await expect(page.getByTestId("card-kit-say")).toHaveText("Builds the project.");
   await expect(page.getByTestId("card-kit-script")).toHaveText("The build script runs: vite build");
 });
 
-test("a key typed into the code is never shown, and a commit then asks with the file named", async ({ page }) => {
+inBothViews("a key typed into the code is never shown, and a commit then asks with the file named", async ({ page }) => {
   const id = await startIn(page, "/kit key");
   await expect(page.getByText("I put the PromptPay key in src/config.ts.")).toBeVisible();
   await send(page, id, "/kit commit");

@@ -1610,6 +1610,9 @@ export class HttpHost {
         if (!job) throw notFound();
         return job;
       },
+      // Replay as a test needs a route that runs a task again as a draft that sends nothing, which the API does not have yet
+      // (item 237a). The connected runtime's members already draft and never send, so nothing is lost by waiting for it.
+      "jobs.replay": notYet,
       "activity.list": async () => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);
