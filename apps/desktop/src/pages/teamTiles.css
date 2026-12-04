@@ -129,8 +129,14 @@
 .mpage[data-testid="page-team"] > .top > .acts {
   align-self: flex-start;
 }
+/* The buttons keep that layer of their own at rest too (will-change). Chromium on Linux draws the text of a layer with no opaque
+   background in greys, and the text of the page's own layer with coloured edges, so a quiet button that moved onto a layer at the press
+   changed every pixel along its letters though it had not moved (CI runs on Linux, and e2e/motion-shots.spec.ts read that as a jump,
+   at a share of 0.056 against the 0.02 it allows). With the layer there from the start, the hovered button and the pressed one are
+   drawn the same way. The cost is that a quiet button's label is drawn in greys where the system would give it coloured edges. */
 .mpage .tt-act {
   min-width: 56px;
+  will-change: scale;
 }
 .mpage .tt-act-wide {
   min-width: 128px;
