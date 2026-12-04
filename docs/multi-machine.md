@@ -19,6 +19,10 @@ tunnel service. Its answer to both is in "Roads".
 client was completed in 108e: see "What 108e built" in part 12. 108j, the local network road, was built on 1 Dec 2026: see
 "What 108j built" in part 3.
 
+Item 278 (3 Dec 2026, design only) adds parts 13 to 15 in a section of their own at the end, "Item 278: three more
+features across machines": switching chats on a bad connection, machines kept for a role, and a project in an editor on
+another machine, with their rows (278a to 278k) and the owner's questions 10 to 12.
+
 ## The promise this design keeps
 
 Every machine is its own Manut AI, with its own chats, lanes and asks. Whatever a person starts on a machine from
@@ -1263,6 +1267,7 @@ channel's device id, never by anything the client says.
 | `start`, `send` | A new lane in Ask mode; a message to a coding chat | Work | The first of a session, and after 15 minutes without one |
 | `view_open`, `view_input`, `view_close` | The preview as pictures, Take control | Work | As `start`, except that a picture, letting go of control and a close never ask (108l) |
 | `sim_list`, `sim_power` | The machine's phone simulators; start or shut one down (item 110, `docs/phone-simulators.md`); a simulator's screen is `view_open` with `simulator` | Work | `sim_power` as `start` |
+| `files_list`, `file_read` | A remote lane's paths; one of its files, read only, masked and cut as on the machine (item 278h, part 15) | Work | `file_read` as `start` |
 | `move_list`, `move_out`, `move_in` | A move | Work | Each move, on each side |
 | `term_open`, `term_input`, `term_resize`, `term_close` | A terminal | Work and Terminal | Each opening |
 | `update`, `report` | Update itself; the masked report | Work and Manage | `update` only |
@@ -1600,6 +1605,17 @@ Pushes ("A machine needs you", with no content) are 78d's, unchanged except for 
    reaches the person through the machine it runs on.
 9. **The words** of the two consent sheets (Run as a machine, and the local road), naming who runs the relay. These are
    the owner's, as 78's were.
+10. **A machine's role, changed from afar** (item 278, part 14). Today `settings` stays on the machine, so the role is set
+    only there. Recommended: yes, by a connection with Manage, with a passkey each time that names the new role (278g),
+    since Manage already changes levels and pairs devices from afar, and a role only narrows what a machine takes on.
+11. **An editor in the browser page** (item 278, part 15). 278j adds CodeMirror 6 to `apps/web`, a dependency as
+    `@xterm/xterm` was for 108f. Recommended: yes, once the desktop's editor from afar (278i) has been used; until then
+    the page shows a lane's files read only.
+12. **The editors' own remote development to a machine** (VS Code's Remote-SSH and Remote Tunnels, Cursor's and Zed's
+    like them; item 278, part 15). Recommended: no. Remote-SSH needs macOS's Remote Login, a port on every network the
+    machine joins (R9); Remote Tunnels are a second road through Microsoft's tunnel service with its own sign-in; and in
+    both the editor's server runs on the machine outside every check here (R2). Part 15's editor from afar and Open on
+    that machine meet the need without either.
 
 ## What 110 and 109 would build on
 
@@ -1653,3 +1669,432 @@ Added to `docs/plan.md` under item 108, each proposed.
 | proposed | 108h. The machines page and Update all from the signed feed when idle; pairing a device from afar | 108d | Sonnet |
 | proposed | 108i. Moving a project: listed first, keys held, a passkey on each side, a new folder only, nothing deleted | 108d | Opus |
 | proposed | 108j. The local network road, desktop to machine only, off, private addresses, never announced (if the owner says yes) | 108e | Opus |
+
+## Item 278: three more features across machines
+
+Item 220's coverage audit found three features in T3 Code's documents that no part above designs (`docs/t3code-parity.md`,
+the rows "Thread switching on a bad connection", "Machines kept for a role" and "Open in VS Code, remote too"; issue
+#252). Parts 13 to 15 design them in the shape of the parts above: what a person sees and does, what crosses the wire,
+what is kept where, what fails and how it says so, which asks it needs, and what it costs the owner. None of them adds a
+road, a service or a second way to settle an ask. Every request goes down the same channel, by the relay or a door the
+person turned on, and `serve.ts` checks it against `REQUEST_TABLE` as it checks every other. What only the owner can
+decide is questions 10 to 12 under "Open questions for the owner", each with a recommendation. The rows are at the end of
+this section, under "Rows", and the decisions are in `docs/decisions/278-machine-designs.md`.
+
+Read for it on 3 Dec 2026: T3 Code's `docs/user/remote-access.md` and `docs/internals/09_connection-runtime.md` (MIT, at
+`dfba2c3b`; its documents only, not its code), and in this checkout `packages/machine-client/src/remote.ts` and
+`session.ts`, `apps/desktop/src/remote/serve.ts`, `host.ts`, `journal.ts`, `project.ts`, `state.ts`, `fromMachine.ts`
+and `keys.ts`, `packages/remote-channel/src/levels.ts`, `machinePick.ts` and `channel.ts`, and the shell's file code of
+items 107, 148, 149 and 165 (`apps/desktop/src-tauri/src/folder_open.rs`, `lane_files.rs` and `lane_file_write.rs`).
+
+### 13. Switching chats on a bad connection
+
+T3 Code keeps a thread's state "and its replay cursor for fast back navigation" in "a short-lived cache" apart from its
+live stream, shows cached data offline without implying "a live connection", and when "a request the socket leaves
+unanswered" it probes the session rather than replacing it (`09_connection-runtime.md`). Manut AI's client keeps only the
+chat on screen.
+
+#### What happens today
+
+Read in the code on 3 Dec 2026 (278a has since changed the fourth point, and capped the fifth's watched chats at 8 a
+device: "What 278a built", below):
+
+- The client holds one chat and one cursor (`MacRemote` in `packages/machine-client/src/remote.ts`). `openChat` drops the
+  cursor, shows the chat empty and sends `open`, whose answer is the whole chat: up to 100 messages with its asks
+  (`MAX_MESSAGES` in `apps/desktop/src/remote/project.ts`), and no cap on one message. Going back to a chat seen a minute
+  ago costs what the first look did.
+- A switch while the link is down sends nothing, so the chat shows empty rather than out of reach.
+- A request the machine has not answered in 20 seconds (`REQUEST_MS` in `session.ts`) ends the session, so a slow answer
+  on a weak network, such as a long chat over a phone's signal, counts as a lost one, and the redial starts over.
+- When a device's last stream closes, `host.ts`'s `#forget` calls `serve.ts`'s `left`, which closes the journal of every
+  chat no other device watches. The `catchup` after a redial is then answered with the whole chat, even after a drop of
+  two seconds.
+- Every chat a device opened stays watched until its link ends, and `publish` sends the device every event of all of
+  them, an answer being written going whole up to four times a second (`state.ts` publishes at most every 250 ms), while
+  the client keeps only the `state` events of the chats not on screen. On a bad connection the chat being read waits
+  behind the chats the person left.
+
+#### What a person sees and does
+
+- They switch chats as today, from the list, the sidebar or Needs you. One of the last 8 chats they had open on that
+  machine shows at once as they left it, under a line: "As of 14:32. Bringing it up to date." The line goes when the
+  machine has answered for that chat.
+- Until then its asks show their words without their buttons: Allow, No and the answer box wait, with "Waiting for your
+  machine", since an ask may have been settled at the machine meanwhile. Stop stays, since it only holds back, and so do
+  new requests (a message, New thread), since they act on nothing shown.
+- Any other chat shows its title and state from the list, with "Loading" while the link is up, or "Not loaded. Your
+  machine is not connected." while it is down; never an empty chat.
+- An answer slower than 3 seconds adds "Still loading", and the link stays up while the machine is still sending.
+- What is kept goes when the greyed view clears (15 minutes after the machine last answered, `CLEAR_MS` in `remote.ts`),
+  on Forget and Revoke, and when the page or the window closes.
+
+#### What crosses the wire
+
+The same channel and the same requests (`open`, `catchup` and the machine's `event`); nothing new by name.
+
+1. **The chat in front.** Each channel has one chat in front, the one its newest `open` or `catchup` named. The machine
+   sends every event of that chat, as today, and only the `state` events of the channel's other chats, which are all a
+   client keeps of them now. Every event of every watched chat is still numbered in its journal, so a `catchup` on going
+   back brings exactly what was held back. A `state` event of a chat out of front moves that chat's row in the list
+   and nothing else: never its kept copy's cursor, which moves only past an event the kept copy applied in order, or
+   to an answer's cursor with that answer's view. A cursor moved by a `state` event would skip the message held back
+   before it, and the catch-up would never bring it. What the machine records as shown to a device
+   (`#projector.sent`) follows what it sent, never what it held back.
+2. **The smaller answer.** The machine answers `catchup` with the whole chat (`{t: "chat"}`, its answer today when the
+   journal no longer has the cursor) whenever that is smaller than the replay. Every client already takes either.
+3. **Changes, when asked for.** `catchup` gains `compact: true`, which the client sends only to a machine whose `status`
+   says it knows it. Such a machine answers with the chat's changes since the cursor (`{t: "changes"}`), or with the
+   whole chat when that is smaller. The changes are the chat's title, state and step now, the ids of its messages and
+   asks in their order now, and each message and ask that an event since the cursor touched, once, as it is now. The
+   client builds the chat from its kept copy and the changes; an id in neither means its copy was not what its cursor
+   said, and it sends `open` for the whole chat. Building from the current order, rather than replaying fewer events,
+   is what makes the result the machine's own view: a message that left the 100 and was then edited within one replay
+   lands where the machine has it. An older client never sends the field, since it applies a replay one event at a
+   time and needs each event's own cursor, and a machine that does not know the field is never sent it.
+
+#### What is kept where
+
+- **On the client**, in memory only, never in page storage or the vault: for each machine, up to 8 chats, each with its
+  view, its cursor and when the machine last answered for it. A ninth pushes out the one longest unseen. It is what the
+  screen already held, in the same process.
+- **On the machine**, each device watches or holds at most 8 chats; opening a ninth lets go of the one longest out of
+  front, and a chat's journal closes when no device watches or holds it. When a device's last stream closes by itself,
+  its chats are held for 15 minutes, still numbered in their journals and sent nothing. Unpair, Revoke and the main
+  switch close them at once, as today, and `left` still ends that device's terminals, previews, moves and Work session
+  at once. The 15 minutes are the client's `CLEAR_MS`, so a chat still shown greyed can be brought up to date by a
+  replay. The bound is the journal's own (500 events and 1 MiB a chat, `journal.ts`): 8 MiB a device, and 56 MiB if all
+  seven devices a machine pairs (`MAX_PHONES` in `keys.ts`) each held eight full chats. Today's watched chats have no
+  cap.
+
+#### What fails, and how it says so
+
+- The journal no longer has the cursor, or the machine restarted: the machine answers the whole chat, which replaces the
+  kept copy.
+- The chat is gone at the machine (`no_chat`): the kept copy is dropped, and the person is back at the list with "That
+  chat is no longer on your machine."
+- The link drops: the chat greys, as today, with "As of 14:32" and its asks without buttons.
+- No frame from the machine for 20 seconds while a request waits: the session ends and redials, as today. A request
+  still receiving the machine's frames waits up to 2 minutes in all, then ends the session the same way, since what it
+  would have said is unknown. The relay's `pong` never counts: the relay answers `ping` without asking the machine.
+- Answers that cross a switch: each is applied to the kept copy of the chat it names, the view and the cursor together,
+  and never moves a cursor back (T3 Code's "commit cached state and replay cursor together"), where today's client drops
+  an answer for a chat no longer on screen.
+
+#### Which asks it needs
+
+None. `open` and `catchup` stay Watch with no passkey. Nothing is settled from a kept copy: its asks have no buttons
+until the machine has answered for that chat since the link came back, and the machine checks an answer against the
+revision it sent that device, as today (R1). Since a held-back ask is not recorded as shown, it cannot be answered until
+a catch-up has carried it: recording less than was shown can only make the machine refuse an answer as changed, never
+take one for an ask the device did not see.
+
+#### What it costs the owner
+
+Nothing to buy. Relay bytes fall: going back to a chat brings its changes rather than up to 100 messages, and a chat out
+of front costs a `state` line rather than each rewrite of an answer. The machine projects at most 8 chats a device on
+each publish, where today the number has no cap, and holds up to 8 MiB of journal a device for 15 minutes after a drop.
+It is not the owner's to decide: no device sees anything it could not already open.
+
+#### What 278a built (4 Dec 2026)
+
+The machine's half of "What is kept where", and points 2 and 3 of "What crosses the wire", in
+`apps/desktop/src/remote/serve.ts`, with the client's reader and builder for the changes in
+`packages/machine-client/src/wire.ts` for 278c to use. Sending every event only for the chat in front (point 1) is
+278b's, and the client's kept chats are 278c's, so nothing a person sees has changed yet and no words were added. The
+decisions are in `docs/decisions/278a-held-journal.md`.
+
+- **The hold.** When a device's last stream closes by itself, `left` still ends its terminals, previews, moves, status
+  watches and Work sessions at once, and holds its chats for `HOLD_MS`, which is the client's `CLEAR_MS` (15 minutes):
+  still numbered in their journals, sent nothing and recorded as shown nothing. Its next request of any kind ends the
+  hold, and it is sent each event of those chats again from then on. Where a chat changed meanwhile, the first of those
+  events skips a number, which today's client already answers with `catchup` from its cursor, so that catch-up is a
+  replay rather than the whole chat. A channel that opens and closes without a request keeps the first drop's 15
+  minutes. The hold ends on a timer, and is also checked at each request and each publish, for a server with no timers
+  and a timer that fires late.
+- **At once.** Unpair and Revoke (`#dropDevice` in `host.ts`, which now calls the server's `unpaired`) and the switch
+  (`clear`, which also stops each hold's timer) let go of a device's chats at once, and `left` holds nothing for a
+  device no longer paired.
+- **Eight chats a device.** A device watches or holds at most `DEVICE_CHATS` (8), held chats included. Each channel's
+  chat in front is the one its newest `open` or `catchup` named. A ninth lets go of the chat longest out of front, never
+  one in front on another channel of the device, and a chat's journal closes when no device watches or holds it. 278b
+  can send by the same fronts.
+- **The smaller answer.** `catchup` is answered with the whole chat whenever its JSON is smaller than the replay's,
+  counted in bytes as sent (`eventBytes`), and with the replay otherwise.
+- **Changes.** `status`, answered and pushed, says `compact: true`. A `catchup` with `compact: true` is answered with
+  `{"t":"changes","id","chat","changes","cursor"}`, or with the whole chat when that is smaller, and records as shown
+  only the asks the changes carried. `changes` (`chatChanges` in `project.ts`) is
+  `{chat, title, state, step, order: {messages, asks}, messages, asks}`: the ids in the machine's order now, and each
+  message and ask that an event since the cursor touched and that is still in the chat, once, as it is now. The client
+  builds the chat from its kept copy with `applyChanges`, which is null when an id is in neither, for 278c to answer with
+  `open`.
+
+Tests: `serve.test.ts` (the hold, its timer and its expiry without one; Unpair, Revoke, a device no longer paired and
+the switch at once; the first drop's 15 minutes; the bound and the fronts; the smaller answer; the changes),
+`host.test.ts` (Unpair and the switch through the host), `macWire.test.ts` (the reader and the builder), and in
+`journal.test.ts` a fast-check property: for generated runs of a chat's changes, from an empty chat to one past the
+newest 100 messages and the 20 settled asks, the copy kept at each cursor and the changes since it make the machine's
+own view, and a copy kept by applying each event, as today's client does, makes it or is null. Counted once, 290 of 628
+copies kept that way had drifted from the machine's view after their replay, which is why the changes are built from
+the order now.
+
+### 14. Machines kept for a role
+
+T3 Code's documents name no feature like this. The nearest are a desktop that only reaches other machines ("Desktop app
+as a remote only") and, in each client's load balancing, a machine set to Manual only, which Manut AI has among the
+preferences each client keeps for itself (parts 5 and 8; `Preference` in `machinePick.ts`). Neither lets the owner say
+once, at the machine, what it is for, so that every device honors it: the Mac kept for the shop's website, or the one
+kept for the iPhone app. This part designs that. A role narrows what a machine takes on from afar; it is not a
+permission and never widens one.
+
+#### What a person sees and does
+
+- At the machine, Settings, Sharing and access has "What this machine is for" under Run as a machine:
+  - **Anything**: the default, and what every machine does today.
+  - **These projects only**: the machine's own projects, ticked, at most 20. New work from afar starts only in them.
+  - **Only when picked by name**: never the Freest pick; new work from afar only when a person names this machine.
+- On every client, New thread's machine chip: Freest leaves out a machine kept for other projects and one kept for
+  picking by name, and puts first a machine kept for the thread's project, saying why ("Freest: Studio Mac, kept for this
+  project"). The chip's list shows each machine's role, and one kept for other projects is greyed with it ("Kept for Shop
+  website"), so Start is never offered for a start the machine would refuse.
+- The machines page shows each machine's role under its name.
+
+#### What crosses the wire
+
+- `status` gains `role`: `{kind: "any"}`, `{kind: "named"}` or `{kind: "projects", projects}`, the projects as the ids
+  `projects` already uses (`fromMachine.ts`). The ids go only to a connection that may read `projects` (Work); any other
+  gets the kind alone, so no connection learns what it could not already read. A machine that sends no `role` reads as
+  Anything, which is what an older machine does.
+- `start` for a project outside the role is refused with a new reason, `role`: after the level is checked and before any
+  passkey challenge, so no passkey is spent on a start that cannot happen, and again just before the lane opens, beside
+  `start`'s own checks in `fromMachine.ts`, so a role changed while the person used their passkey still holds. Picking by
+  name is left to the clients alone: the machine cannot tell a named pick from a Freest one, and need not, since the
+  person sees the pick before Start either way.
+- `send` to a running chat, moves, terminals, the preview, and every start at the machine itself or by its own webhooks
+  (item 109) are unchanged: a role is about the new work a machine takes on from afar.
+
+#### What is kept where
+
+- On the machine only, in its page storage beside the local road's switch (`LOCAL_KEY` in `state.ts`), as
+  `manut.remote.role`. Lost or unreadable, it reads as Anything, today's behavior; since a role is not a permission,
+  losing it opens nothing a level does not already allow.
+- No client keeps it: each reads it from `status`.
+- A project in the role that the machine no longer lists is left out when read, and Settings says so ("Shop website is no
+  longer on this machine."). A role whose projects are all gone refuses every start from afar, and Settings says "None of
+  these projects is on this machine now. Choose again."
+
+#### What fails, and how it says so
+
+- `start` refused as `role`, when the role changed after the chip was drawn: "Studio Mac is now kept for Shop website.
+  Pick another machine." The client reads `status` again and the chip redraws.
+- No machine fits once roles are read: the chip says none fits, as today, and names the machines left out for their role.
+- An older client that does not read `role` may offer a start the machine refuses; it gets the same refusal, so nothing
+  starts outside the role.
+
+#### Which asks it needs
+
+None. The role is set at the machine, as its roads are, and `settings` stays on the machine (`STAYS_ON_MACHINE`). A start
+it lets through asks for everything an ordinary start does: the Work passkey, the agent's Ask mode, and each ask of the
+lane through that machine's approval-core (R1). **Needs the owner:** whether a connection with Manage may change the role
+from afar (question 10; recommended yes, with a passkey each time).
+
+#### What it costs the owner
+
+Nothing.
+
+#### What 278e built (4 Dec 2026)
+
+The role, set at the machine, and the two refusals it makes. Picking by role in the clients (278f) and changing a role
+from afar (278g) are not built.
+
+- **The role** (`src/remote/role.ts`). `manut.remote.role` holds `{kind, projects: [{id, name}]}`: the names stay on the
+  machine and `status` sends ids only. It is read at every use and never cached, so a change in any window holds from the
+  next request. A record the build does not understand reads as Anything; a damaged list narrows and never widens (an entry
+  that is not a project, a repeat and any project past the twentieth are left out, and an empty list is still These
+  projects only, which takes nothing). One rule, `roleTakes`, serves both guards.
+- **The first refusal** (`serve.ts`, `#work`). A `start` outside the role is refused as `role` after the level and before
+  every passkey step, the passkey's own step included, so a role changed while the person used their passkey refuses that
+  step and spends its challenge.
+- **The second** (`fromMachine.ts`). The same rule rides in `start`'s `may`, which `openLane` asks again when a lane's turn
+  comes, so a start that waited for its lane while the role changed does not open.
+- **`status`** says the kind to every connection, and the ids to one that may read `projects` (`ruleFor("projects", {})`,
+  the row that guards that request), leaving out a project the machine no longer lists. A change reaches a connected
+  device on the status push that already runs every 5 seconds.
+- **Settings** (`src/settings/MachineRole.tsx`, under Run as a machine; the words are the `role` area of the four
+  dictionaries, English in all four until they are translated). One switch for the three roles; for These projects only, a checklist of the projects `projects` lists (by
+  the same function, `knownMachineProjects`), none ticked at first, with this part's notes for a project that is gone and
+  for none ticked. The twenty-first box is disabled. A change the storage refuses leaves the role as it was and says so.
+- **Not yet.** A client that does not know `role` says a refused start as a passkey refusal, because `noteFor` in
+  `packages/machine-client/src/remote.ts` words every reason it does not list that way; 278f words `role` and draws the
+  chip. `send`, moves, terminals and every start at the machine itself are untouched.
+
+### 15. A project in an editor, on another machine
+
+`docs/t3code-parity.md` has T3 Code opening a project in VS Code on a remote host too. How T3 Code does that was not
+read; its remote-access page names desktop-managed SSH environments, which item 108 left out ("What was read
+elsewhere"). Manut AI has two pieces on this Mac. Item 107's Open in an editor is a fixed list of five editors named by
+id, never a path or a command (`EDITOR_IDS` in `apps/desktop/src/code/editor.ts`), opened by the one launcher in
+`folder_open.rs` (items 107 and 148). Items 149 and 165's Files and editor for a lane read and save only through the
+shell (`lane_files.rs`, `lane_file_write.rs`): lanes this app made, a path the lane's list gave, never git's own files or
+ignored ones, text masked and cut at 256 KiB, and a save of whole UTF-8 text naming the hash of the bytes it opened,
+which the shell gives only for a file read whole and unmasked ("A masked or partial preview must never become the source
+of a destructive save").
+
+Three ways were weighed:
+
+1. **Files from afar, in Manut AI's own editor** (recommended). A remote lane's files are read and saved through the
+   channel, by the machine's own shell with every check above; the editor runs on the client.
+2. **Open on that machine** (small, after the first). The machine opens a lane or a listed project in an editor from
+   107's list, on its own screen, for a person who is at that machine or can see its screen.
+3. **The editors' own remote development** (VS Code's Remote-SSH and Remote Tunnels, and Cursor's and Zed's like them).
+   Refused, and question 12: Remote-SSH needs macOS's Remote Login, a port open on every network the machine joins (R9);
+   Remote Tunnels go through Microsoft's tunnel service and need a GitHub or Microsoft sign-in, a second road; and in
+   both the editor's server runs on the machine outside every check here (R2), with the person's whole account.
+
+#### What a person sees and does
+
+- On the desktop, a remote lane's chat gains Files, as a local lane's has (item 149): the lane's tree, a file opened in
+  the same editor (item 165), and Save. A file that is masked, cut, not text or larger than 256 KiB opens read only with
+  its reason, as it does locally. Without the Terminal permission for this device every file opens read only, with
+  "Saving on Studio Mac needs Terminal for this device. Change it at the machine or from a device with Manage."
+- Opening a file and saving one ask for the passkey as every Work request with the session's passkey does: only when
+  this session has not proved one in the last 15 minutes. If `start` or `send` proved it already, a file opens with no
+  sheet; if not, the sheet names what it is for ("Read files on Studio Mac").
+- Save writes at once, as locally. If the file changed on the machine since it was opened (the lane's agent wrote it),
+  the save is refused and 165's banner shows: Keep editing, Load from Studio Mac, or Overwrite, which saves against the
+  new hash only by the person's press.
+- On the browser page, Files shows the tree and a file's text, read only, until question 11 is answered.
+- Open on that machine: a remote lane's row menu and a machine's project list gain "Open on Studio Mac in", with the
+  editors that machine has. It opens on that machine's screen, and the client says so: "Opened in VS Code on Studio Mac's
+  screen."
+
+#### What crosses the wire
+
+Four new requests in part 11's table, each with its fixed fields (R2), each naming a chat, as `send` does, or a listed
+project's id, as `term_open` does, never a folder:
+
+| Request | Fields | Level | Passkey |
+| --- | --- | --- | --- |
+| `files_list` | `chat` | Work | none, as `projects` and `move_list` |
+| `file_read` | `chat`, `path`, `passkey` | Work | the session's, as `view_open` |
+| `file_save` | `chat`, `path`, `content`, `hash`, `passkey` | Work and Terminal | the session's |
+| `editor_open` | `chat` or `project`, `editor`, `passkey` | Work and Terminal | each time, naming the lane or project and the editor |
+
+- The machine maps a chat to its lane's folder and a project id to its folder itself, as `fromMachine.ts` does for
+  `start` and `terminalFolder` does for terminals, and refuses a chat that is not a lane this app made. Every path is
+  checked again by the shell as a local read or save is.
+- `file_read`'s answer is the shell's file view as it is: text masked and cut, with the hash only when the file may be
+  edited. It is one answer within the channel's message limit (`DEFAULT_MAX_MESSAGE_BYTES`, 4 MiB, in
+  `packages/remote-channel/src/channel.ts`), split into frames as any long answer is.
+- `file_save` carries whole text up to 256 KiB and the hash of what was opened; the shell refuses it when the file's bytes
+  no longer have that hash, and answers the new one. Creating, renaming, moving and deleting files stay at the machine in
+  this design: a delete from afar would be that machine's own ask (R1), and editing needs none of them.
+- `editor_open` names an editor id from 107's list that the machine's `status` says it has (`status` gains `editors`, the
+  ids only); the machine opens its own folder for the chat or project in it, by the one launcher, never with a path, a
+  flag or a command from the request.
+
+#### What is kept where
+
+- On the client, in memory only: the open file's text as read, the hash it was read with, and the person's unsaved
+  edits. The text as read goes with the greyed view (15 minutes after the machine last answered), as the rest of that
+  view does. The unsaved edits and their hash do not: they are the person's own typing, so they stay in the file's tab,
+  marked "Not saved on Studio Mac" with Copy and Discard, until the person saves or discards them, on Forget and
+  Revoke, or when the window closes. That is T3 Code's rule for drafts: an involuntary disconnect keeps them, and only
+  an explicit removal clears them. A draft is never written to page storage, as 165's drafts are not.
+- On the machine: nothing new. The file is the lane's own, written only by the shell's save. No log, report or journal
+  holds a file's text or path, as R3 holds for a chat's words.
+
+#### What fails, and how it says so
+
+- The file changed on the machine: 165's banner, as above.
+- The link drops during a save: the client cannot know whether it landed, says "Not known whether this was saved on
+  Studio Mac. Look again when it is back.", and keeps the edits, even past the greyed view's clear; it never sends the
+  save again by itself. Once the link is back, Look again reads the file and says what it holds now, never what became
+  of the save: the edits ("Studio Mac has your edits"), the text as it was opened, by its hash ("Your edits are not on
+  Studio Mac"), or something else ("This file changed on Studio Mac since you opened it", with 165's banner). The last
+  is not proof that the save failed: it may have landed and the agent written after it. The edits stay in every case
+  until the person saves, copies or discards them.
+- The lane ended or was removed at the machine (`no_lane`): the file closes with "That lane is no longer on Studio Mac.",
+  and the client keeps the unsaved text for the person to copy.
+- A save without Terminal, a path the lane did not list, a masked or cut file, or text over 256 KiB: refused with its
+  reason, and the editor says which.
+- `editor_open` with an editor the machine does not have: refused, and the menu offers only those it has.
+
+#### Which asks it needs
+
+No approval-core ask. Saving a lane's file is the person's own typing, as a terminal's input is (part 6) and as item
+165's saves on this Mac are: decision 165 keeps them out of approval-core under item 175's local-things decision. Proving
+the person is the passkey's work (R6), and writing from afar is held to the Terminal permission, which is off for every
+connection until the person gives it, since a terminal can already write any file a save could. Nothing that sends,
+posts, pays or deletes is added (R1). `editor_open` asks the passkey each time, as a terminal's opening does, since an
+editor can run what a terminal can. **Needs the owner:** questions 11 (CodeMirror in the browser page) and 12 (the
+editors' own remote development, recommended no).
+
+#### What it costs the owner
+
+Nothing to buy. Relay bytes: a file read or saved crosses once, at most 256 KiB of text and its JSON, within the relay's
+daily budget. CodeMirror in `apps/web` is a dependency, and question 11's. No new service, port or sign-in.
+
+#### What 278h built (3 and 4 Dec 2026)
+
+Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k and 278j.
+
+- `files_list` (Work, no passkey) and `file_read` (Work, the session's passkey) are rows of `REQUEST_TABLE`
+  (`packages/remote-channel/src/levels.ts`) and of part 11's table, with their cells in `levels.test.ts`.
+- The machine (`apps/desktop/src/remote/files.ts` for the wire, `filesHost.ts` for the reading, served by `serve.ts`
+  with fixed fields) maps the chat to its lane's own folder from this app's sessions, as the local Files pane finds it
+  (SessionView's `filesDir`): a lane's chat, never a terminal's row. Kit's, Buddy's, a session with no folder of its own
+  and an unknown chat are `no_lane`; a path the page's own rule refuses (a parent, an absolute or home path, `.git`, a
+  name the masker would change) is `path_refused`. Both come before any challenge, and the chat is admitted again after
+  the sheet. The list and the file are read through the shell's own commands (`lane_files.rs`, unchanged: it already
+  refuses a folder this app did not make, a path the lane does not list, an ignored one and git's own, and gives no hash
+  to a masked or cut view). Of the shell's refusals only `no_lane`, `path_refused` and `unread` cross, since one may name
+  a git setting and an error a path.
+- A list answers `{ t: "files_list", files: { paths, cut } }`, bounded at 1 MiB of paths as well as the shell's 20,000,
+  so one answer stays well within the channel's 4 MiB message. A read answers `{ t: "done", file: { path, kind, content,
+  cut, hash? } }`: the shell's view read again by the page's own reader, without `tracked`, a GIF sent as a file that is
+  not shown (R13 allows PNG, JPEG and WebP from a machine), and the hash only with a whole text the masker left as it was.
+  A proved read starts Work's 15 minutes; a read within them opens no sheet and does not renew them. Both take one of the
+  four places beside the line, as `sim_power` does.
+- The shared client (`packages/machine-client/src/files.ts`, `remote.ts`'s `listFiles`, `openFile` and `closeFile`)
+  keeps a list and one file in memory with the open chat only, and drops them on Back, another chat, a level below Work,
+  the greyed view's clear and Forget; a list or a read still on its way when the chat was opened again or the level fell
+  lands nowhere. It reads only a path the list holds, through the one path every passkey request takes, and the sheet
+  says "read files on Studio Mac". A list or a read the machine refuses as `no_lane` closes the files.
+- The desktop's Files (`apps/desktop/src/machines/Files.tsx`) and the browser page's (`apps/web/src/app/mac/Files.tsx`)
+  are a card under a coding chat's preview: Show files lists on the press, a flat list with Find as item 149's Files has
+  it rather than a tree, 200 paths at a time on the desktop and 100 on a phone, and a file read only: text and markdown
+  as plain text, a picture as its data, nothing of any other file, and a cut file says so.
+- Tests: through the real server, every refusal above and the grace's rules (`apps/desktop/src/remote/files.test.ts`);
+  the client's readers and flow (`packages/machine-client/test/files.test.ts`); both cards (`Files.test.tsx`,
+  `apps/web/test/files.test.tsx`); and R3's frame scan through the real relay, where neither a path nor a file's text
+  crosses readable (`apps/api/test/remote-mac.test.ts`).
+
+### What this section did not check
+
+- T3 Code was read in two of its documents, not its code: how it opens a remote project in an editor, and its cache's
+  size and times, were not read.
+- The bytes part 13 saves were reasoned from the code, not measured on a real slow link.
+- How long a 256 KiB file takes over a phone's signal; part 13's 2-minute wait bounds it, unmeasured.
+- CodeMirror's size in the browser page's bundle (question 11).
+- VS Code's, Cursor's and Zed's remote development were not tried; question 12 rests on what each needs (an SSH server,
+  or a tunnel service with a sign-in).
+- How a role should treat a project moved to the machine (part 10): a moved project is a new folder there, so it is
+  outside a role until the owner ticks it.
+
+### Rows
+
+Proposed for `docs/plan.md` under item 278, one slice each. 278a, 278b, 278d, 278e, 278h and 278k can run side by side.
+
+| Order | Work | Waits on | Model |
+| --- | --- | --- | --- |
+| next | 278a. A held journal and the smaller catch-up, on the machine (`docs/multi-machine.md`, part 13): `left` holds a dropped device's chats for 15 minutes, numbered and sent nothing, and Unpair, Revoke and the switch close them at once; a device watches or holds at most 8 chats; `catchup` is answered with the whole chat when that is smaller than the replay, and with `compact: true` (said in `status`) with the chat's changes. Tests in `serve.test.ts` and `journal.test.ts`: a redial within 15 minutes gets a replay and one after it the whole chat; Unpair closes at once; a ninth chat lets go of the oldest; for generated runs of events, the kept chat built from the changes equals the machine's view | 278 | Opus |
+| next | 278b. The chat in front, on the machine (part 13): every event only for the chat a channel's newest `open` or `catchup` named, `state` for its other chats, every event still journaled, and what a device was shown recorded only as sent. Tests: a channel with two chats gets the other's `state` only and a catch-up brings the rest; an ask held back cannot be answered until a catch-up carried it; two channels of one device keep their own fronts | 278 | Opus |
+| next | 278c. Switching from kept chats, in the shared client (part 13): up to 8 chats a machine in memory with their cursors, shown at once "As of" a time with their asks waiting for the machine, caught up on opening, `compact` sent only to a machine that says it knows it, each answer applied to the chat it names, never backwards; the words in the four dictionaries. Tests in `packages/machine-client/test`: a switch back while down shows the kept chat with no ask buttons; a switch back while up sends `catchup` with the kept cursor; a message held back and then a `state` event of that chat out of front leave the kept cursor where it was, and going back brings the message; a late answer updates the chat it names; Forget and the 15-minute clear empty it; `apps/web/e2e/machines.spec.ts` switches between two chats | 278a | Sonnet |
+| next | 278d. A slow answer keeps the session (`session.ts`, part 13): a request's wait starts again at each frame from the machine, up to 2 minutes in all; 20 seconds with no frame still ends the session; "Still loading" after 3 seconds. Tests on stand-in timers: frames every 10 seconds keep a request 2 minutes and no longer; 20 seconds of silence ends the session; the relay's `pong` does not count | 278 | Sonnet |
+| next | 278e. A machine's role, set at the machine (part 14): "What this machine is for" in Settings (Anything, These projects only at most 20, Only when picked by name), kept as `manut.remote.role`; `status` says it, the project ids only to a connection that may read `projects`; `start` outside it refused as `role` before any challenge and again before the lane opens. Tests in `serve.test.ts` and `work.test.ts`: the refusal and its place before the challenge, a role changed during the passkey, `send` and starts at the machine untouched; `remote-settings.spec.ts` for the setting | 278 | Sonnet |
+| next | 278f. Picking by role, in both clients (part 14): `pickMachine` leaves out a machine kept for other projects or for picking by name and puts first one kept for this project; the chip says why; a machine kept for other projects is greyed with its role; the machines page shows the role. Tests in `machinePick.test.ts` (each role with preferences, room and disk) and the clients' chip tests | 278e | Sonnet |
+| next | 278g. Changing a role from afar (part 14, question 10): `set_role` with Work and Manage and a passkey each time naming the new role, added to `REQUEST_TABLE` with its cell-by-cell test in `levels.test.ts` | 278e, and the owner's yes to question 10 | Opus |
+| next | 278h. A remote lane's files, read from afar (part 15): `files_list` (Work) and `file_read` (Work, the session's passkey), naming a chat and a path its lane listed, read by the machine through `lane_files.rs`; the desktop's Files for a remote lane, read only, and the browser page's read-only view. Tests: a chat that is not this app's lane, a path not listed, `.git` and an ignored file are refused; a masked or cut file comes without its hash; R3's frame scan in `apps/api/test/remote-mac.test.ts` extended to file reads | 278 | Opus |
+| next | 278i. Saving from afar (part 15): `file_save` with Work and Terminal and the session's passkey, whole UTF-8 text up to 256 KiB with the opened hash, through `lane_file_write.rs`'s `save`; the desktop's editor for a remote lane with 165's conflict banner; no create, rename or delete from afar; a save never sent again by itself. Tests: without Terminal refused; a changed file refused with its new hash; a masked file refused; a save cut by a drop shown as not known and not sent again, and Look again saying what the file holds (the edits, the text as opened, or a change), never whether the save landed; unsaved edits outlive the greyed view's 15-minute clear, and go on Discard, Forget, Revoke and the window closing | 278h | Opus |
+| next | 278j. The browser page's editor (part 15, question 11): CodeMirror 6 in `apps/web`, pinned as 165's is, for 278i's saves, with the same banner and words | 278i, and the owner's yes to question 11 | Sonnet |
+| next | 278k. Open on that machine, in an editor there (part 15): `editor_open` with Work and Terminal and a passkey each time, naming a chat or a listed project and an editor id the machine's `status` lists; the machine opens its own folder by `folder_open.rs`'s launcher on its own screen. Tests: an id outside 107's list, a path, a flag or a command field refused whole; an editor the machine lacks refused; the folder comes from the machine's mapping only | 278 | Opus |

@@ -27,10 +27,11 @@
 import { MachineTerminal, terminalBytes } from "./terminal";
 import { MachinePreview, PREVIEW_ID } from "./preview";
 import { SIM_ACTIONS, SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimListing, type SimAction, type SimListing } from "./simulators";
-import { answerOption, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
+import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
+import { FILES_MS, readFileList, readFileView, type RemoteFile, type RemoteFiles } from "./files";
 import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
@@ -55,6 +56,8 @@ export const CLEAR_MS = 15 * 60_000;
 /// How often the list is read again while it is shown and the Mac is connected: the Mac sends events only for a chat
 /// the phone has open.
 export const LIST_MS = 5_000;
+/// The highest count a Live Activity shows, as the relay's (item 242).
+const MAX_ACTIVITY_COUNT = 999;
 /// The wait before dialling again after a drop, doubling from the first to the last.
 export const RETRY_FIRST_MS = 1_000;
 export const RETRY_MAX_MS = 60_000;
@@ -145,7 +148,13 @@ export type AskNote =
   /// The machine shows one preview at a time, whatever its port and whoever opened it, and one is open now (item 110b).
   | "one_preview"
   /// The text has more `%s` than one typing into a phone simulator takes (item 110a): send it in shorter parts.
-  | "too_long";
+  | "too_long"
+  /// The chat is not one of the machine's lanes now (item 278h): its lane ended, or it never had a folder of its own.
+  | "no_lane"
+  /// The machine does not show that file from afar: its lane does not list it now, or it is git's own or ignored (item 278h).
+  | "path_refused"
+  /// The machine could not read the lane's files or that file, or sent something this client cannot show (item 278h).
+  | "unread";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -167,7 +176,25 @@ export interface OpenChat {
   readonly asks: ReadonlyMap<string, AskState>;
   readonly stopping: boolean;
   readonly stopNote: AskNote | null;
+  /// The lane's files (item 278h, files.ts), once the person asked for them: in memory only, and gone with the chat.
+  readonly files?: FilesView;
 }
+
+/// A remote lane's files as the open chat shows them, read only.
+export interface FilesView {
+  /// The lane's paths as the machine last listed them; null before a list came.
+  readonly list: RemoteFiles | null;
+  /// A list on its way.
+  readonly listing: boolean;
+  /// The file shown, and the path on its way.
+  readonly file: RemoteFile | null;
+  readonly reading: string | null;
+  /// Why the last list came to nothing, or a read the machine answered with no file this client can show. A read's refusal
+  /// and its passkey are the operation's (`Operation`), as for every request a passkey answers.
+  readonly note: AskNote | null;
+}
+
+const NO_FILES: FilesView = { list: null, listing: false, file: null, reading: null, note: null };
 
 export type MacView =
   | { readonly phase: "checking" }
@@ -250,6 +277,13 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "no_answer";
     case "uncertain":
       return "uncertain";
+    // A remote lane's files (item 278h): the machine's own fixed words.
+    case "no_lane":
+      return "no_lane";
+    case "path_refused":
+      return "path_refused";
+    case "unread":
+      return "unread";
     default:
       // Every passkey refusal (wrong_credential, no_verification, counter, bad_signature, ...).
       return "passkey_refused";
@@ -291,7 +325,13 @@ export class MacRemote {
   #handshakeRefusals = 0;
   #projectsRead = false;
   #operationGeneration = 0;
+  #operationRead: number | null = null;
   #pendingOperation: (() => void) | null = null;
+  /// Moved on whenever the open chat's files go while that chat can still be on screen (it was opened again, or the level fell
+  /// below Work), so a list or a read on its way lands in none; `#readTurn` when the person leaves one file. Back to the list,
+  /// the greyed view cleared and Forget need neither: with no chat open, `#setFiles` finds none to change.
+  #filesTurn = 0;
+  #readTurn = 0;
   #visible = true;
   #online = true;
   #disposed = false;
@@ -303,9 +343,20 @@ export class MacRemote {
   #notify: NotifyView = { offered: "no", on: false, busy: false, note: null };
   /// Counts the person's turns of the switch, so the session's catch-up never sends an address read before one.
   #notifyTurns = 0;
+  /// Whether a sync runs now, and whether another was asked for meanwhile, or while the switch turned (item 242: a Live
+  /// Activity token that came then), which runs once that ends, reading the target then.
+  #syncing = false;
+  #syncAgain = false;
+  /// Stops listening to the app's Live Activity tokens (item 242).
+  readonly #unwatchLive: (() => void) | null;
 
   constructor(backend: MacBackend) {
     this.#backend = backend;
+    // Item 242: a Live Activity token that changes while a session is open (an activity started by push gave its token,
+    // say) reaches the Mac now, in the same `notify` as the device token, not at the next session.
+    this.#unwatchLive = backend.nativePush?.activity?.watch(() => {
+      if (!this.#disposed) void this.#syncNotify();
+    }) ?? null;
   }
 
   get deviceId(): string | null { return this.#mac?.deviceId ?? null; }
@@ -412,8 +463,11 @@ export class MacRemote {
   }
 
   #setNotify(change: Partial<NotifyView>): void {
+    const wasBusy = this.#notify.busy;
     this.#notify = { ...this.#notify, ...change };
     this.#paired((v) => ({ ...v, notify: this.#notify }));
+    // The switch has turned, by whichever way the turn ended: a sync asked for meanwhile runs now.
+    if (wasBusy && !this.#notify.busy && this.#syncAgain && !this.#disposed) void this.#syncNotify();
   }
 
   /// Tells the Mac this phone's push address or APNs token, or none: "done", "refused" with one the Mac will not take,
@@ -421,7 +475,8 @@ export class MacRemote {
   /// session is open. None goes as `endpoint: null`, which every Mac reads, and takes either kind away.
   async #tellMac(target: PushTarget | null): Promise<"done" | "refused" | "mac" | "later"> {
     if (!this.#link) return "later";
-    const request = target === null || typeof target === "string" ? { t: "notify", endpoint: target } : { t: "notify", apns: { token: target.token, env: target.env } };
+    // An APNs target goes with its Live Activity tokens (item 242), which a Mac from before ignores.
+    const request = target === null || typeof target === "string" ? { t: "notify", endpoint: target } : { t: "notify", apns: apnsTargetOf(target) };
     const answer = await this.#ask(request);
     if (!answer) return "later";
     if (answer.t === "done") return "done";
@@ -459,10 +514,29 @@ export class MacRemote {
     this.#setNotify({ busy: false, on: false, note: told === "later" ? "later" : null });
   }
 
-  /// At each session: the Mac hears this phone's push address or token as it is now, or none. One it refuses is ended.
+  /// At each session, and whenever the app's Live Activity tokens change (item 242): the Mac hears this phone's push
+  /// address or token as it is now, or none. One it refuses is ended. One at a time, and one asked for while another runs
+  /// or the switch turns runs once that ends, so a token that changed meanwhile is not lost and an older read never
+  /// follows a newer one.
   async #syncNotify(): Promise<void> {
+    if (this.#syncing || this.#notify.busy) {
+      this.#syncAgain = true;
+      return;
+    }
+    this.#syncing = true;
+    try {
+      do {
+        this.#syncAgain = false;
+        await this.#syncOnce();
+      } while (this.#syncAgain && !this.#notify.busy && !this.#disposed);
+    } finally {
+      this.#syncing = false;
+    }
+  }
+
+  async #syncOnce(): Promise<void> {
     const waker = this.#waker();
-    if (!waker || !waker.syncs || this.#notify.busy) return;
+    if (!waker || !waker.syncs) return;
     const turned = this.#notifyTurns;
     const target = await waker.current().catch(() => null);
     // The person turned it on or off meanwhile: that told the Mac, and what was read here is old.
@@ -664,6 +738,7 @@ export class MacRemote {
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
       this.#paired((v) => ({ ...v, chats }));
+      this.#showActivity(chats);
     }
     if (this.#link && this.#view.phase === "paired" && this.#visible) {
       this.#listTimer = this.#backend.timers.set(() => {
@@ -671,6 +746,16 @@ export class MacRemote {
         void this.#readList();
       }, LIST_MS);
     }
+  }
+
+  /// Item 242: where iOS cannot let the relay start the Live Activity (17.0 and 17.1), the app keeps its own while it is
+  /// open with its switch on, from the list's own states: the counts of chats that need the person and that work. The
+  /// relay updates it by push from then on, once the Mac has its token.
+  #showActivity(chats: readonly ChatRow[]): void {
+    const live = this.#backend.nativePush?.activity;
+    if (!live || live.pushToStart || !this.#notify.on) return;
+    const count = (state: ChatRow["state"]) => Math.min(chats.filter((c) => c.state === state).length, MAX_ACTIVITY_COUNT);
+    void live.show({ needsYou: count("needs_you"), working: count("working") }).catch(() => undefined);
   }
 
   async #catchUp(chat: string): Promise<void> {
@@ -741,6 +826,7 @@ export class MacRemote {
       if (machine && !mayRequest(machine, "projects")) this.#projectsRead = false;
       if (machine && !mayRequest(machine, "term_input")) this.#clearTerminals();
       if (machine && !mayRequest(machine, "view_input")) this.#clearPreviews();
+      if (machine && !mayRequest(machine, "files_list")) this.#clearFiles();
       if (machine) this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
       return;
     }
@@ -761,6 +847,7 @@ export class MacRemote {
     const row = this.#view.chats?.find((r) => r.chat === chat);
     const placeholder: ChatView = { chat, title: row?.title ?? "", state: row?.state ?? "done", step: null, messages: [], asks: [] };
     this.#cursor = null;
+    this.#filesTurn += 1;
     this.#paired((v) => ({ ...v, open: { view: placeholder, asks: new Map(), stopping: false, stopNote: null } }));
     const answer = await this.#ask({ t: "open", chat });
     this.#take(chat, answer);
@@ -910,6 +997,7 @@ export class MacRemote {
     const machine = readMachine(answer);
     if (!machine) return;
     if (!mayRequest(machine, "view_input")) this.#clearPreviews();
+    if (!mayRequest(machine, "files_list")) this.#clearFiles();
     this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
     if (!this.may("projects")) this.#projectsRead = false;
     if (this.may("projects") && !this.#projectsRead) {
@@ -1074,12 +1162,74 @@ export class MacRemote {
   async moveAsk(message: Message, ms?: number): Promise<Message | null> {
     return typeof message.t === "string" && (MOVE_REQUESTS as readonly string[]).includes(message.t) && this.may(message.t, message) ? this.#ask(message, ms) : null;
   }
+  /// A remote lane's files (item 278h, files.ts): the open coding chat's paths, with no passkey, read again each time the
+  /// person asks. Kit's and Buddy's chats have no lane, and the machine says so of one whose lane ended (`no_lane`).
+  async listFiles(): Promise<void> {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    if (!open || !open.view.chat.startsWith("agent:") || open.files?.listing || !this.may("files_list")) return;
+    const chat = open.view.chat, turn = this.#filesTurn;
+    this.#setFiles(chat, turn, { listing: true, note: null });
+    const answer = await this.#ask({ t: "files_list", chat }, FILES_MS);
+    const list = answer?.t === "files_list" ? readFileList(answer.files) : null;
+    if (list) return this.#setFiles(chat, turn, { listing: false, list, note: null });
+    const note = !answer ? "no_answer" : answer.t === "refused" ? noteFor(answer.reason, "files_list") : "unread";
+    // A lane that ended at the machine takes what was read of it, as a read that finds it gone does; any other failure leaves
+    // the last list, which the person may still open files from.
+    if (note === "no_lane") {
+      if (turn !== this.#filesTurn || this.#view.phase !== "paired" || this.#view.open?.view.chat !== chat) return;
+      this.#cancelFileRead();
+      return this.#setFiles(chat, turn, { listing: false, note, list: null, file: null, reading: null });
+    }
+    this.#setFiles(chat, turn, { listing: false, note });
+  }
+  /// One file the machine listed, read only, through the one path every request a passkey answers takes (the session's
+  /// passkey, as `file_read` asks). A path the list does not hold is never asked for.
+  async openFile(path: string): Promise<void> {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const files = open?.files;
+    if (!open || !files?.list?.paths.includes(path) || files.reading !== null || !this.may("file_read")) return;
+    const chat = open.view.chat, turn = this.#filesTurn, read = ++this.#readTurn;
+    this.#setFiles(chat, turn, { reading: path, note: null });
+    const answer = await this.#operate("file_read", { chat, path }, false, FILES_MS, FILES_MS, read);
+    if (read !== this.#readTurn) return;
+    // The lane ended at the machine: its files close, and the operation's note says why (part 15, "What fails").
+    if (answer?.t === "refused" && answer.reason === "no_lane") return this.#setFiles(chat, turn, { list: null, file: null, reading: null });
+    const file = answer?.t === "done" ? readFileView(answer.file, path) : null;
+    this.#setFiles(chat, turn, { reading: null, ...(file ? { file } : answer?.t === "done" ? { note: "unread" as const } : {}) });
+  }
+  /// Back to the list: the file shown, or the one on its way, goes from memory.
+  closeFile(): void {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    if (!open?.files) return;
+    const turn = this.#filesTurn;
+    this.#cancelFileRead();
+    this.#setFiles(open.view.chat, turn, { file: null, reading: null });
+  }
+  #cancelFileRead(): void {
+    const read = this.#readTurn++;
+    const operation = this.#view.phase === "paired" ? this.#view.operation : null;
+    if (this.#operationRead === read && (operation?.busy || operation?.confirm)) this.clearOperation();
+  }
+  #setFiles(chat: string, turn: number, change: Partial<FilesView>): void {
+    if (turn !== this.#filesTurn) return;
+    this.#paired((v) => (v.open?.view.chat === chat ? { ...v, open: { ...v.open, files: { ...(v.open.files ?? NO_FILES), ...change } } } : v));
+  }
+  /// The machine no longer offers this connection a lane's files (a level below Work): what was read under Work goes.
+  #clearFiles(): void {
+    this.#filesTurn += 1;
+    this.#paired((v) => {
+      if (!v.open?.files) return v;
+      const { files: _gone, ...open } = v.open;
+      return { ...v, open };
+    });
+  }
+
   clearOperation(): void { this.#operationGeneration += 1; this.#pendingOperation?.(); this.#pendingOperation = null; this.#paired((v) => ({ ...v, operation: { busy: false, note: null, confirm: null } })); }
   /// `ms` is how long the answer to the request that does the thing (the one with the passkey) may take, for the few that
   /// work a whole project (a move's bundle, item 108i); the challenge before it is always asked within the usual time.
   /** `ms` bounds the request that carries the passkey's answer; `firstMs` the first request, which within Work's session
    *  grace is the one that acts (simulators, item 110), so a slow act there does not end the session at the default. */
-  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number): Promise<Message | null> {
+  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number, read: number | null = null): Promise<Message | null> {
     const view = this.#view, mac = this.#mac, link = this.#link;
     if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
     const info = view.machine;
@@ -1087,6 +1237,7 @@ export class MacRemote {
     const expectedVersion = name === "update" ? info.status.update?.newest : null;
     if (name === "update" && !expectedVersion) return null;
     const generation = ++this.#operationGeneration;
+    this.#operationRead = read;
     const current = () => {
       const machine = this.#view.phase === "paired" ? this.#view.machine : null;
       return generation === this.#operationGeneration && this.#link === link && this.#mac?.hostId === mac.hostId && this.#mac.deviceId === mac.deviceId && this.#mac.k === mac.k && !this.#disposed && this.may(name, payload, own)
@@ -1114,7 +1265,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms));
       } catch (error) {
@@ -1122,8 +1273,10 @@ export class MacRemote {
         if (!(error instanceof PasskeyCancelled)) { state({ busy: false, note: "passkey_failed", confirm: null }); return null; }
         return new Promise<Message | null>((resolve) => {
           const expired = this.#backend.timers.set(() => { this.#pendingOperation = null; state({ busy: false, note: "late", confirm: null }); resolve(null); }, Math.max(0, (first.expiresAt as number) - this.#backend.now()));
-          this.#pendingOperation = () => { this.#backend.timers.clear(expired); resolve(null); };
+          const cancel = () => { this.#backend.timers.clear(expired); resolve(null); };
+          this.#pendingOperation = cancel;
           state({ busy: false, note: "confirm", confirm: () => {
+            if (this.#pendingOperation !== cancel) return;
             this.#backend.timers.clear(expired); this.#pendingOperation = null;
             void prompt().then(resolve);
           } });
@@ -1199,6 +1352,7 @@ export class MacRemote {
   /// The tab went away: the session closes and nothing is kept.
   dispose(): void {
     this.#disposed = true;
+    this.#unwatchLive?.();
     this.#stopAll();
     this.#listeners.clear();
     this.#view = { phase: "unpaired", failed: null };

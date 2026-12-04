@@ -1,7 +1,7 @@
 // How a file's diff lines are numbered and laid out for the pane beside a lane (diffLayout.ts, item 146): the numbers git's hunk
 // headers give, the side by side pairing of removed, added and changed lines, and the range a run of lines covers.
 import { describe, expect, it } from "vitest";
-import { pairRows, quoteOf, rangeOf, rowsOf, type DiffRow, type SplitRow } from "./diffLayout";
+import { openLines, pairRows, quoteOf, rangeOf, rowsOf, type DiffRow, type SplitRow } from "./diffLayout";
 
 // the canvas's checkout change: three lines of context, one removed and two added, in a hunk that starts at line 12 on both sides
 const LINES = ["@@ -12,4 +12,5 @@", "   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(SHOP_ID, total);", "+  return <PromptPayQR value={qr} />;", " }"];
@@ -133,6 +133,40 @@ describe("the range a run of lines covers", () => {
     expect(rangeOf(pick(1, 2), "old")).toEqual({ from: 12, to: 13, side: "old" });
     // nothing on the old side: no range
     expect(rangeOf(pick(3, 4), "old")).toBeNull();
+  });
+});
+
+describe("the line of the file as it is now that each row opens (item 249)", () => {
+  it("is the new file's number for a line of context and an added line, and the line where a removed line stood for that line", () => {
+    // the canvas's change: the removed line stood at 13 in the old file, and the first line written in its place is 13 in the new
+    expect(openLines(rowsOf(LINES))).toEqual([undefined, 12, 13, 13, 14, 15]);
+  });
+
+  it("is never the old file's number, which moves as lines are added and taken out above it", () => {
+    // the hunk starts at 10 in the old file and 20 in the new: every line opens in the new file's 20s
+    const rows = rowsOf(["@@ -10,3 +20,3 @@", " a", "-b", "+c", " d"]);
+    expect(rows.map((r) => r.old)).toEqual([undefined, 10, 11, undefined, 12]);
+    expect(openLines(rows)).toEqual([undefined, 20, 21, 21, 22]);
+  });
+
+  it("puts a run of removed lines on the line that follows the run", () => {
+    expect(openLines(rowsOf(["@@ -4,4 +4,2 @@", " a", "-b", "-c", " d"]))).toEqual([undefined, 4, 5, 5, 5]);
+  });
+
+  it("puts a removed line that ends its hunk on the line before it, and leaves it with none when the hunk has no other line", () => {
+    expect(openLines(rowsOf(["@@ -5,2 +5,1 @@", " keep", "-gone"]))).toEqual([undefined, 5, 5]);
+    expect(openLines(rowsOf(["@@ -1,1 +0,0 @@", "-only"]))).toEqual([undefined, undefined]);
+  });
+
+  it("does not carry a line over a hunk's rule: a removed line takes its own hunk's neighbour, never the next hunk's", () => {
+    expect(openLines(rowsOf(["@@ -3,2 +3,1 @@", " a", "-b", "@@ -20,1 +19,1 @@", " c"]))).toEqual([undefined, 3, 3, undefined, 19]);
+  });
+
+  it("names no line for a row no hunk header placed: a number is never guessed", () => {
+    expect(openLines(rowsOf(["-x", "+y"]))).toEqual([undefined, undefined]);
+    // a bare rule, as the total of several edits has between them, starts a hunk with no numbers
+    expect(openLines(rowsOf(["@@ -1,1 +1,1 @@", " a", "@@", "-b", "+c"]))).toEqual([undefined, 1, undefined, undefined, undefined]);
+    expect(openLines([])).toEqual([]);
   });
 });
 

@@ -2,7 +2,10 @@ import { DecisionChallenges, decisionChallenge, fromBase64Url, toBase64Url, veri
 import { expect, it, vi } from "vitest";
 import { REQUESTS, Server } from "./serve";
 import type { Grant } from "./levels";
+import { ANYTHING, type MachineRole, type RoleStatus } from "./role";
+import type { MachineStatus } from "./work";
 import { FakeChats } from "./testkit/chats";
+import { settle } from "./testkit/clock";
 import { TestAuthenticator } from "./testkit/phone";
 import { RP } from "./testkit/harness";
 
@@ -28,15 +31,22 @@ async function setup() {
   const levels = new Map([[A, grants[2]], [B, grants[2]]]);
   const paired = new Set([A, B]);
   const seen = vi.fn(async () => {});
+  // What this machine is kept for (part 14), read by the server at each start; Anything until a test sets one.
+  let role: MachineRole = ANYTHING;
   const work = {
-    status: vi.fn(async () => ({ name: "Mac", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [] })),
+    status: vi.fn(async (): Promise<MachineStatus> => ({ name: "Mac", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [] })),
     projects: vi.fn(async () => [{ id: "p1", name: "Till", identity: null }]),
     start: vi.fn(async () => ({ ok: true as const, chat: "agent:s1" })),
     send: vi.fn(async () => null),
     picture: vi.fn(async () => ({ mime: "image/png", data: "iVBORw0KGgo=", total: 8, offset: 0 })),
+    role: vi.fn((): MachineRole => role),
   };
   const revoke = vi.fn(async (id: string) => { paired.delete(id); });
-  const server = new Server({ chats: new FakeChats(), actions: new FakeChats().actions, phones: { has: (id) => paired.has(id), grant: (id) => levels.get(id), passkey: (id) => keys.get(id), seen }, challenges: new DecisionChallenges(), rp: RP, now: () => now, push: () => {}, work, revoke });
+  const challenges = new DecisionChallenges();
+  // Whether a challenge was ever issued: a start refused for its role must leave no passkey to spend.
+  const issue = vi.spyOn(challenges, "issue");
+  const pushSession = vi.fn();
+  const server = new Server({ chats: new FakeChats(), actions: new FakeChats().actions, phones: { has: (id) => paired.has(id), grant: (id) => levels.get(id), passkey: (id) => keys.get(id), seen }, challenges, rp: RP, now: () => now, push: () => {}, work, revoke, pushSession });
   let seq = 0;
   const send = async (request: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, new TextEncoder().encode(JSON.stringify({ ...request, id: ++seq })), session))[0]!;
   const sign = async (challenge: Record<string, unknown>, device = A, shape: { origin?: string; flags?: number } = {}) => {
@@ -48,7 +58,7 @@ async function setup() {
     const c = await send(request, device, session);
     return c.t === "challenge" ? send({ ...request, passkey: await sign(c, device) }, device, session) : c;
   };
-  return { server, send, sign, act, work, revoke, levels, paired, seen, advance: (ms: number) => { now += ms; } };
+  return { server, send, sign, act, work, revoke, levels, paired, seen, issue, pushSession, setRole: (next: MachineRole) => { role = next; }, advance: (ms: number) => { now += ms; } };
 }
 
 const rows = [
@@ -172,7 +182,8 @@ it("answers status with the device's own grant, the requests served and the chan
   for (const grant of grants) {
     s.levels.set(A, grant);
     const status = await s.send({ t: "status" });
-    expect(status).toMatchObject({ t: "status", grant, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]) });
+    // `compact` says this machine answers a catch-up with a chat's changes when asked (item 278a).
+    expect(status).toMatchObject({ t: "status", grant, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]), compact: true });
     expect(status.requests).toEqual([...REQUESTS]);
   }
   s.levels.set(A, grants[2]);
@@ -186,4 +197,106 @@ it("answers status with the device's own grant, the requests served and the chan
   expect((await s.send({ t: "status" })).grant).toEqual(grants[0]);
   s.levels.delete(A);
   expect(await s.send({ t: "status" })).toMatchObject({ t: "refused", reason: "unknown_device" });
+});
+
+// A machine's role (docs/multi-machine.md, part 14; item 278e): what the server does with it. `fromMachine.start` asks again just before the lane
+// opens, which fromMachine.test.ts tests; role.test.ts pins what a role is.
+const only = (...ids: string[]): MachineRole => ({ kind: "projects", projects: ids.map((id) => ({ id, name: `Name of ${id}` })) });
+const statusWith = (role: RoleStatus) => async (): Promise<MachineStatus> => ({ name: "Mac", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [], role });
+
+it("refuses a start outside the machine's role as `role` before any passkey challenge, so no passkey is spent on it", async () => {
+  const s = await setup();
+  for (const outside of [only("other"), only()]) {
+    s.setRole(outside);
+    expect(await s.send(start)).toMatchObject({ t: "refused", request: "start", reason: "role" });
+  }
+  expect(s.issue).not.toHaveBeenCalled();
+  expect(s.work.start).not.toHaveBeenCalled();
+  // Inside the role it asks for the passkey as an ordinary start does, and then starts.
+  s.setRole(only("other", "p1"));
+  const asked = await s.send(start);
+  expect(asked.t).toBe("challenge");
+  expect(s.issue).toHaveBeenCalledTimes(1);
+  expect((await s.send({ ...start, passkey: await s.sign(asked) })).t).toBe("done");
+  // Anything and picking by name refuse nothing: the machine cannot tell a named pick from a Freest one, so the clients hold that.
+  for (const free of [ANYTHING, { kind: "named" } as const]) {
+    s.setRole(free);
+    expect((await s.send(start)).t, free.kind).toBe("done");
+  }
+  expect(s.work.start).toHaveBeenCalledTimes(3);
+});
+
+it("checks the level before the role, so a connection without Work learns nothing of the role from a refusal", async () => {
+  const s = await setup();
+  s.setRole(only("other"));
+  for (const grant of grants.slice(0, 2)) {
+    s.levels.set(A, grant);
+    expect(await s.send(start)).toMatchObject({ t: "refused", reason: "level" });
+  }
+  expect(s.work.role).not.toHaveBeenCalled();
+  expect(s.issue).not.toHaveBeenCalled();
+});
+
+it("refuses at the passkey's own step a start whose role changed while the person used their passkey, and spends that challenge", async () => {
+  const s = await setup();
+  s.setRole(only("p1"));
+  const challenge = await s.send(start);
+  expect(challenge.t).toBe("challenge");
+  const proof = await s.sign(challenge);
+  // The owner narrows the machine while the person looks at Face ID.
+  s.setRole(only("other"));
+  expect(await s.send({ ...start, passkey: proof })).toMatchObject({ t: "refused", request: "start", reason: "role" });
+  expect(s.work.start).not.toHaveBeenCalled();
+  // The refusal spent the challenge: the same proof opens nothing, even once the role takes the project again.
+  s.setRole(only("p1"));
+  expect((await s.send({ ...start, passkey: proof })).t).toBe("refused");
+  expect(s.work.start).not.toHaveBeenCalled();
+});
+
+it("leaves send, projects and status to every role: a role is about new work, and a chat already running is not", async () => {
+  const s = await setup();
+  s.setRole(only());
+  expect((await s.act({ t: "send", chat: "agent:s1", message: "Next" })).t).toBe("done");
+  expect((await s.send({ t: "projects" })).t).toBe("projects");
+  expect((await s.send({ t: "status" })).t).toBe("status");
+  expect(s.work.send).toHaveBeenCalledTimes(1);
+  // The role was read for none of them.
+  expect(s.work.role).not.toHaveBeenCalled();
+});
+
+it("starts as before on a machine that keeps no role", async () => {
+  const s = await setup();
+  delete (s.work as { role?: unknown }).role;
+  expect((await s.act(start)).t).toBe("done");
+  expect(s.work.start).toHaveBeenCalledTimes(1);
+});
+
+it("tells status the machine's role, with the project ids only to a connection that may read projects", async () => {
+  const s = await setup();
+  for (const role of [{ kind: "any" }, { kind: "named" }, { kind: "projects", projects: ["p1", "p2"] }] as const) {
+    s.work.status.mockImplementation(statusWith(role as RoleStatus));
+    for (const grant of grants) {
+      s.levels.set(A, grant);
+      const got = ((await s.send({ t: "status" })).status as { role?: unknown }).role;
+      const mayRead = grant.level === "work";
+      expect(got, `${JSON.stringify(role)} for ${JSON.stringify(grant)}`).toEqual(role.kind === "projects" && !mayRead ? { kind: "projects" } : role);
+    }
+  }
+  // A machine that sends no role says none, which a client reads as Anything.
+  s.work.status.mockImplementation(async () => ({ name: "Mac", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [] }));
+  expect((await s.send({ t: "status" })).status).not.toHaveProperty("role");
+});
+
+it("pushes a changed role to a watching channel the same way: the ids only to a connection that may read projects", async () => {
+  const s = await setup();
+  s.levels.set(B, grants[0]);
+  s.work.status.mockImplementation(statusWith({ kind: "any" }));
+  await s.send({ t: "status" }, A, "one");
+  await s.send({ t: "status" }, B, "two");
+  s.work.status.mockImplementation(statusWith({ kind: "projects", projects: ["p1"] }));
+  s.advance(5_000);
+  s.server.publishStatus();
+  await settle();
+  const pushed = s.pushSession.mock.calls.map(([device, session, message]) => [device, session, (message as { status: { role: unknown } }).status.role]);
+  expect(pushed).toEqual([[A, "one", { kind: "projects", projects: ["p1"] }], [B, "two", { kind: "projects" }]]);
 });

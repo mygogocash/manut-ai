@@ -1,8 +1,15 @@
 // A pane's size and visibility belong to this Mac; its last chip belongs to the lane. Nothing here starts work.
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
+import type { IconName } from "../ui/icons";
 
 export type PaneView = "diff" | "preview" | "tests" | "files";
+/** The chips that show what the lane did, which the lane's row and the command palette open the pane on (item 249). Files is the editor's
+ *  and keeps to the pane's own chip. */
+export const LOOK_VIEWS = ["diff", "preview", "tests"] as const satisfies readonly PaneView[];
+export type LookView = (typeof LOOK_VIEWS)[number];
+/** The icon each look has in a menu and in the command palette, so one look is one picture wherever it is offered. */
+export const LOOK_ICON: Record<LookView, IconName> = { diff: "diff", preview: "eye", tests: "check" };
 export interface PaneState {
   readonly width: number | null;
   readonly hidden: boolean;

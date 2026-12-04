@@ -4,6 +4,82 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## The move to the MacBook Pro (4 Dec 2026)
+
+The owner moved the whole operation from the Mac Studio to the MacBook Pro ("Move everything to the MacBook Pro").
+`docs/moving-to-another-mac.md` is the step list and the new lead's first message; `.claude/skills/lead-merge/scripts/new-mac.sh`
+sets the Mac up. On the Mac Studio the day scheduler is stopped and the other lead session is winding down (no new
+helpers, its queue merged, its state written below). Carried over on 4 Dec, about 00:40 UTC:
+
+- Branches pushed with work in progress and no pull request yet, each topped by an empty `[skip ci]` commit so the push
+  ran no CI: `fix/ask-holes-2` (234b, eleven commits), `feat/make-connected` (251f), `feat/chat-in-front` (278b),
+  `feat/pick-by-role` (278f), `feat/remote-save` (278i). `new-mac.sh` makes worktrees only for open pull requests, so
+  make these by hand: `git -C ~/Developer/manut-ai worktree add --track -b <branch> ~/.t3/worktrees/manut-ai/<name>
+  origin/<branch>`, then `pnpm install` there.
+- 235 (`fix/workflow-holes`, #280): its helper was still running at 00:40 UTC with an uncommitted change in
+  `src-tauri/src/lane.rs`; it pushes its own work when its turn ends. Check the branch on GitHub before rebuilding it.
+- Helpers' Claude sessions (their transcripts) stay on the Mac Studio, so a helper on the new Mac starts from its
+  branch, its pull request and its brief in `docs/briefs/`, not from its old session.
+
+### The other lead session's state at the move (4 Dec, about 00:50 UTC)
+
+That session (the fork) merged into alpha on 3 Dec, one pull request at a time on green CI: #283 (230), #282 (232), #278
+(234), #302, #289 (245), #308 (278's design), #286 (259), #288 (246), #307 (251's design), #287 (249), #284 (212), #318
+(238a), #310 (242), #347 (278a), #303 (oxlint 1.95.0), #346 (251a), #345 (259b), #348 (251h), #350 (278h), #352 (278e),
+and #317 is not among them (below). Reviews are CodeRabbit's since the owner's word of 3 Dec ("reserve AI credits for
+building"); the lead reads the diff of anything under the approval and secret rules before it merges.
+
+What each open pull request needs:
+
+- #355 (278c) and #291 (248): green-ready, in the queue that was running on the Mac Studio; merge each once its CI on the
+  current alpha is green. #291's last red was a lint error in CodeRabbit's own fix, fixed in 54d60c11. #355's one review
+  finding (a status timeout ends the catch-up) is accepted as a known limit, in a comment on the pull request.
+- #317 (255): red after it took the alpha that has #350 (278h): `files.more` is no longer a dictionary key (TS2345 at
+  `src/machines/Files.tsx:91` and `Files.test.tsx:105`), and `Files.test.tsx` "draws 200 paths at a time" throws reading
+  `replace`. 255's dictionary edits dropped 278h's `files.more`; put it back in the four dictionaries, typecheck, push.
+- #351 (278d): CodeRabbit fixed the reopen race (069647eb). Its review body also says Stop and Revoke now inherit the
+  slow-answer wait (up to 2 minutes while unrelated frames arrive); they are safety controls, so they keep their own 20
+  seconds before this merges. Asked of CodeRabbit in plain words on the pull request at 23:13 UTC; if no commit came, a
+  small Sonnet helper does it with a test.
+- #349 (251g): CodeRabbit's one finding is in its review body (the readiness cache does not key on the gh account), so
+  `fix comments` skips it ("No comments left to fix"). Asked in plain words at 23:39 UTC. Low risk (251h reads the request
+  again before any merge); if no commit came, fix it or write it as a follow-up and merge.
+- #354 (251b): the review body found that the owner's view hides a running preview's state and its Stop. The lead's call,
+  asked of CodeRabbit at 23:57 UTC: while the lane's preview is starting or running, the owner's header shows one line
+  ("Preview starting" / "Preview running") with Stop; nothing when there is none. If no commit came, a Sonnet helper.
+- #321 (298b, MCP slice b): round 3 done, CI green on both runs (the dispatched one ran the real-keychain tests on
+  macOS). CodeRabbit was asked to review round 3 at 23:08 UTC. The lead's call on its open question is a comment on the
+  pull request: the folder rule stays strict, and row 298c (written for the plan) is the way out. Read any change to
+  secret handling before it merges.
+- #320 (250), #356 (251e), #280 (235): their helpers were mid-task (above); #320 and #356 hold everything they did.
+- #304 to #306 (xterm beta bumps): parked on purpose, green on their heads; merge when CI is quiet (the repository already
+  mixes add-on betas, so moving three alone is safe).
+- #358: the release of alpha into main, the owner's.
+
+Next rows, under the owner's Sonnet-first rule until 5 Dec (Opus only for design and safety): 298c after #321, 251c and
+251d after #354 (251d is an approval item: Opus), 278k (passkey: Opus); 278g and 278j wait on the owner's questions 10
+and 11.
+
+What only that session knew, for the new lead:
+
+- CodeRabbit: `@coderabbitai fix comments` posted on the pull request fixes every unresolved review thread, and posted as
+  a reply in one thread fixes that thread, CodeQL's too. A finding written only in the review body is not a thread: ask for
+  it in plain words ("@coderabbitai Please make a commit on this branch for your review-body finding ..."). CodeRabbit
+  does not review its own commits, so read them. With nothing to say it posts a plain comment ("No actionable comments
+  were generated") instead of a review. Its plan allows 10 reviews an hour. Never `@coderabbitai autofix`: it keeps
+  pushing, which fights a helper or the queue.
+- The merge queue (`/tmp/lead-cc/pipeline-q.sh` with `q-add.sh`; copy them into the lead-merge skill): it merges first
+  whatever is already green on the current alpha, keeps one run in flight (refreshing only the front entry), cancels the CI
+  runs of entries behind the front that are not on the current alpha, re-runs a red run once, starts a run by hand on
+  Dependabot's branches (CI runs on no push of theirs), and holds an entry with the reason instead of stopping. It runs
+  detached with `nohup`, since tracked background tasks stop after two hours.
+- GitHub's GraphQL budget is per person, shared by every session and helper: `gh api graphql -f query='{rateLimit{remaining
+  resetAt}}'` shows the real one (the REST `rate_limit` reported thousands left while every GraphQL call failed).
+  `finish-item.sh` needs it for `gh pr ready`, so a queue that merges while it is spent holds every entry.
+- `finish-item.sh` takes only worktrees named `cc-item…`; a Dependabot branch gets one with that name.
+- `.agents/` (a skills mirror a session tool writes into each worktree) is in the repository's local exclude file, since
+  untracked it made `git worktree remove` refuse.
+
 ## Now (2 Dec 2026, morning): train 22 merged (99, 109, 110 and two Dependabot bumps); its reviews' points are 99c, 109a and 110a
 
 **`alpha` is the working branch since 2 Dec (the owner).** `main` is production; `alpha` replaces `pilot/week-1`, which is
@@ -37,13 +113,11 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   accounts allow (the owner, 3 Dec: "as we have a lot of claude account please maximize all of it"): sub2, sub4, sub20
   and `it` (another organisation the owner asked to use); sub1 and sub9 are off for Claude Code; never Fronk's. A
   helper stopped by one account's five-hour limit resumes on another, since every account's `projects` links to
-  `~/.claude/projects`. sub4 reached its weekly limit on the night of 2 to 3 Dec (it resets 6 Dec, 5am Bangkok). In
-  flight (3 Dec, 00:15 UTC): 208 (#178, alpha merged in by the lead, in CI), 241 (#193, its helper merging alpha in
-  over three conflicts with 109b), then 197 (#179) after 208, 205 (#197) after 241, 240 (#195) after both, and 192
-  (webhooks on in dev, the owner's yes) after 241; and new from item 220's audit and 207's study: 230, 231, 232, 234,
-  235, 236, 238, 245 and 212 (`docs/briefs/README.md`). The release pull request into `main` is #270, from
-  `release/2026-12-03` (alpha at 4ebec672), so alpha keeps moving; the other lead session runs it. A day scheduler (`/tmp/lead-cc/day-scheduler.py`) resumes a helper stopped by one account's limit
-  on another. Each merges alone on green CI with no
+  `~/.claude/projects`. sub4 reached its weekly limit on the night of 2 to 3 Dec (it resets 6 Dec, 5am Bangkok). Since 3 Dec, about 03:00 UTC, the other lead session
+  (the fork) runs the merges and the helpers' follow-ups at the owner's word ("spawn sub agents to do all of it"), while
+  this session keeps the plan, the handoff and the issues. In flight (3 Dec, 16:45 UTC): #321 (298b, the app's own MCP
+  servers handed to the agents), #320 (250), #318 (238a), #317 (255), #310 (242, the Live Activity), #291 (248), #287
+  (249), #284 (212), #280 (235), and Dependabot's #303 to #306. Each merges alone on green CI with no
   blocker in its review; nothing of Claude's merges into `main`. The other lead session's tickets (195, 201, 200) are all in.
 - `pilot/week-1` is read-only since 3 Dec ("Freeze pilot", ruleset 28602524; `docs/decisions/2026-12-03-pilot-frozen.md`).
   Until the first release, retarget any Dependabot pull request into pilot to `alpha`.
@@ -64,7 +138,15 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   session core study, rows 212 to 224); #192, item 209 (Bun measured, pnpm kept); #196, item 220 (desktop coverage, rows
   230 to 294); #180, item 196a (`ci-wait.sh` also searches the unfiltered run listing); #175, item 202 (CodeQL's
   product alerts); #177, item 204 (Dependabot's two); #161, item 109b (webhooks' review points; 109c holds the rest).
-  The owner's "ok to all" of 3 Dec: `docs/decisions/2026-12-03-owner-answers.md`. Since 3 Dec a pull request may merge without a second CI run
+  The owner's "ok to all" of 3 Dec: `docs/decisions/2026-12-03-owner-answers.md`.
+- Releases into `main` (3 Dec): #270 (`release/2026-12-03`, alpha at 4ebec672) by the owner's click, as a squash
+  (89bcc2f5; `main` then merged back into alpha, `-s ours`); since then promote-alpha opens each release from a green
+  alpha and merges it with a merge commit (#309 at 04:42, f7e955d2; #316; #322 open at 16:45), and Protect main allows
+  only merge commits. Desktop 0.1.2 is published as a pre-release, unsigned (tag `desktop-v0.1.2` at main 48dfb984, 13
+  files; checked by verify-release on all four platforms, the .dmg checked and the Apple silicon app launched once;
+  Windows and Linux never run on a real machine): https://github.com/mygogocash/manut-ai/releases/tag/desktop-v0.1.2.
+  A phone paired to a 0.1.2 Mac shows a general error for `one_preview` and `already_open` on a phone page older than
+  110b; dev's pages were deployed from alpha on 3 Dec (01:30, 01:47 and 02:50 UTC), staging and production are the owner's. Since 3 Dec a pull request may merge without a second CI run
   when alpha moved only in files it does not touch (`docs/decisions/2026-12-03-disjoint-merges.md`).
 - Next: 197 (`CI result` failing when an area is true but its job was skipped), after 195; 110b. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
@@ -995,6 +1077,9 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   of 10" (from 99c): failed on its first try and its retry on 203's push run 46929000141, shard 6, 2 Dec 17:15 UTC, during
   GitHub's Actions outage; the resizer was still sliding in rounds 9 and 1. Row 245.
 - The `CodeMirrorFile` test flaked under load in 211's local runs, before its change (211's report).
+- API suite tests timing out at 5000 ms in workerd under CI load (session-index property, account deletion, chat R1,
+  relay alarm, shop feed): alpha's run went red twice on 3 Dec, and re-running the failed jobs passed (the fork's report).
+  If it keeps happening, those suites want a longer timeout.
 - Rust `local_door::tests::a_failed_start_leaves_no_door_and_closes_the_old_one` (`src/local_door.rs:393`) on CI's
   macOS runner: failed once on 204's run 46935141499 and on 241's first attempt of run 46942572618 (2 Dec), passed on
   re-runs. It checks a closed port with one raw 300 ms connect where its sibling waits through

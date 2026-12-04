@@ -15,7 +15,7 @@ import { readView } from "../code/moved";
 import { readCleaned, readKept, readMade, readReleased, readRemoved, type LaneLanded, type LaneRemoveAsk } from "../code/laneBranch";
 import { readAgentConfig } from "../settings/mcp/agentConfig";
 import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from "../runtime/skillBundle";
-import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMethod } from "../code/source";
+import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
@@ -268,9 +268,11 @@ export class TauriHost implements SessionHost, BuddyHost {
     if (!ask) throw new Error("unread");
     return ask;
   }
-  async reviewMerge(worktree: string, number: number, method: MergeMethod, credits = false) {
+  async reviewMerge(worktree: string, number: number, method: MergeMethod, credits = false, mark?: MergeMark) {
     const { invoke } = await this.core();
-    const ask = readAsk(await invoke<unknown>("review_ask_merge", { worktree, number, method, credits }));
+    // the owner's view's mark goes only when there is one, with only its two fields, so the developer's merge is sent as before
+    const sent = mark ? { mark: mark.updated === undefined ? { head: mark.head } : { head: mark.head, updated: mark.updated } } : {};
+    const ask = readAsk(await invoke<unknown>("review_ask_merge", { worktree, number, method, credits, ...sent }));
     if (!ask || ask.kind !== "merge") throw new Error("unread");
     return ask;
   }
@@ -417,6 +419,14 @@ export class TauriHost implements SessionHost, BuddyHost {
   async laneReview(worktree: string) {
     const { invoke } = await this.core();
     return readLaneReview(await invoke<unknown>("lane_review", { worktree }));
+  }
+  async folderDiff(dir: string, since: number) {
+    const { invoke } = await this.core();
+    return readLaneFolder(await invoke<unknown>("folder_diff", { dir, since }));
+  }
+  async folderReview(dir: string, since: number) {
+    const { invoke } = await this.core();
+    return readLaneReview(await invoke<unknown>("folder_review", { dir, since }));
   }
   async laneRemote(worktree: string) {
     const { invoke } = await this.core();

@@ -39,6 +39,7 @@ import {
   type HelpersAskItem,
   type HelpersRestartItem,
   type ReachAskItem,
+  type ShareAskItem,
   type Turn,
   type Chat,
   type ReplyChip,
@@ -51,6 +52,7 @@ import {
 import { activityText, THINKING, THINKING_MAX, parsePlan, answerSoFar, shownText, ownBlocksHidden } from "./activity";
 import { hasHelperBlock, streamingHelpers } from "../jobs/helperBlocks";
 import { hasReachBlock } from "../jobs/reachBlocks";
+import { hasShareBlock, type ShareGone } from "../jobs/shareBlocks";
 import {
   emptyChat,
   shopAskFields,
@@ -213,7 +215,12 @@ export type Action =
   | { type: "reach.ask"; bot: string; item: ReachAskItem }
   /** What became of a reach card: pressed yes (then the lane it opened, or what went wrong), pressed no, or gone. Only an open card
    *  changes, but for a yes's outcome. */
-  | { type: "reach.done"; bot: string; id: string; done: NonNullable<ReachAskItem["done"]>; lane?: string; thread?: string; error?: string };
+  | { type: "reach.done"; bot: string; id: string; done: NonNullable<ReachAskItem["done"]>; lane?: string; thread?: string; error?: string }
+  /** A share card, at the end of the asking chat (item 246, src/jobs/shareChats.ts). */
+  | { type: "share.ask"; bot: string; item: ShareAskItem }
+  /** What became of a share card: pressed yes (then the link's address, or what went wrong publishing), pressed no, or taken back
+   *  unanswered and why. Only an open card changes: a card is settled once. */
+  | { type: "share.done"; bot: string; id: string; done: NonNullable<ShareAskItem["done"]>; why?: ShareGone; url?: string | null; error?: string };
 
 /** The bots whose "will brief you here" line was already shown (`localStorage["manut.briefNoticed"]`). */
 export function briefNoticed(): string[] {
@@ -254,6 +261,14 @@ function askingReach(t: Turn): Turn {
   return t.status === status ? t : { ...t, status };
 }
 
+/** While a coding chat's answer streams with a share block in it (item 246), the hidden block's place in the activity line. Nothing
+ *  is asked or published from it: the card comes once the turn ends. Any other turn, or an answer with no block, is as it was. */
+function askingShare(t: Turn): Turn {
+  if (!t.share || !t.streaming.includes("```") || !hasShareBlock(t.streaming.slice(t.cut ?? 0))) return t;
+  const status = tr("ashare.writing");
+  return t.status === status ? t : { ...t, status };
+}
+
 /** The longest a `turn.start` may say its work began before it (`since`): well past the longest a model call is waited for. */
 const SINCE_MAX_MS = 10 * 60_000;
 
@@ -275,8 +290,13 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const started = newTurn(endTurn(got, now, "done"), bot, now, early)[0];
         // a lead lane's turn with Helpers on: its helper blocks are hidden and read by the app (item 102e)
         // a coding chat's turn with chats on its "Kit may reach" list: its reach blocks likewise (item 102k)
-        const marks = { ...(ev.helpers === true ? { helpers: true as const } : {}), ...(ev.reach === true ? { reach: true as const } : {}) };
-        const marked = marks.helpers || marks.reach ? patchTurn(started, (t) => ({ ...t, ...marks })) : started;
+        // and one while sharing a file is offered there: its share block likewise (item 246)
+        const marks = {
+          ...(ev.helpers === true ? { helpers: true as const } : {}),
+          ...(ev.reach === true ? { reach: true as const } : {}),
+          ...(ev.share === true ? { share: true as const } : {}),
+        };
+        const marked = marks.helpers || marks.reach || marks.share ? patchTurn(started, (t) => ({ ...t, ...marks })) : started;
         // the work began before the runtime could say a turn had (`since`): the line counts from then. Only a time just
         // behind this one is taken, so a wrong clock can never show a turn that ran for a day or one that ends before it began.
         const since = typeof ev.since === "number" && ev.since < now && now - ev.since <= SINCE_MAX_MS ? ev.since : null;
@@ -350,12 +370,12 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         patchTurn(c, (t) => (t.skills.includes(ev.name) ? t : { ...t, skills: [...t.skills, ev.name] })),
       );
     case "delta":
-      return touchChat(state, bot, (c) => patchTurn(c, (t) => askingReach(askingHelpers({ ...t, streaming: t.streaming + ev.text }))));
+      return touchChat(state, bot, (c) => patchTurn(c, (t) => askingShare(askingReach(askingHelpers({ ...t, streaming: t.streaming + ev.text })))));
     case "message": {
-      // an answer that was only blocks the app reads itself, a lead lane's helper blocks (item 102e) or a coding chat's reach blocks
-      // (item 102k): nothing to show, and nothing unread
+      // an answer that was only blocks the app reads itself, a lead lane's helper blocks (item 102e), a coding chat's reach blocks
+      // (item 102k) or its share block (item 246): nothing to show, and nothing unread
       const live = state.chats[bot]?.turn;
-      const onlyBlocks = !!(live?.helpers || live?.reach) && !ownBlocksHidden(live, ev.text);
+      const onlyBlocks = !!(live?.helpers || live?.reach || live?.share) && !ownBlocksHidden(live, ev.text);
       const next = touchChat(state, bot, (c) => {
         // the answer came: a steer Hermes took by now runs in this turn or right after it (never dropped by a Stop)
         const read = c.steeredUnread ? consumeSteers(c, c.steeredUnread) : c;
@@ -410,7 +430,15 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       });
     case "clarify.request":
       return touchChat(state, bot, (c) => {
-        if (c.items.some((i) => i.kind === "clarify" && i.request_id === ev.request_id)) return c;
+        // chat.open replays questions that are still waiting; the card is already there. A question that comes again in other words
+        // (one of several shops, told with its shop's name now that the person has a second shop, or without it once they are down to
+        // one) is read by its open card as it says now, so a card never names a shop the others do not. A card already answered or
+        // over keeps what it said when it was, and an interview keeps its questions.
+        const known = c.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
+        if (known) {
+          const reworded = ev.question.trim() !== "" && ev.question !== known.question && known.answer === undefined && !known.expired && !known.questions;
+          return reworded ? withItems(c, c.items.map((i) => (i === known ? { ...known, question: ev.question } : i))) : c;
+        }
         // The words written right before the question are its context. Hermes asks through a tool call, and the
         // commentary beside a tool call is dropped (`cut`, see tool.start), so the card used to arrive alone with
         // the explanation the person was supposed to read gone. Keep that commentary as a row above the card.
@@ -650,6 +678,21 @@ export function reduce(state: AppState, a: Action): AppState {
           c.items.map((i) =>
             i.kind === "reachAsk" && i.id === a.id && (!i.done || (i.done === "yes" && a.done === "yes"))
               ? { ...i, done: a.done, ...(a.lane ? { lane: a.lane } : {}), ...(a.thread ? { thread: a.thread } : {}), ...(a.error ? { error: a.error } : {}) }
+              : i,
+          ),
+        ),
+      );
+    case "share.ask":
+      // a share card, after the answer that asked (item 246)
+      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
+    case "share.done":
+      return touchChat(state, a.bot, (c) =>
+        withItems(
+          c,
+          // only an open card takes what became of it: its ask settles once, so a card never says two things
+          c.items.map((i) =>
+            i.kind === "shareAsk" && i.id === a.id && !i.done
+              ? { ...i, done: a.done, ...(a.why ? { why: a.why } : {}), ...(a.url !== undefined ? { url: a.url } : {}), ...(a.error ? { error: a.error } : {}) }
               : i,
           ),
         ),

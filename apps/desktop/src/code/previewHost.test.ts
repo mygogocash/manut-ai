@@ -161,6 +161,8 @@ describe("the fake preview with what keeps running", () => {
       // the page's own mock of what keeps running, as getRunningHost makes it in a plain browser
       const running = (await import("../running/host")).getRunningHost();
       expect(running).toBeInstanceOf(MockRunningHost);
+      // The expect above has just checked it is the MockRunningHost getRunningHost made.
+      // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
       const list = (running as MockRunningHost).control;
       const h = new MockPreviewHost({});
       const got: PreviewEvent[] = [];

@@ -76,6 +76,7 @@ mod running;
 mod session_files;
 mod sessions;
 mod terminal_scripts;
+mod measures;
 mod report_system;
 mod source_tools;
 mod shop_cache;
@@ -1539,13 +1540,15 @@ async fn review_ask_open(asks: State<'_, Arc<review::Ledger>>, worktree: String,
 }
 
 /// The ask to merge pull request `number`, made from the lane at `worktree`, with `method` (`merge`, `squash` or `rebase`;
-/// review.rs `ask_merge`): asked only when it can merge now, naming the method and exactly the message that will be sent, with
-/// the recognised agent credit lines taken out when `credits` (Settings › Source control). Writes nothing.
+/// review.rs `ask_merge_with`): asked only when it can merge now, naming the method and exactly the message that will be sent, with
+/// the recognised agent credit lines taken out when `credits` (Settings › Source control). `mark` is the owner's view's (item
+/// 251h): the head commit it judged ready and, when it judged on an empty list of checks, the request's update time, kept with the
+/// ask so the shell applies the owner's rule at the ask and again at the Yes. Without it the ask is read as before. Writes nothing.
 #[tauri::command]
-async fn review_ask_merge(asks: State<'_, Arc<review::Ledger>>, worktree: String, number: u64, method: String, credits: Option<bool>) -> Result<review::Ask, String> {
+async fn review_ask_merge(asks: State<'_, Arc<review::Ledger>>, worktree: String, number: u64, method: String, credits: Option<bool>, mark: Option<review::Mark>) -> Result<review::Ask, String> {
     let home = user_home()?;
     let l = Arc::clone(&asks);
-    tauri::async_runtime::spawn_blocking(move || l.ask_merge(&home, &worktree, number, &method, credits.unwrap_or(false))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || l.ask_merge_with(&home, &worktree, number, &method, credits.unwrap_or(false), mark.as_ref())).await.map_err(|e| e.to_string())?
 }
 
 /// The ask to merge request `number` of `repo` from the Pull requests list (item 100; review.rs `ask_merge_pull`): `folder` is
@@ -1749,6 +1752,24 @@ async fn lane_diff(worktree: String, history: Option<bool>) -> Result<lane_diff:
 async fn lane_review(worktree: String) -> Result<lane_diff::LaneReview, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || lane_diff::review(&home, &worktree)).await.map_err(|e| e.to_string())?
+}
+
+/// What changed in the developer's own folder since a session that works there began (item 249): the same read as `lane_diff`,
+/// for a session that has no lane. `since` is when the session began, in seconds since 1970. Only reads. Null when there is
+/// nothing to read (no repository, no git, no commit yet): the page then shows what the chat's events say. A lane's own folder
+/// is refused (`a_lane`): `lane_diff` reads those, from the lane's record.
+#[tauri::command]
+async fn folder_diff(dir: String, since: u64) -> Result<Option<lane_diff::LaneDiff>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_diff::read_own(&home, &dir, since)).await.map_err(|e| e.to_string())?
+}
+
+/// The same folder as sections for the pane's review: the work not committed yet and each commit made since the session began
+/// (lane_diff.rs `review_own`). Only reads; the same checks and caps as `folder_diff`.
+#[tauri::command]
+async fn folder_review(dir: String, since: u64) -> Result<Option<lane_diff::LaneReview>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_diff::review_own(&home, &dir, since)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2364,11 +2385,17 @@ pub fn run() {
             })
             .build(),
     );
+    // item 212: a webview's content process ended. A handler of the app's takes the place of Tauri's own, which reloads the
+    // webview, so measures.rs counts main's and then reloads every webview as Tauri did (WebKit tells nobody else; macOS only).
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(measures::on_content_process_end);
     let app = builder
         // The process plugin does the restart that follows an update.
         .plugin(tauri_plugin_process::init())
         // The app's window keeps to the app's own pages and this computer's addresses, frames included (preview.rs)
         .plugin(app_window_guard())
+        // item 212: how often main's page loads again, counted on this computer only (measures.rs)
+        .plugin(measures::plugin())
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             // Close Window goes to the window that has the keyboard, as a request of its own that it takes once, and to no other
@@ -2393,6 +2420,8 @@ pub fn run() {
         // Custom commands need a caller allowlist in addition to Tauri's plugin and origin checks.
         .invoke_handler(move |invoke| app_invoke(invoke, commands))
         .setup(move |app| {
+            // item 212's counters, made before the first page begins to load so that its load is counted (measures.rs)
+            app.manage(Arc::new(measures::Measures::start(user_home().ok().as_deref())));
             // Build the configured main window once, with only the credential-free picker added to all frames.
             design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
@@ -2710,6 +2739,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_find_files,
         lane_file_editor,
         lane_review,
+        folder_diff,
+        folder_review,
         lane_remote,
         chat_close_all,
         buddy_start,
@@ -2763,6 +2794,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         gh_accounts,
         source_tools,
         report_system,
+        measures::measures_mark,
+        measures::measures_ask,
+        measures::measures_read,
         tasks_me,
         gh_login_start,
         window_close,

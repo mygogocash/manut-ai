@@ -120,7 +120,8 @@ it("coalesces status changes to five seconds, binds each channel, masks pairing 
   s.time.advance(4999); await settle(); expect(s.pushSession).not.toHaveBeenCalled();
   s.status.working = 2; s.time.advance(1); await settle();
   expect(s.pushSession).toHaveBeenCalledTimes(2);
-  expect(s.pushSession.mock.calls[0][2]).toMatchObject({ t: "status", status: { working: 2 }, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]) });
+  // A pushed status says `compact` as the answer does (item 278a), so reading one never makes a client forget it.
+  expect(s.pushSession.mock.calls[0][2]).toMatchObject({ t: "status", status: { working: 2 }, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]), compact: true });
   expect(s.pushSession.mock.calls[1][2].status).not.toHaveProperty("pairing");
   s.status.working = 3; s.server.publish(); s.time.advance(4999); await settle(); expect(s.pushSession).toHaveBeenCalledTimes(2);
   s.server.clear(); s.time.advance(1); await settle(); expect(s.pushSession).toHaveBeenCalledTimes(2);

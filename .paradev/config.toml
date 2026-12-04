@@ -7,32 +7,40 @@
 [install]
 run = ["pnpm install --frozen-lockfile --prefer-offline"]
 
-# Copies the main checkout's ignored env files into the new worktree; the script says which and why.
+# Copies the main checkout's ignored env files into the new worktree, then gives the workspace a block of ports of its
+# own in .paradev/ports.env, so two workspaces can run the same servers at once; each script says which and why.
 [setup]
-run = ["./.paradev/setup.sh"]
+run = ["./.paradev/setup.sh", "./.paradev/ports.sh claim"]
 
-# The Run button starts this one: the Mac app's front end in a browser at http://localhost:5207, in Practice mode,
-# which needs no backend and no Rust. Its port is fixed (strictPort), so one workspace at a time can run it.
+# Each terminal but tauri starts through run.sh, on this workspace's own ports (run.sh prints the address). The main
+# checkout has no slot and keeps the ports the README names: 5207, Vite's 5173 and 8787. A shell in a workspace takes
+# the same ports, for the browser tests too, with `set -a; . .paradev/ports.env; set +a`.
+
+# The Run button starts this one: the Mac app's front end in a browser, in Practice mode, which needs no backend and no
+# Rust.
 [terminals.desktop]
-run = "pnpm --filter @manut/desktop dev"
+run = "./.paradev/run.sh desktop"
 default = true
 
 # The real Mac app. It compiles src-tauri first (stable Rust, minutes the first time in a worktree) and starts its own
-# Vite on 5207, so stop the desktop terminal before starting this one.
+# Vite on 5207 in every checkout, the address its devUrl and dev CSP name (tauri.conf.json), so one workspace at a time
+# runs it. It no longer collides with this workspace's desktop terminal, which is on the workspace's own port.
 [terminals.tauri]
 run = "pnpm --filter @manut/desktop tauri dev"
 
-# The owner's web app against an in-memory fake of the API, on Vite's port (5173, or the next free one).
+# The owner's web app against an in-memory fake of the API.
 [terminals.web]
-run = "pnpm --filter @manut/web dev"
+run = "./.paradev/run.sh web"
 
-# Both Workers, the API and the web app on one origin, at http://localhost:8787, the address the README and the
-# desktop's Connected setting use. Wrangler builds the web app itself (apps/api/wrangler.web.jsonc) and reads its local
-# secrets from apps/api/.dev.vars, which setup copies over. When another program holds 8787, Wrangler stops with
-# "Address already in use" rather than move, so a Mac where that is so sets this terminal's run, with `--port`, in its
-# own config.local.toml.
+# Both Workers, the API and the web app on one origin. Wrangler builds the web app itself (apps/api/wrangler.web.jsonc)
+# and reads its local secrets from apps/api/.dev.vars, which setup copies over. In the main checkout it is 8787, the
+# address the README and the desktop's Connected setting use; a Mac where another program holds 8787 sets this
+# terminal's run, with `--port`, in its own config.local.toml. A workspace's desktop in Connected mode points at the
+# address this terminal prints.
 [terminals.api]
-run = "pnpm --filter @manut/api dev"
+run = "./.paradev/run.sh api"
 
-# No [archive] table: setup starts nothing outside the worktree (no containers, no databases; Wrangler keeps its local
-# state in apps/api/.wrangler/), and Paradev itself stops the terminals and deletes the worktree.
+# Gives the workspace's port slot back before Paradev deletes the worktree. It never fails, and a slot left by a
+# workspace removed some other way is taken again as stale (ports.sh says how).
+[archive]
+run = ["./.paradev/ports.sh release"]
