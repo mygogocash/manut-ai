@@ -67,6 +67,15 @@ describe("the chats' groups", () => {
     expect(g.order.map((r) => r.key)).toEqual(["c0", "c1", "c2"]);
   });
 
+  it("names the chat the next page begins with, which takes the focus from Show more, and none once all are drawn", () => {
+    const recent = [chat("p", at(0), { place: "pinned" }), ...Array.from({ length: 5 }, (_, i) => chat(`c${i}`, at(i))), chat("s", at(2), { place: "settled" })];
+    // the pinned and the settled are not paged: the next page begins with the first chat of the days not drawn yet
+    expect(chatGroups(recent, [], NOW, 3).next).toBe("c3");
+    expect(chatGroups(recent, [], NOW, 4).next).toBe("c4");
+    expect(chatGroups(recent, [], NOW, 5).next).toBeNull();
+    expect(chatGroups(recent, [], NOW, CHAT_PAGE).next).toBeNull();
+  });
+
   it("counts a chat with no time as now", () => {
     expect(chatGroups([{ key: "x", title: "x", open: noop }], [], NOW, CHAT_PAGE).days.map((d) => d.day)).toEqual(["today"]);
   });
