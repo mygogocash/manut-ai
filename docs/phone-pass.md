@@ -153,9 +153,9 @@ Wi-Fi. Write down the phone, its system version, and LINE's version.
    - "A long Thai message and reply" and "A long order id and link": read to the end of both. Does every line stay inside
      the card?
    - "No connection": press Try again.
-   - "Delete a shop's data: waiting for you": press Keep it. Open it again, type the shop's name (Delete forever stays
-     off until it matches) and press Delete forever. Then "a long Thai shop name and counts in the millions", and type
-     its name.
+   - "Delete a shop's data: waiting for you": press Keep it. A link settles once, so press "Reset the sample data" at the
+     bottom of the practice page and open the link again, type the shop's name (Delete forever stays off until it
+     matches) and press Delete forever. Then "a long Thai shop name and counts in the millions", and type its name.
    - "Join a shop: the invite works": type any address, press Send code, and type the practice code the page shows.
    - "A payment's receipt: paid": press Download PDF (practice makes no file, and the page says so).
    - "A link to a chat: opening Manut AI": press "Use the browser instead".
@@ -172,9 +172,10 @@ Wi-Fi. Write down the phone, its system version, and LINE's version.
    for everything in step 2, and for LINE's own bar covering the top of the page. If LINE will not open an address that
    starts `http://`, say so: it needs the practice pages served over https, and that is a decision to make then.
 7. **Later, with the first real link.** When the first real approval link has come from a real LINE push in the dev
-   environment, repeat steps 2 and 6 with it, then switch the phone to airplane mode after the page has loaded. The page
-   should say "You're offline. Nothing is sent. Connect to answer." with Approve and No off, and nothing should be sent;
-   reconnect and press Approve. If the request itself fails the page says "Didn't send. Nothing went out. Try again."
+   environment, repeat steps 2 and 6 with it. An approval settles once, so for the offline check ask for a second real
+   link, open it, and switch the phone to airplane mode after the page has loaded. The page should say "You're offline.
+   Connect to answer." with Approve and No off, and nothing should be sent; reconnect and press Approve. If the request
+   itself fails the page says "Didn't send. Nothing went out. Try again."
 8. **Two minutes, in Thai.** Set the phone's language to Thai (or open the pages in a Thai browser) and open the waiting reply,
    the long Thai one, the deletion page with its long Thai name, and the receipt. Does every line stay inside its card, do the
    dates read 4 ธ.ค. 2026 and the times 14:05, and do the words sound right? The Thai is a draft: write down any line to change.

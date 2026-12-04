@@ -48,7 +48,7 @@ export const ko: JoinStrings = {
   checking: "링크를 확인하는 중…",
   sessionEnded: "참여하기 전에 로그인이 종료되었습니다. 다시 로그인하세요.",
   joinFailedTitle: "이 링크를 확인하지 못했습니다",
-  joinFailed: "아직 참여하지 않았습니다. 연결을 확인하고 다시 시도해 주세요.",
+  joinFailed: "참여했는지 확인하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.",
   tryAgain: "다시 시도",
 
   joinedTag: "참여함",

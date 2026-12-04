@@ -14,7 +14,7 @@ export const ko: OwnerStrings = {
   tabExpired: "요청 기간 만료",
   tabFailed: "답장을 보내지 못했습니다",
   tabUnknown: "전송 여부를 알 수 없습니다",
-  offline: "오프라인입니다. 아무것도 전송되지 않습니다. 연결한 뒤에 응답해 주세요.",
+  offline: "오프라인입니다. 연결한 뒤에 응답해 주세요.",
   openApp: "앱 열기",
 
   kindLineReply: "LINE 답장",
@@ -31,6 +31,7 @@ export const ko: OwnerStrings = {
   whenTomorrow: (clock) => `내일 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "보내지 못했습니다. 아무것도 전송되지 않았습니다. 다시 시도해 주세요.",
+  declineFailed: "응답을 저장하지 못했습니다. 아무것도 전송되지 않았습니다. 다시 시도해 주세요.",
   decisionUnclear: "Manut AI에 연결할 수 없어 응답을 확인하지 못했습니다. 다시 시도해 주세요.",
 
   consentTitle: (shop) => `Manut AI가 ${shop}의 LINE 메시지를 보내도록 허용`,

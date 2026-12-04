@@ -14,7 +14,7 @@ export const ja: OwnerStrings = {
   tabExpired: "リクエストの期限切れ",
   tabFailed: "返信を送信できませんでした",
   tabUnknown: "送信されたか不明です",
-  offline: "オフラインです。何も送信されません。接続してから回答してください。",
+  offline: "オフラインです。接続してから回答してください。",
   openApp: "アプリを開く",
 
   kindLineReply: "LINE 返信",
@@ -31,6 +31,7 @@ export const ja: OwnerStrings = {
   whenTomorrow: (clock) => `明日 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "送信できませんでした。何も送信されていません。もう一度お試しください。",
+  declineFailed: "回答を保存できませんでした。何も送信されていません。もう一度お試しください。",
   decisionUnclear: "Manut AI に接続できず、回答を確認できませんでした。もう一度お試しください。",
 
   consentTitle: (shop) => `Manut AI が ${shop} の LINE メッセージを送信することを許可`,

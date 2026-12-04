@@ -22,7 +22,7 @@ export const ja: DeleteStrings = {
   nameLabel: "確認のためお店の名前を入力",
   typeToEnable: "お店の名前を入力すると有効になります",
   nameMatches: "名前が一致しました。「完全に削除」が使えます。",
-  offline: "オフラインです。何も削除されません。接続してから回答してください。",
+  offline: "オフラインです。接続してから回答してください。",
   deleteAll: "完全に削除",
   deleting: "削除中",
   keep: "残す",
@@ -32,6 +32,7 @@ export const ja: DeleteStrings = {
   whenTomorrow: (clock) => `明日 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "削除できませんでした。何も削除されていません。もう一度お試しください。",
+  keepFailed: "回答を保存できませんでした。何も削除されていません。もう一度お試しください。",
   decisionUnclear: "Manut AI に接続できず、回答を確認できませんでした。もう一度お試しください。",
 
   deletingTitle: (shop) => `${shop} のデータを削除しています…`,

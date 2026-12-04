@@ -25,7 +25,7 @@ export const th: DeleteStrings = {
   nameLabel: "พิมพ์ชื่อร้านเพื่อยืนยัน",
   typeToEnable: "พิมพ์ชื่อร้านเพื่อเปิดปุ่มลบ",
   nameMatches: "ชื่อตรงกันแล้ว ปุ่มลบถาวรพร้อมใช้",
-  offline: "ออฟไลน์อยู่ ยังไม่ได้ลบอะไร เชื่อมต่ออินเทอร์เน็ตเพื่อตอบ",
+  offline: "ออฟไลน์อยู่ เชื่อมต่ออินเทอร์เน็ตเพื่อตอบ",
   deleteAll: "ลบถาวร",
   deleting: "กำลังลบ",
   keep: "เก็บไว้",
@@ -35,6 +35,7 @@ export const th: DeleteStrings = {
   whenTomorrow: (clock) => `${clock} พรุ่งนี้`,
   whenOn: (clock, date) => `${clock} วันที่ ${date}`,
   decisionFailed: "ลบไม่ได้ ยังไม่มีอะไรถูกเอาออก ลองอีกครั้ง",
+  keepFailed: "บันทึกคำตอบไม่ได้ ยังไม่มีอะไรถูกเอาออก ลองอีกครั้ง",
   decisionUnclear: "ติดต่อ Manut AI เพื่อเช็กคำตอบของคุณไม่ได้ ลองอีกครั้ง",
 
   deletingTitle: (shop) => `กำลังลบข้อมูลของ ${shop}…`,

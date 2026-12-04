@@ -22,7 +22,7 @@ export const zh: DeleteStrings = {
   nameLabel: "输入店铺名称以确认",
   typeToEnable: "输入店铺名称后可用",
   nameMatches: "名称一致。“永久删除”已可用。",
-  offline: "你已离线。不会删除任何内容。请联网后再回答。",
+  offline: "你已离线。请联网后再回答。",
   deleteAll: "永久删除",
   deleting: "正在删除",
   keep: "保留",
@@ -32,6 +32,7 @@ export const zh: DeleteStrings = {
   whenTomorrow: (clock) => `明天 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "未能删除。没有任何内容被移除。请重试。",
+  keepFailed: "未能保存你的回答。没有任何内容被移除。请重试。",
   decisionUnclear: "无法连接到 Manut AI 来确认你的回答。请重试。",
 
   deletingTitle: (shop) => `正在删除 ${shop} 的数据…`,

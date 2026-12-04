@@ -31,7 +31,9 @@ export type DeleteStrings = {
   nameLabel: string;
   typeToEnable: string;
   nameMatches: string;
-  /// The page cannot ask Manut AI while the phone is offline, so both answers wait.
+  /// The page cannot ask Manut AI while the phone is offline, so both answers wait. It says only that the phone is offline and
+  /// what to do: a Delete forever whose answer never came back may have landed, so a line about what was or was not deleted
+  /// could be false.
   offline: string;
   deleteAll: string;
   deleting: string;
@@ -41,7 +43,10 @@ export type DeleteStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
+  /// A Delete forever that did not go through, once the request was read again and still waits: nothing was removed.
   decisionFailed: string;
+  /// The same for Keep it, which is not a deletion that failed but an answer that was not saved.
+  keepFailed: string;
   decisionUnclear: string;
 
   deletingTitle: (shop: string) => string;
@@ -90,7 +95,7 @@ export const en: DeleteStrings = {
   nameLabel: "Type the shop's name to confirm",
   typeToEnable: "Type the shop's name to enable",
   nameMatches: "The name matches. Delete forever is on.",
-  offline: "You're offline. Nothing is deleted. Connect to answer.",
+  offline: "You're offline. Connect to answer.",
   deleteAll: "Delete forever",
   deleting: "Deleting",
   keep: "Keep it",
@@ -100,6 +105,7 @@ export const en: DeleteStrings = {
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
   decisionFailed: "Couldn't delete. Nothing was removed. Try again.",
+  keepFailed: "Couldn't save your answer. Nothing was removed. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
   deletingTitle: (shop) => `Deleting ${shop}'s data…`,

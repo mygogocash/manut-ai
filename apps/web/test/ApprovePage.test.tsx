@@ -290,6 +290,19 @@ describe("the owner's page", () => {
     expect(approveButton().hasAttribute("disabled")).toBe(false);
   });
 
+  it("tells a No that was lost that the answer was not saved, not that a send failed", async () => {
+    const getApproval = vi.fn(() => Promise.resolve(sampleView()));
+    const decide = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval, decide }));
+    await screen.findByRole("button", { name: "Approve" });
+    fireEvent.click(noButton());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't save your answer. Nothing was sent. Try again.");
+    expect(decide).toHaveBeenCalledWith(TOKEN, false);
+    expect(noButton().hasAttribute("disabled")).toBe(false);
+  });
+
   it("asks for consent when the backend says it is missing", async () => {
     const decide = vi.fn(() => Promise.reject(new ApiError(403, "consent_required")));
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()), decide }));
@@ -318,7 +331,7 @@ describe("the owner's page, offline", () => {
     await screen.findByRole("button", { name: "Approve" });
 
     setOnline(false);
-    const note = screen.getByText("You're offline. Nothing is sent. Connect to answer.");
+    const note = screen.getByText("You're offline. Connect to answer.");
     expect(note.closest("[role=status]")).not.toBeNull();
     expect((approveButton() as HTMLButtonElement).disabled).toBe(true);
     expect((noButton() as HTMLButtonElement).disabled).toBe(true);
@@ -329,7 +342,7 @@ describe("the owner's page, offline", () => {
     expect(decide).not.toHaveBeenCalled();
 
     setOnline(true);
-    expect(screen.queryByText("You're offline. Nothing is sent. Connect to answer.")).toBeNull();
+    expect(screen.queryByText("You're offline. Connect to answer.")).toBeNull();
     expect((approveButton() as HTMLButtonElement).disabled).toBe(false);
     expect((noButton() as HTMLButtonElement).disabled).toBe(false);
     expect(approveButton().getAttribute("aria-describedby")).toBeNull();
@@ -342,7 +355,7 @@ describe("the owner's page, offline", () => {
     await screen.findByRole("button", { name: "Allow and send this reply" });
     setOnline(false);
     expect((screen.getByRole("button", { name: "Allow and send this reply" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("You're offline. Nothing is sent. Connect to answer.")).toBeTruthy();
+    expect(screen.getByText("You're offline. Connect to answer.")).toBeTruthy();
     // Going back sends nothing, so it needs no connection.
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
@@ -352,8 +365,30 @@ describe("the owner's page, offline", () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()) }));
     await screen.findByText("Sends a reply to Khun Ploy on LINE. It can't be unsent.");
-    expect(screen.getByText("You're offline. Nothing is sent. Connect to answer.")).toBeTruthy();
+    expect(screen.getByText("You're offline. Connect to answer.")).toBeTruthy();
     expect((approveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("never says that nothing was sent when it cannot tell whether an answer landed", async () => {
+    // The press went out and no answer came back, and the page cannot read the request either: the reply may be sending.
+    // The offline note then says only that the phone is offline, as it does for a page that never sent anything, and the
+    // alert says that the page could not check. Nowhere on the card is there a line that says nothing went out.
+    const getApproval = vi
+      .fn<() => Promise<ApprovalView>>()
+      .mockResolvedValueOnce(sampleView())
+      .mockRejectedValue(new ApiError(0, "network"));
+    const decide = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval, decide }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("We could not reach Manut AI to check your answer. Try again.");
+
+    setOnline(false);
+    const note = screen.getByText("You're offline. Connect to answer.");
+    for (const claim of [alert, note]) expect(claim.textContent).not.toMatch(/nothing/i);
+    expect((approveButton() as HTMLButtonElement).disabled).toBe(true);
+    expect((noButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(decide).toHaveBeenCalledTimes(1);
   });
 });
 

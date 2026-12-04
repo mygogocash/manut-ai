@@ -48,7 +48,7 @@ export const ja: JoinStrings = {
   checking: "リンクを確認しています…",
   sessionEnded: "参加する前にサインインが終了しました。もう一度サインインしてください。",
   joinFailedTitle: "このリンクを確認できませんでした",
-  joinFailed: "まだ参加していません。接続を確認して、もう一度お試しください。",
+  joinFailed: "参加できたかどうかを確認できませんでした。接続を確認して、もう一度お試しください。",
   tryAgain: "もう一度試す",
 
   joinedTag: "参加済み",

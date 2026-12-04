@@ -143,7 +143,7 @@ export const STATES: PageState[] = [
       await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
       await goOffline(page);
     },
-    shows: "You're offline. Nothing is sent. Connect to answer.",
+    shows: "You're offline. Connect to answer.",
     buttons: ["Approve", "No"],
   },
   {
@@ -155,7 +155,7 @@ export const STATES: PageState[] = [
       await page.getByRole("button", { name: "Allow and send this reply", exact: true }).waitFor();
       await goOffline(page);
     },
-    shows: "You're offline. Nothing is sent. Connect to answer.",
+    shows: "You're offline. Connect to answer.",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -305,7 +305,7 @@ export const STATES: PageState[] = [
       await page.getByRole("button", { name: "Keep it", exact: true }).waitFor();
       await goOffline(page);
     },
-    shows: "You're offline. Nothing is deleted. Connect to answer.",
+    shows: "You're offline. Connect to answer.",
     buttons: ["Delete forever", "Keep it"],
   },
   {
@@ -463,7 +463,7 @@ export const STATES: PageState[] = [
     buttons: [],
   },
   // An accept that gets no answer: the checking card stays up while it waits, and a request that cannot reach Manut AI
-  // is told as not joined yet, with the one button that asks again.
+  // is told as not confirmed (the join may have landed before the answer was lost), with the one button that asks again.
   {
     page: "join",
     name: "checking the link, which has not answered yet",
@@ -477,7 +477,7 @@ export const STATES: PageState[] = [
     name: "the link cannot be checked: no connection",
     path: "/join/demo-join-offline",
     reach: signIn,
-    shows: "You have not joined yet. Check your connection and try again.",
+    shows: "We could not confirm whether you joined. Check your connection and try again.",
     buttons: ["Try again"],
   },
   // The page Stripe sends an owner to after paying: one card that thanks them and claims nothing.

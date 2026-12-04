@@ -22,7 +22,7 @@ export const ko: DeleteStrings = {
   nameLabel: "확인을 위해 가게 이름을 입력하세요",
   typeToEnable: "가게 이름을 입력하면 사용할 수 있습니다",
   nameMatches: "이름이 일치합니다. 영구 삭제를 사용할 수 있습니다.",
-  offline: "오프라인입니다. 아무것도 삭제되지 않습니다. 연결한 뒤에 응답해 주세요.",
+  offline: "오프라인입니다. 연결한 뒤에 응답해 주세요.",
   deleteAll: "영구 삭제",
   deleting: "삭제하는 중",
   keep: "유지하기",
@@ -32,6 +32,7 @@ export const ko: DeleteStrings = {
   whenTomorrow: (clock) => `내일 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "삭제하지 못했습니다. 아무것도 제거되지 않았습니다. 다시 시도해 주세요.",
+  keepFailed: "응답을 저장하지 못했습니다. 아무것도 제거되지 않았습니다. 다시 시도해 주세요.",
   decisionUnclear: "Manut AI에 연결할 수 없어 응답을 확인하지 못했습니다. 다시 시도해 주세요.",
 
   deletingTitle: (shop) => `${shop}의 데이터를 삭제하는 중…`,

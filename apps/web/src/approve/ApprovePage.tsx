@@ -95,11 +95,11 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
       setView(next);
       setStep("card");
     } catch (err) {
-      await recoverFromDecisionError(err);
+      await recoverFromDecisionError(err, approve);
     }
   }
 
-  async function recoverFromDecisionError(err: unknown): Promise<void> {
+  async function recoverFromDecisionError(err: unknown, approve: boolean): Promise<void> {
     if (err instanceof ApiError) {
       if (err.status === 409) {
         const decided = err.view ?? (await api.getApproval(token).catch(() => null));
@@ -125,7 +125,9 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
       const current = await api.getApproval(token);
       setView(current);
       setStep("card");
-      if (current.state === "proposed") setError(s.decisionFailed);
+      // Still waiting, so the answer did not land: a failed Approve means the reply did not go out, a failed No that the
+      // answer was not saved. The words say which, so a No is never told that a send failed.
+      if (current.state === "proposed") setError(approve ? s.decisionFailed : s.declineFailed);
     } catch {
       setError(s.decisionUnclear);
     }

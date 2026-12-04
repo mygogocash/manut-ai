@@ -94,7 +94,7 @@ export function DeletePage({
     };
   }, [api, token, phase, view, polls, pollMs, maxPolls]);
 
-  async function recoverFromDecisionError(err: unknown): Promise<void> {
+  async function recoverFromDecisionError(err: unknown, approve: boolean): Promise<void> {
     if (err instanceof ApiError) {
       if (err.status === 409) {
         const decided = err.deletionView ?? (await api.getDeletion(token).catch(() => null));
@@ -112,7 +112,9 @@ export function DeletePage({
     try {
       const current = await api.getDeletion(token);
       setView(current);
-      if (current.state === "awaiting_owner") setError(s.decisionFailed);
+      // Still waiting, so the answer did not land and nothing was removed: a failed Delete forever says it could not delete,
+      // a failed Keep it that the answer was not saved, so Keep it is never told that a deletion failed.
+      if (current.state === "awaiting_owner") setError(approve ? s.decisionFailed : s.keepFailed);
     } catch {
       setError(s.decisionUnclear);
     }
@@ -126,7 +128,7 @@ export function DeletePage({
     try {
       setView(await api.decideDeletion(token, approve));
     } catch (err) {
-      await recoverFromDecisionError(err);
+      await recoverFromDecisionError(err, approve);
     } finally {
       inFlight.current = false;
       setBusy(null);

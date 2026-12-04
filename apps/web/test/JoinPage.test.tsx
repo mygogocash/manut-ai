@@ -254,7 +254,9 @@ describe("the join page's answers", () => {
     renderWithApi(<JoinPage token={TOKEN} />, api);
     await signIn("mint@baanmali.example");
     expect(await screen.findByRole("heading", { name: "Couldn't check this link" })).toBeTruthy();
-    expect(screen.getByText("You have not joined yet. Check your connection and try again.")).toBeTruthy();
+    // The page cannot tell whether the join landed before the answer was lost, so it never says that it did not.
+    expect(screen.getByText("We could not confirm whether you joined. Check your connection and try again.")).toBeTruthy();
+    expect(screen.queryByText(/have not joined/)).toBeNull();
     expect(screen.getByText("Signed in as mint@baanmali.example")).toBeTruthy();
     expect(signOut).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));

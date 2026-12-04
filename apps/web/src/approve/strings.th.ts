@@ -15,7 +15,7 @@ export const th: OwnerStrings = {
   tabExpired: "คำขอหมดเวลา",
   tabFailed: "ส่งข้อความตอบกลับไม่ได้",
   tabUnknown: "ยังไม่แน่ใจว่าส่งแล้วหรือไม่",
-  offline: "ออฟไลน์อยู่ ยังไม่ได้ส่งอะไร เชื่อมต่ออินเทอร์เน็ตเพื่อตอบ",
+  offline: "ออฟไลน์อยู่ เชื่อมต่ออินเทอร์เน็ตเพื่อตอบ",
   openApp: "เปิดแอป",
 
   kindLineReply: "ตอบกลับทาง LINE",
@@ -32,6 +32,7 @@ export const th: OwnerStrings = {
   whenTomorrow: (clock) => `${clock} พรุ่งนี้`,
   whenOn: (clock, date) => `${clock} วันที่ ${date}`,
   decisionFailed: "ส่งไม่ได้ ยังไม่มีอะไรถูกส่งออกไป ลองอีกครั้ง",
+  declineFailed: "บันทึกคำตอบไม่ได้ ยังไม่มีอะไรถูกส่งออกไป ลองอีกครั้ง",
   decisionUnclear: "ติดต่อ Manut AI เพื่อเช็กคำตอบของคุณไม่ได้ ลองอีกครั้ง",
 
   consentTitle: (shop) => `อนุญาตให้ Manut AI ส่งข้อความของ ${shop} ทาง LINE`,

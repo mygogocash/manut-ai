@@ -13,7 +13,7 @@ export const zh: OwnerStrings = {
   tabExpired: "请求已过期",
   tabFailed: "回复未发送",
   tabUnknown: "不确定是否已发送",
-  offline: "你已离线。不会发送任何内容。请联网后再回答。",
+  offline: "你已离线。请联网后再回答。",
   openApp: "打开应用",
 
   kindLineReply: "LINE 回复",
@@ -30,6 +30,7 @@ export const zh: OwnerStrings = {
   whenTomorrow: (clock) => `明天 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "未能发送。没有任何内容发出。请重试。",
+  declineFailed: "未能保存你的回答。没有任何内容发出。请重试。",
   decisionUnclear: "无法连接到 Manut AI 来确认你的回答。请重试。",
 
   consentTitle: (shop) => `允许 Manut AI 通过 LINE 为 ${shop} 发送消息`,

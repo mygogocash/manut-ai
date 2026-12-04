@@ -227,6 +227,19 @@ describe("the owner's deletion page", () => {
     expect(deleteButton().hasAttribute("disabled")).toBe(false);
   });
 
+  it("tells a Keep it that was lost that the answer was not saved, not that a deletion failed", async () => {
+    const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
+    const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
+    await screen.findByLabelText("Type the shop's name to confirm");
+    fireEvent.click(keepButton());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't save your answer. Nothing was removed. Try again.");
+    expect(decideDeletion).toHaveBeenCalledWith(TOKEN, false);
+    expect(keepButton().hasAttribute("disabled")).toBe(false);
+  });
+
   it("shows the outcome when a lost answer did land", async () => {
     const getDeletion = vi
       .fn<() => Promise<DeletionView>>()
@@ -392,7 +405,7 @@ describe("the deletion page, offline", () => {
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
 
     setOnline(false);
-    const note = screen.getByText("You're offline. Nothing is deleted. Connect to answer.");
+    const note = screen.getByText("You're offline. Connect to answer.");
     expect(note.closest("[role=status]")).not.toBeNull();
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
     expect((keepButton() as HTMLButtonElement).disabled).toBe(true);
@@ -402,7 +415,7 @@ describe("the deletion page, offline", () => {
     expect(decideDeletion).not.toHaveBeenCalled();
 
     setOnline(true);
-    expect(screen.queryByText("You're offline. Nothing is deleted. Connect to answer.")).toBeNull();
+    expect(screen.queryByText("You're offline. Connect to answer.")).toBeNull();
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
     expect((keepButton() as HTMLButtonElement).disabled).toBe(false);
   });
@@ -411,8 +424,30 @@ describe("the deletion page, offline", () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()) }));
     await screen.findByLabelText("Type the shop's name to confirm");
-    expect(screen.getByText("You're offline. Nothing is deleted. Connect to answer.")).toBeTruthy();
+    expect(screen.getByText("You're offline. Connect to answer.")).toBeTruthy();
     expect((keepButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("never says that nothing was deleted when it cannot tell whether an answer landed", async () => {
+    // Delete forever went out and no answer came back, and the page cannot read the request either: the shop's data may be
+    // going. The offline note then says only that the phone is offline, as it does for a page that never sent anything, and
+    // the alert says that the page could not check. Nowhere on the card is there a line that says nothing was removed.
+    const getDeletion = vi
+      .fn<() => Promise<DeletionView>>()
+      .mockResolvedValueOnce(sampleDeletionView())
+      .mockRejectedValue(new ApiError(0, "network"));
+    const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
+    await deleteForever();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("We could not reach Manut AI to check your answer. Try again.");
+
+    setOnline(false);
+    const note = screen.getByText("You're offline. Connect to answer.");
+    for (const claim of [alert, note]) expect(claim.textContent).not.toMatch(/nothing/i);
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
+    expect((keepButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(decideDeletion).toHaveBeenCalledTimes(1);
   });
 });
 

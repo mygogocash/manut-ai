@@ -140,7 +140,7 @@ test("the join page: Continue in the browser opens the owner's app, which asks t
 test("the join page: Try again asks the link again, and says so when it still cannot be reached", async ({ page }) => {
   await page.goto("/join/demo-join-offline");
   await signIn(page);
-  await shows(page, "You have not joined yet. Check your connection and try again.");
+  await shows(page, "We could not confirm whether you joined. Check your connection and try again.");
   await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
   // The card swaps for its checking card while it asks again; a watcher records that it did, because the practice
   // fake answers at once.
@@ -152,6 +152,6 @@ test("the join page: Try again asks the link again, and says so when it still ca
   });
   await tap(page, "Try again");
   await page.waitForFunction(() => (window as unknown as { __checked?: boolean }).__checked === true);
-  await shows(page, "You have not joined yet. Check your connection and try again.");
+  await shows(page, "We could not confirm whether you joined. Check your connection and try again.");
   await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
 });

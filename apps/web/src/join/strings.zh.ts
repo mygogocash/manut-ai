@@ -47,7 +47,7 @@ export const zh: JoinStrings = {
   checking: "正在检查你的链接…",
   sessionEnded: "你的登录在加入之前已结束。请重新登录。",
   joinFailedTitle: "无法检查此链接",
-  joinFailed: "你还没有加入。请检查网络连接后重试。",
+  joinFailed: "无法确认你是否已加入。请检查网络连接后重试。",
   tryAgain: "重试",
 
   joinedTag: "已加入",

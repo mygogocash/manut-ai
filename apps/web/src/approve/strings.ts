@@ -25,7 +25,8 @@ export type OwnerStrings = {
   tabExpired: string;
   tabFailed: string;
   tabUnknown: string;
-  /// The page cannot ask Manut AI while the phone is offline, so both answers wait.
+  /// The page cannot ask Manut AI while the phone is offline, so both answers wait. It says only that the phone is offline and
+  /// what to do: a press whose answer never came back may have landed, so a line about what was or was not sent could be false.
   offline: string;
   /// A way into the owner's web app from an ending.
   openApp: string;
@@ -43,7 +44,10 @@ export type OwnerStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
+  /// An Approve that did not go through, once the request was read again and still waits: the reply did not go out.
   decisionFailed: string;
+  /// The same for No, which is not a send that failed but an answer that was not saved.
+  declineFailed: string;
   decisionUnclear: string;
 
   consentTitle: (shop: string) => string;
@@ -109,7 +113,7 @@ export const en: OwnerStrings = {
   tabExpired: "Request expired",
   tabFailed: "Reply not sent",
   tabUnknown: "Not sure it was sent",
-  offline: "You're offline. Nothing is sent. Connect to answer.",
+  offline: "You're offline. Connect to answer.",
   openApp: "Open the app",
 
   kindLineReply: "LINE reply",
@@ -126,6 +130,7 @@ export const en: OwnerStrings = {
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
   decisionFailed: "Didn't send. Nothing went out. Try again.",
+  declineFailed: "Couldn't save your answer. Nothing was sent. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
   consentTitle: (shop) => `Allow Manut AI to send messages for ${shop} on LINE`,

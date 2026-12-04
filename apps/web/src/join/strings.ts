@@ -145,7 +145,7 @@ export const en: JoinStrings = {
   checking: "Checking your link…",
   sessionEnded: "Your sign-in ended before you joined. Sign in again.",
   joinFailedTitle: "Couldn't check this link",
-  joinFailed: "You have not joined yet. Check your connection and try again.",
+  joinFailed: "We could not confirm whether you joined. Check your connection and try again.",
   tryAgain: "Try again",
 
   joinedTag: "Joined",
