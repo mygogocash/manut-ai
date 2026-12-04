@@ -347,14 +347,22 @@ impl ChatSessions {
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
         match adapter {
             Some(a) if a.lock().unwrap().adoptable() && page.session().is_some() => {
-                self.pages.lock().unwrap().insert(id, page.clone());
+                // the insert and the generation check are one step under the `pages` lock. A page that began loading after this start
+                // began is one `detach_pages` may have missed: its channel is the outgoing page's, and the record must not keep it.
+                // Checked outside the lock, a reload could finish and another page adopt the chat in between, and detaching then
+                // would cut the adopter's channel (both records share one `Held`).
+                let mut pages = self.pages.lock().unwrap();
+                pages.insert(id, page.clone());
+                if self.page_gen.load(Ordering::SeqCst) != gen {
+                    page.detach();
+                }
             }
-            _ => page.pass_through(),
-        }
-        // the record is in `pages` now, so a page that began loading after this start began is one `detach_pages` may have missed:
-        // its channel is the outgoing page's, and the record must not keep it
-        if self.page_gen.load(Ordering::SeqCst) != gen {
-            page.detach();
+            _ => {
+                page.pass_through();
+                if self.page_gen.load(Ordering::SeqCst) != gen {
+                    page.detach();
+                }
+            }
         }
         Ok(id)
     }
@@ -1074,7 +1082,9 @@ impl ChatSessions {
             let s = g.get(&id).ok_or("no such session")?;
             (s.adapter.clone(), s.stdin.clone(), s.sink.clone())
         };
-        let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. });
+        // a normal message settles a Codex question asked in an agent message (the adapter drops it), so a send is reconciled too:
+        // otherwise that question's card would stay in the record for good
+        let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. } | Input::Send { .. });
         let (step, resolved) = {
             let mut a = adapter.lock().unwrap();
             let held = answer.then(|| a.pending_requests());

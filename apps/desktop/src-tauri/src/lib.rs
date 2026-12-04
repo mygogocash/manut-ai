@@ -2071,14 +2071,16 @@ async fn chat_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> R
 /// The chats a page that loads may take up again (item 213): each one's id, the SESSIONS id it was started for, its agent and
 /// whether it has ended. Nothing the chats said crosses here.
 #[tauri::command]
-fn chat_list(shell: State<'_, Shell>) -> Vec<agent_chat::Listed> {
-    shell.chats.list()
+fn chat_list(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<Vec<agent_chat::Listed>, String> {
+    main_only(&webview)?;
+    Ok(shell.chats.list())
 }
 
 /// Take up chat `id`, started for SESSIONS id `session`, in this page: what it sent comes first on `on_event` as a replay, each ask
 /// its agent still waits on among it, then the chat goes on live there (`agent_chat/adopt.rs`). Nothing is written to the agent.
 #[tauri::command]
-async fn chat_adopt(shell: State<'_, Shell>, id: u32, session: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_adopt(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, session: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    main_only(&webview)?;
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         chats.adopt(id, &session, move |out| {
@@ -2095,7 +2097,8 @@ async fn chat_adopt(shell: State<'_, Shell>, id: u32, session: String, on_event:
 /// The page handled chat `id`'s turn ends up to the one numbered `seq` (its `chat_seq`), so a page that loads later does not take
 /// them for turn ends no page handled (item 213).
 #[tauri::command]
-fn chat_ack(shell: State<'_, Shell>, id: u32, seq: u64) -> Result<(), String> {
+fn chat_ack(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, seq: u64) -> Result<(), String> {
+    main_only(&webview)?;
     shell.chats.ack(id, seq)
 }
 
@@ -2143,7 +2146,7 @@ async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: V
 /// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main
 /// until row 221 lets it read the core for the sessions it shows.
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
-    if webview.label() == MAIN { Ok(()) } else { Err("only the main window reads the journal".into()) }
+    if webview.label() == MAIN { Ok(()) } else { Err("only the main window reads the journal or takes up a chat".into()) }
 }
 
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a

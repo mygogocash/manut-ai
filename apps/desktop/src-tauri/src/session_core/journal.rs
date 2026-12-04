@@ -241,7 +241,12 @@ impl Journal {
         let mut guard = self.state();
         let st: &mut State = &mut guard;
         if !st.logs.contains_key(session) {
-            let (seq, sealed) = self.scan_disk(session);
+            // a file that cannot be read now is not a new journal: caching zero would number the next entry 1 after the file's
+            // own 10, and a read would then skip the older ones. The event is not kept and the next one tries the scan again.
+            let Some((seq, sealed)) = self.scan_disk(session) else {
+                eprintln!("Manut AI: the journal of {session} could not be read, so an event of it was not kept");
+                return None;
+            };
             st.logs.insert(session.to_string(), Log { seq, sealed, ..Log::default() });
         }
         st.cursor += 1;
@@ -339,7 +344,13 @@ impl Journal {
 
     /// Write a session's file again with its newest entries up to half its bound, each run's marker kept before its entries.
     fn compact(&self, session: &str, path: &Path) {
-        let lines = read_lines(path);
+        // only a whole reading of a format this build knows may replace the file: a read that failed midway, or stopped at a newer
+        // version's marker, would otherwise write back a prefix and delete the history after it
+        let (lines, sealed, complete) = scan_lines(path);
+        if sealed || !complete {
+            eprintln!("Manut AI: the journal of {session} was not shortened: it could not be read whole");
+            return;
+        }
         let budget = (self.session_file / 2) as usize;
         let mut kept: Vec<(String, String)> = Vec::new();
         let mut used = 0;
@@ -380,10 +391,12 @@ impl Journal {
     }
 
     /// The newest seq the file holds, and whether it holds a marker of a newer version.
-    fn scan_disk(&self, session: &str) -> (u64, bool) {
-        let Some(p) = self.file(session) else { return (0, false) };
-        let (lines, sealed) = scan_lines(&p);
-        (lines.last().map(|(_, e)| e.seq).unwrap_or(0), sealed)
+    /// None when the file exists and could not be read whole.
+    fn scan_disk(&self, session: &str) -> Option<(u64, bool)> {
+        let Some(p) = self.file(session) else { return Some((0, false)) };
+        let (lines, sealed, complete) = scan_lines(&p);
+        // a marker of a newer version ends the reading on purpose: that file is sealed, not unreadable
+        (complete || sealed).then(|| (lines.last().map(|(_, e)| e.seq).unwrap_or(0), sealed))
     }
 
     /// Every entry after `after` in this run, in cursor order, and the sessions whose entries after it are no longer all kept.
@@ -483,9 +496,21 @@ impl Journal {
             }
         }
         let Some(dir) = &self.dir else { return Ok(()) };
-        let Ok(list) = fs::read_dir(dir) else { return Ok(()) };
+        let list = match fs::read_dir(dir) {
+            Ok(l) => l,
+            // no folder, nothing kept on disk; any other error means files may remain, which the caller must be told
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("the journal's folder could not be read: {e}")),
+        };
         let mut failed = None;
-        for item in list.flatten() {
+        for item in list {
+            let item = match item {
+                Ok(i) => i,
+                Err(e) => {
+                    failed = Some(format!("the journal's folder could not be listed: {e}"));
+                    continue;
+                }
+            };
             let name = item.file_name().to_string_lossy().into_owned();
             let Some(session) = name.strip_suffix(".jsonl") else { continue };
             if valid_session(session) && !keep.iter().any(|k| k == session) {
@@ -519,23 +544,27 @@ fn read_lines(path: &Path) -> Vec<(String, Entry)> {
     scan_lines(path).0
 }
 
-/// [`read_lines`], and whether the reading stopped at a marker of a newer version.
-fn scan_lines(path: &Path) -> (Vec<(String, Entry)>, bool) {
-    let Ok(f) = File::open(path) else { return (vec![], false) };
+/// [`read_lines`], whether the reading stopped at a marker of a newer version, and whether the whole file was read (a missing
+/// file is a whole, empty one; a read that failed is not, and what came before it is only a prefix).
+fn scan_lines(path: &Path) -> (Vec<(String, Entry)>, bool, bool) {
+    let f = match File::open(path) {
+        Ok(f) => f,
+        Err(e) => return (vec![], false, e.kind() == std::io::ErrorKind::NotFound),
+    };
     let mut out = Vec::new();
     let mut started = String::new();
     // bytes, not `lines()`: a record cut inside a multibyte character is an error there, and the lines after it would be lost
     for raw in BufReader::new(f).split(b'\n') {
-        let Ok(raw) = raw else { break };
+        let Ok(raw) = raw else { return (out, false, false) };
         let Ok(line) = String::from_utf8(raw) else { continue };
         match parse_line(&line) {
-            Some(Line::Marker { version, .. }) if version > VERSION as u64 => return (out, true),
+            Some(Line::Marker { version, .. }) if version > VERSION as u64 => return (out, true, true),
             Some(Line::Marker { started: s, .. }) => started = s,
             Some(Line::Entry(e)) => out.push((started.clone(), e)),
             None => {}
         }
     }
-    (out, false)
+    (out, false, true)
 }
 
 #[cfg(test)]
@@ -840,6 +869,23 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_cannot_be_read_is_not_taken_for_a_new_journal() {
+        let dir = temp("unreadable");
+        let j = Journal::open(dir.clone());
+        fs::create_dir_all(&dir).unwrap();
+        // a directory where the file belongs: opening it works and reading it fails, as a file that went unreadable would
+        fs::create_dir(dir.join("s1.jsonl")).unwrap();
+        assert!(j.append("s1", msg("lost")).is_none(), "an event is not numbered from a file nobody could read");
+        let (_, sealed, complete) = scan_lines(&dir.join("s1.jsonl"));
+        assert!((sealed, complete) == (false, false), "a failed read is not a whole one, so compaction would not replace the file");
+        fs::remove_dir(dir.join("s1.jsonl")).unwrap();
+        let text = (1..=3).map(|n| json!({"cursor": n, "session": "s1", "seq": n, "at": 0, "event": {"event": "message", "text": "x"}}).to_string()).collect::<Vec<_>>().join("\n");
+        fs::write(dir.join("s1.jsonl"), text + "\n").unwrap();
+        assert_eq!(j.append("s1", msg("next")).unwrap().seq, 4, "access is back: the numbering goes on from the file");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     #[cfg(unix)]
     fn a_file_that_cannot_be_removed_is_told_and_a_missing_one_is_not() {
         use std::os::unix::fs::PermissionsExt;
@@ -847,9 +893,12 @@ mod tests {
         let j = Journal::open(dir.clone());
         j.append("s1", msg("a"));
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        // probed while the folder is still read-only, so a runner the mode does not bind (root) is told apart from a prune that
+        // wrongly answered Ok
+        let bound = fs::File::create(dir.join("probe")).is_err();
         let denied = j.prune(&[]);
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-        if fs::File::create(dir.join("probe")).is_err() || denied.is_ok() {
+        if !bound {
             // running as a user a directory's mode does not bind (root): nothing to assert about the failure
             let _ = fs::remove_dir_all(&dir);
             return;

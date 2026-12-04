@@ -738,6 +738,9 @@ mod tests {
         // an ask raised after the input was handled is not the input's to forget
         sink(ask("c"));
         p.drop_asks(&["a".to_string()]);
-        assert_eq!(p.held().asks.keys().cloned().collect::<Vec<_>>(), ["b", "c"]);
+        // a HashMap yields its keys in no fixed order
+        let mut left: Vec<_> = p.held().asks.keys().cloned().collect();
+        left.sort();
+        assert_eq!(left, ["b", "c"]);
     }
 }
