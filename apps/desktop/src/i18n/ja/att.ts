@@ -9,6 +9,8 @@ export const att: Record<keyof typeof en, string> = {
   "att.pluginsNone": "プラグインはまだありません · 追加",
   "att.usePlugin": "{plugin} を使って: ",
   "att.removeOf": "{name} を外す",
+  "att.already": "すでに添付されています",
+  "att.chipOf": "ファイル、{name}、{note}、外す",
   "att.drop": "ドロップして添付",
   "att.tooMany": "{n} 個を超えています",
   "att.tooBig": "100 MB を超えています",

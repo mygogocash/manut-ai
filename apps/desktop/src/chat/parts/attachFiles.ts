@@ -36,6 +36,39 @@ export function limitReason(size: number, index: number): string | null {
 /** The badge on a chip with no picture: PDF, or the extension (up to 4 letters). */
 export const badgeFor = (name: string) => (extOf(name) || "file").slice(0, 4).toUpperCase();
 
+/** What makes two files one file to the person: the name, the size and when it was last changed. The change time is in it so a
+ *  file saved again after an edit (the newer one is wanted) and a pasted picture, which is made anew each time, are never taken
+ *  for the one already in the box. */
+export const fileSig = (f: Pick<File, "name" | "size" | "lastModified">): string => `${f.name}|${f.size}|${f.lastModified}`;
+
+/** `files` without the ones already in the box (`have`: their signatures) or earlier in the same batch, and how many were left out.
+ *  The flow's "The same file twice: the second is ignored", which the box then says in a toast ("Already attached"). */
+export function withoutSame(files: readonly File[], have: Iterable<string>): { fresh: File[]; same: number } {
+  const seen = new Set(have);
+  const fresh: File[] = [];
+  for (const f of files) {
+    const sig = fileSig(f);
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    fresh.push(f);
+  }
+  return { fresh, same: files.length - fresh.length };
+}
+
+/** What a key does to the chip it is on (the flow's "Delete removes the focused chip"): Delete, and Backspace too, which is what a
+ *  Mac's "delete" key sends; nothing with a modifier held, which belongs to the page's own shortcuts. `next` is the chip that takes
+ *  the focus as this one goes, the one after it else the one before, and null when it was the only one. */
+export function chipKey(
+  e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean },
+  ids: readonly string[],
+  id: string,
+): { next: string | null } | null {
+  if ((e.key !== "Delete" && e.key !== "Backspace") || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
+  const at = ids.indexOf(id);
+  if (at < 0) return null;
+  return { next: ids[at + 1] ?? ids[at - 1] ?? null };
+}
+
 /** The prompt text: `@file:` refs for staged files first (Hermes reads them from there), then what the person
  * typed. With nothing typed, the attach calls' own lines (`[User attached image: …]`) stand in. */
 export function promptText(typed: string, results: AttachResult[]): string {

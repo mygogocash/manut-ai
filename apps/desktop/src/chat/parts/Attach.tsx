@@ -7,7 +7,7 @@ import type { PluginRow } from "../../lib/protocol";
 import { PlugIcon } from "../../pages/icons";
 import { isMac } from "../../app/shortcuts";
 import { PlusIcon } from "../../ui";
-import { attachKind, badgeFor, limitReason, previewKind } from "./attachFiles";
+import { attachKind, badgeFor, chipKey, fileSig, limitReason, previewKind } from "./attachFiles";
 import { fileSize } from "./mediaLines";
 import { FileRow, gridOf, ImageTile } from "./Media";
 import { t } from "../../i18n";
@@ -15,6 +15,8 @@ import { Icon } from "../../ui/icons";
 
 export interface Chip extends OutFile {
   id: string;
+  /** What makes it the same file as another (`fileSig`): a second one with it is left out. */
+  sig: string;
   /** Why it will not be sent (red chip), or null. */
   reason: string | null;
 }
@@ -37,6 +39,7 @@ export function chipsFor(files: File[], have: number): Chip[] {
     const reason = limitReason(f.size, have + i);
     return {
       id: `chip-${++chipSeq}`,
+      sig: fileSig(f),
       name: f.name || "pasted",
       size: f.size,
       kind,
@@ -420,29 +423,43 @@ const ClipIcon = () => (
 
 /** The attachments above the input, as Codex shows them: a picture or video the person can see is a large square
  *  tile (the picture itself, cropped to fill; × on hover or focus; the name and size as its tooltip), so it reads at
- *  a glance; any other file, and a file that will not be sent (red), stays a one-line chip with its name and size. */
-export function Chips({ chips, onRemove }: { chips: Chip[]; onRemove: (id: string) => void }) {
+ *  a glance; any other file, and a file that will not be sent (red), stays a one-line chip with its name and size.
+ *
+ *  Each chip's × is in the tab order and says what it is on ("File, menu-dec.txt, 4.2 KB, remove": the flow's reading), and Delete (or
+ *  Backspace) on it removes the chip: the focus moves to the next chip first, else the one before, else `onEmpty` (the box), so the
+ *  keyboard is not dropped out of the page with the chip it was on. */
+export function Chips({ chips, onRemove, onEmpty }: { chips: Chip[]; onRemove: (id: string) => void; onEmpty?: () => void }) {
   if (!chips.length) return null;
   return (
     <div className="att-chips" data-testid="attach-chips">
       {chips.map((c) => {
         const tile = !c.reason && !!c.url && (c.kind === "image" || c.kind === "video");
-        const label = c.reason ? `${c.name} · ${c.reason}` : `${c.name} · ${fileSize(c.size)}`;
+        const note = c.reason ?? fileSize(c.size);
+        const label = `${c.name} · ${note}`;
         return (
           <div
             key={c.id}
             className={`att-chip${c.reason ? " bad" : ""}${tile ? " tile" : ""}`}
             data-testid="attach-chip"
+            data-chip={c.id}
             data-name={c.name}
             data-tile={tile || undefined}
             title={label}
+            onKeyDown={(e) => {
+              const hit = chipKey(e, chips.map((x) => x.id), c.id);
+              if (!hit) return;
+              e.preventDefault();
+              if (hit.next) e.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-chip="${hit.next}"] .att-x`)?.focus();
+              else onEmpty?.();
+              onRemove(c.id);
+            }}
           >
             <Thumb chip={c} />
             <span className={tile ? "att-name att-vh" : "att-name"}>{c.name}</span>
             <span className={tile ? "att-size att-vh" : "att-size"} data-testid="attach-chip-note">
-              {c.reason ?? fileSize(c.size)}
+              {note}
             </span>
-            <button type="button" className="att-x" aria-label={t("att.removeOf", { name: c.name })} onClick={() => onRemove(c.id)} data-testid="attach-remove">
+            <button type="button" className="att-x" aria-label={t("att.chipOf", { name: c.name, note })} onClick={() => onRemove(c.id)} data-testid="attach-remove">
               ×
             </button>
           </div>

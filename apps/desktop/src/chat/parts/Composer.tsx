@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ToastShelf, useToasts } from "@manut/ui-kit";
 import type { Bot, Skill } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
+import { withoutSame } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
@@ -208,6 +210,9 @@ export function Composer({
   const [text, setText] = useState(() => getDraft(bot.name));
   useEffect(() => setDraft(bot.name, text), [bot.name, text]);
   const [chips, setChips] = useState<Chip[]>([]);
+  /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): for now only
+   *  "Already attached". */
+  const toasts = useToasts();
   /** Folders named for the next message (Add context › Folder), by path. */
   const [folders, setFolders] = useState<string[]>([]);
   /** Actions from the + over text already typed: the `/` menu is open for it, and a pick goes in front of the text. */
@@ -590,11 +595,28 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft?.n]);
 
-  const add = useCallback((files: File[]) => {
-    setErr(null);
-    setChips((cur) => [...cur, ...chipsFor(files, cur.filter((c) => !c.reason).length)]);
-    ref.current?.focus();
-  }, []);
+  // The chips as the last render drew them: what `add` checks a new file against, and what the cleanup below lets go of.
+  const latest = useRef(chips);
+  latest.current = chips;
+
+  // Files from the picker, a drop, a paste or a draft. One that is the same file as one already in the box (or earlier in the same
+  // batch) is left out and the box says so, in a toast: the flow's "The same file twice: the second is ignored with a toast
+  // 'Already attached'". `latest` is kept ahead of the render here, so two adds before it still see each other.
+  const say = toasts.say;
+  const add = useCallback(
+    (files: File[]) => {
+      setErr(null);
+      const { fresh, same } = withoutSame(files, latest.current.map((c) => c.sig));
+      if (same) say(t("att.already"));
+      if (fresh.length) {
+        const made = chipsFor(fresh, latest.current.filter((c) => !c.reason).length);
+        latest.current = [...latest.current, ...made];
+        setChips((cur) => [...cur, ...made]);
+      }
+      ref.current?.focus();
+    },
+    [say],
+  );
 
   const remove = (id: string) =>
     setChips((cur) => {
@@ -645,8 +667,6 @@ export function Composer({
   // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble. A chip handed to a
   // send that has not ended counts as sent: a box that goes first (Home opens the chat it started) must not take the
   // picture out of the bubble. If the send fails, the chips return to the draft or are released if the box already left.
-  const latest = useRef(chips);
-  latest.current = chips;
   const handedOver = useRef(new Set<string>());
   const mounted = useRef(false);
   useEffect(() => {
@@ -1056,6 +1076,11 @@ export function Composer({
       }}
     >
       {overlay}
+      {/* The toasts rise just above the box, centred on the column: the kit's shelf is fixed at the window's bottom centre, which is
+          on the box's own buttons here. The shelf stays mounted so a screen reader hears each note as it is added. */}
+      <div className="cmp-toasts">
+        <ToastShelf notes={toasts.notes} onGone={toasts.gone} inline testId="composer-toasts" />
+      </div>
       <SelectionNote chatKey={bot.name} scope={scope} box={wrap} onDone={() => ref.current?.focus()} />
       {threadPicking && <ThreadPicker bot={bot.display_name} active onPick={pickThread} popRef={tPop} />}
       {picking && <SkillPicker items={items} active={at} onPick={pick} onHover={setActive} popRef={pop} />}
@@ -1097,7 +1122,7 @@ export function Composer({
             {t("carry.drop")}
           </div>
         )}
-        <Chips chips={chips} onRemove={remove} />
+        <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} />
         <FolderChips folders={folders} onRemove={(f) => setFolders((cur) => cur.filter((x) => x !== f))} />
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
         {err && (

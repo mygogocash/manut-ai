@@ -1072,6 +1072,22 @@
   margin: 0 auto 22px;
   flex: none;
 }
+/* The box's toasts (the design system's Toast, from the kit): just above the box and centred on the column, not at the window's
+   bottom centre where the kit's own shelf would sit on the box's buttons. The shelf takes no room and no clicks while it is empty;
+   a toast itself takes them (the kit says so), so it can be held and its action pressed. */
+.cmp-toasts {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.cmp-toasts .k-toasts[data-inline] {
+  align-items: center;
+}
 /* The box (item 324, the design system's Composer: .m-box): the same on the new-chat screen, in every chat and on a job page.
    The surface, a hairline at the kit's border, the light card shadow and the rad-xl corners; 10px 12px inside and 8px between
    the text and the bar under it. The edge darkens while the box has the focus. */

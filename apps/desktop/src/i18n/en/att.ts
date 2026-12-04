@@ -7,6 +7,8 @@ export const att = {
   "att.pluginsNone": "No plugins yet · Add one",
   "att.usePlugin": "Use {plugin}: ",
   "att.removeOf": "Remove {name}",
+  "att.already": "Already attached",
+  "att.chipOf": "File, {name}, {note}, remove",
   "att.drop": "Drop to attach",
   "att.tooMany": "Over {n} files",
   "att.tooBig": "Over 100 MB",

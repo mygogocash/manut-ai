@@ -9,6 +9,8 @@ export const att: Record<keyof typeof en, string> = {
   "att.pluginsNone": "还没有插件 · 添加",
   "att.usePlugin": "使用 {plugin}：",
   "att.removeOf": "移除 {name}",
+  "att.already": "已经添加过了",
+  "att.chipOf": "文件，{name}，{note}，移除",
   "att.drop": "拖放到此处添加附件",
   "att.tooMany": "超过 {n} 个文件",
   "att.tooBig": "超过 100 MB",
