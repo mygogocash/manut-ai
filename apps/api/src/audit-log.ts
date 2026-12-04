@@ -167,6 +167,13 @@ export const AUDIT_ACTIONS = [
   // Stripe's id, never the link or anything about who paid.
   "subscription_checkout.created",
   "subscription_payment.refused",
+  // The owner's standing allowance for night order-status replies (item 237j, routine-store.ts, approval-core's
+  // allowance.ts): turned on and off from the owner's own session, and each reply it settled and sent, by the system. Each
+  // names the routine and the allowance by their ids, and a sent reply its task, action and message: the reply's exact
+  // text is on the action and its approval record, which these ids name, never in the log.
+  "allowance.granted",
+  "allowance.revoked",
+  "reply.allowed",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -221,6 +228,8 @@ export const AUDIT_SUBJECT_KEYS = [
   "threadId",
   // A Stripe Checkout Session's id (`cs_…`, stripe-payments.ts): the payment link it stands for is never kept.
   "checkoutId",
+  // A standing allowance's id (`alw-…`, routine-store.ts), which a decision it settled names as `allowance:<id>`.
+  "allowanceId",
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 
