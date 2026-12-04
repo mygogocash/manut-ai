@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ModelUsage, PilotApi, ReadOptions, RoutinesView } from "../../api";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ModelUsage, PilotApi, RoutinesView } from "../../api";
 import { isAuthError } from "../words";
+import { type Flight, withDeadline } from "./deadline";
 import type { Reading, ShopReading } from "./rows";
+
+export { READ_TIMEOUT_MS } from "./deadline";
 
 /// How many reads are on their way at once. A table of a few hundred shops needs a thousand reads, one pair for each, and sent
 /// all at once they would crowd out the page's own requests and each other. Six is what a browser opens to one host anyway.
@@ -14,58 +17,6 @@ export const REREAD_MS = 60_000;
 export const RECHECK_MS = 15_000;
 /// Answers that arrive within this long of each other are drawn together, so a long table is not drawn once for every read.
 const FLUSH_MS = 80;
-/// A read that has not answered after this long is given up on: it is shown as one that could not be read, its request is taken
-/// back (aborted), and its place goes to the next read. Without a deadline, six requests that never came back would hold every
-/// place, and no Refresh, page or reconnect could read again until the page was loaded afresh; and without taking the request back,
-/// a hung API would collect one more request in the browser at every recheck.
-export const READ_TIMEOUT_MS = 30_000;
-
-/// What a read that ran out of time failed with. It is not an `ApiError`, so it is never taken for the key being refused.
-class ReadTimedOut extends Error {
-  constructor() {
-    super("read_timed_out");
-  }
-}
-
-/// The reads that one drawing of the hook has on their way, each with the means to take it back.
-type Flight = Set<AbortController>;
-
-/// The read's own answer, or a failure when it has not come by `READ_TIMEOUT_MS`, and then the request is aborted: a hung API does not
-/// keep a connection of the browser's for an answer nobody will use, and a late answer is never heard of. The deadline is kept here,
-/// not in the API client, since the client is every page's and some of its requests rightly take longer.
-function withDeadline<T>(flight: Flight, read: (options: ReadOptions) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  flight.add(controller);
-  return new Promise<T>((resolve, reject) => {
-    const over = () => {
-      clearTimeout(timer);
-      flight.delete(controller);
-    };
-    const timer = setTimeout(() => {
-      over();
-      controller.abort();
-      reject(new ReadTimedOut());
-    }, READ_TIMEOUT_MS);
-    let started: Promise<T>;
-    try {
-      started = read({ signal: controller.signal });
-    } catch (error) {
-      over();
-      reject(error);
-      return;
-    }
-    started.then(
-      (value) => {
-        over();
-        resolve(value);
-      },
-      (error: unknown) => {
-        over();
-        reject(error);
-      },
-    );
-  });
-}
 
 type Pool = { inFlight: number; waiting: (() => void)[] };
 
@@ -121,10 +72,11 @@ export type ShopReadings = {
 
 /// Each of `tenants`' model spend and routines, read a few at a time, and told apart as pending, answered and failed. The rows
 /// show each as it comes in, so a slow shop never holds up another. Only the parts with no good answer are read when the
-/// tenants change; `reload`, the timer and coming back online read all of them again. While `paused` (offline) nothing is
-/// read, and what was read stays as it is: that is the frozen table. A read still on its way when a round is dropped, the page
-/// is left or the hook is paused is taken back, since its answer would be thrown away. A read that fails replaces the answer before it, so a
-/// failure is shown as one and never as the last good figure.
+/// tenants change; `reload`, the timer and coming back online read all of them again, and the first round, like the timers, waits
+/// for the tab to be in view. While `paused` (offline) nothing is read, and what was read stays as it is: that is the frozen table, and
+/// an answer that lands once the paused page is on screen is not drawn, whether or not its run has ended yet. A read still on its way
+/// when a round is dropped, the page is left or the hook is paused is taken back, since its answer would be thrown away. A read that
+/// fails replaces the answer before it, so a failure is shown as one and never as the last good figure.
 export function useShopReadings(api: PilotApi, tenants: readonly string[], paused: boolean): ShopReadings {
   const [byTenant, setByTenant] = useState<ReadonlyMap<string, ShopReading>>(() => new Map());
   const [refused, setRefused] = useState(false);
@@ -137,6 +89,13 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
   const unshown = useRef(false);
   const nextMode = useRef<Mode>("unread");
   const wasPaused = useRef(false);
+  /// Whether the render that is on screen is a paused one. The run of the effect that is reading ends in its cleanup, which React runs
+  /// after the paused render has been committed, and not at once: an answer that lands between the two would otherwise still be
+  /// drawn, on a table that says it is frozen. A layout effect sets this inside the commit itself, before anything else can run.
+  const frozen = useRef(paused);
+  useLayoutEffect(() => {
+    frozen.current = paused;
+  }, [paused]);
   const key = tenants.join("\n");
 
   const reload = useCallback(() => {
@@ -157,19 +116,18 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
 
     let cancelled = false;
     let running = false;
-    let queued: Mode | null = null;
     const flight: Flight = new Set();
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
 
     const flush = () => {
       clearTimeout(flushTimer);
       flushTimer = undefined;
-      if (cancelled || !unshown.current) return;
+      if (cancelled || frozen.current || !unshown.current) return;
       unshown.current = false;
       setByTenant(new Map(known.current));
     };
     const record = (apply: (draft: Map<string, ShopReading>) => void) => {
-      if (cancelled) return;
+      if (cancelled || frozen.current) return;
       apply(known.current);
       unshown.current = true;
       flushTimer ??= setTimeout(flush, FLUSH_MS);
@@ -179,7 +137,7 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     const readUsage = async (tenant: string) => {
       let reading: Reading<ModelUsage>;
       try {
-        reading = { status: "ok", value: await withDeadline(flight, (options) => api.getModelUsage(tenant, undefined, options)), at: Date.now() };
+        reading = { status: "ok", value: await withDeadline((options) => api.getModelUsage(tenant, undefined, options), flight), at: Date.now() };
       } catch (error) {
         if (!cancelled && isAuthError(error)) setRefused(true);
         reading = { status: "failed", error };
@@ -189,7 +147,7 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     const readRoutines = async (tenant: string) => {
       let reading: Reading<RoutinesView>;
       try {
-        reading = { status: "ok", value: await withDeadline(flight, (options) => api.getRoutines(tenant, options)), at: Date.now() };
+        reading = { status: "ok", value: await withDeadline((options) => api.getRoutines(tenant, options), flight), at: Date.now() };
       } catch (error) {
         if (!cancelled && isAuthError(error)) setRefused(true);
         reading = { status: "failed", error };
@@ -238,35 +196,42 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
       flush();
     };
 
-    /// A timer's round that finds one still running is dropped; a person's Refresh waits its turn.
-    const start = async (mode: Mode, wait: boolean): Promise<void> => {
-      if (running) {
-        if (wait) queued = queued === "all" || mode === "all" ? "all" : mode;
-        return;
-      }
+    /// A timer's round that finds one still running is dropped. A person's Refresh is not queued behind it: it ends this run of the effect
+    /// (taking back the reads on their way) and begins another, whose first round reads everything.
+    const start = async (mode: Mode): Promise<void> => {
+      if (running) return;
       running = true;
       try {
         await round(mode);
       } finally {
         running = false;
       }
-      if (!cancelled && queued) {
-        const again = queued;
-        queued = null;
-        await start(again, true);
-      }
     };
 
-    void start(firstMode, true);
     const visible = () => document.visibilityState !== "hidden";
+    // The first round waits for the tab to be in view, as the two timers do. A list that arrives after the operator has switched away
+    // would otherwise start two reads for every shop (a thousand, for five hundred) that nobody is looking at. What the round was to read
+    // (everything after the browser is back online, or only what is missing) is kept until the tab is seen.
+    let owed: Mode | null = visible() ? null : firstMode;
+    const seen = () => {
+      if (owed === null || !visible()) return;
+      const mode = owed;
+      owed = null;
+      void start(mode);
+    };
+    if (owed === null) void start(firstMode);
+    document.addEventListener("visibilitychange", seen);
     const reread = setInterval(() => {
-      if (visible()) void start("all", false);
+      seen();
+      if (visible()) void start("all");
     }, REREAD_MS);
     const recheck = setInterval(() => {
-      if (visible()) void start("unread", false);
+      seen();
+      if (visible()) void start("unread");
     }, RECHECK_MS);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", seen);
       clearInterval(reread);
       clearInterval(recheck);
       clearTimeout(flushTimer);

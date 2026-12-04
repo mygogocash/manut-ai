@@ -1,6 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
+import { useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type ModelUsage, type ReadOptions, type RoutinesView } from "../src/api";
+import { ApiError, type ModelUsage, type PilotApi, type ReadOptions, type RoutinesView } from "../src/api";
 import type { ShopReading } from "../src/ops/console/rows";
 import { useDebounced } from "../src/ops/console/useDebounced";
 import { IDLE_MS, useIdleTimeout } from "../src/ops/console/useIdleTimeout";
@@ -641,6 +643,43 @@ describe("each shop's spend and routines, read a few at a time", () => {
     expect(getRoutines).toHaveBeenCalledTimes(2);
   });
 
+  it("does not draw an answer that lands once the paused page is on screen, even before the run that asked for it has ended", async () => {
+    // Not under `act`, which would end the run of the effect in the same breath as the paused page is drawn. A page drawn for a browser
+    // event that is not a click or a key (the offline event is one) has its effects run in a later task, and an answer can land in between.
+    const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean | undefined };
+    const actEnvironment = environment.IS_REACT_ACT_ENVIRONMENT;
+    environment.IS_REACT_ACT_ENVIRONMENT = false;
+    const spend = deferred<ModelUsage>();
+    const getModelUsage = vi.fn((_tenant: string, _month?: string, _options?: ReadOptions) => spend.promise);
+    const api = stubApi({ getModelUsage, getRoutines: vi.fn(async (tenant: string) => routinesOf(tenant)) });
+    let drawn: ReadonlyMap<string, ShopReading> = new Map();
+    let landedWithPausedPage = false;
+    function Probe({ paused }: { paused: boolean }) {
+      drawn = useShopReadings(api, ["t1"], paused).byTenant;
+      // Inside the commit that draws the paused page, after the hook's own layout effect: the answer comes the moment the page is drawn,
+      // and its promise is heard before React's cleanup of the run, which waits for a task of its own.
+      useLayoutEffect(() => {
+        if (!paused) return;
+        landedWithPausedPage = true;
+        spend.resolve(usageOf("t1", 777));
+      }, [paused]);
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    try {
+      root.render(<Probe paused={false} />);
+      await vi.waitFor(() => expect(getModelUsage).toHaveBeenCalledTimes(1));
+      root.render(<Probe paused />);
+      await vi.waitFor(() => expect(landedWithPausedPage).toBe(true));
+      // Time for the answer to be heard, for the run to end, and for anything drawn from it to be drawn.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(drawn.get("t1")?.usage.status ?? "pending").toBe("pending");
+    } finally {
+      root.unmount();
+      environment.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+    }
+  });
+
   it("asks a shop whose state could not be read again on its own, and only that shop", async () => {
     vi.useFakeTimers();
     const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
@@ -673,6 +712,65 @@ describe("each shop's spend and routines, read a few at a time", () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     await settle(REREAD_MS * 2);
     expect(getModelUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts nothing while the tab is hidden, not even its first round, and starts that round when the tab is seen", async () => {
+    vi.useFakeTimers();
+    const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
+    const getRoutines = vi.fn(async (tenant: string) => routinesOf(tenant));
+    const api = stubApi({ getModelUsage, getRoutines });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const { result } = renderHook(() => useShopReadings(api, ["t1", "t2"], false));
+    // The shops came in after the operator had switched away: neither timer starts a round for a tab that is not in view, and nor does
+    // the page's first one.
+    await settle(REREAD_MS * 2);
+    expect(getModelUsage).not.toHaveBeenCalled();
+    expect(getRoutines).not.toHaveBeenCalled();
+    expect(result.current.byTenant.size).toBe(0);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(getModelUsage.mock.calls.map(([tenant]) => tenant)).toEqual(["t1", "t2"]);
+    expect(result.current.byTenant.get("t1")).toMatchObject({ usage: { status: "ok" }, routines: { status: "ok" } });
+    // Seen once, started once: coming into view again starts nothing more.
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(getModelUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps what a first round that had to wait for the tab was to read: everything, when the browser came back while the tab was hidden", async () => {
+    vi.useFakeTimers();
+    const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
+    const api = stubApi({ getModelUsage, getRoutines: vi.fn(async (tenant: string) => routinesOf(tenant)) });
+    const { rerender } = renderHook(({ paused }) => useShopReadings(api, ["t1"], paused), { initialProps: { paused: false } });
+    await settle();
+    expect(getModelUsage).toHaveBeenCalledTimes(1);
+    // Offline, and the tab is put away: back online, the round to come reads everything, as it does for a tab in view, even though
+    // what was read is only seconds old.
+    rerender({ paused: true });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    rerender({ paused: false });
+    await settle(1000);
+    expect(getModelUsage).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(getModelUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops listening for the tab to be seen when the page goes", () => {
+    vi.useFakeTimers();
+    const api = stubApi({ getModelUsage: vi.fn(async (tenant: string) => usageOf(tenant)), getRoutines: vi.fn(async (tenant: string) => routinesOf(tenant)) });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const added = vi.spyOn(document, "addEventListener");
+    const removed = vi.spyOn(document, "removeEventListener");
+    const seenBy = (spy: typeof added) => spy.mock.calls.filter(([type]) => type === "visibilitychange").map(([, listener]) => listener);
+    const { unmount } = renderHook(() => useShopReadings(api, ["t1"], false));
+    expect(seenBy(added)).toHaveLength(1);
+    expect(seenBy(removed)).toHaveLength(0);
+    unmount();
+    // The very listener that was added is the one taken away.
+    expect(seenBy(removed)).toEqual(seenBy(added));
   });
 
   it("reads a shop again that comes back on screen after a minute or more, and not one that comes back sooner", async () => {
