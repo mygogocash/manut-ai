@@ -13,11 +13,18 @@ const SRC = join(__dirname, "..");
 const FACES_CSS = parseCss(readFileSync(join(SRC, "..", "..", "..", "packages", "faces", "src", "faces.css"), "utf8"));
 const MOTION_FILE = "theme/motion.css";
 
-const files = (readdirSync(SRC, { recursive: true }) as string[])
-  .filter((f) => f.endsWith(".css"))
-  .map((f) => f.split("\\").join("/"))
-  .sort();
-const sheets = new Map(files.map((f) => [f, parseCss(readFileSync(join(SRC, f), "utf8"))]));
+/** The kit's controls (packages/ui-kit/controls.css, item 321) are drawn in the desktop with its motion.css, so they keep
+ *  the rule as one of its own stylesheets do, read under this name. */
+const KIT_CONTROLS = "@manut/ui-kit/controls.css";
+const PATHS = new Map<string, string>([
+  ...(readdirSync(SRC, { recursive: true }) as string[])
+    .filter((f) => f.endsWith(".css"))
+    .map((f) => f.split("\\").join("/"))
+    .map((f): [string, string] => [f, join(SRC, f)]),
+  [KIT_CONTROLS, join(SRC, "..", "..", "..", "packages", "ui-kit", "controls.css")],
+]);
+const files = [...PATHS.keys()].sort();
+const sheets = new Map(files.map((f) => [f, parseCss(readFileSync(PATHS.get(f)!, "utf8"))]));
 const MOTION = sheets.get(MOTION_FILE)!;
 
 /** The named moves' keyframes (motion.css's own), and which of them may loop: only work in progress loops. */
@@ -183,13 +190,14 @@ describe("every stylesheet moves only by the Motion board", () => {
   it("reads all of them", () => {
     expect(files.length).toBeGreaterThan(50);
     expect(files).toContain(MOTION_FILE);
+    expect(files).toContain(KIT_CONTROLS);
     expect(NAMED).toEqual(new Set(["rise", "pop", "grow", "shim", "pulse", "roll6", "spin", "leave"]));
     expect([...FACE_MOVES].sort()).toEqual(["mf-cheer-l", "mf-cheer-r", "mf-type", "mf-wave"]);
   });
 
   for (const file of files.filter((f) => f !== MOTION_FILE)) {
     it(file, () => {
-      const problems = problemsIn(file, readFileSync(join(SRC, file), "utf8"));
+      const problems = problemsIn(file, readFileSync(PATHS.get(file)!, "utf8"));
       expect(problems, problems.join("\n")).toEqual([]);
     });
   }
