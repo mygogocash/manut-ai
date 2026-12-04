@@ -1730,8 +1730,8 @@ async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: 
 /// started from, and the files each side changed since. Runs the person's own `git`, read-only (git_moved.rs); null when
 /// there is nothing to say. `show` are the paths whose two diffs are wanted.
 #[tauri::command]
-async fn session_main_moved(cwd: String, base: Option<String>, show: Option<Vec<String>>) -> Result<Option<git_moved::MainMoved>, String> {
-    tauri::async_runtime::spawn_blocking(move || git_moved::main_moved(std::path::Path::new(&cwd), base.as_deref(), &show.unwrap_or_default()))
+async fn session_main_moved(cwd: String, base: Option<String>, branch: Option<String>, show: Option<Vec<String>>) -> Result<Option<git_moved::MainMoved>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_moved::main_moved_for(std::path::Path::new(&cwd), base.as_deref(), branch.as_deref(), &show.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }

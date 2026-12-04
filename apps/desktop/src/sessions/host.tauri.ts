@@ -437,9 +437,9 @@ export class TauriHost implements SessionHost, BuddyHost {
     // with the commits a push would send (item 120)
     return savedKeys(await invoke<unknown>("lane_diff", { worktree, history: true }));
   }
-  async mainMoved(cwd: string, o: { base?: string | null; show?: string[] } = {}) {
+  async mainMoved(cwd: string, o: { base?: string | null; branch?: string | null; show?: string[] } = {}) {
     const { invoke } = await this.core();
-    return readView(await invoke<unknown>("session_main_moved", { cwd, base: o.base ?? null, show: o.show ?? [] }));
+    return readView(await invoke<unknown>("session_main_moved", { cwd, base: o.base ?? null, branch: o.branch ?? null, show: o.show ?? [] }));
   }
   async projectIcon(cwd: string) {
     const { invoke } = await this.core();

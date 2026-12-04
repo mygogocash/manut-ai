@@ -1554,8 +1554,8 @@ export class MockHost implements SessionHost, BuddyHost {
     // nor what a commit would save: a commit or a push asks
     return null;
   }
-  async mainMoved(cwd: string, o: { base?: string | null; show?: string[] } = {}) {
-    this.log({ op: "main.moved", cwd, show: o.show ?? [], ...(o.base ? { base: o.base } : {}) });
+  async mainMoved(cwd: string, o: { base?: string | null; branch?: string | null; show?: string[] } = {}) {
+    this.log({ op: "main.moved", cwd, show: o.show ?? [], ...(o.base ? { base: o.base } : {}), ...(o.branch ? { branch: o.branch } : {}) });
     // a lane's folder is a worktree of the developer's repository: the base moved there as it did for the developer
     const v = (this.g.__manutMoved ?? { [MOCK_MOVED_ROOT]: MOCK_MOVED })[this.repoOf(cwd)];
     if (!v) return null;
@@ -1563,7 +1563,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const both = (o.show ?? []).flatMap((p) => v.both.filter((b) => b.path === p));
     // as the shell reads it: the branch the folder has checked out now (a lane's own in its folder), against the branch the
     // page names as the base, else the answer's own
-    const branch = this.g.__manutBranches?.[cwd] || v.branch;
+    const branch = o.branch || this.g.__manutBranches?.[cwd] || v.branch;
     return { ...v, branch, base: o.base || v.base, both };
   }
   /** As the shell answers: the address e2e gave for the folder, else none. */

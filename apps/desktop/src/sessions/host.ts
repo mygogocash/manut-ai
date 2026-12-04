@@ -279,8 +279,9 @@ export interface SessionHost extends HistoryHost {
   /** The main branch moving while Kit worked (src/code/moved.ts): what the person's own `git` says of `cwd`, read-only
    *  (src-tauri/src/git_moved.rs): its branch, the branch it started from, and the files each side changed since. `show`
    *  are the paths whose two diffs are wanted; `base` names the branch it started from (none: `origin/HEAD`'s, else
-   *  `main`, else `master`). null when there is nothing to say: not a repository, a detached HEAD, no git, the base itself. */
-  mainMoved(cwd: string, o?: { base?: string | null; show?: string[] }): Promise<GitView | null>;
+   *  `main`, else `master`); `branch` names the lane's branch (none: the one the folder has checked out), read from its own commits
+   *  when the folder is on another. null when there is nothing to say: not a repository, a detached HEAD, no git, the base itself. */
+  mainMoved(cwd: string, o?: { base?: string | null; branch?: string | null; show?: string[] }): Promise<GitView | null>;
   /** What really changed in the lane's own folder `worktree` since the lane started, from git (the Diff beside the lane): each file
    *  with its state and text, bounded. null when this host cannot read a folder; rejects for a folder the app did not make. */
   laneDiff(worktree: string): Promise<LaneFolder | null>;

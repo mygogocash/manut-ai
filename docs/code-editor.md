@@ -3024,8 +3024,13 @@ path both sides changed, with keys masked as every CLI answer in `tasks.rs` is.
   git merges that by itself.
 - **On the lane's row.** Each lane reads git in its own folder, where its branch is checked out, for its own `base`, and shows
   the note under its line. A lane's folder is a worktree of the developer's repository, so the base it reads is the same
-  branch the developer's folder sees. The shell answers for the checked-out branch only, so an answer about another branch is
-  not this lane's and shows nothing: a lane whose folder has left its branch (the row says so) has no note.
+  branch the developer's folder sees. The page names the lane's branch (`branch` beside `base`, item 253): when the folder is
+  on it, the shell reads it with its work tree as above; when the folder has left it (Kit switched it, the row says so), the
+  shell reads that branch from its own commits alone, since the staging area and work tree are another branch's, and counts no
+  file git does not track yet. A branch that is not there is no lane and shows nothing.
+- **The blobs compared (item 253).** A file both sides changed whose content is the same on both sides now (the very same
+  change, or deleted on both) needs neither change, so it is not counted: git diffs the base's tip against the lane's side
+  and the paths it does not list are the answer's `same`. A file git does not track yet has no blob and stays counted.
 - **Under the dial.** The developer's folder keeps the note under Kit's dial for the project, read for the default base, while
   Kit works in it: a session with no folder of its own (not a repository, an older shell, git refusing, a terminal), or no
   session yet. It stands down while every session of the project works in a lane's folder of its own, since Kit then changes
@@ -3585,11 +3590,9 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   as a lane's does where the shell cannot read). The chat's events give a file's total as the sum of its edits, not git's net.
 - A lane after a restart keeps its branch and its folder, but what its events showed (its test runs, Reverted) is of the run
   before and starts again.
-- The main-moved note for a lane whose folder has left its branch (Kit switched it): the shell reads only the branch the folder
-  has checked out, so such a lane shows no note, and the row says it works on another branch now. Reading a named branch is
-  Rust (`session_main_moved` would take a `branch` beside `base`).
 - The main branch moving: the merge's result shown by the app as a diff after Kit merges (today Kit is asked to show it, and
-  asked not to push), and a file both sides changed in the very same way is still counted as needing both changes.
+  asked not to push). A lane whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted
+  work and untracked files are not in that note.
 - What keeps running, inside an open session: the list is on the Code page, for the project Kit's panel shows, and an
   open session does not show its own commands. Also: Windows has no reader, so the page draws nothing there; a command
   that left its parent for good (a daemon) is no longer found; a long-lived `sh -c` that an agent keeps for its own use
