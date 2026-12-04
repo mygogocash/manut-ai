@@ -220,7 +220,9 @@ export function ShortcutsPage() {
       const what = takeKeysFocus();
       if (!what) return;
       if (what === "list") {
-        document.querySelector('[data-testid="keyboard-head"]')?.scrollIntoView?.({ block: "start" });
+        // The window's title bar names the page, so the page draws no head of its own (window.css), and a head that is not drawn
+        // cannot be scrolled to. The head is the page's first line, so the page's scroller goes back to its start, which is the same place.
+        document.querySelector('[data-testid="shortcuts-page"]')?.closest<HTMLElement>(".st-body")?.scrollTo?.({ top: 0 });
         return;
       }
       const row = document.querySelector<HTMLElement>(`[data-testid="keys-${what}"]`);
