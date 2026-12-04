@@ -105,7 +105,12 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);
   if (!isValidElement(node)) return [];
   const el = node as ReactElement<Record<string, unknown>>;
-  if (typeof el.type === "object" && "type" in el.type) return drawn((el.type as { type: (props: unknown) => ReactNode }).type(el.props));
+  if (typeof el.type === "object" && "type" in el.type) {
+    const inner = (el.type as { type: (props: unknown) => ReactNode }).type;
+    // Every kit button is drawn inside one memo component that holds the `useId` of its reason (packages/ui-kit, `Reasoned`). It is
+    // passed over to the button in its children, as a Fragment is, since a hook cannot be called outside a render.
+    return drawn(inner.name === "Reasoned" ? (el.props.children as ReactNode) : inner(el.props));
+  }
   if (typeof el.type === "function") return drawn((el.type as (props: unknown) => ReactNode)(el.props));
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
