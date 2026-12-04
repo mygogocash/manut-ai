@@ -281,6 +281,11 @@ export type MacView =
       /// The Mac unpaired this phone.
       readonly forgotten: boolean;
       readonly chats: readonly ChatRow[] | null;
+      /// The Mac has answered `list` on the link that is up, with the app in view (item 330). `chats` is no proof of it: a drop
+      /// keeps the list for the greyed view, and time out of view leaves it unrefreshed, so a list can be on the page that the Mac
+      /// has not confirmed since. False from the moment a link opens or the app leaves view until the next answer, and while no
+      /// link is up. A page that says nothing needs the person must go by this, not by `chats`.
+      readonly listed: boolean;
       readonly open: OpenChat | null;
       /// The chat on screen is no longer on the machine (`no_chat`): its kept copy was dropped and the person is back at the
       /// list, which says so until the next chat is opened.
@@ -532,7 +537,7 @@ export class MacRemote {
   }
 
   #fresh(): Paired {
-    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, open: null, chatGone: false, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
+    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, listed: false, open: null, chatGone: false, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
   }
 
   /// How this phone is woken: the iPhone app's APNs where the app gives it (item 241), otherwise the browser's Web Push;
@@ -717,7 +722,8 @@ export class MacRemote {
       this.#link = null;
       this.#down(end.why);
     };
-    this.#paired((v) => ({ ...v, link: "live", down: null, cleared: false, forgotten: false, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } }));
+    // Live, with whatever list the greyed view held until the Mac answers this link's `list`: `listed` says which it is.
+    this.#paired((v) => ({ ...v, link: "live", down: null, cleared: false, forgotten: false, listed: false, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } }));
     this.#confirmed();
     await this.#refresh();
     if (this.#link === link) await this.#syncNotify();
@@ -782,6 +788,7 @@ export class MacRemote {
         link: "down",
         down: why,
         forgotten,
+        listed: false,
         operation: { busy: false, note: null, confirm: null },
         open: open ? { ...open, asks: new Map([...open.asks].map(([id, a]) => [id, { ...a, busy: null, confirm: null }])), stopping: false } : null,
       };
@@ -830,6 +837,7 @@ export class MacRemote {
       this.#clearPreviews(true);
       if (this.#listTimer !== null) this.#backend.timers.clear(this.#listTimer);
       this.#listTimer = null;
+      this.#paired((v) => ({ ...v, listed: false }));
       return;
     }
     this.#checkClear();
@@ -877,8 +885,9 @@ export class MacRemote {
     const answer = await this.#ask({ t: "list" });
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
-      // A chat nothing of is held yet is drawn from its row, so it follows the list.
-      this.#paired((v) => { const next = { ...v, chats }; return { ...next, open: this.#frontOf(next) }; });
+      // A chat nothing of is held yet is drawn from its row, so it follows the list. Out of view nothing keeps the list
+      // current, so an answer that comes then is the new list but not yet a confirmed one: the read on coming back is.
+      this.#paired((v) => { const next = { ...v, chats, listed: this.#visible }; return { ...next, open: this.#frontOf(next) }; });
       this.#showActivity(chats);
     }
     if (this.#link && this.#view.phase === "paired" && this.#visible) {

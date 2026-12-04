@@ -26,6 +26,8 @@ interface Mac {
   link?: Link;
   down?: string | null;
   chats?: ChatRow[] | null;
+  /** The Mac has answered `list` on the link that is up; by default it has, when there is a live link and a list. */
+  listed?: boolean;
   forgotten?: boolean;
   cleared?: boolean;
 }
@@ -39,6 +41,7 @@ function viewOf(mac: Mac): MacView {
     cleared: mac.cleared ?? false,
     forgotten: mac.forgotten ?? false,
     chats: mac.chats === undefined ? [] : mac.chats,
+    listed: mac.listed ?? ((mac.link ?? "live") === "live" && mac.chats !== null),
     open: null,
     chatGone: false,
     forgetting: false,
@@ -68,10 +71,10 @@ const manut = (machines: Machines, over: { now?: number; settled?: boolean; go?:
   );
   return { go, ...view };
 };
-const needs = (machines: Machines) => {
+const needs = (machines: Machines, over: { settled?: boolean } = {}) => {
   const chats: PhoneChat[] = chatsOf(machines);
   const go = vi.fn();
-  const view = render(<NeedsPage s={s} words={f} machines={machines} chats={chats} multi={machines.entries.length > 1} now={NOW} go={go} />);
+  const view = render(<NeedsPage s={s} words={f} machines={machines} chats={chats} multi={machines.entries.length > 1} settled={over.settled ?? true} now={NOW} go={go} />);
   return { go, ...view };
 };
 
@@ -126,6 +129,13 @@ describe("Manut's page", () => {
       expect(screen.queryByText(f["phone.allClear"])).toBeNull();
       unmount();
     }
+  });
+
+  it("says nothing of how many wait, never 'all clear', while a Mac's link is back but its list is still the old one, and draws that list as the greyed view does", () => {
+    manut(machinesOf([{ chats: [row("c1", "done", 30, "Old news")], listed: false }]), { settled: false });
+    expect(hello()).toBeNull();
+    expect(screen.queryByText(f["phone.allClear"])).toBeNull();
+    expect(titles()).toEqual(["Old news"]);
   });
 
   it("says nothing of 'all clear' with one Mac live and another away", () => {
@@ -257,6 +267,26 @@ describe("Needs you", () => {
 
   it("does not say all clear with one Mac connected and another away", () => {
     needs(machinesOf([{ id: "a", chats: [row("c1", "done", 5)] }, { id: "b", link: "down", down: "lost", chats: [] }]));
+    expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
+    expect(screen.getByTestId("phone-note-down")).toBeTruthy();
+  });
+
+  it("does not say all clear from the list a Mac kept through a drop or while the app was out of view, only loading lines until the Mac has answered on the link that is up", () => {
+    needs(machinesOf([{ chats: [row("c1", "done", 30)], listed: false }]), { settled: false });
+    expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
+    expect(screen.queryByTestId("phone-needs-list")).toBeNull();
+    expect(document.querySelector(".k-skels")).not.toBeNull();
+  });
+
+  it("still lists what waits in the old list while it is read again, and shows no loading lines over a list that has something to say", () => {
+    needs(machinesOf([{ chats: [row("c1", "needs_you", 5, "Waiting")], listed: false }]), { settled: false });
+    expect(titles()).toEqual(["Waiting"]);
+    expect(document.querySelector(".k-skels")).toBeNull();
+  });
+
+  it("shows no loading lines over a Mac that will not say soon, only its note", () => {
+    needs(machinesOf([{ link: "down", down: "lost", chats: [] }]), { settled: true });
+    expect(document.querySelector(".k-skels")).toBeNull();
     expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
     expect(screen.getByTestId("phone-note-down")).toBeTruthy();
   });

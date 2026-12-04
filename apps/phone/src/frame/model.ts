@@ -38,24 +38,27 @@ export function chatsOf(machines: Pick<Machines, "entries">): PhoneChat[] {
   return all.toSorted((a, b) => b.row.updatedAt - a.row.updatedAt);
 }
 
-/** Whether every paired Mac that is on its way has said which chats it has, so the app can choose where to open. A Mac that
- *  is down, cleared or forgotten will not say it soon, and is not waited for. */
+/** Whether every paired Mac that is on its way has said which chats it has, on the link that is up (the shared client's
+ *  `listed`: the list a Mac held before a drop, or while the app was out of view, is not its word now), so the app can choose
+ *  where to open and tell a list being read from one that is empty. A Mac that is down, cleared or forgotten will not say it
+ *  soon, and is not waited for. */
 export function listsSettled(machines: Pick<Machines, "entries">): boolean {
   return machines.entries.every(({ remote }) => {
     const view = remote.view;
     if (view.phase !== "paired") return view.phase !== "checking";
-    return view.chats !== null || view.link === "down" || view.cleared || view.forgotten;
+    return view.listed || view.link === "down" || view.cleared || view.forgotten;
   });
 }
 
-/** Whether the app may say that nothing needs the person: every Mac is connected and has said which chats it has, and none of
- *  them waits. A Mac that cannot be asked may be holding an approval, so while one is away, being reached, cleared or
- *  forgotten, a page says only that (its note), never "all clear" over a list it cannot vouch for. */
+/** Whether the app may say that nothing needs the person: every Mac is connected and has said which chats it has on that
+ *  link (`listed`, not merely holds a list: one kept through a drop or out of view may lack an approval that came since), and
+ *  none of them waits. A Mac that cannot be asked may be holding an approval, so while one is away, being reached, being
+ *  read, cleared or forgotten, a page says only what it knows (its note), never "all clear" over a list it cannot vouch for. */
 export function allClear(machines: Pick<Machines, "entries">, chats: readonly PhoneChat[]): boolean {
   if (chats.some((c) => c.row.state === "needs_you")) return false;
   return machines.entries.every(({ remote }) => {
     const view = remote.view;
-    return view.phase === "paired" && view.link === "live" && view.chats !== null && !view.forgotten;
+    return view.phase === "paired" && view.link === "live" && view.listed && !view.forgotten;
   });
 }
 

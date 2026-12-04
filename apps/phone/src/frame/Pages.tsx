@@ -159,12 +159,14 @@ export function ManutPage({ s, words, machines, chats, multi, settled, now, go }
   );
 }
 
-export function NeedsPage({ s, words, machines, chats, multi, now, go }: {
+export function NeedsPage({ s, words, machines, chats, multi, settled, now, go }: {
   s: AppStrings;
   words: FrameWords;
   machines: Machines;
   chats: readonly PhoneChat[];
   multi: boolean;
+  /** Every Mac has said which chats it has on the link that is up (model.ts `listsSettled`). */
+  settled: boolean;
   now: number;
   go: (page: Page, again?: boolean) => void;
 }) {
@@ -176,11 +178,15 @@ export function NeedsPage({ s, words, machines, chats, multi, now, go }: {
         <MacNotes s={s} words={words} machines={machines} multi={multi} go={go} />
         {waiting.length === 0 ? (
           // Said as it appears, so a person who opened the page by its count hears that it emptied. Not said at all over a
-          // Mac that cannot be asked: its note above says what is known.
-          clear && (
+          // Mac that cannot be asked: its note above says what is known. While a connected Mac's list is being read again
+          // (back from a drop, or from out of view, with the old list still held) the loading lines stand where it would be,
+          // not a page with nothing on it.
+          clear ? (
             <div role="status" data-testid="phone-needs-empty">
               <EmptyState face={<MemberFace member="manut" size={64} />} title={words["phone.allClear"]} line={words["phone.allClearBody"]} level={2} />
             </div>
+          ) : settled ? null : (
+            <Skeleton label={s.mac.loadingChats} lines={["100%", "100%"]} />
           )
         ) : (
           <ul className="pf-cards" data-testid="phone-needs-list">

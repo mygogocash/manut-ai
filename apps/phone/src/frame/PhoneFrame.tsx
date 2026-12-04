@@ -226,7 +226,7 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
       <div className="pf-scroll" />
     );
   } else if (page.kind === "needs") {
-    content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} now={now} go={go} />;
+    content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled || patient} now={now} go={go} />;
   } else if (page.kind === "more") {
     content = <MorePage s={s} machines={machines} backend={backend} practice={practice} now={clock} />;
   } else if (page.kind === "new") {

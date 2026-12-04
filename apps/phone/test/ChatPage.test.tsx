@@ -72,6 +72,7 @@ function viewOf(over: Record<string, unknown> = {}): MacView {
     cleared: false,
     forgotten: false,
     chats: [],
+    listed: true,
     open: openChat(),
     chatGone: false,
     forgetting: false,

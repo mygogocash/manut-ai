@@ -39,6 +39,9 @@ const paired = (over: Partial<Paired> = {}): Paired => ({
   cleared: false,
   forgotten: false,
   chats: [],
+  // Listed unless a test says otherwise: a live link with a list on it, as the shared client leaves it once the Mac has
+  // answered (`over.link` and `over.chats` are read here, since the spread below has not run yet).
+  listed: (over.link ?? "live") === "live" && over.chats !== null,
   open: null,
   chatGone: false,
   forgetting: false,
@@ -132,6 +135,11 @@ describe("when the app may choose where to open", () => {
     expect(listsSettled(machines({ phase: "checking" }))).toBe(false);
     expect(listsSettled(machines({ phase: "unavailable" }))).toBe(true);
   });
+
+  it("waits for a live Mac's answer on its new link, though it still holds the list from before", () => {
+    expect(listsSettled(machines(paired({ chats: [], listed: false })))).toBe(false);
+    expect(listsSettled(machines(paired({ chats: [], listed: true })))).toBe(true);
+  });
 });
 
 describe("when the app may say nothing needs the person", () => {
@@ -154,6 +162,15 @@ describe("when the app may say nothing needs the person", () => {
     expect(allClear(machines(paired({ chats: [], link: "down", down: "lost" })), none)).toBe(false);
     expect(allClear(machines(paired({ chats: [], cleared: true, link: "down" })), none)).toBe(false);
     expect(allClear(machines(paired({ chats: [], forgotten: true })), none)).toBe(false);
+  });
+
+  it("is not on a list the Mac has not confirmed on the link that is up: back on a live link, or back in view, with the old list still shown", () => {
+    // A Mac that was down or out of view keeps its list for the greyed view; an approval may have come since.
+    expect(allClear(machines(paired({ chats: [], listed: false })), none)).toBe(false);
+    expect(allClear(machines(paired({ chats: [row("a", "done", 1)], listed: false })), [chat("mac1", row("a", "done", 1))])).toBe(false);
+    expect(allClear(machines(paired({ chats: [], listed: true })), none)).toBe(true);
+    // one Mac's list that is old is enough
+    expect(allClear(machines(paired({ chats: [] }), paired({ chats: [], listed: false })), none)).toBe(false);
   });
 
   it("is not while any one Mac of several is away", () => {
