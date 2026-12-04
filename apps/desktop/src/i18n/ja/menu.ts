@@ -4,15 +4,12 @@ export const menu: Record<keyof typeof en, string> = {
   // the side menu and its pages (src/sidebar/Sidebar.tsx, src/pages/*Page.tsx): the design canvas's menu rows,
   // Recent, and each page's empty state
   "menu.label": "メインメニュー",
-  "menu.home": "Manut AI ホーム",
-  "menu.new": "新規作成",
   "menu.needs": "対応が必要",
   "menu.team": "チーム",
   "menu.code": "コード",
   "menu.artifacts": "成果物",
   "menu.customize": "カスタマイズ",
   "menu.history": "履歴",
-  "menu.recent": "最近",
   "menu.budget": "{cap} のうち {spent}",
   "menu.budgetAria": "今月の AI 予算: {cap} のうち {spent}",
   "menu.plans": "コーディングツールのプラン",
@@ -20,4 +17,34 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.working": "作業中",
   // the lanes listed in Recent's place while the code mode is open (item 167a): each project's list, for a screen reader
   "menu.lanesIn": "{project} のレーン",
+  // the chat-first sidebar (item 323): the five links, More and its entries (more.md "Open More"; Machines is named as
+  // Settings names its page, which keeps the word in English in every language)
+  "menu.newChat": "新しいチャット",
+  "menu.manut": "Manut",
+  "menu.myTeam": "マイチーム",
+  "menu.more": "その他",
+  "menu.activity": "アクティビティ",
+  "menu.automations": "自動化",
+  "menu.machines": "Machines",
+  // the chats, by the day of their last message (chat.md "Rename, pin, share or delete a chat"), and what a row's dot says
+  // to a screen reader, since its colour is not the only signal
+  "menu.day.today": "今日",
+  "menu.day.yesterday": "昨日",
+  "menu.day.week": "今週",
+  "menu.day.earlier": "それ以前",
+  "menu.dotWorking": "チームのメンバーが作業中",
+  "menu.dotWaits": "あなたの対応待ち",
+  "menu.chatsLoading": "チャットを読み込んでいます",
+  "menu.noChats": "チャットはまだありません。「新しいチャット」で始められます。",
+  "menu.moreChats": "ほかのチャット",
+  "menu.showMore": "さらに {n} 件表示",
+  // the workspace's name at the top of the sidebar, which opens the switcher (account.md "Switch workspace")
+  "menu.wsLabel": "ワークスペース: {name}",
+  "menu.wsNew": "新しいワークスペース…",
+  // the person's name at the foot, which opens the account menu (account.md "The Settings window")
+  "menu.account": "アカウント",
+  "menu.accountLabel": "アカウント: {name}",
+  "menu.help": "ヘルプ",
+  "menu.signOut": "サインアウト…",
+  "menu.report": "問題を報告…",
 };

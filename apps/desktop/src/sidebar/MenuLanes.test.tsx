@@ -13,7 +13,7 @@ import type { LaneGroup } from "./laneGroups";
 import { laneOrder } from "../code/Lanes";
 import { MenuLanesView, type MenuLanesProps } from "./MenuLanes";
 import { SideMenu, type RecentItem } from "./Sidebar";
-import type { MenuRow } from "./menu";
+import type { SideRow } from "./menu";
 import type { RowMarks } from "./rows";
 
 afterEach(() => setLang("en"));
@@ -63,7 +63,7 @@ function groups(m: RowMarks = marks): LaneGroup[] {
 const props = (over: Partial<MenuLanesProps> = {}): MenuLanesProps => ({ groups: groups(), open: "s3", onOpen: vi.fn(), marks, ...over });
 const recent: RecentItem[] = [{ key: "kami:t1", title: "Late parcels", open: vi.fn(), rowKey: "thread:kami:t1" }];
 
-function menu(current: MenuRow | null, lanes: MenuLanesProps | undefined = props(), working: RecentItem[] = []) {
+function menu(current: SideRow | null, lanes: MenuLanesProps | undefined = props(), working: RecentItem[] = []) {
   return renderToString(<SideMenu current={current} needs={1} recent={recent} working={working} settings={false} onRow={vi.fn()} onSearch={vi.fn()} onAccount={vi.fn()} lanes={lanes} />);
 }
 
@@ -77,7 +77,7 @@ describe("lanes in the side menu", () => {
     expect(code).toContain('data-testid="menu-lanes"');
     expect(code).not.toContain('data-testid="menu-recent"');
     expect(code).not.toContain('data-testid="menu-working"');
-    for (const row of ["new", "needs", "team", "artifacts", "customize", "history", null] as const) {
+    for (const row of ["new", "manut", "needs", "team", "more", null] as const) {
       const html = menu(row);
       expect(html, String(row)).toContain('data-testid="menu-recent"');
       expect(html, String(row)).not.toContain('data-testid="menu-lanes"');
