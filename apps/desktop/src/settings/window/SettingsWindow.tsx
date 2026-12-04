@@ -18,8 +18,8 @@ const FOCUSABLE =
  *  has to leave that first Esc to it. */
 const OPEN_POPOVER = ".ui-pop:not([data-leaving])";
 
-/** The person's name in the sidebar: the button that opens Settings, and where the keyboard goes back to. The sidebar's own tests
- *  and the browser specs find it by this id, so it is the one stable hook for it. */
+/** The person's name in the sidebar: the button of the account menu, whose first item opens Settings (item 323), and where the
+ *  keyboard goes back to. The sidebar's own tests and the browser specs find it by this id, so it is the one stable hook for it. */
 export const NAME_SELECTOR = '[data-testid="nav-settings"]';
 
 /** The elements of `box` the Tab key can reach, in order, leaving out the ones that are not drawn. */
