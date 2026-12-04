@@ -36,6 +36,7 @@ import { getHost } from "../sessions/host";
 import { workDir } from "./laneBranch";
 import { openFolderInEditor, useEditorChoice } from "./editor";
 import { getSessions, useSessions, type AgentLive } from "../sessions/sessions";
+import { effortTitle } from "../chat/box/effort";
 import type { SessionsState } from "../sessions/sessionTypes";
 import { pickTitle } from "../sessions/titles";
 import { askText, getStore, selectAsks, useStore, type AppState } from "../state/store";
@@ -89,6 +90,8 @@ export interface LaneRow {
   agent: string;
   /** The agent's id, which its mark is drawn by (item 122). */
   agentId?: string;
+  /** The reasoning level the agent runs at (the dial's level, item 252), as the agent named it; none when it has no effort control. */
+  effort?: string;
   branch: LaneBranchTag | null;
   status: LaneStatus;
   /** How many tests the last run passed, when it passed and counted them: the Checked tag says it ("Checked: 14 tests passed"). */
@@ -128,11 +131,11 @@ export interface LaneRow {
 }
 
 export interface LaneRowInput {
-  rec: Pick<SessionRec, "id" | "agent" | "cwd" | "status"> & Partial<Pick<SessionRec, "title" | "modelTitle" | "agentTitle" | "promptTitle" | "error" | "lane" | "linkId" | "startedAt" | "job" | "helperOf">>;
+  rec: Pick<SessionRec, "id" | "agent" | "cwd" | "status"> & Partial<Pick<SessionRec, "title" | "modelTitle" | "agentTitle" | "promptTitle" | "error" | "effort" | "lane" | "linkId" | "startedAt" | "job" | "helperOf">>;
   agent: string;
   /** A helper lane's lead's title, as its row names it (item 102h). */
   leadTitle?: string;
-  live?: Pick<AgentLive, "branch">;
+  live?: Pick<AgentLive, "branch"> & Partial<Pick<AgentLive, "effort">>;
   lane: LaneRecord;
   /** How many files the lane's chat changed (`changedFiles`), which the line of a Checked lane says ("Edited 3 files and ran 14 tests").
    *  Read only for a lane whose last run passed; none counts as no file. */
@@ -187,6 +190,8 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     title: pickTitle(rec, folderName(rec.cwd)).title,
     agent: i.agent,
     agentId: rec.agent,
+    // what the agent reported it runs at, else what the person picked before (the composer's chip reads them in this order)
+    ...((i.live?.effort ?? rec.effort) ? { effort: i.live?.effort ?? rec.effort } : {}),
     branch,
     status,
     ...(passed !== undefined ? { passed } : {}),
@@ -340,6 +345,8 @@ export interface LanesProps {
   onOpen: (id: string) => void;
   /** The pull request on a lane's row was pressed: Tasks opens on it. Without it the chip is shown and does nothing. */
   onPull?: (pull: LanePull, id: string) => void;
+  /** "Ask Kit to fix it" on a row whose pull request has failing checks (item 252). Without it the link is not drawn. */
+  onFix?: (row: LaneRow) => void;
   /** New lane: opens the + menu's Chat with Kit choice for this project. Without it the band has no link, and none draws no band. */
   onNew?: () => void;
   /** The key that opens the + menu New lane opens (item 167d), as the person set it: in New lane's tooltip, and drawn beside it while the
@@ -499,7 +506,7 @@ export function branchTitle(b: LaneBranchTag): string {
   }
 }
 
-function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, mark, board = false }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; place: RowPlace; mark: RowMark | undefined; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
+function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, place, mark, board = false }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
   // one mark a lane (laneMark.ts): the tag is the kit's, with the state's words and its tone, and only the working one moves
   const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);
   const line = row.status === "failed" ? row.error : row.line ? t(row.line.key, row.line.vars) : "";
@@ -528,6 +535,12 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
         <span className="mut who">
           {row.agentId && <AgentMark agent={row.agentId} size={16} />}
           {t("lane.who", { agent: row.agent })}
+          {row.effort && (
+            <span className="lane-effort" data-testid="lane-effort">
+              {" · "}
+              {effortTitle(row.effort)}
+            </span>
+          )}
         </span>
         {row.branch && (
           <span className="tag mono" title={branchTitle(row.branch)} data-testid="lane-branch" data-kind={row.branch.kind}>
@@ -558,6 +571,27 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
             {t("lane.pr", { n: row.pull.number, state: t(row.pull.state === "draft" ? "tasks.st.draft" : "tasks.st.open") })}
           </button>
           {row.pull.source === "github" && <RequestStackChip repo={row.pull.repo} number={row.pull.number} />}
+          {/* a failing check is for Kit to look at, in words the owner can send: the effort it will work at is named beside it */}
+          {onFix && row.pull.checks && row.pull.checks.failed > 0 && (
+            <>
+              {" "}
+              <button type="button" className="lk" title={t("lane.fixTip")} onClick={() => onFix(row)} data-testid="lane-fix">
+                {t("lane.fix")}
+              </button>
+              {row.effort && (
+                <span className="mut" data-testid="lane-fix-effort">
+                  {" · "}
+                  {effortTitle(row.effort)}
+                </span>
+              )}
+            </>
+          )}
+        </p>
+      )}
+      {/* sessions run on the developer's own sign-in, so a turn in progress draws nothing from the AI budget */}
+      {row.status === "working" && (
+        <p className="mut lline" data-testid="lane-plan">
+          {t("lane.free")}
         </p>
       )}
       {place === "settled" && settledWhy(mark) && (
@@ -716,7 +750,7 @@ function awayWord(mark: RowMark | undefined, now: number): string {
 }
 
 
-export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, view = "list", onView, removed }: LanesProps) {
+export function LanesView({ rows, now, onOpen, onPull, onFix, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, view = "list", onView, removed }: LanesProps) {
   if (rows.length === 0 && !onNew) return machines ?? null;
   // pinned on top, in the order pinned, then the rest, then the settled ones, small and quiet. Snoozed and archived lanes are put
   // away: a line under the list counts them and opens them. A lane that asks something is never put away (rows.ts `placeOf`).
@@ -736,7 +770,7 @@ export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, bac
   // a helper lane is drawn indented under its lead's row while that row is listed here (item 102h); one whose lead is not is a row
   const helpers = helperGroups(shown.map((x) => x.r));
   const isShown = (id: string) => !jobs.skip.has(id) && !helpers.under.has(id);
-  const one = (r: LaneRow, place: RowPlace) => <LaneItem key={r.id} row={r} now={now} onOpen={onOpen} onPull={onPull} backOpen={backOpen === r.id} onBack={onBack} below={below} place={place} mark={marks[laneKey(r)]} board={view === "board"} />;
+  const one = (r: LaneRow, place: RowPlace) => <LaneItem key={r.id} row={r} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen === r.id} onBack={onBack} below={below} place={place} mark={marks[laneKey(r)]} board={view === "board"} />;
   const item = (r: LaneRow, place: RowPlace) => {
     const mine = helpers.of.get(r.id);
     if (!mine) return one(r, place);
