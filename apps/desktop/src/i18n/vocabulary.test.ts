@@ -1,5 +1,5 @@
 // One vocabulary and plain errors (item 308, docs/decisions/308-one-vocabulary.md). A person who already uses ChatGPT
-// for work meets four everyday nouns: chat, team member, job and Buddy. This scans the English dictionary of every
+// for work meets four everyday nouns: chat, team member, job and Manut. This scans the English dictionary of every
 // everyday area for the words those four replaced, and for the words of the machinery behind an error, so a later
 // string cannot bring them back. The developer areas (Code, terminals, Settings > Developer, Under the hood) keep their
 // exact words and are not in the list.
@@ -61,7 +61,7 @@ describe("the everyday English words (item 308)", () => {
     for (const key of Object.keys(DEVELOPER_KEYS)) expect(key in en, key).toBe(true);
   });
 
-  it("tells Buddy's and a team member's offline state as what happened, then what to do", () => {
+  it("tells Manut's and a team member's offline state as what happened, then what to do", () => {
     expect(en["ask.offline"]).toBe("{bot} can't be reached. Check your internet, then try again.");
     expect(en["mode.offline"]).toBe("Offline. Check your internet, then try again.");
     expect(en["mode.signedOut"]).toContain("Sign in again");

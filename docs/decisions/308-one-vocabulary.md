@@ -6,10 +6,10 @@ The everyday screens use four nouns. Everything else is retired from them.
 
 | Say | For | Never on an everyday screen | Where the old word stays |
 | --- | --- | --- | --- |
-| chat | a conversation with Buddy or with a team member | thread, conversation, session | Code's lanes and terminals; `./thread` is the typed command's own name |
+| chat | a conversation with Manut or with a team member | thread, conversation, session | Code's lanes and terminals; `./thread` is the typed command's own name |
 | team member | an AI member of the team | bot, agent, teammate | Code and Settings > Agents say agent; Under the hood says what it runs |
 | job | work a team member does | task for a person's work, run | Plans and Tasks keep their own names |
-| Buddy | the AI that answers first and hands work on | assistant, operator | |
+| Manut | the AI that answers first and hands work on | assistant, operator | |
 
 *Lane*, *terminal*, *session* and *agent* stay only on Code and under Under the hood.
 

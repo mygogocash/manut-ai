@@ -110,6 +110,21 @@ describe("i18n", () => {
     }
   });
 
+  it("names the assistant Manut in every language, never Buddy, and speaks no Thai with a polite particle (item 320)", () => {
+    // The owner's call of 4 Dec 2026 (docs/design/redesign/README.md, "Voice"): Manut is the one name a person reads. The key
+    // prefixes `buddy.` and `reach.buddy.` are identifiers and stay, so only the words are checked, in any case and next to any
+    // script (a word boundary would not hold beside a Korean or Japanese particle).
+    for (const l of LANGS) for (const k of keys) expect(DICT[l][k], `${l} ${k}`).not.toMatch(/buddy/i);
+    // The Thai dictionary is item 334's; this holds its rule for any Thai that reaches a dictionary before then: Manut's own
+    // voice has no ค่ะ, คะ or ครับ (a shop's replies to its customers are the shop's, and are not in a dictionary). A particle
+    // ends a word, so one followed by another Thai letter (คะแนน, "score") is a word of its own. The informal spelling คับ is left out on
+    // purpose: it is also the word for "tight", which a line about fit may need.
+    for (const l of LANGS) for (const k of keys) expect(DICT[l][k], `${l} ${k}`).not.toMatch(/(ค่ะ|คะ|ครับ)(?![฀-๿])/);
+    // and the brand is in Latin letters in every language: each language names Manut as "Manut" where it names it at all
+    expect(DICT.en["history.emptyText"]).toBe("Chats with Manut and the team show here, newest first.");
+    for (const l of LANGS) expect(DICT[l]["history.emptyText"], l).toContain("Manut");
+  });
+
   it("the terminal's contrast hints promise 4.5:1 for text colours and say dim text can stay below it", () => {
     for (const l of LANGS) {
       for (const k of ["term.contrastAutoHint", "term.contrastHighHint"] as Key[]) {
