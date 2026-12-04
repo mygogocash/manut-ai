@@ -278,14 +278,12 @@ impl Held {
                             // the ordinal the page acknowledges once it has handled this end, and takes its notice by
                             e["chat_seq"] = json!(n);
                             self.ends.push_back((n, e.clone()));
-                            while self.ends.len() > UNACKED_ENDS {
-                                self.ends.pop_front();
-                            }
                             let notice = Notice { outcome: s(&e, "outcome"), error: s(&e, "error"), text: std::mem::take(&mut self.said) };
                             self.notices.push_back((n, notice));
                             while self.notices.len() > NOTICES {
                                 self.notices.pop_front();
                             }
+                            self.trim_ends();
                         }
                         _ => {}
                     }
@@ -317,6 +315,24 @@ impl Held {
                 }
             }
         }
+    }
+
+    /// Keep the two kinds of turn end under their own limits: the newest [`UNACKED_ENDS`] no page acknowledged, and every end
+    /// whose notice still waits (at most [`NOTICES`]). One limit must not evict what the other keeps, or a reload past the
+    /// record's bound would never learn the ordinal of an acknowledged end whose notice no page took.
+    fn trim_ends(&mut self) {
+        let waiting: Vec<u64> = self.notices.iter().map(|(n, _)| *n).collect();
+        let acked = self.acked;
+        self.ends.retain(|(n, _)| *n > acked || waiting.contains(n));
+        let mut unacked = self.ends.iter().filter(|(n, _)| *n > acked).count();
+        self.ends.retain(|(n, _)| {
+            if *n > acked && unacked > UNACKED_ENDS {
+                unacked -= 1;
+                false
+            } else {
+                true
+            }
+        });
     }
 
     fn replay(&self, id: u32, pending: &[String]) -> Vec<Event> {
@@ -834,6 +850,30 @@ mod tests {
     }
 
     #[test]
+    fn past_the_bound_newer_unacknowledged_ends_do_not_evict_an_acknowledged_end_whose_notice_waits() {
+        let (p, _seen, mut sink) = page(1);
+        let mut end = |said: &str| {
+            sink(ChatOut::Event(ev("turn.start", json!({}))));
+            sink(line(said));
+            sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        };
+        end("a");
+        end("b");
+        let first = events(&adopt(&p, &[]));
+        let ends: Vec<u64> = first.iter().filter(|e| s(e, "event") == "turn.end").map(seq_of).collect();
+        // the page acknowledged A and took B's notice without acknowledging B, then went; seven more turns end meanwhile
+        p.ack(ends[0]).unwrap();
+        assert!(p.take_notice(ends[1]).is_some());
+        p.detach();
+        for _ in 0..UNACKED_ENDS - 1 {
+            end("more");
+        }
+        let back = events(&adopt(&p, &[]));
+        let offered: Vec<u64> = back.iter().filter(|e| s(e, "event") == "turn.end" && e["notice"] == true).map(seq_of).collect();
+        assert!(offered.contains(&ends[0]), "A's notice was lost: {back:?}");
+    }
+
+    #[test]
     fn a_turn_with_nothing_said_has_an_empty_notice_and_only_the_newest_notices_wait() {
         let (p, seen, mut sink) = page(CHAT_RECORD);
         p.detach();
@@ -889,11 +929,13 @@ mod tests {
         assert_eq!(taken.outcome, "done");
         assert!(!taken.text.is_empty());
         assert_eq!(c.notice(id, end).unwrap(), None);
+        c.ack(id, end).unwrap();
 
         // a turn that starts and ends while no page is open: the Mac is kept awake for it all the same
         c.detach_pages();
         send("fill 2", "local-2");
-        assert!(wait_for(|| edges.lock().unwrap().len() == 4, 10), "{:?}", edges.lock().unwrap());
+        // the busy edge can come before the recorder has stored the end, so wait for the end too, or the adopt may find no notice
+        assert!(wait_for(|| edges.lock().unwrap().len() == 4 && c.unacked_ends(id) == 1, 10), "{:?}", edges.lock().unwrap());
         assert_eq!(*edges.lock().unwrap(), [true, false, true, false]);
         assert_eq!(c.turns.busy(), 0);
         let back: Arc<Mutex<Vec<Event>>> = Arc::default();
