@@ -120,7 +120,9 @@ just before `ui.css`. They draw only with these tokens, motion.css's moves and t
 Settings (`src/settings`) is one centred window over the app, as the design system's SettingsWindow draws it (item 326),
 not a page of the main column. `window/SettingsWindow.tsx` is the frame: a dialog that takes the keyboard, keeps Tab inside,
 closes on Esc (one layer at a time: a field, a question or a popover that is open takes it first), on its ✕ and on a press
-outside, and gives the keyboard back to the person's name in the sidebar. The store still holds `ui.view === "settings"`
+outside, and gives the keyboard back to the person's name in the sidebar (the account menu's button, whose first item opens
+Settings since item 323; `settingsFromMenu` in `e2e/start.ts` is that way in for the browser specs, and the e2e helpers that go
+somewhere through the side menu close the window first, as it stands over the menu). The store still holds `ui.view === "settings"`
 and `App.tsx` draws the view behind the window from `ui.back`, so every link that opens a page works as before.
 
 The window is a list of pages beside one reading column, the page's name over it, text 696 wide at most, groups under grey
