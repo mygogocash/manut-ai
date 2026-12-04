@@ -419,9 +419,11 @@ const ADMIN_METHODS = new Set([
   // in the body (run) or the query (drafts).
   "POST /v1/admin/workers/run", "GET /v1/admin/workers/drafts",
   // The people around a shop (people.ts), on the owner's word: read them, invite a helper (a link to copy; nothing is
-  // sent), revoke an invite, remove a helper, and set or clear cover. The tenant travels in the query or the body.
+  // sent), revoke an invite, remove a helper, set or clear cover, turn a helper's grant on or off and sign one of a helper's
+  // devices out (item 237k). The tenant travels in the query or the body.
   "GET /v1/admin/people", "POST /v1/admin/people/invites", "POST /v1/admin/people/invites/revoke",
   "POST /v1/admin/people/remove", "POST /v1/admin/people/away", "POST /v1/admin/people/away/clear",
+  "POST /v1/admin/people/grants", "POST /v1/admin/people/devices/sign-out",
   // Several shops (shops.ts): link the account a code names to a shop as its owner, and unlink it. The tenant and the
   // code travel in the body.
   "POST /v1/admin/shops/owner", "POST /v1/admin/shops/owner/unlink",

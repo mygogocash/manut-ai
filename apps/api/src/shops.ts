@@ -28,6 +28,7 @@ import {
   callerOf,
   hasExactly,
   isShopSession,
+  deviceKindOf,
   openHelperSession,
   openOwnerSession,
   ownerActor,
@@ -186,7 +187,7 @@ async function openShop(request: Request, env: PeopleEnv, person: SignedInPerson
   const asOwner = await openOwnerSession(env, person, shop.tenant);
   if (asOwner === null) return json({ error: "shops_unavailable" }, 503);
   if (asOwner !== "not_the_owner") return json({ shop: named, role: "owner", ...asOwner });
-  const asHelper = await openHelperSession(env, person, shop.tenant);
+  const asHelper = await openHelperSession(env, person, shop.tenant, deviceKindOf(request));
   if (asHelper === null) return json({ error: "shops_unavailable" }, 503);
   if (asHelper !== "not_a_helper") return json({ shop: named, role: "helper", ...asHelper });
   return notFound();
