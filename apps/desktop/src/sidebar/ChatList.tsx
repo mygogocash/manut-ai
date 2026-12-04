@@ -10,7 +10,9 @@
 // row that can be deleted opens the one removal question, as Delete… in its menu does.
 //
 // Hundreds of chats are drawn fifty at a time: the list draws more when its end scrolls into view, and a "Show more" button at the
-// end does the same for the keyboard, handing the focus to the first chat it draws.
+// end does the same for the keyboard, handing the focus to the first chat it draws. The chats put away as Done for now are in the
+// fifty too, after the days: a chat settles by itself after a few quiet days, so they are most of a shop's list once it has been
+// used a while, and drawing them whole would mount every one of them at the first paint.
 //
 // The pinned chats are put in order by hand (item 258, pinnedDrag.ts): one is dragged onto another pinned chat and takes its place,
 // or moved one place with Alt+Up and Alt+Down while it has the focus. Only a pinned chat moves and only a pinned chat takes a move.
@@ -184,21 +186,24 @@ function Group({ id, words, rows, select, offline, className, testId, arriving, 
   );
 }
 
-/** The parts of the list, in the order they are drawn: what the keyboard's selection moves through, and what the groups show. */
+/** The parts of the list, in the order they are drawn: what the keyboard's selection moves through, and what the groups show.
+ *  `limit` counts the chats drawn under the pinned and the working rows (which are few, and put there by the person or by a turn
+ *  that runs): the days' first, then the settled group's. The settled are the long tail of a shop used for a while, since a chat
+ *  settles by itself after 3 quiet days, so they are paged on the same budget and never mounted whole. */
 export function chatGroups(recent: readonly RecentItem[], working: readonly RecentItem[], nowMs: number, limit: number) {
   const pinned = recent.filter((r) => r.place === "pinned");
   const settled = recent.filter((r) => r.place === "settled");
   const normal = recent.filter((r) => !r.place);
   const shown = normal.slice(0, limit);
-  const all = shown.length === normal.length;
   const days = byChatDay(
     shown.map((r) => ({ r, ts: r.ts ?? nowMs / 1000 })),
     nowMs,
   ).map((d) => ({ day: d.day, rows: d.rows.map((x) => x.r) }));
-  // the quiet group sits after every day, so it shows once the days are all drawn
-  const quiet = all ? settled : [];
+  // the quiet group sits after every day, so it starts once the days are all drawn and takes what the days leave of the page
+  const quiet = settled.slice(0, Math.max(0, limit - normal.length));
   // `next`: the chat the next page begins with, which takes the focus when the page is drawn from "Show more" (ChatList)
-  return { pinned, working: [...working], days, settled: quiet, more: normal.length - shown.length, next: normal[shown.length]?.key ?? null, order: [...pinned, ...working, ...days.flatMap((d) => d.rows), ...quiet] };
+  const next = (normal[shown.length] ?? settled[quiet.length])?.key ?? null;
+  return { pinned, working: [...working], days, settled: quiet, more: normal.length - shown.length + settled.length - quiet.length, next, order: [...pinned, ...working, ...days.flatMap((d) => d.rows), ...quiet] };
 }
 
 export interface ChatListProps {
@@ -266,6 +271,8 @@ export function ChatList({ recent, working, loading = false, offline = false, no
       {g.days.map((d) => (
         <Group key={d.day} id={`menu-day-${d.day}-h`} words={t(DAY_WORDS[d.day])} rows={d.rows} select={select} offline={offline} testId={`menu-day-${d.day}`} arriving={arriving} />
       ))}
+      {g.settled.length > 0 && <Group id="menu-settled-h" words={t("row.settle")} rows={g.settled} select={select} offline={offline} className="sb-settled" testId="menu-settled" arriving={arriving} />}
+      {/* last: what it draws is the days' next chats, or the settled group's, which comes after them */}
       {more && (
         <ul className="sb-recent" aria-label={t("menu.moreChats")}>
           <li ref={end} className="sb-more-li">
@@ -275,7 +282,6 @@ export function ChatList({ recent, working, loading = false, offline = false, no
           </li>
         </ul>
       )}
-      {g.settled.length > 0 && <Group id="menu-settled-h" words={t("row.settle")} rows={g.settled} select={select} offline={offline} className="sb-settled" testId="menu-settled" />}
     </>
   );
 }
