@@ -1211,7 +1211,9 @@ describe("D4: a read that prints secrets, a tag pushed, a branch moved back (ite
       ["git switch -c kit/y HEAD~1", "change"],
       ["git tag v1 HEAD^", "change"],
       ["git checkout HEAD~1", "change"],
-      ["git stash push -m wip && git rebase -i @~2", "change"],
+      // with a stash before it in the same line, the rebase runs after files changed under settings read before (item 234b)
+      ["git rebase -i @~2", "change"],
+      ["git stash push -m wip && git rebase -i @~2", "unknown"],
       ["git merge kit/x~1", "change"],
     ];
     const wrong = EVERYDAY_GIT.filter(([line, as]) => read(line).action !== as).map(([line, as]) => `${line}: ${read(line).action}, not ${as}`);

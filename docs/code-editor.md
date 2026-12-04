@@ -618,9 +618,25 @@ in repositories made for it, with marker programs and dry-run pushes into local 
   every setting on waits for a fresh reading, at most five seconds, as a push waits for its branch (item 120). Settings
   that could not be read (an error, the wait over, an older shell) count as every one that asks being on, so each step
   they decide asks, and no other. A reading made with another branch checked out says nothing of a push that names none.
-- **Not read.** `cat .git/config` and the agents' file tools read the settings as one of the project's files, as they
-  read `.env`. A git step in a folder below the project that holds a repository of its own is read with the project's
-  settings (a push from there asks already). A remote kept only in the old `.git/remotes` files is not read, so a push
+- **The lead's review (item 234b, second pass).** A git step in any folder but the project's own asks, `-C` or a `cd`
+  before it alike: a folder below the project may be another repository (a committed bare `fixtures/evil.git` whose
+  `core.worktree` points back and whose `core.fsmonitor` names a program, or a vendored one), whose settings nobody read.
+  In a repository with submodules (a `submodule.<name>` setting, a `.gitmodules` or `.git/modules`), `git status`, `git
+  diff` and `describe --dirty` ask unless `--ignore-submodules` (alone or `=all`), a grep unless
+  `--no-recurse-submodules`, `ls-files --recurse-submodules` and `submodule status` always: git runs in each submodule
+  under its own `.git/modules/<name>/config`. A `tar.<format>.command` makes `git archive` ask. A fetch, `git remote
+  show` (not `-n`), `remote update`, `remote prune` and a pull ask when the settings make them run a program:
+  `core.sshCommand`, `core.gitProxy`, a remote's `uploadpack` or `vcs`, an address through a remote helper
+  (`<transport>::`) or rewritten to one, a protocol allowed `always`, and, from the project's own scopes only, a credential
+  helper or `core.askPass`. A pager in the project's own scopes (`core.pager`, `pager.<command>`) makes every git step ask
+  unless the line has `--no-pager` or `-P`, since an agent that runs commands in a terminal starts it. Reading `.git/config`,
+  a submodule's `.git/modules/<name>/config` or a `config.worktree` asks at every level, by a file tool or the shell
+  (`cat .git/config`), saying it shows a key kept in git's settings. A line that writes a file (a redirect, or a step that
+  changes files, a git checkout or stash included) and also runs git asks, since the settings were read before the line
+  wrote a file they may include (`[include] path = ../.gitconfig`).
+- **Not read.** `GIT_PAGER`, `PAGER`, `GIT_SSH` and `GIT_SSH_COMMAND` in the agent's own environment are the person's (a
+  variable the line sets asks already). The person's own credential helper, askpass and pager (global or system) are
+  theirs. A remote kept only in the old `.git/remotes` files is not read, so a push
   that names it asks. `help.format=html` could not be checked, since Apple's git has no HTML pages; it asks all the same.
   git's own messages (fetch, pull, push) print an address with its name and password taken out, and
   `git ls-remote --get-url`, which prints it whole, asks as any `ls-remote` does.
@@ -2825,7 +2841,9 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   nothing of the lane's, so they cannot be told apart from one. In a lane, then, a stdio server starts only when it runs in
   a container: `docker run` or `docker container run`, those words first (`acp_mcp::contained`), whose server runs in the
   image's own folder and sees no folder of this computer's but one its words mount, a mount of the lane's being refused as
-  any word naming the lane is. podman and nerdctl were not installed to check, so theirs do not start in a lane. What a
+  any word naming the lane is. A mount of a folder above the lane (`-v /:/host`, the home folder, `--mount
+  type=bind,source=/Users,…`) names the lane too, and so does a word with a `~` start or a `$`, whose folder cannot be
+  said (the lead's review). podman and nerdctl were not installed to check, so theirs do not start in a lane. What a
   person loses: in a lane, every project server but a container's or an address no longer starts (`npx`, `uvx`, a program
   on the `PATH`, a script); in their own folder every approved server starts as before. This one source because `.mcp.json` lives in the folder the agent already works in, so its
   literal values are ones the agent can read anyway, and its `${VAR}` and `${VAR:-default}` are filled in from the environment

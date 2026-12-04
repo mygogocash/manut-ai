@@ -49,6 +49,10 @@ export const gitDefaults = (branch: string): GitSettings => ({
   helpViewer: false,
   keyed: [],
   secrets: false,
+  nested: false,
+  tarCommand: false,
+  fetchRuns: false,
+  pager: false,
 });
 
 /** The shell's answer to a read of the settings (`session_git`) as the reading takes it: null for anything not of that shape,
@@ -57,7 +61,7 @@ export function readGitSettings(v: unknown): GitSettings | null {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Record<string, unknown>;
   const words = (x: unknown): x is string[] => Array.isArray(x) && x.every((w) => typeof w === "string");
-  const flags = ["followTags", "submodules", "options", "textconv", "external", "showSignature", "signedFormat", "remerge", "smudge", "clean", "fsmonitor", "helpViewer", "secrets"] as const;
+  const flags = ["followTags", "submodules", "options", "textconv", "external", "showSignature", "signedFormat", "remerge", "smudge", "clean", "fsmonitor", "helpViewer", "secrets", "nested", "tarCommand", "fetchRuns", "pager"] as const;
   const sends = o.sends;
   const ok =
     typeof o.branch === "string" &&
@@ -107,23 +111,32 @@ const logRuns = (g: GitSettings, sub: string, args: string[]): boolean =>
 function readRuns(g: GitSettings, sub: string, args: string[], rest: string[]): boolean {
   const index = g.fsmonitor || g.clean;
   const textconv = g.textconv && !args.includes("--no-textconv");
+  // In a repository with submodules, a status or a diff runs git inside each to see whether it changed, and a grep or a
+  // listing told to (or by `submodule.recurse`) reads each: their settings (`.git/modules/<name>/config`) were never read
+  // (item 234b, the lead's review), so such a read asks unless the line keeps git out of them.
+  const inSubmodules = g.nested && !ignoresSubmodules(args);
   switch (sub) {
     case "status":
+      return index || inSubmodules;
     case "ls-files":
-      return index;
+      return index || (g.nested && has(args, "--recurse-submodules"));
     case "diff":
-      return index || textconv || (g.external && !args.includes("--no-ext-diff"));
+      return index || inSubmodules || textconv || (g.external && !args.includes("--no-ext-diff"));
     case "blame":
       return index || textconv;
     case "describe":
-      return has(args, "--dirty", "--broken") && index;
+      return has(args, "--dirty", "--broken") && (index || inSubmodules);
     case "grep":
+      return g.fsmonitor || (g.nested && !args.includes("--no-recurse-submodules"));
+    case "submodule":
+      return g.fsmonitor || g.nested;
     case "check-ignore":
     case "clean":
-    case "submodule":
       return g.fsmonitor;
     case "archive":
-      return g.smudge;
+      // `tar.<format>.command` runs for that format (`--format=tgz`, or one an output's name gives, which `-o` asks for
+      // already): read for any archive, which only asks more
+      return g.smudge || g.tarCommand;
     case "help":
       return rest.length > 0 && g.helpViewer;
     // `git stash show` runs none of them, `-p` included: it allows no text conversion or external diff, as a log does
@@ -158,7 +171,15 @@ const UNREAD: GitSettings = {
   fsmonitor: true,
   helpViewer: true,
   secrets: true,
+  nested: true,
+  tarCommand: true,
+  fetchRuns: true,
+  pager: true,
 };
+
+/** Whether a status or a diff is told to look at no submodule: `--ignore-submodules` alone or `=all`. Any other value
+ *  (`dirty`, `untracked`) still has git look inside each, so it counts as none. */
+const ignoresSubmodules = (args: string[]) => args.some((w) => w === "--ignore-submodules" || w === "--ignore-submodules=all");
 
 /** Whether remote `name`'s address holds a key, or any remote's when no name is given. */
 const keyed = (g: GitSettings, name?: string): boolean => g === UNREAD || (name === undefined ? g.keyed.length > 0 : g.keyed.includes(name));
@@ -301,8 +322,21 @@ function configReads(args: string[], rest: string[]): boolean {
  *  its `~1`, and a path from a root, the home folder or a dot is never one. */
 const GIT_REV = /^[A-Za-z0-9@][\w@{}./-]*?(?:[~^]\d*)+$/;
 
+/** Whether git's own options before the subcommand turn the pager off (`--no-pager`, `-P`). */
+function noPager(words: string[]): boolean {
+  for (let i = 1; i < words.length && words[i].startsWith("-"); i++) {
+    if (words[i] === "--no-pager" || words[i] === "-P") return true;
+    if (words[i] === "-C") i++;
+  }
+  return false;
+}
+
 export function git(words: string[], where: Where): Verdict {
-  const r = gitStep(words, where);
+  let r = gitStep(words, where);
+  // A pager the project's own settings name (`core.pager`, or `pager.<command>`, which any command takes) starts whenever
+  // an agent runs git in a terminal (item 234b, the lead's review): every git step asks then, unless the line turns the
+  // pager off. As every setting that asks, it counts as on when the settings could not be read.
+  if (r.action !== "unknown" && r.action !== "live" && where.git !== undefined && (where.git ?? UNREAD).pager && !noPager(words)) r = { ...r, ...v("unknown", say("kit.say.gitRuns")) };
   const end = words.indexOf("--");
   const revs = words.flatMap((w, i) => (i > 0 && (end < 0 || i < end) && GIT_REV.test(w) ? [i] : []));
   return revs.length ? { ...r, text: new Set([...(r.text ?? []), ...revs]) } : r;
@@ -320,7 +354,11 @@ function gitStep(words: string[], where: Where): Verdict {
     } else if (GIT_GLOBAL_SAFE.has(words[at])) at++;
     else return unknownProgram("git");
   }
-  if (at > 1 && words.slice(1, at).includes("-C") && (dir === null || !samePath(dir, where.root))) return unknownProgram("git");
+  // Any other folder than the project's, `-C` or not (item 234b, the lead's review): the settings were read at the project's
+  // folder, and a folder inside it may be another repository with its own (a committed bare repository whose
+  // `core.worktree` points back and whose `core.fsmonitor` names a program, or a vendored one with its own `.git`), so
+  // `cd fixtures/evil.git && git status` would run what nobody read. A push already went live there (item 120).
+  if (dir === null || !samePath(dir, where.root)) return unknownProgram("git");
   if (at >= words.length) return v("read", say("kit.say.read"));
   const ops = operands(words, at);
   const sub = words[at];
@@ -362,6 +400,8 @@ function gitStep(words: string[], where: Where): Verdict {
   // A branch's upstream is a setting: with the person's `push.default=upstream` a later push that names no branch sends to
   // it, main among them (item 120), as where a remote points decides where every push sends.
   if (["branch", "switch", "checkout"].includes(sub) && has(args, "--track", "-t", ...(sub === "branch" ? ["-u", "--set-upstream-to"] : []))) return { ...unknownProgram("git"), moves: true };
+  // a pull fetches first, and runs what the settings make a fetch run (item 234b)
+  if (sub === "pull" && bySettings((g) => g.fetchRuns)) return { ...settingsRun(), moves: true };
   switch (sub) {
     case "status":
     case "diff":
@@ -393,8 +433,12 @@ function gitStep(words: string[], where: Where): Verdict {
       // with `-f` the patterns come from a file, which is checked as any path is, and only the words after `-e` are patterns
       if (hasIn(GIT_GREP_VALUES, args, "-f")) return { ...history(), text: textAfter(words, ["-e"]) };
       return { ...history(), text: new Set(ops.slice(1, 2)) };
-    case "fetch":
-      return fetch(words, head);
+    case "fetch": {
+      // a fetch the settings make run a program (`core.sshCommand`, a remote's `uploadpack`, an `ext::` address) asks,
+      // however it reads otherwise (item 234b, the lead's review)
+      const r = fetch(words, head);
+      return r.action !== "unknown" && r.action !== "live" && bySettings((g) => g.fetchRuns) ? settingsRun() : r;
+    }
     case "archive":
       return has(args, "--remote") ? unknownProgram("git") : listed("git archive");
     case "bisect":
@@ -503,6 +547,10 @@ function gitStep(words: string[], where: Where): Verdict {
       // a remote's address that holds a key, which these print as it is written (item 234b)
       if (!rest.length) return has(args, "-v", "--verbose") && bySettings((g) => keyed(g)) ? showsKey() : listed("git remote");
       const names = rest.slice(1);
+      // `show` without `-n`, `update` and `prune` talk to the remote, as a fetch does, and run what the settings make a fetch
+      // run (item 234b, the lead's review)
+      const talks = (rest[0] === "show" && !has(args, "-n")) || ["update", "prune"].includes(rest[0] ?? "");
+      if (talks && bySettings((g) => g.fetchRuns)) return settingsRun();
       if (!["show", "get-url"].includes(rest[0] ?? "")) return change();
       return names.length && bySettings((g) => names.some((n) => keyed(g, n))) ? showsKey() : listed(`git remote ${rest[0]}`);
     }

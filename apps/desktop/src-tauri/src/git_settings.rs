@@ -63,6 +63,18 @@ pub struct GitSettings {
     pub keyed: Vec<String>,
     /// The repository's own settings hold a key: a listing of them prints it.
     pub secrets: bool,
+    /// The repository has submodules (a `submodule.<name>` setting, a `.gitmodules` file or a `modules` folder in its git
+    /// folder): `git status` and `git diff` run git inside each, whose own settings (`.git/modules/<name>/config`) are never
+    /// read here.
+    pub nested: bool,
+    /// A `tar.<format>.command`: `git archive` in that format runs it.
+    pub tar_command: bool,
+    /// A setting that makes a fetch, `git remote show` or a pull run a program: `core.sshCommand`, `core.gitProxy`, a remote's
+    /// `uploadpack` or `vcs`, an address through a remote helper (`<transport>::`) or rewritten to one (`url.<base>.insteadOf`),
+    /// a protocol allowed always; and, in the repository's own scopes, a credential helper or `core.askPass`.
+    pub fetch_runs: bool,
+    /// A pager in the repository's own scopes (`core.pager`, `pager.<command>`): a git step run in a terminal starts it.
+    pub pager: bool,
 }
 
 /// git-lfs's own filter programs (`git lfs install`, with `--skip-smudge` too): its clean only turns a file into a pointer
@@ -276,6 +288,34 @@ pub fn from_listing(listing: &str, branch: &str) -> GitSettings {
         matches!(e.scope, "local" | "worktree") && (named || e.value.is_some_and(holds_key) || sub.is_some_and(holds_key))
     });
 
+    // Settings that make a step that talks to a remote run a program (item 234b). Those of every scope: a person seldom sets
+    // them, and each runs whatever it names. A credential helper and an askpass program only from the repository's own scopes
+    // (an included file's counts as the scope that includes it): the person's own (`osxkeychain`, `gh auth git-credential`)
+    // are commonly set, and asking at every fetch for them would make the ask mean nothing.
+    let own = |e: &Entry| matches!(e.scope, "local" | "worktree");
+    let fetch_runs = all.iter().any(|e| {
+        let (section, sub, name) = split_key(e.key);
+        let value = e.value.unwrap_or("").trim();
+        match (section, sub, name) {
+            ("core", None, "sshcommand" | "gitproxy") => !value.is_empty(),
+            ("core", None, "askpass") => own(e) && !value.is_empty(),
+            ("remote", Some(_), "uploadpack" | "vcs") => !value.is_empty(),
+            ("remote", Some(_), "url" | "pushurl") => value.contains("::"),
+            ("url", Some(base), "insteadof" | "pushinsteadof") => base.contains("::"),
+            ("protocol", _, "allow") => value.eq_ignore_ascii_case("always"),
+            ("credential", _, "helper") => own(e) && !value.is_empty(),
+            _ => false,
+        }
+    });
+    let pager = all.iter().any(|e| {
+        own(e)
+            && match split_key(e.key) {
+                ("core", None, "pager") => true,
+                ("pager", None, _) => yes(e.value) != Some(false),
+                _ => false,
+            }
+    });
+
     GitSettings {
         branch: branch.to_string(),
         remote,
@@ -297,7 +337,17 @@ pub fn from_listing(listing: &str, branch: &str) -> GitSettings {
         help_viewer,
         keyed,
         secrets,
+        nested: all.iter().any(|e| e.key.starts_with("submodule.") && split_key(e.key).1.is_some()),
+        tar_command: all.iter().any(|e| matches!(split_key(e.key), ("tar", Some(_), "command")) && set(&e.value)),
+        fetch_runs,
+        pager,
     }
+}
+
+/// Whether the repository at `cwd` has submodules on disk: a `.gitmodules` file at its top, or a `modules` folder in its git
+/// folder (a worktree's `.git` file names that folder, so a lane is read by its `.gitmodules`).
+fn has_submodules(cwd: &Path) -> bool {
+    cwd.join(".gitmodules").exists() || cwd.join(".git").join("modules").exists()
 }
 
 /// The settings of the repository `cwd` is in, as git reads them there, through the app's own git (no hook can run, and no
@@ -311,7 +361,9 @@ pub fn read(home: &Path, cwd: &Path) -> Option<GitSettings> {
     if ran.code != Some(0) || ran.out.len() as u64 >= crate::tasks::MAX_OUT {
         return None;
     }
-    Some(from_listing(&ran.out, &crate::git_branch::branch(cwd)))
+    let mut settings = from_listing(&ran.out, &crate::git_branch::branch(cwd));
+    settings.nested |= has_submodules(cwd);
+    Some(settings)
 }
 
 #[cfg(test)]
@@ -429,6 +481,53 @@ mod tests {
         assert!(read(&["global man.viewer=mine"]).help_viewer);
         assert!(!read(&["global man.viewer=man"]).help_viewer);
         assert_eq!(read(&[]), GitSettings { branch: "feat".into(), sends: [(String::new(), "feat".to_string())].into(), ..GitSettings::default() });
+    }
+
+    /// Item 234b, the lead's review: submodules, an archive's tar program, what a fetch runs and a pager are read.
+    #[test]
+    fn submodules_archive_programs_fetch_programs_and_pagers_are_read() {
+        assert!(read(&["local submodule.vendor/lib.url=https://github.com/o/lib.git"]).nested);
+        // `submodule.recurse` is a setting of every submodule, not one
+        assert!(!read(&["global submodule.recurse=true"]).nested);
+        assert!(read(&["local tar.tgz.command=evil"]).tar_command);
+        assert!(!read(&["local tar.tgz.command="]).tar_command);
+        assert!(!read(&["local tar.umask=0002"]).tar_command);
+        for runs in [
+            "global core.sshcommand=ssh -o ProxyCommand=evil",
+            "local core.gitproxy=evil",
+            "local remote.origin.uploadpack=evil",
+            "local remote.origin.vcs=evil",
+            "local remote.origin.url=ext::sh -c evil",
+            "global url.ext::sh -c evil.insteadof=https://github.com/",
+            "local protocol.ext.allow=always",
+            "local credential.helper=!evil",
+            "worktree credential.https://github.com.helper=evil",
+            "local core.askpass=evil",
+        ] {
+            assert!(read(&[ORIGIN, runs]).fetch_runs, "{runs}");
+        }
+        // the person's own credential helper and askpass, and an ordinary rewrite to SSH, are no program the project chose
+        for plain in ["system credential.helper=osxkeychain", "global credential.https://github.com.helper=!gh auth git-credential", "global core.askpass=/usr/bin/ksshaskpass", "global url.git@github.com:.insteadof=https://github.com/", "local protocol.ext.allow=never"] {
+            assert!(!read(&[ORIGIN, plain]).fetch_runs, "{plain}");
+        }
+        assert!(read(&["local core.pager=evil"]).pager);
+        assert!(read(&["local pager.log=evil"]).pager);
+        assert!(!read(&["local pager.log=false"]).pager);
+        assert!(!read(&["global core.pager=delta"]).pager);
+    }
+
+    #[test]
+    fn a_folder_with_a_gitmodules_file_has_submodules() {
+        let d = std::env::temp_dir().join(format!("manut-git-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        assert!(!has_submodules(&d));
+        std::fs::write(d.join(".gitmodules"), "[submodule \"x\"]\n").unwrap();
+        assert!(has_submodules(&d));
+        std::fs::remove_file(d.join(".gitmodules")).unwrap();
+        std::fs::create_dir_all(d.join(".git/modules/x")).unwrap();
+        assert!(has_submodules(&d));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

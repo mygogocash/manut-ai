@@ -72,6 +72,15 @@ export interface GitSettings {
   keyed: string[];
   /** The repository's own settings hold a key, which a listing of them prints. */
   secrets: boolean;
+  /** The repository has submodules: `git status` and `git diff` run git inside each, with settings nobody read. */
+  nested: boolean;
+  /** A `tar.<format>.command`: `git archive` in that format runs it. */
+  tarCommand: boolean;
+  /** A setting that makes a fetch, `git remote show` or a pull run a program (`core.sshCommand`, a remote's `uploadpack`, an
+   *  address through a remote helper, the project's own credential helper; `git_settings.rs` lists them). */
+  fetchRuns: boolean;
+  /** A pager in the project's own settings (`core.pager`, `pager.<command>`), which a git step run in a terminal starts. */
+  pager: boolean;
 }
 
 /** What a step does, in words: a dictionary key and its slots. */

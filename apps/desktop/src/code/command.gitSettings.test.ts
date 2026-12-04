@@ -117,6 +117,40 @@ const READS: Row[] = [
   // the viewer or browser the settings name, for a topic only
   ["git help push", { helpViewer: true }, RUNS, "read"],
   ["git help -a", { helpViewer: true }, "read", "read"],
+  // the lead's review: in a repository with submodules, status and diff run git in each, whose settings nobody read
+  ["git status", { nested: true }, RUNS, "read"],
+  ["git status --short", { nested: true }, RUNS, "read"],
+  ["git diff", { nested: true }, RUNS, "read"],
+  ["git describe --dirty", { nested: true }, RUNS, "read"],
+  ["git status --ignore-submodules", { nested: true }, "read", "read"],
+  ["git diff --ignore-submodules=all", { nested: true }, "read", "read"],
+  ["git status --ignore-submodules=dirty", { nested: true }, RUNS, "read"],
+  ["git grep needle", { nested: true }, RUNS, "read"],
+  ["git grep --no-recurse-submodules needle", { nested: true }, "read", "read"],
+  ["git ls-files --recurse-submodules", { nested: true }, RUNS, "read"],
+  ["git ls-files", { nested: true }, "read", "read"],
+  ["git submodule status", { nested: true }, RUNS, "read"],
+  ["git log", { nested: true }, "read", "read"],
+  // a tar program the settings name for an archive's format
+  ["git archive --format=tgz HEAD", { tarCommand: true }, RUNS, "read"],
+  ["git archive HEAD", { tarCommand: true }, RUNS, "read"],
+  // a pager in the project's own settings starts in a terminal, for any git step the line leaves it on for
+  ["git log", { pager: true }, RUNS, "read"],
+  ["git rev-parse HEAD", { pager: true }, RUNS, "read"],
+  ["git --no-pager log", { pager: true }, "read", "read"],
+  ["git -P rev-parse HEAD", { pager: true }, "read", "read"],
+];
+
+/** What the settings make a step that talks to a remote run (the lead's review): `core.sshCommand`, a credential helper of
+ *  the project's own, an `ext::` address. */
+const FETCHES: Row[] = [
+  ["git fetch", { fetchRuns: true }, RUNS, "read"],
+  ["git fetch origin", { fetchRuns: true }, RUNS, "read"],
+  ["git remote show origin", { fetchRuns: true }, RUNS, "read"],
+  ["git remote show -n origin", { fetchRuns: true }, "read", "read"],
+  ["git remote update", { fetchRuns: true }, RUNS, "change"],
+  ["git pull", { fetchRuns: true }, RUNS, "change"],
+  ["git log", { fetchRuns: true }, "read", "read"],
 ];
 
 const KEYS: Row[] = [
@@ -144,6 +178,41 @@ describe("item 234b: git steps read by what the person's git settings make them 
   it("reads a push by what the settings make it send", () => expect(wrong(PUSH)).toEqual([]));
   it("reads a read by the program the settings make it run, or the signature they make it check", () => expect(wrong(READS)).toEqual([]));
   it("reads a read that prints a remote's address that holds a key, or the project's settings that hold one", () => expect(wrong(KEYS)).toEqual([]));
+  it("reads a step that talks to a remote by the program the settings make it run", () => expect(wrong(FETCHES)).toEqual([]));
+
+  it("asks for a git step in any folder but the project's, whose settings were not read (the lead's review)", () => {
+    // a committed bare repository whose `core.worktree` points back and whose `core.fsmonitor` names a program, or a
+    // vendored repository with its own `.git`: git reads that folder's settings, not the project's
+    for (const line of ["cd fixtures/evil.git && git status", "cd vendor/lib && git log", "cd fixtures/evil.git; git diff", "git -C fixtures/evil.git status", "cd src && git status"])
+      for (const git of [undefined, {}]) expect([line, read(line, git)]).toEqual([line, "unknown:kit.say.unknown"]);
+    // the project's own folder, by `cd .` or a path back to it, reads as before
+    for (const line of ["git status", "cd src && cd .. && git status", `git -C ${root} status`]) expect([line, read(line, {})]).toEqual([line, "read"]);
+    // a session whose folder is not the project's own
+    expect(readCommand("git status", { ...at({}), cwd: `${root}/vendor/lib` }).action).toBe("unknown");
+  });
+
+  it("asks for a git step after a write in the same line, read before the write (the lead's review)", () => {
+    // a project file the repository's settings include (`[include] path = ../.gitconfig`) written, then git run under it
+    for (const line of [
+      "echo '[core] fsmonitor=evil' >> .gitconfig && git status",
+      "printf x > .gitconfig; git log",
+      "cp fixtures/cfg .gitconfig && git status",
+      "git checkout other -- .gitconfig && git diff",
+      `echo x > notes.txt && git push origin ${BRANCH}`,
+    ])
+      for (const git of [undefined, {}]) expect([line, read(line, git)]).not.toContain("read");
+    expect(read("echo '[core] fsmonitor=evil' >> .gitconfig && git status", {})).toBe(RUNS);
+    // staging, a commit and a push write no file of the folder; a line with no git step is read as before
+    expect(read("git add -A && git commit -m wip && git status", {})).toBe("change");
+    expect(read("echo x > notes.txt && cat notes.txt", {})).toBe("change");
+    expect(read("git status && git diff", {})).toBe("read");
+  });
+
+  it("asks before a shell read of git's settings file, which can hold a key (the lead's review)", () => {
+    for (const line of ["cat .git/config", "cat < .git/config", "grep url .git/config", "head .git/modules/vendor/config", `cat ${root}/.git/config`])
+      for (const git of [undefined, {}]) expect([line, read(line, git)]).toEqual([line, KEY]);
+    expect(read("cat .git/HEAD", {})).toBe("read");
+  });
 
   it("reads a push to a word that is none of the project's remotes as one nobody has read", () => {
     // git takes such a word for a folder or an address (`../mirror` is another repository on this computer); a property name
@@ -159,7 +228,13 @@ describe("item 234b: git steps read by what the person's git settings make them 
       expect([line, read(line, null)]).toEqual([line, line.startsWith("git push") ? "live" : RUNS]);
     for (const line of ["git remote -v", "git remote get-url origin", "git config remote.origin.url", "git config --local --list", "git config --local --get http.extraheader"])
       expect([line, read(line, null)]).toEqual([line, KEY]);
-    for (const line of ["git rev-parse HEAD", "git shortlog -s", "git remote", "git config user.name", "git help", "git branch --list", "git describe --tags", "git ls-tree HEAD", "git stash show -p"])
-      expect([line, read(line, null)]).toEqual([line, "read"]);
+    // a pager the settings might name starts for any git step, so with the pager turned off no other step asks
+    for (const line of ["git rev-parse HEAD", "git shortlog -s", "git remote", "git config user.name", "git help", "git branch --list", "git describe --tags", "git ls-tree HEAD", "git stash show -p"]) {
+      expect([line, read(line, null)]).toEqual([line, RUNS]);
+      const off = line.replace(/^git /, "git --no-pager ");
+      expect([off, read(off, null)]).toEqual([off, "read"]);
+    }
+    for (const line of ["git fetch", "git remote show origin", "git status --ignore-submodules", "git archive --format=tgz HEAD"])
+      expect([line, read(line.replace(/^git /, "git -P "), null)]).toEqual([line, RUNS]);
   });
 });

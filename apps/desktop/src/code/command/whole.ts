@@ -7,7 +7,7 @@ import { type ReadCommand, type Rule, type Where } from "./types";
 import { lex, type Lexed, type Simple } from "./shell";
 import { classify } from "./classify";
 import { IN_GIT_DIR, OPAQUE_PROGRAMS, RUNTIMES, SAFE_VAR } from "./programs";
-import { guardedPath } from "./protected";
+import { gitConfigFile, guardedPath } from "./protected";
 import { PM_OWN, PM_VALUE } from "./packages";
 
 /** The places a word can name: the word itself; after an option's `=`, or after the `=` of a `name=value` the program
@@ -162,6 +162,13 @@ function readFrom({ cmds, opaque, defines: lexDefines }: Lexed, where: Where, st
   let wipes = false;
   /** A step that changes something names a path in git's own folder, or another whose change always asks. */
   let gitOwn = false;
+  /** A step names git's own settings file, whose remotes' addresses can hold a key (item 234b). */
+  let showsGitConfig = false;
+  /** The commands of the line that write a file, and its git steps (item 234b): git's settings are read before the line
+   *  runs, so a git step after a write in the same line may run under settings nobody read (a project file the
+   *  repository's settings include, written first). */
+  const writers = new Set<Simple>();
+  const gitCmds = new Set<Simple>();
   // A step anywhere in the line that may switch the branch checked out (item 120): a push in the same line is read with no
   // branch, whether it comes after the step or beside it in a pipeline or in the background, where it may run after it.
   const pre = cmds.map((c) => {
@@ -208,6 +215,18 @@ function readFrom({ cmds, opaque, defines: lexDefines }: Lexed, where: Where, st
     if (unknownHere && !absCd && !plain && RANK[verdict.action] < RANK.unknown) verdict = { ...verdict, action: "unknown", say: say("kit.say.opaque"), head: undefined };
     verdicts.push(verdict);
     if (verdict.saves) saves = true;
+    // A file the line writes, by a redirect or a step that changes files, before or beside a git step (item 234b, the lead's
+    // review): `echo '[core] fsmonitor=…' >> .gitconfig && git status` runs the monitor when the repository's settings
+    // include `.gitconfig`. A git step that changes the folder's files counts (a checkout can bring a branch's own
+    // `.gitconfig`). Staging, a commit, a tag, a push and any step that only sends write no file of the folder, so they
+    // count as none.
+    const isGit = programOf(words) === "git";
+    if (isGit) gitCmds.add(c);
+    const changesFiles = RANK[verdict.action] >= RANK.edit && RANK[verdict.action] < RANK.push && !(isGit && (verdict.staged || verdict.saves || verdict.tags));
+    if (writesFile || changesFiles) writers.add(c);
+    // reading git's own settings file, as a file (`cat .git/config`, `< .git/config`)
+    const names = (w: string) => valuesIn(w).some((x) => x !== "" && gitConfigFile(x, { cwd, home: where.home }));
+    if (words.some((w, i) => i > 0 && !verdict.text?.has(i) && names(w)) || c.redirects.some(names)) showsGitConfig = true;
     // an allowed folder is for reading: a step that changes anything stays inside the project itself
     const reads = verdict.action === "read" || verdict.action === "check";
     const mayUse = reads ? allowed : [];
@@ -309,6 +328,14 @@ function readFrom({ cmds, opaque, defines: lexDefines }: Lexed, where: Where, st
     s = say("kit.say.wipe");
   }
   if (gitOwn && RANK[action] < RANK.unknown) action = "unknown";
+  if (RANK[action] < RANK.unknown && [...gitCmds].some((g) => [...writers].some((w) => w !== g))) {
+    action = "unknown";
+    s = say("kit.say.gitRuns");
+  }
+  if (showsGitConfig && RANK[action] < RANK.unknown) {
+    action = "unknown";
+    s = say("kit.say.gitKey");
+  }
 
   // A rule is kept only for one simple command that changes, installs, deletes or pushes, read in full, with no
   // variable set before it and no redirect, and naming nothing outside.

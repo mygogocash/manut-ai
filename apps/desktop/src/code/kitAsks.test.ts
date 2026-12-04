@@ -427,10 +427,12 @@ describe("Kit's dial reads a git step by the person's git settings (item 234b)",
     expect((await s.ask("r1", RUN, "git status")).resolved).toBeUndefined();
     expect(kitCard(asked("r1", RUN, "git status"), { chat: s.key, root: ROOT, home: "/w" })?.say.key).toBe("kit.say.gitRuns");
     expect((await s.ask("r2", RUN, "git rev-parse HEAD")).resolved).toBe("once");
-    // settings that could not be read: every step they decide asks, and no other
+    // settings that could not be read: every step they decide asks, and no other. A pager they might name starts for any
+    // git step, so one that turns the pager off is the one that goes (item 234b)
     git = null;
     expect((await s.ask("r3", RUN, "git log -p")).resolved).toBeUndefined();
-    expect((await s.ask("r4", RUN, "git rev-parse HEAD")).resolved).toBe("once");
+    expect((await s.ask("r4", RUN, "git --no-pager rev-parse HEAD")).resolved).toBe("once");
+    expect((await s.ask("r4b", RUN, "git rev-parse HEAD")).resolved).toBeUndefined();
     const t = await session(undefined, undefined, {
       git: async () => {
         throw new Error("an older shell");

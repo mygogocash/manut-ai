@@ -288,9 +288,16 @@ fn names_lane(w: &str, lane: &Path, cwd: &Path) -> bool {
     if w.starts_with('-') {
         return w.split_once('=').is_some_and(|(_, v)| names_lane(v, lane, cwd));
     }
+    // A `~` or a variable is read by whatever program takes it (a shell, or none, when docker is handed `$HOME` as written):
+    // where it points cannot be said, so it counts (item 234b, the lead's review).
+    if w.starts_with('~') || w.contains('$') {
+        return true;
+    }
     let p = Path::new(w);
     if p.is_absolute() {
-        return inside(p, lane);
+        // a folder above the lane holds it too: a container that mounts `/`, the home folder or `/Users` sees the lane's
+        // files (item 234b, the lead's review)
+        return inside(p, lane) || inside(lane, p);
     }
     if w == "." || w == ".." || ["./", "../", ".\\", "..\\"].iter().any(|s| w.starts_with(s)) {
         return true;
@@ -867,6 +874,12 @@ mod tests {
             ("a task runner", json!({"command": "make", "args": ["mcp"]})),
             ("a shell line", json!({"command": "sh", "args": ["-c", "exec gh-mcp"]})),
             ("docker compose, which reads the folder's compose file", json!({"command": "docker", "args": ["compose", "run", "mcp"]})),
+            // item 234b, the lead's review: a mount of a folder above the lane sees the lane's files
+            ("a mount of the root folder", json!({"command": "docker", "args": ["run", "-i", "-v", "/:/host", "mcp/fetch"]})),
+            ("a mount of the home folder", json!({"command": "docker", "args": ["run", "-i", "-v", format!("{}:/h", home.display()), "mcp/fetch"]})),
+            ("a bind mount of the lanes' folder", json!({"command": "docker", "args": ["run", "-i", "--mount", format!("type=bind,source={},target=/h", wt.parent().unwrap().display()), "mcp/fetch"]})),
+            ("a variable docker is handed as written", json!({"command": "docker", "args": ["run", "-i", "-v", "$HOME:/h", "mcp/fetch"]})),
+            ("a folder from the home folder by ~", json!({"command": "docker", "args": ["run", "-i", "-v", "~/:/h", "mcp/fetch"]})),
         ];
         // Since item 234b only a container's server or an address starts in a lane; a program whose words reach nothing of
         // the lane's is held by the check after this one (`a_lanes_server_whose_program_could_read_the_lane_by_itself...`).

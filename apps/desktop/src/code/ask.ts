@@ -12,7 +12,7 @@
 // not cover whole (a plan, a tool that is not a file tool, a path the shell cut short, a change that names no file)
 // is left as it is.
 import { kitDecide, type Connection, type KitAction, type KitDecision } from "@manut/member-grants";
-import { IN_GIT_DIR, folderOf, guardedPath, insideProject, readCommand, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
+import { IN_GIT_DIR, folderOf, gitConfigFile, guardedPath, insideProject, readCommand, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
 import type { KitProject } from "./project";
 import type { AskTool } from "../lib/protocol";
 
@@ -169,6 +169,8 @@ function readTool(tool: unknown, where: Where): AskRead | null {
   if (!paths) return null;
   if (t.kind === "read") {
     const outside = outsideOf(paths, at, allowed);
+    // git's own settings file can hold a key in a remote's address, which `git remote -v` asks before printing (item 234b)
+    if (paths.some((p) => gitConfigFile(p, at))) return { what: "read", action: "unknown", outside, folder: folder(outside), saves: false, rule: null, say: { key: "kit.say.gitKey" } };
     return { what: "read", action: "read", outside, folder: folder(outside), saves: false, rule: null, say: { key: "kit.say.readFile", vars: { path: listed(paths, at) } } };
   }
   if (t.kind !== "edit" && t.kind !== "write" && t.kind !== "delete") return null;
@@ -210,6 +212,7 @@ function readWords(ask: AskWords, where: Where): AskRead | null {
     const path = ask.command.trim();
     if (!path || cut(path)) return null;
     const outside = outsideOf([path], at, where.allowed ?? []);
+    if (gitConfigFile(path, at)) return { what: "read", action: "unknown", outside, folder: outside.length ? folderOf(path, at) : null, saves: false, rule: null, say: { key: "kit.say.gitKey" } };
     return { what: "read", action: "read", outside, folder: outside.length ? folderOf(path, at) : null, saves: false, rule: null, say: { key: "kit.say.readFile", vars: { path } } };
   }
   const isCommand = ask.title === RUN || (ask.command.trim() !== "" && !/^Allow .+\?$/s.test(ask.title));

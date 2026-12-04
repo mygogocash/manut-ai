@@ -132,7 +132,18 @@ describe("reading an ask by what the shell names", () => {
   it("asks before a change in git's own folder at every level", () => {
     for (const kind of ["edit", "write", "delete"] as const)
       expect(decide(named({ kind, paths: [`${root}/.git/hooks/pre-commit`], cwd: root }), at("everything_in_project"))).toEqual({ answer: "ask", kind: "command", mayAlwaysAllow: false });
-    expect(decide(named({ kind: "read", paths: [`${root}/.git/config`], cwd: root }), at("asks_every_time"))).toEqual({ answer: "alone" });
+    // a read elsewhere in git's own folder goes alone at every level
+    expect(decide(named({ kind: "read", paths: [`${root}/.git/HEAD`], cwd: root }), at("asks_every_time"))).toEqual({ answer: "alone" });
+  });
+
+  it("asks before a read of git's settings file, whose remotes' addresses can hold a key, at every level (item 234b)", () => {
+    for (const p of [`${root}/.git/config`, ".git/config", ".GIT/Config", `${root}/.git/modules/vendor/lib/config`, `${root}/.git/worktrees/w/config.worktree`]) {
+      const read = named({ kind: "read", paths: [p], cwd: root });
+      expect(readAsk(read, where), p).toMatchObject({ what: "read", action: "unknown", say: { key: "kit.say.gitKey" } });
+      expect(decide(read, at("everything_in_project")).answer, p).not.toBe("alone");
+    }
+    // a file named config elsewhere is a file of the project's
+    expect(decide(named({ kind: "read", paths: [`${root}/src/config`], cwd: root }), at("asks_every_time"))).toEqual({ answer: "alone" });
   });
 
   it("asks the person when a part it needs is left out, and never reads the title instead", () => {
