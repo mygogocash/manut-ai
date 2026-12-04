@@ -1098,6 +1098,38 @@ describe("the API client, for a shop's routines and team", () => {
     await expect(api.pauseTeam({ tenant: "t1" })).rejects.toMatchObject({ status: 0, code: "network" });
   });
 
+  it("hands the signal of a shop's spend or routines read to the request, so the page can take it back, and sends none when it is given none", async () => {
+    const { api, fetch } = harness("op-key-123");
+    const controller = new AbortController();
+    await api.getModelUsage("t1", undefined, { signal: controller.signal });
+    await api.getRoutines("t1", { signal: controller.signal });
+    await api.getModelUsage("t1");
+    await api.getRoutines("t1");
+    const signals = fetch.mock.calls.map(([, init]) => init?.signal);
+    expect(signals[0]).toBe(controller.signal);
+    expect(signals[1]).toBe(controller.signal);
+    expect(signals[2]).toBeUndefined();
+    expect(signals[3]).toBeUndefined();
+  });
+
+  it("reports a read that was taken back as a request that got no answer, and not as anything the API said", async () => {
+    const controller = new AbortController();
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      // As the browser's fetch does: it rejects with an AbortError when the request's signal is aborted.
+      fetch: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+        }),
+    });
+    const usage = api.getModelUsage("t1", undefined, { signal: controller.signal });
+    const routines = api.getRoutines("t1", { signal: controller.signal });
+    controller.abort();
+    await expect(usage).rejects.toMatchObject({ status: 0, code: "network" });
+    await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
+  });
+
   it("refuses every routine route with no key and sends nothing", async () => {
     const { api, fetch } = harnessOf(null);
     await expect(everyRoutineRoute(api)).rejects.toMatchObject({ code: "operator_key_missing" });

@@ -90,6 +90,8 @@ type Request = {
   /// The answer holds a secret the page shows once, so the request asks the browser to keep no copy of it. The API says the
   /// same in the answer's `cache-control`; this is the other half.
   noStore?: boolean;
+  /// Takes the request back when it is aborted (`ReadOptions`): the browser stops waiting for it and the call rejects as `network`.
+  signal?: AbortSignal;
 };
 
 /// A trigger as its own kind takes it, field by field. The console's form holds a time for every kind, so a field that belongs to another
@@ -146,6 +148,7 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     };
     if (body !== undefined) init.body = body;
     if (req.noStore) init.cache = "no-store";
+    if (req.signal) init.signal = req.signal;
 
     try {
       return await doFetch(`${origin}${req.path}${query}`, init);
@@ -349,12 +352,13 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       request<UnlinkedOwner>({ method: "POST", path: "/v1/admin/shops/owner/unlink", body: { tenant: input.tenant }, admin: true }),
 
     // The month goes in the query only when asked for: the API's own current Bangkok month decides otherwise.
-    getModelUsage: (tenant, month) =>
+    getModelUsage: (tenant, month, options) =>
       request<ModelUsage>({
         method: "GET",
         path: "/v1/admin/model/usage",
         query: { tenant, ...(month !== undefined ? { month } : {}) },
         admin: true,
+        ...(options?.signal ? { signal: options.signal } : {}),
       }),
     // Built field by field so `capSatang` is always in the body, null included: the API refuses a body without it,
     // so clearing a cap is said and never implied by leaving it out.
@@ -410,8 +414,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     // The shop's routines. A change is built field by field, as its route takes exactly these fields, so nothing a caller adds
     // ever travels. A make, a pause or a resume answers the routine as it now stands, and a team change answers the team, each
     // unwrapped from its route's object; a removal answers the id it removed.
-    getRoutines: (tenant) =>
-      request<RoutinesView>({ method: "GET", path: "/v1/admin/routines", query: { tenant }, admin: true }),
+    getRoutines: (tenant, options) =>
+      request<RoutinesView>({
+        method: "GET",
+        path: "/v1/admin/routines",
+        query: { tenant },
+        admin: true,
+        ...(options?.signal ? { signal: options.signal } : {}),
+      }),
     // A new routine goes with the fields its route takes. Each optional one goes only when the caller gave it, so the API's own
     // defaults decide the rest, and the trigger is built from its kind's own fields (`triggerBody`).
     createRoutine: async (input: NewRoutine) =>

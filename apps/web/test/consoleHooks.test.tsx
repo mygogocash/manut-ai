@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type ModelUsage, type RoutinesView } from "../src/api";
+import { ApiError, type ModelUsage, type ReadOptions, type RoutinesView } from "../src/api";
 import type { ShopReading } from "../src/ops/console/rows";
 import { useDebounced } from "../src/ops/console/useDebounced";
 import { IDLE_MS, useIdleTimeout } from "../src/ops/console/useIdleTimeout";
@@ -289,8 +289,9 @@ describe("each shop's spend and routines, read a few at a time", () => {
   it("is pending for every shop until its reads answer, then ok, each as it comes in", async () => {
     vi.useFakeTimers();
     const slow = deferred<ModelUsage>();
-    const getModelUsage = vi.fn((tenant: string) => (tenant === "t2" ? slow.promise : Promise.resolve(usageOf(tenant))));
-    const getRoutines = vi.fn((tenant: string) => Promise.resolve(routinesOf(tenant)));
+    const getModelUsage = vi.fn((tenant: string, _month?: string, _options?: ReadOptions) =>
+      tenant === "t2" ? slow.promise : Promise.resolve(usageOf(tenant)));
+    const getRoutines = vi.fn((tenant: string, _options?: ReadOptions) => Promise.resolve(routinesOf(tenant)));
     const api = stubApi({ getModelUsage, getRoutines });
     const { result } = renderHook(() => useShopReadings(api, ["t1", "t2"], false));
     expect(result.current.byTenant.size).toBe(0);
@@ -301,8 +302,11 @@ describe("each shop's spend and routines, read a few at a time", () => {
     slow.resolve(usageOf("t2", 250));
     await settle();
     expect(result.current.byTenant.get("t2")).toMatchObject({ usage: { status: "ok", value: { spentSatang: 250 } } });
-    expect(getModelUsage.mock.calls).toEqual([["t1"], ["t2"]]);
-    expect(getRoutines.mock.calls).toEqual([["t1"], ["t2"]]);
+    // Each read names its shop, and is given a signal to be taken back by (`ReadOptions`).
+    expect(getModelUsage.mock.calls.map(([tenant]) => tenant)).toEqual(["t1", "t2"]);
+    expect(getRoutines.mock.calls.map(([tenant]) => tenant)).toEqual(["t1", "t2"]);
+    expect(getModelUsage.mock.calls.every(([, month, options]) => month === undefined && options?.signal instanceof AbortSignal)).toBe(true);
+    expect(getRoutines.mock.calls.every(([, options]) => options?.signal instanceof AbortSignal)).toBe(true);
     expect(newestReadAt(result.current.byTenant, ["t1", "t2"])).not.toBeNull();
   });
 
@@ -357,8 +361,9 @@ describe("each shop's spend and routines, read a few at a time", () => {
     const { result } = renderHook(() => useShopReadings(api, tenants, false));
     await settle(0);
     expect(open).toBe(READ_CONCURRENCY);
-    // Each press drops the round that is running for a new one, and the six reads the old round sent are still on their way: the
-    // new round waits for places and does not start six more beside them.
+    // Each press drops the round that is running for a new one, and the six reads the old round sent are still on their way (these
+    // do not end when they are taken back, as one whose answer is already coming back does not): the new round waits for places and
+    // does not start six more beside them.
     for (let press = 0; press < 3; press += 1) {
       act(() => {
         result.current.reload();
@@ -448,6 +453,113 @@ describe("each shop's spend and routines, read a few at a time", () => {
     for (const answerLate of lateAnswers) answerLate();
     await settle(0);
     expect(result.current.byTenant.get("t0")?.usage.status).toBe("failed");
+  });
+
+  it("takes a read back when its deadline passes, and leaves one that answered in time alone", async () => {
+    vi.useFakeTimers();
+    const asked: { tenant: string; signal: AbortSignal }[] = [];
+    // t1's spend answers at once, and t2's never does. Routines answer at once for both.
+    const getModelUsage = vi.fn((tenant: string, _month?: string, options?: ReadOptions) => {
+      asked.push({ tenant, signal: options!.signal! });
+      return tenant === "t1" ? Promise.resolve(usageOf(tenant)) : new Promise<ModelUsage>(() => {});
+    });
+    const api = stubApi({ getModelUsage, getRoutines: vi.fn(async (tenant: string) => routinesOf(tenant)) });
+    renderHook(() => useShopReadings(api, ["t1", "t2"], false));
+    await settle(0);
+    const [answered, stalled] = [asked[0]!, asked[1]!];
+    expect([answered.tenant, stalled.tenant]).toEqual(["t1", "t2"]);
+    await settle(READ_TIMEOUT_MS - 1);
+    expect(stalled.signal.aborted).toBe(false);
+    await settle(1);
+    expect(stalled.signal.aborted).toBe(true);
+    // A read that came back in time is not taken back after the fact.
+    expect(answered.signal.aborted).toBe(false);
+  });
+
+  it("takes back the reads on their way when they are dropped for a new round, and the new round's reads start at once, not after the old ones' deadline", async () => {
+    vi.useFakeTimers();
+    const asked: AbortSignal[] = [];
+    // A request that is taken back ends at once, as the client's does when its signal is aborted.
+    const hung = <T,>(signal: AbortSignal) =>
+      new Promise<T>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new ApiError(0, "network")));
+      });
+    const api = stubApi({
+      getModelUsage: (_tenant: string, _month?: string, options?: ReadOptions) => {
+        asked.push(options!.signal!);
+        return hung<ModelUsage>(options!.signal!);
+      },
+      getRoutines: (_tenant: string, options?: ReadOptions) => {
+        asked.push(options!.signal!);
+        return hung<RoutinesView>(options!.signal!);
+      },
+    });
+    const tenants = Array.from({ length: 20 }, (_, i) => `t${i}`);
+    const { result } = renderHook(() => useShopReadings(api, tenants, false));
+    await settle(0);
+    expect(asked).toHaveLength(READ_CONCURRENCY);
+    const first = [...asked];
+    act(() => {
+      result.current.reload();
+    });
+    await settle(0);
+    // The six that were on their way are taken back, their places go to the new round, and its six are on their way with no wait.
+    expect(first.every((signal) => signal.aborted)).toBe(true);
+    expect(asked).toHaveLength(READ_CONCURRENCY * 2);
+    expect(asked.slice(READ_CONCURRENCY).some((signal) => signal.aborted)).toBe(false);
+  });
+
+  it("takes back the reads on their way when it is paused and when the page goes, and starts clean when it is let go", async () => {
+    vi.useFakeTimers();
+    const asked: AbortSignal[] = [];
+    const hung = <T,>(signal: AbortSignal) =>
+      new Promise<T>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new ApiError(0, "network")));
+      });
+    const api = stubApi({
+      getModelUsage: (_tenant: string, _month?: string, options?: ReadOptions) => {
+        asked.push(options!.signal!);
+        return hung<ModelUsage>(options!.signal!);
+      },
+      getRoutines: (_tenant: string, options?: ReadOptions) => {
+        asked.push(options!.signal!);
+        return hung<RoutinesView>(options!.signal!);
+      },
+    });
+    const { rerender, unmount, result } = renderHook(({ paused }) => useShopReadings(api, ["t1", "t2", "t3"], paused), {
+      initialProps: { paused: false },
+    });
+    await settle(0);
+    expect(asked).toHaveLength(6);
+    expect(asked.some((signal) => signal.aborted)).toBe(false);
+    // The browser goes offline: what was on its way is dropped, and taken back so its connections go.
+    rerender({ paused: true });
+    await settle(0);
+    expect(asked.every((signal) => signal.aborted)).toBe(true);
+    // Nothing that was taken back is shown as a failure: the answers were dropped, and the shops are still not read.
+    expect([...result.current.byTenant.values()]).toEqual([]);
+    rerender({ paused: false });
+    await settle(0);
+    const second = asked.slice(6);
+    expect(second).toHaveLength(6);
+    expect(second.some((signal) => signal.aborted)).toBe(false);
+    unmount();
+    expect(second.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it("shows a read that throws on the spot as one that could not be read, and leaves no deadline running behind it", async () => {
+    vi.useFakeTimers();
+    const api = stubApi({
+      getModelUsage: () => {
+        throw new Error("broken stub");
+      },
+      getRoutines: vi.fn(async (tenant: string) => routinesOf(tenant)),
+    });
+    const { result } = renderHook(() => useShopReadings(api, ["t1"], false));
+    await settle(100);
+    expect(result.current.byTenant.get("t1")).toMatchObject({ usage: { status: "failed" }, routines: { status: "ok" } });
+    // Only the two intervals (a minute and fifteen seconds) are left: a deadline timer here would be a read that never ended.
+    expect(vi.getTimerCount()).toBe(2);
   });
 
   it("says a read that failed is failed, and a state whose routines failed is not told as anything else", async () => {

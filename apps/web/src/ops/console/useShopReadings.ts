@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ModelUsage, PilotApi, RoutinesView } from "../../api";
+import type { ModelUsage, PilotApi, ReadOptions, RoutinesView } from "../../api";
 import { isAuthError } from "../words";
 import type { Reading, ShopReading } from "./rows";
 
@@ -14,10 +14,10 @@ export const REREAD_MS = 60_000;
 export const RECHECK_MS = 15_000;
 /// Answers that arrive within this long of each other are drawn together, so a long table is not drawn once for every read.
 const FLUSH_MS = 80;
-/// A read that has not answered after this long is given up on: it is shown as one that could not be read, and its place goes to
-/// the next read. The client has no way to take a request back, so it may still land later, and its answer is dropped. Without a
-/// deadline, six requests that never came back would hold every place, and no Refresh, page or reconnect could read again until
-/// the page was loaded afresh.
+/// A read that has not answered after this long is given up on: it is shown as one that could not be read, its request is taken
+/// back (aborted), and its place goes to the next read. Without a deadline, six requests that never came back would hold every
+/// place, and no Refresh, page or reconnect could read again until the page was loaded afresh; and without taking the request back,
+/// a hung API would collect one more request in the browser at every recheck.
 export const READ_TIMEOUT_MS = 30_000;
 
 /// What a read that ran out of time failed with. It is not an `ApiError`, so it is never taken for the key being refused.
@@ -27,17 +27,40 @@ class ReadTimedOut extends Error {
   }
 }
 
-/// The read's own answer, or a failure when it has not come by `READ_TIMEOUT_MS`.
-function withDeadline<T>(read: Promise<T>): Promise<T> {
+/// The reads that one drawing of the hook has on their way, each with the means to take it back.
+type Flight = Set<AbortController>;
+
+/// The read's own answer, or a failure when it has not come by `READ_TIMEOUT_MS`, and then the request is aborted: a hung API does not
+/// keep a connection of the browser's for an answer nobody will use, and a late answer is never heard of. The deadline is kept here,
+/// not in the API client, since the client is every page's and some of its requests rightly take longer.
+function withDeadline<T>(flight: Flight, read: (options: ReadOptions) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  flight.add(controller);
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new ReadTimedOut()), READ_TIMEOUT_MS);
-    read.then(
+    const over = () => {
+      clearTimeout(timer);
+      flight.delete(controller);
+    };
+    const timer = setTimeout(() => {
+      over();
+      controller.abort();
+      reject(new ReadTimedOut());
+    }, READ_TIMEOUT_MS);
+    let started: Promise<T>;
+    try {
+      started = read({ signal: controller.signal });
+    } catch (error) {
+      over();
+      reject(error);
+      return;
+    }
+    started.then(
       (value) => {
-        clearTimeout(timer);
+        over();
         resolve(value);
       },
       (error: unknown) => {
-        clearTimeout(timer);
+        over();
         reject(error);
       },
     );
@@ -91,7 +114,8 @@ export type ShopReadings = {
 /// Each of `tenants`' model spend and routines, read a few at a time, and told apart as pending, answered and failed. The rows
 /// show each as it comes in, so a slow shop never holds up another. Only the parts with no good answer are read when the
 /// tenants change; `reload`, the timer and coming back online read all of them again. While `paused` (offline) nothing is
-/// read, and what was read stays as it is: that is the frozen table. A read that fails replaces the answer before it, so a
+/// read, and what was read stays as it is: that is the frozen table. A read still on its way when a round is dropped, the page
+/// is left or the hook is paused is taken back, since its answer would be thrown away. A read that fails replaces the answer before it, so a
 /// failure is shown as one and never as the last good figure.
 export function useShopReadings(api: PilotApi, tenants: readonly string[], paused: boolean): ShopReadings {
   const [byTenant, setByTenant] = useState<ReadonlyMap<string, ShopReading>>(() => new Map());
@@ -122,6 +146,7 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     let cancelled = false;
     let running = false;
     let queued: Mode | null = null;
+    const flight: Flight = new Set();
     let buffer: ((draft: Map<string, ShopReading>) => void)[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -146,7 +171,7 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     const readUsage = async (tenant: string) => {
       let reading: Reading<ModelUsage>;
       try {
-        reading = { status: "ok", value: await withDeadline(api.getModelUsage(tenant)), at: Date.now() };
+        reading = { status: "ok", value: await withDeadline(flight, (options) => api.getModelUsage(tenant, undefined, options)), at: Date.now() };
       } catch (error) {
         if (!cancelled && isAuthError(error)) setRefused(true);
         reading = { status: "failed", error };
@@ -156,7 +181,7 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     const readRoutines = async (tenant: string) => {
       let reading: Reading<RoutinesView>;
       try {
-        reading = { status: "ok", value: await withDeadline(api.getRoutines(tenant)), at: Date.now() };
+        reading = { status: "ok", value: await withDeadline(flight, (options) => api.getRoutines(tenant, options)), at: Date.now() };
       } catch (error) {
         if (!cancelled && isAuthError(error)) setRefused(true);
         reading = { status: "failed", error };
@@ -237,6 +262,9 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
       clearInterval(reread);
       clearInterval(recheck);
       clearTimeout(flushTimer);
+      // The answers of the reads still on their way would be dropped, so they are taken back: their connections and their places go at
+      // once, and a Refresh, a page of a long table or the browser coming back does not wait behind them.
+      for (const controller of [...flight]) controller.abort();
     };
   }, [api, key, paused, tick]);
 

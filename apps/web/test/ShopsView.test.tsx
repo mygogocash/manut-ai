@@ -145,8 +145,8 @@ describe("the Shops table", () => {
     const { container } = show(api);
     await loaded();
     expect(api.getGate).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(api.getModelUsage).mock.calls).toEqual([["t1"], ["t2"]]);
-    expect(vi.mocked(api.getRoutines).mock.calls).toEqual([["t1"], ["t2"]]);
+    expect(vi.mocked(api.getModelUsage).mock.calls.map(([tenant]) => tenant)).toEqual(["t1", "t2"]);
+    expect(vi.mocked(api.getRoutines).mock.calls.map(([tenant]) => tenant)).toEqual(["t1", "t2"]);
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(api.getModelUsage).toHaveBeenCalledTimes(4));
     expect(api.getRoutines).toHaveBeenCalledTimes(4);
