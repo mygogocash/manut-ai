@@ -603,6 +603,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "signin.members_changed": () => "changed who may use a site sign-in",
   // The owner's own Connections: the log keeps the sign-in's id, never the account or an address. A change that could send
   // the password somewhere new needs it typed again, so the words say it was.
+  // The owner's own Connections: the log keeps the sign-in's id, never the name typed.
+  "signin.renamed": () => "renamed a site sign-in",
   "signin.changed": () => "changed a site sign-in's account or addresses, and typed its password again",
   "signin.narrowed": () => "took addresses away from a site sign-in, keeping its password",
   "outpost.removed": () => "removed an outpost",
