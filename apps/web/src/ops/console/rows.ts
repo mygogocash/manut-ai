@@ -50,7 +50,15 @@ function planOf(entry: GateShop | undefined, rules: PilotGate["rules"]): Plan {
   return entry.trialEnded ? { kind: "ended", ...standing } : { kind: "trial", days: rules.trialDays, ...standing };
 }
 
-function spendOf(reading: Reading<ModelUsage>): Spend {
+/// What a screen's own read (`useLoad`) came to, as a reading. A read that failed is `failed` even when an earlier read left
+/// data: the figures of an earlier read are never drawn as if they were the newest.
+export function readingOf<T>(loaded: { data: T | null; error: unknown; loadedAt: number | null }): Reading<T> {
+  if (loaded.error) return { status: "failed", error: loaded.error };
+  if (loaded.data !== null) return { status: "ok", value: loaded.data, at: loaded.loadedAt ?? 0 };
+  return { status: "pending" };
+}
+
+export function spendOf(reading: Reading<ModelUsage>): Spend {
   if (reading.status === "pending") return { kind: "pending" };
   if (reading.status === "failed") return { kind: "unreadable" };
   const usage = reading.value;
@@ -60,7 +68,7 @@ function spendOf(reading: Reading<ModelUsage>): Spend {
 
 /// A shop's state is told only from a routines read that answered: while it is pending, or after it failed, the state is
 /// `checking`, and never `ok`.
-function stateOf(reading: Reading<RoutinesView>): Health {
+export function stateOf(reading: Reading<RoutinesView>): Health {
   return healthOf(reading.status === "ok" ? reading.value : null);
 }
 

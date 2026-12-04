@@ -1,0 +1,389 @@
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, type ModelUsage, type RoutinesView } from "../src/api";
+import { useDebounced } from "../src/ops/console/useDebounced";
+import { IDLE_MS, useIdleTimeout } from "../src/ops/console/useIdleTimeout";
+import { useNarrow } from "../src/ops/console/useNarrow";
+import { useOnline } from "../src/ops/console/useOnline";
+import { READ_CONCURRENCY, RECHECK_MS, REREAD_MS, useShopReadings } from "../src/ops/console/useShopReadings";
+import { deferred, stubApi } from "./helpers";
+
+describe("whether the browser is online", () => {
+  it("follows the browser's online and offline events", () => {
+    const { result } = renderHook(() => useOnline());
+    expect(result.current).toBe(true);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(result.current).toBe(false);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(result.current).toBe(true);
+  });
+
+  it("starts offline when the browser already says so", () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const { result } = renderHook(() => useOnline());
+    expect(result.current).toBe(false);
+  });
+
+  it("stops listening when the page goes", () => {
+    const remove = vi.spyOn(window, "removeEventListener");
+    const { unmount } = renderHook(() => useOnline());
+    unmount();
+    expect(remove.mock.calls.map((call) => call[0])).toEqual(expect.arrayContaining(["online", "offline"]));
+  });
+});
+
+describe("a staff session ends after 30 minutes idle", () => {
+  it("calls back once, 30 minutes after the last use, and not before", () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    renderHook(() => useIdleTimeout(true, onTimeout));
+    vi.advanceTimersByTime(IDLE_MS - 1000);
+    expect(onTimeout).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(IDLE_MS * 3);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts a key, a click, a scroll or a touch as use, each of which puts the end back by 30 minutes", () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    renderHook(() => useIdleTimeout(true, onTimeout));
+    for (const name of ["keydown", "pointerdown", "wheel", "touchstart"]) {
+      vi.advanceTimersByTime(IDLE_MS - 60_000);
+      window.dispatchEvent(new Event(name));
+      expect(onTimeout).not.toHaveBeenCalled();
+    }
+    // The last use was 60 s ago at the most; 30 minutes after it, and not before, the session ends.
+    vi.advanceTimersByTime(IDLE_MS - 61_000);
+    expect(onTimeout).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(61_000);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not moved by anything that is not a person: a timer's own work is not use", () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    renderHook(() => useIdleTimeout(true, onTimeout));
+    vi.advanceTimersByTime(IDLE_MS - 1000);
+    window.dispatchEvent(new Event("scroll"));
+    window.dispatchEvent(new Event("pointermove"));
+    vi.advanceTimersByTime(1000);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing while it is not active, and starts counting when it becomes active", () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    const { rerender } = renderHook(({ active }) => useIdleTimeout(active, onTimeout), { initialProps: { active: false } });
+    vi.advanceTimersByTime(IDLE_MS * 2);
+    expect(onTimeout).not.toHaveBeenCalled();
+    rerender({ active: true });
+    vi.advanceTimersByTime(IDLE_MS - 1000);
+    expect(onTimeout).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the clock when the page is seen again, because a sleeping tab may not have run its timer", () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    renderHook(() => useIdleTimeout(true, onTimeout));
+    // The clock moves on while no timer runs, as it does with a laptop's lid shut.
+    vi.setSystemTime(Date.now() + IDLE_MS + 5000);
+    expect(onTimeout).not.toHaveBeenCalled();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not end the session on seeing the page again if there was use in time", () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    renderHook(() => useIdleTimeout(true, onTimeout));
+    vi.setSystemTime(Date.now() + IDLE_MS - 5000);
+    window.dispatchEvent(new Event("keydown"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(onTimeout).not.toHaveBeenCalled();
+  });
+
+  it("stops listening and never calls back once the page is gone", () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    const { unmount } = renderHook(() => useIdleTimeout(true, onTimeout));
+    unmount();
+    vi.advanceTimersByTime(IDLE_MS * 2);
+    expect(onTimeout).not.toHaveBeenCalled();
+  });
+
+  it("calls the newest callback, not the one it started with", () => {
+    vi.useFakeTimers();
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender } = renderHook(({ onTimeout }) => useIdleTimeout(true, onTimeout), { initialProps: { onTimeout: first } });
+    rerender({ onTimeout: second });
+    vi.advanceTimersByTime(IDLE_MS);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a search's debounce", () => {
+  it("follows the typed value once typing has paused for 0.15 s, and not before", () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(({ value }) => useDebounced(value), { initialProps: { value: "" } });
+    expect(result.current).toBe("");
+    rerender({ value: "s" });
+    rerender({ value: "sa" });
+    vi.advanceTimersByTime(149);
+    expect(result.current).toBe("");
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(result.current).toBe("sa");
+  });
+});
+
+describe("phone width", () => {
+  function stubMedia(matches: boolean) {
+    const listeners = new Set<() => void>();
+    const media = {
+      matches,
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    };
+    vi.stubGlobal("matchMedia", vi.fn(() => media));
+    return {
+      set(next: boolean) {
+        media.matches = next;
+        for (const listener of listeners) listener();
+      },
+      listeners,
+    };
+  }
+
+  it("is not narrow where the browser cannot say, so the table is the default", () => {
+    vi.stubGlobal("matchMedia", undefined);
+    const { result } = renderHook(() => useNarrow());
+    expect(result.current).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("follows the screen as it is turned or resized, and stops listening when the page goes", () => {
+    const media = stubMedia(false);
+    const { result, unmount } = renderHook(() => useNarrow());
+    expect(result.current).toBe(false);
+    act(() => media.set(true));
+    expect(result.current).toBe(true);
+    act(() => media.set(false));
+    expect(result.current).toBe(false);
+    unmount();
+    expect(media.listeners.size).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
+  it("asks about the phone width the cards start at", () => {
+    stubMedia(true);
+    const { result } = renderHook(() => useNarrow());
+    expect(result.current).toBe(true);
+    expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith("(max-width: 640px)");
+    vi.unstubAllGlobals();
+  });
+});
+
+function usageOf(tenant: string, spentSatang = 100): ModelUsage {
+  return { tenant, month: "2026-12", capSatang: 1000, capSource: "default", capOverride: null, spentSatang,
+    spentMillisatang: spentSatang * 1000, heldSatang: 0, heldMillisatang: 0, remainingSatang: 1000 - spentSatang,
+    counts: { ok: 1, failed: 0, unreadable: 0, abandoned: 0, refused: 0 }, tokens: { input: 0, output: 0 } };
+}
+
+function routinesOf(tenant: string, paused = false): RoutinesView {
+  return { tenant, team: { paused, since: paused ? "2026-12-04T05:00:00.000Z" : null, members: ["nam", "pim", "ton"] }, routines: [] };
+}
+
+async function settle(ms = 100) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+describe("each shop's spend and routines, read a few at a time", () => {
+  it("is pending for every shop until its reads answer, then ok, each as it comes in", async () => {
+    vi.useFakeTimers();
+    const slow = deferred<ModelUsage>();
+    const getModelUsage = vi.fn((tenant: string) => (tenant === "t2" ? slow.promise : Promise.resolve(usageOf(tenant))));
+    const getRoutines = vi.fn((tenant: string) => Promise.resolve(routinesOf(tenant)));
+    const api = stubApi({ getModelUsage, getRoutines });
+    const { result } = renderHook(() => useShopReadings(api, ["t1", "t2"], false));
+    expect(result.current.byTenant.size).toBe(0);
+    await settle();
+    // t1 is whole, and t2's slow spend does not hold up t1 or t2's own routines.
+    expect(result.current.byTenant.get("t1")).toMatchObject({ usage: { status: "ok" }, routines: { status: "ok" } });
+    expect(result.current.byTenant.get("t2")).toMatchObject({ usage: { status: "pending" }, routines: { status: "ok" } });
+    slow.resolve(usageOf("t2", 250));
+    await settle();
+    expect(result.current.byTenant.get("t2")).toMatchObject({ usage: { status: "ok", value: { spentSatang: 250 } } });
+    expect(getModelUsage.mock.calls).toEqual([["t1"], ["t2"]]);
+    expect(getRoutines.mock.calls).toEqual([["t1"], ["t2"]]);
+    expect(result.current.lastReadAt).not.toBeNull();
+  });
+
+  it("has at most six reads on their way at once, however many shops there are", async () => {
+    vi.useFakeTimers();
+    let open = 0;
+    let most = 0;
+    const gates: (() => void)[] = [];
+    const wait = <T,>(value: T) =>
+      new Promise<T>((resolve) => {
+        open += 1;
+        most = Math.max(most, open);
+        gates.push(() => {
+          open -= 1;
+          resolve(value);
+        });
+      });
+    const tenants = Array.from({ length: 20 }, (_, i) => `t${i}`);
+    const api = stubApi({ getModelUsage: (tenant: string) => wait(usageOf(tenant)), getRoutines: (tenant: string) => wait(routinesOf(tenant)) });
+    renderHook(() => useShopReadings(api, tenants, false));
+    await settle(0);
+    expect(open).toBe(READ_CONCURRENCY);
+    // Letting them finish lets the next ones start, until all 40 have been asked, never more than six at a time.
+    let released = 0;
+    while (released < 40) {
+      const release = gates[released];
+      if (!release) break;
+      release();
+      released += 1;
+      await settle(0);
+    }
+    expect(released).toBe(40);
+    expect(most).toBe(READ_CONCURRENCY);
+  });
+
+  it("says a read that failed is failed, and a state whose routines failed is not told as anything else", async () => {
+    vi.useFakeTimers();
+    const api = stubApi({
+      getModelUsage: vi.fn(async (tenant: string) => usageOf(tenant)),
+      getRoutines: vi.fn(async () => {
+        throw new ApiError(503, "routines_unavailable");
+      }),
+    });
+    const { result } = renderHook(() => useShopReadings(api, ["t1"], false));
+    await settle();
+    expect(result.current.byTenant.get("t1")?.routines).toMatchObject({ status: "failed" });
+    expect(result.current.byTenant.get("t1")?.usage).toMatchObject({ status: "ok" });
+    expect(result.current.refused).toBe(false);
+  });
+
+  it("says when the API refused the key, so the console can draw nothing more", async () => {
+    vi.useFakeTimers();
+    const api = stubApi({
+      getModelUsage: vi.fn(async () => {
+        throw new ApiError(403, "forbidden");
+      }),
+      getRoutines: vi.fn(async (tenant: string) => routinesOf(tenant)),
+    });
+    const { result } = renderHook(() => useShopReadings(api, ["t1"], false));
+    await settle();
+    expect(result.current.refused).toBe(true);
+  });
+
+  it("reads everything again on reload, and a read that fails the second time replaces the good one before it", async () => {
+    vi.useFakeTimers();
+    const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
+    const getRoutines = vi.fn(async (tenant: string) => routinesOf(tenant));
+    const api = stubApi({ getModelUsage, getRoutines });
+    const { result } = renderHook(() => useShopReadings(api, ["t1"], false));
+    await settle();
+    expect(result.current.byTenant.get("t1")?.routines.status).toBe("ok");
+    getRoutines.mockRejectedValue(new ApiError(503, "routines_unavailable"));
+    act(() => result.current.reload());
+    await settle();
+    expect(getModelUsage).toHaveBeenCalledTimes(2);
+    expect(getRoutines).toHaveBeenCalledTimes(2);
+    expect(result.current.byTenant.get("t1")?.routines.status).toBe("failed");
+    expect(result.current.byTenant.get("t1")?.usage.status).toBe("ok");
+  });
+
+  it("reads only what has no good answer when the shops on screen change, and asks no shop twice", async () => {
+    vi.useFakeTimers();
+    const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
+    const getRoutines = vi.fn(async (tenant: string) => routinesOf(tenant));
+    const api = stubApi({ getModelUsage, getRoutines });
+    const { result, rerender } = renderHook(({ tenants }) => useShopReadings(api, tenants, false), { initialProps: { tenants: ["t1", "t2"] } });
+    await settle();
+    rerender({ tenants: ["t2", "t3"] });
+    await settle();
+    expect(getModelUsage.mock.calls.map((call) => call[0])).toEqual(["t1", "t2", "t3"]);
+    expect(getRoutines.mock.calls.map((call) => call[0])).toEqual(["t1", "t2", "t3"]);
+    expect([...result.current.byTenant.keys()].sort()).toEqual(["t1", "t2", "t3"]);
+  });
+
+  it("reads nothing while paused, keeps what it had, and reads everything again when it is let go", async () => {
+    vi.useFakeTimers();
+    const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
+    const getRoutines = vi.fn(async (tenant: string) => routinesOf(tenant));
+    const api = stubApi({ getModelUsage, getRoutines });
+    const { result, rerender } = renderHook(({ paused }) => useShopReadings(api, ["t1"], paused), { initialProps: { paused: false } });
+    await settle();
+    expect(getModelUsage).toHaveBeenCalledTimes(1);
+    rerender({ paused: true });
+    await settle(REREAD_MS * 3);
+    // Offline: no read was made in three minutes, and the table still has what it had.
+    expect(getModelUsage).toHaveBeenCalledTimes(1);
+    expect(getRoutines).toHaveBeenCalledTimes(1);
+    expect(result.current.byTenant.get("t1")?.usage.status).toBe("ok");
+    rerender({ paused: false });
+    await settle();
+    expect(getModelUsage).toHaveBeenCalledTimes(2);
+    expect(getRoutines).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks a shop whose state could not be read again on its own, and only that shop", async () => {
+    vi.useFakeTimers();
+    const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
+    let routinesCalls = 0;
+    const getRoutines = vi.fn(async (tenant: string) => {
+      routinesCalls += 1;
+      if (tenant === "t2" && routinesCalls <= 2) throw new ApiError(503, "routines_unavailable");
+      return routinesOf(tenant);
+    });
+    const api = stubApi({ getModelUsage, getRoutines });
+    const { result } = renderHook(() => useShopReadings(api, ["t1", "t2"], false));
+    await settle();
+    expect(result.current.byTenant.get("t2")?.routines.status).toBe("failed");
+    await settle(RECHECK_MS);
+    expect(result.current.byTenant.get("t2")?.routines.status).toBe("ok");
+    // t1 was whole and was not asked again by the recheck, and nor was any shop's spend.
+    expect(getRoutines.mock.calls.map((call) => call[0])).toEqual(["t1", "t2", "t2"]);
+    expect(getModelUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads everything on screen again every minute, but not while the tab is hidden", async () => {
+    vi.useFakeTimers();
+    const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
+    const getRoutines = vi.fn(async (tenant: string) => routinesOf(tenant));
+    const api = stubApi({ getModelUsage, getRoutines });
+    renderHook(() => useShopReadings(api, ["t1"], false));
+    await settle();
+    await settle(REREAD_MS);
+    expect(getModelUsage).toHaveBeenCalledTimes(2);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await settle(REREAD_MS * 2);
+    expect(getModelUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads nothing for no shops", async () => {
+    vi.useFakeTimers();
+    const api = stubApi({});
+    const { result } = renderHook(() => useShopReadings(api, [], false));
+    await settle(REREAD_MS);
+    expect(result.current.byTenant.size).toBe(0);
+    expect(result.current.lastReadAt).toBeNull();
+  });
+});

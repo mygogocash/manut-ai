@@ -7,6 +7,7 @@ import {
   filterRows,
   nextSort,
   pageOf,
+  readingOf,
   sortRows,
   type Reading,
   type Row,
@@ -227,6 +228,26 @@ describe("a row's four facts, from the shop list, the gate and each shop's reads
     expect(text).not.toContain("Fon");
     expect(text).not.toContain("Dao");
     expect(Object.keys(rows[0]!).sort()).toEqual(["name", "plan", "selfServe", "spend", "state", "tenant"]);
+  });
+});
+
+describe("a screen's own read, as a reading", () => {
+  it("is pending until a read has answered, with no data and no error", () => {
+    expect(readingOf({ data: null, error: null, loadedAt: null })).toEqual({ status: "pending" });
+  });
+
+  it("is ok with the time of the read once data has come in", () => {
+    expect(readingOf({ data: "a", error: null, loadedAt: 1234 })).toEqual({ status: "ok", value: "a", at: 1234 });
+  });
+
+  it("is failed when the newest read failed, even though an earlier one left data: old figures are never drawn as the newest", () => {
+    const error = new Error("down");
+    expect(readingOf({ data: "a", error, loadedAt: 1234 })).toEqual({ status: "failed", error });
+    expect(readingOf({ data: null, error, loadedAt: null })).toEqual({ status: "failed", error });
+  });
+
+  it("keeps data that has no time as read at 0, so it is never later than a real read", () => {
+    expect(readingOf({ data: "a", error: null, loadedAt: null })).toEqual({ status: "ok", value: "a", at: 0 });
   });
 });
 
