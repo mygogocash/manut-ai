@@ -114,8 +114,16 @@ for (const theme of ["light", "dark"] as const) {
       await box.press("Enter");
       await expect(page.getByTestId("bubble-bot")).toHaveCount(2, { timeout: 15_000 });
       await expect(page.getByTestId("stop")).toHaveCount(0, { timeout: 15_000 });
-      await page.getByTestId("bubble-bot").first().hover();
+      // the first answer of the person's own (the opening greeting is the first bubble): its row, Copy alone, shows on hover
+      await page.getByTestId("bubble-bot").nth(1).hover();
       await shot(page, "send-8-earlier-answer-hover");
+      // Copy on the last answer: the button reads Copied for 2s and a toast rises over the box for 4, then goes of itself
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.getByTestId("copy-answer").last().click();
+      const toast = page.getByTestId("composer-toasts").locator(".k-toast");
+      await expect(toast).toHaveText("Copied");
+      await shot(page, "send-8b-copied");
+      await expect(toast).toHaveCount(0, { timeout: 8_000 });
       // too long: past the limit the counter turns red, Send waits, and a line offers Attach as file
       // (filled as a paste fills it, past the limit at once, as chat-box.spec.ts does)
       await box.fill("ก".repeat(20_001));
