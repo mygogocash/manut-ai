@@ -343,6 +343,10 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await mock("mock.reset");
     await mock("mock.manual", { bot: "kami" });
   });
+  // A worker's bridge outlives this file, so the turn left running here would be the next file's Kami.
+  test.afterAll(async () => {
+    await mock("mock.reset");
+  });
 
   test("only work moves, a 1 s bob for as long as the work lasts; Faces move off or reduced motion stands it still", async ({ page }) => {
     await page.goto("/");
@@ -405,6 +409,11 @@ test.describe("on the mock bridge, in a shop of their own and one they help at",
   test.beforeEach(async () => {
     await mock("mock.reset");
     await mock("mock.shops", { shops: [OWNED, HELPED], current: OWNED.id });
+  });
+  // A worker's bridge outlives this file. A spec that starts with no shops (quiet-sweep, whose person owns Baan Mali) would
+  // find the person a helper at it, as the tests here leave them, and its Team page would not show Pause everyone.
+  test.afterAll(async () => {
+    await mock("mock.reset");
   });
 
   test("a shop where they become a helper while the editor holds changes still asks before the changes go", async ({ page }) => {
