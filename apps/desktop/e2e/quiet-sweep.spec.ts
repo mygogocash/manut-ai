@@ -164,7 +164,13 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
 test("at 900 wide, Customize's right panel follows the list at its own height, its edge on top, with no blank strip", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 820 });
   await start(page);
-  // Team is not in the list: it has no right panel until everyone is paused (item 307), and is checked below
+  // Team has no right panel until everyone is paused (item 307): its list takes the whole column, so it is not in the loop below.
+  // It is checked first because the last step needs Customize to be the page that is open: the spec once ended on Team and then
+  // waited for the panel of a page that was no longer there. The page is waited for before the panel's absence is read, so the
+  // count of zero is of a drawn page and not of one still loading.
+  await openMenuPage(page, "team");
+  await expect(page.getByTestId("page-team")).toBeVisible();
+  await expect(page.getByTestId("pause-side")).toHaveCount(0);
   for (const [row, list, side] of [["customize", ".brain > .pane", "routines"]] as const) {
     await openMenuPage(page, row);
     await expect(page.getByTestId(side)).toBeVisible();
@@ -182,10 +188,7 @@ test("at 900 wide, Customize's right panel follows the list at its own height, i
     expect(gap, row).toBeLessThanOrEqual(32);
     expect(await page.getByTestId(side).evaluate((e) => [getComputedStyle(e).borderLeftWidth, getComputedStyle(e).borderTopWidth])).toEqual(["0px", "1px"]);
   }
-  // Team has no right panel until everyone is paused (item 307): its list takes the whole column
-  await page.getByTestId("menu-team").click();
-  await expect(page.getByTestId("pause-side")).toHaveCount(0);
-  // at 1280 they stand side by side again, the panel's edge on its left
+  // at 1280 Customize's list and panel stand side by side again, the panel's edge on its left
   await page.setViewportSize({ width: 1280, height: 820 });
   await expect.poll(() => page.getByTestId("routines").evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("1px");
 });
