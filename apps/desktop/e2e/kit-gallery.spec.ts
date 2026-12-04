@@ -80,9 +80,11 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByTestId("kit-menu").focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menu", { name: "Chat actions" })).toBeVisible();
-    // the hover fade, the press and the arrivals take under half a second
-    await page.waitForTimeout(600);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, `kit-${theme}.png`), fullPage: true });
+    if (SHOTS) {
+      // the hover fade, the press and the arrivals take under half a second, and the picture waits for them
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: join(SHOTS, `kit-${theme}.png`), fullPage: true });
+    }
   });
 }
 
