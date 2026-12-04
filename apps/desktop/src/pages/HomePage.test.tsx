@@ -116,6 +116,30 @@ describe("Home's ask box", () => {
     expect(draw({ stays: true })).toMatch(/title="Send and stay here \((⌘|Ctrl\+)Enter sends and opens the chat\)"/);
   });
 
+  // Item 251f: Make on Connected starts a lane on this Mac, and the person is told so before they press Send.
+  it("Send's tooltip says where a Make goes when it starts a lane on this Mac, and says nothing of Cmd+Enter, which a lane ignores", () => {
+    const html = draw({ mode: "make", lane: { folder: "baanmali-preorder", agent: "Claude Code" } });
+    expect(html).toMatch(/title="Start a lane in baanmali-preorder with Claude Code on this Mac and open it"/);
+    expect(html).not.toMatch(/Enter sends/);
+    // the lane's words win over a stays flag, and no lane leaves the two tooltips above as they were
+    expect(draw({ stays: true, lane: { folder: "baanmali-preorder", agent: "Claude Code" } })).toContain("Start a lane in baanmali-preorder");
+    expect(draw({ lane: null })).toMatch(/title="Send and open the chat/);
+    expect(draw()).not.toContain("Start a lane");
+  });
+
+  it("says where a lane goes in every language, with the folder and the agent in the words", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const html = renderToString(
+        <HomeView mode="make" modes={["chat", "make"]} text="" canSend={false} onMode={noop} onText={noop} onSubmit={noop} onChip={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} lane={{ folder: "baanmali-preorder", agent: "Claude Code" }} />,
+      );
+      expect(html, lang).toMatch(/title="[^"]*baanmali-preorder[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*baanmali-preorder[^"]*"/);
+      expect(html, lang).not.toContain("Start a lane");
+      expect(html, lang).not.toContain("{folder}");
+    }
+    setLang("en");
+  });
+
   it("says why an ask did not go, under the box that still holds its words", () => {
     const html = draw({ text: "Translate a message", sendError: "Kit is not connected" });
     expect(html).toContain('value="Translate a message"');

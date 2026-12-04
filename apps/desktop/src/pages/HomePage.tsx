@@ -25,9 +25,13 @@ import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
 import { BrandMark } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
+import { folderName } from "../sessions/agents";
+import { getSessions } from "../sessions/sessions";
+import { startNextLane } from "../code/NextStep";
 import { Avatar } from "../ui";
 import { MenuPageFrame } from "./MenuPage";
 import { ModePicker } from "./ModePicker";
+import { useMacKit } from "./macKit";
 import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWork";
 import {
   askLines,
@@ -102,6 +106,9 @@ export interface HomeViewProps {
   stays?: boolean;
   /** The last send that left the person here: one quiet line that says it went, and opens it. */
   started?: { name: string; words: string; open: () => void } | null;
+  /** Make starts a lane on this Mac (item 251f): in which folder and with which agent. Send's tooltip says so instead of what the
+   *  keys do, since a lane opens whichever key sends it. Absent for every send that goes to the team. */
+  lane?: { folder: string; agent: string } | null;
   /** Cmd+S in the box: its words go to Drafts, at the top of this page (item 95). */
   onStash?: () => void;
   /** The drafts kept for later, drawn at the top of the page (HomeDrafts.tsx). */
@@ -217,7 +224,14 @@ export function HomeView(p: HomeViewProps) {
           />
           <div className="askrow">
             {/* the mode is picked at the top left (ModePicker.tsx); the box's words already say where this goes */}
-            <button type="submit" className="send" aria-label={t("cmp.send")} title={t(p.stays ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })} disabled={!p.canSend} data-testid="home-send">
+            <button
+              type="submit"
+              className="send"
+              aria-label={t("cmp.send")}
+              title={p.lane ? t("home.sendLane", p.lane) : t(p.stays ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })}
+              disabled={!p.canSend}
+              data-testid="home-send"
+            >
               <SendGlyph />
             </button>
           </div>
@@ -438,14 +452,18 @@ export function HomePage() {
   const names = listed.map((b) => b.name);
   const home = homeBot(s.bots, names);
   const kit = kitOf(names);
-  const modes = offeredModes(kit);
+  // Where the team has no Kit (Connected's), this Mac's own Kit may take Make instead: a lane here, in the project and with the
+  // agent chosen on Code's first visit (item 251f). A team's Kit is asked first, so Practice's Make is as it was.
+  const mac = useMacKit(names.length > 0);
+  const modes = offeredModes(kit, mac);
   const [picked, setPicked] = useState<HomeMode>(FIRST_MODE);
-  // A mode that is no longer offered (Kit left the team) gives way to the first one.
+  // A mode that is no longer offered (Kit left the team, or the agent signed out) gives way to the first one.
   const mode = modes.includes(picked) ? picked : FIRST_MODE;
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [started, setStarted] = useState<{ sent: Sent; words: string } | null>(null);
+  // A lane opens in front, so only a send to the team can leave the person here with a line to say where it went.
+  const [started, setStarted] = useState<{ sent: Exclude<Sent, { to: "lane" }>; words: string } | null>(null);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
@@ -454,7 +472,7 @@ export function HomePage() {
   const asks = selectAsks(s);
   // Ages and working times move on while something waits or works.
   const now = useNow(asks.length > 0 || listed.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
-  const route = askRoute(mode, home, kit);
+  const route = askRoute(mode, home, kit, mac);
   const jobs = useJobs();
   const helped = helpedShop(s.shops);
 
@@ -471,13 +489,14 @@ export function HomePage() {
     // picker does.
     const store = getStore();
     store.dispatch({ type: "error", message: null });
-    const sent = await sendAsk(s, route, words, stay);
+    // A lane is started the way the Code page's box starts one (`startNextLane`), and nothing of it goes to the team's runtime.
+    const sent = await sendAsk(s, route, words, stay, (p) => startNextLane(getSessions(), p));
     setSending(false);
     // A thread that could not be made leaves the words in the box, with the store's reason under it.
     if (!sent) return setSendError(store.getState().lastError || t("card.notTaken"));
     setText("");
     // Cmd+Enter left the person here: the box is ready for the next one, and a line says where this one went.
-    if (stay) {
+    if (stay && sent.to !== "lane") {
       setStarted({ sent, words: firstWords(words) });
       input.current?.focus();
     }
@@ -558,6 +577,7 @@ export function HomePage() {
         }
       }
       sendError={sendError}
+      lane={route?.to === "lane" ? { folder: folderName(route.mac.folder), agent: route.mac.agentWord } : null}
       onChip={(words) => {
         setText(words);
         input.current?.focus();
