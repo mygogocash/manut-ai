@@ -774,13 +774,22 @@ describe("Diff, Preview and Tests from a lane's row (item 249)", () => {
 
   it("are offered only while the lane's pane is beside its chat in this window", () => {
     const chat = { view: "chat" as const };
-    expect(paneInMain(chat, false)).toBe(true);
+    expect(paneInMain(chat, false, "developer")).toBe(true);
     // its terminal is showing, so there is no pane to put a chip on: the keys for the chips leave such a session alone too
-    expect(paneInMain({ view: "terminal" }, false)).toBe(false);
+    expect(paneInMain({ view: "terminal" }, false, "developer")).toBe(false);
     // the lane is in its own window, whose pane is drawn there
-    expect(paneInMain(chat, true)).toBe(false);
+    expect(paneInMain(chat, true, "developer")).toBe(false);
     // a session that is gone
-    expect(paneInMain(undefined, false)).toBe(false);
+    expect(paneInMain(undefined, false, "developer")).toBe(false);
+  });
+
+  // item 251b: the owner's view draws no pane, so a press that would show a chip on it would show nothing
+  it("are not offered in the owner's view, whatever else is true of the lane", () => {
+    const chat = { view: "chat" as const };
+    expect(paneInMain(chat, false, "owner")).toBe(false);
+    expect(paneInMain(chat, true, "owner")).toBe(false);
+    expect(paneInMain({ view: "terminal" }, false, "owner")).toBe(false);
+    expect(paneInMain(undefined, false, "owner")).toBe(false);
   });
 });
 

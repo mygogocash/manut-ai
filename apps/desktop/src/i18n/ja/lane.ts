@@ -280,6 +280,13 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.show.diff": "Diff を表示",
   "lane.show.preview": "プレビューを表示",
   "lane.show.tests": "テストを表示",
+  // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
+  "lane.pane.viewHint": "オーナーに表示されるのはKitのメモだけです。開発者にはDiff、プレビュー、テストも表示されます。",
+  "lane.pane.viewLink": "表示する内容を設定で変更",
+  // English for now: the owner's one line for a running preview, and its Stop (item 251b)
+  "lane.owner.previewStarting": "Preview starting",
+  "lane.owner.previewRunning": "Preview running",
+  "lane.owner.previewStop": "Stop",
   "lane.fix": "Ask Kit to fix it",
   "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
   "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",

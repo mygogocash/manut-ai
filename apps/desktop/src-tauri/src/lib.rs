@@ -76,6 +76,7 @@ mod running;
 mod session_core;
 mod session_files;
 mod sessions;
+mod seatbelt;
 mod terminal_scripts;
 mod measures;
 mod report_system;

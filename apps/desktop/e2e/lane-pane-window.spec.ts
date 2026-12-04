@@ -19,6 +19,9 @@ test.use({
           { name: "manut.onboarded", value: "1" },
           { name: "manut.lang", value: "en" },
           { name: "manut.notify.quiet", value: "00:00-00:00" },
+          // the pane is the developer's view (item 251b): the window draws it only while the choice main keeps says so, and this spec is of
+          // the pane. e2e/lane-owner.spec.ts walks the window in both views.
+          { name: "manut.code.view", value: "developer" },
         ],
       },
     ],
