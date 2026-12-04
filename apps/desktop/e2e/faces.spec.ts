@@ -343,6 +343,10 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await mock("mock.reset");
     await mock("mock.manual", { bot: "kami" });
   });
+  // A worker's bridge outlives this file, so the turn left running here would be the next file's Kami.
+  test.afterAll(async () => {
+    await mock("mock.reset");
+  });
 
   test("only work moves, a 1 s bob for as long as the work lasts; Faces move off or reduced motion stands it still", async ({ page }) => {
     await page.goto("/");
@@ -406,6 +410,11 @@ test.describe("on the mock bridge, in a shop of their own and one they help at",
     await mock("mock.reset");
     await mock("mock.shops", { shops: [OWNED, HELPED], current: OWNED.id });
   });
+  // A worker's bridge outlives this file. A spec that starts with no shops (quiet-sweep, whose person owns Baan Mali) would
+  // find the person a helper at it, as the tests here leave them, and its Team page would not show Pause everyone.
+  test.afterAll(async () => {
+    await mock("mock.reset");
+  });
 
   test("a shop where they become a helper while the editor holds changes still asks before the changes go", async ({ page }) => {
     await page.goto("/");
@@ -437,5 +446,30 @@ test.describe("on the mock bridge, in a shop of their own and one they help at",
     await expect(page.getByTestId("look-unsaved")).toBeVisible();
     await page.getByTestId("look-discard").click();
     await expect(ed).toHaveCount(0);
+  });
+
+  test("made a helper while the editor asks, from a member's Settings page: the focus stays on Keep editing, and goes back to Edit look only as the editor goes", async ({ page }) => {
+    await page.goto("/");
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-bot-kami").click();
+    await page.getByTestId("look-edit").click();
+    await expect(page.getByTestId("look-editor")).toBeVisible();
+    await page.getByTestId("look-colour-rose").click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-keep")).toBeFocused();
+    // Edit look, which opened the editor, is still on the page behind it: the change of role must not hand the focus to it
+    await mock("mock.shops", { shops: [{ ...OWNED, role: "helper" }, HELPED], current: OWNED.id });
+    await mock("mock.emit", { events: [{ event: "shops.update", bot: "kami" }] });
+    await expect(page.getByTestId("look-why-helper")).toBeVisible();
+    await expect(page.getByTestId("look-keep")).toBeFocused();
+    // so a stray Enter keeps the change, and the focus goes to Close, the one thing left to press
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(page.getByTestId("look-close")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    await page.getByTestId("look-discard").click();
+    await expect(page.getByTestId("look-editor")).toHaveCount(0);
+    await expect(page.getByTestId("look-edit")).toBeFocused();
   });
 });

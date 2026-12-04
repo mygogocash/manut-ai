@@ -1,7 +1,9 @@
 // The shell's word on a workflow's project, as the page reads it (item 91): a real path, or a reason it knows; anything else
 // (an older shell, an error, a reason it does not know, a path that is not absolute) is `unchecked`, which allows nothing.
+// Item 235: the shell's record of what the person allowed, read and changed only through its own commands.
 import { describe, expect, it } from "vitest";
-import { MockWorkflowsHost, projectWhy, readProjectCheck, TauriWorkflowsHost } from "./host";
+import { sha256Hex } from "../runtime/http/sha256";
+import { allowWhy, MockWorkflowsHost, projectWhy, readProjectCheck, TauriWorkflowsHost } from "./host";
 
 describe("a project's check", () => {
   it("reads a real path, and each reason the shell gives", () => {
@@ -41,6 +43,60 @@ describe("a project's check", () => {
     expect(await h.project("/home/you")).toEqual({ why: "not_repo" });
     h.control.projects = { "/home/you": { why: "too_broad" } };
     expect(await h.project("/home/you")).toEqual({ why: "too_broad" });
+  });
+});
+
+describe("what the person allowed, as the shell keeps it (item 235)", () => {
+  const D = "a".repeat(64);
+  const host = (answer: (cmd: string, args: unknown) => unknown, calls: unknown[] = []) =>
+    new (class extends TauriWorkflowsHost {
+      protected override async core() {
+        return { invoke: (async (cmd: string, args: unknown) => { calls.push([cmd, args]); return answer(cmd, args); }) as never };
+      }
+    })();
+
+  it("reads the shell's record, keeping only what is exactly an allowance", async () => {
+    const calls: unknown[] = [];
+    const h = host(() => ({ "nightly.json": { digest: D, project: "/w/shop", at: 7 }, "bad.json": { digest: "x", project: "/w/shop", at: 7 }, "../up.json": { digest: D, project: "/w/shop", at: 7 } }), calls);
+    expect(await h.allowed()).toEqual({ "nightly.json": { digest: D, project: "/w/shop", at: 7 } });
+    expect(calls).toEqual([["workflows_allowed", undefined]]);
+    for (const v of [null, "x", [], 3]) expect(await host(() => v).allowed(), JSON.stringify(v)).toEqual({});
+    // a record the shell cannot read is not read as empty here: the store's own read allows nothing on it
+    await expect(host(() => { throw "allow_store"; }).allowed()).rejects.toBe("allow_store");
+  });
+
+  it("asks the shell to allow and to stop allowing, and reads each refusal as its reason", async () => {
+    const calls: unknown[] = [];
+    expect(await host(() => ({ digest: D, project: "/w/shop", at: 1 }), calls).allow("nightly.json", D, "/w/shop")).toEqual({ ok: true });
+    await host(() => null, calls).disallow("nightly.json");
+    expect(calls).toEqual([
+      ["workflows_allow", { file: "nightly.json", digest: D, project: "/w/shop" }],
+      ["workflows_disallow", { file: "nightly.json" }],
+    ]);
+    for (const [code, why] of [["changed", "changed"], ["too_broad", "too_broad"], ["link", "link"], ["not_repo", "not_repo"], ["allow_store", "unkept"], ["command workflows_allow not found", "unkept"], ["unchecked", "unkept"]] as const) {
+      expect(await host(() => { throw code; }).allow("nightly.json", D, "/w/shop"), code).toEqual({ ok: false, why });
+      expect(allowWhy(new Error(code)), code).toBe(why);
+    }
+    await expect(host(() => { throw "allow_store"; }).disallow("nightly.json")).rejects.toBe("allow_store");
+  });
+
+  it("the browser's stand-in keeps an allowance only as the shell would: the file as it is now, and the project checked", async () => {
+    const text = JSON.stringify({ name: "Nightly", project: "/home/you/code/shop", agent: "claude", steps: ["Run the tests."] });
+    const g = { __manutBranches: { "/home/you/code/shop": "main" }, __manutMockWorkflows: { path: "/home/you/.manut/workflows", state: "ok", files: [{ name: "nightly.json", text }], reads: 0 } } as Record<string, unknown>;
+    const h = new MockWorkflowsHost(g as never);
+    expect(await h.allowed()).toEqual({});
+    expect(await h.allow("nightly.json", "0".repeat(64), "/home/you/code/shop")).toEqual({ ok: false, why: "changed" });
+    expect(await h.allow("gone.json", sha256Hex(text), "/home/you/code/shop")).toEqual({ ok: false, why: "changed" });
+    expect(await h.allow("nightly.json", sha256Hex(text), "/home/you")).toEqual({ ok: false, why: "not_repo" });
+    expect(await h.allowed()).toEqual({});
+    expect(await h.allow("nightly.json", sha256Hex(text), "/home/you/code/shop")).toEqual({ ok: true });
+    expect(await h.allowed()).toEqual({ "nightly.json": { digest: sha256Hex(text), project: "/home/you/code/shop", at: expect.any(Number) } });
+    await h.disallow("nightly.json");
+    expect(await h.allowed()).toEqual({});
+    h.control.allowBroken = true;
+    await expect(h.allowed()).rejects.toThrow("allow_store");
+    expect(await h.allow("nightly.json", sha256Hex(text), "/home/you/code/shop")).toEqual({ ok: false, why: "unkept" });
+    await expect(h.disallow("nightly.json")).rejects.toThrow("allow_store");
   });
 });
 

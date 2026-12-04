@@ -2,7 +2,7 @@
 import type { FacePick } from "@manut/faces";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { changed, choicesOpen, cleanName, commitLook, draftOf, lookChanged, lookWords, nameChanged, saveBlock, savePlan } from "./lookDraft";
+import { changed, choicesOpen, cleanName, commitLook, draftOf, lookChanged, lookWords, nameChanged, saveBlock, savePlan, type LookDraft } from "./lookDraft";
 
 afterEach(() => setLang("en"));
 
@@ -86,6 +86,23 @@ describe("a Save's steps", () => {
     const g = fakeStore();
     await commitLook(g.store, "nam", "practice", nam, { rename: null, look: false });
     expect(g.calls).toEqual([]);
+  });
+
+  it("on a runtime that cannot rename (Connected, for now), a new colour and a changed name keep the look and never ask for the rename", async () => {
+    // CodeRabbit's Major on #472: the changed name went to a runtime that refuses every rename, and the refusal ended the Save
+    // before the look, which is kept on this computer and needs no runtime, was kept. The plan and the steps here are the two the
+    // editor's Save runs, in its order, for the case the finding names: if the plan asked for the rename, the refusal would reject.
+    const calls: string[] = [];
+    const connected = {
+      renameBot: async (bot: string, name: string) => {
+        calls.push(`rename ${bot} to ${name}`);
+        throw new Error("Not yet");
+      },
+      setFaceLook: (bot: string, pick: FacePick | null, team?: string) => void calls.push(`look ${bot} ${pick?.colour}/${pick?.accessory} for ${team}`),
+    };
+    const to: LookDraft = { ...nam, colour: "mint", name: "Namm" };
+    await commitLook(connected, "nam", "https://dev.manut.xyz s1", to, savePlan(nam, to, false));
+    expect(calls).toEqual(["look nam mint/headset for https://dev.manut.xyz s1"]);
   });
 });
 

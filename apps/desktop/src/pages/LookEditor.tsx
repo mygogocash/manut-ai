@@ -8,7 +8,7 @@
 // Keyboard and screen reader, as the flow asks: the colours and the things are radio groups named by their legends, each radio
 // by its colour's or thing's name; the face is an image whose words say the look ("Mali, peach, with a headset"); ⌘Enter (Ctrl+
 // Enter) saves from anywhere in the editor, Enter in the name too; Esc closes, or answers the question Keep editing.
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ACCESSORIES, MANUT_LOOK, SWATCHES, lookOf, type Accessory, type SwatchId } from "@manut/faces";
 import { t, tx, type Key } from "../i18n";
@@ -76,6 +76,7 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
   // The focus starts on the chosen colour, or on Close where nothing can be chosen.
   const first = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
   // Set at once, where `saving` waits for the next draw: a second ⌘Enter pressed before it is never a second rename.
   const busy = useRef(false);
 
@@ -105,19 +106,12 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
     if (dirty) setAsking(true);
     else onClose();
   };
-  // Keep editing hands the focus back to where the editor starts it (the chosen colour, or Close where nothing can be
-  // chosen), once the question has gone and the buttons it stood in place of are back.
-  const refocus = useRef(false);
-  const keep = () => {
-    refocus.current = true;
-    setAsking(false);
-  };
-  useEffect(() => {
-    if (asking || !refocus.current) return;
-    refocus.current = false;
-    (open ? first : closeRef).current?.focus();
-  }, [asking, open]);
-  useDialogFocus(box, open ? first : closeRef, () => (asking ? keep() : close()));
+  const keep = () => setAsking(false);
+  // The control the dialog's focus belongs to, which takes it whenever it changes (ui/ConfirmDialog.tsx `useDialogFocus`).
+  // Keep editing while the editor asks, so a change of role or a dropped connection meanwhile leaves the focus on the
+  // question's safe answer, never on the page behind. Otherwise where the editor starts it, so Keep editing hands it back
+  // there once the buttons the question stood in place of are back.
+  useDialogFocus(box, asking ? keepRef : open ? first : closeRef, () => (asking ? keep() : close()));
 
   const pick = (next: Partial<LookDraft>) => {
     setDraft((d) => ({ ...d, ...next }));
@@ -249,8 +243,9 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
             <button type="button" className="upd-dlg-btn" onClick={onClose} data-testid="look-discard">
               {t("face.discard")}
             </button>
-            {/* The safe answer has the focus, so a stray Enter keeps the person's choices. */}
-            <button type="button" className="upd-dlg-btn" autoFocus onClick={keep} data-testid="look-keep">
+            {/* The safe answer has the focus (the editor names it to the dialog's focus while it asks), so a stray Enter keeps the
+                person's choices. */}
+            <button ref={keepRef} type="button" className="upd-dlg-btn" onClick={keep} data-testid="look-keep">
               {t("face.keep")}
             </button>
           </div>
