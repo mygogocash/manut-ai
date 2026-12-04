@@ -52,10 +52,109 @@ pub struct Notice {
     pub text: String,
 }
 
+/// One chat's way into the app's journal (item 217), shared by everything that journals the chat: its recorder (the agent's
+/// events and its exit, from the chat's reader) and [`super::ChatSessions::input`] (what the person sent). Its lock is held
+/// only for the append itself, never while a message is sent to the agent, so the chat's own sink, which runs on the sending
+/// thread and on the reader's, can never wait on it in a cycle.
+///
+/// While an input is being sent ([`JournalGate::hold`]) the agent's events are held back in order and journalled after the
+/// person's message, since they may answer it: an agent cannot see a message before it is sent, so nothing it says after the
+/// send began belongs before it, which is also the order the page draws them in. A send the chat refused releases them
+/// without a message. Closing the chat ([`JournalGate::stop`]) takes the same lock, so no append, held back or not, lands
+/// after it and makes a pruned row's file again.
+#[derive(Default)]
+pub(crate) struct JournalGate {
+    state: Mutex<GateState>,
+    free: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct GateState {
+    /// The journal and the chat's SESSIONS id; none for a chat with no such id, and none once the chat is closed.
+    to: Option<(Arc<crate::session_core::journal::Journal>, String)>,
+    /// An input is being sent: the agent's events wait in `held_back` until it is settled.
+    holding: bool,
+    held_back: Vec<Value>,
+}
+
+/// An input being sent to the chat, from [`JournalGate::hold`]. Settled once: with the person's message when the chat took it
+/// ([`Holding::taken`]), or without one when it refused it or the sender went (dropped).
+pub(crate) struct Holding {
+    gate: Arc<JournalGate>,
+    settled: bool,
+}
+
+impl JournalGate {
+    fn lock(&self) -> std::sync::MutexGuard<'_, GateState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Journal `event`, or hold it back behind the input being sent.
+    fn keep(&self, event: Value) {
+        let mut g = self.lock();
+        if g.to.is_none() {
+            return;
+        }
+        if g.holding {
+            g.held_back.push(event);
+        } else if let Some((j, session)) = &g.to {
+            j.append(session, event);
+        }
+    }
+
+    /// An input is about to be sent. Waits while another input of the chat is being sent, which holds nothing the waiter needs,
+    /// so two inputs from two surfaces journal in the order they were sent.
+    pub(crate) fn hold(self: &Arc<Self>) -> Holding {
+        let mut g = self.lock();
+        while g.holding {
+            g = self.free.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        g.holding = true;
+        Holding { gate: self.clone(), settled: false }
+    }
+
+    /// The chat is closed: nothing more of it is journalled, what was held back included.
+    pub(crate) fn stop(&self) {
+        let mut g = self.lock();
+        g.to = None;
+        g.held_back.clear();
+    }
+
+    fn settle(&self, message: Option<Value>) {
+        let mut g = self.lock();
+        let held_back = std::mem::take(&mut g.held_back);
+        if let Some((j, session)) = &g.to {
+            for e in message.into_iter().chain(held_back) {
+                j.append(session, e);
+            }
+        }
+        g.holding = false;
+        drop(g);
+        self.free.notify_one();
+    }
+}
+
+impl Holding {
+    /// The chat took the input: `message` (the person's, as the journal keeps it) goes first, then what the agent said meanwhile.
+    pub(crate) fn taken(mut self, message: Value) {
+        self.settled = true;
+        self.gate.settle(Some(message));
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.gate.settle(None);
+        }
+    }
+}
+
 /// One chat's record and the page that listens to it, shared between the chat's sink and [`super::ChatSessions`].
 #[derive(Clone)]
 pub(crate) struct Page {
     inner: Arc<Mutex<Held>>,
+    gate: Arc<JournalGate>,
 }
 
 struct Held {
@@ -82,8 +181,9 @@ struct Held {
     acked: u64,
     /// How the chat's program ended, when it did, so a page that adopts it afterwards learns that too.
     exit: Option<(Option<i32>, String)>,
-    /// The app's journal (item 217), which keeps every event of the session whether or not the chat can be adopted.
-    journal: Option<Arc<crate::session_core::journal::Journal>>,
+    /// The chat's way into the app's journal (item 217), which keeps every event of the session whether or not the chat can be
+    /// adopted. The same gate as [`Page`]'s, so the person's messages and the agent's events go through one order.
+    gate: Arc<JournalGate>,
     /// The last message the agent said in the turn running now, for its end's notice.
     said: String,
     /// Each turn end's notice no page has taken yet, by the end's ordinal, the newest [`NOTICES`].
@@ -123,6 +223,7 @@ impl Page {
     }
 
     pub(crate) fn bounded(agent: &str, session: Option<&str>, bound: usize) -> Page {
+        let gate = Arc::new(JournalGate::default());
         let held = Held {
             agent: agent.to_string(),
             session: session.filter(|s| valid_session(s)).map(str::to_string),
@@ -137,18 +238,24 @@ impl Page {
             ends: VecDeque::new(),
             acked: 0,
             exit: None,
-            journal: None,
+            gate: gate.clone(),
             said: String::new(),
             notices: VecDeque::new(),
         };
-        Page { inner: Arc::new(Mutex::new(held)) }
+        Page { inner: Arc::new(Mutex::new(held)), gate }
     }
 
     /// Keep every event of this chat in the app's journal too (item 217), under its SESSIONS id. A chat with no such id keeps
     /// nothing there.
     pub(crate) fn with_journal(self, journal: Option<Arc<crate::session_core::journal::Journal>>) -> Page {
-        self.held().journal = journal;
+        let session = self.held().session.clone();
+        self.gate.lock().to = journal.zip(session);
         self
+    }
+
+    /// The chat's way into the journal, for what the person sends it ([`super::ChatSessions::input`]).
+    pub(crate) fn journal_gate(&self) -> Arc<JournalGate> {
+        self.gate.clone()
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -180,7 +287,7 @@ impl Page {
     /// Journal nothing more of this chat. A chat that was closed or reset can still deliver its exit a moment later, and the
     /// journal of a row the page closed must not be made again by it (`Journal::prune` keeps no record of what it removed).
     pub(crate) fn stop_journal(&self) {
-        self.held().journal = None;
+        self.gate.stop();
     }
 
     /// The notice of the turn end numbered `seq`, to the first page that asks and never again: a page takes it before it shows the
@@ -240,6 +347,12 @@ impl Page {
         h.ends.iter().filter(|(n, _)| *n > h.acked).count()
     }
 
+    /// Whether some event has gone past the bound, for a test that waits until the record no longer holds the whole chat.
+    #[cfg(test)]
+    pub(crate) fn dropped(&self) -> bool {
+        self.held().dropped
+    }
+
     /// Forget each ask the adapter no longer holds (answered, taken back, or ended with its turn), so the asks kept apart from the
     /// bound stay as few as the asks that wait.
     pub(crate) fn keep_asks(&self, pending: &[String]) {
@@ -277,10 +390,8 @@ impl Held {
             ChatOut::Event(mut e) => {
                 // a daemon replay of a kept chat's history (marked `replay`) is what the journal already holds from the run that
                 // lived it: journalling it again would store each event twice and fold doubles into the restored timeline
-                if let (Some(j), Some(session)) = (&self.journal, &self.session) {
-                    if e.get("replay") != Some(&Value::Bool(true)) {
-                        j.append(session, e.clone());
-                    }
+                if e.get("replay") != Some(&Value::Bool(true)) {
+                    self.gate.keep(e.clone());
                 }
                 if self.recording {
                     self.seq += 1;
@@ -330,9 +441,7 @@ impl Held {
                 }
             }
             ChatOut::Exit(code, why) => {
-                if let (Some(j), Some(session)) = (&self.journal, &self.session) {
-                    j.append(session, json!({"event": "exit", "code": code, "error": why}));
-                }
+                self.gate.keep(json!({"event": "exit", "code": code, "error": why}));
                 if self.recording {
                     self.exit = Some((code, why.clone()));
                 }
@@ -719,7 +828,9 @@ mod tests {
         for i in 0..60 {
             c.input(id, Input::Send { text: format!("meanwhile {i}"), images: vec![], id: format!("local-m{i}") }).unwrap();
         }
-        thread::sleep(Duration::from_millis(500));
+        // the sends return before the stand-in has said enough to pass the bound: wait for the record to have let some go, or a
+        // slow runner would adopt a whole record and see `history_missing: false`
+        assert!(wait_for(|| c.history_dropped(id), 10), "the record never passed its bound");
         c.detach_pages();
         let back: Arc<Mutex<Vec<Event>>> = Arc::default();
         let b2 = back.clone();
@@ -1040,6 +1151,100 @@ mod tests {
         assert!(entries.windows(2).all(|w| w[0].seq + 1 == w[1].seq && w[0].cursor < w[1].cursor));
         c.close(id);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The stand-in chat of the tests below, journalled as `s<n>` in `dir`'s journal.
+    #[cfg(unix)]
+    fn journalled_standin(dir: &Path, session: &str) -> (crate::agent_chat::ChatSessions, Arc<crate::session_core::journal::Journal>, u32) {
+        use crate::providers::{Stored, Var};
+        std::fs::create_dir_all(dir.join("tmp")).unwrap();
+        std::fs::create_dir_all(dir.join("project")).unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = crate::agent_chat::ChatSessions::default();
+        let j = Arc::new(crate::session_core::journal::Journal::open(dir.join("journal")));
+        c.set_journal(j.clone());
+        let id = c.start_recorded_mine("claude", &dir.join("project"), session, &mine, CHAT_RECORD, |_| {}).unwrap();
+        (c, j, id)
+    }
+
+    /// CodeRabbit on #419: the agent can answer before the sending thread journals the person's message. Here the sender pauses
+    /// until the agent's whole turn is in the chat's record; the journal still has the message first.
+    #[cfg(unix)]
+    #[test]
+    fn the_person_s_message_is_journalled_before_an_answer_that_came_while_it_was_being_sent() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::session_core::journal::READ_MAX;
+        let base = std::env::temp_dir().join(format!("manut-journal-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s14");
+        *c.after_input.lock().unwrap() = Some(Box::new(move |c| assert!(wait_for(|| c.unacked_ends(id) == 1, 10), "the agent never answered")));
+        c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
+        let entries = j.read("s14", None, READ_MAX).entries;
+        let kinds: Vec<String> = entries.iter().map(|e| s(&e.event, "event")).collect();
+        let at = |kind: &str| kinds.iter().position(|k| k == kind).unwrap_or_else(|| panic!("no {kind}: {kinds:?}"));
+        assert!(at("user.message") < at("message"), "{kinds:?}");
+        assert!(at("user.message") < at("turn.end"), "{kinds:?}");
+        assert!(entries.windows(2).all(|w| w[0].seq + 1 == w[1].seq && w[0].cursor < w[1].cursor));
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CodeRabbit on #419: a send that pauses after the chat took it, while the chat is closed and its row's journal pruned,
+    /// must not make the pruned file again.
+    #[cfg(unix)]
+    #[test]
+    fn a_send_paused_across_a_close_and_a_prune_does_not_make_the_journal_again() {
+        let base = std::env::temp_dir().join(format!("manut-journal-pruned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s15");
+        let file = dir.join("journal/s15.jsonl");
+        let j2 = j.clone();
+        *c.after_input.lock().unwrap() = Some(Box::new(move |c| {
+            c.close(id);
+            j2.prune(&[]).unwrap();
+        }));
+        c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
+        assert!(!file.exists(), "the closed row's journal was made again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_agent_says_while_an_input_is_sent_follows_it_and_a_refused_input_leaves_no_message() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s8")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        let texts = || j.read("s8", None, READ_MAX).entries.iter().map(|e| format!("{}:{}", s(&e.event, "event"), s(&e.event, "text"))).collect::<Vec<_>>();
+        // refused: what came meanwhile is kept, in order, and no message of the person's
+        let held = p.journal_gate().hold();
+        sink(line("one"));
+        assert!(texts().is_empty(), "held back behind the input");
+        drop(held);
+        assert_eq!(texts(), ["message:one"]);
+        // taken: the person's message, then what came meanwhile
+        let held = p.journal_gate().hold();
+        sink(line("two"));
+        held.taken(json!({"event": "user.message", "id": "local-1", "text": "hi"}));
+        assert_eq!(texts(), ["message:one", "user.message:hi", "message:two"]);
+        // a second input waits for the first, and a closed chat journals nothing, held back or not
+        let held = p.journal_gate().hold();
+        let gate = p.journal_gate();
+        let second = std::thread::spawn(move || gate.hold().taken(json!({"event": "user.message", "id": "local-3", "text": "later"})));
+        thread::sleep(Duration::from_millis(100));
+        held.taken(json!({"event": "user.message", "id": "local-2", "text": "first"}));
+        second.join().unwrap();
+        assert_eq!(texts()[3..], ["user.message:first", "user.message:later"]);
+        let held = p.journal_gate().hold();
+        sink(line("after close"));
+        p.stop_journal();
+        held.taken(json!({"event": "user.message", "id": "local-4", "text": "gone"}));
+        assert_eq!(texts().len(), 5);
     }
 
     /// A page that begins loading while a chat is starting is one `detach_pages` cannot see the record of yet: the chat must not

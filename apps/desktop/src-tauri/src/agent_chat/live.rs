@@ -66,6 +66,9 @@ pub struct ChatSessions {
     /// tests: runs once between a chat's start and its record being kept, as a page that begins loading there would
     #[cfg(test)]
     pub(crate) in_start: Mutex<Option<Box<dyn Fn(&ChatSessions) + Send>>>,
+    /// tests: runs after an input was sent and before what the person sent is journalled, as a slow thread would pause there
+    #[cfg(test)]
+    pub(crate) after_input: Mutex<Option<Box<dyn Fn(&ChatSessions) + Send>>>,
     /// Every ask of a chat this process runs, an approval-core record decided once before its answer is delivered (item 216,
     /// `session_core/agent_asks.rs`). A chat's events reach it before any page hears them ([`ChatSessions::spawn`]).
     pub(super) asks: Arc<crate::session_core::agent_asks::AgentAsks>,
@@ -424,6 +427,12 @@ impl ChatSessions {
     #[cfg(test)]
     pub(crate) fn unacked_ends(&self, id: u32) -> usize {
         self.pages.lock().unwrap().get(&id).map(|p| p.unacked_ends()).unwrap_or(0)
+    }
+
+    /// Whether chat `id`'s record has let some event go past its bound (a test's wait).
+    #[cfg(test)]
+    pub(crate) fn history_dropped(&self, id: u32) -> bool {
+        self.pages.lock().unwrap().get(&id).is_some_and(|p| p.dropped())
     }
 
     /// The chats a page that loads may take up again, with the SESSIONS id each was started for.
@@ -1111,12 +1120,23 @@ impl ChatSessions {
         let sent = match &input {
             // a steer is the person's message too: Claude takes it as a user message and Codex as `turn/steer`. One the chat refused
             // never reaches the journal, since `taken` is checked below.
-            Input::Send { text, id: local, .. } | Input::Steer { text, id: local } => self.journaled.lock().unwrap().get(&id).map(|(session, _)| (session.clone(), text.clone(), local.clone())),
+            Input::Send { text, id: local, .. } | Input::Steer { text, id: local } => self.journaled.lock().unwrap().get(&id).map(|(_, page)| (page.journal_gate(), json!({"event": "user.message", "id": local, "text": text}))),
             _ => None,
         };
+        // The chat's journal gate is held from before the send until the message is journalled: what the agent says meanwhile is
+        // held back behind it (an answer to it can never come first), and a close meanwhile stops the append (a pruned row's
+        // file is never made again). The gate's lock is not held during the send itself, so the chat's sink cannot deadlock on it.
+        let (holding, message) = match sent {
+            Some((gate, message)) => (Some(gate.hold()), Some(message)),
+            None => (None, None),
+        };
         let taken = self.input_now(id, input);
-        if let (Ok(()), Some((session, text, local)), Some(j)) = (&taken, sent, self.journal()) {
-            j.append(&session, json!({"event": "user.message", "id": local, "text": text}));
+        #[cfg(test)]
+        if let Some(f) = self.after_input.lock().unwrap().as_ref() {
+            f(self);
+        }
+        if let (Ok(()), Some(holding), Some(message)) = (&taken, holding, message) {
+            holding.taken(message);
         }
         taken
     }
