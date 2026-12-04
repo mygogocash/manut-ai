@@ -284,7 +284,8 @@ export type MacView =
       /// The Mac has answered `list` on the link that is up, with the app in view (item 330). `chats` is no proof of it: a drop
       /// keeps the list for the greyed view, and time out of view leaves it unrefreshed, so a list can be on the page that the Mac
       /// has not confirmed since. False from the moment a link opens or the app leaves view until the next answer, and while no
-      /// link is up. A page that says nothing needs the person must go by this, not by `chats`.
+      /// link is up; an answer to a request sent before the app left view or came back does not count, and is dropped. A page
+      /// that says nothing needs the person must go by this, not by `chats`.
       readonly listed: boolean;
       readonly open: OpenChat | null;
       /// The chat on screen is no longer on the machine (`no_chat`): its kept copy was dropped and the person is back at the
@@ -453,6 +454,9 @@ export class MacRemote {
   #saving: { chat: string; path: string; sent: { maybe: boolean } } | null = null;
   #saveTurn = 0;
   #visible = true;
+  /// Counts the app's going out of view and coming back, so a list read that began before either is told from one that began
+  /// after: what it answers is the Mac's word from before the change, and says nothing of now.
+  #views = 0;
   #online = true;
   #disposed = false;
   #generation = 0;
@@ -833,6 +837,7 @@ export class MacRemote {
   setVisible(visible: boolean): void {
     const wasVisible = this.#visible;
     this.#visible = visible;
+    if (visible !== wasVisible) this.#views += 1;
     if (!visible) {
       this.#clearPreviews(true);
       if (this.#listTimer !== null) this.#backend.timers.clear(this.#listTimer);
@@ -882,7 +887,11 @@ export class MacRemote {
       this.#listTimer = null;
     }
     if (machine) await this.#readMachine();
+    const views = this.#views;
     const answer = await this.#ask({ t: "list" });
+    // A read that crossed the app's leaving view or coming back is over: the read the return starts is the one that counts,
+    // and this older answer must neither confirm the list nor land over a newer one (the return re-arms the timer too).
+    if (views !== this.#views) return;
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
       // A chat nothing of is held yet is drawn from its row, so it follows the list. Out of view nothing keeps the list
@@ -1268,15 +1277,21 @@ export class MacRemote {
       }
       return true;
     };
+    // What the person's tap started is over when the ask can no longer be answered from here while the prompt was open (the Mac
+    // settled it, or the chat left the screen): nothing is sent for it, and nothing may go on saying an answer is on its way,
+    // which would hold the ask's sheet shut. On another link `#down` has cleared it, and that link's state is not this one's.
+    const letGo = (): void => {
+      if (this.#link === link) this.#setAsk(chat, id, { busy: null, confirm: null });
+    };
     const prompt = (): void => {
       if (!stillAllowed()) return;
       // Started inside the person's tap when it comes from Confirm: the prompt opens before anything awaits.
       const asked = this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, purpose: decision.busy === "allow" ? "allow" : "answer" });
       this.#setAsk(chat, id, { busy: decision.busy, confirm: null });
       asked.then(
-        async (passkey) => { if (stillAllowed()) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); },
+        async (passkey) => { if (stillAllowed()) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); else letGo(); },
         (error: unknown) => {
-          if (!stillAllowed()) return;
+          if (!stillAllowed()) return letGo();
           // A closed prompt, or one the browser would not open without a fresh tap: the challenge still holds, so the
           // person can confirm again while it lasts. The Mac refuses it once it ran out.
           if (error instanceof PasskeyCancelled) this.#setAsk(chat, id, { busy: null, note: "confirm", confirm: prompt });
