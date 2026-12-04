@@ -133,8 +133,35 @@ export function ShopCards({ rows, onOpen }: { rows: readonly Row[]; onOpen: (ten
 }
 
 /// What the table's place holds while the shop list is being read, once that has taken 0.2 s: the table's own header and rows of
-/// bars in its shape. It is announced once, as "Loading shops", and the bars are hidden from a screen reader.
-export function ShopsSkeleton({ rows = 4 }: { rows?: number }) {
+/// bars in its shape, or on a phone a few cards of bars in theirs. It is announced once, as "Loading shops", and the bars are
+/// hidden from a screen reader.
+export function ShopsSkeleton({ rows = 4, narrow = false }: { rows?: number; narrow?: boolean }) {
+  if (narrow) {
+    // The loaded page is a list of cards at this width, so the place holder is too. A table's four columns of fixed-width bars
+    // are wider than a phone, and would run off its right edge for as long as the read takes.
+    return (
+      <div role="status">
+        <span className="vh">{W.loading}</span>
+        <ul className="con-cards" aria-hidden="true">
+          {Array.from({ length: Math.min(rows, 3) }, (_, index) => (
+            <li key={index} className="con-card">
+              <span className="skel con-skel wide" />
+              <dl className="con-facts">
+                {[W.columns.plan, W.columns.month, W.columns.state].map((label) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>
+                      <span className="skel con-skel" />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   return (
     <div className="tblw con-tbl" role="status">
       <span className="vh">{W.loading}</span>

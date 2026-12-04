@@ -75,6 +75,9 @@
 .con-ask form{display:flex;flex-direction:column;gap:12px}
 .con-done{display:flex;flex-direction:column;gap:4px}
 .con-done p{margin:0}
+/* The kit's banner centres whatever is inside it, which is right for one line and wrong for four sentences read down a
+   column. The doubled class outranks the kit's rule whichever stylesheet loads last. */
+.banner.con-done{align-items:flex-start}
 
 /* the table is a list of cards at phone width, and the page uses all of the width */
 @media (max-width:640px){

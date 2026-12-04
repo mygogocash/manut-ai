@@ -213,7 +213,7 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
         {shops === null ? (
           list.error ? null : showSkeleton ? (
             <>
-              <ShopsSkeleton />
+              <ShopsSkeleton narrow={narrow} />
               {stillLoading ? (
                 <p className="con-meta" role="status">
                   {W.shops.stillLoading}

@@ -101,6 +101,30 @@ test.describe("the Shops page at phone width", () => {
     await expect(page.getByRole("button", { name: "Pause this shop's team…", exact: true })).toBeFocused();
   });
 
+  test("says what a pause did in four lines that start at one edge, at every text size", async ({ page }) => {
+    await openShops(page);
+    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
+    await settled(page);
+
+    await page.getByRole("button", { name: "Pause this shop's team…", exact: true }).tap();
+    const ask = page.getByRole("dialog", { name: "Pause Baan Mali's team?" });
+    await ask.getByLabel("Reason").fill("Owner asked us to stop");
+    await ask.getByRole("button", { name: "Pause", exact: true }).tap();
+
+    const done = page.getByRole("status").filter({ hasText: "Paused Baan Mali's team." });
+    await expect(done).toBeVisible();
+    // The kit's banner centres what it holds; four sentences read down a column belong on one left edge.
+    const lines = done.locator("p");
+    await expect(lines).toHaveCount(4);
+    const edges = await lines.evaluateAll((paragraphs) => paragraphs.map((line) => Math.round(line.getBoundingClientRect().left)));
+    expect(new Set(edges).size, `left edges ${edges.join(", ")}`).toBe(1);
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      expect(await layoutProblems(page), `at text size ${percent(scale)}`).toEqual([]);
+    }
+  });
+
   test("says it is offline in one line, with the shops as they were and Refresh off", async ({ page }) => {
     await openShops(page);
     await settled(page);

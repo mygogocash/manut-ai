@@ -484,6 +484,32 @@ describe("the table at phone width", () => {
     expect(items[1]!.textContent).toContain("OK");
   });
 
+  it("holds the place of the cards with cards of bars while the shops load, not a table that runs off the phone", async () => {
+    stubNarrow(true);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    show(stubApi({}), { shops: null, list: list({ loadedAt: null }) });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("Loading shops");
+    expect(within(status).queryByRole("table", { hidden: true })).toBeNull();
+    // The bars are hidden from a screen reader, which hears "Loading shops" once.
+    const cards = within(status).getByRole("list", { hidden: true });
+    expect(cards.getAttribute("aria-hidden")).toBe("true");
+    const items = within(cards).getAllByRole("listitem", { hidden: true });
+    expect(items).toHaveLength(3);
+    // Each is the loaded card's shape: its three labelled facts, with a bar where the figure will be.
+    expect(within(items[0]!).getAllByRole("term", { hidden: true }).map((term) => term.textContent)).toEqual([
+      "Plan",
+      "This month",
+      "State",
+    ]);
+    expect(items[0]!.querySelectorAll(".skel")).toHaveLength(4);
+    // Nothing is named and no figure is drawn, so a zero is never shown while loading.
+    expect(status.textContent).not.toMatch(/\d/);
+  });
+
   it("opens a shop from the one button on its card", async () => {
     stubNarrow(true);
     show(reads());
