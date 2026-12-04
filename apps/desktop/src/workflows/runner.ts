@@ -27,6 +27,12 @@
 // event as its `webhook`. Nothing of the delivery reaches the agent: the steps sent are the allowed ones. A delivery is taken at
 // most once (`noteDelivery` before anything starts), and one that comes while the workflow runs is kept as skipped, "Its last
 // run was still going", as a time that comes then is.
+//
+// Item 272: a run survives a restart. Its record keeps the digest of the file it started from, how many steps ended done, and the
+// step in which the agent first asked before doing something (written as the ask arrives). When the app opens again, a run left
+// going is held as live, checked again as a new run would be (Workflows on, the exact text allowed, the project the folder
+// allowed), and waits for its lane, which the sessions' restore continues by itself. Once the lane runs, it goes on from its last
+// finished step (history.ts `resumePlan`): a step that had asked is never sent again, since it may have sent, posted or paid.
 import { readStorage as read } from "../lib/storage";
 import { useSyncExternalStore } from "react";
 import { chatAgents, offeredAgents, type AgentId } from "../sessions/agents";
@@ -36,7 +42,7 @@ import { getStore, type Store } from "../state/store";
 import { readFolder, type Workflow, type WorkflowFile } from "./file";
 import { clockStep, TICK_MS } from "./schedule";
 import { readAllowances, saveAllowances, standingOf, type Allowances } from "./allow";
-import { detailOf, keepRuns, parseRuns, settleLeftovers, type BlockWhy, type EndWhy, type RunRec, type RunState } from "./history";
+import { detailOf, keepRuns, parseRuns, resumable, resumePlan, settleLeftovers, type BlockWhy, type EndWhy, type RunRec, type RunState } from "./history";
 import { setWorkflowSettings, workflowSettings } from "./settings";
 import { getWorkflowsHost, readProjectCheck, type FolderState, type ProjectCheck, type ProjectWhy, type WorkflowsHost } from "./host";
 import {
@@ -61,7 +67,7 @@ import {
 } from "./hooks";
 
 /** What a run needs of the sessions store: the very calls a person's own lane goes through. */
-type WorkflowSessions = Pick<SessionsStore, "getState" | "subscribe" | "loadAgents" | "startWorkflowLane" | "send" | "chatKey" | "onChatEvent">;
+type WorkflowSessions = Pick<SessionsStore, "getState" | "subscribe" | "loadAgents" | "startWorkflowLane" | "send" | "chatKey" | "onChatEvent" | "resume">;
 
 /** A run going now. `steps` are the workflow's as it started, so a file changed meanwhile does not change a run half done. */
 export interface LiveRun {
@@ -75,6 +81,10 @@ export interface LiveRun {
   stopAfter?: "person" | "off";
   /** its project is being checked or its lane made: a session that goes meanwhile is the start's to settle, not a closed lane */
   starting?: boolean;
+  /** item 272: a run an earlier run of the app left going. `check`: its file and project are being checked again, and nothing of
+   *  its lane moves it yet; `lane`: checked, and it goes on once its lane is running again (`resumePlan`); `woken`: its paused
+   *  lane's Resume was pressed by the run, which happens once. */
+  resuming?: "check" | "lane" | "woken";
 }
 
 export interface WorkflowsState {
@@ -133,11 +143,18 @@ export function createWorkflows(deps: WorkflowDeps) {
   /** When this run of the app began: a time due before it was missed while the app was not open. */
   const loadedAt = now();
   const listeners = new Set<() => void>();
+  // Item 272: a run an earlier run of the app left going is held as live, so no time or press starts a second run of its
+  // workflow, until `resumeLeftovers` decides whether it goes on. One that cannot (Workflows off, a record from before item 272)
+  // ends at once, as before.
+  const leftRuns = settleLeftovers(parseRuns(read(RUNS_KEY)), loadedAt, !workflowSettings().on);
+  const leftLive: Record<string, LiveRun> = {};
+  for (const r of leftRuns) if (r.state === "running" && resumable(r) && !leftLive[r.file]) leftLive[r.file] = { run: r.id, session: r.session!, step: r.reached - 1, steps: [], resuming: "check" };
   let state: WorkflowsState = {
     folder: { path: "", state: "loading", more: 0 },
     files: [],
-    runs: settleLeftovers(parseRuns(read(RUNS_KEY)), loadedAt),
-    live: {},
+    // a second record still going for one workflow cannot be: it ended with the app
+    runs: leftRuns.map((r) => (r.state === "running" && leftLive[r.file]?.run !== r.id ? { ...r, state: "stopped", why: "app_closed", ended: loadedAt } : r)),
+    live: leftLive,
     allowed: readAllowances(),
     refused: {},
     hooks: readHookBindings(),
@@ -280,7 +297,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       return skip(wf, by, "withdrawn", due, event);
     }
     setRefused(wf.file, null);
-    addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running" });
+    addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0 });
     const ss = deps.sessions();
     if (ss.getState().agents === null) await ss.loadAgents().catch(() => undefined);
     // the agent must be one a person could start a lane with now: installed, on in Settings › Providers, and a chat here
@@ -335,6 +352,18 @@ export function createWorkflows(deps: WorkflowDeps) {
     const hit = Object.entries(state.live).find(([, l]) => l.session === sid);
     if (!hit) return;
     const [file, l] = hit;
+    // item 272: the step asked before doing something, so after a restart it is not sent again. Written now, as the ask arrives
+    // and before anyone (the person, or Kit's dial a moment later) can answer it, so the record is on disk before the agent can act.
+    // A run still being picked up after a restart counts its in-flight step's ask too.
+    if (ev.event === "approval.request") {
+      const reached = l.step + 1;
+      const r = state.runs.find((x) => x.id === l.run);
+      if (reached > 0 && r && r.asked !== reached) patchRun(l.run, { asked: reached });
+      return;
+    }
+    // a run being picked up after a restart is moved only by `resumeLeftovers` and `check`: an end heard meanwhile is the
+    // kept lane's, and the plan then reads the lane as it is
+    if (l.resuming) return;
     const error = typeof ev.error === "string" && ev.error ? ev.error : undefined;
     if (ev.event === "exit") return endRun(l.run, "failed", "ended", error);
     if (ev.event !== "turn.end") return;
@@ -344,28 +373,111 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (ev.outcome === "error") return endRun(l.run, "failed", "turn", error);
     if (ev.outcome === "interrupted") return endRun(l.run, "stopped", "interrupted");
     if (ev.outcome !== "done") return endRun(l.run, "failed", "ended", error);
+    // item 272: the step ended done, kept before anything else, so a restart from here goes on with the next step
+    if (l.step >= 0) patchRun(l.run, { done: l.step + 1 });
     if (l.stopAfter) return endRun(l.run, "stopped", l.stopAfter);
     if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
-    const next = l.step + 1;
-    if (next >= l.steps.length) return endRun(l.run, "done");
-    setLive(file, { ...l, step: next });
-    patchRun(l.run, { reached: next + 1 });
+    sendStep(file, { ...l, step: l.step + 1 }, sid);
+  };
+
+  /** Send step `l.step` of the run into lane `sid`, or end the run done when there is none left. */
+  const sendStep = (file: string, l: LiveRun, sid: string) => {
+    if (l.step >= l.steps.length) return endRun(l.run, "done");
+    setLive(file, l);
+    patchRun(l.run, { reached: l.step + 1 });
     void deps
       .sessions()
-      .send(sid, l.steps[next])
+      .send(sid, l.steps[l.step])
       .then(
         (ok) => !ok && endRun(l.run, "failed", "send"),
         (e) => endRun(l.run, "failed", "send", errText(e)),
       );
   };
 
+  // ---- after a restart (item 272) ------------------------------------------------------------
+
+  /** The runs an earlier run of the app left going, checked again as a new run is: Workflows on, the file still the exact text the
+   *  run started from and still allowed, its project still the folder allowed. One that passes waits for its lane (`check`). */
+  const resumeLeftovers = async () => {
+    for (const [file, l] of Object.entries(state.live)) {
+      if (l.resuming !== "check") continue;
+      const r = state.runs.find((x) => x.id === l.run);
+      const wf = workflowOf(file);
+      const allowances = readAllowances();
+      const standing = wf ? standingOf(wf, allowances) : null;
+      let why: EndWhy | BlockWhy | null = !workflowSettings().on ? "app_closed" : !wf || !r ? "unreadable" : wf.digest !== r.digest ? "changed" : standing !== "allowed" ? (standing ?? "unreadable") : null;
+      if (!why && wf) {
+        // its agent must still be one a person could start a lane with, as `begin` asks
+        const ss = deps.sessions();
+        if (ss.getState().agents === null) await ss.loadAgents().catch(() => undefined);
+        if (!chatAgents(offeredAgents(ss.getState().agents ?? []), []).some((a) => a.id === wf.agent)) why = "agent";
+      }
+      if (!why && wf) {
+        const project = await checkProject(wf.project);
+        why = "why" in project ? project.why : project.real !== allowances[file]?.project ? "moved" : null;
+      }
+      if (state.live[file]?.run !== l.run) continue;
+      if (why || !wf) {
+        endRun(l.run, "stopped", why ?? "unreadable");
+        continue;
+      }
+      setLive(file, { ...state.live[file], steps: [...wf.steps], resuming: "lane" });
+    }
+    check();
+  };
+
+  /** A run being picked up whose lane is running again: where it goes on (`resumePlan`). */
+  const goOn = (file: string, l: LiveRun, sid: string) => {
+    const r = state.runs.find((x) => x.id === l.run);
+    if (!r) return endRun(l.run, "stopped", "app_closed");
+    if (l.stopAfter) return endRun(l.run, "stopped", l.stopAfter);
+    if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
+    const key = deps.sessions().chatKey(sid);
+    const turn = !!(key && deps.store().getState().chats[key]?.turn);
+    const kept = deps.sessions().getState().list.find((x) => x.id === sid)?.daemonKept === true;
+    const plan = resumePlan(r, { turn, kept });
+    if (plan.go === "done") return endRun(l.run, "done");
+    if (plan.go === "end") return endRun(l.run, "stopped", plan.why);
+    patchRun(l.run, { resumed: (r.resumed ?? 0) + 1 });
+    const next: LiveRun = { run: l.run, session: sid, step: plan.step, steps: l.steps, ...(l.stopAfter ? { stopAfter: l.stopAfter } : {}) };
+    if (plan.go === "wait") return setLive(file, next);
+    sendStep(file, next, sid);
+  };
+
   /** A run's lane closed, failed to start or ended, or the person turned it into its agent's terminal (which stops the chat's
    *  turn, so no step would ever end): its run ends with it. */
   const check = () => {
     const list = deps.sessions().getState().list;
-    for (const l of Object.values(state.live)) {
-      if (!l.session || l.starting) continue;
+    for (const [file, l] of Object.entries(state.live)) {
+      if (!l.session || l.starting || l.resuming === "check") continue;
       const r = list.find((x) => x.id === l.session);
+      if (l.resuming === "lane" || l.resuming === "woken") {
+        // item 272: its lane came back as the sessions' restore put it. Running (the terminal helper kept it): the run goes on.
+        // Paused, as a chat that was running comes back: the run presses its Resume, once, which continues the same conversation
+        // in the same lane folder and Ask mode; the run was allowed and was checked again just now, as a new run is before its
+        // lane starts. Ended by the person before the app closed, or a Resume that did not take: the run ends with it.
+        if (!r) endRun(l.run, "stopped", "closed_lane");
+        else if (r.status === "running") goOn(file, l, l.session);
+        else if (r.status === "starting") continue;
+        else if (l.resuming === "lane" && r.paused) {
+          // a paused lane runs no turn: when the plan sends nothing, its agent is not started only to be left idle
+          const rec = state.runs.find((x) => x.id === l.run);
+          const plan = rec ? resumePlan(rec, { turn: false, kept: r.daemonKept === true }) : null;
+          if (!plan || plan.go === "done" || plan.go === "end") {
+            goOn(file, l, l.session);
+            continue;
+          }
+          setLive(file, { ...l, resuming: "woken" });
+          const sid = l.session;
+          void deps
+            .sessions()
+            .resume(sid)
+            .catch(() => undefined)
+            .finally(check);
+        } else if (r.status === "failed") endRun(l.run, "failed", "start", r.error);
+        else endRun(l.run, "stopped", "app_closed");
+        continue;
+      }
       if (!r) endRun(l.run, "stopped", "closed_lane");
       else if (r.status === "failed") endRun(l.run, "failed", "start", r.error);
       else if (r.status === "exited") endRun(l.run, "failed", "ended", r.error);
@@ -599,7 +711,10 @@ export function createWorkflows(deps: WorkflowDeps) {
       const ss = deps.sessions();
       offs.push(ss.onChatEvent(onEvent), ss.subscribe(check));
       timer = setInterval(() => void tick(), TICK_MS);
-      void refresh().then(tick);
+      // the runs left going are picked up before the clock's first look, so a time due now finds their workflow still running
+      void refresh()
+        .then(resumeLeftovers)
+        .then(tick);
     },
     stop() {
       if (timer) clearInterval(timer);

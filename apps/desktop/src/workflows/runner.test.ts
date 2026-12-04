@@ -10,6 +10,7 @@ import type { LaneMade } from "../code/laneBranch";
 import { resetKitAsks } from "../code/kitAsks";
 import { addRule, resetKitProjects, setLevel, updateKitProjects } from "../code/project";
 import { resetLanes } from "../code/laneStore";
+import type { SavedSession } from "../app/resume";
 import { createWorkflows } from "./runner";
 import type { ShellFile, WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
@@ -30,8 +31,7 @@ const nightly = {
 };
 
 /** This computer's storage, in memory. */
-function memory() {
-  const m = new Map<string, string>();
+function memory(m = new Map<string, string>()) {
   (globalThis as { localStorage?: unknown }).localStorage = {
     getItem: (k: string) => m.get(k) ?? null,
     setItem: (k: string, v: string) => void m.set(k, String(v)),
@@ -48,11 +48,12 @@ const text = (over: Record<string, unknown> = {}) => JSON.stringify({ ...nightly
 type Projects = Record<string, { real: string } | { why: string } | "throws">;
 
 async function setup(
-  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string; onProject?: () => void; onBranch?: () => void; onLane?: () => void } = {},
+  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string; onProject?: () => void; onBranch?: () => void; onLane?: () => void; storage?: Map<string, string>; restore?: SavedSession[] } = {},
 ) {
   /** What each lane's start asked of the shell (`lane_worktree`'s `start`). */
   const starts: unknown[] = [];
-  const storage = memory();
+  // item 272: a restarted app reads the storage the one before it wrote
+  const storage = memory(o.storage);
   // a setup is a fresh run of the app: no delivery was taken in it yet (item 109)
   forgetTakenForTests();
   if (o.on !== false) storage.set("manut.workflows", JSON.stringify({ on: true, skippedKept: 50 }));
@@ -84,6 +85,8 @@ async function setup(
     },
     chatClose: async () => {},
     removeFiles: async () => {},
+    // what a restore asks of the shell (item 272): the saved copies and kept history of sessions that are gone
+    pruneFiles: async () => {},
     ...(o.lanes === false
       ? {}
       : {
@@ -121,6 +124,8 @@ async function setup(
       return a as never;
     },
   };
+  // item 272: the sessions come back before the workflows store is made, as resumeBoot.ts restores them before the app renders
+  if (o.restore) ss.restore(o.restore);
   const wf = createWorkflows({ sessions: () => ss, store: () => store, host: folder, now: () => clock });
   wf.start();
   const settle = async () => {
@@ -600,6 +605,115 @@ describe("the clock", () => {
     const ss = createSessions({ kind: "mock", reset: async () => {}, agents: async () => [], home: async () => "/w" } as unknown as SessionHost, () => store);
     const wf = createWorkflows({ sessions: () => ss, store: () => store, host: { kind: "mock", read: async () => ({ path: "", state: "missing", files: [], more: 0 }), folder: async () => "", project: async () => ({ why: "not_repo" }) }, now: () => DUE + 1000 });
     expect(wf.getState().runs[0]).toMatchObject({ state: "stopped", why: "app_closed", reached: 2 });
+  });
+});
+
+describe("a run that survives a restart (item 272)", () => {
+  type T = Awaited<ReturnType<typeof setup>>;
+  /** The run's lane as the resume snapshot saves it while it runs: a chat that continues its own conversation. */
+  const laneSaved = (t: T, sid: string, over: Partial<SavedSession> = {}): SavedSession => {
+    const r = t.ss.getState().list.find((x) => x.id === sid)!;
+    return { id: r.id, agent: r.agent, cwd: r.cwd, startedAt: r.startedAt, view: "chat", running: true, agentSession: "11111111-2222-4333-8444-555555555555", ...(r.lane ? { lane: r.lane } : {}), workflow: r.workflow, ...(r.mode ? { mode: r.mode } : {}), ...over };
+  };
+  /** A run of three steps whose first ended done and whose second was sent when the app closed. `ask`: step 2 asked first. */
+  const closedInStep2 = async (ask = false) => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.turn(sid);
+    await t.emit(sid, { event: "turn.start" });
+    if (ask) await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
+    expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, ...(ask ? { asked: 2 } : {}) });
+    return { t, sid };
+  };
+
+  it("sends again a step that had not ended and never asked, then goes on to the end", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    // the lane came back paused, as a running chat does; the run pressed its Resume once, which continued the same conversation in
+    // the same lane folder, and sent step 2 into it again: it had done nothing public
+    expect(t2.started).toEqual([LANE]);
+    expect(t2.modes).toEqual(["default"]);
+    expect(t2.sent).toEqual(["Fix what fails."]);
+    expect(t2.live()).toMatchObject({ session: sid, step: 1 });
+    expect(t2.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, resumed: 1 });
+    await t2.turn(sid);
+    expect(t2.sent).toEqual(["Fix what fails.", "Run them again."]);
+    await t2.turn(sid);
+    expect(t2.runs()[0]).toMatchObject({ state: "done", reached: 3, done: 3, resumed: 1 });
+    expect(t2.live()).toBeUndefined();
+  });
+
+  it("goes on with the next step when the app closed just after a step ended done", async () => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    // step 1 ended done; the app closed before step 2 could be sent
+    t.storage.set("manut.workflows.runs", JSON.stringify(t.runs().map((r) => ({ ...r, done: 1, reached: 1 }))));
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual(["Fix what fails."]);
+    expect(t2.runs()[0]).toMatchObject({ state: "running", reached: 2, resumed: 1 });
+  });
+
+  it("never sends again a step that had asked before doing something: it may have sent, posted or paid", async () => {
+    const { t, sid } = await closedInStep2(true);
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    // its lane is not started again only to be left idle: the person decides, from the lane as it was
+    expect(t2.started).toEqual([]);
+    expect(t2.sent).toEqual([]);
+    expect(t2.live()).toBeUndefined();
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked", reached: 2, done: 1 });
+  });
+
+  it("goes on only from the exact text allowed: a file changed while the app was closed ends the run", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", "Push to main."] }) }] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "changed" });
+  });
+
+  it("goes on only in the folder allowed", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], projects: { [DEV]: { real: "/w/elsewhere" } } });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "moved" });
+  });
+
+  it("ends as the app closed it while Workflows is off, or when its lane did not come back running", async () => {
+    const { t, sid } = await closedInStep2();
+    const snapshot = new Map(t.storage);
+    // Workflows was turned off in the earlier app's storage: the run ends as the app opens, and nothing is resumed or sent
+    const offStore = new Map(snapshot);
+    offStore.set("manut.workflows", JSON.stringify({ on: false, skippedKept: 50 }));
+    const off = await setup({ storage: offStore, on: false, restore: [laneSaved(t, sid)] });
+    await off.settle();
+    expect(off.started).toEqual([]);
+    expect(off.sent).toEqual([]);
+    expect(off.runs()[0]).toMatchObject({ state: "stopped", why: "app_closed" });
+    // a lane saved as not running comes back ended: the run does not press Restart for the person
+    const ended = await setup({ storage: new Map(snapshot), restore: [laneSaved(t, sid, { running: false })] });
+    await ended.settle();
+    expect(ended.sent).toEqual([]);
+    expect(ended.runs()[0]).toMatchObject({ state: "stopped", why: "app_closed" });
+    // and a lane that was closed is gone
+    const gone = await setup({ storage: new Map(snapshot), restore: [] });
+    await gone.settle();
+    expect(gone.runs()[0]).toMatchObject({ state: "stopped", why: "closed_lane" });
+  });
+
+  it("holds its workflow while it is picked up: a press meanwhile is told it is running, and starts no second run", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    expect(await t2.wf.runNow("nightly.json")).toBe("running");
+    await t2.settle();
+    expect(t2.runs().filter((r) => r.state === "running")).toHaveLength(1);
   });
 });
 
