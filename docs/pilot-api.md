@@ -181,7 +181,7 @@ type DeletionView = {
 | --- | --- | --- |
 | `POST /v1/admin/pilot/shops` | `{ name, ownerName, template? }` | `{ tenant, name, ownerName, template? }`. 400 `{ "error": "unknown_template" }`, making no shop, for a template that is not one ("Shop templates", below). 503 `{ "error": "shop_unavailable" }` when the shop could not be made whole and listed: nothing is listed, and the same request, with the same names and template, finishes that very shop instead of making another ("A make that stops part way", below) |
 | `GET /v1/admin/pilot/shops` | none | `{ shops: Shop[] }` |
-| `POST /v1/admin/pilot/line-connections` | `{ tenant, channelId, botUserId?, channelSecret, channelAccessToken }` | `{ connectionId, webhookUrl }`. Without `botUserId` (1 Dec 2026), the API asks LINE which bot the token is for (`GET https://api.line.me/v2/bot/info`, its `userId`) before it stores anything, since LINE's Developers Console shows a channel's id, secret and token but not the bot's id: 400 `{ "error": "line_token_rejected" }` when LINE refuses the token (401 or 403), 503 `{ "error": "line_unavailable" }` when it cannot say, and nothing is stored for either. A `botUserId` that is given is used as given. The console's Messages tab connects this way (Connect LINE) |
+| `POST /v1/admin/pilot/line-connections` | `{ tenant, channelId, botUserId?, channelSecret, channelAccessToken }` | `{ connectionId, webhookUrl }`. Without `botUserId` (1 Dec 2026), the API asks LINE which bot the token is for (`GET https://api.line.me/v2/bot/info`, its `userId`) before it stores anything, since LINE's Developers Console shows a channel's id, secret and token but not the bot's id: 400 `{ "error": "line_token_rejected" }` when LINE refuses the token (401 or 403), 503 `{ "error": "line_unavailable" }` when it cannot say, and nothing is stored for either. A `botUserId` that is given is used as given. The console's LINE account tab connects this way (Connect LINE) |
 | `GET /v1/admin/pilot/messages` | `?tenant=` | `{ messages: InboundMessage[] }`, newest first |
 | `POST /v1/admin/pilot/replies` | `{ tenant, messageId, text }` | `{ taskId, actionId, approvalUrl, expiresAt }` |
 | `GET /v1/admin/pilot/actions` | `?tenant=` | `{ actions: ReplyAction[] }`, newest first |
@@ -272,10 +272,19 @@ reads them all at once, one request each: `GET /v1/admin/pilot/shops` for the ro
 shop's trial day, whether it has paid and whether it is active, `GET /v1/admin/model/usage` (this Bangkok month) for its
 spend against its cap, and `GET /v1/admin/audit?limit=1` for when its log last changed. A request that fails is said to
 have failed, in its cell and, with the shop's name, in a banner, and every other cell stays; the gate failing as a whole
-says so and leaves the rest. Each row links to the shop's Messages, Drafts, Audit, Memory, People, Model spend,
+says so and leaves the rest. Each row links to the shop's own page, Drafts, Audit, Memory, People, Model spend,
 Connections and Routines pages. A shop its
 owner made in the app (`selfServe`, "Making a shop of your own", below) is marked "Made by its owner" under its name, so an
 operator sees where it came from; the Pilot gate page marks it the same way and says whether it is counted.
+
+The console never shows a customer's name or the text of a message (the owner, 5 Dec 2026: it matches the spec in
+`docs/design/redesign/flows/weblinks.md`, "The operator console"). It opens on the Shops page and has no page of messages, so
+it never reads `GET /v1/admin/pilot/messages` and never proposes a reply. Four reads it still makes answer with words beside
+the figures, and each takes only `tenant`, so the web side cannot ask for less: `GET /v1/admin/pilot/actions` (a reply's text),
+`GET /v1/admin/workers/drafts` (a draft's text), `GET /v1/admin/memory` (what a customer said, and the chat it was said in) and
+`GET /v1/admin/people` (a helper's note). The console drops those words as each answer arrives, in
+`apps/web/src/ops/console/redact.ts`, so no page ever holds them; they still travel until the API offers a read without them,
+which a backend item has to add.
 
 Secrets (`channelSecret`, `channelAccessToken`) go straight into the encrypted credential vault and are never
 returned. `webhookUrl` is `${PUBLIC_API_ORIGIN}/v1/inbound/line/{connectionId}`; `approvalUrl` is
