@@ -39,7 +39,7 @@ import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
-import { FILES_MS, readFileList, readFileView, type RemoteFile, type RemoteFiles } from "./files";
+import { FILES_MS, readFileList, readFileView, readSaved, saveFits, textHash, type RemoteFile, type RemoteFiles } from "./files";
 import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
@@ -168,7 +168,15 @@ export type AskNote =
   /// The machine does not show that file from afar: its lane does not list it now, or it is git's own or ignored (item 278h).
   | "path_refused"
   /// The machine could not read the lane's files or that file, or sent something this client cannot show (item 278h).
-  | "unread";
+  | "unread"
+  /// The machine would show that file masked, cut or as not text, so it is not saved from afar (item 278i).
+  | "not_editable"
+  /// The text is over the 256 KiB a save carries (item 278i).
+  | "too_large"
+  /// The machine could not write the file; nothing was written (item 278i).
+  | "unwritten"
+  /// The save may have landed, and a newer local edit was kept in a temporary entry beside the file (item 278m).
+  | "displaced_kept";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -221,6 +229,30 @@ export interface FilesView {
 
 const NO_FILES: FilesView = { list: null, listing: false, file: null, reading: null, note: null };
 
+/// The person's unsaved edits of one file on the machine (item 278i; docs/multi-machine.md, part 15, "What is kept where"). They
+/// are the person's own typing, so they are kept apart from what was read: the greyed view's clear, Back, another chat and a
+/// lower level leave them, and only Save, Discard, Forget, Revoke and the window closing take them. In memory only.
+export interface RemoteDraft {
+  readonly chat: string;
+  readonly path: string;
+  /// The edited text, whole.
+  readonly text: string;
+  /// The hash of the bytes the edits are made against: the hash the file was opened with, or the one Overwrite or Look again
+  /// moved it to. A save names it, and the machine writes only while the file's bytes still have it.
+  readonly base: string;
+  /// `saving`: a save on its way. `unknown`: the link dropped while a save was on its way, so whether it landed is not known
+  /// and it is never sent again by itself. `looking`: Look again reading the file. `conflict`: the file changed on the
+  /// machine since it was opened (item 165's banner).
+  readonly state: "editing" | "saving" | "unknown" | "looking" | "conflict";
+  /// In a conflict, the hash the file's bytes have now, which only the person's Overwrite saves against; null when the file
+  /// can no longer be saved from afar (it now reads masked or cut).
+  readonly theirs: string | null;
+  /// What Look again found the file holds, never what became of the save: the edits, the text as opened, or something else.
+  readonly found: "edits" | "opened" | "changed" | null;
+  /// The lane is no longer on the machine: the edits stay for the person to copy.
+  readonly gone: boolean;
+}
+
 export type MacView =
   | { readonly phase: "checking" }
   /// The relay is switched off, or this page cannot reach one.
@@ -248,6 +280,8 @@ export type MacView =
       readonly machine: MachineInfo | null;
       readonly projects: readonly MachineProject[];
       readonly operation: Operation;
+      /// The person's unsaved edits of files on the machine (item 278i), which outlive the greyed view's clear.
+      readonly drafts?: readonly RemoteDraft[];
     };
 
 type Paired = Extract<MacView, { phase: "paired" }>;
@@ -331,6 +365,15 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "path_refused";
     case "unread":
       return "unread";
+    // A save's refusals (item 278i): each wrote nothing.
+    case "not_editable":
+      return "not_editable";
+    case "too_large":
+      return "too_large";
+    case "unwritten":
+      return "unwritten";
+    case "displaced_kept":
+      return "displaced_kept";
     default:
       // Every passkey refusal (wrong_credential, no_verification, counter, bad_signature, ...).
       return "passkey_refused";
@@ -383,6 +426,10 @@ export class MacRemote {
   /// the greyed view cleared and Forget need neither: with no chat open, `#setFiles` finds none to change.
   #filesTurn = 0;
   #readTurn = 0;
+  /// The save or Look again on its way (item 278i), with whether the request that writes may have gone (`#operate`'s `sent`),
+  /// and a turn moved on whenever its answer must land nowhere: the link dropped (the edits then say not known), or Forget.
+  #saving: { chat: string; path: string; sent: { maybe: boolean } } | null = null;
+  #saveTurn = 0;
   #visible = true;
   #online = true;
   #disposed = false;
@@ -692,6 +739,16 @@ export class MacRemote {
     this.#operationGeneration += 1;
     this.#pendingOperation?.(); this.#pendingOperation = null;
     const forgotten = why === "revoked" || why === "unknown_door" || (why === "refused" && this.#handshakeRefusals >= 2);
+    // A save on its way when the link dropped: if the request that writes may have gone, whether it landed is not known, and
+    // it is never sent again by itself; if it was still waiting for the passkey, nothing went and the edits are as they were.
+    // The save's own answer, which can come no more, is dropped (`#saveTurn`). Revoked by the machine, the edits go, as
+    // part 15 says of Revoke.
+    const saving = this.#saving;
+    this.#saving = null;
+    this.#saveTurn += 1;
+    if (why === "revoked") this.#paired((v) => ({ ...v, drafts: [] }));
+    // Look again, cut by the drop, leaves the save as not known, as it was before the look.
+    else if (saving) this.#setDraft(saving.chat, saving.path, (d) => (d.state === "looking" || d.state === "saving" && saving.sent.maybe ? { ...d, state: "unknown" } : d.state === "saving" ? { ...d, state: "editing" } : d));
     // No chat is current once the link is gone: the one on screen is kept as of the last word the machine said on it. A machine
     // that no longer knows this phone lets go of every kept chat at once, as Forget does (part 13: "on Forget and Revoke").
     this.#freeze();
@@ -1325,7 +1382,11 @@ export class MacRemote {
     return this.#operate("send", { chat: open.view.chat, message });
   }
   async revoke(device: string): Promise<Message | null> {
-    return this.#operate("revoke", { device }, device === this.#mac?.deviceId);
+    const own = device === this.#mac?.deviceId;
+    const answer = await this.#operate("revoke", { device }, own);
+    // This device revoked itself: the person's unsaved edits on that machine go with its access (part 15).
+    if (own && answer?.t === "done") this.#paired((v) => ({ ...v, drafts: [] }));
+    return answer;
   }
   async update(now: boolean, turns: readonly string[]): Promise<Message | null> {
     return this.#operate("update", { now, turns: [...turns] });
@@ -1409,6 +1470,130 @@ export class MacRemote {
     this.#cancelFileRead();
     this.#setFiles(open.view.chat, turn, { file: null, reading: null });
   }
+  /// The person's unsaved edits of `path` in `chat`, if any (item 278i).
+  draftOf(chat: string, path: string): RemoteDraft | null {
+    return (this.#view.phase === "paired" ? this.#view.drafts?.find((d) => d.chat === chat && d.path === path) : undefined) ?? null;
+  }
+  /// The person typed in the open file (item 278i): kept as its draft, against the hash it was opened with. Only a file the
+  /// machine gave a hash (a whole text the masker left as it was) takes edits, and only with Work and Terminal; a draft takes
+  /// typing only while nothing is on its way, it is not in a conflict or not known, and its lane is still there.
+  editFile(text: string): void {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const file = open?.files?.file;
+    if (!open || !file?.hash || !this.may("file_save")) return;
+    const chat = open.view.chat, path = file.path, draft = this.draftOf(chat, path);
+    if (draft ? draft.state !== "editing" || draft.gone : text === file.content) return;
+    this.#setDraft(chat, path, (d) => ({ ...d, text, found: null }), { chat, path, text, base: file.hash, state: "editing", theirs: null, found: null, gone: false });
+  }
+  /// Save, by the person's press: the open file's draft, against the hash its edits are made against. Also from a save that is
+  /// not known, since the press is the person's own and the machine writes only over the bytes that hash names.
+  async saveFile(): Promise<void> {
+    const draft = this.#openDraft();
+    if (!draft || (draft.state !== "editing" && draft.state !== "unknown")) return;
+    await this.#save(draft, draft.base);
+  }
+  /// Overwrite, in 165's banner: saves against the hash the file has now, only by the person's press.
+  async overwriteFile(): Promise<void> {
+    const draft = this.#openDraft();
+    if (!draft || draft.state !== "conflict" || !draft.theirs) return;
+    await this.#save(draft, draft.theirs);
+  }
+  /// Keep editing, in 165's banner: the edits stay, and the next Save is refused again until Overwrite or Load.
+  keepEditing(): void {
+    const draft = this.#openDraft();
+    if (draft?.state === "conflict") this.#setDraft(draft.chat, draft.path, (d) => ({ ...d, state: "editing", theirs: null, found: null }));
+  }
+  /// Load from the machine, in 165's banner: the file is read again as it is there now, and the edits go only once that read
+  /// has installed it. A read that fails (a cancelled confirmation, a lost link) leaves the edits, the only copy, in place.
+  async loadFromMachine(): Promise<void> {
+    const draft = this.#openDraft();
+    if (!draft || draft.state !== "conflict") return;
+    // The shown file stays until the new read replaces it, so a failed read leaves the banner and its edits to try again.
+    const before = (this.#view.phase === "paired" ? this.#view.open : null)?.files?.file;
+    await this.openFile(draft.path);
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    if (open?.view.chat === draft.chat && open.files?.file && open.files.file !== before && open.files.file.path === draft.path) this.#setDraft(draft.chat, draft.path, () => null);
+  }
+  /// Discard: the edits go from memory. Never while a save or a look is on its way, whose answer is still the edits'.
+  discardDraft(chat: string, path: string): void {
+    const draft = this.draftOf(chat, path);
+    if (draft && draft.state !== "saving" && draft.state !== "looking") this.#setDraft(chat, path, () => null);
+  }
+  /// Look again, once the link is back after a save it cut: reads the file and says what it holds now, never what became of the
+  /// save. The edits (its hash is theirs), the text as it was opened (the hash the edits were made against), or something else,
+  /// which shows 165's banner, since the save may have landed and the lane's agent written after it. The edits stay in every
+  /// case. Nothing is saved here.
+  async lookAgain(path: string): Promise<void> {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const draft = open ? this.draftOf(open.view.chat, path) : null;
+    if (!open || !draft || draft.state !== "unknown" || draft.gone || this.#saving || !open.files?.list?.paths.includes(path) || open.files.reading !== null || !this.may("file_read")) return;
+    const chat = draft.chat, turn = ++this.#saveTurn;
+    this.#saving = { chat, path, sent: { maybe: false } };
+    this.#setDraft(chat, path, (d) => ({ ...d, state: "looking", found: null }));
+    // What was shown goes first, so the file found after the read is the one this look read.
+    this.#setFiles(chat, this.#filesTurn, { file: null });
+    await this.openFile(path);
+    if (turn !== this.#saveTurn) return;
+    this.#saving = null;
+    const v = this.#view.phase === "paired" ? this.#view : null;
+    const file = v?.open?.view.chat === chat && v.open.files?.file?.path === path ? v.open.files.file : null;
+    if (!file) return this.#setDraft(chat, path, (d) => ({ ...d, state: "unknown", gone: v?.operation.note === "no_lane" }));
+    const mine = await textHash(draft.text);
+    if (turn !== this.#saveTurn) return;
+    if (file.hash === mine) return this.#setDraft(chat, path, (d) => ({ ...d, state: "editing", base: mine, found: "edits" }));
+    if (file.hash !== undefined && file.hash === draft.base) return this.#setDraft(chat, path, (d) => ({ ...d, state: "editing", found: "opened" }));
+    this.#setDraft(chat, path, (d) => ({ ...d, state: "conflict", theirs: file.hash ?? null, found: "changed" }));
+  }
+  #openDraft(): RemoteDraft | null {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    const path = open?.files?.file?.path;
+    return open && path !== undefined ? this.draftOf(open.view.chat, path) : null;
+  }
+  async #save(draft: RemoteDraft, base: string): Promise<void> {
+    if (draft.gone || this.#saving || !this.may("file_save")) return;
+    // Text the machine would refuse is refused here, before the passkey, so it never costs a touch.
+    const unfit = saveFits(draft.text);
+    if (unfit) return this.#paired((v) => ({ ...v, operation: { busy: false, note: unfit === "too_large" ? "too_large" : "unwritten", confirm: null } }));
+    const { chat, path, text } = draft, sent = { maybe: false }, turn = ++this.#saveTurn;
+    this.#saving = { chat, path, sent };
+    this.#setDraft(chat, path, (d) => ({ ...d, state: "saving", found: null }));
+    const answer = await this.#operate("file_save", { chat, path, content: text, hash: base }, false, FILES_MS, FILES_MS, null, sent);
+    // The link dropped meanwhile (`#down` said what the edits are now), or Forget: this answer lands nowhere.
+    if (turn !== this.#saveTurn) return;
+    this.#saving = null;
+    const saved = answer?.t === "done" ? readSaved(answer.saved) : null;
+    if (saved?.status === "saved") {
+      // Written: the edits go, and the file, if it is still the one shown, shows the text as saved with its new hash.
+      this.#setDraft(chat, path, () => null);
+      this.#paired((v) => {
+        const files = v.open?.view.chat === chat ? v.open.files : undefined;
+        return files?.file?.path === path ? { ...v, open: { ...v.open!, files: { ...files, file: { ...files.file, content: text, hash: saved.hash } } } } : v;
+      });
+      return;
+    }
+    if (saved?.status === "conflict") return this.#setDraft(chat, path, (d) => ({ ...d, state: "conflict", theirs: saved.hash }));
+    if (answer?.t === "refused" && answer.reason === "no_lane") {
+      // The lane ended at the machine: its files close, and the edits stay for the person to copy.
+      this.#setDraft(chat, path, (d) => ({ ...d, state: "editing", gone: true }));
+      return this.#setFiles(chat, this.#filesTurn, { list: null, file: null, reading: null });
+    }
+    // No answer to a request that may have written, or an answer this client cannot read to one that did act: not known, and
+    // never sent again by itself. Anything else (a refusal, a passkey not given) wrote nothing.
+    const unknown = (!answer && sent.maybe) || (answer?.t === "done" && !saved);
+    this.#setDraft(chat, path, (d) => ({ ...d, state: unknown ? "unknown" : "editing" }));
+  }
+  /// Changes one draft in place, adds `fresh` when there is none, or removes it when `change` gives null.
+  #setDraft(chat: string, path: string, change: (draft: RemoteDraft) => RemoteDraft | null, fresh?: RemoteDraft): void {
+    this.#paired((v) => {
+      const drafts = v.drafts ?? [];
+      const at = drafts.findIndex((d) => d.chat === chat && d.path === path);
+      const was = at >= 0 ? drafts[at] : fresh;
+      if (!was) return v;
+      const next = change(was);
+      if (at < 0) return next ? { ...v, drafts: [...drafts, next] } : v;
+      return { ...v, drafts: next ? drafts.map((d, i) => (i === at ? next : d)) : drafts.filter((_, i) => i !== at) };
+    });
+  }
   #cancelFileRead(): void {
     const read = this.#readTurn++;
     const operation = this.#view.phase === "paired" ? this.#view.operation : null;
@@ -1433,7 +1618,10 @@ export class MacRemote {
   /// work a whole project (a move's bundle, item 108i); the challenge before it is always asked within the usual time.
   /** `ms` bounds the request that carries the passkey's answer; `firstMs` the first request, which within Work's session
    *  grace is the one that acts (simulators, item 110), so a slow act there does not end the session at the default. */
-  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number, read: number | null = null): Promise<Message | null> {
+  /** `sent`, for a save (item 278i), says whether a request that may write has gone without an answer this call used: set as
+   *  each request that could act goes, and cleared when the first is answered with a challenge, which acted on nothing. A
+   *  null result with it set is a save whose fate is not known. */
+  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number, read: number | null = null, sent?: { maybe: boolean }): Promise<Message | null> {
     const view = this.#view, mac = this.#mac, link = this.#link;
     if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
     const info = view.machine;
@@ -1456,7 +1644,9 @@ export class MacRemote {
       if (generation === this.#operationGeneration && this.#link === link) state({ busy: false, note: answer?.t === "done" || answer?.t === "pair_code" ? "done" : !answer ? "no_answer" : noteFor(answer.reason, name), confirm: null });
       return answer;
     };
+    if (sent) sent.maybe = true;
     const first = await this.#ask(request, firstMs);
+    if (sent && first?.t === "challenge") sent.maybe = false;
     if (!current()) return finish(null);
     if (first?.t !== "challenge") return finish(first);
     const option = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));
@@ -1469,8 +1659,9 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
+        if (sent) sent.maybe = true;
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms));
       } catch (error) {
         if (!current()) return finish(null);
@@ -1544,6 +1735,9 @@ export class MacRemote {
     this.#clearTerminals();
     this.#operationGeneration += 1;
     this.#pendingOperation?.(); this.#pendingOperation = null;
+    // A save's answer after Forget or the window closing lands nowhere; the edits went with the view.
+    this.#saving = null;
+    this.#saveTurn += 1;
     this.#generation += 1;
     const link = this.#link;
     this.#link = null;
