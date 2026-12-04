@@ -34,6 +34,20 @@ describe("lane file answers and Quick open", () => {
     expect(readSearch(found)).toEqual(found);
   });
 });
+it("reads git's marks of the files it lists: one a path (the strongest), none for a file the list does not hold or a word it does not know", () => {
+  const paths = ["a.ts", "src/b.ts", "c.md"];
+  const sent = { paths, cut: false, marks: [
+    { path: "a.ts", mark: "untracked" }, { path: "a.ts", mark: "modified" }, { path: "a.ts", mark: "added" },
+    { path: "src/b.ts", mark: "conflict" }, { path: "src/b.ts", mark: "modified" },
+    // a mark never names a file the list withholds, and a word that is not git's is no mark
+    { path: "gone.ts", mark: "modified" }, { path: ".git/config", mark: "modified" }, { path: "c.md", mark: "deleted" }, { path: 4, mark: "added" }, null, "x"] };
+  expect(readFiles(sent)).toEqual({ paths, cut: false, marks: [{ path: "a.ts", mark: "modified" }, { path: "src/b.ts", mark: "conflict" }] });
+  // a git that could not say is told apart from a shell that does not say, and a stand-in's odd answer is no marks
+  expect(readFiles({ paths, cut: false, marks: null })).toEqual({ paths, cut: false, marks: null });
+  expect(readFiles({ paths, cut: false })).toEqual({ paths, cut: false });
+  expect(readFiles({ paths, cut: false, marks: "x" })).toEqual({ paths, cut: false });
+  expect(Object.keys(readFiles({ paths, cut: false }) ?? {})).not.toContain("marks");
+});
 it("allows editing only a complete text view the shell gave a valid hash, which it gives no view it masked", () => {
   const file = { path: "a.txt", kind: "text", content: "plain", cut: false, tracked: true, hash: "a".repeat(64) };
   expect(readFile(file).hash).toBe(file.hash);

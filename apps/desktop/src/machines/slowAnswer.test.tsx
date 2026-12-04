@@ -14,7 +14,7 @@ it("says Still loading under a chat the machine has not answered in 3 seconds, a
   try {
     const answer = s.link.request.bind(s.link);
     let release: (reply: Message | null) => void = () => {};
-    s.link.request = (message) => (message.t === "open" ? new Promise((resolve) => { release = resolve; }) : answer(message));
+    s.link.request = (message) => (message.t === "open" || message.t === "catchup" ? new Promise((resolve) => { release = resolve; }) : answer(message));
     const opening = s.remote.openChat("agent:one");
     await settle();
     const sheet = () => renderToString(<MachineChatView remote={s.remote} machine="Shop Mac" onClose={() => {}} />);
@@ -25,6 +25,7 @@ it("says Still loading under a chat the machine has not answered in 3 seconds, a
     s.clock.advance(1);
     expect(sheet()).toContain(SLOW);
     expect(sheet()).toContain("Still loading");
+    // The fixture has read this chat already, so opening it again is a catch-up from the cursor kept (item 278c).
     release(await answer({ t: "open", chat: "agent:one" }));
     await opening;
     expect(sheet()).not.toContain(SLOW);
@@ -36,7 +37,7 @@ it("says nothing of loading once the link goes: the sheet greys and says so in i
   const s = await clientFixture();
   try {
     const answer = s.link.request.bind(s.link);
-    s.link.request = (message) => (message.t === "open" ? new Promise(() => {}) : answer(message));
+    s.link.request = (message) => (message.t === "open" || message.t === "catchup" ? new Promise(() => {}) : answer(message));
     void s.remote.openChat("agent:one");
     await settle();
     s.clock.advance(SLOW_MS);

@@ -1,0 +1,8 @@
+/* The file editor's comparison and its auto save choice (item 255, src/code/FileCompare.tsx and FileEditor.tsx). Its own file, not
+   lanepane.css, so this and the pane's other items change different files. */
+.lf-compare { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 12px 0; min-width: 0; }
+.lf-compare p { overflow-wrap: anywhere; margin: 8px 0 0; }
+/* The bar gives every input in it a share of its width, for the find box (lanepane.css), which a checkbox must not take: so the
+   rule is the more specific, and the label stays on one line beside its box. */
+.lf-bar .lf-auto { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.lf-bar .lf-auto input { flex: none; width: auto; min-width: 0; margin: 0; }
