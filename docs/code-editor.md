@@ -4579,7 +4579,8 @@ what each may do is as before, and no lane does anything new.
   one Tab stop whose arrows move and choose; a change keeps the focus on it and opens the other view at its top. While New project cannot
   safely stop (GitHub's ask is opening, or an answer to it is settling: `cannotStop` in `NewProject.tsx`) the page holds the switch, since the
   Simple view draws no New project: the options are marked unavailable and stay in the tab order, nothing chooses, and the reason is their
-  tooltip and description (`room.view.hold`). A GitHub ask that waits for the person, and the folder made on this Mac, do not hold it.
+  tooltip and description (`room.view.hold`). The top bar's New project button and GitHub's step's Cancel wait for the same moments, since
+  closing the panel would end the hold (`proj.hold`). A GitHub ask that waits for the person, and the folder made on this Mac, do not hold it.
 - **The cards.** Kit's work as cards (`src/code/OwnerWork.tsx`, `ownerCard.ts`), first in the room: the title, the mark in an owner's
   words (Building, Needs you, Ready for you, A check failed, Kit stopped, Taken back, Done), one line, the request's state, and one button,
   Look at it, which is `openLane`. It is the primary button only when the card wants the person. Building carries "2 of 3" and a bar from
