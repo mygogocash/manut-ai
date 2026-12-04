@@ -22,6 +22,7 @@ import {
   SignInGroup,
   SignInPanel,
   SignInPanelView,
+  keepsOpens,
   signedInTitle,
   signedOutNotice,
   type SignInPanelViewProps,
@@ -351,5 +352,15 @@ describe("on the app's store", () => {
     const connected = renderToString(<Onboarding />);
     expect(connected).not.toContain('data-testid="frun-way-practice"');
     expect(connected).toContain('data-testid="dev-email"');
+  });
+});
+
+describe("the restart row's wording after a sign-out", () => {
+  it("keeps offering to open the workspace only while signed in", () => {
+    expect(keepsOpens(true, "signed_in")).toBe(true);
+    expect(keepsOpens(true, "signed_out")).toBe(false);
+    expect(keepsOpens(true, "signing_in")).toBe(false);
+    expect(keepsOpens(true, undefined)).toBe(false);
+    expect(keepsOpens(false, "signed_in")).toBe(false);
   });
 });

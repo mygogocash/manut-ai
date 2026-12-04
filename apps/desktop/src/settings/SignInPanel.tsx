@@ -130,6 +130,12 @@ export function SignInPanelView(p: SignInPanelViewProps) {
   );
 }
 
+/** Whether the restart row still says "Open your workspace" (`opens`): only while the person stays signed in. Once they sign
+ *  out, a restart would start the build's API signed out, which that wording would not be true of. */
+export function keepsOpens(was: boolean, kind: SignInState["kind"] | undefined): boolean {
+  return kind === "signed_in" && was;
+}
+
 /** The sign-in for the API this computer runs, or on Practice for the API the build carries (item 305), with its session read
  *  from the keychain and its sign-out. `noApi` is what the place says when there is no API to sign in to. */
 export function SignInPanel({ noApi }: { noApi: Key }) {
@@ -153,7 +159,7 @@ export function SignInPanel({ noApi }: { noApi: Key }) {
       sawSignIn.current = false;
       saveRuntimeChoice(startedRuntime(), { mode: "connected", origin });
       setOpens(true);
-    }
+    } else setOpens((was) => keepsOpens(was, signIn?.kind));
   }, [signingIn, signIn?.kind, origin]);
   return (
     <SignInPanelView

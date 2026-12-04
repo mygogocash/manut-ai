@@ -127,7 +127,8 @@ async function makeOwnShop(request: Request, env: SelfServeEnv, first: boolean):
   const begun = await beginMake(env, { tenant: candidate, name, ownerName, template: template?.id ?? null,
     subject: person.tenant, source, ...(first ? { first: true as const } : {}) });
   if (begun === "too_many") return json({ error: "too_many_shops", limit: SHOPS_MADE_LIMIT }, 409);
-  // Already somewhere to land: nothing was reserved or written, and the person's list has it.
+  // Already somewhere to land, or another make of theirs is still counting: nothing was reserved or written, and the person's
+  // list has the workspace once that make ends (the desktop asks again while it does not).
   if (begun === "has_workspace") return json({ error: "has_workspace" }, 409);
   // The day's sign-ups are full, all accounts together or from this source: nothing was reserved or written.
   if (begun !== null && "full" in begun) {

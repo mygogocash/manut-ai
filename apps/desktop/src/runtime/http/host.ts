@@ -508,12 +508,19 @@ export class HttpHost {
   private async readAll(): Promise<ShopRead> {
     let listed = await listShops(this.session);
     if (!listed.ok) return { ok: false, failure: listed.failure };
-    if (await this.landInFirst(listed.shops)) {
+    let read = await this.shopSessions.readAll(listed.shops);
+    this.depart(read.left, listed.shops);
+    // After the departures of this very read are recorded, so a shop the person's place in ended on the way, which the list
+    // already leaves out, can never read as "in none" and make a new one in its place.
+    if (read.ok && (await this.landInFirst(listed.shops))) {
       listed = await listShops(this.session);
       if (!listed.ok) return { ok: false, failure: listed.failure };
+      // A "has a workspace" answer can come while the other device's make is still counting, when the list does not have it
+      // yet. If that make then fails and gives its slot back, nobody asks again, so the next read asks once more.
+      if (!listed.shops.length) this.firstAsked = false;
+      read = await this.shopSessions.readAll(listed.shops);
+      this.depart(read.left, listed.shops);
     }
-    const read = await this.shopSessions.readAll(listed.shops);
-    this.depart(read.left, listed.shops);
     if (!read.ok) return { ok: false, failure: read.failure };
     if (read.parts.length) return { ok: true, snapshot: this.atShops(read.parts, read.unreadable, this.now()) };
     // In no shop, or every one left in this very read: the signed-in tenant, as before shops.
@@ -523,7 +530,7 @@ export class HttpHost {
   /** Signing in lands a person in a workspace of their own (item 305; docs/pilot-api.md, "Your first workspace"): the first read
    *  of a sign-in that finds them in none asks the API once to make one, named in their language, and views it. Answers
    *  whether the list should be read again: a workspace was made, or the API says they already have one (another device made
-   *  it a moment ago). Nothing is asked for a person whose place in a workspace ended while this ran: they left it, and a new
+   *  it a moment ago, or is still making it). Nothing is asked for a person whose place in a workspace ended while this ran: they left it, and a new
    *  one appearing in its place would be a surprise. Any refusal (sign-ups closed, a limit, an API from before the route)
    *  leaves the screens as they were for someone in no workspace. */
   private async landInFirst(shops: readonly ShopRow[]): Promise<boolean> {

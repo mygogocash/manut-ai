@@ -197,6 +197,20 @@ describe("the day's makes from one source", () => {
     expect((await first(await emailSignIn())).status).toBe(201);
   });
 
+  it("starts a source's count again on a new Bangkok day, with the total", async () => {
+    const here = freshSource();
+    const stored = () => runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), (_instance, state) =>
+      state.storage.get(MAKES_TODAY_KEY)) as Promise<{ day: number; count: number; from: Record<string, number> }>;
+    expect((await first(await emailSignIn(), { source: here })).status).toBe(201);
+    const { day, from } = await stored();
+    const [tag] = Object.keys(from);
+    // Yesterday this source was at its cap and the day was nearly full: a make today must find neither.
+    await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), (_instance, state) =>
+      state.storage.put(MAKES_TODAY_KEY, { day: day - 1, count: 5, from: { [tag!]: SELF_SERVE_MAKES_PER_SOURCE_DAY } }));
+    expect((await first(await emailSignIn(), { source: here })).status).toBe(201);
+    expect(await stored()).toEqual({ day, count: 1, from: { [tag!]: 1 } });
+  });
+
   it("counts the source as a tag, never its address", async () => {
     const here = "198.51.100.23";
     expect((await first(await emailSignIn(), { source: here })).status).toBe(201);

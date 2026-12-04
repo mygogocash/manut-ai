@@ -259,7 +259,7 @@ export class ShopSessions {
 
   /** Makes the person's first workspace (`POST /v1/shops/first`, exactly `{ name, ownerName }`; docs/pilot-api.md, "Your first
    *  workspace"), which the API makes only while they are in none: otherwise it is refused 409 `has_workspace`, and the next
-   *  read of their list has the one they are in. Kept and answered as `make`'s. */
+   *  read of their list has the one they are in, unless that make is still counting, which the host asks about again. Kept and answered as `make`'s. */
   first(input: { name: string; ownerName: string }): Promise<Made> {
     return this.makeAt("/v1/shops/first", { name: input.name, ownerName: input.ownerName });
   }

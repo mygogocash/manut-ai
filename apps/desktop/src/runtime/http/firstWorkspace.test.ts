@@ -85,6 +85,37 @@ describe("the first workspace on the connected runtime", () => {
     expect(await rt.request("shops.list", {})).toMatchObject({ shops: [{ id: MADE_ID }], current: MADE_ID });
   });
 
+  it("asks again on the next read when the other device's make is still counting, so a failed one leaves no one without a workspace", async () => {
+    const { api, served, rt } = setup();
+    let asked = 0;
+    // The first answer comes while the other make is counting: the list has nothing yet. The other make then fails, so the
+    // second ask is the one that makes the workspace.
+    api.on("POST", "/v1/shops/first", () => {
+      asked++;
+      if (asked === 1) return { status: 409, json: { error: "has_workspace" } };
+      served.list.push({ id: MADE_ID, name: "My workspace", ownerName: "Owner", role: "owner" });
+      served.tokens.set(MADE_TOKEN, { shop: MADE_ID, role: "owner" });
+      return { status: 201, json: { shop: { id: MADE_ID, name: "My workspace", ownerName: "Owner", template: null }, role: "owner",
+        account: { id: "owner-account-7" }, session: { accessToken: MADE_TOKEN, expiresAt: iso(NOW + 30 * 86_400_000) },
+        teamWaits: "not_counted_in" } };
+    });
+    await rt.connect();
+    expect(await rt.request("shops.list", {})).toMatchObject({ shops: [] });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(asked).toBe(2);
+    expect(await rt.request("shops.list", {})).toMatchObject({ shops: [{ id: MADE_ID }] });
+  });
+
+  it("asks nothing when the shop a person owned was unlinked in this very read", async () => {
+    const { api, served, rt } = setup({ listed: [{ id: "pilot:theirs", name: "Baan Mali", ownerName: "Fon", role: "owner" }] });
+    await rt.connect();
+    // An operator unlinks them: the list no longer has the shop, and the session this Mac holds for it is ended.
+    served.list.splice(0, served.list.length);
+    served.ended["pilot:theirs"] = { error: "unlinked", at: new Date(NOW).toISOString() } as never;
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(api.to("POST", "/v1/shops/first")).toEqual([]);
+  });
+
   it("asks once when the API refuses, not on every read, and shows no workspace", async () => {
     for (const answer of [{ status: 403, json: { error: "sign_ups_closed" } }, { status: 404, json: { error: "not_found" } },
       { status: 429, json: { error: "too_many_from_here", retryAfter: 60 } }, "offline"] as FakeAnswer[]) {
