@@ -54,6 +54,14 @@ export type ChatInput =
  *  `exit`. */
 export type ChatEvent = { event: string; [k: string]: unknown };
 
+/** A chat the app's process still runs from an earlier page load (`chat_list`, item 213). */
+export interface HeldChat {
+  id: number;
+  session: string;
+  agent: string;
+  exited: boolean;
+}
+
 /** A conversation Claude Code or Codex keeps for a folder (src-tauri/src/past_chats.rs), listed read-only so it can be
  *  continued here. `at`: last change, seconds since the epoch. `named`: the title is a name, not the first words. */
 export interface PastChat {
@@ -119,8 +127,16 @@ export interface TitleWords {
 
 export interface SessionHost extends HistoryHost {
   readonly kind: "tauri" | "mock";
-  /** Stop anything an earlier page load left running (a webview reload keeps the shell alive). */
-  reset(): Promise<void>;
+  /** Stop anything an earlier page load left running (a webview reload keeps the shell alive), except the chats named in `keep`
+   *  by their SESSIONS id, which this page takes up again with `chatAdopt` (item 213). */
+  reset(keep?: string[]): Promise<void>;
+  /** The chats an earlier page load left running that this page may take up again (item 213). A host without it has none. */
+  chatList?(): Promise<HeldChat[]>;
+  /** Take up chat `id`, started for SESSIONS id `session`: its record comes first on `onEvent` as a replay (153h's markers, each
+   *  ask its agent still waits on among it), then it goes on live there. Nothing is written to the agent. */
+  chatAdopt?(id: number, session: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
+  /** This page handled chat `id`'s turn ends up to the one whose `chat_seq` is `seq` (item 213). */
+  chatAck?(id: number, seq: number): Promise<void>;
   /** Reads the existing switch before trying a saved daemon lane; missing support keeps today's Resume. */
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;

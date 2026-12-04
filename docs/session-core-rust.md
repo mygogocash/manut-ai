@@ -397,6 +397,14 @@ the notification can repeat, once for each page that handled the turn's end with
 every one from the core. Held messages are back in the box unsent, as after any reload today. None of this is worse than
 today, where the reload stops the agent in the middle of the turn.
 
+**What row 213 built (4 Dec 2026).** The record is `agent_chat/adopt.rs` beside `agent_chat/live.rs` (not yet a
+`session_core` module: it is the first piece of one, and moves with row 217's journal). Only Claude Code's and Codex's chats
+are taken up, since only their adapters say every request their agent waits on (`Adapter::adoptable`); every other chat stops
+on a load as before. The asks an adoption replays are read under the adapter's own lock, so none arrives or settles between
+the reading and the replay. Past the bound an adopted chat's asks are answered, though it takes no message, since its adapter
+is the one that ran all along. The browser specs of this row are left for a second slice; the decisions are in
+`docs/decisions/213-adopt-chats.md`.
+
 **Row 219's outbox, when a page goes between taking an effect and finishing it.** The outbox replaces row 213's
 acknowledgement. The core marks an effect taken, with the page that took it, before handing it over, and the page reports
 it done once it has run; an effect no page took is run once by the next page. An effect taken and not done when its page

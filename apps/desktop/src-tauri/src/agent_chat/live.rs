@@ -52,6 +52,9 @@ pub struct ChatSessions {
     #[cfg(target_os = "macos")]
     pub(super) closed_lanes: Mutex<std::collections::HashSet<String>>,
     live: Mutex<HashMap<u32, ChatLive>>,
+    /// The record of each chat a page that loads may take up again, and the page that listens to it (item 213, `adopt.rs`). Only
+    /// a chat in `live` whose adapter says which asks it holds is here.
+    pages: Mutex<HashMap<u32, super::adopt::Page>>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
     pub(super) next: AtomicU32,
@@ -292,8 +295,107 @@ impl ChatSessions {
     /// Resume asks the helper again rather than starting the agent beside a lane it may keep.
     pub(crate) const KEPT_GONE: &'static str = "kept lane unavailable; Resume to continue";
 
+    /// The page's own start of a chat (`chat_start`): [`ChatSessions::start_lane_in`], with what the chat sends recorded for a page that
+    /// loads later and takes it up again (item 213, [`ChatSessions::adopt`]).
     #[allow(clippy::too_many_arguments)]
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let page = super::adopt::Page::new(agent_id, session);
+        let started = self.start_lane_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, session, adopt_only, kept, page.recorder(sink));
+        self.keep_page(started, page)
+    }
+
+    /// [`ChatSessions::start_lane_with`] for a test: a chat of `agent_id` with Settings › Providers' `mine`, recorded as the page's are.
+    #[cfg(test)]
+    pub(crate) fn start_recorded_mine<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, bound: usize, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let page = super::adopt::Page::bounded(agent_id, Some(session), bound);
+        let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
+        self.keep_page(started, page)
+    }
+
+    /// Keep chat `started`'s record when a page may take it up again: it runs in this process (not in the terminal helper, which
+    /// keeps its own) and its adapter says which asks it holds. Any other chat keeps nothing, and its events pass straight through.
+    fn keep_page(&self, started: Result<u32, String>, page: super::adopt::Page) -> Result<u32, String> {
+        let id = match started {
+            Ok(id) => id,
+            Err(e) => {
+                page.pass_through();
+                return Err(e);
+            }
+        };
+        let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
+        match adapter {
+            Some(a) if a.lock().unwrap().adoptable() && page.session().is_some() => {
+                self.pages.lock().unwrap().insert(id, page);
+            }
+            _ => page.pass_through(),
+        }
+        Ok(id)
+    }
+
+    /// Main's page began loading another (`PageLoadEvent::Started`): no chat sends to its channel any more, since a send to a page
+    /// that is gone is lost and still answers `Ok`. Each chat goes on, and what it sends is recorded for the page that adopts it.
+    pub fn detach_pages(&self) {
+        for page in self.pages.lock().unwrap().values() {
+            page.detach();
+        }
+    }
+
+    /// The chats a page that loads may take up again, with the SESSIONS id each was started for.
+    pub fn list(&self) -> Vec<super::adopt::Listed> {
+        let mut v: Vec<_> = self.pages.lock().unwrap().iter().filter_map(|(id, p)| p.listed(*id)).collect();
+        v.sort_by_key(|l| l.id);
+        v
+    }
+
+    /// A page that loaded takes up chat `id`, which was started for its SESSIONS id `session`: `out` becomes its channel, after the
+    /// replay of what it sent ([`super::adopt::Page::adopt`]). The adapter's lock is held from reading the asks it still holds until
+    /// the replay is out, so no ask can arrive or settle in between: what the page is put is exactly what the agent waits on.
+    pub fn adopt<F>(&self, id: u32, session: &str, out: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let page = self.pages.lock().unwrap().get(&id).cloned().filter(|p| p.session().as_deref() == Some(session)).ok_or("no such chat to take up")?;
+        let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone()).ok_or("no such chat to take up")?;
+        let a = adapter.lock().unwrap();
+        let pending = a.pending_requests();
+        page.adopt(id, &pending, Box::new(out));
+        drop(a);
+        Ok(id)
+    }
+
+    /// The page handled chat `id`'s turn ends up to ordinal `seq` (the `chat_seq` of a `turn.end`).
+    pub fn ack(&self, id: u32, seq: u64) -> Result<(), String> {
+        let page = self.pages.lock().unwrap().get(&id).cloned().ok_or("no such chat")?;
+        page.ack(seq)
+    }
+
+    /// What `chat_close_all` does when a page loads: every chat stops as before, except those the page will take up (`keep`, by
+    /// SESSIONS id, and only chats that can be taken up). Kept lanes are let go of as [`ChatSessions::reset`] lets them go.
+    pub fn reset_keeping(&self, keep: &[String]) {
+        let kept: Vec<u32> = self.pages.lock().unwrap().iter().filter(|(_, p)| p.session().is_some_and(|s| keep.contains(&s))).map(|(id, _)| *id).collect();
+        if kept.is_empty() {
+            return self.reset();
+        }
+        #[cfg(target_os = "macos")]
+        self.close_remotes(true);
+        let others: Vec<u32> = self.live.lock().unwrap().keys().copied().filter(|id| !kept.contains(id)).collect();
+        let dsh: Vec<u32> = self.dsh.lock().unwrap().keys().copied().collect();
+        let handles: Vec<_> = others.into_iter().chain(dsh).map(|id| {
+            self.pages.lock().unwrap().remove(&id);
+            let live = self.live.lock().unwrap().remove(&id);
+            let chat = self.dsh.lock().unwrap().remove(&id);
+            thread::spawn(move || {
+                if let Some(s) = live { stop(s, Duration::from_millis(400)); }
+                if let Some(c) = chat { c.stop(Duration::from_millis(400)); }
+            })
+        }).collect();
+        for h in handles {
+            let _ = h.join();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_lane_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let mine = crate::providers::stored_here(agent_id);
         let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
@@ -906,7 +1008,19 @@ impl ChatSessions {
             let s = g.get(&id).ok_or("no such session")?;
             (s.adapter.clone(), s.stdin.clone(), s.sink.clone())
         };
-        let step = adapter.lock().unwrap().on_input(input)?;
+        let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. });
+        let (step, pending) = {
+            let mut a = adapter.lock().unwrap();
+            let step = a.on_input(input)?;
+            (step, answer.then(|| a.pending_requests()))
+        };
+        // an answered ask is no longer one a page that loads must be put (item 213): the record lets its event go
+        if let Some(pending) = pending {
+            let page = self.pages.lock().unwrap().get(&id).cloned();
+            if let Some(p) = page {
+                p.keep_asks(&pending);
+            }
+        }
         write_lines(&stdin, &step.write)?;
         deliver(&sink, step.events);
         Ok(())
@@ -926,6 +1040,7 @@ impl ChatSessions {
         if let Some(chat) = self.dsh.lock().unwrap().remove(&id) {
             thread::spawn(move || chat.stop(Duration::from_millis(1500)));
         }
+        self.pages.lock().unwrap().remove(&id);
         let live = self.live.lock().unwrap().remove(&id);
         if let Some(s) = live {
             thread::spawn(move || stop(s, Duration::from_millis(1500)));
@@ -935,6 +1050,7 @@ impl ChatSessions {
     pub fn close_all(&self) {
         #[cfg(target_os = "macos")]
         self.close_remotes(false);
+        self.pages.lock().unwrap().clear();
         let all: Vec<ChatLive> = self.live.lock().unwrap().drain().map(|(_, s)| s).collect();
         let dsh: Vec<DshChat> = self.dsh.lock().unwrap().drain().map(|(_, c)| c).collect();
         let mut handles: Vec<_> = all.into_iter().map(|s| thread::spawn(move || stop(s, Duration::from_millis(400)))).collect();

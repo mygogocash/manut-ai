@@ -99,6 +99,10 @@ import "./sessionErrors";
 import type { ModelOption, SessionsState, AgentLive, Term, ChatProc } from "./sessionTypes";
 export type { ModelOption, SessionsState, AgentLive } from "./sessionTypes";
 
+/** The agents whose chats a page that loads takes up again (item 213): those whose adapter in the shell says every request its agent
+ *  waits on (`Adapter::adoptable`), so a replay puts the page exactly the asks that wait. Every other agent's chat stops on a load,
+ *  as before. */
+const TAKES_UP: readonly string[] = ["claude", "codex"];
 
 /** The time and a repeating timer, as the sessions store reads them: helper lanes' budgets (item 102h) run on it, and a test passes a
  *  stand-in clock. */
@@ -508,7 +512,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     set({ notes });
   };
 
-  const ready = () => (resetDone ??= host.reset().catch(() => undefined));
+  /** The sessions whose chats this page takes up from the app's process instead of stopping them (item 213), set by `restore` before
+   *  the first `ready()`. */
+  let adoptKeep: string[] = [];
+  const ready = () => (resetDone ??= (adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
 
   const loadAgents = async () => {
     try {
@@ -701,6 +708,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       proc.adopted = ev.adopted !== false;
       proc.replaying = ev.history_missing !== true;
       proc.keptIdle = ev.idle === true;
+      // A chat of the app's own process taken up after a reload (item 213) replays as a kept lane does, but the terminal helper
+      // keeps nothing of it: the row is not flagged kept, so a later Resume starts it as any chat, and it is never idle-resumed.
+      if (ev.local === true) {
+        proc.local = true;
+        proc.keptIdle = false;
+        patchRec(id, { historyMissing: ev.history_missing === true || undefined, paused: undefined });
+        return;
+      }
       patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || undefined, paused: undefined });
       // an issue lane taken up again that the helper says is idle has no first turn to end: its place is back (item 259)
       if (ev.idle === true) giveBack(id);
@@ -755,6 +770,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           replayVerdicts.set(got.ask.request_id, dialVerdict(got.ask, got.ctx));
         }
         dispatchChat(id, ev, true);
+        // a turn that ended while no page had handled its end (item 213): what is safe late runs once, here
+        if (ev.event === "turn.end" && ev.unhandled === true && proc.local) lateTurnEnd(id, proc, ev);
       }
       return;
     }
@@ -973,8 +990,42 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           void readAgentTitle(id);
           void readBranch(id);
           if (ev.outcome === "done") void writeTitle(id);
+          // handled: a page that loads after this one does not take it for a turn end no page handled (item 213)
+          ackTurn(proc, ev);
         }
     }
+  };
+
+  /** Tell the shell this page has handled a turn's end (`chat_seq`, item 213), at once or as soon as the shell has given the
+   *  process's id: an adoption's replay comes before the id does. */
+  const ackTurn = (proc: ChatProc, ev: ChatEvent) => {
+    const seq = ev.chat_seq;
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 || !host.chatAck) return;
+    if (proc.hostId === undefined) (proc.acks ??= []).push(seq);
+    else void host.chatAck(proc.hostId, seq).catch(() => undefined);
+  };
+  const flushAcks = (proc: ChatProc) => {
+    const acks = proc.acks;
+    proc.acks = undefined;
+    if (acks?.length && proc.hostId !== undefined && host.chatAck) void host.chatAck(proc.hostId, Math.max(...acks)).catch(() => undefined);
+  };
+
+  /** A turn of a chat taken up after a reload whose end no page handled (item 213, the study's section 4): it ended while Manut AI
+   *  reloaded, or its page went before saying it had handled it. The replay has marked it finished; what runs now is only what is
+   *  safe late and needs nothing the old page kept of the turn: the row's finished mark, the notification (until row 216 sends every
+   *  one from the core), the agent's title and the branch, and a title run, which `wantsTitle` skips once the chat has a title. The
+   *  turn says that its other follow-ups may not have run. No held message is sent and no helper, reach or workflow hears it. */
+  const lateTurnEnd = (id: string, proc: ChatProc, ev: ChatEvent) => {
+    const key = keys.get(id);
+    if (!key) return;
+    store().dispatch({ type: "system.note", bot: key, text: tr("ss.turnEndedReloading"), now: Date.now() });
+    const end = { ...ev, replay: undefined, unhandled: undefined, daemon_event: undefined };
+    notify?.({ ...end, bot: key } as unknown as BridgeEvent);
+    if (ev.outcome === "done") flag(id, "end");
+    void readAgentTitle(id);
+    void readBranch(id);
+    if (ev.outcome === "done") void writeTitle(id);
+    ackTurn(proc, ev);
   };
 
   /** Mark the session's chat loaded in the store (empty, or with the messages saved before a restart), so the
@@ -1019,6 +1070,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             ? [true]
             : [];
       proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
+      flushAcks(proc);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
         void host.chatClose(proc.hostId).catch(() => undefined);
@@ -1064,6 +1116,31 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       patchRec(id, { status: "failed", error });
       tellEnd(id, "failed", { error });
     }
+  };
+
+  /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
+   *  is replayed through 153h's markers, so the page rebuilds its state and runs nothing automatic, each ask its agent still waits on
+   *  shows once and only a press answers it, and the chat goes on live here. False when the shell has no such chat any more; nothing
+   *  was started then, and the caller does what a load did before. */
+  const adoptLocalChat = async (id: string, hostChat: number): Promise<boolean> => {
+    if (!host.chatAdopt || procs.has(id)) return false;
+    const proc: ChatProc = { kind: "agent", local: true };
+    procs.set(id, proc);
+    try {
+      proc.hostId = await host.chatAdopt(hostChat, id, onAgentEvent(id, proc));
+    } catch {
+      if (procs.get(id) === proc) procs.delete(id);
+      return false;
+    }
+    flushAcks(proc);
+    if (procs.get(id) !== proc) {
+      // closed while it was being taken up: it stops, as a chat closed while starting does
+      void host.chatClose(proc.hostId).catch(() => undefined);
+      return true;
+    }
+    // an exit replayed in the adoption has ended the row already
+    if (rec(id)?.status === "starting") patchRec(id, { status: "running", paused: undefined });
+    return true;
   };
 
   const loadHermesModels = async (id: string, bot: string) => {
@@ -1160,7 +1237,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (proc.hostId === undefined) throw new Error(tr("ss.stillStarting"));
       // a kept lane whose history cannot be rebuilt takes nothing through its adapter, a Stop of its turn included:
       // only its own Stop and Resume buttons, which close the process, act on it (the shell refuses the same)
-      if (proc.replaying || r.historyMissing) throw new Error(tr("resume.historyMissing"));
+      // A chat of the app's own process taken up after a reload past its bound (item 213) is the one exception, for its asks only:
+      // its adapter went on with it, so the answer to an ask it still holds reaches that ask exactly, through the same settle-once.
+      const answer = i.kind === "approve" || i.kind === "clarify";
+      if (proc.replaying || (r.historyMissing && !(proc.local && answer))) throw new Error(tr("resume.historyMissing"));
       // a message that starts a turn of a coding session: its files are kept first, so the turn can be rewound
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
@@ -2468,6 +2548,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     const list: SessionRec[] = [];
     const again: { id: string; resume: string }[] = [];
+    // chats the app's process still runs from the page before this one, taken up again (item 213)
+    const takeUps: string[] = [];
     // issue lanes that were waiting for a place when the app closed: they wait again, in their saved order (item 259)
     const waiting: (SavedQueued & { id: string })[] = [];
     // generic ACP agents the shell has not described yet (it answers after this): whether they continue by themselves
@@ -2550,6 +2632,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // a helper lane is not started again by itself: it comes back paused, and its round, saved with its lead, comes back held
       // for the person's Land what they did and Report to Kit (items 102h and 102j-2)
       const auto = !manual && !terminalOnly && s.running && mode === "chat" && continuesItself(s) && !s.helperOf;
+      // a Claude Code or Codex chat the page before this one ran in the app's own process goes on there, and this page takes it up
+      // (item 213) rather than stopping it and leaving the row paused, as a kept lane is taken up (`keptLane` below, which a chat-mode
+      // row passes although `terminalOnly` keeps it from starting again by itself). Not a helper lane, which comes back paused with
+      // its round held, nor a lane the terminal helper keeps, which is taken up below as before.
+      const takeUp = !manual && s.running && mode === "chat" && !s.helperOf && !s.daemonKept && !s.forkFrom && TAKES_UP.includes(s.agent) && !!host.chatAdopt;
       // a TERMINALS Claude Code or Codex session that was running continues its own conversation in a fresh terminal;
       // an oh-my-hermes one starts again, and `omh` reopens what it dropped there
       const termAuto = !manual && !terminalOnly && s.running && mode === "terminal" && termComesBack(s);
@@ -2567,7 +2654,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a chat agent comes back as its chat (its terminal view would start the program on sight)
         view: mode === "terminal" ? "terminal" : "chat",
         ...(s.open === "terminal" ? { open: s.open } : {}),
-        status: auto || termAuto || folderAuto || adoptable ? "starting" : s.failed ? "failed" : "exited",
+        status: auto || takeUp || termAuto || folderAuto || adoptable ? "starting" : s.failed ? "failed" : "exited",
         exitCode: s.running ? null : (s.exitCode ?? null),
         ...(s.error && !s.running ? { error: s.error } : {}),
         ...(s.agentSession ? { agentSession: s.agentSession } : {}),
@@ -2594,26 +2681,30 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.continuedIn ? { continuedIn: s.continuedIn } : {}),
         ...(s.job ? { job: s.job } : {}),
         ...(s.helperOf ? { helperOf: s.helperOf } : {}),
-        ...(s.running && !auto && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
+        ...(s.running && !auto && !takeUp && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
       };
       list.push(r);
       if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
       seq = Math.max(seq, Number(s.id.slice(1)) || 0);
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
-        if (s.daemonKept) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
+        // a chat taken up from the app's process is the same process too, with its own message ids (item 213)
+        if (s.daemonKept || takeUp) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
         // fresh ids: the agent's own message ids start over in its new process
         const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
         if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
         else openChat(s.id, s.model ?? "", msgs);
       }
-      if (auto) again.push({ id: s.id, resume: (s.forkFrom ?? s.agentSession)! });
+      if (takeUp) takeUps.push(s.id);
+      else if (auto) again.push({ id: s.id, resume: (s.forkFrom ?? s.agentSession)! });
       if (termAuto) termAgain.add(s.id);
       if (termAuto && TERM_REOPENS.includes(s.agent)) omhLater.push(s.id);
       if (folderAuto) folderAgain.push(s.id);
       if (!terminalOnly && mode === "terminal") histBack.add(s.id);
       else if (!manual && s.running && s.agentSession && !isBuiltin(s.agent) && !acpRow(s.agent) && !terminalOnly) later.push(s.id);
     }
+    // named before the first `ready()` below, so the reset that runs then stops every chat but these
+    adoptKeep = [...takeUps];
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
     for (const [i, r] of list.entries()) {
@@ -2672,6 +2763,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (go.length && typeof document !== "undefined") void loadXterm().then((m) => go.forEach((id) => startOffPage(m, id)));
     });
     if (again.length) void ready().then(() => Promise.all(again.filter(({ id }) => !procs.has(id)).map(({ id, resume: rid }) => startAgentChat(id, rid))));
+    if (takeUps.length) void ready().then(async () => {
+      const held = (await host.chatList?.().catch(() => [])) ?? [];
+      await Promise.all(takeUps.map(async (id) => {
+        const r = rec(id);
+        if (!r || procs.has(id) || r.status !== "starting") return;
+        // item 212: a chat taken up goes on by itself at this load, and its first event is timed
+        chatContinues(id);
+        const chat = held.find((h) => h.session === id && h.agent === r.agent);
+        if (chat && (await adoptLocalChat(id, chat.id))) return;
+        // the shell no longer has it (the app's process started again, or it ended and went): the row waits for Resume, as every
+        // chat's did after a load before
+        if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
+        chatNotContinuing(id);
+      }));
+    });
     if (kept.length) void ready().then(async () => {
       // with the helper off, what it keeps runs on: a place held for such an issue lane stays held, as its row keeps its flag, until
       // its row is closed or a Resume reaches the helper (item 259)
