@@ -57,7 +57,8 @@ test("lists the canvas's sample: the owner marked you, Mint with when they joine
   await expect(beam.getByTestId("people-invite-tag")).toHaveText("Invited");
   await expect(beam).toContainText("Nobody can open a LINE invite yet");
   // what the canvas says that is not true of the app as built is not on the page
-  await expect(page.getByTestId("people")).not.toContainText(/Usually online|Undo|We send the invite|Helpers are free|Use Code/);
+  await expect(page.getByTestId("people")).not.toContainText(/Usually online|Undo|We send the invite|Use Code|\(example\)/);
+  await expect(page.getByTestId("people-limit")).toHaveText("Helpers are free, up to 3. An invite that waits counts as one.");
 });
 
 test("the roles table holds only what is true: a helper approves messages and replies, and asks the owner about the rest", async ({ page }) => {
@@ -67,7 +68,8 @@ test("the roles table holds only what is true: a helper approves messages and re
   await expect(role("messages").locator("td").nth(1)).toHaveText("Yes");
   for (const id of ["money", "posts", "payments"]) await expect(role(id).locator("td").nth(1)).toHaveText("No, asks you");
   for (const id of ["knows", "change"]) await expect(role(id).locator("td").nth(1)).toHaveText("No");
-  await expect(page.getByTestId("people-roles")).not.toContainText(/Use Code|sales|the plan/);
+  for (const id of ["sales", "chats"]) await expect(role(id).locator("td").nth(1)).toHaveText("If you allow");
+  await expect(page.getByTestId("people-roles")).not.toContainText(/Use Code/);
   await expect(page.getByTestId("people-safety")).toContainText("Everyone signs in with their own Apple ID.");
   await expect(page.getByTestId("people-safety")).not.toContainText("LINE or email");
 });
@@ -136,6 +138,37 @@ test("says in words what it will not make: an empty name, an account that is not
   await expect(rows(page, "people-invite-row")).toHaveCount(1);
   await page.getByTestId("people-form-cancel").click();
   await expect(page.getByTestId("people-invite-form")).toHaveCount(0);
+});
+
+test("lets the owner choose what Mint may see, each switch off until turned on, and says each change", async ({ page }) => {
+  await openPeople(page);
+  const sees = page.locator('[data-testid="people-sees"][data-helper="practice-helper-mint"]');
+  await expect(sees).toContainText("What Mint can see");
+  const sales = sees.getByRole("switch", { name: "Let Mint see sales, the AI budget and the plan" });
+  const chats = sees.getByRole("switch", { name: "Let Mint see customer chats and orders" });
+  await expect(sales).toHaveAttribute("aria-checked", "false");
+  await expect(chats).toHaveAttribute("aria-checked", "false");
+  await chats.click();
+  await expect(page.getByTestId("people-who-notice")).toHaveText("Mint can now see customer chats and orders.");
+  await expect(chats).toHaveAttribute("aria-checked", "true");
+  await expect(sales).toHaveAttribute("aria-checked", "false");
+  await chats.click();
+  await expect(page.getByTestId("people-who-notice")).toHaveText("Mint can no longer see customer chats and orders.");
+  await expect(chats).toHaveAttribute("aria-checked", "false");
+});
+
+test("a third place taken says the shop has its three helpers and offers no invite until one is freed", async ({ page }) => {
+  await openPeople(page);
+  await page.getByTestId("people-invite").click();
+  await page.getByTestId("people-name").fill("Tum");
+  await page.getByTestId("people-contact").fill("tum@example.com");
+  await page.getByTestId("people-make").click();
+  await expect(page.getByTestId("people-limit")).toHaveText("This shop has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
+  await expect(page.getByTestId("people-invite")).toBeDisabled();
+  await page.getByTestId("people-link-done").click();
+  await rows(page, "people-invite-row").first().getByTestId("people-cancel-invite").click();
+  await expect(page.getByTestId("people-invite")).toBeEnabled();
+  await expect(page.getByTestId("people-limit")).toHaveText("Helpers are free, up to 3. An invite that waits counts as one.");
 });
 
 test("cancels an invite that waits", async ({ page }) => {

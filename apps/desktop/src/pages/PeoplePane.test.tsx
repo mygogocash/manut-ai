@@ -27,6 +27,9 @@ import {
   ownerLine,
   PEOPLE_START,
   peopleDo,
+  nextExpiryDelay,
+  placesFull,
+  accessNotice,
   peopleReduce,
   refusalText,
   removedNotice,
@@ -44,7 +47,7 @@ const NOW = new Date(2026, 10, 24, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000;
 const SHOP = "pilot:baan-mali";
 
-const mint: ShopHelper = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: at(11, 2, 9), devices: 2 };
+const mint: ShopHelper = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: at(11, 2, 9), devices: 2, sees: { sales: false, chats: false } };
 const beam: ShopInvite = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: at(11, 24, 9, 20), expiresAt: at(12, 1, 9, 20), link: "https://dev.manut.xyz/join/token-beam" };
 const tum: ShopInvite = { id: "inv-tum", name: "Tum", identity: { kind: "email", address: "tum@example.com" }, state: "pending", createdAt: at(11, 22, 14, 5), expiresAt: at(11, 29, 14, 5), link: "https://dev.manut.xyz/join/token-tum" };
 const old: ShopInvite = { id: "inv-old", name: "Ice", identity: { kind: "email", address: "ice@example.com" }, state: "expired", createdAt: at(11, 10, 9), expiresAt: at(11, 17, 9), link: null };
@@ -64,6 +67,7 @@ const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
   onCopy: () => {},
   onCover: () => {},
   onEndCover: () => {},
+  onAccess: () => {},
   onRetry: () => {},
   ...over,
 });
@@ -71,6 +75,7 @@ const words = (html: string) =>
   html
     .replace(/<[^>]+>/g, " ")
     .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
     .trim();
@@ -176,14 +181,17 @@ describe("what each role can do", () => {
     expect(rows().payments).toEqual(["yes", "asks"]);
   });
 
-  it("holds only rows that are true of the app as built, and leaves out the canvas's Code, sales and pricing rows", () => {
-    expect(roleRows().map((r) => r.id)).toEqual(["messages", "money", "posts", "payments", "see", "knows", "change"]);
-    // what a helper's session reaches: the requests that wait, and nothing of what the team knows or does (403 owner_only)
+  it("holds only rows that are true of the app as built: the owner's two switches are kept, the canvas's Code row is not", () => {
+    expect(roleRows().map((r) => r.id)).toEqual(["messages", "money", "posts", "payments", "see", "sales", "chats", "knows", "change"]);
+    // what a helper's session reaches: the requests that wait, what the owner allows them, and nothing of what the team knows
+    // or does (403 owner_only)
     expect(rows().see).toEqual(["yes", "yes"]);
+    expect(rows().sales).toEqual(["yes", "allow"]);
+    expect(rows().chats).toEqual(["yes", "allow"]);
     expect(rows().knows).toEqual(["yes", "no"]);
     expect(rows().change).toEqual(["yes", "no"]);
     const html = words(renderToString(<RolesPane />));
-    expect(html).not.toMatch(/Use Code|sales|AI budget|the plan|free, up to|example|Usually online/i);
+    expect(html).not.toMatch(/Use Code|example|Usually online/i);
     expect(html).toBe(
       "What each role can do What Owner Helper " +
         "Approve messages and replies to customers Yes Yes " +
@@ -191,11 +199,14 @@ describe("what each role can do", () => {
         "Approve public posts Yes No, asks you " +
         "Confirm that a payment arrived Yes No, asks you " +
         "See the requests that wait for an answer Yes Yes " +
+        "See sales, the AI budget and the plan Yes If you allow " +
+        "See customer chats and orders Yes If you allow " +
         "See what the team knows and its past work Yes No " +
         "Change the team, rules, connections and settings Yes No " +
-        "A request a helper can't approve waits for you. A helper can pass it on to you with a note.",
+        "A request a helper can't approve waits for you. A helper can pass it on to you with a note. " +
+        '"If you allow" is set for each helper in their row above. It is off until you turn it on, and it only lets them look: it never changes what they can approve.',
     );
-    expect([canText("yes"), canText("no"), canText("asks")]).toEqual(["Yes", "No", "No, asks you"]);
+    expect([canText("yes"), canText("no"), canText("asks"), canText("allow")]).toEqual(["Yes", "No", "No, asks you", "If you allow"]);
   });
 
   it("makes no claim about a helper in any language that is not the English one", () => {
@@ -315,6 +326,7 @@ function calls(over: Partial<PeopleCalls> = {}) {
     remove: async (shop, helper) => (note("remove", shop), { helper, sessionsEnded: 2, invitesRevoked: 0, coverEnded: false }),
     setAway: async (shop, helper, until) => (note("away", shop), { away: { helperId: helper, name: "Mint", until, inForce: true } }),
     clearAway: async (shop) => (note("back", shop), { away: null }),
+    setAccess: async (shop, helper, access, on) => (note("access", shop), { helper, sees: { sales: false, chats: false, [access]: on } }),
     ...over,
   };
   return { fake, sent };
@@ -445,20 +457,83 @@ describe("making a change", () => {
   it("says the same refusal in every language, with no slot left open", async () => {
     for (const lang of LANGS) {
       setLang(lang);
-      for (const code of ["already_invited", "bad_date", "not_a_helper", "owner_only", "invalid_name"]) expect(refusalText(code, "x"), `${lang} ${code}`).not.toMatch(/\{\w+\}|^x$/);
+      for (const code of ["already_invited", "bad_date", "not_a_helper", "owner_only", "invalid_name", "helper_limit"]) expect(refusalText(code, "x"), `${lang} ${code}`).not.toMatch(/\{\w+\}|^x$/);
+      expect(accessNotice("Mint", { sales: false, chats: false }, { sales: true, chats: true }), lang).not.toMatch(/\{\w+\}/);
     }
+  });
+
+  it("sets one helper's switches on the shop its list was read for, and shows what the runtime answered it now holds", async () => {
+    const { fake, sent } = calls({ setAccess: async (shop, helper) => (sent.push({ op: "access", shop }), { helper, sees: { sales: true, chats: false } }) });
+    const step = await peopleDo(fake, people(), { what: "access", helper: "helper-mint", access: "chats", on: true });
+    expect(sent).toEqual([{ op: "access", shop: SHOP }]);
+    expect(step.data.helpers[0]!.sees).toEqual({ sales: true, chats: false });
+    expect(step.action).toEqual({ type: "done", notice: "Mint can now see sales and the AI budget." });
+    expect(accessNotice("Mint", { sales: true, chats: false }, { sales: false, chats: true })).toBe(
+      "Mint can no longer see sales and the AI budget. Mint can now see customer chats and orders.",
+    );
+    expect(accessNotice("Mint", { sales: true, chats: false }, { sales: true, chats: false })).toBe("Nothing changed for Mint.");
+    // A helper the owner removed elsewhere: said in words, the list read again.
+    const gone = await peopleDo(calls({ setAccess: async () => Promise.reject(refused("not_a_helper", "x")) }).fake, people(), { what: "access", helper: "helper-mint", access: "sales", on: true });
+    expect(gone).toMatchObject({ action: { type: "failed", message: t("people.err.notHelper") }, reread: true });
+  });
+
+  it("says the limit in words when an invite is refused for it, and reads the list again", async () => {
+    const step = await peopleDo(calls({ invite: async () => Promise.reject(refused("helper_limit", "x")) }).fake, people(), { what: "invite", name: "Nok", contact: "nok@example.com" });
+    expect(step).toMatchObject({ action: { type: "failed", message: "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first." }, reread: true });
   });
 });
 
 describe("the page, drawn", () => {
   it("draws the canvas's list: the owner marked you, each helper with when they joined, then the invites that wait", () => {
     const html = words(view(props()));
-    expect(html.startsWith("People Invite a helper Who can use Manut AI for Baan Mali 2 people, 1 invited ")).toBe(true);
+    expect(html.startsWith("People Invite a helper Who can use Manut AI for Baan Mali 2 people, 1 invited Helpers are free, up to 3. An invite that waits counts as one. ")).toBe(true);
     expect(html).toContain("F Fon (you) Signed in on 1 device Owner");
-    expect(html).toContain("M Mint Helper since 2 November mint@example.com. Signed in on 2 devices. Helper Remove");
+    expect(html).toContain(
+      "M Mint Helper since 2 November mint@example.com. Signed in on 2 devices. Helper Remove What Mint can see See sales, the AI budget and the plan See customer chats and orders",
+    );
     expect(html).toContain("B Beam Invite made today at 09:20. It works once, until Tuesday 1 December. Nobody can open a LINE invite yet: signing in with LINE is not built. Invited Copy link Cancel invite");
-    // the canvas's words for what the page could not say as built are not on it
-    expect(html).not.toMatch(/Usually online|Undo|We send the invite|Send invite|Helpers are free|Use Code|Security/);
+    // the canvas's words for what the page could not say as built are not on it, and no price but free
+    expect(html).not.toMatch(/Usually online|Undo|We send the invite|Send invite|Use Code|Security|฿|baht|\(example\)/);
+  });
+
+  it("gives each helper two switches of their own, off until the owner turns them on, named for that helper", () => {
+    const ice: ShopHelper = { ...mint, id: "helper-ice", name: "Ice", sees: { sales: true, chats: false } };
+    const seen: [string, unknown][] = [];
+    const p = props({ state: { kind: "ready", value: people({ helpers: [mint, ice] }) }, onAccess: (helper, access, on) => seen.push([helper, { access, on }]) });
+    const sales = byTestId(p, "people-sees-sales");
+    const chats = byTestId(p, "people-sees-chats");
+    expect(sales.map((s) => [s.props.role, s.props["aria-checked"]])).toEqual([["switch", false], ["switch", true]]);
+    expect(chats.map((s) => s.props["aria-checked"])).toEqual([false, false]);
+    expect(sales.map((s) => s.props["aria-label"])).toEqual(["Let Mint see sales, the AI budget and the plan", "Let Ice see sales, the AI budget and the plan"]);
+    expect(chats[0]!.props["aria-label"]).toBe("Let Mint see customer chats and orders");
+    // Each change names only the switch pressed, so the other is never sent from what this window read (CodeRabbit, 4 Dec 2026).
+    const press = (el: (typeof sales)[number]) => (el.props.onClick as (e: { stopPropagation: () => void }) => void)({ stopPropagation: () => {} });
+    press(chats[1]!);
+    press(sales[0]!);
+    expect(seen).toEqual([
+      ["helper-ice", { access: "chats", on: true }],
+      ["helper-mint", { access: "sales", on: true }],
+    ]);
+    // Nothing can be switched while a change is on its way or a question is open.
+    for (const locked of [props({ ui: ui({ type: "begin", at: "who" }) }), props({ ui: ui({ type: "askRemove", helper: "helper-x" }) })]) {
+      expect(byTestId(locked, "people-sees-sales").map((s) => s.props.disabled)).toEqual([true]);
+    }
+  });
+
+  it("says the limit of three, and once every place is taken says so and offers no invite", () => {
+    const helper = (id: string): ShopHelper => ({ ...mint, id, name: id });
+    const full = props({ state: { kind: "ready", value: people({ helpers: [mint, helper("ice")], invites: [beam, old] }) } });
+    expect(words(view(full))).toContain("This shop has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
+    expect(byTestId(full, "people-invite")[0]!.props.disabled).toBe(true);
+    // An invite that ran out holds no place.
+    const open = props({ state: { kind: "ready", value: people({ helpers: [mint], invites: [beam, old] }) } });
+    expect(words(view(open))).toContain("Helpers are free, up to 3. An invite that waits counts as one.");
+    expect(byTestId(open, "people-invite")[0]!.props.disabled).toBe(false);
+    expect([placesFull(people({ helpers: [mint, helper("a"), helper("b")], invites: [] })), placesFull(people({ helpers: [], invites: [old, old, old] }))]).toEqual([true, false]);
+    // A pending invite whose time has passed holds no place either, though the page still has it stored as pending.
+    const lapsed = { ...beam, expiresAt: 1 };
+    const three = people({ helpers: [mint, helper("a")], invites: [lapsed] });
+    expect([placesFull(three, 999), placesFull(three, 1_000)]).toEqual([true, false]);
   });
 
   it("names the shop in the heading, or says your shop when none names it", () => {
@@ -479,7 +554,7 @@ describe("the page, drawn", () => {
     expect(byTestId(p, "people-copy")).toHaveLength(0);
     expect(byTestId(p, "people-cancel-invite")).toHaveLength(0);
     // the owner and Mint are the two people; an invite that ran out is not invited
-    expect(words(view(p))).toContain("Who can use Manut AI for Baan Mali 2 people F Fon");
+    expect(words(view(p))).toContain("Who can use Manut AI for Baan Mali 2 people Helpers are free");
   });
 
   it("says plainly that Manut AI does not send the invite, in the form and beside the link", () => {
@@ -835,5 +910,18 @@ describe("the link code on the page", () => {
         expect(html, `${lang} state ${n}`).toContain(DICT[lang]["linkcode.title"]);
       }
     }
+  });
+});
+
+describe("the timer that frees a place when an invite runs out", () => {
+  it("asks again after each expiry, so the second invite gets its own timer, and holds the delay under a timer's largest", () => {
+    const a = { ...beam, expiresAt: 100 };
+    const b = { ...tum, expiresAt: 200 };
+    expect(nextExpiryDelay([b, a], 0)).toBe(100_050);
+    // After the first has passed, the same call finds the second: this is what each redraw's effect relies on.
+    expect(nextExpiryDelay([b, a], 100_100)).toBe(100_000 - 100 + 50);
+    expect(nextExpiryDelay([b, a], 200_000)).toBeNull();
+    expect(nextExpiryDelay([{ ...a, state: "expired" }], 0)).toBeNull();
+    expect(nextExpiryDelay([{ ...a, expiresAt: 2 ** 40 }], 0)).toBe(2 ** 31 - 1);
   });
 });
