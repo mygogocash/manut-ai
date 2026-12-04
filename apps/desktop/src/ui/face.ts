@@ -150,3 +150,9 @@ export const DOT_STATES: ReadonlySet<FaceState> = new Set<FaceState>(["ask", "do
 
 /** The size below which a face's state shows as a dot as well as in the drawing. */
 export const DOT_BELOW = 24;
+
+/** Whether a face of `size` px showing `state` wears the state's dot: a state that has one shows it where the drawing is too
+ *  small to say it, and always over the member's own picture, which cannot show a state at all. */
+export function wearsDot(state: FaceState | null, size: number, picture: boolean): boolean {
+  return state !== null && DOT_STATES.has(state) && (size < DOT_BELOW || picture);
+}

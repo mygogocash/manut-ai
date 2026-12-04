@@ -15,7 +15,10 @@ export function useDialogFocus(box: RefObject<HTMLElement | null>, first: RefObj
   useEffect(() => {
     // The caller unmounts this dialog on every way out (a button, Esc, a click on the veil), so the one place that sees them all is
     // this cleanup: the focus goes back to what held it before the dialog opened, so a keyboard user is not dropped at the page's top.
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Nothing held it (the page itself, as when the menu entry that opened the dialog went with its menu): the caller puts the
+    // focus back where it belongs, and this leaves it there.
+    const held = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const before = held === document.body ? null : held;
     first.current?.focus();
     return () => {
       if (before?.isConnected) before.focus();

@@ -1,7 +1,7 @@
 // The look editor as it opens (item 322), drawn with react-dom/server as the other component tests are: the face large with the
 // words it is read by, the colours and the things as radio groups named by their legends, the name, and Save; and the states
 // the flow names that the editor opens in: offline (Save waits and says why), a helper's (nothing to choose) and Manut's own face
-// (cannot be changed). What a press does (repainting, saving, the question on closing) is e2e/look-editor.spec.ts's.
+// (cannot be changed). What a press does (repainting, saving, the question on closing) is e2e/faces.spec.ts's.
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";

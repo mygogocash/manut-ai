@@ -44,11 +44,13 @@
   position: relative;
   cursor: pointer;
 }
-/* the radio itself covers its swatch or thing, unseen, so a click anywhere on it chooses and the keyboard moves as a radio group's */
+/* the radio itself covers its swatch or thing, unseen and over the small face drawn after it, so a click anywhere on it chooses
+   and the keyboard moves as a radio group's */
 .le-sw > input,
 .le-acc > input {
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
   margin: 0;
@@ -137,6 +139,15 @@
   margin-top: 5px;
   font-size: var(--fs-11);
   color: var(--muted);
+}
+/* the member's id in the hint, in the mono face as Settings' own hint sets it (settings.css .be-hint code), with no chip: the
+   base chip's colour hardly shows on the card in either theme, which left only its padding, read as spaces around the word */
+.le-hint code {
+  padding: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: var(--fs-11);
+  color: var(--ink);
 }
 .le-why,
 .le-err {

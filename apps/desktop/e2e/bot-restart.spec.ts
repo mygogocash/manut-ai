@@ -87,20 +87,22 @@ test.beforeEach(async () => {
 });
 
 for (const theme of ["dark", "light"] as const) {
-  test(`a member's menu on Team has New thread, Pin to top, then Restart; an offline member's has Start (${theme})`, async ({ page }) => {
+  test(`a member's menu on Team has New thread, Edit look, Pin to top, then Restart; an offline member's has Start (${theme})`, async ({ page }) => {
     await setup(page, theme);
     const menu = await menuOf(page, "friren");
-    await expect(menu.getByRole("menuitem")).toHaveText([/^New thread · /, "Pin to top", "Restart"]);
+    // Edit look (item 322) second, where the team flow's menu has it, after New thread
+    await expect(menu.getByRole("menuitem")).toHaveText([/^New thread · /, "Edit look", "Pin to top", "Restart"]);
     // the menu stays inside the window
     const box = (await menu.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
     await shot(page, "menu", theme);
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
-    // an offline member has no New thread, and Start where Restart was
+    // an offline member has no New thread, and Start where Restart was; its look is kept on this computer, so it can still
+    // be changed, and Edit look comes first
     await mock("mock.botStatus", { bot: "friren", status: "offline" });
     await expect(page.getByTestId("team-friren")).toContainText("Not connected");
-    await expect((await menuOf(page, "friren")).getByRole("menuitem")).toHaveText(["Pin to top", "Start"]);
+    await expect((await menuOf(page, "friren")).getByRole("menuitem")).toHaveText(["Edit look", "Pin to top", "Start"]);
   });
 
   test(`one press restarts the host gateway: every bot on it reads Restarting together, then back (${theme})`, async ({ page }) => {

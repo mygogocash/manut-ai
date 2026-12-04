@@ -600,17 +600,29 @@ export function TeamPage() {
     setEditing(name);
   };
   // The editor gives the focus back to what held it as it opened, which was the menu entry that is gone with the menu, so the
-  // member's More button takes it: the keyboard carries on from the row it was on.
+  // member's More button takes it: the keyboard carries on from the row it was on. That waits for the editor to be gone: while
+  // it is open it keeps the focus inside itself, and would take back a focus moved out from here. React runs the editor's
+  // cleanups before this page's effects, so by then nothing holds the focus unless the editor put it back somewhere itself.
+  const lookBack = useRef<string | null>(null);
+  useEffect(() => {
+    const name = lookBack.current;
+    if (editing || !name) return;
+    lookBack.current = null;
+    if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-testid="team-more-${name}"]`)?.focus();
+  }, [editing]);
   const closeLook = (didSave: boolean) => {
-    const name = editing;
+    lookBack.current = editing;
     setEditing(null);
     setSaved(didSave);
-    if (name) document.querySelector<HTMLElement>(`[data-testid="team-more-${name}"]`)?.focus();
   };
   const members = teamRows(s, { jobs, pausedSince }).map((r) => {
     const lead = !!s.bots.find((b) => b.name === r.name)?.is_default;
-    const menu = [...(r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) })),
-      ...(r.name !== BUDDY && !helped ? [{ action: "look" as const, run: () => openLook(r.name) }] : []),
+    const own = (r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) }));
+    // Edit look stands where the team flow's menu has it, second after Message (here New thread), or first when the member
+    // offers no new thread; Remove stays last, after the rest.
+    const at = own[0]?.action === "new" ? 1 : 0;
+    const look = r.name !== BUDDY && !helped ? [{ action: "look" as const, run: () => openLook(r.name) }] : [];
+    const menu = [...own.slice(0, at), ...look, ...own.slice(at),
       ...(templates && !lead ? [{ action: "remove" as const, run: () => askRemove(r.name, r.displayName) }] : [])];
     return { ...r, menu };
   });

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FAMILY, MANUT_LOOK, OWNER_LOOK, SWATCHES, lookOf, type FacePick } from "@manut/faces";
-import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, teamLooks } from "./face";
+import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, teamLooks, wearsDot } from "./face";
 import type { MemberStatus } from "../pages/team";
 import type { AppState } from "../state/store";
 
@@ -53,6 +53,20 @@ describe("a member's face state", () => {
   it("puts a dot on a face too small for its drawing to say an ask, work or done", () => {
     expect(DOT_BELOW).toBe(24);
     expect([...DOT_STATES].sort()).toEqual(["ask", "done", "work"]);
+    for (const st of ["ask", "done", "work"] as const) {
+      expect(wearsDot(st, 18, false), st).toBe(true);
+      expect(wearsDot(st, 23, false), st).toBe(true);
+      // at 24px and up the drawing says it: the raised hand, the cheer, the laptop
+      expect(wearsDot(st, 24, false), st).toBe(false);
+      expect(wearsDot(st, 56, false), st).toBe(false);
+    }
+    // the states with no dot never wear one, however small, and a face showing no state wears none either
+    for (const st of ["idle", "join", "paused", null] as const) expect(wearsDot(st, 18, false), String(st)).toBe(false);
+  });
+
+  it("always puts the dot over the member's own picture, which cannot show a state, and only for a state that has one", () => {
+    for (const st of ["ask", "done", "work"] as const) expect(wearsDot(st, 56, true), st).toBe(true);
+    for (const st of ["idle", "join", "paused", null] as const) expect(wearsDot(st, 56, true), String(st)).toBe(false);
   });
 });
 

@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNo
 import { face, type FaceLook, type FaceState } from "@manut/faces";
 import "@manut/faces/faces.css";
 import { chatTarget, getStore } from "../state/store";
-import { DOT_BELOW, DOT_STATES, faceStateIn, lookIn, personFace } from "./face";
+import { faceStateIn, lookIn, personFace, wearsDot } from "./face";
 import "./face.css";
 
 // The bot's own picture (Hermes keeps it in the profile as assets/avatar.*), fetched once per revision
@@ -96,9 +96,7 @@ export function Avatar({ bot: key, size = 32, className, live = false, state }: 
   const { look, st } = useFace(bot, live);
   const shown = state ?? st;
   const svg = useFaceSvg(look, shown ?? "idle", size);
-  // A picture cannot show the state in a drawing, so it always carries the dot of a state that has one.
-  const dot = shown !== null && DOT_STATES.has(shown) && (size < DOT_BELOW || !!own);
-  const attrs = { className: boxClass(look, dot, className), style: { width: size, height: size }, "data-face": bot, "data-s": shown ?? undefined };
+  const attrs = { className: boxClass(look, wearsDot(shown, size, !!own), className), style: { width: size, height: size }, "data-face": bot, "data-s": shown ?? undefined };
   if (own)
     return (
       <span {...attrs} data-own="1">

@@ -128,14 +128,16 @@ test("a bot with nothing yet says so instead of an empty panel", async ({ page }
 test("each member's face is the brand's drawn face, on a team colour no other member has", async ({ page }) => {
   await page.goto("/");
   await chatOpen(page);
-  // the Team page draws each member's face, as the sidebar's rows did: the kit's SVG, never a picture cropped to a circle
+  // the Team page draws each member's face, as the sidebar's rows did: the logo's figure from @manut/faces (item 322), in the
+  // logo's own rounded square, never a picture cropped to a circle
   await page.getByTestId("menu-team").click();
   const av = page.getByTestId("team-kami").locator(".ui-av");
-  await expect(av.locator("span.face svg path.fs")).toHaveCount(1);
+  await expect(av.locator("svg.mf")).toHaveCount(1);
+  await expect(av.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "115.2");
   expect(await av.evaluate((e) => getComputedStyle(e).borderRadius)).toBe("0px");
   // the mock's four members are none of the canvas's team, so each takes one of the team colours, and no two the same
   const fills = await page
-    .locator(["kami", "friren", "default", "omh-tui"].map((m) => `[data-testid="team-${m}"] .ui-av rect.fg`).join(", "))
+    .locator(["kami", "friren", "default", "omh-tui"].map((m) => `[data-testid="team-${m}"] .ui-av svg.mf > g > rect:first-child`).join(", "))
     .evaluateAll((els) => els.map((e) => e.getAttribute("fill")));
   expect(fills.length).toBe(4);
   expect(new Set(fills).size).toBe(fills.length);
