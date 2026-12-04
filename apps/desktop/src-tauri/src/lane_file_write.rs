@@ -7,6 +7,20 @@ use std::sync::Mutex;
 static WRITES: Mutex<()> = Mutex::new(());
 pub const MAX_WRITE: usize = MAX_TEXT;
 
+// Tests use this to play a local writer that lands in the window just before the replacement.
+#[cfg(test)]
+thread_local! {
+    static BEFORE_REPLACE: std::cell::RefCell<Option<Box<dyn Fn(&Path)>>> = std::cell::RefCell::new(None);
+}
+#[cfg(test)]
+fn before_replace(real: &Path) {
+    BEFORE_REPLACE.with(|h| {
+        if let Some(f) = h.borrow().as_ref() {
+            f(real)
+        }
+    });
+}
+
 #[derive(Debug, Serialize)]
 pub struct Saved {
     pub status: &'static str,
@@ -134,7 +148,17 @@ pub fn save(
             hash: latest,
         });
     }
-    temp.replace()?;
+    #[cfg(test)]
+    before_replace(&real);
+    // The check above and the replacement are two steps, so a local writer can land between them. The replacement
+    // therefore exchanges the two entries and reads the bytes it displaced: only if they are the opened version does
+    // the save stand.
+    if let Some(latest) = temp.replace_if(&expected.to_ascii_lowercase())? {
+        return Ok(Saved {
+            status: "conflict",
+            hash: latest,
+        });
+    }
     Ok(Saved {
         status: "saved",
         hash: hash(content.as_bytes()),
@@ -261,10 +285,13 @@ mod disk {
             Ok(())
         }
         fn file(&self) -> Result<fs::File, String> {
+            self.file_named(&self.leaf)
+        }
+        fn file_named(&self, leaf: &CString) -> Result<fs::File, String> {
             let fd = unsafe {
                 libc::openat(
                     self.folder.as_raw_fd(),
-                    self.leaf.as_ptr(),
+                    leaf.as_ptr(),
                     libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
                 )
             };
@@ -281,8 +308,11 @@ mod disk {
             self.file().map(|_| ())
         }
         pub fn read(&self) -> Result<Vec<u8>, String> {
+            self.read_leaf(&self.leaf)
+        }
+        fn read_leaf(&self, leaf: &CString) -> Result<Vec<u8>, String> {
             let mut bytes = Vec::new();
-            self.file()?
+            self.file_named(leaf)?
                 .take((MAX_SOURCE + 1) as u64)
                 .read_to_end(&mut bytes)
                 .map_err(|_| "unread")?;
@@ -353,7 +383,51 @@ mod disk {
         leaf: CString,
     }
     impl Temp<'_> {
-        pub fn replace(self) -> Result<(), String> {
+        // Exchange the draft with the entry, then read what the exchange displaced. If those bytes are not the version
+        // the person opened, a writer got in after the last check: exchange back, so their bytes are the file again,
+        // and report what they wrote. Where the platform cannot exchange, fall back to a plain rename, which keeps
+        // the check done just before it as the only guard.
+        pub fn replace_if(self, expected: &str) -> Result<Option<String>, String> {
+            if !self.swap() {
+                return self.replace().map(|_| None);
+            }
+            let displaced = match self.parent.read_leaf(&self.leaf) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    self.swap();
+                    return Err(e);
+                }
+            };
+            let latest = hash(&displaced);
+            if latest != expected {
+                if !self.swap() {
+                    return Err("unwritten".into());
+                }
+                return Ok(Some(latest));
+            }
+            // The displaced original is now the temporary entry, which dropping `self` unlinks.
+            Ok(None)
+        }
+        fn swap(&self) -> bool {
+            let (fd, a, b) = (
+                self.parent.folder.as_raw_fd(),
+                self.leaf.as_ptr(),
+                self.parent.leaf.as_ptr(),
+            );
+            #[cfg(target_os = "macos")]
+            let result = unsafe { libc::renameatx_np(fd, a, fd, b, libc::RENAME_SWAP) };
+            #[cfg(target_os = "linux")]
+            let result = unsafe {
+                libc::syscall(libc::SYS_renameat2, fd, a, fd, b, libc::RENAME_EXCHANGE) as i32
+            };
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let result = {
+                let _ = (fd, a, b);
+                -1
+            };
+            result == 0
+        }
+        fn replace(&self) -> Result<(), String> {
             if unsafe {
                 libc::renameat(
                     self.parent.folder.as_raw_fd(),
@@ -442,7 +516,7 @@ mod disk {
         pub fn prepare(&self, _: &[u8]) -> Result<Self, String> {
             Err("write_unsupported".into())
         }
-        pub fn replace(self) -> Result<(), String> {
+        pub fn replace_if(self, _: &str) -> Result<Option<String>, String> {
             Err("write_unsupported".into())
         }
         pub fn create(self) -> Result<(), String> {
@@ -510,6 +584,47 @@ mod tests {
             "saved"
         );
         assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "my draft");
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn item278m_a_writer_landing_just_before_the_replacement_is_not_overwritten() {
+        let (home, wt) = lane("edit-race");
+        let dir = wt.to_str().unwrap();
+        let old = read(&home, dir, "a.txt").unwrap().hash.unwrap();
+        // Two writers: one that replaces the entry, one that writes the same inode in place.
+        for (n, in_place) in [(1, false), (2, true)] {
+            fs::write(wt.join("a.txt"), "opened").unwrap();
+            let opened = hash(b"opened");
+            let theirs = format!("their words {n}");
+            let words = theirs.clone();
+            BEFORE_REPLACE.with(|h| {
+                *h.borrow_mut() = Some(Box::new(move |real: &Path| {
+                    if in_place {
+                        fs::write(real, &words).unwrap();
+                    } else {
+                        fs::write(real.with_extension("new"), &words).unwrap();
+                        fs::rename(real.with_extension("new"), real).unwrap();
+                    }
+                }));
+            });
+            let got = save(&home, dir, "a.txt", "my draft", &opened).unwrap();
+            BEFORE_REPLACE.with(|h| *h.borrow_mut() = None);
+            assert_eq!(got.status, "conflict");
+            assert_eq!(got.hash, hash(theirs.as_bytes()));
+            assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), theirs);
+            let temps = fs::read_dir(&wt)
+                .unwrap()
+                .filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".manut-edit")
+                })
+                .count();
+            assert_eq!(temps, 0);
+        }
+        let _ = old;
         fs::remove_dir_all(home).unwrap();
     }
     #[test]
