@@ -171,7 +171,7 @@ export function keepRuns(list: readonly RunRec[], skippedKept: number): RunRec[]
 /** Item 272: whether a run an earlier run of the app left going could go on now. It needs its lane's session, the digest of the
  *  file it started from and its count of finished steps; a record from before item 272 has no count, so where it stood is not
  *  known and it is settled as before. */
-export const resumable = (r: RunRec): boolean => r.state === "running" && !!r.session && !!r.digest && r.done !== undefined && r.reached > 0;
+export const resumable = (r: RunRec): boolean => r.state === "running" && !!r.session && !!r.digest && r.done !== undefined && r.reached > 0 && r.reached <= r.steps;
 
 /** Runs saved as still going by an earlier run of the app that cannot go on (`resumable`): it closed while they ran, so they
  *  ended then. `all`: every run still going, as when Workflows is off. `barred`: ids of runs whose step asked but whose `asked`

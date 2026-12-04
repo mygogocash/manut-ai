@@ -69,6 +69,9 @@ describe("what is saved", () => {
     const old = run(2, { state: "running", reached: 1, session: "s2" });
     expect(resumable(going)).toBe(true);
     expect(resumable(old)).toBe(false);
+    // a stored count past the steps (a damaged record) would select a step that does not exist, so it is not resumed
+    expect(resumable({ ...going, steps: 3, reached: 4 })).toBe(false);
+    expect(resumable({ ...going, steps: 3, reached: 3 })).toBe(true);
     const [a, b] = settleLeftovers([going, old], 5000, false);
     expect(a.state).toBe("running");
     expect(b).toMatchObject({ state: "stopped", why: "app_closed" });

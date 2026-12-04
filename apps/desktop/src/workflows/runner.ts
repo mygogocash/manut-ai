@@ -193,7 +193,18 @@ export function createWorkflows(deps: WorkflowDeps) {
     // a run whose record does not exist yet carries the request in when it is made (`begin`)
     if (!state.runs.some((r) => r.id === id)) return;
     patchRun(id, { stop });
-    if (storedRun(id)?.stop !== stop) bar(id);
+    if (storedRun(id)?.stop !== stop) {
+      bar(id);
+      // When neither the stop nor the barred id was kept, a restart would replay the step and send the next one against the
+      // person's request, so the stored record is dropped; if either was kept, the other workflows' history is left alone.
+      if (storedRun(id)?.state === "running" && !barredIds().includes(id)) {
+        try {
+          localStorage.removeItem(RUNS_KEY);
+        } catch {
+          /* storage refuses even a removal: nothing more can be kept */
+        }
+      }
+    }
   };
   const newId = () => `w${(++seq).toString(36)}-${now().toString(36)}`;
 
@@ -411,7 +422,7 @@ export function createWorkflows(deps: WorkflowDeps) {
         const k = deps.sessions().chatKey(sid);
         return !!(k && deps.store().getState().chats[k]?.queue?.length);
       })();
-      if (l.resuming === "check" && ev.event === "turn.end" && ev.outcome === "done" && !queued && l.step >= 0) patchRun(l.run, { done: l.step + 1 });
+      if ((l.resuming === "check" || l.resuming === "lane") && ev.event === "turn.end" && ev.outcome === "done" && !queued && l.step >= 0) patchRun(l.run, { done: l.step + 1 });
       return;
     }
     const error = typeof ev.error === "string" && ev.error ? ev.error : undefined;
@@ -509,6 +520,9 @@ export function createWorkflows(deps: WorkflowDeps) {
   const check = () => {
     const list = deps.sessions().getState().list;
     for (const [file, l] of Object.entries(state.live)) {
+      // A lane wake publishes synchronously and so re-enters this scan: a run the nested pass already changed is skipped, or its
+      // next step would be sent twice from this pass's old snapshot.
+      if (state.live[file] !== l) continue;
       if (!l.session || l.starting || l.resuming === "check") continue;
       const r = list.find((x) => x.id === l.session);
       if (l.resuming === "lane" || l.resuming === "woken") {
@@ -669,7 +683,14 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (state.runs.find((x) => x.file === file)?.id !== runId) return false;
       // The step left counts as settled by the person: `done` is where the run stood, so `resumePlan` sends the next step. Its end
       // and stop request are cleared; its `asked` marker stays, as the record of why it stopped.
-      saveRuns(state.runs.map((x) => (x.id === runId ? { ...x, state: "running", done: again.reached, ended: undefined, why: undefined, detail: undefined, stop: undefined } : x)));
+      const before = state.runs;
+      saveRuns(before.map((x) => (x.id === runId ? { ...x, state: "running", done: again.reached, ended: undefined, why: undefined, detail: undefined, stop: undefined } : x)));
+      // Without the continuation on disk, a restart would offer Go on again and send the same step twice: nothing is sent, and
+      // the stopped record stays as it was for another try.
+      if (storedRun(runId)?.state !== "running" || storedRun(runId)?.done !== again.reached) {
+        set({ runs: before });
+        return false;
+      }
       setLive(file, { run: runId, session: again.session!, step: again.reached - 1, steps: [], resuming: "check" });
       await resumeLeftovers();
       return true;

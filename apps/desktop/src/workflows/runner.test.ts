@@ -752,6 +752,19 @@ describe("a run that survives a restart (item 272)", () => {
     expect(t2.runs()[0]).toMatchObject({ state: "stopped" });
   });
 
+  it("drops the stored run when a Stop was kept neither in the record nor in the barred key", async () => {
+    const { t, sid } = await closedInStep2();
+    const ls = (globalThis as unknown as { localStorage: { setItem: () => void } }).localStorage;
+    ls.setItem = () => {
+      throw new Error("quota");
+    };
+    t.wf.stopAfterStep("nightly.json");
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs().filter((r) => r.state === "running")).toEqual([]);
+  });
+
   it("does not drop the shared history when the barred id was kept and only the runs list was refused", async () => {
     const { t, sid } = await closedInStep2();
     const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void; removeItem: (k: string) => void } }).localStorage;
@@ -888,6 +901,21 @@ describe("a run that survives a restart (item 272)", () => {
       const t3 = await setup({ storage: t2.storage, restore: [laneSaved(t, sid)] });
       expect(await t3.wf.goOnFrom("nightly.json", id)).toBe(false);
       expect(t3.sent).toEqual([]);
+    });
+
+    it("sends nothing and leaves the stopped record when the continuation could not be saved", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      const id = t2.runs()[0].id;
+      const ls = (globalThis as unknown as { localStorage: { setItem: () => void } }).localStorage;
+      ls.setItem = () => {
+        throw new Error("quota");
+      };
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(false);
+      await t2.settle();
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ id, state: "stopped", why: "resume_asked" });
     });
 
     it("is refused while the folder cannot be read, and the record stays for another try", async () => {
