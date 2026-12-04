@@ -258,7 +258,21 @@ plays back, so the mock and the core cannot drift apart unnoticed.
    suite (`test/store-contract.ts`, 747 lines) and its model check (`test/model-check.test.ts`) as one case file in the
    package (`test/cases.json`: each step and the result it must give). Vitest runs the TypeScript store against it, `cargo
    test` runs the core's, and a mutant of each side must fail its own run. Item 205 does the same for secret masking with
-   `packages/mask-secrets/test/secrets.cases.json`. No JavaScript engine runs in the core.
+   `packages/mask-secrets/test/secrets.cases.json`. No JavaScript engine runs in the core. Built in item 215: the file is
+   written by the package's `test/cases.test.ts` (`UPDATE_APPROVAL_CASES=1`), which fails in CI when it is not current;
+   it keeps every contract test's calls and the first step of each class of the model check's search (`test/cases.ts`
+   says which), and `src-tauri/src/session_core/asks.rs` passes it (`docs/decisions/215-approval-rust.md`).
+   Row 216's first slice (4 Dec 2026) built steps 2 and 3 for the chats of the app's own process:
+   `src-tauri/src/session_core/agent_asks.rs` opens each ask as the adapter emits it, before any page hears it; `core_answer`
+   takes a command id, the request, the option, the revision seen and who decided, and answers with a receipt (accepted,
+   refused with approval-core's word, or undelivered); the same command id from the same chat for the same press gets the same receipt, while it is among the newest 512 kept in memory (a receipt is not kept past that. When one is evicted, a press for an ask already settled in a chat that still exists is decided again by the store, which answers `already_decided` and delivers nothing. An app restart drops the old in-memory chat and its store with every receipt, so nothing of it is answered afterwards). The page's answer route
+   (`sessions/coreAnswer.ts`, under `respond.ts`) calls it in place of `chat_input`, and `chat_input`'s own answers are decided
+   there too. Lanes the terminal helper keeps still settle under `DaemonLaneAsks`. Its second slice, row 216b (4 Dec 2026,
+   `docs/decisions/216b-core-asks-rest.md`), moved the keep-awake edges and the end-of-turn notification of those chats into
+   the core: `session_core/turns.rs` counts the chats mid-turn from their adapters' events and sends `power.rs` one edge for
+   the first and one for the last, beside the page's own; each turn end's notice is kept in the chat's record
+   (`agent_chat/adopt.rs`) and given once to the first page that asks (`chat_notice`), which says it in its own words, so a
+   turn's notification can be shown at most once across reloads (a reload after a page claimed the notice and before it showed it can lose that notification) and one that ended with no page is told when the next loads.
 5. What approval-core leaves out stays where it is. It has no "approve always" effect, on purpose (`types.ts`), so Always
    allow and Allow for the session approve this one request, and the rule they leave behind is the agent's own (its
    session permission) or Kit's kept rule, as today.
@@ -396,6 +410,14 @@ change nothing and a title run is skipped once the chat has a title (`wantsTitle
 the notification can repeat, once for each page that handled the turn's end without acknowledging it, until row 216 sends
 every one from the core. Held messages are back in the box unsent, as after any reload today. None of this is worse than
 today, where the reload stops the agent in the middle of the turn.
+
+**What row 213 built (4 Dec 2026).** The record is `agent_chat/adopt.rs` beside `agent_chat/live.rs` (not yet a
+`session_core` module: it is the first piece of one, and moves with row 217's journal). Only Claude Code's and Codex's chats
+are taken up, since only their adapters say every request their agent waits on (`Adapter::adoptable`); every other chat stops
+on a load as before. The asks an adoption replays are read under the adapter's own lock, so none arrives or settles between
+the reading and the replay. Past the bound an adopted chat's asks are answered, though it takes no message, since its adapter
+is the one that ran all along. The browser specs of this row are left for a second slice; the decisions are in
+`docs/decisions/213-adopt-chats.md`.
 
 **Row 219's outbox, when a page goes between taking an effect and finishing it.** The outbox replaces row 213's
 acknowledgement. The core marks an effect taken, with the page that took it, before handing it over, and the page reports

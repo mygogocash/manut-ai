@@ -4,7 +4,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.CHAT_SHOTS || "";
@@ -170,7 +170,7 @@ test.describe("the Appearance preview", () => {
   for (const theme of ["light", "dark"] as const)
     test(`Settings › Appearance shows the chat's new look (${theme})`, async ({ page }) => {
       await start(page, theme, 1280);
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("appearance")).toBeVisible();
       await shot(page, `appearance-${theme}-1280`);
     });

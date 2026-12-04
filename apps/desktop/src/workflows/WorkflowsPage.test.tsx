@@ -38,6 +38,8 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       waiting={[]}
       refused={{}}
       allowed={{}}
+      askAgain={false}
+      onAskedAgain={noop}
       agents={[{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" } as never]}
       now={NOW}
       onOn={noop}
@@ -212,6 +214,46 @@ describe("Settings › Workflows", () => {
         setLang(l);
         const text = words(draw({ settings: on }));
         for (const k of ["wf.look", "wf.allow", "wf.allow.hint", "wf.stand.not_allowed"] as const) expect(text, `${l} ${k}`).toContain(words(t(k)));
+      }
+    });
+  });
+
+  // Item 235: the shell keeps the allowances now, and what the page kept in its web storage is dropped unread. The person is told
+  // once, above the list, why the workflows they allowed are not allowed yet, until they press OK.
+  describe("allowances kept by the shell (item 235)", () => {
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    const card = (html: string) => html.slice(html.indexOf('data-file="nightly.json"'));
+
+    it("says once, above the list and naming no workflow, why the workflows allowed before wait to be allowed again", () => {
+      const html = draw({ settings: on, askAgain: true });
+      const notice = html.slice(html.indexOf('class="wf-again"'), html.indexOf('data-testid="workflow"'));
+      expect(words(notice)).toContain(
+        "Manut AI now keeps what you allow where only the app itself can write it. The workflows you allowed before are not allowed yet: read each one's steps under Steps and project, then allow it again.",
+      );
+      expect(notice).toContain('data-testid="workflows-ask-again-ok"');
+      expect(notice).toMatch(/role="status"/);
+      expect(words(notice)).not.toContain("Nightly tests");
+      // above every card, and gone once the person pressed OK
+      expect(html.indexOf('data-testid="workflows-ask-again"')).toBeLessThan(html.indexOf('data-testid="workflow"'));
+      expect(draw({ settings: on })).not.toContain("workflows-ask-again");
+      // each card says it is not allowed yet, as for a workflow never allowed
+      expect(words(card(html))).toContain("Not allowed to run yet. Read its steps under Steps and project, then allow it.");
+    });
+
+    it("says when the app could not save Allow or Stop allowing, and when a run's project folder was swapped for a link", () => {
+      expect(words(card(draw({ settings: on, refused: { "nightly.json": "unkept" } })))).toContain("The app could not save that. Try again.");
+      expect(words(card(draw({ settings: on, allowed, refused: { "nightly.json": "swapped" } })))).toContain(
+        "Its project folder was replaced by a link while its lane was being made, so nothing ran. Check that the folder is the one you allowed.",
+      );
+      expect(runLine(run({ state: "skipped", why: "swapped", reached: 0 }))).toContain("Skipped · Its project folder was replaced by a link while its lane was being made");
+    });
+
+    it("has its words in every language", () => {
+      for (const l of LANGS) {
+        setLang(l);
+        const text = words(draw({ settings: on, askAgain: true, refused: { "nightly.json": "unkept" } }));
+        for (const k of ["wf.again", "wf.again.ok", "wf.refused.unkept"] as const) expect(text, `${l} ${k}`).toContain(words(t(k)));
+        expect(words(draw({ settings: on, allowed, refused: { "nightly.json": "swapped" } })), l).toContain(words(t("wf.why.swapped")));
       }
     });
   });

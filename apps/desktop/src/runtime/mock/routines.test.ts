@@ -114,7 +114,7 @@ describe("a routine the owner adds", () => {
   it("is built with the package and comes back as the row the list shows, last, switched on, its name trimmed", async () => {
     const { make, rows } = await open();
     const made = await make("  Remind me about parcels  ", "draft", { kind: "daily", at: "15:00" });
-    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true });
+    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null });
     expect(await rows()).toHaveLength(6);
     expect((await rows()).at(-1)?.id).toBe(made.id);
     expect(new Set((await rows()).map((r) => r.id)).size).toBe(6);
@@ -398,5 +398,50 @@ describe("what the team keeps", () => {
       await rt.request("routine.create", { shop: OWN_SHOP, ...params });
     }
     expect(await rows()).toHaveLength(before.length + 5);
+  });
+});
+
+describe("the owner's night replies, in Practice", () => {
+  it("is off for every staged routine, and offered only for the reply routine whose window crosses midnight", async () => {
+    const { rows } = await open();
+    const all = await rows();
+    expect(all.every((r) => r.nightReplies === null)).toBe(true);
+    expect(all.filter((r) => r.nightRepliesAllowable).map((r) => r.id)).toEqual(["night-replies"]);
+  });
+
+  it("turns on for that routine with the window it was granted for, answers it unchanged when on again, and turns off at once", async () => {
+    const { rt, rows } = await open();
+    const on = (await rt.request("routine.allowNightReplies", { shop: OWN_SHOP, routine: "night-replies" })).routine;
+    expect(on).toMatchObject({ id: "night-replies", nightReplies: { from: "21:00", to: "08:00", timeZone: "Asia/Bangkok", since: NOW }, nightRepliesAllowable: true });
+    expect((await rows()).find((r) => r.id === "night-replies")?.nightReplies).toEqual(on.nightReplies);
+    // on again changes nothing
+    expect((await rt.request("routine.allowNightReplies", { shop: OWN_SHOP, routine: "night-replies" })).routine).toEqual(on);
+    const off = (await rt.request("routine.stopNightReplies", { shop: OWN_SHOP, routine: "night-replies" })).routine;
+    expect(off).toMatchObject({ nightReplies: null, nightRepliesAllowable: true });
+    expect((await rt.request("routine.stopNightReplies", { shop: OWN_SHOP, routine: "night-replies" })).routine).toEqual(off);
+    // and the owner can turn it on again afterwards
+    expect((await rt.request("routine.allowNightReplies", { shop: OWN_SHOP, routine: "night-replies" })).routine.nightReplies).not.toBeNull();
+  });
+
+  it("refuses a routine that does not reply, and a reply routine that does not run across midnight, as the API does", async () => {
+    const { rt, make } = await open();
+    const brief = await make("Night brief", "brief", { kind: "window", from: "21:00", to: "08:00" });
+    const daytime = await make("Daytime replies", "reply", { kind: "window", from: "09:00", to: "17:00" });
+    const daily = await make("Reply daily", "reply", { kind: "daily", at: "09:00" });
+    expect(brief.nightRepliesAllowable || daytime.nightRepliesAllowable || daily.nightRepliesAllowable).toBe(false);
+    expect(await refusal(rt.request("routine.allowNightReplies", { shop: OWN_SHOP, routine: brief.id }))).toMatchObject({ code: "not_a_reply_routine" });
+    for (const r of [daytime, daily]) expect(await refusal(rt.request("routine.allowNightReplies", { shop: OWN_SHOP, routine: r.id })), r.name).toMatchObject({ code: "not_a_night_window" });
+    expect(await refusal(rt.request("routine.allowNightReplies", { shop: OWN_SHOP, routine: "no-such" }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(rt.request("routine.stopNightReplies", { shop: OWN_SHOP, routine: "no-such" }))).toMatchObject({ code: "not_found" });
+  });
+
+  it("refuses a shop the person only helps at, and one that is not theirs, changing nothing", async () => {
+    const { rt, rows } = await open();
+    const before = await rows();
+    for (const op of ["routine.allowNightReplies", "routine.stopNightReplies"] as const) {
+      expect(await refusal(rt.request(op, { shop: HELPED_SHOP, routine: "night-replies" })), op).toMatchObject({ code: "owner_only" });
+      expect(await refusal(rt.request(op, { shop: null, routine: "night-replies" })), op).toMatchObject({ code: "not_found" });
+    }
+    expect(await rows()).toEqual(before);
   });
 });

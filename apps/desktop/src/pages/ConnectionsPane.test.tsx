@@ -22,6 +22,7 @@ import {
   memberName,
   membersReady,
   nameReady,
+  siteNameReady,
   outpostLine,
   passwordNeeded,
   passwordReady,
@@ -111,6 +112,7 @@ const noCalls: ConnectionsCalls = {
   password: () => Promise.reject(new Error("not this test's change")),
   members: () => Promise.reject(new Error("not this test's change")),
   change: () => Promise.reject(new Error("not this test's change")),
+  renameSignIn: () => Promise.reject(new Error("not this test's change")),
   removeSignIn: () => Promise.reject(new Error("not this test's change")),
   rename: () => Promise.reject(new Error("not this test's change")),
   remove: () => Promise.reject(new Error("not this test's change")),
@@ -148,8 +150,8 @@ describe("the Vault box", () => {
     const html = vault(props());
     expect(words(html)).toBe(
       "Vault Passwords are hidden from AI Sign-ins your team may use. The vault types the password in. The AI never sees it. " +
-        "Shopee Seller Centre Used by Nam and Ton, last today 09:02 Added 3 November Working Change Who uses it Remove " +
-        "Carrier portal The site refused the saved password today at 09:02. Added 3 November Needs a new password Change Who uses it Remove " +
+        "Shopee Seller Centre Used by Nam and Ton, last today 09:02 Added 3 November Working Change Who uses it Rename Remove " +
+        "Carrier portal The site refused the saved password today at 09:02. Added 3 November Needs a new password Change Who uses it Rename Remove " +
         "Add a sign-in",
     );
     expect(byTestId(VaultPane({ p: props() }), "signin-who").map((e) => [e.props.className, e.props["aria-label"]])).toEqual([
@@ -299,6 +301,7 @@ describe("the typed password", () => {
       password: () => Promise.reject({ code, message }),
       members: () => Promise.reject({ code, message }),
       change: () => Promise.reject({ code, message }),
+      renameSignIn: () => Promise.reject({ code, message }),
       removeSignIn: () => Promise.reject({ code, message }),
       rename: () => Promise.reject({ code, message }),
       remove: () => Promise.reject({ code, message }),
@@ -378,7 +381,7 @@ describe("Connections in every language", () => {
 
 describe("the Connections tab", () => {
   const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onCorrect: () => {}, onForget: () => {} };
-  const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {} };
+  const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {}, onNight: () => {} };
   const thisMac = { row: outpostRow({ kind: "practice" }), busy: false, error: null, onAction: () => {} };
 
   it("draws the Vault box, then this Mac's Outposts box, then every outpost of the shop", () => {
@@ -398,7 +401,7 @@ describe("the Connections tab", () => {
 
 describe("this Mac, folded into its own row", () => {
   const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onCorrect: () => {}, onForget: () => {} };
-  const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {} };
+  const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {}, onNight: () => {} };
   /** This Mac's Outposts box with what the shell said: running, and the id this Mac's outpost has on the shop's list. */
   const running = (id: string | null): OutpostPaneProps => ({
     row: outpostRow({ kind: "signed_in", view: { state: "running", online: true, steps: 2, name: "This Mac", id } }),
@@ -686,6 +689,79 @@ describe("Add a sign-in", () => {
     expect(await said("not_saved")).toEqual(failed("runtime words"));
     expect(await said("owner_only")).toEqual(failed("Only the shop's owner sees and changes its sign-ins and outposts."));
     expect(await said("too_many_sign_ins")).toEqual(failed("Your shop already has 50 sign-ins, the most the vault keeps. Ask your operator to remove one.", true));
+  });
+});
+
+describe("Rename a sign-in's site", () => {
+  const box = (ui: ConnUi) => VaultPane({ p: props({ ui }) });
+
+  it("opens in the sign-in's row with its name in a field, and saves only a name the vault would keep that is new", () => {
+    const dispatch = vi.fn();
+    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-rename")[0]!.props.onClick as () => void)();
+    expect(dispatch).toHaveBeenCalledWith({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" });
+    const open = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" });
+    expect(open).toEqual({ ...CONN_START, ask: { kind: "renameSignIn", signIn: "signin-shopee", draft: "Shopee Seller Centre" }, at: "vault" });
+    expect(words(vault(props({ ui: open })))).toContain("New name for Shopee Seller Centre Save Cancel");
+    // Only this row's question is open: the links give way to it.
+    expect(byTestId(box(open), "rename-signin-form")).toHaveLength(1);
+    expect([...byTestId(box(open), "signin-rename"), ...byTestId(box(open), "signin-add")].map((e) => e.props.disabled)).toEqual([true, true]);
+    const saveOff = (ui: ConnUi) => byTestId(box(ui), "signin-site-save")[0]?.props.disabled;
+    // Unchanged, blank, or too long, it does not save, and a name too long is said under the field.
+    expect(saveOff(open)).toBe(true);
+    const typed = (text: string) => connReduce(open, { type: "draft", text });
+    expect(saveOff(typed("  "))).toBe(true);
+    expect(saveOff(typed("x".repeat(81)))).toBe(true);
+    expect(byTestId(box(typed("x".repeat(81))), "signin-site-problem")).toHaveLength(1);
+    expect(byTestId(box(typed("Shopee")), "signin-site-problem")).toHaveLength(0);
+    expect(saveOff(typed("Shopee"))).toBe(false);
+    expect(siteNameReady("  Shopee Seller Centre ", "Shopee Seller Centre")).toBe(false);
+    expect(siteNameReady("Shopee\n", "x")).toBe(true);
+    expect(siteNameReady("a\u0007b", "x")).toBe(false);
+  });
+
+  it("types through the page's own actions, saves only when ready, and cancels on Escape", () => {
+    const dispatch = vi.fn();
+    const onSave = vi.fn();
+    const ui = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" }, { type: "draft", text: "Shopee" });
+    const form = () => byTestId(VaultPane({ p: props({ ui, dispatch, onSave }) }), "rename-signin-form")[0];
+    (byTestId(VaultPane({ p: props({ ui, dispatch }) }), "signin-site-input")[0]!.props.onChange as (e: unknown) => void)({ target: { value: "Shopee 2" } });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "draft", text: "Shopee 2" });
+    submit(form());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    escape(form());
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "cancel" });
+    const same = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" });
+    submit(byTestId(VaultPane({ p: props({ ui: same, onSave }) }), "rename-signin-form")[0]);
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the new name to the shop its row was read for, puts the answer in its place, and drops a row the shop no longer has", async () => {
+    const sent: unknown[][] = [];
+    const calls: ConnectionsCalls = {
+      ...noCalls,
+      renameSignIn: async (...args) => {
+        sent.push(args);
+        return { signIn: signIn({ site: "Shopee" }) };
+      },
+    };
+    const step = await connectionsDo(calls, DATA, { what: "renameSignIn", signIn: "signin-shopee", site: "Shopee" });
+    expect(sent).toEqual([["pilot:baan-mali", "signin-shopee", "Shopee"]]);
+    expect(step.data.signIns.map((s) => s.site)).toEqual(["Shopee", "Carrier portal"]);
+    expect(step.action).toEqual({ type: "done", notice: "Renamed to Shopee." });
+    const gone = await connectionsDo({ ...noCalls, renameSignIn: () => Promise.reject({ code: "sign_in_not_found", message: "x" }) }, DATA, { what: "renameSignIn", signIn: "signin-carrier", site: "Carrier" });
+    expect(gone.action).toEqual({ type: "failed", message: "That sign-in is no longer in the vault.", close: true });
+    expect(gone.data.signIns.map((s) => s.id)).toEqual(["signin-shopee"]);
+    const long = await connectionsDo({ ...noCalls, renameSignIn: () => Promise.reject({ code: "invalid_site", message: "x" }) }, DATA, { what: "renameSignIn", signIn: "signin-carrier", site: "Carrier" });
+    expect(long.action).toEqual({ type: "failed", message: "A site's name is 1 to 80 letters.", close: false });
+  });
+
+  it("begins busy, keeps the question open on a refusal, and ignores a second ask while sending", () => {
+    const open = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee" });
+    const sending = connReduce(open, { type: "begin" });
+    expect(sending.busy).toBe(true);
+    expect(connReduce(sending, { type: "renameSignIn", signIn: "signin-carrier", site: "x" })).toBe(sending);
+    expect(connReduce(sending, { type: "draft", text: "other" })).toBe(sending);
+    expect(connReduce(sending, { type: "failed", message: "no", close: false }).ask).toEqual(open.ask);
   });
 });
 

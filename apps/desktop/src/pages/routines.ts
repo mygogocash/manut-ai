@@ -75,6 +75,13 @@ export function nameLine(row: Pick<RoutineRow, "name" | "asksFirst">): string {
   return row.asksFirst === true ? t("routines.nameAsks", { name: row.name.replace(/[\s.。…]+$/u, "") }) : row.name;
 }
 
+/** The night a routine's "night replies" switch is about, as two times of day: the window the owner agreed to when it is on, else the
+ *  routine's own. null when the runtime gave neither, so the page offers no switch whose words it could not complete. The API holds
+ *  the window itself and copies it when the owner turns it on, so these words only tell the owner what they are about to agree to. */
+export function nightWindow(row: Pick<RoutineRow, "nightReplies" | "nightWindow">): { from: string; to: string } | null {
+  return row.nightReplies ? { from: row.nightReplies.from, to: row.nightReplies.to } : row.nightWindow;
+}
+
 // ---- the New routine form -----------------------------------------------------------------------------------------------
 
 /** The kinds of work the form offers. Payment work is parked, and nothing is deleted on a schedule, so a routine that pays or
@@ -152,10 +159,13 @@ export interface RoutinesUi {
   ask: string | null;
   /** the routine whose removal is on its way */
   removing: string | null;
+  /** the routine whose "Turn on night replies" confirm is open in its card: turning it on is never one press, since it lets a reply
+   *  go to a customer without asking */
+  night: string | null;
   error: string | null;
 }
 
-export const ROUTINES_START: RoutinesUi = { form: null, problem: null, saving: false, switching: null, ask: null, removing: null, error: null };
+export const ROUTINES_START: RoutinesUi = { form: null, problem: null, saving: false, switching: null, ask: null, removing: null, night: null, error: null };
 
 export type RoutinesAction =
   | { type: "open" }
@@ -167,9 +177,13 @@ export type RoutinesAction =
   | { type: "remove"; routine: string }
   /** the answer that keeps it */
   | { type: "keep" }
+  /** open the confirm for turning night replies on, in this routine's card */
+  | { type: "nightAsk"; routine: string }
+  /** the answer that leaves night replies off */
+  | { type: "nightKeep" }
   | { type: "begin"; what: "save" }
-  | { type: "begin"; what: "switch" | "remove"; routine: string }
-  | { type: "done"; what: "save" | "switch" | "remove" }
+  | { type: "begin"; what: "switch" | "remove" | "night"; routine: string }
+  | { type: "done"; what: "save" | "switch" | "remove" | "night" }
   | { type: "failed"; message: string }
   /** another shop is shown: nothing asked or typed about the last one stays */
   | { type: "reset" };
@@ -182,7 +196,7 @@ const busy = (s: RoutinesUi): boolean => s.saving || s.switching !== null || s.r
 export function routinesReduce(s: RoutinesUi, a: RoutinesAction): RoutinesUi {
   switch (a.type) {
     case "open":
-      return busy(s) ? s : { ...s, form: { ...FORM_START, weekdays: [...FORM_START.weekdays] }, problem: null, ask: null, error: null };
+      return busy(s) ? s : { ...s, form: { ...FORM_START, weekdays: [...FORM_START.weekdays] }, problem: null, ask: null, night: null, error: null };
     case "close":
       return s.saving ? s : { ...s, form: null, problem: null, error: null };
     case "set":
@@ -196,17 +210,23 @@ export function routinesReduce(s: RoutinesUi, a: RoutinesAction): RoutinesUi {
       return s.saving ? s : { ...s, problem: a.reason };
     // One question at a time: asking about a routine closes the form, so what is on the page is one thing the owner is deciding.
     case "remove":
-      return busy(s) ? s : { ...s, ask: a.routine, form: null, problem: null, error: null };
+      return busy(s) ? s : { ...s, ask: a.routine, night: null, form: null, problem: null, error: null };
     case "keep":
       return busy(s) ? s : { ...s, ask: null, error: null };
+    case "nightAsk":
+      return busy(s) ? s : { ...s, night: a.routine, ask: null, form: null, problem: null, error: null };
+    case "nightKeep":
+      return busy(s) ? s : { ...s, night: null, error: null };
     case "begin":
       if (busy(s)) return s;
       if (a.what === "save") return { ...s, saving: true, error: null };
-      return a.what === "switch" ? { ...s, switching: a.routine, error: null } : { ...s, removing: a.routine, error: null };
+      // Turning night replies on or off is a change to the routine in the same breath as its switch, so it shares the "on its way" mark.
+      return a.what === "switch" || a.what === "night" ? { ...s, switching: a.routine, error: null } : { ...s, removing: a.routine, error: null };
     // A routine that was added ends the form, and one that was removed ends its question; one that was refused keeps both, with its
     // words, so the owner can try again.
     case "done":
       if (a.what === "save") return { ...s, form: null, problem: null, saving: false, error: null };
+      if (a.what === "night") return { ...s, switching: null, night: null, error: null };
       return a.what === "switch" ? { ...s, switching: null, error: null } : { ...s, ask: null, removing: null, error: null };
     case "failed":
       return { ...s, saving: false, switching: null, removing: null, error: a.message };
@@ -244,6 +264,8 @@ export interface RoutineCalls {
   routinePause(routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(routine: string): Promise<{ routine: RoutineRow }>;
   routineRemove(routine: string): Promise<{ routine: string }>;
+  routineAllowNightReplies(routine: string): Promise<{ routine: RoutineRow }>;
+  routineStopNightReplies(routine: string): Promise<{ routine: RoutineRow }>;
 }
 
 /** The store's actions as the page calls them: each change names the shop (`routine.*` in src/runtime/routines.ts). */
@@ -252,6 +274,8 @@ export interface RoutineActions {
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineRemove(shop: string | null, routine: string): Promise<{ routine: string }>;
+  routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
 }
 
 /** The actions for `shop`, the one the list on the page was read for. A change never goes to the shop the switcher shows by the
@@ -262,11 +286,18 @@ export function routineCallsFor(actions: RoutineActions, shop: string | null): R
     routinePause: (routine) => actions.routinePause(shop, routine),
     routineResume: (routine) => actions.routineResume(shop, routine),
     routineRemove: (routine) => actions.routineRemove(shop, routine),
+    routineAllowNightReplies: (routine) => actions.routineAllowNightReplies(shop, routine),
+    routineStopNightReplies: (routine) => actions.routineStopNightReplies(shop, routine),
   };
 }
 
-/** What the owner did: added the routine the form describes, flipped a routine's switch, or removed one. */
-export type RoutineDo = { what: "save"; form: RoutineForm } | { what: "switch"; row: RoutineRow } | { what: "remove"; row: RoutineRow };
+/** What the owner did: added the routine the form describes, flipped a routine's switch, removed one, or turned its night replies on
+ *  or off. */
+export type RoutineDo =
+  | { what: "save"; form: RoutineForm }
+  | { what: "switch"; row: RoutineRow }
+  | { what: "remove"; row: RoutineRow }
+  | { what: "night"; row: RoutineRow; on: boolean };
 
 export interface RoutineStep {
   rows: RoutineRow[];
@@ -285,6 +316,7 @@ export async function routineDo(calls: RoutineCalls, rows: readonly RoutineRow[]
   const done = await routineStep<RoutineRow | string>(async () => {
     if (todo.what === "save") return (await calls.routineCreate(formParams(todo.form))).routine;
     if (todo.what === "remove") return (await calls.routineRemove(todo.row.id)).routine;
+    if (todo.what === "night") return (await (todo.on ? calls.routineAllowNightReplies(todo.row.id) : calls.routineStopNightReplies(todo.row.id))).routine;
     return (await (todo.row.enabled ? calls.routinePause(todo.row.id) : calls.routineResume(todo.row.id))).routine;
   });
   if (done.ok) {

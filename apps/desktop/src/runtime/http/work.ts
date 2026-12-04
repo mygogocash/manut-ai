@@ -13,7 +13,7 @@ import { t } from "../../i18n";
 import type { ActivityEvent, ActivityKind, Job, JobRow, JobStage, JobStep, TeamState, TraceStep } from "../mission";
 import { isAsk } from "./approvals";
 import { shownTasks } from "./older";
-import type { ShopAction, ShopAttempt, ShopSnapshot, ShopTask } from "./shop";
+import { ROSTER_ORDER, type ShopAction, type ShopAttempt, type ShopSnapshot, type ShopTask } from "./shop";
 import { actionText, attemptLive, memberName, memberOf, taskRunning, titleOf } from "./view";
 
 const sec = (ms: number) => ms / 1000;
@@ -264,5 +264,7 @@ export function teamStateOf(s: ShopSnapshot): TeamState | null {
     routines: (s.routines ?? []).filter((r) => !r.paused).length,
     running: s.tasks.filter((task) => taskRunning(task, s.readAt)).map((task) => ({ id: task.id, title: titleOf(task), bot: memberOf(task), out: null })),
     holds: "routines",
+    // The members the owner can still add from their templates (item 237e), in the roster's order.
+    templates: ROSTER_ORDER.filter((m) => !s.team!.members.includes(m)),
   };
 }

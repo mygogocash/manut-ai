@@ -12,6 +12,13 @@ export function formatBaht(satang: number): string {
   return Number.isFinite(satang) ? formatSignedMoney(Math.round(satang)) : "฿–";
 }
 
+/// ฿1,204.00 and ฿412.50: baht with two decimals every time, from whole satang, for a figure that sits in a column of figures
+/// (the operator console's Shops table and one shop's spend), where "฿186" beside "฿186.50" would not line up. Never a float: it is
+/// `@manut/format`'s own integer arithmetic. A figure that is not a number is shown as a dash, as `formatBaht` does.
+export function formatBahtFixed(satang: number): string {
+  return Number.isFinite(satang) ? formatSignedMoney(Math.round(satang), { always: true }) : "฿–";
+}
+
 /// Reads "1290", "1,290", "฿1,290.50" or "1290.5" as satang. Anything else, zero or negative is null. The
 /// digits are read as text, never through a float, so 0.29 baht is exactly 29 satang.
 export function parseBahtToSatang(input: string): number | null {
