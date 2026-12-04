@@ -1,0 +1,115 @@
+// The toast (the design system's Toast; the board's Success pattern): a short note at the bottom centre that something
+// happened, one line in the past tense ("Chat deleted"), with Undo when it can be undone. It stays 4 seconds, 8 with
+// Undo, and the time stops while the pointer is on it or the focus is in it, so nobody loses the Undo they were
+// reaching for. It rises in once and fades out (the Rise and the Leave moves); with reduced motion it appears and goes.
+// It is never for an error that needs action (that is a Banner) and never for an approval.
+//
+// A screen reader hears each note once, politely, with its action ("Removed. Undo available."), from one live region
+// that only speaks what is added to it, so a note leaving says nothing and an older one is not read again.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLeaving } from "./leave";
+import { useKitWords } from "./words";
+
+export interface ToastNote {
+  id: number;
+  /** One line, past tense: "Chat deleted". */
+  text: string;
+  /** It can be undone: the toast shows Undo and stays 8 seconds. */
+  undo?: (() => void) | undefined;
+}
+
+/** How long a note stays: 4 seconds, and 8 when it can be undone (the board's Timing). */
+export const TOAST_MS = 4000;
+export const TOAST_UNDO_MS = 8000;
+
+/** The notes on show and how to add and remove one; a host keeps one list near its root and one shelf to draw it. */
+export function useToasts() {
+  const [notes, setNotes] = useState<ToastNote[]>([]);
+  const next = useRef(1);
+  const say = useCallback((text: string, undo?: () => void) => {
+    const id = next.current++;
+    setNotes((ns) => [...ns, undo ? { id, text, undo } : { id, text }]);
+    return id;
+  }, []);
+  const gone = useCallback((id: number) => setNotes((ns) => ns.filter((n) => n.id !== id)), []);
+  return { notes, say, gone };
+}
+
+export interface ToastShelfProps {
+  notes: ToastNote[];
+  /** A note has left: take it off the list. */
+  onGone: (id: number) => void;
+  /** Drawn where it stands rather than fixed at the bottom centre (a gallery). */
+  inline?: boolean | undefined;
+  testId?: string | undefined;
+}
+
+export function ToastShelf({ notes, onGone, inline, testId }: ToastShelfProps) {
+  const words = useKitWords();
+  return (
+    <div className="k-toasts" data-inline={inline ? "" : undefined} data-testid={testId}>
+      <div role="status" aria-atomic="false" className="k-vh">
+        {notes.map((n) => (
+          <span key={n.id}>{n.undo ? words.undoAvailable(n.text) : n.text}</span>
+        ))}
+      </div>
+      {notes.map((n) => (
+        <Toast key={n.id} note={n} onGone={onGone} />
+      ))}
+    </div>
+  );
+}
+
+function Toast({ note, onGone }: { note: ToastNote; onGone: (id: number) => void }) {
+  const words = useKitWords();
+  const [open, setOpen] = useState(true);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const { drawn, leaving } = useLeaving(open);
+  // what is left of its time: it runs while nobody holds it, and stops where it was while someone does
+  const left = useRef(note.undo ? TOAST_UNDO_MS : TOAST_MS);
+  const held = hovered || focused;
+
+  useEffect(() => {
+    if (!open || held) return;
+    const start = Date.now();
+    const h = setTimeout(() => setOpen(false), left.current);
+    return () => {
+      clearTimeout(h);
+      left.current -= Date.now() - start;
+    };
+  }, [open, held]);
+
+  useEffect(() => {
+    if (!drawn) onGone(note.id);
+  }, [drawn, onGone, note.id]);
+
+  if (!drawn) return null;
+  return (
+    <div
+      className="k-toast"
+      data-leaving={leaving ? "" : undefined}
+      inert={leaving || undefined}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
+    >
+      <span className="k-toast-msg">{note.text}</span>
+      {note.undo ? (
+        <button
+          type="button"
+          className="k-toast-act"
+          onClick={() => {
+            note.undo?.();
+            setOpen(false);
+          }}
+        >
+          {words.undo}
+        </button>
+      ) : null}
+    </div>
+  );
+}
