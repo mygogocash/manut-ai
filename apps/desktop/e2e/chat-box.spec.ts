@@ -238,6 +238,35 @@ test.describe("Buddy's chat in Practice", () => {
     await expect(page.getByTestId("command-option").first()).toContainText("/approve");
   });
 
+  test("near the limit a counter, at it no more words, past it (a paste) Send waits and the words go as a file (item 324)", async ({ page }) => {
+    const field = page.getByTestId("composer");
+    const length = () => field.evaluate((e) => (e as HTMLTextAreaElement).value.length);
+    await field.fill("ก".repeat(18_000));
+    await expect(page.getByTestId("composer-count")).toHaveText("18,000 / 20,000");
+    await expect(field).toHaveAttribute("aria-describedby", /.+/);
+    // at the limit a key adds nothing, and what is there stays
+    await field.fill("a".repeat(20_000));
+    await field.press("End");
+    await page.keyboard.type("b");
+    expect(await length()).toBe(20_000);
+    await expect(page.getByTestId("send")).toBeEnabled();
+    // a paste past it is kept whole; Send waits, and the line offers the words as a file
+    await field.fill("a".repeat(20_001));
+    expect(await length()).toBe(20_001);
+    await expect(page.getByTestId("composer-count")).toHaveClass(/over/);
+    await expect(page.getByTestId("send")).toBeDisabled();
+    await expect(page.getByTestId("composer-too-long")).toContainText("Longer than a message can be (20,000 characters). Attach it as a file instead.");
+    await page.getByTestId("composer-as-file").click();
+    await expect(field).toHaveValue("");
+    await expect(page.getByTestId("attach-chip")).toContainText("message.txt");
+    await expect(page.getByTestId("composer-too-long")).toHaveCount(0);
+    await field.fill("read the file");
+    await field.press("Enter");
+    await expect(page.getByTestId("bubble-bot").last()).toContainText("You said:");
+    const c = await calls(page);
+    expect(c.filter((x) => x.op === "buddy.file").map((x) => x.path)).toEqual([expect.stringMatching(/message\.txt$/)]);
+  });
+
   test("the + menu by keyboard: Enter opens it on Files, the arrows walk it, a row's key picks it, Esc goes back to the + (item 324)", async ({ page }) => {
     const plus = page.getByTestId("attach");
     await plus.focus();

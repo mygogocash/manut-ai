@@ -252,6 +252,19 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(drawBox()).not.toContain("composer-away");
   });
 
+  it("counts from 18,000 of the flow's 20,000 characters beside Send, and says the count in words with the field (item 324)", () => {
+    getStore().dispatch({ type: "bots", bots: team() });
+    setDraft(HOME_BOX, "a".repeat(17_999));
+    expect(drawBox()).not.toContain("composer-count");
+    setDraft(HOME_BOX, "ก".repeat(18_000));
+    const html = drawBox();
+    expect(html).toMatch(/<span class="bx-count" aria-hidden="true" data-testid="composer-count">18,000 \/ 20,000<\/span><span id="([^"]+)" class="vh">18,000 of 20,000 characters<\/span>/);
+    const id = /<span id="([^"]+)" class="vh">/.exec(html)![1];
+    expect(tagOf(html, "composer")).toContain(`aria-describedby="${id}"`);
+    expect(tagOf(html, "send")).not.toContain("disabled");
+    expect(html).not.toContain("composer-too-long");
+  });
+
   it("while the connection is only being made, Send waits without a chip; an empty box has nothing to say is kept", () => {
     setDraft(HOME_BOX, "Reply to waiting customers");
     const connecting = drawBox({ away: "connecting" });

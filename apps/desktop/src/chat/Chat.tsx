@@ -12,6 +12,7 @@ import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "./box/AgentBo
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
 import { useConnection } from "../app/connection";
+import { boxLimit } from "./parts/length";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -58,6 +59,7 @@ export function Chat() {
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
           away={conn.away}
+          maxChars={boxLimit()}
           skills
           // the + menu lists a bot's plugins only when the runtime has any (and a Plugins page to manage them on)
           plugins={can("plugins")}

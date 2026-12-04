@@ -21,6 +21,7 @@ import { getDraft, leftOfDraft, onDraftChange, setDraft } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
 import type { Away } from "../app/connection";
+import { boxLimit } from "../chat/parts/length";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { getStore, useStore, type BoxChange, type OutFile } from "../state/store";
@@ -125,6 +126,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
         running={false}
         offline={false}
         away={away}
+        maxChars={boxLimit()}
         steers={false}
         rows
         // ⌘N and the app's start put the cursor here (app/newChat.ts); a page opened another way leaves it where it was

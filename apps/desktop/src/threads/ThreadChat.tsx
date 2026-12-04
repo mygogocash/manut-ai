@@ -17,6 +17,7 @@ import { answersOnSend, runtimeKind } from "../runtime";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { ShowOlderMessages } from "./ShowOlderMessages";
 import { useConnection } from "../app/connection";
+import { boxLimit } from "../chat/parts/length";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -80,6 +81,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
           away={conn.away}
+          maxChars={boxLimit()}
           onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./thread` here opens a sibling thread under the same bot, as it does in the bot's main chat

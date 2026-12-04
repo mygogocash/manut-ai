@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Bot, Skill } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
@@ -11,7 +11,7 @@ import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { getDraft, leftOfDraft, setDraft } from "../../app/drafts";
-import { t, tx } from "../../i18n";
+import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { promptLog, walkable } from "../box/promptLog";
@@ -28,6 +28,7 @@ import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind
 import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
+import { lengthOf, wordsAsFile } from "./length";
 
 const MAX_H = 200;
 
@@ -102,6 +103,7 @@ export function Composer({
   autoFocus = true,
   canSend = true,
   away = false,
+  maxChars,
 }: {
   bot: Bot;
   running: boolean;
@@ -188,6 +190,10 @@ export function Composer({
    *  (no connection for more than a moment) also says so in a chip while the box holds something; "connecting" says nothing yet.
    *  Nothing sends by itself when the connection is back: the person presses Send. */
   away?: Away;
+  /** The most one message may hold (item 324, chat/parts/length.ts `boxLimit`): a counter from 90% of it, no more words at
+   *  it, and past it (a paste) Send waits and the box offers to attach the words as a file. None: no limit (a coding
+   *  session's box, whose agent reads long pastes). */
+  maxChars?: number;
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
@@ -263,6 +269,25 @@ export function Composer({
     // voice only runs in a chat's own box, whose send answers nothing; Home's, which may answer with a promise, has none
     send: (said) => void onSend(said),
   });
+
+  // the message's length against the box's limit (item 324, chat/parts/length.ts): null where the box has none
+  const len = maxChars ? lengthOf(text, maxChars) : null;
+  // at the limit the box takes no more words: an insertion is refused before it lands, unless it replaces a selection. What
+  // is already there stays whole (a paste past the limit is kept, and offered as a file), so no word is ever cut off.
+  const fullNow = useRef(false);
+  useEffect(() => {
+    fullNow.current = !!len?.full;
+  });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !maxChars) return;
+    const refuse = (e: InputEvent) => {
+      if (fullNow.current && e.cancelable && e.inputType.startsWith("insert") && el.selectionStart === el.selectionEnd) e.preventDefault();
+    };
+    el.addEventListener("beforeinput", refuse);
+    return () => el.removeEventListener("beforeinput", refuse);
+  }, [maxChars]);
+  const countId = useId();
 
   const listPlugins = store.pluginsList;
   const readPlugins = useCallback(() => listPlugins(bot.name), [listPlugins, bot.name]);
@@ -584,6 +609,20 @@ export function Composer({
       latest.current.forEach((c) => c.url && !handed.has(c.id) && URL.revokeObjectURL(c.url));
     };
   }, []);
+  // Words put in a file by Attach as file (item 324), while that file is in the box unsent: a box's files are not kept when the
+  // person leaves its chat, so leaving puts the words back as the chat's draft, before anything typed after them, as much of
+  // them as a draft holds (app/drafts.ts, the same 20,000 characters any long paste is kept to).
+  const asWords = useRef<{ id: string; text: string } | null>(null);
+  const textNow = useRef(text);
+  textNow.current = text;
+  useEffect(
+    () => () => {
+      const w = asWords.current;
+      if (!w || !latest.current.some((c) => c.id === w.id)) return;
+      setDraft(bot.name, textNow.current.trim() ? `${w.text}\n\n${textNow.current}` : w.text);
+    },
+    [bot.name],
+  );
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
   /** Another chat's context as one chip above the box (item 97), from a row dropped on it or picked in Bring context from…; a
@@ -606,7 +645,7 @@ export function Composer({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || away || sending || waitNote || !canSend) return;
+    if (!has || offline || away || sending || waitNote || !canSend || len?.over) return;
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
     if (threadCmd && onNewThread) {
@@ -727,6 +766,8 @@ export function Composer({
                 : (placeholderText ?? t("cmp.message", { bot: bot.display_name }))
         }
         aria-label={labelText ?? t("cmp.message", { bot: bot.display_name })}
+        // near the limit the field is described by the count in words (the counter beside Send is drawn for the eye only)
+        aria-describedby={len?.near ? countId : undefined}
         data-testid="composer"
         onChange={(e) => {
           vc.typed();
@@ -880,13 +921,36 @@ export function Composer({
       className="send"
       aria-label={t("cmp.send")}
       title={sendTitle ?? t("cmp.send")}
-      disabled={!has || offline || !!away || sending || !!waitNote || !canSend}
+      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over}
       onClick={() => void send()}
       data-testid="send"
     >
       <ArrowUp />
     </button>
   );
+  // the flow's counter, from 90% of the limit: "18,000 / 20,000" beside Send, red past the limit; a screen reader hears the
+  // same count in words with the field (its aria-describedby)
+  const num = (n: number) => n.toLocaleString(locale());
+  const countEl = len?.near && maxChars && (
+    <>
+      <span className={`bx-count${len.over ? " over" : ""}`} aria-hidden="true" data-testid="composer-count">
+        {t("cmp.count", { n: num(len.n), max: num(maxChars) })}
+      </span>
+      <span id={countId} className="vh">
+        {t("cmp.countSay", { n: num(len.n), max: num(maxChars) })}
+      </span>
+    </>
+  );
+  /** Attach as file: the words past the limit go as a text file among the box's chips, and the box is empty for a line about
+   *  it. Until that file is sent its words are still this chat's: leaving the chat puts them back as its draft (above). */
+  const asFile = () => {
+    const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], chips.filter((c) => !c.reason).length);
+    asWords.current = { id: chip.id, text };
+    setErr(null);
+    setChips((cur) => [...cur, chip]);
+    edit("");
+    ref.current?.focus();
+  };
   // the flow's Offline chip, once there is something to keep: the box's words stay as this chat's draft, and Send waits for the
   // connection. A chat's box is also `offline` while the connection is away (it takes no new words then, its behaviour before
   // item 324), and the chip still tells why what it holds does not go.
@@ -990,6 +1054,7 @@ export function Composer({
               {toolsEl}
               {awayEl}
               <span className="bx-gap" />
+              {countEl}
               {vc.buttons}
               {buttonEl}
             </div>
@@ -1000,6 +1065,7 @@ export function Composer({
             {fieldEl}
             {toolsEl}
             {awayEl}
+            {countEl}
             {vc.buttons}
             {buttonEl}
           </div>
@@ -1033,6 +1099,17 @@ export function Composer({
               data-testid="composer-wait"
             >
               {t("later.sendAt", { when: limit.until })}
+            </button>
+          )}
+        </div>
+      )}
+      {/* Past the limit (a paste): Send waits, and the words can go as a file where the chat takes files (item 324). */}
+      {len?.over && maxChars && (
+        <div className="cmp-keys cmp-later cmp-long" role="alert" data-testid="composer-too-long">
+          <span>{t("cmp.tooLong", { max: num(maxChars) })}</span>
+          {onSendFiles && wordsAsFile() && (
+            <button type="button" className="card-btn" onClick={asFile} data-testid="composer-as-file">
+              {t("cmp.asFile")}
             </button>
           )}
         </div>

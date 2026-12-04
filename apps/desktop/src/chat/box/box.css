@@ -52,6 +52,18 @@
   white-space: nowrap;
   align-self: flex-end;
 }
+/* Near the length limit (Composer `maxChars`): the count beside Send in quiet figures that do not jump as they change; the
+   danger colour once past the limit, where Send waits. */
+.bx-count {
+  align-self: center;
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.bx-count.over {
+  color: var(--danger);
+}
 .composer-row .mp.bx-pick .mp-d {
   box-shadow: 0 0 0 1.5px var(--side);
 }
