@@ -222,7 +222,8 @@ describe("the room offline (item 328)", () => {
   it.each(["owner", "developer"] as const)("says so at the top of the column in the %s's view while the window has no connection, and draws the lanes as they are", (view) => {
     vi.stubGlobal("navigator", { onLine: false });
     const html = page(view);
-    expect(html).toMatch(/<div class="col" data-view="[a-z]+"><p class="banner room-offline" role="status" data-testid="room-offline">You are offline. Kit needs a connection to keep building.<\/p>/);
+    // the kit's warn banner, first in the column
+    expect(html).toMatch(/<div class="col" data-view="[a-z]+"><div class="k-banner" data-tone="warn" data-testid="room-offline"><span class="k-banner-text">You are offline. Kit needs a connection to keep building.<\/span>/);
     // nothing is held back by it: the lanes are drawn, and the one that asks still says so
     expect(html).toContain("Fix the totals");
     expect(html).toContain("Needs you");

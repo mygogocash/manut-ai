@@ -412,8 +412,8 @@ describe("the owner's Code page with no project yet (items 251e and 328)", () =>
     const waiting = renderToString(createElement(KitPanel));
     expect(waiting).toContain('data-testid="owner-empty"');
     expect(waiting).toMatch(/data-testid="room-loading"/);
-    // nothing is drawn under the design system's 300 ms but the words a screen reader is given
-    expect(waiting).toMatch(/role="status" aria-busy="true" data-testid="room-loading"><span class="vh">Loading the Code room<\/span><\/div>/);
+    // the kit's skeleton, which draws nothing for its first 0.2s (packages/ui-kit's Skeleton)
+    expect(waiting).toMatch(/<div class="k-skels" data-testid="room-loading"><div role="status" aria-atomic="false"><\/div><\/div>/);
     expect(waiting).not.toContain('data-testid="next-step"');
     // the agents are known: the room is the flow's empty room, the box under "Nothing is being built" with its three starters' place
     await getSessions().loadAgents();

@@ -247,9 +247,11 @@ test("offline, the room says so at the top and the cards stay as they are; onlin
   await openCode(page);
   await expect(card(page, id).getByTestId("owner-lane-state")).toHaveText("Needs you");
   await context.setOffline(true);
+  // the kit's warn banner, which says the board's short "Offline." once in a polite region of its own
   const line = page.getByTestId("room-offline");
-  await expect(line).toHaveText("You are offline. Kit needs a connection to keep building.");
-  await expect(line).toHaveAttribute("role", "status");
+  await expect(line.locator(".k-banner-text")).toHaveText("You are offline. Kit needs a connection to keep building.");
+  await expect(line).toHaveAttribute("data-tone", "warn");
+  await expect(line.getByRole("status")).toHaveText("Offline.");
   // first in the column, over the cards, which are as they were and still open their lane
   expect((await line.boundingBox())!.y).toBeLessThan((await page.getByTestId("owner-work").boundingBox())!.y);
   await expect(card(page, id).getByTestId("owner-lane-state")).toHaveText("Needs you");
