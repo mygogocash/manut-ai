@@ -62,7 +62,11 @@ const kept = () => JSON.parse(values.get(RESUME_KEY) ?? "null") as Record<string
 
 describe("the boot reads the list from the core", () => {
   it("restores the core's list beside the view the page kept, and the page shown is still the session's", async () => {
-    stored([], 5, true);
+    // the snapshot's own list is stripped to its view, which still names the session the page showed
+    stored([row("s1")], 5, true);
+    expect(kept()).toMatchObject({ sessions: [], view: "session", session: "s1" });
+    // the restored sessions the page then holds, so the snapshot it writes after the boot still names the session shown
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running", agentSession: "a" }];
     const c = core([row("s1"), row("s2", { agent: "codex" })], 4);
     const boot = await import("./resumeBoot");
     const booting = boot.bootResume(c.port);
@@ -73,6 +77,7 @@ describe("the boot reads the list from the core", () => {
     const [sessions, manual, at] = f.restore.mock.calls[0]!;
     expect((sessions as SavedSession[]).map((s) => s.id)).toEqual(["s1", "s2"]);
     expect([manual, at]).toEqual([false, 5]);
+    expect(kept()).toMatchObject({ view: "session", session: "s1" });
   });
 
   it("moves the list to the core the first time: restores the snapshot's own, then saves it there and keeps the view alone", async () => {
@@ -182,6 +187,23 @@ describe("the boot reads the list from the core", () => {
       expect(f.restore).toHaveBeenLastCalledWith(expect.any(Array), true, 3);
       await settle();
       expect(values.has(boot.MACHINE_UPDATE_HOLD), `refuse ${refuse}`).toBe(refuse);
+    }
+  });
+
+  it("an update's marker stays when the core's list could not be read, since only the view was written", async () => {
+    vi.useFakeTimers();
+    try {
+      stored([], 3, true);
+      const c = core([row("s1")], 2, { read: "fails" });
+      const boot = await import("./resumeBoot");
+      values.set(boot.MACHINE_UPDATE_HOLD, "1");
+      const booting = boot.bootResume(c.port)!;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await booting;
+      await vi.advanceTimersByTimeAsync(10);
+      expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(true);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

@@ -1140,6 +1140,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  messages only, through `chat.older`, so nothing automatic runs. Ids keep the `r-` of a restored message, which a new run of the
    *  agent never gives. A host with no journal, a read that fails, or a journal with nothing older changes nothing. */
   const JOURNAL_PAGES = 50;
+  /** The restored chats whose opening reads their sent files first (`openWithFiles`), by session id. */
+  const opening = new Map<string, Promise<void>>();
   const fillFromJournal = async (id: string) => {
     if (!host.journalRead) return;
     const got = await host.journalRead(id).catch(() => null);
@@ -1155,6 +1157,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       entries.unshift(...page.entries);
       more = page.more;
     }
+    // a chat restored with its files opens only once they are read back; the fill waits for that, so the journal is not dropped for
+    // want of a chat to put it above (CodeRabbit on #422)
+    await opening.get(id)?.catch(() => undefined);
     const key = keys.get(id);
     const chat = key ? store().getState().chats[key] : undefined;
     if (!key || !chat) return;
@@ -2752,7 +2757,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (s.daemonKept || takeUp) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
         // fresh ids: the agent's own message ids start over in its new process
         const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
-        if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
+        if (sentFiles.has(s.id)) {
+          const opened = openWithFiles(s.id, s.model ?? "", msgs);
+          opening.set(s.id, opened);
+          void opened.catch(() => undefined);
+        }
         else openChat(s.id, s.model ?? "", msgs);
       }
       if (mode !== "terminal" && !takeUp && !s.daemonKept) fills.push(s.id);

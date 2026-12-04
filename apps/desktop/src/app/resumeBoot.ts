@@ -314,7 +314,8 @@ function restoreFrom(snap: ResumeSnap | null): void {
         } catch { /* A later boot stays conservative. */ }
       };
       if (written.saved) void written.saved.then((ok) => ok && drop());
-      else drop();
+      // a boot that never read the core's list wrote only the view, so the core still holds the old queue and the marker stays
+      else if (!listUnknown) drop();
     }
   });
 }

@@ -209,7 +209,8 @@ impl Table {
         s.at = at;
         s.list = list;
         if s.last.as_deref() == Some(text.as_str()) {
-            return Ok(());
+            // A table with no home still has nowhere to keep the list, so an identical retry says so again.
+            return if self.volatile { Err("memory_only".into()) } else { Ok(()) };
         }
         if let Some(path) = &self.path {
             if let Some(dir) = path.parent() {
@@ -378,6 +379,7 @@ mod tests {
     fn a_list_with_no_home_folder_says_its_save_is_not_durable() {
         let t = Table::without_home();
         assert_eq!(t.save(3, vec![row("s1")]), Err("memory_only".to_string()));
+        assert_eq!(t.save(3, vec![row("s1")]), Err("memory_only".to_string()), "an identical retry is still not kept");
         assert_eq!(t.read().at, 3, "it is still kept for this run");
     }
 

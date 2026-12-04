@@ -346,7 +346,12 @@ impl Journal {
 
     /// Write a session's file again with its newest entries up to half its bound, each run's marker kept before its entries.
     fn compact(&self, session: &str, path: &Path) {
-        let lines = read_lines(path);
+        let (lines, complete) = read_lines_checked(path);
+        if !complete {
+            // Rewriting from a half-read file would delete the history that was not read, so the file stays as it is.
+            eprintln!("Manut AI: the journal of {session} was not shortened: it could not be read to its end");
+            return;
+        }
         let budget = (self.session_file / 2) as usize;
         let mut kept: Vec<(String, String)> = Vec::new();
         let mut used = 0;
@@ -487,9 +492,21 @@ impl Journal {
             }
         }
         let Some(dir) = &self.dir else { return Ok(()) };
-        let Ok(list) = fs::read_dir(dir) else { return Ok(()) };
+        let list = match fs::read_dir(dir) {
+            Ok(l) => l,
+            // No folder means no file to remove; any other failure is told, so the page can try again.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("the journal folder could not be read: {e}")),
+        };
         let mut failed = Vec::new();
-        for item in list.flatten() {
+        for item in list {
+            let item = match item {
+                Ok(i) => i,
+                Err(e) => {
+                    failed.push(format!("an entry: {e}"));
+                    continue;
+                }
+            };
             let name = item.file_name().to_string_lossy().into_owned();
             let Some(session) = name.strip_suffix(".jsonl") else { continue };
             if valid_session(session) && !keep.iter().any(|k| k == session) {
@@ -528,11 +545,17 @@ fn ends_a_line(f: &mut File) -> std::io::Result<bool> {
 /// Every entry of a file, each with the `started` of the run that wrote it, in the file's order. A line that does not parse (one
 /// a crash cut short) is passed over; a marker of a newer version ends the reading.
 fn read_lines(path: &Path) -> Vec<(String, Entry)> {
-    let Ok(f) = File::open(path) else { return vec![] };
+    read_lines_checked(path).0
+}
+
+/// `read_lines`, and whether the whole file was read. A read that failed partway returns the prefix it decoded with `false`, so
+/// a caller that would rewrite the file from it can leave the file alone instead of deleting the history it could not read.
+fn read_lines_checked(path: &Path) -> (Vec<(String, Entry)>, bool) {
+    let Ok(f) = File::open(path) else { return (vec![], true) };
     let mut out = Vec::new();
     let mut started = String::new();
     for line in BufReader::new(f).split(b'\n') {
-        let Ok(bytes) = line else { break };
+        let Ok(bytes) = line else { return (out, false) };
         // a line a crash cut inside a multi-byte character is not valid UTF-8; it is passed over like any torn line
         let Ok(line) = String::from_utf8(bytes) else { continue };
         match parse_line(&line) {
@@ -542,13 +565,28 @@ fn read_lines(path: &Path) -> Vec<(String, Entry)> {
             None => {}
         }
     }
-    out
+    (out, true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_read_that_fails_is_not_taken_for_the_whole_file_and_a_folder_that_cannot_be_listed_is_told() {
+        let dir = temp("unreadable");
+        fs::create_dir_all(&dir).unwrap();
+        // A directory opens but cannot be read, which is a read that fails at its first line.
+        let (lines, complete) = read_lines_checked(&dir);
+        assert!(lines.is_empty() && !complete);
+        // A folder that is really a file cannot be listed: that is told, not taken for "nothing to remove".
+        let file = dir.join("not-a-folder");
+        fs::write(&file, "x").unwrap();
+        let j = Journal::open(file);
+        assert!(j.prune(&[]).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("manut-journal-{name}-{}", std::process::id()));

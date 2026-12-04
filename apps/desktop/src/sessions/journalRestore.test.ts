@@ -9,6 +9,7 @@ import { MockHost, type ChatEvent, type HeldChat, type JournalRead, type Session
 import type { SavedSession } from "../app/resume";
 import type { Entry } from "./journalProtocol.gen";
 import { setLang } from "../i18n";
+import { SENT_FILES_KEY } from "./attach";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const T0 = 1_800_000_000_000;
@@ -34,10 +35,11 @@ const snapshot = (n: number, keep: number) =>
     { id: `m${i}`, role: "assistant" as const, text: `answer ${i}`, ts: 1 },
   ]);
 
-async function rig(saved: SavedSession[], options: { held?: HeldChat[]; read?: (session: string, before?: number) => Promise<JournalRead> } = {}) {
+async function rig(saved: SavedSession[], options: { setup?: (host: SessionHost) => void; held?: HeldChat[]; read?: (session: string, before?: number) => Promise<JournalRead> } = {}) {
   const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
   const host: SessionHost = new MockHost(g);
   host.reset = async () => undefined;
+  options.setup?.(host);
   const reads: string[] = [];
   const prunes: string[][] = [];
   host.journalRead = async (session: string, before?: number) => {
@@ -134,4 +136,18 @@ test("a journal of several pages draws every page, newest first by cursor, and s
   const stuck = await rig([row()], { read: async () => ({ entries: all.slice(-40), more: true }) });
   await vi.waitFor(() => expect(stuck.reads.length).toBe(2));
   expect(stuck.texts("s1").length).toBeLessThan(60);
+});
+
+// CodeRabbit on #422: a chat restored with saved files opens only after its files are read back, and the journal's older messages go
+// above that chat, not nowhere because the journal answered first.
+test("a chat restored with sent files still gets the journal's older messages when the journal answers before its files are read", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((done) => { release = done; });
+  const book = { s1: { "1": { ts: 1, text: "question 29", files: [{ name: "a.png", size: 3, kind: "image", path: "/saved/a.png" }] } } };
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === SENT_FILES_KEY ? JSON.stringify(book) : null), setItem: () => {}, removeItem: () => {} };
+  const t = await rig([row()], { setup: (h) => { h.readFile = async () => { await gate; return new Uint8Array([1, 2, 3]); }; } });
+  await vi.waitFor(() => expect(t.reads).toEqual(["s1"]));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  release();
+  await vi.waitFor(() => expect(t.texts("s1").filter((x) => x.startsWith("question") || x.startsWith("answer")).length).toBeGreaterThanOrEqual(60));
 });
