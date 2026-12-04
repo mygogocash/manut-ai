@@ -9,9 +9,14 @@
 // Android virtual devices when Xcode's or Android's tools are here.
 //
 // That is the developer's page. In the owner's view (item 251e, `src/code/codeView.ts`) the page is Kit's panel alone, in its owner's
-// form (the box that asks what Kit should build, the lanes as rows of work, Kit's dial), and the first visit's choices while they last:
+// form (the lanes as cards, the box that asks what Kit should build, Kit's dial), and the first visit's choices while they last:
 // New project, the terminals and their helper's card, Tasks, the phone simulators and the coding plans are not drawn. The view
 // changes what is drawn and never what may be done or who decides, so a switch of it in Settings redraws this page at once.
+//
+// Since item 328 the page is the Code room of the redesign (docs/design/redesign/flows/code.md): the owner's view is its Simple view,
+// the developer's its Developer view, and the switch between the two sits at the right of the top bar once the first visit is over
+// (its fourth card asks the same). The room has its own states around Kit's panel: a line while the window is offline, and the
+// flow's words with Try again in place of the panel if drawing it threw, so the rest of the page and the lanes go on.
 import { useCallback, useState } from "react";
 import { t } from "../i18n";
 import "../sessions/sessions.css";
@@ -36,6 +41,9 @@ import { useCodePreferences } from "../code/codeVisitState";
 import { useCodeView } from "../code/codeView";
 import { HelperCard } from "../terminal/HelperCard";
 import { SimulatorsBand } from "../simulators/SimulatorsBand";
+import { CodeViewSwitch } from "../code/CodeViewSwitch";
+import { RoomGuard, RoomOffline } from "../code/roomStates";
+import { useOnline } from "../lib/online";
 
 /** A press on the section itself, not on a row, a control or a menu: what opens the section's own menu. */
 const sessionBackground = (target: EventTarget) =>
@@ -45,6 +53,7 @@ export function CodePage() {
   const firstVisit = useCodePreferences().stage !== "done";
   // read before the early return below, so a switch of the view never changes the order of this page's hooks
   const owner = useCodeView() === "owner";
+  const online = useOnline();
   const [menu, setMenu] = useState<{ x: number; y: number; focus: HTMLElement } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const { list, home } = useSessions();
@@ -52,6 +61,8 @@ export function CodePage() {
   const host = getHost();
   // New project makes a folder and a repository: the developer's, so neither its button nor its panel is drawn for the owner
   const offerNew = !owner && SESSIONS_ENTRY && !!host.projectNew;
+  // the switch between the room's two views, once the first visit, whose fourth card asks the same, is over (item 328)
+  const offerSwitch = SESSIONS_ENTRY && !firstVisit;
   // the job whose lanes are watched side by side (item 102b): it fills the page body, since three columns need more than the reading column
   const [several, setSeveral] = useState<string | null>(null);
   // Ask them again: the panel opens with the same rows and message, unsent. The view closes first, so the + menu is on the page to open.
@@ -71,18 +82,33 @@ export function CodePage() {
       page="code"
       title={t("menu.code")}
       acts={
-        offerNew && !firstVisit ? (
-          <button type="button" className="btn" aria-expanded={making} onClick={() => setMaking((v) => !v)} title={t("proj.newTip")} data-testid="np-open">
-            {t("proj.new")}
-          </button>
+        offerSwitch ? (
+          <>
+            <CodeViewSwitch />
+            {offerNew && (
+              <button type="button" className="btn" aria-expanded={making} onClick={() => setMaking((v) => !v)} title={t("proj.newTip")} data-testid="np-open">
+                {t("proj.new")}
+              </button>
+            )}
+          </>
         ) : undefined
       }
     >
       <div className="col" data-view={owner ? "owner" : "developer"}>
+        {/* Kit's coding agents need the internet; the lanes stay as they are on this Mac, and nothing is held back by the line */}
+        {SESSIONS_ENTRY && !online && <RoomOffline />}
         {/* a terminal helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
         {!owner && <HelperCard />}
         {offerNew && <NewProject host={host} home={home} open={making} onClose={() => setMaking(false)} onMade={listFolder} />}
-        {SESSIONS_ENTRY && (firstVisit ? <CodePreferences visit /> : <KitPanel onJobView={setSeveral} />)}
+        {SESSIONS_ENTRY &&
+          (firstVisit ? (
+            <CodePreferences visit />
+          ) : (
+            // the lanes run in the shell whatever this panel does, so a panel that threw says so and is drawn again on Try again
+            <RoomGuard>
+              <KitPanel onJobView={setSeveral} />
+            </RoomGuard>
+          ))}
         {!owner && SESSIONS_ENTRY && (
           // It keeps the sidebar section's test id, so what found TERMINALS there finds it here.
           <section

@@ -1,0 +1,132 @@
+// The Code room's switch between Simple and Developer (item 328, CodeViewSwitch.tsx): a two-option radio group with one Tab stop, whose
+// arrows move between the two and choose, and which sets the one choice of view the app keeps (codeView.ts), on this Mac, for the person
+// at it. The view is drawn with react-dom/server and its presses read from the elements it returns, as KitPanel.test.tsx does.
+import { isValidElement, type ReactElement, type ReactNode } from "react";
+import { renderToString } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LANGS, setLang, t } from "../i18n";
+import { CODE_VIEW_KEY, codeView, resetCodeView, setCodeView, type CodeView } from "./codeView";
+import { CodeViewSwitch, CodeViewSwitchView } from "./CodeViewSwitch";
+
+function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
+  if (Array.isArray(node)) return node.flatMap(drawn);
+  if (!isValidElement(node)) return [];
+  const el = node as ReactElement<Record<string, unknown>>;
+  if (typeof el.type === "function") return drawn((el.type as (props: unknown) => ReactNode)(el.props));
+  return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
+}
+const options = (view: CodeView, onPick = vi.fn()) => drawn(CodeViewSwitchView({ view, onPick })).filter((e) => e.props.role === "radio");
+
+/** A key press on option `i` of the switch, with the option its focus would move to standing in for the page's buttons. */
+function press(view: CodeView, i: number, key: string) {
+  const onPick = vi.fn();
+  const focus = vi.fn();
+  const found: string[] = [];
+  const preventDefault = vi.fn();
+  const target = { parentElement: { querySelector: (sel: string) => (found.push(sel), { focus }) } };
+  (options(view, onPick)[i].props.onKeyDown as (e: unknown) => void)({ key, preventDefault, currentTarget: target });
+  return { onPick, focus, found, preventDefault };
+}
+
+let saved: Map<string, string>;
+beforeEach(() => {
+  saved = new Map();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
+  resetCodeView();
+  setLang("en");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetCodeView();
+  setLang("en");
+});
+
+describe("the switch", () => {
+  it("is a radio group named View with Simple and Developer, the chosen one checked", () => {
+    for (const view of ["owner", "developer"] as const) {
+      const html = renderToString(<CodeViewSwitchView view={view} onPick={vi.fn()} />);
+      expect(html).toMatch(/^<div class="room-view" role="radiogroup" aria-label="View" data-testid="code-view-switch" data-view="(owner|developer)">/);
+      const [simple, developer] = options(view);
+      expect(simple.props.children).toBe("Simple");
+      expect(developer.props.children).toBe("Developer");
+      expect(simple.props["aria-checked"]).toBe(view === "owner");
+      expect(developer.props["aria-checked"]).toBe(view === "developer");
+    }
+  });
+
+  it("is one Tab stop, the chosen option, as any radio group is", () => {
+    expect(options("owner").map((o) => o.props.tabIndex)).toEqual([0, -1]);
+    expect(options("developer").map((o) => o.props.tabIndex)).toEqual([-1, 0]);
+  });
+
+  it("says on each option what that view shows", () => {
+    const [simple, developer] = options("owner");
+    expect(simple.props.title).toBe(t("room.view.simpleTip"));
+    expect(developer.props.title).toBe(t("room.view.developerTip"));
+  });
+
+  it("chooses the other view on a press, and does nothing on a press of the view already chosen", () => {
+    const onPick = vi.fn();
+    const [simple, developer] = options("owner", onPick);
+    (developer.props.onClick as () => void)();
+    expect(onPick).toHaveBeenCalledWith("developer");
+    (simple.props.onClick as () => void)();
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves to the other option with the arrows, choosing it and taking the focus with it, both ways round", () => {
+    for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
+      const fromSimple = press("owner", 0, key);
+      expect(fromSimple.onPick, key).toHaveBeenCalledWith("developer");
+      expect(fromSimple.found, key).toEqual(['[data-testid="code-view-developer"]']);
+      expect(fromSimple.focus, key).toHaveBeenCalledOnce();
+      expect(fromSimple.preventDefault, key).toHaveBeenCalledOnce();
+      const fromDeveloper = press("developer", 1, key);
+      expect(fromDeveloper.onPick, key).toHaveBeenCalledWith("owner");
+      expect(fromDeveloper.found, key).toEqual(['[data-testid="code-view-simple"]']);
+    }
+  });
+
+  it("leaves every other key alone: Tab leaves the group, and Space and Enter press the option as a button does", () => {
+    for (const key of ["Tab", "Enter", " ", "d", "Escape"]) {
+      const p = press("owner", 0, key);
+      expect(p.onPick, key).not.toHaveBeenCalled();
+      expect(p.preventDefault, key).not.toHaveBeenCalled();
+      expect(p.focus, key).not.toHaveBeenCalled();
+    }
+  });
+
+  it("reads in all four languages, each its own words", () => {
+    const words = LANGS.map((lang) => {
+      setLang(lang);
+      const html = renderToString(<CodeViewSwitchView view="owner" onPick={vi.fn()} />);
+      for (const key of ["room.view", "room.view.simple", "room.view.developer"] as const) expect(html, `${lang} ${key}`).toContain(t(key).replace(/'/g, "&#x27;"));
+      return `${t("room.view.simple")}|${t("room.view.developer")}`;
+    });
+    expect(new Set(words).size).toBe(LANGS.length);
+  });
+});
+
+describe("the switch on the Code page", () => {
+  it("shows the view this Mac keeps", () => {
+    for (const view of ["owner", "developer"] as const) {
+      saved.set(CODE_VIEW_KEY, view);
+      resetCodeView();
+      expect(renderToString(<CodeViewSwitch />), view).toContain(`data-view="${view}"`);
+    }
+  });
+
+  it("sets the one choice of view the app keeps, which Settings and the first visit set too, and it outlasts a quit", () => {
+    saved.set(CODE_VIEW_KEY, "owner");
+    const onPick = vi.fn(setCodeView);
+    const [, developer] = options(codeView(), onPick);
+    (developer.props.onClick as () => void)();
+    expect(onPick).toHaveBeenCalledWith("developer");
+    expect(codeView()).toBe("developer");
+    expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
+    // after a quit the choice is still the person's
+    resetCodeView();
+    expect(codeView()).toBe("developer");
+    expect(renderToString(<CodeViewSwitch />)).toContain('data-view="developer"');
+  });
+});

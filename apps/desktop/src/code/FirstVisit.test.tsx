@@ -18,6 +18,7 @@ import { setLang, t } from "../i18n";
 import { planName } from "../settings/accounts/rules";
 import { statusLine, type ProviderView } from "../settings/providers/model";
 import type { SessionHost } from "../sessions/host";
+import { getSessions } from "../sessions/sessions";
 import type { AccountHost } from "../settings/accounts/native";
 import type { AccountGroup } from "../lib/protocol";
 
@@ -73,7 +74,7 @@ it("offers the project card instead of the build box on the first Code visit", (
 const ORDER = ["project", "agent", "dial", "view"] as const;
 
 describe("the visit", () => {
-  it("asks one thing at a time, in order; Next or Skip advances and the last step ends it for good", () => {
+  it("asks one thing at a time, in order; Next or Skip advances and the last step ends it for good", async () => {
     for (const step of ORDER) {
       expect(codePreferences().stage).toBe(step);
       const html = renderToString(<CodePreferences visit />);
@@ -87,6 +88,12 @@ describe("the visit", () => {
     }
     expect(codePreferences().stage).toBe("done");
     expect(renderToString(<CodePreferences visit />)).toBe("");
+    // the visit over, the page is the Code room: in the Simple view its loading cards while this Mac says which coding agents it has
+    // (item 328), then the box that starts a lane
+    const after = renderToString(<CodePage />);
+    expect(after).not.toContain("code-first-visit");
+    expect(after).toContain('data-testid="room-loading"');
+    await getSessions().loadAgents();
     expect(renderToString(<CodePage />)).toContain('data-testid="next-step"');
     expect(saved.get(CODE_VISIT_KEY)).toBe("done");
   });
