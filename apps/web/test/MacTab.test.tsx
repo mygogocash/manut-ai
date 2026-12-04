@@ -108,6 +108,26 @@ describe("the Your Mac tab", () => {
     expect(screen.getByRole("button", { name: m.forget })).toBeTruthy();
   });
 
+  it("leaves a paired Mac's chats out where its page keeps them elsewhere, and still says how the Mac is and keeps its controls (item 330)", async () => {
+    // The iPhone app's More page: the app's drawer lists the chats, so this page does not list them a second time.
+    const practice = practiceBackend({ paired: true, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} chats={false} />);
+    expect(await screen.findByText(m.live)).toBeTruthy();
+    expect(screen.getByRole("button", { name: m.forget })).toBeTruthy();
+    expect(screen.getByRole("button", { name: m.pairMachine })).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(screen.queryByRole("button", { name: /Shop launch plan/ })).toBeNull();
+    for (const state of ["needs_you", "working", "done"] as const) expect(screen.queryByRole("heading", { name: m.states[state] })).toBeNull();
+  });
+
+  it("lists a paired Mac's chats by default, which the web app and the desktop's pages rely on", async () => {
+    const practice = practiceBackend({ paired: true, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
+    expect(await screen.findByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
+  });
+
   it("shows a chat's asks whole and offers Allow once, No, an answer and Stop, and nothing else", async () => {
     const practice = show();
     await pairInPractice(practice);

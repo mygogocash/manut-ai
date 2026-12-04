@@ -131,8 +131,10 @@ function useWatched(machines: Machines | null): void {
 }
 /// `machines`, when given, is a list someone else made and keeps (the iPhone app's, item 330): the tab draws from it and
 /// leaves its life to its maker, so no second session to a Mac is opened. Without it the tab makes its own from `backend`.
-export function MacTab({ s, backend, machines: given = null, practice = null, opened = null, scanner, now = Date.now }: {
-  s: AppStrings; backend: MacBackend; machines?: Machines | null; practice?: PracticeBackend | null; opened?: OpenedLink | null; scanner?: Scanner; now?: () => number;
+/// `chats` is whether a paired Mac shows its chats here; the iPhone app's More page, which has the chats in its own drawer,
+/// leaves them out so there is one place to read a chat. It is on everywhere else.
+export function MacTab({ s, backend, machines: given = null, chats = true, practice = null, opened = null, scanner, now = Date.now }: {
+  s: AppStrings; backend: MacBackend; machines?: Machines | null; chats?: boolean; practice?: PracticeBackend | null; opened?: OpenedLink | null; scanner?: Scanner; now?: () => number;
 }) {
   const own = useMachines(given ? null : backend), m = s.mac;
   useWatched(given);
@@ -189,15 +191,15 @@ export function MacTab({ s, backend, machines: given = null, practice = null, op
       </ul></aside>}
       <div className="machine-content">
         {newThread ? <NewThread m={m} machines={machines} close={() => setNewThread(false)} />
-          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} remote={remote} view={view} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} />
+          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} remote={remote} view={view} chats={chats} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} />
           : entries.length > 0 ? <p className="hint" style={{ margin: 0 }}>{m.chooseMachine}</p> : null}
       </div>
     </div>
     {entries.length > 0 && !newThread && !(view?.phase === "paired" && view.open) && <Notify m={m} notify={machines.notify} remote={machines} />}
   </>;
 }
-function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
-  s: AppStrings; remote: MacRemote; view: MacView; practice: PracticeBackend | null; opened: OpenedLink | null; scanner?: Scanner; now: () => number;
+function SingleMachine({ s, remote, view, chats, practice, opened, scanner, now }: {
+  s: AppStrings; remote: MacRemote; view: MacView; chats: boolean; practice: PracticeBackend | null; opened: OpenedLink | null; scanner?: Scanner; now: () => number;
 }) {
   const m = s.mac;
   if (view.phase === "checking") return <Loading label={m.checking} />;
@@ -210,7 +212,7 @@ function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
     </>;
     case "pairing": return <PairingCard m={m} step={view.step} practice={practice} />;
     case "paired": return <>
-      <Paired s={s} view={view} remote={remote} now={now} />
+      <Paired s={s} view={view} remote={remote} chats={chats} now={now} />
       <MachineTerminalPanel m={m} remote={remote} name={view.machine?.status.name ?? m.machine} />
       <MachineSimulatorsPanel m={m} remote={remote} />
       <OperationNote m={m} operation={view.operation} />
@@ -436,7 +438,7 @@ function PairingCard({ m, step, practice }: { m: MacStrings; step: Extract<MacVi
   }
 }
 
-function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView, { phase: "paired" }>; remote: MacRemote; now: () => number }) {
+function Paired({ s, view, remote, chats, now }: { s: AppStrings; view: Extract<MacView, { phase: "paired" }>; remote: MacRemote; chats: boolean; now: () => number }) {
   const m = s.mac;
   const live = view.link === "live";
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now());
@@ -471,6 +473,8 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
       </>
     );
   }
+  // A page that keeps its chats elsewhere shows only how the Mac is (live, reaching, or why not).
+  if (!chats) return <>{status}</>;
   if (view.open) {
     return (
       <div data-greyed={greyed || undefined} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
