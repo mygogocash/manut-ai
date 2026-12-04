@@ -137,7 +137,9 @@ export function RemovePanel({ k, open, home, onBranch, onConfirm, onCancel }: { 
         </p>
       )}
       <div className="chips">
-        <Button kind="danger" disabled={open.busy} onClick={onConfirm} testId="kept-confirm-remove">
+        {/* the press under way is the kit's busy state, not `disabled`: the button the person pressed keeps its place in the tab
+            order and takes no second press itself, so one removal is asked once and a keyboard user is not sent back to the top */}
+        <Button kind="danger" busy={open.busy} onClick={onConfirm} testId="kept-confirm-remove">
           {t("lane.kept.doRemove")}
         </Button>
         <Button onClick={onCancel}>{t("lane.kept.cancel")}</Button>
@@ -170,7 +172,7 @@ function BatchPanel({ batch, onConfirm, onCancel }: { batch: KeptBatch; onConfir
       {total > 0 && <p data-testid="kept-batch-lose">{total === 1 ? t("lane.kept.loseOne") : t("lane.kept.loseMany", { n: total })}</p>}
       <p className="mut">{t("lane.kept.batchBranches")}</p>
       <div className="chips">
-        <Button kind="danger" disabled={batch.busy} onClick={onConfirm} testId="kept-batch-remove">
+        <Button kind="danger" busy={batch.busy} onClick={onConfirm} testId="kept-batch-remove">
           {t("lane.kept.doRemove")}
         </Button>
         <Button onClick={onCancel} testId="kept-batch-cancel">
