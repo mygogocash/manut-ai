@@ -73,6 +73,7 @@ mod remote_keys;
 mod pty_bench;
 mod pty_open;
 mod running;
+mod session_core;
 mod session_files;
 mod sessions;
 mod terminal_scripts;
