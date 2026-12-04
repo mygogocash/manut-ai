@@ -96,10 +96,13 @@ fn checked_root(path: &Path) -> Result<(PathBuf, bool), String> {
     if !plain_absolute(path) {
         return Err(format!("not a plain absolute path: {}", path.display()));
     }
-    let path = without_top_alias(path);
-    if let Some(link) = nested_link(&path) {
+    // The link check runs on the path as written, before the alias is swapped in: the aliased path exists only on macOS, so
+    // checking it elsewhere would find nothing to inspect and let a linked root through. On macOS both give the same answer,
+    // since a top-level alias is never counted as a nested link.
+    if let Some(link) = nested_link(path) {
         return Err(format!("{} is reached through the link {}", path.display(), link.display()));
     }
+    let path = without_top_alias(path);
     let is_file = std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_dir());
     Ok((path, is_file))
 }
