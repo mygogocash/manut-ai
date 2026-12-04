@@ -43,14 +43,13 @@ function GptDialog({ title, testId, step, wide, onClose, children, foot }: { tit
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  // a new step takes the focus to its first control, so a screen reader reads where the person is
-  useEffect(() => {
-    (box.current?.querySelector<HTMLElement>("[data-autofocus]") ?? box.current?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
-  }, [step]);
+  // This effect comes before the one that moves focus into the dialog, because React runs effects in the order they are written
+  // and the opener has to be noted while focus is still on it.
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onFocus = (e: FocusEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) box.current.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+      // with every control disabled (saving) the dialog itself takes the focus, so it never goes to the page behind
+      if (box.current && !box.current.contains(e.target as Node)) (box.current.querySelector<HTMLElement>(FOCUSABLE) ?? box.current).focus();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -61,7 +60,11 @@ function GptDialog({ title, testId, step, wide, onClose, children, foot }: { tit
       }
       if (e.key !== "Tab" || !box.current) return;
       const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-      if (!els.length) return;
+      if (!els.length) {
+        e.preventDefault();
+        box.current.focus();
+        return;
+      }
       const [first, last] = [els[0], els[els.length - 1]];
       const at = document.activeElement;
       const inside = !!at && box.current.contains(at);
@@ -82,9 +85,13 @@ function GptDialog({ title, testId, step, wide, onClose, children, foot }: { tit
       if (before?.isConnected) before.focus();
     };
   }, []);
+  // a new step takes the focus to its first control, so a screen reader reads where the person is
+  useEffect(() => {
+    ((box.current?.querySelector<HTMLElement>("[data-autofocus]") ?? box.current?.querySelector<HTMLElement>(FOCUSABLE)) ?? box.current)?.focus();
+  }, [step]);
   return (
     <div className="imp-veil" data-testid={`${testId}-veil`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={box} className={wide ? "imp-dlg gpt-wide" : "imp-dlg"} role="dialog" aria-modal="true" aria-labelledby={`${testId}-t`} data-testid={testId} data-step={step}>
+      <div ref={box} tabIndex={-1} className={wide ? "imp-dlg gpt-wide" : "imp-dlg"} role="dialog" aria-modal="true" aria-labelledby={`${testId}-t`} data-testid={testId} data-step={step}>
         <h2 id={`${testId}-t`} className="imp-t">
           {title}
         </h2>

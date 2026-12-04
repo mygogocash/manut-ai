@@ -79,6 +79,24 @@ describe("Continue with Buddy", () => {
     expect(cut).not.toContain("message 0 ");
   });
 
+  it("carries the whole chat when it fits exactly, and nothing when the box has no room for the framing", () => {
+    const chat = { title: "T", messages: [1, 2].map((i) => ({ role: "user" as const, text: `${i}`.repeat(100), at: null })) };
+    const whole = carryText(chat);
+    expect(carryText(chat, whole.length)).toBe(whole);
+    expect(carryText(chat, whole.length - 1)).toContain("(Earlier messages left out.)");
+    expect(carryText(chat, 0)).toBe("");
+  });
+
+  it("leaves a full box as it was and shows only what the draft kept", async () => {
+    const own = "x".repeat(20_000);
+    setDraft("buddy", own);
+    const dispatch = vi.fn();
+    continueWith({ dispatch, actions: { selectBot: vi.fn(async () => {}) } }, "buddy", toChat(branched)!);
+    expect(getDraft("buddy")).toBe(own);
+    expect(dispatch).not.toHaveBeenCalled();
+    setDraft("buddy", "");
+  });
+
   it("fills the lead's box after what it held and opens that chat, and sends nothing", async () => {
     setDraft("buddy", "my own words");
     const dispatch = vi.fn();

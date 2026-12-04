@@ -19,10 +19,17 @@ function line(m: ImportedChat["messages"][number]): string {
 export function carryText(chat: Pick<ImportedChat, "title" | "messages">, room: number = MAX_DRAFT): string {
   const head = t("gpt.carry", { title: chat.title || t("thread.untitled") });
   const cut = t("gpt.carryCut");
+  const lines = chat.messages.map(line);
+  // The whole chat is tried first, so the room a left-out line would need is held back only when something really is left out.
+  const whole = [head, ...lines].join("\n\n");
+  if (whole.length <= room) return whole;
+  // When even the name line, the left-out line and one character of a message do not fit, nothing is carried: a box that
+  // is nearly full keeps what the person wrote, and the text handed back is always the text that is stored.
+  if (head.length + 2 + cut.length + 2 + 2 > room) return "";
   const kept: string[] = [];
   let used = head.length + 2;
-  for (let i = chat.messages.length - 1; i >= 0; i--) {
-    const l = line(chat.messages[i]);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
     const need = l.length + 2;
     if (used + need + cut.length + 2 > room) {
       if (!kept.length) kept.unshift(l.slice(0, Math.max(0, room - used - cut.length - 3)) + "…");
@@ -38,7 +45,10 @@ export function carryText(chat: Pick<ImportedChat, "title" | "messages">, room: 
 export function continueWith(store: { dispatch(a: { type: "ui.draft"; bot: string; text: string }): void; actions: { selectBot(bot: string): Promise<void> } }, bot: string, chat: ImportedChat): void {
   const own = getDraft(bot);
   const text = joinDraft(own, carryText(chat, MAX_DRAFT - (own.trimEnd().length ? own.trimEnd().length + 2 : 0)));
-  setDraft(bot, text);
-  store.dispatch({ type: "ui.draft", bot, text });
+  // Only when the box changed is it written and shown; and what is shown is what setDraft kept, never a longer text.
+  if (text !== own.trimEnd()) {
+    setDraft(bot, text);
+    store.dispatch({ type: "ui.draft", bot, text: getDraft(bot) });
+  }
   void store.actions.selectBot(bot);
 }

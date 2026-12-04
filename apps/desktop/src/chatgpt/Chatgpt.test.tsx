@@ -62,7 +62,7 @@ describe("the import", () => {
 
   it("shows how many chats and their dates, how many are here already, before Import", () => {
     setLang("en");
-    const scan = { chats: 1200, first: Date.UTC(2024, 2, 1) / 1000, last: Date.UTC(2026, 10, 30) / 1000, already: 3, skipped: 1 };
+    const scan = { chats: 1200, first: new Date(2024, 2, 1, 12).getTime() / 1000, last: new Date(2026, 10, 30, 12).getTime() / 1000, already: 3, skipped: 1 };
     const html = renderToString(<ImportView {...importProps({ at: "found", file: new Blob([]), name: "e.zip", scan })} />);
     const w = words(html);
     expect(w).toContain("1200 chats");
