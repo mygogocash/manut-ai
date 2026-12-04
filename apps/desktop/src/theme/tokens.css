@@ -155,6 +155,9 @@
   --fs-read-code: 14px;
   /* a line of the box's text: 20px at the board's 15px and at Small; Large below */
   --lh-box: 20px;
+  /* the space above and below the box's text, which the textarea and its mirror (parts/skills.css) share: the mirror draws the
+     $skill pills, and they sit on the textarea's text only while both have the same padding */
+  --py-box: 2px;
 
   /* The type scale for the whole interface (item 303). Every `font-size` in a stylesheet is one of these, named by its
      size at "medium", so a page looks as it did and Settings > Look > Text size moves them all by --ui-scale together

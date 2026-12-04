@@ -118,7 +118,8 @@
   gap: 8px;
 }
 .composer.bx-rows > .cm-field {
-  padding: 0 2px;
+  --cm-inset: 2px;
+  padding: 0 var(--cm-inset);
 }
 .composer-row.bx-row {
   align-items: center;

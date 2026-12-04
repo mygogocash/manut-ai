@@ -1146,7 +1146,7 @@
   font-size: var(--fs-msg);
   /* the box's line (tokens.css), which its mirror (parts/skills.css) shares */
   line-height: var(--lh-box);
-  padding: 2px 0;
+  padding: var(--py-box) 0;
   /* the box grows line by line up to 40% of the window, then scrolls inside (Composer.tsx `boxMaxHeight` measures the same) */
   max-height: max(200px, 40vh);
 }
