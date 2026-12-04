@@ -279,6 +279,6 @@ export function laneRows(c: PaletteCtx): Row[] {
   return (c.lanes?.rows ?? []).map((r) => ({
     id: `lane:${r.id}`, label: r.title, hint: r.branch?.name,
     keywords: r.branch ? [r.branch.name] : [],
-    lane: laneMarkOf(r.status, r.notLooked), run: () => c.lanes!.open(r.id),
+    lane: laneMarkOf(r.status, r.notLooked, null, r.passed), run: () => c.lanes!.open(r.id),
   }));
 }
