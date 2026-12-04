@@ -117,20 +117,31 @@ just before `ui.css`. They draw only with these tokens, motion.css's moves and t
 
 ## Settings
 
-Settings (`src/settings`) is drawn as the canvas's Settings board: a quiet list of its pages beside one reading
-column, text 696 wide at most, groups under grey bands in sentence case, rows 44px, buttons 34px, fields 40px, and type
-on the kit's scale, nothing under 12px (`settings.css`, held there by `settingsColumn.test.tsx`). The list leads with
-the everyday pages (General, Voice), then the team and the shop's People. The developer pages (Terminal, Providers,
-Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Developer, `HOOD_PAGES` in `pages.ts`) sit
-under one entry, "Under the hood", which is closed until someone opens it and is remembered open on this computer
-(`manut.settings.hood`). A link to one of its pages (the palette, a page's own button) opens it by itself, so a name
-like "Settings › Terminal" still lands where it says. Under a 756px main column the list stacks above the page as rows
-that wrap. Its segmented switches are Home's 28px pill, one part for both (`Modes` and `.ui-modes` in
-`packages/ui-kit`, which `src/ui/Modes.tsx` passes on).
+Settings (`src/settings`) is one centred window over the app, as the design system's SettingsWindow draws it (item 326),
+not a page of the main column. `window/SettingsWindow.tsx` is the frame: a dialog that takes the keyboard, keeps Tab inside,
+closes on Esc (one layer at a time: a field, a question or a popover that is open takes it first), on its ✕ and on a press
+outside, and gives the keyboard back to the person's name in the sidebar. The store still holds `ui.view === "settings"`
+and `App.tsx` draws the view behind the window from `ui.back`, so every link that opens a page works as before.
+
+The window is a list of pages beside one reading column, the page's name over it, text 696 wide at most, groups under grey
+bands in sentence case, rows 44px, buttons 34px, fields 40px, and type on the kit's scale, nothing under 12px
+(`settings.css`, held there by `settingsColumn.test.tsx`). The list is a tab list in three groups, You (General,
+Appearance, Shortcuts, Voice), Shop (the team, People, Permission) and App (Updates, Remote, Machines), `GROUPS` and
+`pagesOf` in `window/groups.ts`, which is the one place that says which pages a person is shown (Permission is the owner's).
+The developer pages (Terminal, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows,
+Developer, `HOOD_PAGES` in `pages.ts`) sit under one entry, "Under the hood", which is closed until someone opens it and is
+remembered open on this computer (`manut.settings.hood`). A link to one of its pages (the palette, a page's own button)
+opens it by itself, so a name like "Settings › Terminal" still lands where it says. When the window is narrower than
+756px (the app narrower than about 805px) the list stacks above the page as rows that wrap. Its segmented switches are
+Home's 28px pill, one part for both (`Modes` and `.ui-modes` in `packages/ui-kit`, which `src/ui/Modes.tsx` passes on).
+
+Every change saves at once, and the row says what became of it (`window/save.ts`, `Row`'s `save` and `offline` in
+`DevRow.tsx`): a ring while it goes out, "Saved" for two seconds, "Couldn't save" with the old value back and the reason under
+the row, and "Offline" in place of the value for a row that needs a server there is none of.
 
 Adding a page is one entry in `PAGES` (`src/settings/pages.ts`): its id, the name and icon it shows, where it sits
-(`everyday` or `hood`) and the component that draws it, imported there. Settings' list, its body (`Settings.slot.tsx`)
-and the palette all read that list, so a new page adds no line to either (item 128).
+(`everyday` or `hood`, and for an everyday page its group), and the component that draws it, imported there. Settings'
+list, its body (`Settings.slot.tsx`) and the palette all read that list, so a new page adds no line to either (item 128).
 
 ## The command palette
 
