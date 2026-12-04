@@ -37,6 +37,7 @@ import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
+import { answerInCore, LOCAL_OWNER } from "./coreAnswer";
 import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
@@ -561,7 +562,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       return;
     }
     if (ev.event === "turn.start") clearSuggestion(key);
-    const full = { ...ev, bot: key } as unknown as BridgeEvent;
+    // an ask the core decided whose answer did not reach the agent (item 216): over, in the card's own words, and never sent again
+    const said = ev.event === "prompt.expired" && ev.undelivered === true ? { ...ev, note: tr("card.notDelivered") } : ev;
+    const full = { ...said, bot: key } as unknown as BridgeEvent;
     store().dispatch({ type: "event", ev: full, now: Date.now() });
     if (!quiet) notify?.(full);
   };
@@ -1228,7 +1231,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   /** The local ids of messages the app itself sends (the helpers' report, item 102j), which are not the person speaking. */
   const fromApp = new Set<string>();
-  const input = async (id: string, i: ChatInput) => {
+  /** `by`: who decided an answer, for the core's record (item 216); a press on this Mac unless a paired phone's device id. */
+  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER) => {
     if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
     const proc = procs.get(id);
     const r = rec(id);
@@ -1263,7 +1267,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
         if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
         if (i.kind === "send" && key) release = beginMachineInput(store().actions, key, i.id);
-        if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
+        // A chat of the app's own process, a chat taken up after a reload included, has its asks in the core (item 216): the answer
+        // is decided there once and only then delivered. A lane the terminal helper keeps is answered under the page's own record
+        // of its asks, as before, since the core does not read the helper's lanes.
+        if ((i.kind === "approve" || i.kind === "clarify") && host.coreAnswer && !(proc.kept && !proc.local)) {
+          await answerInCore(host, proc.hostId, i, by);
+        } else if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
         } else if (i.kind === "clarify" && daemonAsks.has(id, i.request_id)) {
@@ -1487,7 +1496,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         await send(id, text);
       },
       interrupt: () => input(id, { kind: "interrupt" }),
-      approve: (request_id: string, choice: ApprovalChoice) => input(id, { kind: "approve", request_id, choice }),
+      approve: (request_id: string, choice: ApprovalChoice, by?: string) => input(id, { kind: "approve", request_id, choice }, by),
       clarify: (request_id: string, answer: string | ClarifyAnswers) => input(id, { kind: "clarify", request_id, answer }),
     });
   };

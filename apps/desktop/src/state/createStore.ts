@@ -1145,7 +1145,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
-        if (route) await route.approve(requestId, choice);
+        if (route) await (by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });

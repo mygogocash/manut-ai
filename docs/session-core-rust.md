@@ -262,6 +262,13 @@ plays back, so the mock and the core cannot drift apart unnoticed.
    written by the package's `test/cases.test.ts` (`UPDATE_APPROVAL_CASES=1`), which fails in CI when it is not current;
    it keeps every contract test's calls and the first step of each class of the model check's search (`test/cases.ts`
    says which), and `src-tauri/src/session_core/asks.rs` passes it (`docs/decisions/215-approval-rust.md`).
+   Row 216's first slice (4 Dec 2026) built steps 2 and 3 for the chats of the app's own process:
+   `src-tauri/src/session_core/agent_asks.rs` opens each ask as the adapter emits it, before any page hears it; `core_answer`
+   takes a command id, the request, the option, the revision seen and who decided, and answers with a receipt (accepted,
+   refused with approval-core's word, or undelivered); the same command id gets the same receipt. The page's answer route
+   (`sessions/coreAnswer.ts`, under `respond.ts`) calls it in place of `chat_input`, and `chat_input`'s own answers are decided
+   there too. Lanes the terminal helper keeps still settle under `DaemonLaneAsks`. The `power_busy` edges and the end-of-turn
+   notification are its second slice (`docs/decisions/216-core-asks.md`).
 5. What approval-core leaves out stays where it is. It has no "approve always" effect, on purpose (`types.ts`), so Always
    allow and Allow for the session approve this one request, and the rule they leave behind is the agent's own (its
    session permission) or Kit's kept rule, as today.
