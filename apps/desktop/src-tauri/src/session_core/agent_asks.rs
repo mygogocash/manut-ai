@@ -90,10 +90,25 @@ struct Index {
     generation: u64,
 }
 
+/// A receipt with the press it was made for, so a command id sent again is told apart from another press that reuses it.
+struct Cached {
+    receipt: Receipt,
+    request_id: String,
+    option: String,
+    answer: Option<Value>,
+}
+
+impl Cached {
+    fn is_the_press_of(&self, a: &Answer) -> bool {
+        self.request_id == a.request_id && self.option == a.option && self.answer == a.answer
+    }
+}
+
+/// Kept per chat, so one chat's command id can never stand for another chat's press.
 #[derive(Default)]
 struct Receipts {
-    by_id: HashMap<String, Receipt>,
-    order: VecDeque<String>,
+    by_id: HashMap<(u32, String), Cached>,
+    order: VecDeque<(u32, String)>,
 }
 
 /// Every agent ask of the app's own chats, each one approval-core record settled once.
@@ -206,25 +221,41 @@ impl AgentAsks {
     /// One answer to an ask of chat `chat`: refused with nothing sent, or decided in the store and only then handed to
     /// `deliver`. The same command id gets the same receipt and nothing more.
     pub fn answer(&self, chat: u32, a: &Answer, deliver: impl FnOnce() -> Result<(), String>) -> Receipt {
+        self.answer_once(chat, a, deliver).0
+    }
+
+    /// [`AgentAsks::answer`], and whether the receipt is one saved for the same press sent again (so the caller announces an
+    /// undelivered ask once, for the press that failed, and never again for its retries).
+    pub fn answer_once(&self, chat: u32, a: &Answer, deliver: impl FnOnce() -> Result<(), String>) -> (Receipt, bool) {
         let mut receipts = self.answering.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = receipts.by_id.get(&a.command_id) {
-            return r.clone();
+        // An id the core would refuse is answered before the cache is touched, so a refused press never costs it a byte.
+        if a.command_id.is_empty() || a.command_id.len() > BY_MAX {
+            return (Receipt::refused("invalid"), false);
+        }
+        let key = (chat, a.command_id.clone());
+        if let Some(c) = receipts.by_id.get(&key) {
+            // the same id for another press is a mistake of the page's, refused and never decided
+            return if c.is_the_press_of(a) { (c.receipt.clone(), true) } else { (Receipt::refused("invalid"), true) };
         }
         let receipt = self.decide_then_deliver(chat, a, deliver);
-        if !a.command_id.is_empty() {
-            receipts.by_id.insert(a.command_id.clone(), receipt.clone());
-            receipts.order.push_back(a.command_id.clone());
-            while receipts.order.len() > RECEIPTS {
-                if let Some(old) = receipts.order.pop_front() {
-                    receipts.by_id.remove(&old);
-                }
+        receipts.by_id.insert(key.clone(), Cached { receipt: receipt.clone(), request_id: a.request_id.clone(), option: a.option.clone(), answer: a.answer.clone() });
+        receipts.order.push_back(key);
+        while receipts.order.len() > RECEIPTS {
+            if let Some(old) = receipts.order.pop_front() {
+                receipts.by_id.remove(&old);
             }
         }
-        receipt
+        (receipt, false)
+    }
+
+    /// The receipt saved for exactly this press of chat `chat`, if one is still kept, so it can be read after the chat closed.
+    pub fn replay(&self, chat: u32, a: &Answer) -> Option<Receipt> {
+        let receipts = self.answering.lock().unwrap_or_else(|e| e.into_inner());
+        receipts.by_id.get(&(chat, a.command_id.clone())).filter(|c| c.is_the_press_of(a)).map(|c| c.receipt.clone())
     }
 
     fn decide_then_deliver(&self, chat: u32, a: &Answer, deliver: impl FnOnce() -> Result<(), String>) -> Receipt {
-        if a.command_id.is_empty() || a.command_id.len() > BY_MAX || a.by.is_empty() || a.by.len() > BY_MAX || a.request_id.is_empty() {
+        if a.by.is_empty() || a.by.len() > BY_MAX || a.request_id.is_empty() {
             return Receipt::refused("invalid");
         }
         let Some(key) = self.index().current.get(&(chat, a.request_id.clone())).map(|o| o.key.clone()) else {
@@ -303,6 +334,31 @@ mod tests {
         assert_eq!(asks.answer(1, &press("c1", "r1", "once"), go), Receipt::Accepted);
         assert_eq!(asks.answer(1, &press("c1", "r1", "once"), || { sent.fetch_add(1, Ordering::SeqCst); Ok(()) }), Receipt::Accepted, "the receipt it had");
         assert_eq!(sent.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_receipt_belongs_to_its_chat_and_its_press_and_a_refused_id_is_never_kept() {
+        let asks = AgentAsks::default();
+        asks.observe(1, &approval("r1"));
+        asks.observe(2, &approval("r9"));
+        assert_eq!(asks.answer(1, &press("c1", "r1", "once"), ok), Receipt::Accepted);
+        // chat 2 presses the same command id for its own ask: decided and delivered, not given chat 1's receipt
+        assert_eq!(asks.answer(2, &press("c1", "r9", "deny"), ok), Receipt::Accepted);
+        assert!(asks.open_ids(2).is_empty());
+        // the same id for a different press of the same chat is refused, and decides nothing
+        asks.observe(1, &approval("r2"));
+        assert_eq!(asks.answer(1, &press("c1", "r2", "once"), || panic!("nothing is sent")), Receipt::refused("invalid"));
+        assert_eq!(asks.open_ids(1), ["r2"]);
+        // the original press still reads its receipt, and one that closed with its chat can be replayed
+        assert_eq!(asks.replay(1, &press("c1", "r1", "once")), Some(Receipt::Accepted));
+        assert_eq!(asks.replay(1, &press("c1", "r2", "once")), None);
+        assert_eq!(asks.answer_once(1, &press("c1", "r1", "once"), || panic!("nothing is sent")), (Receipt::Accepted, true));
+        asks.ended(1);
+        assert_eq!(asks.replay(1, &press("c1", "r1", "once")), Some(Receipt::Accepted));
+        // an oversized id is refused before the cache sees it
+        let long = "x".repeat(BY_MAX + 1);
+        assert_eq!(asks.answer(2, &press(&long, "r9", "once"), || panic!("nothing is sent")), Receipt::refused("invalid"));
+        assert_eq!(asks.answering.lock().unwrap().by_id.len(), 2);
     }
 
     #[test]

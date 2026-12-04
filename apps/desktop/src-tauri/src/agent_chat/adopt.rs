@@ -161,6 +161,13 @@ impl Page {
         Ok(())
     }
 
+    /// How many turn ends no page has acknowledged are held, for a test that waits until the recorder has the end of a turn
+    /// that finished while no page listened.
+    #[cfg(test)]
+    pub(crate) fn unacked_ends(&self) -> usize {
+        self.held().ends.len()
+    }
+
     /// Forget each ask the adapter no longer holds (answered, taken back, or ended with its turn), so the asks kept apart from the
     /// bound stay as few as the asks that wait.
     pub(crate) fn keep_asks(&self, pending: &[String]) {
@@ -519,7 +526,9 @@ mod tests {
         c.detach_pages();
         send("please fill 30 now", "local-2");
         assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().contains(" filling 30 messages"), 10));
-        thread::sleep(Duration::from_millis(600));
+        // The note proves only that the stand-in began; the recorder must hold the turn's end before the page adopts, or a
+        // slow reader would let the adoption run first and see the earlier turn alone.
+        assert!(wait_for(|| c.unacked_ends(id) == 1, 10), "the detached turn's end was never recorded");
         let (third, out) = channel();
         c.adopt(id, "s41", out).unwrap();
         let ends = named(&third, "turn.end");

@@ -125,7 +125,9 @@ describe("cases.json, the rules' one case file", () => {
     expect(difference, "cases.json is not current: run UPDATE_APPROVAL_CASES=1 vitest run test/cases.test.ts").toBeUndefined();
   });
 
-  const cases = parseCases(casesText);
+  // In update mode the file was just rewritten from the search, so the same text is what is replayed; otherwise the committed
+  // file is, and the first test above checks it for drift.
+  const cases = parseCases(UPDATE ? writeCases(generate()) : casesText);
 
   it("holds every contract test and the search's classes", () => {
     expect(cases.contract.length).toBeGreaterThanOrEqual(30);

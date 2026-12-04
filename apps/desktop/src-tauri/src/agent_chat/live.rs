@@ -360,6 +360,12 @@ impl ChatSessions {
         }
     }
 
+    /// How many turn ends of chat `id` the recorder holds that no page acknowledged (a test's wait).
+    #[cfg(test)]
+    pub(crate) fn unacked_ends(&self, id: u32) -> usize {
+        self.pages.lock().unwrap().get(&id).map(|p| p.unacked_ends()).unwrap_or(0)
+    }
+
     /// The chats a page that loads may take up again, with the SESSIONS id each was started for.
     pub fn list(&self) -> Vec<super::adopt::Listed> {
         let mut v: Vec<_> = self.pages.lock().unwrap().iter().filter_map(|(id, p)| p.listed(*id)).collect();
@@ -1051,13 +1057,19 @@ impl ChatSessions {
     /// page's own record of a kept lane's asks (`DaemonLaneAsks`), and a DSH chat asks nothing.
     pub fn answer(&self, id: u32, a: &crate::session_core::agent_asks::Answer) -> Result<crate::session_core::agent_asks::Receipt, String> {
         use crate::session_core::agent_asks::Receipt;
-        let sink = self.live.lock().unwrap().get(&id).map(|s| s.sink.clone()).ok_or("no such session")?;
+        let Some(sink) = self.live.lock().unwrap().get(&id).map(|s| s.sink.clone()) else {
+            // A press that was accepted and whose chat then closed is asked again by a slow surface: it hears its own receipt.
+            // Any new press for a chat that is gone fails with nothing delivered.
+            return self.asks.replay(id, a).ok_or_else(|| "no such session".to_string());
+        };
         let input = match &a.answer {
             Some(answer) => Input::Clarify { request_id: a.request_id.clone(), answer: answer.clone() },
             None => Input::Approve { request_id: a.request_id.clone(), choice: a.option.clone() },
         };
-        let receipt = self.asks.answer(id, a, || self.deliver_input(id, input));
-        if let Receipt::Undelivered { .. } = receipt {
+        let (receipt, replayed) = self.asks.answer_once(id, a, || self.deliver_input(id, input));
+        // Only the press that failed announces it: a retry gets the saved receipt and nothing more, since an adapter that reused
+        // the request id would otherwise have its new ask withdrawn by the old one's event.
+        if let (Receipt::Undelivered { .. }, false) = (&receipt, replayed) {
             // Every page that shows the ask, and any that takes the chat up later, learns it is over: decided, and not delivered.
             // The words are the page's (`undelivered`); the ask is never sent again.
             deliver(&sink, vec![ev("prompt.expired", json!({"request_id": a.request_id, "reason": "cancelled", "undelivered": true}))]);
@@ -1073,18 +1085,18 @@ impl ChatSessions {
             (s.adapter.clone(), s.stdin.clone(), s.sink.clone())
         };
         let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. });
-        let (step, pending) = {
+        let page = if answer { self.pages.lock().unwrap().get(&id).cloned() } else { None };
+        let step = {
             let mut a = adapter.lock().unwrap();
             let step = a.on_input(input)?;
-            (step, answer.then(|| a.pending_requests()))
-        };
-        // an answered ask is no longer one a page that loads must be put (item 213): the record lets its event go
-        if let Some(pending) = pending {
-            let page = self.pages.lock().unwrap().get(&id).cloned();
+            // An answered ask is no longer one a page that loads must be put (item 213): the record lets its event go. The
+            // record is pruned under the adapter's lock, the order an adoption takes them in, so an ask the agent emits
+            // meanwhile is either in this snapshot or recorded after it, and never pruned unseen.
             if let Some(p) = page {
-                p.keep_asks(&pending);
+                p.keep_asks(&a.pending_requests());
             }
-        }
+            step
+        };
         write_lines(&stdin, &step.write)?;
         deliver(&sink, step.events);
         Ok(())

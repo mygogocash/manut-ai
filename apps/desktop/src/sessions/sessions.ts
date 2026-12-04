@@ -2698,7 +2698,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
         // a chat taken up from the app's process is the same process too, with its own message ids (item 213)
-        if (s.daemonKept || takeUp) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
+        if (s.daemonKept || takeUp) {
+          daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
+          // These rows keep their saved ids, so this page's own counter starts above every one of them: a new message must never
+          // share an id with a restored row, or a failed send would mark both.
+          for (const message of s.messages ?? []) localSeq = Math.max(localSeq, Number(/^local-[sa](\d+)$/.exec(message.id)?.[1]) || 0);
+        }
         // fresh ids: the agent's own message ids start over in its new process
         const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
         if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);

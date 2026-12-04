@@ -181,6 +181,15 @@ test("past the bound: Running without history, its ask still shows, and a press 
   expect(t.inputs()).toHaveLength(1);
 });
 
+test("a message sent in an adopted chat never takes the id of one it restored", async () => {
+  // A restored row keeps its saved ids, and the new page counts its own from zero: the first message must not be `local-s1` again.
+  const t = await rig({ saved: [saved({ messages: [{ id: "local-s1", role: "user", text: "earlier", ts: 1 }, { id: "local-s4", role: "user", text: "later", ts: 2 }] })] });
+  await t.sessions.send("s1", "hello");
+  const id = (t.inputs().map((c) => (c as { input?: { id?: string } }).input?.id).find((i) => typeof i === "string")) as string | undefined;
+  expect(id).toBeDefined();
+  expect(["local-s1", "local-s4"]).not.toContain(id);
+});
+
 test("a chat the shell no longer has waits for Resume, as every chat did after a load before", async () => {
   const t = await rig({ held: [] });
   expect(t.adopted).toEqual([]);
