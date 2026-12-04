@@ -42,6 +42,7 @@ use crate::dsh_chat::DshChat;
 use crate::session_files;
 use crate::sessions::{agent, chat_args, cmd_path_arg, coalesce, is_uuid, layout, resume_args, signal_group, unrecognized_program, Mode, ProcessTree, COALESCE_BYTES, COALESCE_WINDOW, INPUT_QUEUE};
 
+mod adopt;
 mod claude;
 mod codex;
 mod live;
@@ -51,6 +52,7 @@ mod pi;
 mod subagents;
 pub(crate) use subagents::{call_detail, command_end, exit_turn_end, exit_why, last_line, mcp_parts, printed_tail, says_nothing, thinking_event, tool_kind};
 pub use claude::{CLAUDE_EFFORTS, Claude};
+pub use adopt::Listed;
 pub use live::{ChatOut, ChatSessions};
 pub(crate) use live::command_for;
 use codex::Codex;
@@ -320,6 +322,10 @@ pub trait Adapter: Send {
     }
     /// An idle turn alone does not prove that a background command or helper is finished.
     fn safe_idle(&self) -> bool { false }
+    /// Whether a page that loads may take this chat up again (item 213): only an adapter whose [`Adapter::pending_requests`] is
+    /// every request its agent still waits on, since an adoption replays exactly those asks and no other. An adapter that cannot
+    /// say so keeps today's rule: its chat stops when the page loads.
+    fn adoptable(&self) -> bool { false }
     /// The line to show for an exit reason, from the useful lines of the program's stderr ([`exit_why`]): a missing
     /// login in plain words, else the last line.
     fn explain(&self, err: &str) -> String {
@@ -388,6 +394,16 @@ impl Adapter for Unrecognized {
     fn in_turn(&self) -> bool {
         self.inner.in_turn()
     }
+    // the asks and the idle state are the agent's own adapter's, which this only watches
+    fn pending_requests(&self) -> Vec<String> {
+        self.inner.pending_requests()
+    }
+    fn safe_idle(&self) -> bool {
+        self.inner.safe_idle()
+    }
+    fn adoptable(&self) -> bool {
+        self.inner.adoptable()
+    }
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -436,6 +452,16 @@ impl Adapter for UsageTap {
     }
     fn in_turn(&self) -> bool {
         self.inner.in_turn()
+    }
+    // the asks and the idle state are the agent's own adapter's, which this only watches
+    fn pending_requests(&self) -> Vec<String> {
+        self.inner.pending_requests()
+    }
+    fn safe_idle(&self) -> bool {
+        self.inner.safe_idle()
+    }
+    fn adoptable(&self) -> bool {
+        self.inner.adoptable()
     }
     fn name(&self) -> &str {
         self.inner.name()
