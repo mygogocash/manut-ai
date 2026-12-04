@@ -360,8 +360,11 @@ async function createShop(storage: DurableObjectStorage, tenant: string, body: R
   let routines: RoutineState | null = null;
   if (body.setup !== undefined) {
     setup = isRecord(body.setup) ? templateSetupOf(body.setup) : null;
-    routines = setup && setup.template === body.template ? newShopState(setup) : null;
+    routines = setup && setup.template === body.template ? newShopState(setup, body.owner !== undefined) : null;
     if (!setup || !routines) return json({ error: "invalid_request" }, 400);
+  } else if (body.owner !== undefined) {
+    // A shop its owner makes starts with no member on the team, template or none, and the owner adds each (item 237e).
+    routines = newShopState(null, true);
   }
   if (await storage.get(keys.shop(tenant))) return json({ error: "already_exists" }, 409);
   // A shop its owner makes (self-serve.ts) starts owned: the owner's account linked and their device's first owner session,

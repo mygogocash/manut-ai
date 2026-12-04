@@ -76,6 +76,9 @@ export type JoinStrings = {
   revokedBody: string;
   usedTitle: string;
   usedBody: string;
+  /// The shop already has its three helpers (item 237i), so the invite cannot be used now; it stays as it was.
+  fullTitle: string;
+  fullBody: string;
   unknownTitle: string;
   unknownBody: string;
 };
@@ -153,6 +156,8 @@ export const en: JoinStrings = {
   usedTitle: "This invite has already been used",
   usedBody:
     "Each invite works once. If you joined with it, open Manut AI on a Mac and sign in with that email. If not, ask the shop's owner for a new one.",
+  fullTitle: "This shop already has 3 helpers",
+  fullBody: "A shop can have up to 3 helpers. Ask the shop's owner to remove one, then open this link again.",
   unknownTitle: "This invite link does not work",
   unknownBody: "It may be cut short or changed. Ask the shop's owner to send it again.",
 };

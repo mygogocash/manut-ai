@@ -8,6 +8,7 @@
 // session opens in the project with the ask written in its box, and the person presses Start: no agent starts by itself,
 // and an open draft's own words stay (the ask goes after them).
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
+import { t } from "../i18n";
 import { isGone, type SessionRec } from "../sessions/agents";
 import { pathKey } from "../sessions/folders";
 import type { SessionsState } from "../sessions/sessions";
@@ -21,6 +22,10 @@ export interface Lanes {
   draft(agent?: SessionRec["agent"]): string;
   setDraft(id: string, p: { agent?: SessionRec["agent"]; cwd?: string }): void;
 }
+
+/** The message "Ask Kit to fix it" sends for a pull request whose checks failed. It asks Kit to look and fix, nothing more: a push
+ *  Kit then makes arrives as its own ask card, so this is never a way round the approval (item 252). */
+export const fixAsk = (n: number): string => t("lane.fixAsk", { n });
 
 /** What happened to the ask: sent to the project's running lane, or written into a new session's box. */
 export type Asked = { how: "sent"; session: string } | { how: "drafted"; session: string };

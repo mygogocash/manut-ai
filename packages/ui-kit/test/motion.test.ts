@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { prefersReducedMotion } from "./reducedMotion";
+// Moved with prefersReducedMotion from apps/desktop/src/lib/reducedMotion.test.ts (item 321).
+import { describe, expect, it, vi } from "vitest";
+import { prefersReducedMotion } from "../src/motion";
 
 describe("prefersReducedMotion", () => {
-  afterEach(() => vi.unstubAllGlobals());
   it("is false when the page cannot ask", () => {
     vi.stubGlobal("matchMedia", undefined);
     expect(prefersReducedMotion()).toBe(false);

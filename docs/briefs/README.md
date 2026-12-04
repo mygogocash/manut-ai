@@ -30,3 +30,16 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | 231 | `feat/sign-in-where` | [231-sonnet.md](231-sonnet.md) | Sonnet on sub2, started 3 Dec 00:05 UTC |
 | 238 | `docs/connected-writes` | [238-opus.md](238-opus.md) | Opus on sub20, started 3 Dec 00:05 UTC (a design, no code) |
 | 232 | `feat/cloud-consent` | [232-opus.md](232-opus.md) | Opus on sub20, started 3 Dec 00:15 UTC (the approval link's words; one new sentence for the owner) |
+| 320 | `feat/redesign-words` | [320-redesign.md](320-redesign.md) | Redesign, Sonnet; ticket #448; depends on: none (4 Dec 2026) |
+| 321 | `feat/redesign-tokens` | [321-redesign.md](321-redesign.md) | Redesign, Opus; ticket #449; depends on: none (4 Dec 2026) |
+| 322 | `feat/redesign-faces` | [322-redesign.md](322-redesign.md) | Redesign, Opus; ticket #450; depends on: none (4 Dec 2026) |
+| 323 | `feat/redesign-sidebar` | [323-redesign.md](323-redesign.md) | Redesign, Opus; ticket #451; depends on: none (4 Dec 2026) |
+| 324 | `feat/redesign-chat` | [324-redesign.md](324-redesign.md) | Redesign, Opus; ticket #452; depends on: 321, 323 (4 Dec 2026) |
+| 325 | `feat/redesign-canvas` | [325-redesign.md](325-redesign.md) | Redesign, Opus; ticket #453; depends on: 324, 238f, 238g (4 Dec 2026) |
+| 326 | `feat/redesign-settings` | [326-redesign.md](326-redesign.md) | Redesign, Sonnet; ticket #454; depends on: 321 (4 Dec 2026) |
+| 327 | `feat/redesign-team` | [327-redesign.md](327-redesign.md) | Redesign, Sonnet; ticket #455; depends on: 322, 323 (4 Dec 2026) |
+| 328 | `feat/redesign-code` | [328-redesign.md](328-redesign.md) | Redesign, Opus; ticket #456; depends on: 323 (4 Dec 2026) |
+| 329 | `feat/redesign-first-run` | [329-redesign.md](329-redesign.md) | Redesign, Sonnet; ticket #457; depends on: 324 (4 Dec 2026) |
+| 330 | `feat/redesign-phone` | [330-redesign.md](330-redesign.md) | Redesign, Opus; ticket #458; depends on: 322 (4 Dec 2026) |
+| 331 | `feat/redesign-web-links` | [331-redesign.md](331-redesign.md) | Redesign, Sonnet; ticket #459; depends on: none (4 Dec 2026) |
+| 332 | `feat/redesign-console` | [332-redesign.md](332-redesign.md) | Redesign, Sonnet; ticket #460; depends on: none (4 Dec 2026) |

@@ -1,0 +1,98 @@
+// The face components as they draw (item 322), with react-dom/server as the other component tests are: a member's face in
+// its box, with the state it shows and, where the drawing is too small to say it, the state's dot; a person's round face
+// that wears nothing; and a look on its own, which is an image only when it has words to be read by. The rule for the dot
+// is face.test.ts's (`wearsDot`); the waiting face is chat/parts/waitingLook.test.tsx's; how the faces move is
+// theme/motionRule.test.ts's and e2e/faces.spec.ts's.
+import { renderToString } from "react-dom/server";
+import { FAMILY } from "@manut/faces";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { Bot } from "../lib/protocol";
+import { getStore } from "../state/store";
+import { Avatar, DrawnFace, PersonFace } from "./Avatar";
+
+const bot = (name: string, display_name: string, running = false) => ({ name, display_name, status: "online", running }) as unknown as Bot;
+/** The face's box: the span that opens the markup, up to its own markup. */
+const box = (html: string) => /^<span [^>]*>/.exec(html)?.[0] ?? "";
+/** The state the drawing itself shows, from the package's svg. */
+const drawn = (html: string) => /<svg [^>]*class="mf" data-s="([a-z]+)"/.exec(html)?.[1];
+
+beforeEach(() => {
+  // Nam is at work, Pim is at rest
+  getStore().dispatch({ type: "bots", bots: [bot("buddy", "Manut"), bot("nam", "Nam", true), bot("pim", "Pim")] });
+});
+
+describe("a member's face", () => {
+  it("is the member's drawn face at rest, hidden from a screen reader, where its name is written beside it", () => {
+    const html = renderToString(<Avatar bot="pim" size={40} />);
+    expect(box(html)).toBe('<span class="ui-av" style="width:40px;height:40px" data-face="pim" aria-hidden="true">');
+    expect(drawn(html)).toBe("idle");
+    expect(html).toMatch(/<svg [^>]*width="40" height="40"/);
+  });
+
+  it("shows what the member is doing only where it is live, and Nam at work draws the working face", () => {
+    // not live (a message, History, Settings): the face at rest, even while the member works
+    expect(box(renderToString(<Avatar bot="nam" size={40} />))).not.toContain("data-s=");
+    const live = renderToString(<Avatar bot="nam" size={40} live />);
+    expect(box(live)).toContain('data-s="work"');
+    expect(drawn(live)).toBe("work");
+    // big enough for the drawing to say it: no dot
+    expect(box(live)).not.toMatch(/class="[^"]*\bdot\b/);
+  });
+
+  it("wears the state's dot below 24px, where the drawing is too small to say the state", () => {
+    expect(box(renderToString(<Avatar bot="nam" size={18} live />))).toBe('<span class="ui-av dot" style="width:18px;height:18px" data-face="nam" data-s="work" aria-hidden="true">');
+    expect(box(renderToString(<Avatar bot="pim" size={18} state="ask" />))).toContain('class="ui-av dot"');
+    // a state with no dot wears none, however small
+    expect(box(renderToString(<Avatar bot="pim" size={18} state="join" />))).toBe('<span class="ui-av" style="width:18px;height:18px" data-face="pim" data-s="join" aria-hidden="true">');
+  });
+
+  it("takes a state set outright, as the chat's waiting face asks and a member just added joins", () => {
+    const join = renderToString(<Avatar bot="nam" size={40} live state="join" />);
+    expect(box(join)).toContain('data-s="join"');
+    expect(drawn(join)).toBe("join");
+  });
+
+  it("draws a thread's or a folder chat's member, with its classes kept", () => {
+    const html = renderToString(<Avatar bot="fold:nam:s1" size={28} className="msg-face" />);
+    expect(box(html)).toBe('<span class="ui-av msg-face" style="width:28px;height:28px" data-face="nam" aria-hidden="true">');
+  });
+
+  it("draws Manut as the logo, square-cornered as the brand mark is", () => {
+    const html = renderToString(<Avatar bot="buddy" size={40} />);
+    expect(box(html)).not.toContain(" round");
+    expect(html).toContain('<clipPath id="');
+    expect(html).toMatch(/<rect [^>]*rx="115.2"/);
+  });
+
+  it("names each face's clip and shading after the face, so two faces of one member on a page each draw their own", () => {
+    const html = renderToString(
+      <>
+        <Avatar bot="nam" size={40} />
+        <Avatar bot="nam" size={40} />
+      </>,
+    );
+    const ids = [...html.matchAll(/<clipPath id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) expect(id, id).toMatch(/^c[\w-]+$/);
+  });
+});
+
+describe("a person's face", () => {
+  it("is round and wears nothing, so nobody mistakes an AI member for a person", () => {
+    const owner = renderToString(<PersonFace id={null} size={24} />);
+    expect(box(owner)).toBe('<span class="ui-av round" style="width:24px;height:24px" data-person="owner" aria-hidden="true">');
+    expect(owner).toMatch(/<circle /);
+    expect(box(renderToString(<PersonFace id="h1" size={40} />))).toContain('data-person="h1"');
+  });
+});
+
+describe("a look drawn on its own", () => {
+  it("is an image read by its words when it has them, and hidden from a screen reader when it has none", () => {
+    const named = renderToString(<DrawnFace look={FAMILY.kit} size={144} label="Kit, sky, with a cap" testId="look-preview" />);
+    expect(box(named)).toBe('<span class="ui-av" style="width:144px;height:144px" data-s="idle" role="img" aria-label="Kit, sky, with a cap" data-testid="look-preview">');
+    const plain = renderToString(<DrawnFace look={FAMILY.kit} state="ask" size={36} />);
+    expect(box(plain)).toBe('<span class="ui-av" style="width:36px;height:36px" data-s="ask" aria-hidden="true">');
+    expect(drawn(plain)).toBe("ask");
+  });
+});

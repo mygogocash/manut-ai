@@ -96,7 +96,7 @@ describe("with no API to sign in to", () => {
     const html = draw({ restart: true });
     expect(html).not.toContain("signin-noapi");
     expect(html).toMatch(/data-testid="dev-restart"[^>]*>Restart to apply</);
-    expect(words(html)).toContain("Restarting stops the terminals and coding sessions it runs.");
+    expect(words(html)).toContain("Restarting stops the terminals it runs and other agents' chats; Claude Code and Codex chats carry on, except a helper's.");
   });
 
   it("calls the restart when it is pressed", () => {

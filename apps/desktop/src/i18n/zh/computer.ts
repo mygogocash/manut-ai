@@ -22,7 +22,7 @@ export const computer: Record<keyof typeof en, string> = {
   "computer.open": "打开",
   "computer.openAria": "打开{what}的系统设置",
   "computer.how": "“打开”会进入系统设置 › 隐私与安全中打开 Manut AI 的项目：辅助功能（在 macOS 27 中叫“设备控制和数据访问”）和“录屏与系统录音”。这里不会打开任何权限。回到这里后，本页会重新读取。",
-  "computer.newChats": "打开辅助功能之后开始的、通过 Claude Code 与 Buddy 或 Kit 的聊天，可以操作电脑。",
+  "computer.newChats": "打开辅助功能之后开始的、通过 Claude Code 与 Manut 或 Kit 的聊天，可以操作电脑。",
   "computer.bounds": "你的智能体可以做什么",
   "computer.looks": "查看：只看你允许的应用，按聊天分别允许。第一次查看某个应用时会用卡片问你，这次同意在该聊天结束前有效。其他应用的界面标题不显示。",
   "computer.acts": "操作：每次点击、输入、按键或选择菜单前，都会先用卡片问你要做什么、在哪里做、输入的确切文字，并且只执行一次。一次同意不会执行多个操作，屏幕锁定时什么都不做。",
