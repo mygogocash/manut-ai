@@ -51,4 +51,5 @@ export const vault: Record<keyof typeof en, string> = {
   "vault.narrowSaved": "저장했어요. 이제 금고는 뺀 주소에서는 {site}의 비밀번호를 입력하지 않아요.",
   "vault.removeAsk": "{account} 계정의 {site} 로그인을 지울까요? 팀은 더 이상 그곳에 로그인할 수 없어요. 되돌릴 수 없어요. 다시 쓰려면 비밀번호와 함께 다시 추가해야 해요.",
   "vault.removedNotice": "{site} 로그인을 지웠어요. 팀은 더 이상 그곳에 로그인할 수 없어요.",
+  "vault.renamed": "이름을 {site}(으)로 바꿨어요.",
 };

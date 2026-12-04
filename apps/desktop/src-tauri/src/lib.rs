@@ -1486,6 +1486,31 @@ async fn workflows_project(project: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || workflows::project(&home, &project).map_err(str::to_string)).await.map_err(|e| e.to_string())?
 }
 
+/// Settings › Workflows (item 235): what the person allowed, as the shell keeps it in its own file (workflows.rs `allowances`),
+/// by file name. Refuses `allow_store` when the record cannot be read, which allows nothing.
+#[tauri::command]
+async fn workflows_allowed() -> Result<std::collections::BTreeMap<String, workflows::Allowance>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::allowances(&home).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// "Allow this workflow to run" (item 235): the shell reads `file` again and keeps its allowance only while its exact text has the
+/// digest `digest` the card drew, and only for the real path of `project` that its own check finds (workflows.rs `allow`).
+/// Refuses `changed`, a project's own code, or `allow_store`. The page never writes an allowance itself.
+#[tauri::command]
+async fn workflows_allow(file: String, digest: String, project: String) -> Result<workflows::Allowance, String> {
+    let home = user_home()?;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    tauri::async_runtime::spawn_blocking(move || workflows::allow(&home, &file, &digest, &project, at).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// "Stop allowing" (item 235): `file`'s allowance goes from the shell's record (workflows.rs `disallow`).
+#[tauri::command]
+async fn workflows_disallow(file: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::disallow(&home, &file).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
 /// Settings › Worktrees: the folder the person chose for lanes' folders, checked and made (lane.rs `check_lanes_root`): its real
 /// path, or a short code (`bad_root`, `root_too_broad`, `root_in_checkout`, `root_unwritable`).
 #[tauri::command]
@@ -1759,8 +1784,8 @@ async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: 
 /// started from, and the files each side changed since. Runs the person's own `git`, read-only (git_moved.rs); null when
 /// there is nothing to say. `show` are the paths whose two diffs are wanted.
 #[tauri::command]
-async fn session_main_moved(cwd: String, base: Option<String>, show: Option<Vec<String>>) -> Result<Option<git_moved::MainMoved>, String> {
-    tauri::async_runtime::spawn_blocking(move || git_moved::main_moved(std::path::Path::new(&cwd), base.as_deref(), &show.unwrap_or_default()))
+async fn session_main_moved(cwd: String, base: Option<String>, branch: Option<String>, show: Option<Vec<String>>) -> Result<Option<git_moved::MainMoved>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_moved::main_moved_for(std::path::Path::new(&cwd), base.as_deref(), branch.as_deref(), &show.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2805,6 +2830,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         workflows_folder,
         workflows_write,
         workflows_project,
+        workflows_allowed,
+        workflows_allow,
+        workflows_disallow,
         agent_config_list,
         skill_bundle_read,
         skill_link_read,

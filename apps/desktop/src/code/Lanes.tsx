@@ -162,6 +162,14 @@ export function laneBase(row: Pick<LaneRow, "branch">): { branch: string; base: 
   return b && b.kind === "own" ? { branch: b.name, base: b.base } : null;
 }
 
+/** The branch a lane's main-moved note reads, and the one it was made from: laneBase's, and also for a lane whose folder Kit
+ *  switched to another branch, since the shell reads a named branch from its own commits (item 253). */
+export function laneNoteBase(row: Pick<LaneRow, "branch">): { branch: string; base: string } | null {
+  const b = row.branch;
+  if (b && b.kind === "moved") return { branch: b.lane, base: b.base };
+  return laneBase(row);
+}
+
 /** The row of one lane. `time` writes a time of day. */
 export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) => hhmm(new Date(ms))): LaneRow {
   const { rec, lane, turn } = i;
