@@ -310,7 +310,9 @@ async function work(
       const payments = await readPayments(env, tenant);
       if (!payments) return fail("payments_unavailable");
       const summary = dailySummary(entriesOf(payments), inputs.day);
-      if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0) {
+      // A quiet day needs no model, but a redo's note may ask for something the fixed line cannot give (the summary in Thai, say), so a
+      // job done again with a note goes on to the model.
+      if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0 && inputs.note === undefined) {
         return keep(`No sales were recorded on ${inputs.day}.`, { about });
       }
       promptJob = { member: "ton", numbers: numbersOf(summary) };

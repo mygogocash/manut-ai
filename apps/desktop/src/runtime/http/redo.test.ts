@@ -119,6 +119,28 @@ describe("Do it again with a note", () => {
     expect(redos(api)).toEqual([]);
   });
 
+  it("refuses a second redo of the same task sent before the first is answered, so only one run starts", async () => {
+    const { api, req } = await opened();
+    api.on("POST", REDO, { status: 200, json: { taskId: "worker-task-nam", member: "nam", outcome: "done", draft: { text: "Shorter.", at: new Date(NOW).toISOString() } } });
+    const [first, second] = await Promise.all([
+      refusal(req("jobs.redo", { job: "worker-task-nam", note: "Shorter" })),
+      refusal(req("jobs.redo", { job: "worker-task-nam", note: "Shorter" })),
+    ]);
+    expect([first, second].filter((e) => e !== null)).toEqual([{ code: "running", message: t("job.redo.running") }]);
+    expect(redos(api)).toHaveLength(1);
+    // Once answered, the task can be done again.
+    expect(await refusal(req("jobs.redo", { job: "worker-task-nam", note: "Again" }))).toBeNull();
+  });
+
+  it("answers offline, sending nothing, while only a kept read of the shop is shown", async () => {
+    const { api, req } = await opened();
+    api.on("GET", "/v1/shops", "offline");
+    await vi.advanceTimersByTimeAsync(61_000);
+    const sent = redos(api).length;
+    expect(await refusal(req("jobs.redo", { job: "worker-task-nam", note: "Shorter" }))).toEqual({ code: "offline", message: t("rt.offline") });
+    expect(redos(api)).toHaveLength(sent);
+  });
+
   it("says the API's refusals in words, and an API that did not answer, once, never sending it again", async () => {
     const { api, req } = await opened();
     for (const [status, code, words] of [

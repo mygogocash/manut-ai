@@ -8,7 +8,7 @@
 // question goes to the member who did the job, or to whoever the runtime names (Buddy on Connected, where a member has no
 // conversations), through the one path Home's ask box uses. A job the runtime says can be done again offers Do it again with a
 // note (item 238g), sent once and read again when it ends.
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import "./mission.css";
 import { t } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
@@ -62,6 +62,12 @@ export interface RedoState {
 }
 
 export const REDO_IDLE: RedoState = { open: false, note: "", state: "idle" };
+
+/** What the redo state becomes when a request sent for job `sentFor` settles while the page shows `shown`. The state belongs to the job
+ *  shown, so an outcome for another job is dropped: applied, it would open that job's form with this job's note and name. */
+export function settledRedo(current: RedoState, sentFor: string, shown: string | null, next: RedoState): RedoState {
+  return sentFor === shown ? next : current;
+}
 
 /** The question as the member reads it: the owner's words, with the job they are about. */
 export const jobQuestion = (title: string, question: string): string => t("job.askAbout", { title, question: question.trim() });
@@ -331,6 +337,9 @@ export function JobPage() {
   const [askError, setAskError] = useState<string | null>(null);
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
   const [redo, setRedo] = useState<RedoState>(REDO_IDLE);
+  // The job the page shows now, for a redo that settles after the person moved to another one.
+  const shown = useRef<string | null>(id);
+  shown.current = id;
   // Each ask to do it again reads the job once more when it ends, so the page shows the new draft, or what the read says now.
   const [reads, setReads] = useState(0);
   // Pausing or resuming the team moves a running job to paused and back, so the page reads the job again.
@@ -364,13 +373,15 @@ export function JobPage() {
   const sendRedo = async () => {
     if (!job || redo.state === "going") return;
     const note = redo.note;
+    const sentFor = job.id;
+    const settle = (next: RedoState) => setRedo((r) => settledRedo(r, sentFor, shown.current, next));
     setRedo((r) => ({ ...r, state: "going", message: undefined }));
     try {
       const ran = await getStore().actions.missionRedo(job.id, note);
-      setRedo(ran.outcome === "drafted" ? { ...REDO_IDLE, state: "done" } : { open: true, note, state: "failed", message: t("job.redo.failed", { who, reason: ran.reason }) });
+      settle(ran.outcome === "drafted" ? { ...REDO_IDLE, state: "done" } : { open: true, note, state: "failed", message: t("job.redo.failed", { who, reason: ran.reason }) });
     } catch (e) {
       const message = e instanceof Error || (typeof e === "object" && e !== null && "message" in e) ? String((e as { message: unknown }).message) : "";
-      setRedo({ open: true, note, state: "failed", message: message || t("rt.change.refused") });
+      settle({ open: true, note, state: "failed", message: message || t("rt.change.refused") });
     }
     setReads((n) => n + 1);
   };

@@ -7,7 +7,7 @@ import { setLang } from "../i18n";
 import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { LOADING, type Load } from "./load";
-import { JobView, jobQuestion, REDO_IDLE, type JobViewProps } from "./JobPage";
+import { JobView, jobQuestion, REDO_IDLE, settledRedo, type JobViewProps } from "./JobPage";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -247,5 +247,14 @@ describe("Do it again with a note (item 238g)", () => {
     const failed = draw({ load: { kind: "ready", value }, redo: { open: true, note: "Shorter", state: "failed", message: "Stop the job first." } });
     expect(failed).toContain('value="Shorter"');
     expect(failed).toMatch(/role="alert"[^>]*data-testid="job-redo-error"[^>]*>Stop the job first\./);
+  });
+});
+
+describe("a redo that settles after the page moved to another job", () => {
+  it("is applied to the job it was sent for and dropped for any other", () => {
+    const failed = { open: true, note: "Shorter", state: "failed" as const, message: "Ton could not do it" };
+    expect(settledRedo(REDO_IDLE, "job-a", "job-a", failed)).toBe(failed);
+    const current = { open: true, note: "", state: "idle" as const };
+    expect(settledRedo(current, "job-a", "job-b", failed)).toBe(current);
   });
 });

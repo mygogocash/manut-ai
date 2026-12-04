@@ -174,6 +174,17 @@ describe("what is not done again", () => {
     expect((await taskExport(o, taskId)).attempts).toHaveLength(2);
   });
 
+  it("gives the owner's note to the model for a summary of a day with no sales, which a first run answers without one", async () => {
+    const o = await ownedShop();
+    const taskId = await ran(o, "ton", { kind: "daily_summary" });
+    expect((await taskExport(o, taskId)).drafts[0]!.text).toMatch(/^No sales were recorded on /);
+    const model = recording();
+    const answer = await redo(o.owner.headers, { taskId, note: "Write it in Thai" }, { provider: model.provider });
+    expect(answer.status).toBe(200);
+    expect(model.requests).toHaveLength(1);
+    expect(model.requests[0]!.system).toContain(`${OWNER_NOTE_OPEN}Write it in Thai${OWNER_NOTE_CLOSE}`);
+  });
+
   it("refuses Ton's append, which calls no model", async () => {
     const o = await ownedShop();
     const run = await runWorker(flowEnv, { tenant: o.shop.tenant, member: "ton", job: { kind: "books_sheet", month: "2026-11" },

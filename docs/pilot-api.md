@@ -2664,7 +2664,7 @@ No approval is asked: a run only drafts, and anything that would leave the app s
 Refusals: 400 `invalid_request` for any other body or any query, 400 `invalid_note` for a note that is blank or longer than
 500 characters; 401 for no session; 403 `owner_only` for a helper's session; 403 `feature_disabled` or `consent_required`
 as any job; 404 `not_found` for a person's own sign-in (no shop), and for no job of this shop (another shop's, and a task the
-runner did not make, included); 409 `running` while its newest attempt runs or waits for the owner (stop it first); 409
+runner did not make, included); 409 `running` while its newest attempt runs (stop it first) or waits for the owner (decide the pending request in Needs you); 409
 `not_redoable` for Ton's append, which calls no model, and for a reply whose task kept no draft naming its message; 409
 `team_paused` and `member_off`; 503 `shop_unavailable`, `task_unavailable` or `unavailable` when an object cannot be read.
 Past the cap the attempt ends `budget`, as any job's does.
