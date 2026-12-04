@@ -156,6 +156,11 @@ struct Log {
     evicted_seq: u64,
     /// This run's marker is in the file.
     marked: bool,
+    /// A write to the file failed, so it may end in half a line: the next write checks the line boundary again.
+    torn: bool,
+    /// The file holds a marker of a newer version. This build never writes to it, since its own reader stops at that marker and
+    /// could not see the entries, and a compaction would copy only the readable prefix over the newer build's history.
+    sealed: bool,
 }
 
 struct State {
@@ -236,8 +241,8 @@ impl Journal {
         let mut guard = self.state();
         let st: &mut State = &mut guard;
         if !st.logs.contains_key(session) {
-            let seq = self.last_seq_on_disk(session);
-            st.logs.insert(session.to_string(), Log { seq, ..Log::default() });
+            let (seq, sealed) = self.scan_disk(session);
+            st.logs.insert(session.to_string(), Log { seq, sealed, ..Log::default() });
         }
         st.cursor += 1;
         let cursor = st.cursor;
@@ -290,6 +295,9 @@ impl Journal {
     /// and a later read of the file has less of it.
     fn write(&self, session: &str, log: &mut Log, entry: &Entry) {
         let Some(path) = self.file(session) else { return };
+        if log.sealed {
+            return;
+        }
         let result = (|| -> std::io::Result<u64> {
             if let Some(dir) = path.parent() {
                 if !dir.exists() {
@@ -304,11 +312,11 @@ impl Journal {
             std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
             let mut f = o.open(&path)?;
             let mut text = String::new();
+            // a line a crash or a failed write cut short gets its end, so the next line is a line of its own
+            if (!log.marked || log.torn) && !ends_a_line(&mut f)? {
+                text.push('\n');
+            }
             if !log.marked {
-                // a line a crash cut short gets its end, so this run's first line is a line of its own
-                if !ends_a_line(&mut f)? {
-                    text.push('\n');
-                }
                 text.push_str(&json!({"journal": VERSION, "session": session, "started": self.started}).to_string());
                 text.push('\n');
             }
@@ -316,12 +324,16 @@ impl Journal {
             text.push('\n');
             f.write_all(text.as_bytes())?;
             log.marked = true;
+            log.torn = false;
             Ok(f.metadata()?.len())
         })();
         match result {
             Ok(len) if len > self.session_file => self.compact(session, &path),
             Ok(_) => {}
-            Err(e) => eprintln!("Manut AI: the journal of {session} was not written: {e}"),
+            Err(e) => {
+                log.torn = true;
+                eprintln!("Manut AI: the journal of {session} was not written: {e}");
+            }
         }
     }
 
@@ -333,7 +345,8 @@ impl Journal {
         let mut used = 0;
         for (started, entry) in lines.into_iter().rev() {
             let text = serde_json::to_string(&entry).unwrap_or_default();
-            if used + text.len() + 1 > budget {
+            // the newest entry is always kept, even one bigger than the budget: dropping it would leave an empty file
+            if used + text.len() + 1 > budget && !kept.is_empty() {
                 break;
             }
             used += text.len() + 1;
@@ -366,8 +379,11 @@ impl Journal {
         }
     }
 
-    fn last_seq_on_disk(&self, session: &str) -> u64 {
-        self.file(session).map(|p| read_lines(&p).last().map(|(_, e)| e.seq).unwrap_or(0)).unwrap_or(0)
+    /// The newest seq the file holds, and whether it holds a marker of a newer version.
+    fn scan_disk(&self, session: &str) -> (u64, bool) {
+        let Some(p) = self.file(session) else { return (0, false) };
+        let (lines, sealed) = scan_lines(&p);
+        (lines.last().map(|(_, e)| e.seq).unwrap_or(0), sealed)
     }
 
     /// Every entry after `after` in this run, in cursor order, and the sessions whose entries after it are no longer all kept.
@@ -388,14 +404,15 @@ impl Journal {
                 let need: Vec<&Entry> = disk.iter().filter(|e| e.cursor > after).collect();
                 let reaches = match need.first() {
                     None => false,
-                    Some(first) => first.seq == log.first_seq || disk.iter().any(|e| e.seq + 1 == first.seq && e.cursor <= after),
+                    // the first entry after the cursor is the cursor's very next one, or follows an entry at or before it
+                    Some(first) => first.seq == log.first_seq || first.cursor.checked_sub(1) == Some(after) || disk.iter().any(|e| e.seq + 1 == first.seq && e.cursor <= after),
                 };
                 let whole = reaches && need.last().map(|e| e.seq) == Some(log.evicted_seq) && need.windows(2).all(|w| w[0].seq + 1 == w[1].seq);
-                if whole {
-                    out.extend(need.into_iter().cloned());
-                } else {
+                // what the file still holds is sent either way (it does not overlap memory); a gap only adds the session to `missing`
+                if !whole {
                     missing.push(session.clone());
                 }
+                out.extend(need.into_iter().cloned());
             }
             out.extend(log.mem.iter().filter(|(e, _)| e.cursor > after).map(|(e, _)| e.clone()));
         }
@@ -457,7 +474,7 @@ impl Journal {
 
     /// Forget every session the page no longer lists: its file goes, and its part of memory. Only files named as a SESSIONS id
     /// are touched, in the journal's own folder.
-    pub fn prune(&self, keep: &[String]) {
+    pub fn prune(&self, keep: &[String]) -> Result<(), String> {
         let mut st = self.state();
         let gone: Vec<String> = st.logs.keys().filter(|k| !keep.contains(k)).cloned().collect();
         for k in gone {
@@ -465,15 +482,22 @@ impl Journal {
                 st.bytes -= log.bytes;
             }
         }
-        let Some(dir) = &self.dir else { return };
-        let Ok(list) = fs::read_dir(dir) else { return };
+        let Some(dir) = &self.dir else { return Ok(()) };
+        let Ok(list) = fs::read_dir(dir) else { return Ok(()) };
+        let mut failed = None;
         for item in list.flatten() {
             let name = item.file_name().to_string_lossy().into_owned();
             let Some(session) = name.strip_suffix(".jsonl") else { continue };
             if valid_session(session) && !keep.iter().any(|k| k == session) {
-                let _ = fs::remove_file(item.path());
+                // a file already gone is what was wanted; any other error is told, and a later prune tries the file again
+                if let Err(e) = fs::remove_file(item.path()) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        failed = Some(format!("the journal of {session} was not removed: {e}"));
+                    }
+                }
             }
         }
+        failed.map_or(Ok(()), Err)
     }
 }
 
@@ -490,21 +514,28 @@ fn ends_a_line(f: &mut File) -> std::io::Result<bool> {
 }
 
 /// Every entry of a file, each with the `started` of the run that wrote it, in the file's order. A line that does not parse (one
-/// a crash cut short) is passed over; a marker of a newer version ends the reading.
+/// a crash cut short, even inside a multibyte character) is passed over; a marker of a newer version ends the reading.
 fn read_lines(path: &Path) -> Vec<(String, Entry)> {
-    let Ok(f) = File::open(path) else { return vec![] };
+    scan_lines(path).0
+}
+
+/// [`read_lines`], and whether the reading stopped at a marker of a newer version.
+fn scan_lines(path: &Path) -> (Vec<(String, Entry)>, bool) {
+    let Ok(f) = File::open(path) else { return (vec![], false) };
     let mut out = Vec::new();
     let mut started = String::new();
-    for line in BufReader::new(f).lines() {
-        let Ok(line) = line else { break };
+    // bytes, not `lines()`: a record cut inside a multibyte character is an error there, and the lines after it would be lost
+    for raw in BufReader::new(f).split(b'\n') {
+        let Ok(raw) = raw else { break };
+        let Ok(line) = String::from_utf8(raw) else { continue };
         match parse_line(&line) {
-            Some(Line::Marker { version, .. }) if version > VERSION as u64 => break,
+            Some(Line::Marker { version, .. }) if version > VERSION as u64 => return (out, true),
             Some(Line::Marker { started: s, .. }) => started = s,
             Some(Line::Entry(e)) => out.push((started.clone(), e)),
             None => {}
         }
     }
-    out
+    (out, false)
 }
 
 #[cfg(test)]
@@ -719,6 +750,119 @@ mod tests {
     }
 
     #[test]
+    fn a_record_cut_inside_a_multibyte_character_does_not_hide_the_records_after_it() {
+        let dir = temp("utf8");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s2.jsonl");
+        let mut bytes = format!("{}\n", json!({"journal": 1, "session": "s2", "started": "old"})).into_bytes();
+        bytes.extend_from_slice(b"{\"cursor\":1,\"session\":\"s2\",\"seq\":1,\"event\":{\"event\":\"message\",\"text\":\"");
+        bytes.extend_from_slice(&"ก".as_bytes()[..2]);
+        bytes.push(b'\n');
+        bytes.extend_from_slice(format!("{}\n", json!({"cursor": 2, "session": "s2", "seq": 2, "event": msg("after the tear")})).as_bytes());
+        fs::write(&path, bytes).unwrap();
+        let j = Journal::open(dir.clone());
+        assert_eq!(texts(&j.read("s2", None, READ_MAX).entries), ["after the tear"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_of_a_newer_version_is_never_written_to_or_shortened() {
+        let dir = temp("sealed");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s2.jsonl");
+        let text = format!(
+            "{}\n{}\n{}\n{}\n",
+            json!({"journal": 1, "session": "s2", "started": "old"}),
+            json!({"cursor": 1, "session": "s2", "seq": 1, "event": msg("kept")}),
+            json!({"journal": VERSION + 1, "session": "s2", "started": "new"}),
+            json!({"cursor": 1, "session": "s2", "seq": 2, "event": msg("newer")}),
+        );
+        fs::write(&path, &text).unwrap();
+        // a file bound so small any append would compact it
+        let j = Journal::with_bounds(Some(dir.clone()), SESSION_MEMORY, TOTAL_MEMORY, 10);
+        for i in 0..5 {
+            assert!(j.append("s2", msg(&format!("mine {i}"))).is_some(), "the chat goes on in memory");
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), text, "the newer build's history is untouched");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_bigger_than_the_compaction_target_is_still_kept() {
+        let dir = temp("big");
+        let j = Journal::with_bounds(Some(dir.clone()), SESSION_MEMORY, TOTAL_MEMORY, 1_000);
+        j.append("s1", msg("small"));
+        j.append("s1", msg(&"x".repeat(900)));
+        j.append("s1", msg(&"y".repeat(700)));
+        let r = j.read("s1", None, READ_MAX);
+        assert!(!r.entries.is_empty(), "compaction never leaves an empty file");
+        assert!(r.entries.last().unwrap().event["text"].as_str().unwrap().starts_with('y'));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_that_failed_halfway_does_not_join_the_next_record_to_it() {
+        let dir = temp("halfwrite");
+        let j = Journal::open(dir.clone());
+        j.append("s1", msg("one")).unwrap();
+        // what a write that failed after some bytes leaves behind
+        let mut f = OpenOptions::new().append(true).open(dir.join("s1.jsonl")).unwrap();
+        f.write_all(b"{\"cursor\":9,\"sess").unwrap();
+        j.state().logs.get_mut("s1").unwrap().torn = true;
+        j.append("s1", msg("two")).unwrap();
+        assert_eq!(texts(&j.read("s1", None, READ_MAX).entries), ["one", "two"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_catch_up_starting_at_the_retained_suffix_is_whole_and_a_gap_still_sends_what_the_file_holds() {
+        let dir = temp("suffix");
+        let j = Journal::with_bounds(Some(dir.clone()), 300, 10_000, SESSION_FILE);
+        for i in 0..20 {
+            j.append("s1", msg(&format!("line {i}")));
+        }
+        // memory starts somewhere after 1; asking after the cursor just before the file's first entry reaches it
+        let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
+        let s2 = seen.clone();
+        let sub = j.subscribe("main", 0, None, move |d| s2.lock().unwrap().push(d.clone()));
+        assert!(sub.missing.is_empty(), "{:?}", sub.missing);
+        assert_eq!(seen.lock().unwrap().len(), 20);
+        // with the file's head removed and a later cursor, the entries the file holds still come
+        let text = fs::read_to_string(dir.join("s1.jsonl")).unwrap();
+        let kept: Vec<&str> = text.lines().filter(|l| !l.contains("\"seq\":1,") && !l.contains("\"seq\":2,")).collect();
+        fs::write(dir.join("s1.jsonl"), kept.join("\n") + "\n").unwrap();
+        let seen2: Arc<Mutex<Vec<Delivered>>> = Arc::default();
+        let s3 = seen2.clone();
+        let sub = j.subscribe("main", 0, None, move |d| s3.lock().unwrap().push(d.clone()));
+        assert_eq!(sub.missing, ["s1"], "the head is gone");
+        assert!(seen2.lock().unwrap().len() >= 18, "the rest still comes: {}", seen2.lock().unwrap().len());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_file_that_cannot_be_removed_is_told_and_a_missing_one_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("prune-err");
+        let j = Journal::open(dir.clone());
+        j.append("s1", msg("a"));
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let denied = j.prune(&[]);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if fs::File::create(dir.join("probe")).is_err() || denied.is_ok() {
+            // running as a user a directory's mode does not bind (root): nothing to assert about the failure
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        assert!(denied.unwrap_err().contains("s1"));
+        assert!(dir.join("s1.jsonl").exists(), "the file stays for a retry");
+        assert!(j.prune(&[]).is_ok());
+        assert!(!dir.join("s1.jsonl").exists());
+        assert!(j.prune(&[]).is_ok(), "nothing left is not an error");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn pruning_forgets_only_the_sessions_the_page_no_longer_lists() {
         let dir = temp("prune");
         let j = Journal::open(dir.clone());
@@ -726,7 +870,7 @@ mod tests {
         j.append("s2", msg("b"));
         fs::write(dir.join("notes.txt"), "not the journal's").unwrap();
         fs::write(dir.join("other.jsonl"), "not a session's").unwrap();
-        j.prune(&["s2".to_string()]);
+        j.prune(&["s2".to_string()]).unwrap();
         assert!(!dir.join("s1.jsonl").exists());
         assert!(dir.join("s2.jsonl").exists());
         assert!(dir.join("notes.txt").exists() && dir.join("other.jsonl").exists());

@@ -845,6 +845,9 @@ impl Adapter for Codex {
         let mut st = Step::default();
         match input {
             Input::Send { text, images, id } => {
+                // a normal message answers a question asked in an agent message: left pending, the question would still be
+                // reported to a page that adopts the chat, and the chat would never count as idle
+                self.pending.retain(|_, a| !matches!(a, CodexAsk::Message));
                 // a message sent while a turn runs joins it once Codex records it
                 self.waiting.push(&mut st, id.clone(), self.turn);
                 if !self.turn {
@@ -1235,6 +1238,17 @@ mod tests {
         let ans = x.on_input(Input::Clarify { request_id: s(&q, "request_id"), answer: json!("hello") }).unwrap();
         assert_eq!(names(&ans.events), ["turn.start"]);
         assert_eq!(written(&ans)[0]["method"], "turn/start");
+    }
+
+    #[test]
+    fn a_normal_message_answers_a_question_asked_in_an_agent_message() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = of(&st.events, "clarify.request")[0].clone();
+        assert_eq!(x.pending_requests(), [s(&q, "request_id")]);
+        x.on_input(Input::send("just this")).unwrap();
+        assert!(x.pending_requests().is_empty(), "the answered question is not still open");
     }
 
     #[test]

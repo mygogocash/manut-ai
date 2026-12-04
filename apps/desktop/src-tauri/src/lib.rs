@@ -2137,7 +2137,7 @@ async fn journal_read(webview: tauri::Webview, shell: State<'_, Shell>, session:
 async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: Vec<String>) -> Result<(), String> {
     main_only(&webview)?;
     let journal = shell.journal.clone();
-    tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())?
 }
 
 /// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main

@@ -139,6 +139,18 @@ impl Page {
         h.bytes = 0;
     }
 
+    /// Journal nothing more of this chat. A chat that was closed or reset can still deliver its exit a moment later, and the
+    /// journal of a row the page closed must not be made again by it (`Journal::prune` keeps no record of what it removed).
+    pub(crate) fn stop_journal(&self) {
+        self.held().journal = None;
+    }
+
+    /// tests: how many turn ends the record holds, so a test waits for the reader to have recorded one rather than for a time
+    #[cfg(test)]
+    pub(crate) fn recorded_ends(&self) -> usize {
+        self.held().events.iter().filter(|(_, e, _)| s(e, "event") == "turn.end").count()
+    }
+
     pub(crate) fn session(&self) -> Option<String> {
         self.held().session.clone()
     }
@@ -171,10 +183,10 @@ impl Page {
         Ok(())
     }
 
-    /// Forget each ask the adapter no longer holds (answered, taken back, or ended with its turn), so the asks kept apart from the
-    /// bound stay as few as the asks that wait.
-    pub(crate) fn keep_asks(&self, pending: &[String]) {
-        self.held().asks.retain(|rid, _| pending.contains(rid));
+    /// Forget the asks `resolved` (the ones an input just settled: held by the adapter before it and not after), so the asks kept
+    /// apart from the bound stay as few as the asks that wait. Only those: an ask the agent raised meanwhile is never one of them.
+    pub(crate) fn drop_asks(&self, resolved: &[String]) {
+        self.held().asks.retain(|rid, _| !resolved.contains(rid));
     }
 
     /// The chat's events since the page let it go, for a page that adopts it with channel `out`: `session.kept`, the record (or,
@@ -206,8 +218,12 @@ impl Held {
     fn take(&mut self, o: ChatOut) {
         match o {
             ChatOut::Event(mut e) => {
+                // a daemon replay of a kept chat's history (marked `replay`) is what the journal already holds from the run that
+                // lived it: journalling it again would store each event twice and fold doubles into the restored timeline
                 if let (Some(j), Some(session)) = (&self.journal, &self.session) {
-                    j.append(session, e.clone());
+                    if e.get("replay") != Some(&Value::Bool(true)) {
+                        j.append(session, e.clone());
+                    }
                 }
                 if self.recording {
                     self.seq += 1;
@@ -535,7 +551,8 @@ mod tests {
         c.detach_pages();
         send("please fill 30 now", "local-2");
         assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().contains(" filling 30 messages"), 10));
-        thread::sleep(Duration::from_millis(600));
+        // the reader has recorded this turn's end (the earlier turn's is the first): not a guess at how long that takes
+        assert!(wait_for(|| c.recorded_ends(id) == 2, 10));
         let (third, out) = channel();
         c.adopt(id, "s41", out).unwrap();
         let ends = named(&third, "turn.end");
@@ -638,6 +655,15 @@ mod tests {
         sink(ChatOut::Exit(Some(0), "done".into()));
         let kinds: Vec<String> = j.read("s7", None, READ_MAX).entries.iter().map(|e| s(&e.event, "event")).collect();
         assert_eq!(kinds, ["turn.start", "message", "exit"], "a delta is not kept");
+        // a replayed event of a reattached chat is not kept a second time, a live one after it is
+        let mut replayed = ev("message", json!({"text": "old"}));
+        replayed["replay"] = json!(true);
+        sink(ChatOut::Event(replayed));
+        assert_eq!(j.read("s7", None, READ_MAX).entries.len(), 3);
+        // a chat that was closed leaves nothing more in the journal, even if its exit arrives late
+        p.stop_journal();
+        sink(ChatOut::Exit(Some(0), "late".into()));
+        assert_eq!(j.read("s7", None, READ_MAX).entries.len(), 3);
         let nameless = Page::new("claude", None).with_journal(Some(j.clone()));
         let mut sink = nameless.recorder(|_| {});
         sink(line("nowhere"));
@@ -680,12 +706,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A page that begins loading while a chat is starting is one `detach_pages` cannot see the record of yet: the chat must not
+    /// keep that page's channel, or the new page could neither list nor adopt it.
+    #[cfg(unix)]
     #[test]
-    fn asks_the_adapter_let_go_are_forgotten() {
+    fn a_chat_started_while_the_page_reloads_is_offered_to_the_new_page() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-adopt-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        *c.in_start.lock().unwrap() = Some(Box::new(|c| c.detach_pages()));
+        let id = c.start_recorded_mine("claude", &dir.join("project"), "s13", &mine, CHAT_RECORD, |_| {}).unwrap();
+        assert_eq!(c.list().iter().map(|l| l.id).collect::<Vec<_>>(), [id], "no page listens to it, so the new page may take it up");
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_the_asks_an_input_settled_are_forgotten() {
         let (p, _seen, mut sink) = page(CHAT_RECORD);
         sink(ask("a"));
         sink(ask("b"));
-        p.keep_asks(&["b".to_string()]);
+        p.drop_asks(&["a".to_string()]);
         assert_eq!(p.held().asks.keys().cloned().collect::<Vec<_>>(), ["b"]);
+        // an ask raised after the input was handled is not the input's to forget
+        sink(ask("c"));
+        p.drop_asks(&["a".to_string()]);
+        assert_eq!(p.held().asks.keys().cloned().collect::<Vec<_>>(), ["b", "c"]);
     }
 }

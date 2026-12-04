@@ -41,10 +41,18 @@ export function foldJournal(entries: readonly Entry[]): FoldedMsg[] {
 }
 
 /** The folded messages that belong above `held` (the ids a restored chat shows already, without their `r-`): every message before
- *  the first one the chat holds, so the journal fills in what the snapshot cut and never repeats or reorders what it kept. With
- *  none in common the chat holds nothing the journal knows, and all of it goes above. */
+ *  the place where the chat's own run of messages begins in the journal, so the journal fills in what the snapshot cut and never
+ *  repeats or reorders what it kept. The place is found by the whole run of held ids and not by one of them, since the page's own
+ *  ids (`local-s1`, ...) start over each time the app starts and one id can stand in the journal once for each run; the newest
+ *  place that agrees wins. A chat that holds nothing gets the whole journal. A chat whose messages are not found in it gets
+ *  nothing: a page of the journal that does not reach them is newer than they are, and would be drawn above them. */
 export function olderThan(folded: readonly FoldedMsg[], held: readonly string[]): FoldedMsg[] {
-  const have = new Set(held);
-  const first = folded.findIndex((m) => have.has(m.id));
-  return first < 0 ? [...folded] : folded.slice(0, first);
+  if (!held.length) return [...folded];
+  for (let i = folded.length - 1; i >= 0; i--) {
+    if (folded[i]!.id !== held[0]) continue;
+    // the journal may end before the snapshot does, or go on past it; they must agree as far as both reach
+    const reach = Math.min(held.length, folded.length - i);
+    if (held.slice(0, reach).every((id, k) => folded[i + k]!.id === id)) return folded.slice(0, i);
+  }
+  return [];
 }

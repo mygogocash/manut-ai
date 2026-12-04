@@ -74,4 +74,26 @@ describe("a journal folded into a chat", () => {
     expect(olderThan(folded, ["a", "b", "c", "d"])).toEqual([]);
     expect(olderThan(folded, []).map((m) => m.id)).toEqual(["a", "b", "c", "d"]);
   });
+
+  it("finds a chat's own messages by their whole run when an earlier run of the app used the same ids", () => {
+    // two runs of the app, each numbering the person's messages from local-s1; the snapshot is of the second
+    const folded = foldJournal(entries([
+      { event: "user.message", id: "local-s1", text: "old 1" },
+      { event: "message", id: "m1", text: "old answer 1" },
+      { event: "user.message", id: "local-s2", text: "old 2" },
+      { event: "message", id: "m2", text: "old answer 2" },
+      { event: "user.message", id: "local-s1", text: "new 1" },
+      { event: "message", id: "m3", text: "new answer 1" },
+      { event: "user.message", id: "local-s2", text: "new 2" },
+    ]));
+    expect(olderThan(folded, ["local-s1", "m3", "local-s2"]).map((m) => m.text)).toEqual(["old 1", "old answer 1", "old 2", "old answer 2"]);
+  });
+
+  it("puts nothing above a chat whose messages the page of the journal does not reach", () => {
+    const folded = foldJournal(entries([
+      { event: "user.message", id: "x", text: "newer than the chat" },
+      { event: "message", id: "y", text: "newer still" },
+    ]));
+    expect(olderThan(folded, ["not-here"])).toEqual([]);
+  });
 });
