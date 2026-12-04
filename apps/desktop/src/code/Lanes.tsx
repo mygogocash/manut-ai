@@ -60,6 +60,8 @@ import { arrange, sessionRowKey, settleDue, settleRows, untilWord, useRowMarks, 
 import { useInbox } from "../sidebar/inbox";
 import { boardColumns, boardNeighbor } from "./laneBoard";
 import type { LaneView } from "./laneView";
+import { useCodeView } from "./codeView";
+import { showsCode, type CodeView } from "./viewChoice";
 
 /** A lane's row key for its marks. */
 export const laneKey = (row: Pick<LaneRow, "id" | "rowKey">): string => row.rowKey ?? sessionRowKey({ id: row.id });
@@ -637,9 +639,10 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
 }
 
 /** Whether the lane whose session is `rec` has its pane beside its chat in the main column: the session shows its chat and not its
- *  terminal (the keys for the pane's chips leave a terminal alone too, app/shortcuts.ts), and the lane is not in its own window, whose
- *  pane is drawn there (`away`). A press that shows a chip is offered only then, since it would show nothing otherwise. */
-export const paneInMain = (rec: Pick<SessionRec, "view"> | undefined, away: boolean): boolean => !!rec && rec.view !== "terminal" && !away;
+ *  terminal (the keys for the pane's chips leave a terminal alone too, app/shortcuts.ts), the lane is not in its own window, whose
+ *  pane is drawn there (`away`), and the view is the developer's, since the owner's view draws no pane (item 251b). A press that shows
+ *  a chip is offered only then, since it would show nothing otherwise. */
+export const paneInMain = (rec: Pick<SessionRec, "view"> | undefined, away: boolean, view: CodeView): boolean => !!rec && rec.view !== "terminal" && !away && showsCode(view);
 
 /** The More menu entries that open the lane's pane on Diff, Preview or Tests (item 249), in the pane's own order, each pressing `show` with
  *  its look after the menu has closed. A function of its props, so a test can draw it. */
@@ -667,11 +670,13 @@ export function LaneLooksView({ show, done }: { show: (view: LookView) => void; 
 }
 
 /** Those entries for one lane, which may not be in view: the same press as the chip's. A lane in its own window, or whose session shows
- *  its terminal, has no pane to show them on, and offers none (a lane in its window offers Return instead, windows/MovedLane.tsx). */
+ *  its terminal, or that is drawn in the owner's view, has no pane to show them on, and offers none (a lane in its window offers Return
+ *  instead, windows/MovedLane.tsx). */
 function LaneLookActions({ row, done }: { row: Pick<LaneRow, "id">; done: () => void }) {
   const away = useLaneAway(row.id);
+  const view = useCodeView();
   const rec = useSessions().list.find((r) => r.id === row.id);
-  if (!paneInMain(rec, away)) return null;
+  if (!paneInMain(rec, away, view)) return null;
   return <LaneLooksView done={done} show={(view) => openLaneView(row.id, view)} />;
 }
 
