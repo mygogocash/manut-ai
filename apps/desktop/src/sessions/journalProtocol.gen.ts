@@ -18,11 +18,15 @@ session: string,
  */
 seq: number, 
 /**
+ * When it was kept, in milliseconds since 1970: the time a chat drawn again from the journal shows on each message.
+ */
+at: number, 
+/**
  * The chat event, masked, as the chat's channel carries it (`{"event": "message", ...}`).
  */
 event: JournalEvent, };
 
-export type Delivered = { cursor: number, session: string, seq: number, event: JournalEvent, 
+export type Delivered = { cursor: number, session: string, seq: number, at: number, event: JournalEvent, 
 /**
  * Sent because the window subscribed after an older cursor, not as it happened: the page rebuilds its state from it and
  * runs nothing automatic, as for item 153h's replays.

@@ -2,6 +2,7 @@
 // in a pseudo-terminal (src-tauri/src/sessions.rs) or in its structured chat mode on pipes
 // (src-tauri/src/agent_chat.rs). In a plain browser (dev, e2e against the mock bridge) there is no shell,
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
+import type { Read } from "./journalProtocol.gen";
 import type { LaneFiles, FileView, FileSearch, FileSaved } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
@@ -53,6 +54,9 @@ export type ChatInput =
  *  `approval.request`, `turn.end`, …) plus `session.info`, `session.models`, `session.error` and, once,
  *  `exit`. */
 export type ChatEvent = { event: string; [k: string]: unknown };
+
+/** A page of a session's journal (item 217), its type generated from the core's Rust. */
+export type JournalRead = Read;
 
 /** A chat the app's process still runs from an earlier page load (`chat_list`, item 213). */
 export interface HeldChat {
@@ -137,6 +141,11 @@ export interface SessionHost extends HistoryHost {
   chatAdopt?(id: number, session: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
   /** This page handled chat `id`'s turn ends up to the one whose `chat_seq` is `seq` (item 213). */
   chatAck?(id: number, seq: number): Promise<void>;
+  /** One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), as the
+   *  app's process kept them, masked (item 217, `session_core/journal.rs`). A host without it keeps no journal. */
+  journalRead?(session: string, before?: number): Promise<JournalRead>;
+  /** Forget the journal of every row but those in `keep` (item 217). */
+  journalPrune?(keep: string[]): Promise<void>;
   /** Reads the existing switch before trying a saved daemon lane; missing support keeps today's Resume. */
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;

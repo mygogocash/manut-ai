@@ -52,6 +52,9 @@ pub struct Entry {
     pub session: String,
     /// Its place in its session (1, 2, ...), across every run of the app.
     pub seq: u64,
+    /// When it was kept, in milliseconds since 1970: the time a chat drawn again from the journal shows on each message.
+    #[serde(default)]
+    pub at: u64,
     /// The chat event, masked, as the chat's channel carries it (`{"event": "message", ...}`).
     #[cfg_attr(test, ts(type = "JournalEvent"))]
     pub event: Value,
@@ -64,6 +67,7 @@ pub struct Delivered {
     pub cursor: u64,
     pub session: String,
     pub seq: u64,
+    pub at: u64,
     #[cfg_attr(test, ts(type = "JournalEvent"))]
     pub event: Value,
     /// Sent because the window subscribed after an older cursor, not as it happened: the page rebuilds its state from it and
@@ -242,14 +246,15 @@ impl Journal {
         if log.first_seq == 0 {
             log.first_seq = log.seq;
         }
-        let entry = Entry { cursor, session: session.to_string(), seq: log.seq, event };
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let entry = Entry { cursor, session: session.to_string(), seq: log.seq, at, event };
         self.write(session, log, &entry);
         let size = size_of(&entry);
         log.mem.push_back((entry.clone(), size));
         log.bytes += size;
         st.bytes += size;
         self.evict(st, session);
-        let out = Delivered { cursor, session: entry.session.clone(), seq: entry.seq, event: entry.event.clone(), replay: false };
+        let out = Delivered { cursor, session: entry.session.clone(), seq: entry.seq, at, event: entry.event.clone(), replay: false };
         for sub in st.subs.iter_mut() {
             (sub.send)(&out);
         }
@@ -411,7 +416,7 @@ impl Journal {
         let mut st = self.state();
         let (entries, missing) = self.after(&st, from);
         for e in entries {
-            send(&Delivered { cursor: e.cursor, session: e.session, seq: e.seq, event: e.event, replay: true });
+            send(&Delivered { cursor: e.cursor, session: e.session, seq: e.seq, at: e.at, event: e.event, replay: true });
         }
         let id = st.next_sub;
         st.next_sub += 1;
