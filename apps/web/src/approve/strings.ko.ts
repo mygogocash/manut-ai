@@ -30,7 +30,7 @@ export const ko: OwnerStrings = {
   whenToday: (clock) => `오늘 ${clock}`,
   whenTomorrow: (clock) => `내일 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
-  decisionFailed: "보내지 못했습니다. 아무것도 전송되지 않았습니다. 다시 시도해 주세요.",
+  decisionFailed: "응답을 확인하지 못했습니다. 답장은 아직 전송되지 않았습니다. 다시 시도해 주세요.",
   declineFailed: "응답을 저장하지 못했습니다. 아무것도 전송되지 않았습니다. 다시 시도해 주세요.",
   decisionUnclear: "Manut AI에 연결할 수 없어 응답을 확인하지 못했습니다. 다시 시도해 주세요.",
 
@@ -84,9 +84,10 @@ export const ko: OwnerStrings = {
     `${helper}이(가)${clock ? ` ${clock}에` : ""} 이미 ${approved ? "승인" : "보내지 않기로 응답"}해서 이번 응답은 사용되지 않았습니다.`,
 
   linkExpiredTitle: "이 링크는 만료되었습니다",
-  linkExpiredBody: "링크는 24시간 동안 사용할 수 있으며 이 링크는 기간이 지났습니다. 이 링크로는 아무것도 전송되지 않았습니다.",
+  linkExpiredBody:
+    "링크는 24시간 동안 사용할 수 있으며 이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 응답하려면 Manut AI 팀에 새 링크를 요청하세요.",
   linkInvalidTitle: "이 링크는 사용할 수 없습니다",
-  linkInvalidBody: "링크가 잘렸거나 변경되었을 수 있습니다. LINE 메시지에서 다시 열어 주세요. 이 링크로는 아무것도 전송되지 않았습니다.",
+  linkInvalidBody: "링크가 잘렸거나 변경되었을 수 있습니다. LINE 메시지에서 다시 열어 주세요.",
   loadErrorTitle: "요청을 불러오지 못했습니다",
   loadErrorBody: "인터넷 연결을 확인하고 다시 시도해 주세요.",
   tryAgain: "다시 시도",

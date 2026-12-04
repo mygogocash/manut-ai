@@ -61,7 +61,7 @@ export const ja: JoinStrings = {
   continueInBrowser: "ブラウザで続ける",
 
   wrongEmailTitle: (shop) => `${shop} への招待は別のメールアドレス宛てです`,
-  wrongEmailHint: (owner) => `${owner} が招待を送ったメールアドレスでサインインするか、${owner} に新しい招待を依頼してください。`,
+  wrongEmailHint: (owner) => `${owner} からの招待が届いたメールアドレスでサインインするか、${owner} に新しい招待を依頼してください。`,
   wrongLineTitle: (shop) => `${shop} への招待は LINE アカウント宛てです`,
   wrongLineHint: (owner) => `Manut AI はまだ LINE でのサインインに対応していません。代わりにメールアドレスで招待するよう ${owner} に依頼してください。`,
   switchAccount: "アカウントを切り替える",

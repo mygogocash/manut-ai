@@ -61,7 +61,7 @@ export const ko: JoinStrings = {
   continueInBrowser: "브라우저에서 계속하기",
 
   wrongEmailTitle: (shop) => `${shop} 초대는 다른 이메일 주소로 보낸 것입니다`,
-  wrongEmailHint: (owner) => `${owner}이(가) 초대를 보낸 주소로 로그인하거나 ${owner}에게 새 초대를 요청하세요.`,
+  wrongEmailHint: (owner) => `${owner}의 초대를 받은 이메일 주소로 로그인하거나 ${owner}에게 새 초대를 요청하세요.`,
   wrongLineTitle: (shop) => `${shop} 초대는 LINE 계정으로 보낸 것입니다`,
   wrongLineHint: (owner) => `Manut AI는 아직 LINE으로 로그인할 수 없습니다. 대신 이메일 주소로 초대해 달라고 ${owner}에게 요청하세요.`,
   switchAccount: "계정 전환",

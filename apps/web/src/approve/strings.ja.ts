@@ -30,7 +30,7 @@ export const ja: OwnerStrings = {
   whenToday: (clock) => `今日 ${clock}`,
   whenTomorrow: (clock) => `明日 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
-  decisionFailed: "送信できませんでした。何も送信されていません。もう一度お試しください。",
+  decisionFailed: "回答を確認できませんでした。返信はまだ送信されていません。もう一度お試しください。",
   declineFailed: "回答を保存できませんでした。何も送信されていません。もう一度お試しください。",
   decisionUnclear: "Manut AI に接続できず、回答を確認できませんでした。もう一度お試しください。",
 
@@ -82,9 +82,10 @@ export const ja: OwnerStrings = {
     `${helper} が${clock ? ` ${clock} に` : ""}${approved ? "承認" : "見送り"}済みのため、今回の回答は使われませんでした。`,
 
   linkExpiredTitle: "このリンクは期限切れです",
-  linkExpiredBody: "リンクの有効期間は 24 時間で、このリンクは期限が切れています。このリンクからは何も送信されていません。",
+  linkExpiredBody:
+    "リンクの有効期間は 24 時間で、このリンクは期限が切れています。それより前に回答済みの場合、その回答は有効です。今すぐ回答するには、Manut AI チームに新しいリンクを依頼してください。",
   linkInvalidTitle: "このリンクは使えません",
-  linkInvalidBody: "リンクが途中で切れているか、変更された可能性があります。LINE のメッセージからもう一度開いてください。このリンクからは何も送信されていません。",
+  linkInvalidBody: "リンクが途中で切れているか、変更された可能性があります。LINE のメッセージからもう一度開いてください。",
   loadErrorTitle: "リクエストを読み込めませんでした",
   loadErrorBody: "インターネット接続を確認して、もう一度お試しください。",
   tryAgain: "もう一度試す",

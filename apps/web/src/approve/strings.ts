@@ -44,9 +44,12 @@ export type OwnerStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
-  /// An Approve that did not go through, once the request was read again and still waits: the reply did not go out.
+  /// An Approve that got no answer, once the request was read again and still waits. The words say "not yet" and never
+  /// "nothing went out": the call may still be on its way, a reply that goes out cannot be taken back, and the page
+  /// must not tell the owner it did not. Pressing Approve again is safe, since the backend settles a decision once.
   decisionFailed: string;
-  /// The same for No, which is not a send that failed but an answer that was not saved.
+  /// The same for No, which is not a send that failed but an answer that was not saved. It may say that nothing was sent
+  /// however the call ends, because a No never sends.
   declineFailed: string;
   decisionUnclear: string;
 
@@ -88,8 +91,12 @@ export type OwnerStrings = {
   alreadyAnsweredBy: (helper: string, approved: boolean, clock: string | null) => string;
 
   linkExpiredTitle: string;
+  /// The API checks a link's expiry before it reads the request, so a request answered through this very link lands here
+  /// too, a day later. The words claim nothing about what was sent.
   linkExpiredBody: string;
   linkInvalidTitle: string;
+  /// A link that never worked, or one taken back with the owner's LINE link, which the API answers the same way. The words
+  /// claim nothing about what was sent.
   linkInvalidBody: string;
   loadErrorTitle: string;
   loadErrorBody: string;
@@ -129,7 +136,7 @@ export const en: OwnerStrings = {
   whenToday: (clock) => `${clock} today`,
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
-  decisionFailed: "Didn't send. Nothing went out. Try again.",
+  decisionFailed: "Couldn't confirm your answer. The reply hasn't been sent yet. Try again.",
   declineFailed: "Couldn't save your answer. Nothing was sent. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
@@ -180,9 +187,10 @@ export const en: OwnerStrings = {
     `${helper} ${approved ? "approved" : "declined"} this${clock ? ` at ${clock}` : ""}, so your answer was not used.`,
 
   linkExpiredTitle: "This link has expired",
-  linkExpiredBody: "Links work for 24 hours, and this one has run out. Nothing was sent from it.",
+  linkExpiredBody:
+    "Links work for 24 hours, and this one has run out. If you answered before then, your answer stands. To answer now, ask the Manut AI team for a new link.",
   linkInvalidTitle: "This link does not work",
-  linkInvalidBody: "It may be cut short or changed. Open it again from the LINE message. Nothing was sent from it.",
+  linkInvalidBody: "It may be cut short or changed. Open it again from the LINE message.",
   loadErrorTitle: "Could not load this request",
   loadErrorBody: "Check your internet connection and try again.",
   tryAgain: "Try again",

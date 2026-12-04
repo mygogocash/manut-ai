@@ -125,8 +125,10 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
       const current = await api.getApproval(token);
       setView(current);
       setStep("card");
-      // Still waiting, so the answer did not land: a failed Approve means the reply did not go out, a failed No that the
-      // answer was not saved. The words say which, so a No is never told that a send failed.
+      // Still waiting, so the answer has not landed yet, and it may still be on its way: the call failed, not necessarily
+      // the request. An Approve's words therefore say "not yet" and never that nothing went out, since the reply could go
+      // out a moment after this read and cannot be taken back. A No can say that nothing was sent however the call ends,
+      // because a No never sends, and it is told its answer was not saved, never that a send failed.
       if (current.state === "proposed") setError(approve ? s.decisionFailed : s.declineFailed);
     } catch {
       setError(s.decisionUnclear);

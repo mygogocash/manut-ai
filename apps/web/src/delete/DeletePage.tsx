@@ -112,8 +112,11 @@ export function DeletePage({
     try {
       const current = await api.getDeletion(token);
       setView(current);
-      // Still waiting, so the answer did not land and nothing was removed: a failed Delete forever says it could not delete,
-      // a failed Keep it that the answer was not saved, so Keep it is never told that a deletion failed.
+      // Still waiting, so the answer has not landed yet, and it may still be on its way: the call failed, not necessarily
+      // the request. A Delete forever's words therefore say "not yet" and never that nothing was removed, since the
+      // deletion could run a moment after this read and cannot be undone. A Keep it can say that nothing was removed however
+      // the call ends, because a Keep it never removes anything, and it is told its answer was not saved, never that a
+      // deletion failed.
       if (current.state === "awaiting_owner") setError(approve ? s.decisionFailed : s.keepFailed);
     } catch {
       setError(s.decisionUnclear);

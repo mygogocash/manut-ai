@@ -221,7 +221,10 @@ describe("the owner's deletion page", () => {
     await deleteForever();
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Couldn't delete. Nothing was removed. Try again.");
+    // The request still waits, but the answer may be on its way and a deletion cannot be undone, so the page says that the
+    // data has not been deleted yet, never that nothing was removed.
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Your data hasn't been deleted yet. Try again.");
+    expect(alert.textContent).not.toMatch(/nothing/i);
     expect(getDeletion).toHaveBeenCalledTimes(2);
     // The name is still typed, so Delete forever is on again for the next press.
     expect(deleteButton().hasAttribute("disabled")).toBe(false);

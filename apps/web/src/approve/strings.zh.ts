@@ -29,7 +29,7 @@ export const zh: OwnerStrings = {
   whenToday: (clock) => `今天 ${clock}`,
   whenTomorrow: (clock) => `明天 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
-  decisionFailed: "未能发送。没有任何内容发出。请重试。",
+  decisionFailed: "无法确认你的回答。回复尚未发送。请重试。",
   declineFailed: "未能保存你的回答。没有任何内容发出。请重试。",
   decisionUnclear: "无法连接到 Manut AI 来确认你的回答。请重试。",
 
@@ -78,9 +78,10 @@ export const zh: OwnerStrings = {
     `${helper}${clock ? ` 已于 ${clock}` : " 已"}${approved ? "批准" : "拒绝"}此请求，因此你的回答未被采用。`,
 
   linkExpiredTitle: "此链接已过期",
-  linkExpiredBody: "链接的有效期为 24 小时，此链接已失效。没有通过它发送任何内容。",
+  linkExpiredBody:
+    "链接的有效期为 24 小时，此链接已失效。如果你在那之前已经回答，你的回答仍然有效。如需现在回答，请向 Manut AI 团队索取新链接。",
   linkInvalidTitle: "此链接无法使用",
-  linkInvalidBody: "链接可能被截断或被改动。请从 LINE 消息中重新打开。没有通过它发送任何内容。",
+  linkInvalidBody: "链接可能被截断或被改动。请从 LINE 消息中重新打开。",
   loadErrorTitle: "无法加载此请求",
   loadErrorBody: "请检查网络连接后重试。",
   tryAgain: "重试",

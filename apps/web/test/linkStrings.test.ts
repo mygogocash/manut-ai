@@ -265,3 +265,72 @@ describe("the dates each language's pages write", () => {
     }
   });
 });
+
+// A call that failed, a phone that went offline and a link that ran out do not tell a page whether the answer landed, so the
+// words for them claim no outcome (CodeRabbit on the pull request, 4 Dec 2026): never "nothing was sent", "nothing went out" or
+// "nothing was removed". An Approve or a Delete forever that fails can still land a moment later, and a link that ran out is
+// also the page of a request answered through it a day before, since the API checks a link's expiry before it reads the
+// request. The words that may say that nothing happened are the ones whose answer can never send or remove anything (No and
+// Keep it), and the deletion link's own invalid-link line, which the API gives only for a link that holds no confirmation.
+describe("the words that follow a lost answer, a lost connection or a link that ran out", () => {
+  const SAYS_NOTHING_HAPPENED: Record<LinkLocale, RegExp> = {
+    en: /\bnothing\b/i,
+    th: /ไม่มีอะไร/,
+    ja: /何も/,
+    ko: /아무것도/,
+    zh: /任何内容/,
+  };
+  const CLAIMS_NO_OUTCOME: Array<[page: string, key: string]> = [
+    ["approve", "offline"],
+    ["approve", "decisionFailed"],
+    ["approve", "decisionUnclear"],
+    ["approve", "linkExpiredBody"],
+    ["approve", "linkInvalidBody"],
+    ["delete", "offline"],
+    ["delete", "decisionFailed"],
+    ["delete", "decisionUnclear"],
+    ["delete", "linkExpiredBody"],
+    ["join", "joinFailed"],
+  ];
+
+  /// One page's table in one language, and a failure that names the page when the list above has a typo in it.
+  function tableOf(page: string, locale: LinkLocale): Table {
+    const choose = PAGES[page];
+    if (!choose) throw new Error(`there is no link page called ${page}`);
+    return choose(locale);
+  }
+
+  it.each(ALL_LANGUAGES)("claim no outcome that the page cannot know, in %s", (locale) => {
+    for (const [page, key] of CLAIMS_NO_OUTCOME) {
+      const line = tableOf(page, locale)[key];
+      expect(typeof line, `${page}.${key}`).toBe("string");
+      expect(line as string, `${page}.${key}`).not.toMatch(SAYS_NOTHING_HAPPENED[locale]);
+    }
+  });
+
+  it.each(ALL_LANGUAGES)("say of a failed Approve or Delete forever that it has not happened yet, in %s", (locale) => {
+    const NOT_YET: Record<LinkLocale, RegExp> = {
+      en: /hasn't been (sent|deleted) yet/,
+      th: /ยังไม่ถูก(ส่ง|ลบ)/,
+      ja: /まだ(送信|削除)されていません/,
+      ko: /아직 (전송|삭제)되지 않았습니다/,
+      zh: /尚未(发送|被删除)/,
+    };
+    expect(ownerStrings(locale).decisionFailed, `approve ${locale}`).toMatch(NOT_YET[locale]);
+    expect(deleteStrings(locale).decisionFailed, `delete ${locale}`).toMatch(NOT_YET[locale]);
+  });
+
+  it.each(ALL_LANGUAGES)("send a person with the wrong account to the address that received the invitation, in %s", (locale) => {
+    // Chinese once said "the address ${owner} sent the invitation from", which is the sender's, not the invited person's.
+    const RECEIVED: Record<LinkLocale, RegExp> = {
+      en: /sent the invite to/,
+      th: /ส่งคำเชิญถึง/,
+      ja: /招待が届いた/,
+      ko: /초대를 받은/,
+      zh: /请使用收到 SENTINELALPHA 邀请的邮箱/,
+    };
+    const hint = joinStrings(locale).wrongEmailHint("SENTINELALPHA");
+    expect(hint).toMatch(RECEIVED[locale]);
+    if (locale === "zh") expect(hint).not.toContain("发送邀请");
+  });
+});

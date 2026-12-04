@@ -256,15 +256,23 @@ describe("the owner's page", () => {
     ).toBeTruthy();
   });
 
-  it("explains an expired link", async () => {
+  it("explains an expired link, and claims nothing about what was sent through it", async () => {
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.reject(new ApiError(410, "link_expired")) }));
     expect(await screen.findByRole("heading", { name: "This link has expired" })).toBeTruthy();
-    expect(screen.getByText(/Links work for 24 hours/)).toBeTruthy();
+    // The API checks a link's expiry before it reads the request, so a request answered through this very link lands here a
+    // day later: the page can say that the answer stands, never that nothing was sent.
+    expect(screen.getByText(
+      "Links work for 24 hours, and this one has run out. If you answered before then, your answer stands. To answer now, ask the Manut AI team for a new link.",
+    )).toBeTruthy();
+    expect(screen.queryByText(/nothing/i)).toBeNull();
   });
 
-  it("explains a link that does not work", async () => {
+  it("explains a link that does not work, and claims nothing about what was sent through it", async () => {
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.reject(new ApiError(404, "link_invalid")) }));
     expect(await screen.findByRole("heading", { name: "This link does not work" })).toBeTruthy();
+    // A link taken back with the owner's LINE link answers like one that never existed, after it may have sent a reply.
+    expect(screen.getByText("It may be cut short or changed. Open it again from the LINE message.")).toBeTruthy();
+    expect(screen.queryByText(/nothing/i)).toBeNull();
   });
 
   it("offers Try again when the request cannot be loaded", async () => {
@@ -284,7 +292,10 @@ describe("the owner's page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Didn't send. Nothing went out. Try again.");
+    // The request still waits, but the answer may be on its way and a reply that goes out cannot be taken back, so the page
+    // says that the reply has not been sent yet, never that nothing went out.
+    expect(alert.textContent).toBe("Couldn't confirm your answer. The reply hasn't been sent yet. Try again.");
+    expect(alert.textContent).not.toMatch(/nothing/i);
     expect(getApproval).toHaveBeenCalledTimes(2);
     // The ask stays open, with Approve ready for the next press.
     expect(approveButton().hasAttribute("disabled")).toBe(false);

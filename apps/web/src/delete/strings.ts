@@ -43,9 +43,12 @@ export type DeleteStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
-  /// A Delete forever that did not go through, once the request was read again and still waits: nothing was removed.
+  /// A Delete forever that got no answer, once the request was read again and still waits. The words say "not yet" and
+  /// never "nothing was removed": the call may still be on its way, a deletion cannot be undone, and the page must not
+  /// tell the owner it did not happen. Pressing Delete forever again is safe, since the backend settles a decision once.
   decisionFailed: string;
-  /// The same for Keep it, which is not a deletion that failed but an answer that was not saved.
+  /// The same for Keep it, which is not a deletion that failed but an answer that was not saved. It may say that nothing
+  /// was removed however the call ends, because a Keep it never removes anything.
   keepFailed: string;
   decisionUnclear: string;
 
@@ -66,6 +69,9 @@ export type DeleteStrings = {
   linkExpiredTitle: string;
   linkExpiredBody: string;
   linkInvalidTitle: string;
+  /// A link that never worked, or one this backend holds no confirmation for. Nothing can have been deleted through
+  /// either, so these words may say so (the approval link's do not: a link taken back with the owner's LINE link answers
+  /// the same way after it sent a reply).
   linkInvalidBody: string;
   loadErrorTitle: string;
   loadErrorBody: string;
@@ -104,7 +110,7 @@ export const en: DeleteStrings = {
   whenToday: (clock) => `${clock} today`,
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
-  decisionFailed: "Couldn't delete. Nothing was removed. Try again.",
+  decisionFailed: "Couldn't confirm your answer. Your data hasn't been deleted yet. Try again.",
   keepFailed: "Couldn't save your answer. Nothing was removed. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 

@@ -60,7 +60,7 @@ export const zh: JoinStrings = {
   continueInBrowser: "在浏览器中继续",
 
   wrongEmailTitle: (shop) => `${shop} 的这份邀请发给了另一个邮箱地址`,
-  wrongEmailHint: (owner) => `请使用 ${owner} 发送邀请的邮箱登录，或向 ${owner} 索取新的邀请。`,
+  wrongEmailHint: (owner) => `请使用收到 ${owner} 邀请的邮箱登录，或向 ${owner} 索取新的邀请。`,
   wrongLineTitle: (shop) => `${shop} 的这份邀请发给了一个 LINE 账号`,
   wrongLineHint: (owner) => `Manut AI 暂时还不能用 LINE 登录。请让 ${owner} 改为邀请你的邮箱地址。`,
   switchAccount: "切换账号",

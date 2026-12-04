@@ -31,7 +31,7 @@ export const ja: DeleteStrings = {
   whenToday: (clock) => `今日 ${clock}`,
   whenTomorrow: (clock) => `明日 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
-  decisionFailed: "削除できませんでした。何も削除されていません。もう一度お試しください。",
+  decisionFailed: "回答を確認できませんでした。データはまだ削除されていません。もう一度お試しください。",
   keepFailed: "回答を保存できませんでした。何も削除されていません。もう一度お試しください。",
   decisionUnclear: "Manut AI に接続できず、回答を確認できませんでした。もう一度お試しください。",
 
