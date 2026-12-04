@@ -1,0 +1,409 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, ApiProvider, type PilotApi, type ReplyAction, type Shop, type Team } from "../src/api";
+import { OneShop } from "../src/ops/console/OneShop";
+import { routinesWords } from "../src/ops/words";
+import { reply, routine, routinesView, usage } from "./consoleFixtures";
+import { deferred, renderWithApi, stubApi } from "./helpers";
+
+const NOW = Date.parse("2026-12-04T07:00:00Z");
+const SHOP: Shop = { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true };
+const OFFLINE_NOTE = "Offline. Showing shops as of 14:02. Actions are off.";
+const PAUSED: Team = { paused: true, since: "2026-12-04T05:00:00.000Z", members: ["nam", "pim", "ton"] };
+
+/// One shop answering as a busy one would: a routine that failed, two replies waiting and one already sent (confirmed), and a
+/// month under half of its cap. Each read is a mock, so a test can see what was and was not asked for.
+function reads(overrides: Partial<PilotApi> = {}) {
+  return stubApi({
+    getRoutines: vi.fn(async () => routinesView("t1", { routines: [routine("a", "failed", "shop_unavailable"), routine("b", "done")] })),
+    getModelUsage: vi.fn(async () => usage("t1", 41250, 100000)),
+    listActions: vi.fn(async () => [
+      reply("proposed", "2026-12-04T05:00:00.000Z"),
+      reply("proposed", "2026-12-04T06:55:00.000Z"),
+      reply("confirmed", "2026-12-03T05:00:00.000Z"),
+    ]),
+    ...overrides,
+  });
+}
+
+type Props = Partial<Parameters<typeof OneShop>[0]>;
+
+/// Draws one shop as the Shops page does, at 14:00 Bangkok time on 4 December 2026, so a run's time says "08:00" and a reply's age is
+/// the same on every machine. `rerender` keeps the API in place.
+function show(api: PilotApi, props: Props = {}) {
+  vi.setSystemTime(NOW);
+  const onBack = vi.fn();
+  const onOpen = vi.fn();
+  const onRefused = vi.fn();
+  const base = { shop: SHOP, online: true, offlineNote: OFFLINE_NOTE, onBack, onOpen, onRefused };
+  const utils = renderWithApi(<OneShop {...base} {...props} />, api);
+  const rerender = (next: Props) =>
+    utils.rerender(
+      <ApiProvider value={{ api, mode: "live" }}>
+        <OneShop {...base} {...props} {...next} />
+      </ApiProvider>,
+    );
+  return { ...utils, onBack, onOpen, onRefused, rerender };
+}
+
+/// The words beside a fact's label: the answer after the term it belongs to.
+function fact(label: string): HTMLElement {
+  return screen.getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
+}
+
+async function settled() {
+  await waitFor(() => expect(fact("Approvals waiting").textContent).not.toBe("Loading"));
+}
+
+const OPEN_LABELS = [
+  "Messages for Baan Mali", "Drafts for Baan Mali", "Audit for Baan Mali", "Memory for Baan Mali", "People for Baan Mali",
+  "Model spend for Baan Mali", "Connections for Baan Mali", "Routines for Baan Mali",
+];
+
+function buttonNames(): (string | null)[] {
+  return screen.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent);
+}
+
+/// What a button is described by, read from the element its `aria-describedby` points to.
+function descriptionOf(button: HTMLElement): string | null {
+  const id = button.getAttribute("aria-describedby");
+  return id === null ? null : (document.getElementById(id)?.textContent ?? null);
+}
+
+function openAsk() {
+  fireEvent.click(screen.getByRole("button", { name: "Pause this shop's team…" }));
+  return screen.getByRole("dialog", { name: "Pause Baan Mali's team?" });
+}
+
+function type(ask: HTMLElement, reason: string) {
+  fireEvent.change(within(ask).getByRole("textbox", { name: "Reason" }), { target: { value: reason } });
+}
+
+describe("one shop's facts", () => {
+  it("says the team's state, what failed last and why, the approvals waiting by how long, and this month's spend", async () => {
+    show(reads());
+    expect(screen.getByRole("heading", { name: "Baan Mali" })).toBeTruthy();
+    await waitFor(() => expect(fact("Approvals waiting").textContent).toBe("2 · oldest 2 h"));
+    const team = fact("Team");
+    expect(team.querySelector(".tag")?.textContent).toBe("On");
+    expect(within(team).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam On", "Pim On", "Ton On"]);
+    expect(fact("Routine a").textContent).toBe("Failed 08:00 · The shop's record could not be read.");
+    // Only a failed run is listed: a routine that did well is not a fact about this shop's trouble.
+    expect(screen.queryByText("Routine b")).toBeNull();
+    expect(fact("Spend this month").textContent).toBe("฿412.50 of ฿1,000.00 Under half of the cap");
+    // The state beside the name is the one the table gives.
+    expect(screen.getByText("1 failed")).toBeTruthy();
+  });
+
+  it("says no failed runs and no approvals waiting when there are none, and the shop is OK", async () => {
+    show(reads({
+      getRoutines: vi.fn(async () => routinesView("t1", { routines: [routine("b", "done")] })),
+      listActions: vi.fn(async () => [reply("confirmed", "2026-12-03T05:00:00.000Z")]),
+    }));
+    await waitFor(() => expect(fact("Approvals waiting").textContent).toBe("None waiting."));
+    expect(fact("Last failed runs").textContent).toBe("No failed runs.");
+    expect(screen.getByText("OK")).toBeTruthy();
+  });
+
+  it("lists every failed run, each with its routine's name, not only the first", async () => {
+    show(reads({
+      getRoutines: vi.fn(async () => routinesView("t1", { routines: [routine("a", "failed", "shop_unavailable"), routine("c", "failed")] })),
+    }));
+    await waitFor(() => expect(screen.getByText("2 failed")).toBeTruthy());
+    expect(fact("Routine a").textContent).toContain("Failed 08:00");
+    expect(fact("Routine c").textContent).toContain("Failed 08:00");
+  });
+
+  it("says Paused with when, and each member as paused, for a team that is", async () => {
+    show(reads({ getRoutines: vi.fn(async () => routinesView("t1", { team: PAUSED })) }));
+    await waitFor(() => expect(fact("Team").textContent).toContain("since 12:00"));
+    const team = fact("Team");
+    expect(team.querySelector(".tag")?.textContent).toBe("Paused");
+    expect(within(team).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam Paused", "Pim Paused", "Ton Paused"]);
+  });
+
+  it("says a member the shop turned off is off, even when the team is on", async () => {
+    show(reads({ getRoutines: vi.fn(async () => routinesView("t1", { team: { paused: false, since: null, members: ["nam", "ton"] } })) }));
+    await settled();
+    expect(within(fact("Team")).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam On", "Pim Off", "Ton On"]);
+  });
+
+  it("reads no message, no audit and no memory, and draws no reply's words and no owner's name", async () => {
+    const listMessages = vi.fn();
+    const listAudit = vi.fn();
+    const getMemory = vi.fn();
+    const { container } = show(reads({ listMessages, listAudit, getMemory }));
+    await settled();
+    expect(listMessages).not.toHaveBeenCalled();
+    expect(listAudit).not.toHaveBeenCalled();
+    expect(getMemory).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("ขออภัย");
+    expect(container.textContent).not.toContain("Fon");
+  });
+});
+
+describe("one shop's states", () => {
+  it("shows a bar and the word Loading for a fact still being read, and Could not be read for one that failed, without hiding the rest", async () => {
+    const slow = deferred<ReplyAction[]>();
+    show(reads({
+      listActions: vi.fn(() => slow.promise),
+      getModelUsage: vi.fn(async () => {
+        throw new ApiError(503, "meter_unavailable");
+      }),
+    }));
+    await waitFor(() => expect(fact("Team").querySelector(".tag")?.textContent).toBe("On"));
+    expect(fact("Approvals waiting").textContent).toBe("Loading");
+    await waitFor(() => expect(fact("Spend this month").textContent).toBe("Could not be read"));
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn't read all of this shop. Nothing was changed.");
+    slow.resolve([]);
+    await waitFor(() => expect(fact("Approvals waiting").textContent).toBe("None waiting."));
+  });
+
+  it("says Checking… beside the name, and never OK, when the routines could not be read", async () => {
+    show(reads({
+      getRoutines: vi.fn(async () => {
+        throw new ApiError(503, "routines_unavailable");
+      }),
+    }));
+    await waitFor(() => expect(fact("Team").textContent).toBe("Could not be read"));
+    expect(fact("Last failed runs").textContent).toBe("Could not be read");
+    expect(screen.getByText("Checking…")).toBeTruthy();
+    expect(screen.queryByText("OK")).toBeNull();
+  });
+
+  it("reads all of it again on Try again, and the banner goes when it comes through", async () => {
+    let down = true;
+    const api = reads({
+      getModelUsage: vi.fn(async () => {
+        if (down) throw new ApiError(503, "meter_unavailable");
+        return usage("t1", 41250, 100000);
+      }),
+    });
+    show(api);
+    const alert = await screen.findByRole("alert");
+    down = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(fact("Spend this month").textContent).toContain("฿412.50"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.getRoutines).toHaveBeenCalledTimes(2);
+    expect(api.listActions).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells the console when the API refuses the key, and draws no banner of its own", async () => {
+    const { onRefused } = show(reads({
+      getRoutines: vi.fn(async () => {
+        throw new ApiError(403, "forbidden");
+      }),
+    }));
+    await waitFor(() => expect(onRefused).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("is frozen while offline: the note says so, and Refresh and Try again are off", async () => {
+    show(reads({
+      getModelUsage: vi.fn(async () => {
+        throw new ApiError(0, "network");
+      }),
+    }), { online: false });
+    expect((await screen.findByText(OFFLINE_NOTE)).closest("[role='status']")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled")).toBe(true);
+    expect(within(await screen.findByRole("alert")).getByRole("button", { name: "Try again" }).hasAttribute("disabled")).toBe(true);
+  });
+});
+
+describe("moving around from one shop", () => {
+  it("starts with focus on the shop's name, so a screen reader is told where it is", () => {
+    show(reads());
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Baan Mali" }));
+  });
+
+  it("goes back to the table on All shops", () => {
+    const { onBack } = show(reads());
+    fireEvent.click(screen.getByRole("button", { name: "All shops" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads all of it again on Refresh", async () => {
+    const api = reads();
+    show(api);
+    await settled();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.getRoutines).toHaveBeenCalledTimes(2));
+    expect(api.getModelUsage).toHaveBeenCalledTimes(2);
+    expect(api.listActions).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens each of the console's other pages for this shop, in order, each named with the shop", async () => {
+    const { onOpen } = show(reads());
+    await settled();
+    const links = within(screen.getByRole("group", { name: "Open" })).getAllByRole("button");
+    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(OPEN_LABELS);
+    fireEvent.click(screen.getByRole("button", { name: "Audit for Baan Mali" }));
+    fireEvent.click(screen.getByRole("button", { name: "Routines for Baan Mali" }));
+    expect(onOpen.mock.calls).toEqual([["audit"], ["routines"]]);
+  });
+});
+
+describe("pausing a shop's team", () => {
+  it("is the only thing an operator may do here: no button to approve, send, post or spend", async () => {
+    show(reads());
+    await settled();
+    expect(buttonNames()).toEqual(["All shops", "Refresh", ...OPEN_LABELS, "Pause this shop's team…"]);
+  });
+
+  it("asks first: it names the shop, needs a reason in words, starts on Cancel, and says why Pause is off", async () => {
+    show(reads({ pauseTeam: vi.fn() }));
+    await settled();
+    const ask = openAsk();
+    expect(document.activeElement).toBe(within(ask).getByRole("button", { name: "Cancel" }));
+    const pause = within(ask).getByRole("button", { name: "Pause" });
+    expect(pause.hasAttribute("disabled")).toBe(true);
+    expect(descriptionOf(pause)).toBe("Write a reason first.");
+    // Spaces are not a reason.
+    type(ask, "   ");
+    expect(pause.hasAttribute("disabled")).toBe(true);
+    type(ask, "Owner asked us to stop");
+    expect(pause.hasAttribute("disabled")).toBe(false);
+    expect(pause.getAttribute("aria-describedby")).toBeNull();
+    // The help under the field says honestly where the reason goes.
+    expect(within(ask).getByText(/the API does not send it to the owner, so tell them yourself/)).toBeTruthy();
+  });
+
+  it("closes on Cancel and on Escape without pausing, and gives focus back to the button that opened it", async () => {
+    const pauseTeam = vi.fn();
+    show(reads({ pauseTeam }));
+    await settled();
+    let ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const opener = screen.getByRole("button", { name: "Pause this shop's team…" });
+    expect(document.activeElement).toBe(opener);
+
+    ask = openAsk();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pause this shop's team…" }));
+    expect(pauseTeam).not.toHaveBeenCalled();
+  });
+
+  it("pauses once with the shop alone, shows the reason back, and says the owner has not been told", async () => {
+    let paused = false;
+    const pauseTeam = vi.fn(async (_input: { tenant: string }) => {
+      paused = true;
+      return PAUSED;
+    });
+    const api = reads({
+      pauseTeam,
+      getRoutines: vi.fn(async () => routinesView("t1", { team: paused ? PAUSED : { paused: false, since: null, members: ["nam", "pim", "ton"] } })),
+    });
+    show(api);
+    await settled();
+    const ask = openAsk();
+    type(ask, "  Owner asked us to stop  ");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+
+    const done = await screen.findByRole("status");
+    expect(pauseTeam).toHaveBeenCalledTimes(1);
+    // What goes to the API is the shop and nothing else: the reason stays on this page, and the words say so.
+    expect(pauseTeam.mock.calls[0]![0]).toEqual({ tenant: "t1" });
+    expect(Object.keys(pauseTeam.mock.calls[0]![0])).toEqual(["tenant"]);
+    expect(within(done).getAllByText(/./).map((line) => line.textContent)).toEqual([
+      "Paused Baan Mali's team. Nothing new starts until it is resumed.",
+      "Your reason: “Owner asked us to stop”",
+      "The owner has not been told. Tell them yourself.",
+      "To resume, use Resume on the Routines page.",
+    ]);
+    expect(document.activeElement).toBe(done);
+    // The ask and the button that opened it are gone, and the shop is read again: it now says Paused.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pause this shop's team…" })).toBeNull();
+    await waitFor(() => expect(screen.getByText("Paused", { selector: ".top .tag" })).toBeTruthy());
+    expect(api.getRoutines).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds still while it pauses: Pausing…, nothing to click twice, Escape and Cancel off", async () => {
+    const slow = deferred<Team>();
+    const pauseTeam = vi.fn(() => slow.promise);
+    show(reads({ pauseTeam }));
+    await settled();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    const busy = within(ask).getByRole("button", { name: "Pausing…" });
+    expect(busy.hasAttribute("disabled")).toBe(true);
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    expect(within(ask).getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(true);
+    expect(within(ask).getByRole("textbox", { name: "Reason" }).hasAttribute("disabled")).toBe(true);
+    // Enter in the field and Escape do nothing while it is on its way.
+    fireEvent.submit(ask.querySelector("form")!);
+    fireEvent.keyDown(ask, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(pauseTeam).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      slow.resolve(PAUSED);
+    });
+    expect(await screen.findByRole("status")).toBeTruthy();
+  });
+
+  it("says what went wrong in the routines page's words, keeps the reason typed, and can be tried again", async () => {
+    const pauseTeam = vi
+      .fn<(input: { tenant: string }) => Promise<Team>>()
+      .mockRejectedValueOnce(new ApiError(503, "routines_unavailable"))
+      .mockResolvedValueOnce(PAUSED);
+    show(reads({ pauseTeam }));
+    await settled();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    expect((await within(ask).findByRole("alert")).textContent).toBe(routinesWords.changeUnavailable);
+    expect((within(ask).getByRole("textbox", { name: "Reason" }) as HTMLInputElement).value).toBe("Owner asked us to stop");
+    expect(within(ask).getByRole("button", { name: "Pause" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    expect(await screen.findByRole("status")).toBeTruthy();
+    expect(pauseTeam).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells the console when the API refuses the key during a pause, and shows no error of its own", async () => {
+    const pauseTeam = vi.fn(async (_input: { tenant: string }): Promise<Team> => {
+      throw new ApiError(403, "forbidden");
+    });
+    const { onRefused } = show(reads({ pauseTeam }));
+    await settled();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(onRefused).toHaveBeenCalled());
+    expect(within(ask).queryByRole("alert")).toBeNull();
+  });
+
+  it("says a team that is already paused is, offers no pause, and says where to resume it", async () => {
+    show(reads({ getRoutines: vi.fn(async () => routinesView("t1", { team: PAUSED })) }));
+    await waitFor(() => expect(screen.getByText("This shop's team is already paused.")).toBeTruthy());
+    expect(screen.getByText("To resume, use Resume on the Routines page.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pause this shop's team…" })).toBeNull();
+    expect(screen.getByText("Paused", { selector: ".top .tag" })).toBeTruthy();
+  });
+
+  it("is switched off while offline, with the reason said to a screen reader", async () => {
+    show(reads(), { online: false });
+    await settled();
+    const button = screen.getByRole("button", { name: "Pause this shop's team…" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(descriptionOf(button)).toBe("Actions are off while you are offline.");
+  });
+
+  it("goes off if the browser goes offline with the ask open, however much was typed", async () => {
+    const pauseTeam = vi.fn();
+    const { rerender } = show(reads({ pauseTeam }));
+    await settled();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    rerender({ online: false });
+    const pause = within(ask).getByRole("button", { name: "Pause" });
+    expect(pause.hasAttribute("disabled")).toBe(true);
+    expect(descriptionOf(pause)).toBe("Actions are off while you are offline.");
+    fireEvent.submit(ask.querySelector("form")!);
+    expect(pauseTeam).not.toHaveBeenCalled();
+  });
+});
