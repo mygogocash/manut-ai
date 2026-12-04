@@ -655,6 +655,11 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
   "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,
   "subscription_payment.refused": (entry) => `refused a payment${amountOf(entry)} that Stripe reported`,
+  // The owner's standing allowance for night order-status replies (item 237j): turned on and off by the owner, and each
+  // reply it sent without asking. The reply's text is on its action, which the entry names, never in the log.
+  "allowance.granted": () => "let a routine's night replies about order status go out without asking",
+  "allowance.revoked": () => "turned off a routine's night replies without asking",
+  "reply.allowed": () => "sent a night reply about an order's status under the owner's allowance",
 };
 
 /// " in November 2026" for an entry about a month of the model meter, or nothing for one that names none.
@@ -935,6 +940,8 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["threadId", "chat thread"],
   // A Stripe payment link, by Stripe's id for it (`cs_…`), which is not the link itself.
   ["checkoutId", "Stripe checkout"],
+  // The owner's standing allowance for night order-status replies, by its id (`alw-…`).
+  ["allowanceId", "allowance"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {

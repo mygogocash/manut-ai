@@ -1,0 +1,287 @@
+import { allowanceIdOf } from "@manut/approval-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Env } from "../src/index";
+import { orderStatusClaim } from "../src/night-replies";
+import { runRoutineOccurrence, type RoutineView } from "../src/routines";
+import { tenantCall } from "../src/tenant-data";
+import { tenantSession } from "./authenticated-fixtures";
+import {
+  admin,
+  asSession,
+  auditEntries,
+  bindings,
+  CUSTOMER,
+  joinHelper,
+  setFlags,
+  setupShop,
+  shopConsents,
+  storedRequest,
+  stubLine,
+  taskStub,
+  type Shop,
+} from "./people-fixtures";
+
+// Item 237j: the owner's standing allowance for night order-status replies, end to end in workerd. The owner turns it on
+// and off from their own session with exact bodies (a helper and an operator cannot), each change in the audit log; a night
+// routine's reply opens the ordinary reply request and only then asks approval-core's `settleByAllowance`, which settles
+// and sends a covered reply and leaves anything else waiting for the owner. LINE is a stub on the global fetch, so the
+// tests count every push: none may happen without the owner's press or the allowance settling the reply.
+
+const flowEnv = { ...bindings, MODEL_PROVIDER: "stand-in" } as Env & { MODEL_PROVIDER: string };
+const DAY = 24 * 60 * 60 * 1000;
+const ON = async () => ({ officeCloud: true, officeRoutines: true, officeExternalWrites: true });
+
+let line: ReturnType<typeof stubLine>;
+
+beforeEach(async () => {
+  expect((await setFlags({ officeInbound: true, officeCloud: true, officeExternalWrites: true })).status).toBe(200);
+  line = stubLine((impl) => vi.spyOn(globalThis, "fetch").mockImplementation(impl));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/// "HH:MM" on Bangkok's wall clock `minutes` from `ms`.
+function bangkok(ms: number, minutes: number): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit",
+    hourCycle: "h23" }).format(new Date(ms + minutes * 60_000));
+}
+
+/// A night window (crossing midnight) that holds `ms`, or one that holds all but the few minutes around it.
+function windowAround(ms: number, holds: boolean): { kind: "window"; from: string; to: string } {
+  let [from, to] = holds ? [bangkok(ms, -1), bangkok(ms, -2)] : [bangkok(ms, 2), bangkok(ms, -2)];
+  // Near midnight the two may not cross it; a window a little wider then does.
+  if (from <= to) [from, to] = holds ? ["23:59", "23:58"] : ["23:59", "00:00"];
+  return { kind: "window", from, to };
+}
+
+async function nightShop(): Promise<{ shop: Shop; owner: { authorization: string } }> {
+  const shop = await setupShop(`Night shop ${crypto.randomUUID().slice(0, 8)}`);
+  await shopConsents(shop.tenant);
+  return { shop, owner: await tenantSession(shop.tenant) };
+}
+
+async function replyRoutine(owner: { authorization: string }, trigger: Record<string, unknown>): Promise<RoutineView> {
+  const made = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+    { name: "Answer order questions", action: "reply", trigger });
+  expect(made.status, JSON.stringify(made.body)).toBe(200);
+  return made.body.routine;
+}
+
+const grant = (headers: { authorization: string }, routineId: string, body?: Record<string, unknown>) =>
+  asSession<{ routine: RoutineView; error?: string }>(headers, "POST", "/v1/routines/allowance",
+    body ?? { routineId, scope: "order_status_reply" });
+const revoke = (headers: { authorization: string }, routineId: string) =>
+  asSession<{ routine: RoutineView; error?: string }>(headers, "POST", "/v1/routines/allowance/revoke", { routineId });
+
+/// A customer's message, stored as the LINE webhook stores one; answers its id.
+async function customerWrites(shop: Shop, text: string): Promise<string> {
+  const written = await tenantCall(bindings, shop.tenant, "/pilot/messages", { method: "POST",
+    headers: { "content-type": "application/json", "x-pilot": "1" },
+    body: JSON.stringify({ tenant: shop.tenant, connectionId: shop.connectionId,
+      events: [{ webhookEventId: crypto.randomUUID(), lineUserId: CUSTOMER, text }] }) });
+  expect(written.status).toBe(200);
+  const listed = await admin<{ messages: { id: string; text: string }[] }>("GET",
+    `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
+  return listed.body.messages.find((message) => message.text === text)!.id;
+}
+
+async function orderPaid(shop: Shop, orderRef: string): Promise<void> {
+  expect((await admin("POST", "/v1/admin/pilot/payments", { tenant: shop.tenant, orderRef, amountSatang: 45_000,
+    promptPayId: "0812345678" })).status).toBe(200);
+}
+
+type ReplyRow = { taskId: string; actionId: string; state: string; replyText: string };
+
+async function replies(shop: Shop): Promise<ReplyRow[]> {
+  const listed = await admin<{ actions: ReplyRow[] }>("GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`);
+  expect(listed.status).toBe(200);
+  return listed.body.actions;
+}
+
+/// Runs the routine as its clock would, four days on, when the shop's LINE connection is past its three days of practice.
+async function runLater(shop: Shop, routineId: string): Promise<void> {
+  const later = Date.now() + 4 * DAY;
+  vi.spyOn(Date, "now").mockReturnValue(later);
+  const outcome = await runRoutineOccurrence(flowEnv, { tenant: shop.tenant, routineId, instant: later, late: false },
+    { flags: ON });
+  expect(outcome).toMatchObject({ status: "done" });
+}
+
+describe("the owner turns night replies on and off", () => {
+  it("is off for every routine until the owner turns it on, and the switch is offered only on a night reply routine", async () => {
+    const { owner } = await nightShop();
+    const night = await replyRoutine(owner, { kind: "window", from: "21:00", to: "08:00" });
+    const day = await replyRoutine(owner, { kind: "window", from: "09:00", to: "17:00" });
+    expect(night).toMatchObject({ allowance: null, allowable: true, asksFirst: true });
+    expect(day).toMatchObject({ allowance: null, allowable: false });
+    expect((await grant(owner, day.id)).body).toEqual({ error: "not_a_night_window" });
+    const brief = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } });
+    expect(brief.body.routine.allowable).toBe(false);
+    const refused = await grant(owner, brief.body.routine.id);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toEqual({ error: "not_a_reply_routine" });
+  });
+
+  it("takes exactly the body that names the scope, logs each change, and turns off at once", async () => {
+    const { shop, owner } = await nightShop();
+    const routine = await replyRoutine(owner, { kind: "window", from: "21:00", to: "08:00" });
+    for (const body of [{ routineId: routine.id }, { routineId: routine.id, scope: "anything" },
+      { routineId: routine.id, scope: "order_status_reply", from: "00:00" }]) {
+      expect((await grant(owner, routine.id, body)).body, JSON.stringify(body)).toEqual({ error: "invalid_request" });
+    }
+    const on = await grant(owner, routine.id);
+    expect(on.status).toBe(200);
+    expect(on.body.routine.allowance).toMatchObject({ scope: "order_status_reply", from: "21:00", to: "08:00",
+      timeZone: "Asia/Bangkok" });
+    const id = on.body.routine.allowance!.id;
+    // A second press changes nothing and logs nothing.
+    expect((await grant(owner, routine.id)).body.routine.allowance?.id).toBe(id);
+    const listed = await asSession<{ routines: RoutineView[] }>(owner, "GET", "/v1/routines");
+    expect(listed.body.routines[0]!.allowance?.id).toBe(id);
+    expect((await asSession(owner, "POST", "/v1/routines/allowance/revoke", { routineId: routine.id, extra: 1 })).body)
+      .toEqual({ error: "invalid_request" });
+    const off = await revoke(owner, routine.id);
+    expect(off.status).toBe(200);
+    expect(off.body.routine.allowance).toBeNull();
+    expect((await revoke(owner, routine.id)).body.routine.allowance).toBeNull();
+    const log = (await auditEntries(shop.tenant)).filter((entry) => entry.action.startsWith("allowance."));
+    expect(log.map((entry) => [entry.action, entry.subject])).toEqual([
+      ["allowance.revoked", { routineId: routine.id, allowanceId: id }],
+      ["allowance.granted", { routineId: routine.id, allowanceId: id }],
+    ]);
+    expect(log[1]!.actor).toMatchObject({ kind: "owner" });
+  });
+
+  it("refuses a helper, and no operator route turns it on", async () => {
+    const { shop, owner } = await nightShop();
+    const routine = await replyRoutine(owner, { kind: "window", from: "21:00", to: "08:00" });
+    const helper = await joinHelper(shop);
+    const refused = await grant(helper.headers, routine.id);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toEqual({ error: "owner_only" });
+    expect((await revoke(helper.headers, routine.id)).status).toBe(403);
+    const operator = await admin("POST", "/v1/admin/routines/allowance",
+      { tenant: shop.tenant, routineId: routine.id, scope: "order_status_reply" });
+    expect(operator.status).not.toBe(200);
+    const listed = await asSession<{ routines: RoutineView[] }>(owner, "GET", "/v1/routines");
+    expect(listed.body.routines[0]!.allowance).toBeNull();
+    expect((await auditEntries(shop.tenant)).some((entry) => entry.action === "allowance.granted")).toBe(false);
+  });
+});
+
+describe("a night reply under the allowance", () => {
+  it("opens the ordinary request, which the allowance settles, and sends the exact reply once", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-1042");
+    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    const allowanceId = (await grant(owner, routine.id)).body.routine.allowance!.id;
+    const messageId = await customerWrites(shop, "Where is my order ORD-1042?");
+    await runLater(shop, routine.id);
+
+    const [reply] = await replies(shop);
+    expect(reply).toMatchObject({ state: "confirmed" });
+    expect(line.pushes()).toBe(1);
+    const { record, action } = await storedRequest(shop.tenant, reply!.taskId, reply!.actionId);
+    // Settled once, by the allowance, as the owner who granted it, with the exact text in the record.
+    expect(record.status).toBe("decided");
+    if (record.status !== "decided") return;
+    expect(allowanceIdOf(record.decision.decidedBy)).toBe(allowanceId);
+    expect(record.decision.role).toBe("owner");
+    expect(record.request.detail).toMatchObject({ text: reply!.replyText, routineId: routine.id, topic: "order_status",
+      orderId: "ORD-1042", orderFound: true });
+    expect(action.claim).toEqual({ routineId: routine.id, topic: "order_status", orderId: "ORD-1042", orderFound: true });
+    const log = await auditEntries(shop.tenant);
+    expect(log.find((entry) => entry.action === "reply.allowed")).toMatchObject({ actor: { kind: "system" },
+      subject: { routineId: routine.id, allowanceId, actionId: reply!.actionId, messageId }, outcome: "approved" });
+  });
+
+  it("sends nothing once the owner turned it off: the reply stays a draft, as before", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-2001");
+    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    await grant(owner, routine.id);
+    await revoke(owner, routine.id);
+    await customerWrites(shop, "Where is my order ORD-2001?");
+    await runLater(shop, routine.id);
+    expect(await replies(shop)).toEqual([]);
+    expect(line.pushes()).toBe(0);
+  });
+
+  it("asks the owner for a reply over the rules: the request stays open and nothing is sent", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-3003");
+    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    await grant(owner, routine.id);
+    // A reply longer than an order status is ever written.
+    await customerWrites(shop, `Where is my order ORD-3003? ${"It was for my mother's birthday party next week. ".repeat(9)}`);
+    await runLater(shop, routine.id);
+    const [reply] = await replies(shop);
+    expect(reply).toMatchObject({ state: "proposed" });
+    const { record } = await storedRequest(shop.tenant, reply!.taskId, reply!.actionId);
+    expect(record.status).toBe("pending");
+    expect(line.pushes()).toBe(0);
+  });
+
+  it("asks the owner outside the night window the owner agreed to", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-4004");
+    const routine = await replyRoutine(owner, windowAround(Date.now(), false));
+    await grant(owner, routine.id);
+    await customerWrites(shop, "Where is my order ORD-4004?");
+    await runLater(shop, routine.id);
+    const [reply] = await replies(shop);
+    expect(reply).toMatchObject({ state: "proposed" });
+    expect(line.pushes()).toBe(0);
+  });
+
+  it("opens nothing for a message that is not plainly an order status, nor in practice mode", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-5005");
+    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    await grant(owner, routine.id);
+    await customerWrites(shop, "Can I get a refund for ORD-5005? Where is it?");
+    await runLater(shop, routine.id);
+    expect(await replies(shop)).toEqual([]);
+    vi.restoreAllMocks();
+    line = stubLine((impl) => vi.spyOn(globalThis, "fetch").mockImplementation(impl));
+    // Today, inside the connection's three days of practice: a draft only, whatever the message.
+    await customerWrites(shop, "Where is my order ORD-5005?");
+    expect(await runRoutineOccurrence(flowEnv, { tenant: shop.tenant, routineId: routine.id, instant: Date.now(),
+      late: false }, { flags: ON })).toMatchObject({ status: "done" });
+    expect(await replies(shop)).toEqual([]);
+    expect(line.pushes()).toBe(0);
+  });
+
+  it("takes a claim and an allowance settle only from the routine runner", async () => {
+    const { shop } = await nightShop();
+    const task = taskStub(`night-task-${crypto.randomUUID()}`);
+    const claimed = await task.fetch(new Request("https://task/actions", { method: "POST",
+      headers: { "content-type": "application/json", "x-tenant": shop.tenant },
+      body: JSON.stringify({ claim: { routineId: "rt-x", topic: "order_status", orderId: "ORD-1", orderFound: true } }) }));
+    expect([400, 404]).toContain(claimed.status);
+    const settle = await task.fetch(new Request("https://task/requests/anything/allowance", { method: "POST",
+      headers: { "content-type": "application/json", "x-tenant": shop.tenant }, body: "{}" }));
+    expect(settle.status).toBe(403);
+  });
+});
+
+describe("the runner's order-status claim", () => {
+  const refs = ["ORD-1042", "A12", "77"];
+  it("claims one recorded order a customer asks the whereabouts of", () => {
+    expect(orderStatusClaim("Where is my order ORD-1042?", refs, "rt-1")).toEqual({ routineId: "rt-1",
+      topic: "order_status", orderId: "ORD-1042", orderFound: true });
+    expect(orderStatusClaim("ord-1042 ส่งยังคะ", refs, "rt-1")?.orderId).toBe("ORD-1042");
+    expect(orderStatusClaim("A12ถึงไหนแล้ว", refs, "rt-1")?.orderId).toBe("A12");
+  });
+  it("claims nothing for money, two orders, an order the shop does not know, or no question of where", () => {
+    expect(orderStatusClaim("Refund ORD-1042 please, where is it", refs, "rt-1")).toBeNull();
+    expect(orderStatusClaim("Where are ORD-1042 and A12?", refs, "rt-1")).toBeNull();
+    expect(orderStatusClaim("Where is ORD-9999?", refs, "rt-1")).toBeNull();
+    expect(orderStatusClaim("Where is A123?", refs, "rt-1")).toBeNull();
+    expect(orderStatusClaim("Where is order 77?", refs, "rt-1")).toBeNull();
+    expect(orderStatusClaim("Thanks for ORD-1042!", refs, "rt-1")).toBeNull();
+  });
+});
