@@ -484,3 +484,12 @@
   border-top: 1px solid var(--line);
   padding-top: 8px;
 }
+/* The owner's line (item 251c) is words, not a button: nothing in it answers a click or a hover. */
+.act-h[data-owner],
+.act-h[data-owner]:not(:disabled) {
+  cursor: default;
+}
+.act-h[data-owner]:not(:disabled):hover .act-tick,
+.act-h[data-owner]:not(:disabled):hover .act-sum {
+  color: inherit;
+}

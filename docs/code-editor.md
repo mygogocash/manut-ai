@@ -4242,3 +4242,21 @@ was, with one new line, and a switch changes what is drawn and nothing that is a
   `windows/startMain.test.ts` (the window, and the read at start), and `e2e/lane-owner.spec.ts`: both views of a lane in a browser, a
   switch with an ask waiting, the window following the choice, every way into the pane absent in the owner's view, and pictures of both
   views, dark and light, with `MANUT_SHOTS=<dir>`. Each guard was removed once and a test failed, and the code was put back after each.
+
+### Row 251c, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251c-kit-note.md`. It stacks on row 251b.
+
+- **Kit's note.** In a lane's owner's view a turn's line (`chat/activity/Activity.slot.tsx`) is words and nothing to open: no button, no
+  commands, no file diffs, no thinking, no todo list and no subagent card. It says what the turn did in today's words ("Worked for 2m 41s
+  · 6 steps", stopped, ended, "Failed after ... · reason"), from `chat/activity/turnLine.ts`, which row 250 changes to "Edited 3 files and
+  ran 14 tests" in one place. The turn's last answer is the bubble under it, as in both views. A turn that is working keeps its ticker, and
+  one that waits on an ask keeps its amber dot. Only a lane has an owner's view: Buddy's chat and every other chat are as they were.
+- **Every ask is its card, whole.** The cards' files do not read the view, so a card is the same in both, and approvals settle as ever.
+- **The box.** `boxChips(view, lane)` (`code/ownerLane.tsx`) says which chips a lane's box draws. The owner's view drops the agent's chip,
+  the model with its effort and the agent's own modes. It keeps Add files, the microphone, Send and Rewind, and the approval button says
+  Kit's dial as its level's words ("Asks every time", "Edits alone"), with the dial in its menu.
+- **Left.** The lane's own window still draws its snapshot as 251b made it.
+- **Tests.** `chat/activity/kitNote.test.tsx` (a turn with steps, a diff, thinking and a plan drawn in both views, a failed and a stopped
+  turn, a turn waiting on an ask, the card's bytes the same in both views, a chat that is not a lane) and `code/kitBox.test.tsx` (the
+  chips of each view, and the box reading them).
