@@ -3042,6 +3042,11 @@ email's). `template` is `handmade`, `fashion`, `food` or `null` for none. While 
   before anything is written. A make already on its way, finished by asking again, was counted when it began; a make that
   fails still counts, since the cap bounds what can be asked for in a day; an operator's make never counts. The first make
   of a new Bangkok day counts from zero.
+- **At most 3 made in a day from one source** (item 305). The same transaction counts each new make against its source
+  group (an IPv4 address or an IPv6 /64), kept only as an HMAC tag under `APPROVAL_LINK_SECRET` in its own domain
+  (`macMakeSource` in `approval-link.ts`), never the address, and refuses a fourth that Bangkok day with 429
+  `{ error: "too_many_from_here", retryAfter }` and `retry-after`, before anything is written. Without a usable secret or
+  a readable source, nothing is made (503 `shop_unavailable`).
 - **Its team waits until an operator counts it in** (`apps/api/src/shop-waits.ts`). Until an operator adds the shop to
   the pilot gate's cohort (the console's Count it, `POST /v1/admin/pilot/gate/cohort` with `counted: true`, which sets
   `addedToCohortAt`), the model gateway refuses its every call with 403 `not_counted_in` before anything is held or sent
@@ -3051,6 +3056,20 @@ email's). `template` is `handmade`, `fashion`, `food` or `null` for none. While 
   shop in `GET /v1/shops`, until it is counted in. Leaving it out again holds its team again.
 - **The pilot gate** lists a self-serve shop and leaves it out of the cohort unless an operator adds it ("The pilot gate",
   above).
+
+### Your first workspace
+
+Item 305 (`firstShopRoute` in `apps/api/src/self-serve.ts`; `docs/decisions/305-self-serve-signup.md`). Signing in by email
+should land a person in a workspace of their own with no operator and no link code, so the app asks for one right after a
+sign-in finds the person in none. **`POST /v1/shops/first`** with exactly `{ name, ownerName }` and the person's own
+signed-in session is `POST /v1/shops/new` with no template (`template: null`) and one more rule: a person already in a
+workspace on the console's list, as owner or helper, or with a make of their own still counting, is refused 409
+`{ error: "has_workspace" }` and nothing is made. The rule is decided in the AuthObject transaction that takes the slot,
+so two devices signing in at once make one workspace: the second either finds the first's make and finishes that same
+workspace (same names) or is refused `has_workspace`. Every other answer, limit and switch is `/new`'s, above: off while
+`SELF_SERVE_SHOPS` is not `"on"` (403 `sign_ups_closed`), `SELF_SERVE_SHOP_LIMITER` per minute, 3 per account, 3 a day per
+source, 20 a day in all, a self-serve workspace left out of the pilot gate's cohort, and its team waiting until an
+operator counts it in. Link codes still join a person to someone else's workspace.
 
 ### A make that stops part way
 

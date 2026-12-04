@@ -314,7 +314,8 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // Making a shop of one's own wakes AUTH to read the session and then makes a shop, so every try counts, any method, before
   // anything is read; but only while sign-ups are open: while they are closed the route answers sign_ups_closed and
   // touches nothing at all (self-serve.ts).
-  else if (pathname === "/v1/shops/new" && signUpsOpen(env)) binding = env.SELF_SERVE_SHOP_LIMITER;
+  // The first workspace signing in makes (self-serve.ts, `firstShopRoute`) is the same make, counted the same way.
+  else if ((pathname === "/v1/shops/new" || pathname === "/v1/shops/first") && signUpsOpen(env)) binding = env.SELF_SERVE_SHOP_LIMITER;
   // Relay upgrades count per source group like everything above, so rotating addresses inside one prefix gains nothing
   // (RT-1). Any method counts.
   else if (relay) binding = relay.role === "socket" ? env.RELAY_HOST_LIMITER : env.RELAY_PHONE_LIMITER;
