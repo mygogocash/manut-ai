@@ -160,6 +160,9 @@ pub struct Gate {
     /// `None` until the shell has read or written the keychain's record; every request is refused until then.
     grants: Option<HashMap<String, Grant>>,
     graces: HashMap<(String, String), Instant>,
+    /// Counts every change of what the phones hold (a level, a permission, a phone gone) and every reset. A renewal
+    /// carries the count read before its act, so an act that began under a grant since changed renews nothing.
+    epoch: u64,
 }
 
 impl Gate {
@@ -173,6 +176,9 @@ impl Gate {
         let grants: HashMap<String, Grant> =
             doc.devices.iter().map(|d| (d.id.clone(), Grant { level: d.level, terminal: d.terminal, manage: d.manage })).collect();
         self.graces.retain(|(device, _), _| grants.get(device).is_some_and(|g| g.level == Level::Work));
+        if self.grants.as_ref() != Some(&grants) {
+            self.epoch += 1;
+        }
         self.grants = Some(grants);
     }
 
@@ -180,6 +186,12 @@ impl Gate {
     pub fn learn_none(&mut self) {
         self.grants = Some(HashMap::new());
         self.graces.clear();
+        self.epoch += 1;
+    }
+
+    /// The count a renewal must carry to be taken.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     /// Whether the request may go on, and the passkey it needs; otherwise the page's word for the refusal.
@@ -204,9 +216,11 @@ impl Gate {
             .is_some_and(|last| now.checked_duration_since(*last).is_some_and(|gone| gone < WORK_IDLE))
     }
 
-    /// Starts or renews this channel's grace, only for a phone kept at Work.
-    pub fn renew(&mut self, device: &str, session: &str, now: Instant) -> bool {
-        if !self.grants.as_ref().and_then(|g| g.get(device)).is_some_and(|g| g.level == Level::Work) {
+    /// Starts or renews this channel's grace, only for a phone kept at Work and only when `epoch` is the count the act
+    /// began under: an act that finished after its phone was narrowed and restored must not skip the passkey.
+    pub fn renew(&mut self, device: &str, session: &str, epoch: u64, now: Instant) -> bool {
+        if epoch != self.epoch
+            || !self.grants.as_ref().and_then(|g| g.get(device)).is_some_and(|g| g.level == Level::Work) {
             return false;
         }
         let key = (device.to_owned(), session.to_owned());
@@ -228,6 +242,7 @@ impl Gate {
     /// is gone.
     pub fn reset(&mut self) {
         self.graces.clear();
+        self.epoch += 1;
     }
 }
 
@@ -272,8 +287,14 @@ pub fn remote_gate_grace(device: String, session: String) -> bool {
 
 /// Starts or renews this channel's grace after an act; false for a phone the shell does not hold at Work.
 #[tauri::command]
-pub fn remote_gate_renew(device: String, session: String) -> bool {
-    with(|g| g.renew(&device, &session, Instant::now()))
+pub fn remote_gate_renew(device: String, session: String, epoch: u64) -> bool {
+    with(|g| g.renew(&device, &session, epoch, Instant::now()))
+}
+
+/// The count a renewal must carry, read before the act it follows.
+#[tauri::command]
+pub fn remote_gate_epoch() -> u64 {
+    with(|g| g.epoch())
 }
 
 /// Ends this channel's grace with the channel.
@@ -404,7 +425,7 @@ mod tests {
         let mut g = gate_with(vec![device(A, Level::Work, false, false), device(B, Level::Answer, false, false)]);
         let t0 = Instant::now();
         assert!(!g.in_grace(A, "1", t0));
-        assert!(g.renew(A, "1", t0));
+        assert!(g.renew(A, "1", g.epoch(), t0));
         assert!(g.in_grace(A, "1", t0 + Duration::from_secs(60)));
         assert!(!g.in_grace(A, "2", t0 + Duration::from_secs(60)), "another channel of the same phone");
         assert!(g.in_grace(A, "1", t0 + WORK_IDLE - Duration::from_millis(1)));
@@ -413,7 +434,7 @@ mod tests {
         if let Some(before) = t0.checked_sub(Duration::from_secs(1)) {
             assert!(!g.in_grace(A, "1", before));
         }
-        assert!(!g.renew(B, "1", t0), "a phone at Answer has no Work grace");
+        assert!(!g.renew(B, "1", g.epoch(), t0), "a phone at Answer has no Work grace");
         assert!(!g.in_grace(B, "1", t0));
         g.end(A, "1");
         assert!(!g.in_grace(A, "1", t0 + Duration::from_secs(1)));
@@ -425,8 +446,8 @@ mod tests {
     fn narrowing_unpairing_and_the_switch_end_the_grace() {
         let mut g = gate_with(vec![device(A, Level::Work, false, false), device(B, Level::Work, false, false)]);
         let t0 = Instant::now();
-        g.renew(A, "1", t0);
-        g.renew(B, "1", t0);
+        g.renew(A, "1", g.epoch(), t0);
+        g.renew(B, "1", g.epoch(), t0);
         g.learn(&doc(vec![device(A, Level::Answer, false, false), device(B, Level::Work, false, false)]));
         g.learn(&doc(vec![device(A, Level::Work, false, false), device(B, Level::Work, false, false)]));
         assert!(!g.in_grace(A, "1", t0));
@@ -434,9 +455,29 @@ mod tests {
         g.learn(&doc(vec![device(A, Level::Work, false, false)]));
         assert!(!g.in_grace(B, "1", t0));
         assert_eq!(g.admit(B, "list", Form::Full), Err("unknown_device"));
-        g.renew(A, "1", t0);
+        g.renew(A, "1", g.epoch(), t0);
         g.reset();
         assert!(!g.in_grace(A, "1", t0));
+    }
+
+    /// An act that began before its phone was narrowed and restored carries an old count, so it renews nothing; a reset
+    /// does the same for every act in flight.
+    #[test]
+    fn a_renewal_from_before_a_grant_change_is_refused() {
+        let mut g = gate_with(vec![device(A, Level::Work, false, false)]);
+        let t0 = Instant::now();
+        let began = g.epoch();
+        g.learn(&doc(vec![device(A, Level::Answer, false, false)]));
+        g.learn(&doc(vec![device(A, Level::Work, false, false)]));
+        assert!(!g.renew(A, "1", began, t0));
+        assert!(!g.in_grace(A, "1", t0));
+        assert!(g.renew(A, "1", g.epoch(), t0));
+        // A record learned again with nothing changed leaves the count alone.
+        let same = g.epoch();
+        g.learn(&doc(vec![device(A, Level::Work, false, false)]));
+        assert_eq!(g.epoch(), same);
+        g.reset();
+        assert!(!g.renew(A, "1", same, t0));
     }
 
     /// The graces kept are bounded; past the bound the one renewed longest ago goes, which only asks again.
@@ -445,7 +486,7 @@ mod tests {
         let mut g = gate_with(vec![device(A, Level::Work, false, false)]);
         let t0 = Instant::now();
         for n in 0..GRACES_MAX + 3 {
-            g.renew(A, &n.to_string(), t0 + Duration::from_millis(n as u64));
+            g.renew(A, &n.to_string(), g.epoch(), t0 + Duration::from_millis(n as u64));
         }
         assert_eq!(g.graces.len(), GRACES_MAX);
         assert!(!g.in_grace(A, "0", t0 + Duration::from_secs(1)));

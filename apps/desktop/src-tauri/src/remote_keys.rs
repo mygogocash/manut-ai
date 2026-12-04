@@ -679,6 +679,15 @@ pub mod relay_key {
     }
 }
 
+/// Passes a keychain read through, and when it failed makes the shell's gate forget every phone first: an item that cannot
+/// be read must not leave the last grant it held in force (item 206). A later read that works teaches the gate again.
+pub fn forget_on_failure<T>(read: Result<T, &'static str>) -> Result<T, &'static str> {
+    if read.is_err() {
+        crate::remote_gate::learn(None);
+    }
+    read
+}
+
 #[cfg(target_os = "macos")]
 pub mod mac {
     use super::{b64url, host_id, is_relay_challenge, page_text, parse, relay_key, write_text, Doc, ACCOUNT};
@@ -695,7 +704,7 @@ pub mod mac {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // The shell's gate learns each phone's level from what is kept, here and after every write (item 206), so the page
         // never tells it one. An item that is missing or unreadable keeps no phone, so the gate admits none.
-        let Some(held) = read_item(keychain, ACCOUNT)? else {
+        let Some(held) = super::forget_on_failure(read_item(keychain, ACCOUNT))? else {
             crate::remote_gate::learn(None);
             return Ok(None);
         };
@@ -733,6 +742,35 @@ pub mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A keychain read that fails leaves the gate holding no phone, so a grant learned before it cannot admit anything.
+    #[test]
+    fn an_unreadable_item_makes_the_gate_forget_its_grants() {
+        let id = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
+        let phone = Device {
+            id: id.into(),
+            name: "Phone".into(),
+            paired_at: 1,
+            last_seen: None,
+            k: "0".repeat(64),
+            token_hash: "A".repeat(43),
+            credential_id: "cred".into(),
+            public_key: "A".repeat(43),
+            sign_count: 0,
+            level: Level::Work,
+            terminal: false,
+            manage: false,
+        };
+        crate::remote_gate::learn(Some(&Doc { v: 1, host: None, devices: vec![phone] }));
+        {
+            let gate = crate::remote_gate::gate();
+            assert!(gate.as_ref().unwrap().admit(id, "list", crate::remote_gate::Form::Full).is_ok());
+        }
+        assert_eq!(forget_on_failure::<u8>(Err("keychain")), Err("keychain"));
+        assert_eq!(forget_on_failure(Ok(7u8)), Ok(7));
+        let gate = crate::remote_gate::gate();
+        assert_eq!(gate.as_ref().unwrap().admit(id, "list", crate::remote_gate::Form::Full), Err("unknown_device"));
+    }
 
     const D: &str = "ND3D5rH1njNLwBqTX5kqQnpFLNKx73U6tRrpFvS5o1g";
     const X: &str = "ib4IYB2I05R5eSGPoGQYYa5fikBQPHuN_FW2mvDAWps";

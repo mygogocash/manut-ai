@@ -2834,6 +2834,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_admit,
         remote_gate::remote_gate_grace,
         remote_gate::remote_gate_renew,
+        remote_gate::remote_gate_epoch,
         remote_gate::remote_gate_end,
         remote_gate::remote_gate_reset,
         remote_pairing,

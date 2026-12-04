@@ -20,6 +20,10 @@ interface StandInCore extends CoreGate {
   readonly passkey: Map<string, Passkey>;
   readonly forms: [string, CoreForm][];
   readonly calls: string[];
+  /** The shell's count of grant changes; a test raises it to say a grant changed. */
+  epoch: number;
+  /** Runs while the shell is answering an admission, as a channel that closes in the wait would. */
+  duringAdmit: (() => void) | null;
 }
 
 function standInCore(): StandInCore {
@@ -34,18 +38,25 @@ function standInCore(): StandInCore {
     passkey,
     forms,
     calls,
+    epoch: 0,
+    duringAdmit: null,
     async admit(_device: string, name: string, form: CoreForm) {
       forms.push([name, form]);
+      const read = core.epoch;
+      core.duringAdmit?.();
+      await Promise.resolve();
       const refused = refuse.get(name);
-      return refused ? { refused } : { passkey: passkey.get(name) ?? "none" };
+      return refused ? { refused } : { passkey: passkey.get(name) ?? "none", epoch: read };
     },
     async grace(device: string, session: string) {
       const last = graces.get(`${device} ${session}`);
       return last !== undefined && core.now >= last && core.now - last < IDLE;
     },
-    async renew(device: string, session: string) {
+    async renew(device: string, session: string, epoch: number) {
+      if (epoch !== core.epoch) return false;
       calls.push(`renew ${session}`);
       graces.set(`${device} ${session}`, core.now);
+      return true;
     },
     end(device: string, session: string) {
       calls.push(`end ${session}`);
@@ -155,6 +166,36 @@ describe("the gate in the core (item 206)", () => {
     h.remote.turnOff();
   });
 
+  it("renews no grace, in the shell or the page, for an act that began before a grant changed, though it reports the act done", async () => {
+    const core = standInCore();
+    const { start, work } = workDeps();
+    start.mockImplementation(async () => { core.epoch += 1; return { ok: true, chat: "agent:s1" }; });
+    const h = macHarness({ work, core });
+    await turnOn(h);
+    const phone = (await pairPhone(h)).phone;
+    await h.remote.setLevel(phone.deviceId!, "work");
+    const session = await phone.connect();
+    core.passkey.set("start", "session");
+    const challenge = await session.request(START);
+    expect(await session.request({ ...START, passkey: await proof(phone, challenge) })).toMatchObject({ t: "done" });
+    expect(core.calls.filter((c) => c.startsWith("renew"))).toHaveLength(0);
+    // Neither grace holds, so the next Work request asks for the passkey again.
+    expect(await session.request(START)).toMatchObject({ t: "challenge" });
+    expect(start).toHaveBeenCalledTimes(1);
+    h.remote.turnOff();
+  });
+
+  it("starts nothing for a request whose channel closed while the shell was answering", async () => {
+    const { core, start, h, session } = await workPhone();
+    // The close lands inside the admission wait; the channel's end is noted by the shell as it is made.
+    core.duringAdmit = () => { core.duringAdmit = null; session.close(); };
+    void session.request(START).catch(() => null);
+    await waitFor(() => core.calls.some((c) => c.startsWith("end")));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(start).not.toHaveBeenCalled();
+    h.remote.turnOff();
+  });
+
   it("names the form the page read: a No to an ask, and a revoke of the asking phone itself", async () => {
     const core = standInCore();
     const h = macHarness({ core });
@@ -175,9 +216,9 @@ describe("shellGate", () => {
   it("passes the shell's passkey and its refusal words on, and refuses as not_taken whatever else it says or when it fails", async () => {
     const said: [string, Record<string, unknown> | undefined][] = [];
     let answer: () => Promise<unknown> = async () => "session";
-    const gate = shellGate(async <T,>(cmd: string, args?: Record<string, unknown>) => { said.push([cmd, args]); return (await answer()) as T; });
-    expect(await gate.admit("D", "start", "full")).toEqual({ passkey: "session" });
-    expect(said[0]).toEqual(["remote_gate_admit", { device: "D", name: "start", form: "full" }]);
+    const gate = shellGate(async <T,>(cmd: string, args?: Record<string, unknown>) => { said.push([cmd, args]); return (cmd === "remote_gate_epoch" ? 7 : await answer()) as T; });
+    expect(await gate.admit("D", "start", "full")).toEqual({ passkey: "session", epoch: 7 });
+    expect(said[1]).toEqual(["remote_gate_admit", { device: "D", name: "start", form: "full" }]);
     answer = async () => { throw "level"; };
     expect(await gate.admit("D", "start", "full")).toEqual({ refused: "level" });
     answer = async () => { throw "keychain /Users/someone/secret"; };
@@ -189,7 +230,7 @@ describe("shellGate", () => {
   it("reads a grace it cannot ask for as over, and never throws for a renewal, an end or a reset", async () => {
     const gate = shellGate(async () => { throw new Error("gone"); });
     expect(await gate.grace("D", "1")).toBe(false);
-    await expect(gate.renew("D", "1")).resolves.toBeUndefined();
+    await expect(gate.renew("D", "1", 0)).resolves.toBe(false);
     expect(() => { gate.end("D", "1"); gate.reset(); }).not.toThrow();
     const yes = shellGate(async <T,>() => true as T);
     expect(await yes.grace("D", "1")).toBe(true);

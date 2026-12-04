@@ -315,6 +315,8 @@ export class Server {
    *  are stored in the order checked. */
   readonly #decisionChains = new Map<string, Promise<unknown>>();
   readonly #workSessions = new Map<string, WorkSession>();
+  /** Requests waiting on the shell's admission, so a channel's close can mark them. */
+  readonly #admitting = new Set<{ key: string; closed: boolean }>();
   readonly #statusWatches = new Map<string, { device: string; session: string; last: number; value: string; newest: string | null; timer: unknown; reading: boolean }>();
   /** Set when the switch goes off: nothing that was awaiting acts after it. */
   #closed = false;
@@ -329,9 +331,14 @@ export class Server {
   }
 
   /** Work's grace begins or is renewed for this channel, here and in the shell (item 206). */
-  async #renew(current: WorkSession, device: string, sessionId: string): Promise<void> {
+  async #renew(current: WorkSession, device: string, sessionId: string, epoch: number | null): Promise<void> {
+    // An act that finished after its channel closed, or after the phone's grant changed since the shell admitted it,
+    // reports what it did but renews no grace: the next Work request asks for the passkey (item 206, CodeRabbit on #429).
+    if (this.#workSessions.get(JSON.stringify([device, sessionId])) !== current) return;
+    const core = this.#deps.core;
+    // With a shell gate the page's own grace follows the shell's: a renewal the shell refused renews neither.
+    if (core && !(epoch !== null && (await core.renew(device, sessionId, epoch)))) return;
     current.last = this.#deps.now();
-    await this.#deps.core?.renew(device, sessionId);
   }
 
   get journal(): EventJournal<ChatEvent> {
@@ -397,19 +404,31 @@ export class Server {
     // The shell's gate decides as well, from its own table and the level in the phone's keychain record (item 206): a request
     // it refuses is refused, and the stricter passkey of the two is the one asked.
     let rule = pageRule;
+    let epoch: number | null = null;
     if (this.#deps.core) {
       // The form this server read, by the very row it took, so the shell is never told a narrower form than was read here.
       const row = REQUEST_TABLE.get(name);
       const form: CoreForm = row?.no === pageRule ? "no" : row?.own === pageRule ? "own" : "full";
-      const core = await this.#deps.core.admit(deviceId, name, form);
+      // A channel that closes during the wait must not have this request start work afterwards: the wait is marked, and
+      // endSession closes the mark (a session deleted meanwhile would otherwise be made anew by #work).
+      const wait = { key: JSON.stringify([deviceId, sessionId]), closed: false };
+      this.#admitting.add(wait);
+      let core: Awaited<ReturnType<CoreGate["admit"]>>;
+      try {
+        core = await this.#deps.core.admit(deviceId, name, form);
+      } finally {
+        this.#admitting.delete(wait);
+      }
+      if (wait.closed) return refuse("unknown_device");
       if ("refused" in core) return refuse(core.refused);
+      epoch = core.epoch;
       // The phone may have been unpaired or narrowed while the shell answered.
       const again = this.#mayAct(deviceId, pageRule);
       if (again !== null) return refuse(again);
       rule = { ...pageRule, passkey: stricter(pageRule.passkey, core.passkey) };
     }
     if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
-    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
+    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule, epoch);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -429,7 +448,7 @@ export class Server {
     return refuse("unknown_request");
   }
 
-  async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
+  async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule, epoch: number | null): Promise<Message[]> {
     const fields: Record<string, string[]> = {
       view_open: ["port", "simulator", "passkey"], view_input: ["view", "action", "passkey"], view_close: ["view", "passkey"],
       term_open: ["project", "cols", "rows", "passkey"], term_input: ["terminal", "data"], term_resize: ["terminal", "cols", "rows"], term_close: ["terminal"],
@@ -556,7 +575,7 @@ export class Server {
           // already, or one opening (item 110a), or the Mac's one preview window is open (item 110b). Nothing was opened, so
           // it renews nothing.
           if (typeof opened === "string") return refuse(opened);
-          await this.#renew(current, device, sessionId);
+          await this.#renew(current, device, sessionId, epoch);
           return [{ t: "done", id, view: opened.view }];
         }
         const p = payload as { view: string; action: ViewAction };
@@ -571,7 +590,7 @@ export class Server {
         if (result === null) return refuse("not_taken");
         // Looking at a page does not extend permission to act, and neither does letting go of it, which asks nobody: only an
         // opening, Take control, a click and typing renew Work's session grace, or a release would re-arm a lapsed one.
-        if (name === "view_open" || name === "view_input" && quiet === null) await this.#renew(current, device, sessionId);
+        if (name === "view_open" || name === "view_input" && quiet === null) await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id, ...result }];
       }
       if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
@@ -605,7 +624,7 @@ export class Server {
           current.listing?.acted.add(p.simulator);
         }
         if (why) return refuse(why);
-        await this.#renew(current, device, sessionId);
+        await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id }];
       }
       if ((FILE_REQUESTS as readonly string[]).includes(name)) {
@@ -623,14 +642,14 @@ export class Server {
           // A save acts, as a send does, so a written file keeps Work's fifteen minutes going; a conflict wrote nothing and
           // renews them only when its own passkey was proved, as a read does. The answer is the shell's: written with the
           // text's new hash, or refused as changed with the hash the file's bytes have now (item 165's conflict).
-          if (saved.value.status === "saved" || proved) await this.#renew(current, device, sessionId);
+          if (saved.value.status === "saved" || proved) await this.#renew(current, device, sessionId, epoch);
           return [{ t: "done", id, saved: saved.value }];
         }
         const read = await files.read(p.chat, p.path!, may);
         if (!read.ok) return refuse(read.why);
         // Reading only looks, so a read in Work's 15 minutes does not keep them going, as a preview's picture does not; a read
         // whose own passkey was proved begins them, as any proved request does, so the next file opens with no sheet.
-        if (proved) await this.#renew(current, device, sessionId);
+        if (proved) await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id, file: read.value }];
       }
       if (name === "update") {
@@ -673,13 +692,13 @@ export class Server {
       } else if (name === "start") {
         const result = await work!.start(payload as WorkStart, may);
         if (!result.ok) return refuse(result.why);
-        await this.#renew(current, device, sessionId);
+        await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id, chat: result.chat }];
       } else {
         const { chat, message } = payload as { chat: string; message: string };
         const why = await work!.send(chat, message, may);
         if (why) return refuse(why);
-        await this.#renew(current, device, sessionId);
+        await this.#renew(current, device, sessionId, epoch);
       }
       return [{ t: "done", id }];
     };
@@ -823,6 +842,7 @@ export class Server {
    *  chat in front: the chat goes out of front, unless another channel of the device has it in front too. */
   endSession(device: string, session: string): void {
     const key = JSON.stringify([device, session]);
+    for (const wait of this.#admitting) if (wait.key === key) wait.closed = true;
     this.#deps.terminals?.endSession(device, session);
     this.#deps.views?.endSession(device, session);
     this.#deps.moves?.endSession(device, session);

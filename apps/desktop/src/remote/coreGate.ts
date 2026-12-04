@@ -10,12 +10,14 @@ import type { Passkey } from "./levels";
 export type CoreForm = "full" | "no" | "own";
 
 export interface CoreGate {
-  /** The passkey the shell asks for this request, or the word it refused it with. */
-  admit(device: string, name: string, form: CoreForm): Promise<{ readonly passkey: Passkey } | { readonly refused: string }>;
+  /** The passkey the shell asks for this request, with the count of grant changes read before it (a renewal after the
+   *  act carries it back), or the word it refused it with. */
+  admit(device: string, name: string, form: CoreForm): Promise<{ readonly passkey: Passkey; readonly epoch: number } | { readonly refused: string }>;
   /** Whether this channel is inside Work's grace on the shell's clock; false when the shell cannot say. */
   grace(device: string, session: string): Promise<boolean>;
-  /** Starts or renews this channel's grace after an act. */
-  renew(device: string, session: string): Promise<void>;
+  /** Starts or renews this channel's grace after an act. The shell takes it only when no phone's grant changed since
+   *  `epoch`, the count its admission carried; false says it did not, and the page then renews nothing either. */
+  renew(device: string, session: string, epoch: number): Promise<boolean>;
   /** Ends this channel's grace with the channel. */
   end(device: string, session: string): void;
   /** Forgets every channel's grace, as a new server begins with none. */
@@ -41,8 +43,10 @@ export function shellGate(invoke: Invoke): CoreGate {
   return {
     async admit(device, name, form) {
       try {
+        // Read before the admission: a grant that changes between the two only makes the renewal stale, never wrongly fresh.
+        const epoch = await invoke<number>("remote_gate_epoch");
         const passkey = await invoke<string>("remote_gate_admit", { device, name, form });
-        return PASSKEYS.has(passkey) ? { passkey: passkey as Passkey } : { refused: "not_taken" };
+        return PASSKEYS.has(passkey) && typeof epoch === "number" ? { passkey: passkey as Passkey, epoch } : { refused: "not_taken" };
       } catch (error) {
         return { refused: typeof error === "string" && WORDS.has(error) ? error : "not_taken" };
       }
@@ -54,9 +58,9 @@ export function shellGate(invoke: Invoke): CoreGate {
         return false;
       }
     },
-    async renew(device, session) {
+    async renew(device, session, epoch) {
       // A renewal the shell did not take only means the next act asks for the passkey again.
-      await invoke<boolean>("remote_gate_renew", { device, session }).catch(() => false);
+      return (await invoke<boolean>("remote_gate_renew", { device, session, epoch }).catch(() => false)) === true;
     },
     end(device, session) {
       void invoke("remote_gate_end", { device, session }).catch(() => undefined);
