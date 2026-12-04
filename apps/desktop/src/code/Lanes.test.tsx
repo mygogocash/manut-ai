@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { emptyLane, noteLane, type LaneRecord } from "./lane";
 import { sessionRowKey, type RowMarks } from "../sidebar/rows";
-import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneRowOf, paneInMain, planProgress, type LaneRow, type LaneRowInput } from "./Lanes";
+import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneNoteBase, laneRowOf, paneInMain, planProgress, type LaneRow, type LaneRowInput } from "./Lanes";
 import { LOOK_VIEWS } from "./paneState";
 
 type Ev = { event: string; [k: string]: unknown };
@@ -307,6 +307,14 @@ describe("the branch a lane's main-moved note reads", () => {
     expect(laneBase(laneRowOf(input({ rec: { ...input().rec, lane: undefined }, live: {} })))).toBeNull();
     // the shell answers for the checked-out branch, which is not this lane's
     expect(laneBase(laneRowOf(input({ live: { branch: "main" } })))).toBeNull();
+  });
+});
+
+describe("the branch a lane's main-moved note reads once Kit switched the folder", () => {
+  it("is still the lane's own, named so the shell reads its commits (item 253)", () => {
+    expect(laneNoteBase(laneRowOf(input({ live: { branch: "main" } })))).toEqual({ branch: "kit/promptpay-qr", base: "main" });
+    expect(laneNoteBase(laneRowOf(input()))).toEqual({ branch: "kit/promptpay-qr", base: "main" });
+    expect(laneNoteBase(laneRowOf(input({ rec: { ...input().rec, lane: undefined }, live: { branch: "main" } })))).toBeNull();
   });
 });
 

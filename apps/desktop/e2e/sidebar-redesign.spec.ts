@@ -217,6 +217,40 @@ test("a long list: Show more, reached from the keyboard, hands the focus to the 
   await expect(row(page, fresh[0]!).getByTestId("menu-recent")).toBeFocused();
 });
 
+/** A shop used for a while: two chats from the last minutes and sixty from four days back, which settle by themselves once the app
+ *  knows they last moved that long ago (the inbox's three quiet days, RowsWatcher). */
+const WORN = [
+  ...TITLES.slice(0, 2).map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" })),
+  ...Array.from({ length: 60 }, (_, i) => ({ title: `Old ${String(i + 1).padStart(2, "0")}`, ago: 4 * 86_400 + 30 * (i + 1), kind: "chat" })),
+];
+
+test("a long Done for now group is drawn with the days a page at a time: Show more draws the rest below it and hands the focus to the first", async ({ page }) => {
+  await begin(page, "light", WORN);
+  // the runtime says the old chats last moved four days ago, as the mock's list says nothing of it: each settles by itself
+  await page.evaluate(async () => {
+    const m = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { getState(): { threads: Record<string, { title: string }[]> }; dispatch(a: unknown): void } };
+    const st = m.getStore();
+    for (const row of st.getState().threads.kami!.filter((r) => r.title.startsWith("Old "))) {
+      st.dispatch({ type: "thread.upsert", bot: "kami", row: { ...row, last: Date.now() / 1000 - 4 * 86_400 } });
+    }
+  });
+  const settled = page.getByTestId("menu-settled").locator(".rec-li");
+  // the two chats of the days and what they leave of a page of fifty, not all sixty at once
+  await expect(settled).toHaveCount(48);
+  await expect(page.locator(".sb-recent .rec-li")).toHaveCount(50);
+  await expect(page.getByTestId("menu-more-chats")).toHaveText("Show 12 more");
+  // Show more is the last thing in the list, below the rows it adds to
+  await expect(page.getByTestId("sidebar").locator(".sb-recent").last().getByTestId("menu-more-chats")).toHaveCount(1);
+  const before = await drawnTitles(page);
+  // Tab reaching the button scrolls the list's end into view, which draws the next page too; this one is the last, so the button goes
+  await page.getByTestId("menu-more-chats").focus();
+  await expect(page.getByTestId("menu-more-chats")).toHaveCount(0);
+  await expect(settled).toHaveCount(60);
+  const fresh = (await drawnTitles(page)).filter((title) => !before.includes(title));
+  expect(fresh).toHaveLength(12);
+  await expect(row(page, fresh[0]!).getByTestId("menu-recent")).toBeFocused();
+});
+
 test("More opens from the keyboard, its arrows move, Escape gives the focus back, and each entry opens its page with More lit", async ({ page }) => {
   await begin(page);
   const more = page.getByTestId("menu-more");

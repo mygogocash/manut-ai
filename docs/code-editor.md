@@ -2016,7 +2016,15 @@ another's files or the developer's folder.
 - **An existing branch (item 147).** From a branch and Make again check out the selected local branch itself: commits made
   in the lane land on that branch. A branch already checked out in the developer's folder or any other worktree gets a new
   branch named with the lane's usual prefix and first-message words, made from the selected tip; the lane says which branch
-  it uses and why. A remote branch gets a same-named local branch tracking it. An existing local branch is never reset or
+  it uses and why. A remote branch gets a same-named local branch tracking it, made without its upstream and given it once
+  the lane is made (`lane.rs` `follow`, item 235): a try git refuses has its branch taken back by its ref alone, which would
+  leave an upstream behind for a later branch of that name, and a lane whose upstream cannot be set is taken back as one whose
+  checkout failed. git writes the upstream's settings one at a time and stops at one whose lock another git holds, so a try
+  that fails, or that git does not finish within 20 seconds, puts back each setting that is the try's own as it was before
+  (`put_back_upstream`, CodeRabbit on #280): one that holds just what the try writes, or a `merge` git removed to write it
+  again. git removes the try's value only while the setting still holds it, comparing as it writes under its own lock of the
+  config file, so a value another writer puts there meanwhile is left as it is; a value the setting held before is then given
+  back (`--add`). When git will not write one back, the lane's error says so. An existing local branch is never reset or
   repointed: if it differs from the selected remote or tracks another ref, the start refuses with `branch_exists`. A busy
   local branch can instead be copied from the selected remote tip. Branch names are checked with git's
   `check-ref-format --branch`, with leading `-` and revision shorthand refused. New records use version 2 to accept these
@@ -2150,8 +2158,11 @@ another's files or the developer's folder.
     no session still works in it. The branch
     stays. Each folder it leaves is listed with why (not merged, not in the default branch yet, changes of its own, ...).
   - *For one project: Folders for new lanes* (item 164). Add or remove folders relative to the repository, kept on this Mac
-    with that project's other Worktrees choices. An empty list means the whole checkout. New lanes use git's cone mode:
-    selected folders and their descendants, plus files at the repository's top and along the selected folders' parents.
+    with that project's other Worktrees choices. An empty list means git's own choice: a lane keeps the sparse folders
+    `git worktree add` copies from the worktree it runs in, except a workflow's, which drops them and so is the whole
+    checkout even in a project that is sparse itself (item 235). New lanes use
+    git's cone mode: selected folders and their descendants, plus files at the repository's top and along the selected
+    folders' parents.
     Existing lanes stay as they are. Settings and the shell refuse absolute paths (including drive and network paths), a
     `..` segment, a leading `-`, control characters, more than 50 folders or a folder over 200 UTF-8 bytes, with a reason in
     Settings. The shell validates before running git. Through the same `Git` runner as every lane operation, the new
@@ -3171,8 +3182,13 @@ path both sides changed, with keys masked as every CLI answer in `tasks.rs` is.
   git merges that by itself.
 - **On the lane's row.** Each lane reads git in its own folder, where its branch is checked out, for its own `base`, and shows
   the note under its line. A lane's folder is a worktree of the developer's repository, so the base it reads is the same
-  branch the developer's folder sees. The shell answers for the checked-out branch only, so an answer about another branch is
-  not this lane's and shows nothing: a lane whose folder has left its branch (the row says so) has no note.
+  branch the developer's folder sees. The page names the lane's branch (`branch` beside `base`, item 253): when the folder is
+  on it, the shell reads it with its work tree as above; when the folder has left it (Kit switched it, the row says so), the
+  shell reads that branch from its own commits alone, since the staging area and work tree are another branch's, and counts no
+  file git does not track yet. A branch that is not there is no lane and shows nothing.
+- **The blobs compared (item 253).** A file both sides changed whose content is the same on both sides now (the very same
+  change, or deleted on both) needs neither change, so it is not counted: git diffs the base's tip against the lane's side
+  and the paths it does not list are the answer's `same`. A file git does not track yet has no blob and stays counted.
 - **Under the dial.** The developer's folder keeps the note under Kit's dial for the project, read for the default base, while
   Kit works in it: a session with no folder of its own (not a repository, an older shell, git refusing, a terminal), or no
   session yet. It stands down while every session of the project works in a lane's folder of its own, since Kit then changes
@@ -3527,9 +3543,30 @@ write a workflow, so a file runs only once the person has read it. Each card sho
 in full and in order (kept as written, line breaks included, never cut), the project's whole folder and the agent, with "Allow
 this workflow to run" under them. The panel is open by itself while the workflow is not allowed, and stays in the page, hidden,
 while closed. The press allows the text the card drew: what is kept is the SHA-256 of the file's exact text (`file.ts` `digest`)
-and the project's real path from the shell's check, in `localStorage` `manut.workflows.allowed` beside the other Settings
-choices, never in the workflows folder. When the folder holds anything else for that file by the time the press lands, nothing is
-kept. "Stop allowing" takes it back. A record that cannot be read, or an entry that is not exactly an allowance, allows nothing.
+and the project's real path from the shell's check, never in the workflows folder. When the folder holds anything else for that
+file by the time the press lands, nothing is kept. "Stop allowing" takes it back. A record that cannot be read allows nothing,
+and an entry that is not exactly an allowance allows nothing for its file, while the others still allow.
+
+**Where it is kept (item 235).** In the shell's own file, `~/.manut/workflow-allow.json` (`workflows.rs` `allowances`, `allow`,
+`disallow`; commands `workflows_allowed`, `workflows_allow`, `workflows_disallow`), beside the workflows folder, as item 145
+keeps lane scripts' allowances: written whole (beside it first, then moved over it), readable by this account only, never read or
+written through a link, at most 200 files, the oldest going first. Each change holds a lock on a file beside it
+(`workflow-allow.lock`, `workflows.rs` `allow_turn`), so two of the app's processes on one home never write back an allowance
+the other has just stopped (CodeRabbit on #280); a change that cannot have it within 5 seconds changes nothing and answers
+`allow_store`. Only the shell writes it, and only what it checked itself:
+Allow sends the file's name, the digest of the text the card drew and the project as the file names it, and the shell reads the
+file again, hashes it, checks the project and keeps its real path, so a script in the page can ask for an allowance but cannot
+write one of its own making. A run asks the shell for the record each time, after it holds its place; a record the shell cannot
+read, or does not answer for within 15 seconds (as for its project check, `SHELL_WAIT_MS`), allows nothing, and anything that
+throws after the hold lets the place go, so a workflow never says `running` with no run behind it, as does one that is not a map of allowances (or is too big), which the next Allow writes anew. An entry
+that is not exactly an allowance is left out, and the next change drops it, while the other entries still allow (CodeRabbit
+on #280). Before this item the page kept the
+record in its web storage (`localStorage` `manut.workflows.allowed`), which any script in the page writes as easily as the page
+does. What is found there is dropped unread, as the app starts and at each read of the folder, and every workflow waits to be
+allowed again; when it held an allowance, Settings › Workflows says once, above the list and until OK, why ("Manut AI now keeps
+what you allow where only the app itself can write it ..."), naming no workflow, since anything in the page could have written
+that record. The notice is kept before the record goes, so a notice web storage would not take leaves the record, still allowing
+nothing, for the next start to tell the person from. Allow and Stop allowing say "The app could not save that. Try again." when the shell could not change its record.
 A new file, a renamed one, one that took another workflow's name (`0-x.json` sorting first makes the allowed file a duplicate,
 which runs neither) and one whose text changed in any way, a space included, are not allowed: Run now cannot be pressed, the card
 says "Not allowed to run yet ..." or "This workflow's file changed. Look at it again.", and the palette does not offer it. The
@@ -3543,6 +3580,56 @@ another disk than the one above), a folder that holds the home folder or the app
 or anything inside the app's own folder or a lane's folder. Each refusal is a short code the card says in words (`missing`,
 `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`); no answer, or one the page does not know, is `unchecked` and allows
 nothing. A project whose real path is not the one allowed does not run (`moved`).
+
+The lane is made only from the folder the run checked (item 235, `lane.rs` `Start::checked`): the page sends that real path with
+a workflow's lane, and the shell refuses the lane before git reads anything when the folder is not that one as the run's check
+finds it now (a link leading nowhere is refused as `swapped` too, where a person's own lane there finds no repository), and
+again when git names another top folder. The folder itself, still in its place but no longer a repository, makes no lane, as a
+person's own there makes none (`not_a_repository`, the run's "no lane"). The page asks the shell for a workflow's lane even when
+it read no branch for the project, which a link leading nowhere also gives, so the run tells the two apart (CodeRabbit on
+#280). It adds the lane's folder with nothing checked out and then reads the
+project once more, with one git process started in it: that process must name the project's real path as its top folder, and the
+lane's folder must name the git folder that process names (git writes the real path of the git folder it used into the lane's
+folder, so a link swapped back already is seen too; and one read leaves no moment between two looks for a link to come and go,
+which CodeRabbit found on #280). That process names a main worktree's git folder by its real path (`--absolute-git-dir`), so a
+project whose `.git` is a link to a git folder kept elsewhere gets its lanes, as one whose `.git` is a file naming one always
+did (`project_git_dir`). That git folder must also be the repository the lane's record names, which is read by the
+project's path before git runs: a link there only for that read, gone again before git made the lane, would leave a lane its
+project could neither list nor remove. Otherwise the folder and its branch are taken back from the repository git made them in,
+nothing of that repository is checked out or run in it, and the run is kept as skipped: "Its project folder was replaced by a
+link while its lane was being made, so nothing ran." (`swapped`). A folder git will not let go of there (one locked meanwhile,
+say) stays with its record, which then names the repository git made it in (`record_made_in`). So does a branch git will not
+delete there (another git process holding its lock), the folder gone, as for any lane git could not finish making
+(`undo_make`). Such a lane is out of sight until that repository is open in the app, with a session in its folder: the Code
+page lists lanes by the repository of each project it shows, and that repository is not added to the person's projects,
+since whoever put the link in the project's place chose it, not the person. There, removing the lane takes its folder and
+its branch once the project's path is its folder again: until then a folder that stayed is refused (`not_a_lane`), as Lane
+Scripts read a lane's teardown from its project and refuse a project whose path leads elsewhere (`lane_scripts.rs`
+`context`; CodeRabbit on #280). A lane whose folder is gone is removed either way. A branch git still will not delete, or
+cannot say anything about, keeps the record (`remove`, for any lane), so the lane stays listed to try again. For any lane, a branch is gone only when git says its ref is missing (`branch_missing`,
+with `show-ref --exists`): a ref git cannot read fails `branch -D` and answers `rev-parse` as a missing one does, though it is
+still there (CodeRabbit on #280). A branch is taken back only while it is still at the commit the lane left it on, which git
+checks under its own lock of the ref (`update-ref -d` given that commit), and only while no worktree uses it as git's own
+`branch -D` counts that: checked out, or partway through a rebase or a bisect of it, which leaves that worktree detached
+(`take_back_branch`, `in_use`). The list of worktrees is read again after the rebase's and bisect's files, and only a list
+that is the same both times, and whole (shorter than the most output the app keeps), says no worktree uses it: a rebase that
+ends in between gives its worktree the branch back before its files go. One another git moved meanwhile, or uses, stays, as a
+branch git will not delete does. A
+helper's lane takes its branch back the same way, though it drops its record either way (item 102f). And a folder git refuses as already there, put in the lane's place by another process in the
+moment before git ran, is neither taken as the lane nor taken back, even on the lane's branch: git's own last line says so
+(`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters. A folder in
+the lane's place is taken back by force only when git said it made it, its `worktree add` having ended well (`undo_make`):
+after git failed otherwise, or was stopped, the folder stays with its record, listed for the person to see and remove. Nor is
+anything written in it: a lane that starts empty (a workflow's, a sparse one, or one made with nobody there) is checked out only
+once git said it made the folder, since the checkout is a `reset --hard` that writes the branch's files over whatever the folder
+holds, and a worktree another process put there on the lane's branch would lose its changes (CodeRabbit on #280). The lane is
+then not made, and git's own line says why. With `--no-checkout`, git takes back by itself a folder it could not finish making,
+so only a git the app stopped leaves one of its own there (git's `builtin/worktree.c`). And a workflow's lane with no
+sparse folders of its own holds the whole committed tree (any other lane keeps what git copied, as before this item): `git worktree add` copies the sparse folders of the worktree it runs
+in into the new lane's own git folder, `--no-checkout` or not, and for a workflow's lane that can be another worktree of the
+project's repository, at the project's path only while git ran, which every look after git passes. So the lane's own copy
+goes before its checkout (`clear_copied_sparse_folders`, CodeRabbit on #280); `git sparse-checkout disable` there would
+write `extensions.worktreeConfig` into the repository's shared config instead (git 2.54).
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3698,11 +3785,64 @@ and a closed lane's conversation in the + menu (Left for later).
 
 ## Left for later
 
-- From item 91 (Workflows): the allowance lives in the app's web storage on this computer, which a program of the person's can
-  reach as it can any of their files; the dial must ask before any agent writes under `~/.manut` or the app's own storage (named
-  in item 91's report). Between the run's check of the project and git making the lane, a folder swapped for a link would be read
-  by git as it is then: a link to a folder that is no repository makes no lane, so nothing runs, but a link to another repository
-  would make the lane from that one. On Windows a disk's top is known only as a drive's root (no mount check), untried.
+- From item 91 (Workflows): on Windows a disk's top is known only as a drive's root (no mount check), untried; so is item 235's
+  comparison of a workflow lane's git folder as git writes it, without Windows' verbatim prefix, a drive's or a network share's
+  (`lane.rs` `as_git_writes`; only its text mapping is tested, on every system), and its reading of git's refusal of a lane's
+  folder as git for Windows writes the folder, with slashes (`refused_as_there`, from git 2.54's source; its text is tested on
+  every system). So, by the code's reading, a local project
+  whose `.git` file names a git folder on a share gets its lanes. A project folder on a share (`\\server\share\...`) gets no
+  workflow there: the project check's `plain` strips only a drive's `\\?\`, so a share's real path keeps the `\\?\UNC\` form,
+  which is neither the path written (`link` at Allow) nor the top folder git names (`swapped` as the lane is made). Item 235
+  closed the other two: the allowance is the shell's own file, and a workflow's project is checked again once git has made the
+  lane's folder.
+  What stays (item 235): a program of the person's can write the shell's file as it can any of their files (the dial asks before
+  an agent writes under `~/.manut`), and a script in the page can still ask the shell to allow a file, though only as it is in the
+  folder and only with a project the shell's own check passes. A confirmation the shell asked for itself would not change
+  that: the page can start the person's own shell in the terminal panel and type into it (`shell_start`, `session_write`),
+  which writes that file as easily, and Lane Scripts are allowed the same way (`lane_scripts_allow`; CodeRabbit on #280).
+  Every look at the project is by its path, so what reads it by
+  its path after the last look is not covered: the project's own agent settings copied into the lane (`lane_config.rs`) come
+  from wherever the path leads by then (the lane's files do not: git checks them out through the lane's own git file). And git's
+  steps before the lane's folder is made (reading the commit, a start from the remote's fetch) run wherever the path leads then,
+  as any lane's do, though the lane is then refused. The lane's checkout after the last look (`reset --hard`, the command
+  `git worktree add` runs for its own) is git started in the lane's folder by its path as well, as for every lane made empty
+  first (items 118 and 164): a worktree that a program of the person's put in that folder's place just then would be the one
+  reset. The folder is the app's own, made a moment before, and such a program could reset that worktree itself; a look just
+  before the reset would leave the same moment before git starts (CodeRabbit on #280). Taking a lane's branch back is git runs by that path too (what uses the
+  branch, its deletion, whether it is gone; `take_back_branch`), so a folder swapped between them would split them across two
+  repositories: the deletion still takes only a branch of that name at the commit the lane started from, one with no commit
+  of its own, but a worktree of the other repository could then be on it (CodeRabbit on #280). git takes a repository only
+  by its path, and naming its git folder once would not help, as a swapped project folder leads that path elsewhere too. An
+  upstream setting git wrote for a remote branch's lane that cannot be put back after a failed try (the config's lock held
+  again) stays as the try left it, or with no value when only the one it held before could not be given back; the lane's
+  error says so. That value is given back in a second write, once git has removed the try's, so a value another writer sets
+  between the two gets it beside it: git compares and writes in one step only to remove a value or to replace one, and a
+  replacement that finds nothing to replace adds the value all the same. One another writer set meanwhile to just what the
+  try writes is put back as the try's own, and a remote whose fetch keeps its branches elsewhere than `refs/remotes/<remote>/`
+  has git write other values, which a failed try leaves as another writer's. A refused lane git would not take back from a
+  swapped-in repository is
+  out of sight until that repository is open in the app: showing it with the project its run started from would put git work
+  in a repository the person did not choose behind a list they did open. Its folder, when it stayed, cannot be removed there
+  until the project's path is its folder again (`not_a_lane`): Lane Scripts read its teardown from the project, and removing it
+  without them would leave out the step every removal takes (item 145). And its record is written before git runs and
+  rewritten after (`record_made_in`): an app stopped in between, a folder whose repository git cannot name, or a rewrite
+  that fails, leaves it naming the repository read before git ran (the project's, unless a link was there then), so a folder
+  that stayed is listed there and its removal refused (`not_a_lane`), and a branch that stayed is out of sight once the record
+  goes; a branch of its name in that repository, if there is one, is the one its removal offers to delete, with that branch's
+  own count of commits not on the lane's base. For any lane, a branch git made before it refused a folder that appeared in the lane's place (`already exists`) stays,
+  with no record, when git will not delete it: a record there would name that folder, which is not the lane's, so the page
+  would list someone else's folder as a lane. git's only signs of which folder it made are its refusal and its command ending
+  well. So a folder another process puts in the lane's place in the moment git fails for another reason before it looks at
+  the folder (the branch's lock held, say) is never removed: it stays with its record, listed as the lane. One on the lane's
+  branch is taken as the lane when git checks the lane out itself, as a folder git was stopped while making is; a lane that
+  starts empty is then not made, and nothing is written in the folder. A folder git did make before it failed or
+  was stopped stays the same way, for the person to remove, rather than being taken back. A post-checkout hook whose last
+  line is git's refusal is taken at its word, which leaves the folder git made with no record. A git older than 2.43, without
+  `show-ref --exists`, has a branch missing only when `rev-parse` cannot find it and no loose ref of its name is there; a
+  packed ref it cannot read is the one case it cannot tell (untried). A worktree that starts using a lane's branch between
+  the read of what uses it and its deletion is not seen, as `branch -D` does not see one between its own read and its
+  deletion. A helper's lane whose branch stays (moved meanwhile, in use, or not deleted by git) drops its record and its
+  snapshot all the same: `lane_helper.rs` `take_back` does not read `take_back_branch`'s answer (item 102f).
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):
@@ -3755,11 +3895,9 @@ and a closed lane's conversation in the + menu (Left for later).
   as a lane's does where the shell cannot read). The chat's events give a file's total as the sum of its edits, not git's net.
 - A lane after a restart keeps its branch and its folder, but what its events showed (its test runs, Reverted) is of the run
   before and starts again.
-- The main-moved note for a lane whose folder has left its branch (Kit switched it): the shell reads only the branch the folder
-  has checked out, so such a lane shows no note, and the row says it works on another branch now. Reading a named branch is
-  Rust (`session_main_moved` would take a `branch` beside `base`).
 - The main branch moving: the merge's result shown by the app as a diff after Kit merges (today Kit is asked to show it, and
-  asked not to push), and a file both sides changed in the very same way is still counted as needing both changes.
+  asked not to push). A lane whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted
+  work and untracked files are not in that note.
 - What keeps running, inside an open session: the list is on the Code page, for the project Kit's panel shows, and an
   open session does not show its own commands. Also: Windows has no reader, so the page draws nothing there; a command
   that left its parent for good (a daemon) is no longer found; a long-lived `sh -c` that an agent keeps for its own use

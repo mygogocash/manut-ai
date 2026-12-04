@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { forgetKeys, KEYS_KEY, setKeys } from "../app/keys";
-import { getStore } from "../state/store";
+import { getStore, selectSidebarBots } from "../state/store";
 import { SideMenu, Sidebar, type Budget, type RecentItem, type SideMenuProps } from "./Sidebar";
 import type { SideRow } from "./menu";
 
@@ -193,6 +193,25 @@ describe("the menu on the app's store", () => {
     expect(html).toMatch(/<span class="av" aria-hidden="true">F<\/span><span class="acct-n">Fon<\/span>/);
     expect(html).toMatch(/<span class="sb-ws-n">Baan Mali<\/span>/);
     a.firstRunEnd();
+  });
+
+  it("draws the quiet bars only while the lists are being read, and says there are no chats once they were, though a member's list never came (CodeRabbit on #473)", async () => {
+    setLang("en");
+    const store = getStore();
+    await store.actions.init();
+    // every member's list is absent again (a switch of shop drops them), and the first member's is then read with no chat in it: the
+    // others' never come, as an offline member's is never asked for and a read that failed is not read again
+    store.dispatch({ type: "shop.switched" });
+    const members = selectSidebarBots(store.getState()).map((b) => b.name);
+    expect(members.length).toBeGreaterThan(1);
+    store.dispatch({ type: "threads", bot: members[0]!, threads: [] });
+    expect(store.getState().threads[members[1]!]).toBeUndefined();
+    store.dispatch({ type: "threads.loading", on: true });
+    expect(renderToString(<Sidebar />)).toContain('aria-busy="true" aria-label="Loading your chats" data-testid="menu-chats-loading"');
+    store.dispatch({ type: "threads.loading", on: false });
+    const html = renderToString(<Sidebar />);
+    expect(html).toContain('data-testid="menu-chats-empty"');
+    expect(html).not.toContain("menu-chats-loading");
   });
 });
 

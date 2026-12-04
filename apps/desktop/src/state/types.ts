@@ -6,6 +6,7 @@ import type { Lang } from "../i18n";
 import type { FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { ThemeId } from "../theme/themes";
+import type { FacePick } from "@manut/faces";
 import type {
   Away,
   ApprovalChoice,
@@ -432,11 +433,16 @@ export type TextSize = "small" | "medium" | "large";
 /** How wide the conversation's column runs (item 99b): medium is the Chat board's 696px, the default. */
 export type ChatWidth = "narrow" | "medium" | "wide";
 export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];
+/** Whether the team's faces move (item 322, the "Faces move" switch): "move" lets a working face bob and a face that is
+ *  done or joins play its once-only move; "still" stands every face on its state's still drawing, as the system's reduced
+ *  motion does. */
+export type FaceMoves = "move" | "still";
 export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;
   text: TextSize;
   width: ChatWidth;
+  faces: FaceMoves;
 }
 /** The looks the app itself has: the brand's. The person's own themes are kept beside it on this Mac (src/theme/library.ts). */
 export const PALETTES: Palette[] = ["manut"];
@@ -481,6 +487,11 @@ export interface Ui {
   settingsPage: string;
   /** Sidebar: bots pinned to the top (in pin order). Saved on this computer. */
   pinned: string[];
+  /** Each member's look as the person chose it in the look editor (item 322): a colour of the fixed set and a thing to
+   *  wear, by team (runtime/index.ts `teamKey`: the runtime and the shop it was chosen in), then by member, since every
+   *  team has a Nam. Kept on this computer as `manut.faces`; a member with no look in the team being viewed is drawn in
+   *  its own default look (src/ui/face.ts). */
+  faces: Readonly<Record<string, Readonly<Record<string, FacePick>>>>;
   /** The roster: the bots the sidebar lists, in the order they joined (`manut.roster`). null until the first run of
    *  this build has chosen it (seedRoster). Others join from Settings › All bots. */
   roster: string[] | null;
@@ -539,6 +550,10 @@ export interface AppState {
   replyTo: Record<string, ReplyChip | null>;
   /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. */
   threads: Record<string, ThreadRow[]>;
+  /** The start, or a switch of shop, is still reading the members' lists: the sidebar draws quiet bars where the chats will be. It
+   *  ends with those reads, whether a list came, the read failed, or none was asked for (an offline member's). A list that is
+   *  absent says nothing about whether it is still coming, so this is its own state and not read from `threads`. */
+  threadsLoading: boolean;
   shops: ShopsState;
   ui: Ui;
 }

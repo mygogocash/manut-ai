@@ -43,6 +43,7 @@ import { dw } from "./en/dw";
 import { editor } from "./en/editor";
 import { ef } from "./en/ef";
 import { ew } from "./en/ew";
+import { face } from "./en/face";
 import { failed } from "./en/failed";
 import { fb } from "./en/fb";
 import { files } from "./en/files";
@@ -229,6 +230,7 @@ export const en = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,
