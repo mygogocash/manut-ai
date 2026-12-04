@@ -88,6 +88,14 @@ export const withoutStep = (d: Draft, i: number): Draft => {
 /** The draft with weekday `day` on or off. */
 export const withDay = (d: Draft, day: number, on: boolean): Draft => ({ ...d, weekdays: on ? [...new Set([...d.weekdays, day])].sort((a, b) => a - b) : d.weekdays.filter((x) => x !== day) });
 
+/** What the page does when a save finishes. A form that was cancelled before its write came back is no longer the open one, and
+ *  a newer form may be, so only a form still open is told it saved (which closes it); the folder is read again either way, so
+ *  the new file still shows. */
+export function settleSave(stillOpen: boolean, file: string, onSaved: (file: string) => void, refresh: () => void): void {
+  if (stillOpen) onSaved(file);
+  else refresh();
+}
+
 /** Saves a checked draft as a new file through `host`. The text was read by `readWorkflow` in `checkDraft`, so the page lists it
  *  as a workflow when it reads the folder again. Nothing is allowed here: the new file waits for the person's Allow. */
 export async function saveChecked(

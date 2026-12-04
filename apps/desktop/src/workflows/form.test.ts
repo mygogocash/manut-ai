@@ -1,7 +1,7 @@
 // The form that writes a workflow (item 271): the file it writes is one the page reads as a workflow, a draft it refuses is
 // refused for the reader's own reason, a file name never meets a file already there, and saving writes through the host only.
 import { describe, expect, it } from "vitest";
-import { checkDraft, draftText, emptyDraft, fileNameFor, saveChecked, touched, withDay, withNewStep, withoutStep, withStep, type Draft } from "./form";
+import { checkDraft, draftText, emptyDraft, fileNameFor, saveChecked, settleSave, touched, withDay, withNewStep, withoutStep, withStep, type Draft } from "./form";
 import { readFolder, readWorkflow, STEPS_MAX } from "./file";
 import { MockWorkflowsHost } from "./host";
 
@@ -135,5 +135,19 @@ describe("saving", () => {
     expect(await h.write("a.json", "{}")).toEqual({ ok: false, why: "link" });
     expect(await h.write("../a.json", "{}")).toEqual({ ok: false, why: "name" });
     expect(await h.write("a.json", "x".repeat(70000))).toEqual({ ok: false, why: "too_big" });
+  });
+});
+
+describe("a save that finishes after the form was closed", () => {
+  it("closes the form it came from, and only reads the folder again for one that was cancelled", () => {
+    const calls: string[] = [];
+    const onSaved = (f: string) => calls.push(`saved ${f}`);
+    const refresh = () => calls.push("refresh");
+    settleSave(true, "a.json", onSaved, refresh);
+    expect(calls).toEqual(["saved a.json"]);
+    calls.length = 0;
+    // the person cancelled and opened a newer form: it must not be told, or it would close and lose its draft
+    settleSave(false, "a.json", onSaved, refresh);
+    expect(calls).toEqual(["refresh"]);
   });
 });

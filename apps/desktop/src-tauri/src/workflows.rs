@@ -179,12 +179,19 @@ pub fn write_new(home: &Path, name: &str, text: &str) -> Result<PathBuf, &'stati
         return Err("exists");
     }
     // a dot-file name is never listed, so a leftover of a crash is never read as a workflow
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    // the counter makes the name this call's own, so two saves of one name never share a temporary file and one can never
+    // remove the other's before it is linked
+    static SAVE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SAVE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    let wrote = o.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
+    // when this call did not create the file, it is not this call's to remove
+    let mut f = o.open(&tmp).map_err(|_| "unwritable")?;
+    let wrote = std::io::Write::write_all(&mut f, text.as_bytes());
+    drop(f);
     let linked = wrote.and_then(|_| std::fs::hard_link(&tmp, &dst));
     let _ = std::fs::remove_file(&tmp);
     match linked {
@@ -402,6 +409,24 @@ mod tests {
         // again: the same folder, nothing else
         assert_eq!(make(&h.0).unwrap(), made);
         assert_eq!(read(&h.0).state, State::Ok);
+    }
+
+    #[test]
+    fn two_saves_of_one_name_at_once_leave_one_file_and_one_refusal() {
+        for round in 0..20 {
+            let h = Home::new(&format!("race{round}"));
+            let home = h.0.clone();
+            let go = |text: &'static str| {
+                let home = home.clone();
+                std::thread::spawn(move || write_new(&home, "a.json", text))
+            };
+            let (a, b) = (go("{\"name\":\"A\"}"), go("{\"name\":\"B\"}"));
+            let mut got = [a.join().unwrap().is_ok(), b.join().unwrap().is_ok()];
+            got.sort();
+            // exactly one wins, the other is told the name is taken (never "unwritable"), and no temporary file is left
+            assert_eq!(got, [false, true], "round {round}");
+            assert_eq!(std::fs::read_dir(folder(&h.0)).unwrap().count(), 1);
+        }
     }
 
     #[test]

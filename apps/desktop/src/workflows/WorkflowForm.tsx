@@ -4,12 +4,13 @@
 //
 // Saving writes one new file and nothing else: the card of the new workflow then asks the person to read its steps and allow it
 // (item 91), as it would for a file written by hand.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import type { AgentInfo } from "../sessions/agents";
-import { checkDraft, emptyDraft, saveChecked, touched, withDay, withNewStep, withoutStep, withStep, type Checked, type Draft, type ScheduleKind } from "./form";
+import { checkDraft, emptyDraft, saveChecked, settleSave, touched, withDay, withNewStep, withoutStep, withStep, type Checked, type Draft, type ScheduleKind } from "./form";
 import { STEPS_MAX, type WorkflowFile } from "./file";
 import { getWorkflowsHost, type WriteWhy } from "./host";
+import { getWorkflows } from "./runner";
 import { dayName, fileWhyWords } from "./words";
 
 const KINDS: ScheduleKind[] = ["none", "daily", "weekly", "monthly"];
@@ -156,6 +157,14 @@ export function WorkflowForm(p: { agents: AgentInfo[] | null; files: WorkflowFil
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [failed, setFailed] = useState<WriteWhy | null>(null);
   const [busy, setBusy] = useState(false);
+  // false once this form is closed, so a save that finishes later cannot close a newer form
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const checked = checkDraft(draft, p.files);
   return (
     <WorkflowFormView
@@ -174,7 +183,7 @@ export function WorkflowForm(p: { agents: AgentInfo[] | null; files: WorkflowFil
         setBusy(true);
         void saveChecked(checked, getWorkflowsHost()).then((r) => {
           setBusy(false);
-          if (r.ok) p.onSaved(r.file);
+          if (r.ok) settleSave(open.current, r.file, p.onSaved, () => void getWorkflows().refresh());
           else setFailed(r.why);
         });
       }}

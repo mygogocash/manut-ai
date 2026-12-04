@@ -143,9 +143,9 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.unreadable.github": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请点击“新建密钥”，再把新密钥粘贴到 GitHub 的 Webhook 中。",
   "wf.hook.unreadable.stripe": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请再次粘贴 Stripe 为这个端点显示的签名密钥。",
   // item 273: steps that ask, wait or choose, and a workflow's own level
-  "wf.why.asked": "You ended it at one of its questions.",
-  "wf.file.stepform": "Step {detail} is not a message, an ask, a wait of 1 to 1,440 minutes, or an if with yes and no.",
-  "wf.file.first": "Step 1 must be a message to the agent.",
-  "wf.file.jump": "Step {detail} goes to a step that is not after it. Use a later step's number, or \"end\".",
-  "wf.file.level": "Its level: asks_every_time, edits_alone or edits_and_safe_commands.",
+  "wf.why.asked": "你在它的一个提问处结束了运行。",
+  "wf.file.stepform": "第 {detail} 步不是消息、询问、1 到 1,440 分钟的等待，也不是带 yes 和 no 的 if。",
+  "wf.file.first": "第 1 步必须是发给智能体的消息。",
+  "wf.file.jump": "第 {detail} 步跳转到的步骤不在它之后。请使用更靠后步骤的编号，或 \"end\"。",
+  "wf.file.level": "级别：asks_every_time、edits_alone 或 edits_and_safe_commands。",
 };
