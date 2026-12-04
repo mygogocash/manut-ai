@@ -1,7 +1,7 @@
 // The kit's controls (item 321) come first, where ui.css's first rules were before they moved there.
 import "@manut/ui-kit/controls.css";
 import "./ui.css";
-export { Avatar, WaitingFace } from "./Avatar";
+export { Avatar, DrawnFace, PersonFace, WaitingFace } from "./Avatar";
 export { IconButton } from "./IconButton";
 export { KeyCaps } from "./KeyCaps";
 export { Spinner } from "./Spinner";
