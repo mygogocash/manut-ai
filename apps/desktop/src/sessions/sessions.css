@@ -2004,6 +2004,10 @@ body.split-dragging .xterm {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ss-toast-wrap .ss-toast-t {
+  white-space: normal;
+  overflow: visible;
+}
 .ss-toast-s {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
