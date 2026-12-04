@@ -7,6 +7,11 @@
 // New project (item 100b) sits in the page's top bar: it opens its panel at the top of the column (src/code/NewProject.tsx).
 // Under the Tasks row, Phone simulators (item 110, src/simulators/SimulatorsBand.tsx) shows this Mac's iPhone simulators and
 // Android virtual devices when Xcode's or Android's tools are here.
+//
+// That is the developer's page. In the owner's view (item 251e, `src/code/codeView.ts`) the page is Kit's panel alone, in its owner's
+// form (the box that asks what Kit should build, the lanes as rows of work, Kit's dial), and the first visit's choices while they last:
+// New project, the terminals and their helper's card, Tasks, the phone simulators and the coding plans are not drawn. The view
+// changes what is drawn and never what may be done or who decides, so a switch of it in Settings redraws this page at once.
 import { useCallback, useState } from "react";
 import { t } from "../i18n";
 import "../sessions/sessions.css";
@@ -28,6 +33,7 @@ import { OutsideUse } from "../usage/OutsideUse";
 import { useSessions } from "../sessions/sessions";
 import { CodePreferences } from "../code/FirstVisit";
 import { useCodePreferences } from "../code/codeVisitState";
+import { useCodeView } from "../code/codeView";
 import { HelperCard } from "../terminal/HelperCard";
 import { SimulatorsBand } from "../simulators/SimulatorsBand";
 
@@ -37,12 +43,15 @@ const sessionBackground = (target: EventTarget) =>
 
 export function CodePage() {
   const firstVisit = useCodePreferences().stage !== "done";
+  // read before the early return below, so a switch of the view never changes the order of this page's hooks
+  const owner = useCodeView() === "owner";
   const [menu, setMenu] = useState<{ x: number; y: number; focus: HTMLElement } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const { list, home } = useSessions();
   const [making, setMaking] = useState(false);
   const host = getHost();
-  const offerNew = SESSIONS_ENTRY && !!host.projectNew;
+  // New project makes a folder and a repository: the developer's, so neither its button nor its panel is drawn for the owner
+  const offerNew = !owner && SESSIONS_ENTRY && !!host.projectNew;
   // the job whose lanes are watched side by side (item 102b): it fills the page body, since three columns need more than the reading column
   const [several, setSeveral] = useState<string | null>(null);
   // Ask them again: the panel opens with the same rows and message, unsent. The view closes first, so the + menu is on the page to open.
@@ -69,12 +78,12 @@ export function CodePage() {
         ) : undefined
       }
     >
-      <div className="col">
+      <div className="col" data-view={owner ? "owner" : "developer"}>
         {/* a terminal helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
-        <HelperCard />
+        {!owner && <HelperCard />}
         {offerNew && <NewProject host={host} home={home} open={making} onClose={() => setMaking(false)} onMade={listFolder} />}
         {SESSIONS_ENTRY && (firstVisit ? <CodePreferences visit /> : <KitPanel onJobView={setSeveral} />)}
-        {SESSIONS_ENTRY && (
+        {!owner && SESSIONS_ENTRY && (
           // It keeps the sidebar section's test id, so what found TERMINALS there finds it here.
           <section
             className="terms"
@@ -98,11 +107,11 @@ export function CodePage() {
             {menu && <SessionBackgroundMenu at={menu} onClose={closeMenu} />}
           </section>
         )}
-        <TasksBar />
+        {!owner && <TasksBar />}
         {/* This Mac's phone simulators (item 110): closed until opened, and absent where there is no shell to ask. */}
-        <SimulatorsBand />
+        {!owner && <SimulatorsBand />}
         {/* The coding CLIs' subscription usage, which only a runtime that reads their logins has. */}
-        {can("accounts") && (
+        {!owner && can("accounts") && (
           <section className="code-plans" aria-labelledby="code-plans-h" data-testid="code-plans">
             <div className="band" id="code-plans-h">
               {t("menu.plans")}

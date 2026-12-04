@@ -18,7 +18,7 @@ import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from ".
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
-import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 
 // ---- Tauri ----------------------------------------------------------------------------------
 
@@ -29,12 +29,37 @@ export class TauriHost implements SessionHost, BuddyHost {
   protected async core(): Promise<Pick<typeof import("@tauri-apps/api/core"), "invoke" | "Channel">> {
     return import("@tauri-apps/api/core");
   }
-  async reset() {
+  async reset(keep?: string[]) {
     const { invoke } = await this.core();
     // the lanes' previews too (src-tauri/src/preview.rs): a preview whose page is gone would run on unseen. A shell older than
     // the preview has no such command, and that stops nothing else. Likewise the window a remote client was looking at
     // (src-tauri/src/preview_view.rs): the names of its views were in this page's memory, which this load has just lost.
-    await Promise.all([invoke("session_close_all"), invoke("chat_close_all"), invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
+    // The chats this page takes up again (item 213) are named, and only when there are any, so every other load asks as before.
+    const chats = keep?.length ? invoke("chat_close_all", { keep }) : invoke("chat_close_all");
+    await Promise.all([invoke("session_close_all"), chats, invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
+  }
+  async chatList() {
+    const { invoke } = await this.core();
+    // a shell from before item 213 has no such command, and then nothing is left to take up
+    return invoke<HeldChat[]>("chat_list").catch(() => []);
+  }
+  async chatAdopt(id: number, session: string, onEvent: (ev: ChatEvent) => void) {
+    const { invoke, Channel } = await this.core();
+    const ch = new Channel<ChatEvent>();
+    ch.onmessage = (ev) => onEvent(ev);
+    return invoke<number>("chat_adopt", { id, session, onEvent: ch });
+  }
+  async chatAck(id: number, seq: number) {
+    const { invoke } = await this.core();
+    await invoke("chat_ack", { id, seq });
+  }
+  async chatNotice(id: number, seq: number) {
+    const { invoke } = await this.core();
+    return invoke<import("./turnNotice").TurnNotice | null>("chat_notice", { id, seq });
+  }
+  async coreAnswer(id: number, command: CoreAnswer) {
+    const { invoke } = await this.core();
+    return invoke<CoreReceipt>("core_answer", { id, command });
   }
   async daemonEnabled() {
     const { invoke } = await this.core();

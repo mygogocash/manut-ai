@@ -82,7 +82,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | A new workspace from a new branch, an existing branch or a pull request | has (item 147): a lane starts from the developer's branch, from the remote's latest of it (Start from the remote), from any local or remote branch the project already holds (New lane › From a branch: the lane checks the branch out itself, or gets a new branch made from it while another folder holds it) or from a listed request's head (Start lane on this request in Tasks › Pull requests, fetched as `manut/pr-<n>` or `manut/mr-<n>`); each opens an unsent chat draft in the agent's Ask mode (`apps/desktop/src-tauri/src/lane_source.rs`, `lane.rs` `make_with`) | |
 | Restore a deleted workspace on its branch | has (item 147): a removed lane's branch stays and is listed in From a branch, and Make again on a kept folder's row starts a lane on its branch (a new branch made from it while the old folder still holds it) | |
 | The branch and title named from the prompt by a model, the branch renamed while unpushed | part: the branch is named from the first message's words with no model and is never renamed; a chat's title by Claude Code (item 96, off by default) | not planned |
-| Reuse an earlier prompt from a history | part: Up and Down recall a chat's earlier prompts, and Drafts keep five (item 95); no history across chats | |
+| Reuse an earlier prompt from a history | has (items 95 and 248): Up and Down in an empty box walk one history of what was sent in any chat, newest first, kept on this computer only (200 prompts at most, a secret masked), and Drafts keep five | |
 | A session with no project, in a scratch folder with git | part: New project makes a folder in the home folder with git (item 100b); a coding chat always has a folder | |
 | Pin, and drag to reorder | part: pin is built (item 76: pinned rows rise to the top, in the order they were pinned); dragging reorders a terminal folder's header in the Sessions list (kept on this computer), not a pinned row, a lane or a session (`apps/desktop/src/sidebar/rows.ts`, `apps/desktop/src/sessions/SessionsSection.tsx`) | 258 |
 | A board of workspaces by state (Idle, Working, Needs attention, Needs review, Merged, Deleted) | part: the Lanes band lists each lane with its state; Recent and History have their sections (item 94); no board | 162 |
@@ -155,7 +155,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | A request's whole diff | part: its files and their counts only | 151 |
 | Review threads and comments: read, reply, resolve | no | 151, 158 |
 | Fix checks with an agent, Address comments with an agent | no | 151 |
-| Comment on a request's lines straight to an agent, making a workspace when it has none | no | 151, 147 |
+| Comment on a request's lines straight to an agent, making a workspace when it has none | has (item 254): lines selected on a request's own diff in Tasks are added as a note (the file and the lines, `path:L12-L18`) to the request's lane box; with no lane the note waits, Start lane's menu opens and the chip lands in the box of the lane made (`apps/desktop/src/tasks/pullNotes.ts`). It is unsent, where Paradev sends at once | |
 | Start a workspace from a request | has (item 147): Start lane on this request, in the request's detail in Tasks › Pull requests, for GitHub and GitLab and for a fork's request too | |
 | Merge with a method | has (item 75: one ask with its method and exact message) | |
 | Stacked requests, Merge stack and Restack | no | 159 |
@@ -166,13 +166,13 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 
 | Feature | Today | Plan |
 | --- | --- | --- |
-| A file tree with git's marks | part: the Files chip lists the lane's files flat, from `git ls-files`, 200 at a time (item 149, `apps/desktop/src/code/LaneFiles.tsx`); no folders and no marks | 255 |
+| A file tree with git's marks | has (item 255): the Files chip draws the lane's files, listed by `git ls-files` (item 149), as folders that open and shut (`apps/desktop/src/code/FolderTree.tsx`, `fileTree.ts`), with git's mark beside each changed file (modified `M`, added `A`, untracked `U`, and conflict `C`, from the lane's own `git status` in the same shell answer as the list) and a dot on a shut folder with a change inside; the folders that hold a change are open at first, and the arrow keys walk the tree | 255 |
 | Quick open (Command+P) | has (item 149): a list in the palette on a settable key, ranked with VS Code's fuzzy scorer as Paradev ported it, the files opened last first | 149 |
 | Search in files | has (item 149): `git grep` in the shell, bounded and masked, from the Files chip | 149 |
 | An image viewer | has (item 149): an image file shows in the Files chip, read-only | 149 |
 | A file's Markdown drawn | has (item 149): a Markdown file shows drawn in the Files chip, masked and capped | 149 |
-| A built-in editor: save, a banner when the file changed underneath, compare, auto save | part (item 165): a file in the Files chip opens in a CodeMirror 6 editor beside the lane, with save and a banner when the file changed underneath (keep editing, load from disk, overwrite); no compare with the saved version and no auto save | 165, 255 |
-| Create, rename, move and delete files from the tree | has, from the Files list (item 165): New, Rename, Move and Delete in the lane's own folder only, each through a dialog (Delete defaults to Cancel, `apps/desktop/src/code/FileActions.tsx`); there is no tree | 165 |
+| A built-in editor: save, a banner when the file changed underneath, compare, auto save | has (items 165 and 255): a file in the Files chip opens in a CodeMirror 6 editor beside the lane, with save and a banner when the file changed underneath (keep editing, load from disk, overwrite); Compare with saved shows the draft against the version last saved, and beside the banner Compare with disk shows the file as it is now (`apps/desktop/src/code/FileCompare.tsx`, drawn by the Diff's own `DiffView`); auto save, off until the person turns it on, writes a second after they stop typing and never replaces a file that changed on disk (`autoSave.ts`) | 165, 255 |
+| Create, rename, move and delete files from the tree | has, from the Files list (item 165): New, Rename, Move and Delete in the lane's own folder only, each through a dialog (Delete defaults to Cancel, `apps/desktop/src/code/FileActions.tsx`); the buttons are on the open file and the Files bar, not a menu on a tree row, and the tree (item 255) shows the result with the folders above a new or moved file open | 165, 255 |
 | Open in the person's editor | has (item 107: VS Code, Cursor, Windsurf, Zed, Xcode) | |
 
 ## The browser and ports

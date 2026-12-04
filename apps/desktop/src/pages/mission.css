@@ -33,7 +33,7 @@
   padding: 10px 14px;
   border-radius: var(--rad-xl);
   background: var(--soft);
-  font-size: 15px;
+  font-size: var(--fs-15);
 }
 .jobv .steps {
   display: flex;
@@ -41,12 +41,12 @@
   align-items: center;
   gap: 8px;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-variant-numeric: tabular-nums;
 }
 .jobv .prose {
   font-family: var(--font-read);
-  font-size: 17px;
+  font-size: var(--fs-17);
   line-height: 1.65;
 }
 .jobv .prose p {
@@ -65,7 +65,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--rad-pill);
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 600;
   color: #111110;
 }
@@ -106,7 +106,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   white-space: nowrap;
 }
 .jobv .chip:hover {
@@ -120,12 +120,12 @@
 .jobv .hint {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 .jobv .err {
   margin: 0;
   color: var(--aui-danger);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 
 /* The follow-up box stays at the bottom of the page (the canvas's .ask.follow). */
@@ -156,7 +156,7 @@
   border: 0;
   border-radius: var(--rad);
   background: transparent;
-  font-size: 15px;
+  font-size: var(--fs-15);
   color: var(--ink);
   outline: 0;
 }
@@ -204,7 +204,7 @@
 }
 .jobv .h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 500;
 }
 .jobv .box {
@@ -215,7 +215,7 @@
 .jobv .trace {
   padding: 4px 12px;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.5;
 }
 .jobv .tr {
@@ -262,13 +262,13 @@
 }
 .jobv-off h2 {
   margin: 0 0 8px;
-  font-size: 15px;
+  font-size: var(--fs-15);
   font-weight: 600;
 }
 .jobv-off p {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 
 /* ---- buttons the three pages add to the .mpage .btn that home.css gives --------------------------------------------- */
@@ -314,7 +314,7 @@
 }
 .mpage .lk {
   position: relative;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   text-decoration: underline;
@@ -335,7 +335,7 @@
   font-weight: 500;
 }
 .actv .small {
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 
 /* History's two tabs, in the top bar beside the page's name (the canvas's .tabs and .tab). */
@@ -352,7 +352,7 @@
   gap: 6px;
   min-height: 52px;
   border-bottom: 2px solid transparent;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .mpage .tab.on {
@@ -377,7 +377,7 @@
 }
 .actv .lab {
   flex: 0 0 40px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
 }
 .actv .lab.datel {
@@ -398,7 +398,7 @@
   padding: 0 10px;
   border-radius: var(--rad-pill);
   border: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .actv .fchip[aria-pressed="true"] {
@@ -416,7 +416,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .actv .input {
   width: 140px;
@@ -426,11 +426,11 @@
   border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .actv .count {
   gap: 6px 14px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .actv .countline {
   margin: 0;
@@ -451,7 +451,7 @@
   border-radius: var(--rad-pill);
   background: #efd3cc;
   color: #111110;
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 600;
 }
 
@@ -507,7 +507,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 12px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .actv .ev .tag {
   margin-top: 1px;
@@ -529,7 +529,7 @@
 }
 .actv .h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 500;
 }
 .actv .whoid {
@@ -539,7 +539,7 @@
 }
 .actv .big {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-17);
   line-height: 1.4;
   font-weight: 500;
   letter-spacing: -0.01em;
@@ -550,7 +550,7 @@
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--aui-surface);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .actv .dl .tr {
   display: flex;
@@ -572,12 +572,12 @@
 }
 .actv .note {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .actv .hint {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 .actv .soft {
   padding: 12px 14px;
@@ -589,7 +589,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .actv .hid .grow span {
   display: block;
@@ -603,7 +603,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   font-weight: 500;
 }
 .actv .lab2 .lk {
@@ -612,7 +612,7 @@
 .actv .shown .prose {
   margin: 0;
   font-family: var(--font-read);
-  font-size: 16px;
+  font-size: var(--fs-16);
   line-height: 1.65;
 }
 .actv .chips {
@@ -640,13 +640,13 @@
 }
 .actv .dialog h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-17);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 .actv .dialog p {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .actv .field {
   display: flex;
@@ -657,7 +657,7 @@
 .actv .field > label,
 .actv .field > .lab {
   flex: none;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
 }
 .actv .modes {
@@ -674,7 +674,7 @@
   min-height: 28px;
   padding: 0 12px;
   border-radius: var(--rad-pill);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
 }
@@ -702,7 +702,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .actv .check {
   position: relative;
@@ -742,10 +742,10 @@
   gap: 2px;
 }
 .actv .textwords .strong {
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .actv .help {
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 .actv .dfoot {
@@ -755,7 +755,7 @@
   gap: 8px;
 }
 .actv .dfoot .count {
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-variant-numeric: tabular-nums;
 }
 .actv .dbtns {
@@ -773,13 +773,13 @@
 }
 .actv .off h2 {
   margin: 0 0 8px;
-  font-size: 15px;
+  font-size: var(--fs-15);
   font-weight: 600;
 }
 .actv .off p {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 
 /* ---- Pause everyone, on the Team page ------------------------------------------------------------------------------- */
@@ -817,7 +817,7 @@
 }
 .teamp .h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 500;
 }
 .teamp .side2 .h2:not(:first-child) {
@@ -826,7 +826,7 @@
 .teamp .hint {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 .teamp .tr {
   display: flex;
@@ -839,7 +839,7 @@
 .teamp .tr .line {
   display: block;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .teamp .strong {
   font-weight: 500;
@@ -848,7 +848,7 @@
   color: var(--aui-muted);
 }
 .teamp .small {
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .teamp .banner {
   display: flex;
@@ -859,7 +859,7 @@
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--aui-subtle);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .teamp .banner.warn {
   border-color: transparent;
@@ -890,7 +890,7 @@
 }
 .teamp .dialog h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-17);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -900,7 +900,7 @@
 .teamp .dialog .gone {
   margin: 0;
   padding-left: 18px;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .teamp .chips {
   display: flex;
@@ -929,7 +929,7 @@
   border-radius: var(--rad-pill);
   background: var(--aui-subtle);
   color: var(--ink);
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -947,4 +947,14 @@
 .mw .tag.err {
   background: var(--errbg);
   color: var(--aui-danger);
+}
+/* The job's three answers to "not yet" (jobActions.ts) draw Customize's own forms, whose rules are scoped under .brain, so
+   each panel carries .brain for them; here it is a plain block under the actions rather than Customize's two columns. */
+.jobv .jobfix.brain {
+  display: block;
+  min-height: 0;
+  margin-top: 12px;
+}
+.jobv .jobfix.brain .rform {
+  max-width: 560px;
 }

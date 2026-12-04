@@ -14,11 +14,11 @@
   margin: 0;
   padding: 0 10px;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .runp .mono {
   font-family: var(--aui-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   overflow-wrap: anywhere;
 }
 /* The desktop's own: the command is one line of code, so its row's first line is not the bold of a name. */
@@ -44,7 +44,7 @@
 }
 .runp .lk {
   position: relative;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   text-decoration: underline;

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { clearDrafts, getDraft, setDraft } from "../app/drafts";
 import type { Recent, SessionRec } from "../sessions/agents";
 import type { SessionsState } from "../sessions/sessions";
-import { askKit, laneOf, type Lanes } from "./askKit";
+import { askKit, fixAsk, laneOf, type Lanes } from "./askKit";
 
 const ROOT = "/Users/fon/baanmali-preorder";
 const ASK = "main changed while you worked on kit/promptpay-qr. Merge main into kit/promptpay-qr.";
@@ -94,5 +94,14 @@ describe("Let Kit merge", () => {
     const { s } = lanes([]);
     await askKit(s, ROOT, ASK);
     expect(getDraft("agent:s9")).toBe(`Remember to bump the version.\n\n${ASK}`);
+  });
+});
+
+describe("Ask Kit to fix it (item 252)", () => {
+  it("names the pull request and asks Kit to look and fix, without asking for any step to be skipped", () => {
+    const text = fixAsk(12);
+    expect(text).toContain("#12");
+    expect(text).toMatch(/fix/i);
+    expect(text).not.toMatch(/without asking|force|skip/i);
   });
 });

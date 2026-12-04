@@ -12,7 +12,7 @@ export const look = {
   "look.solidHint": "Your messages in the accent colour",
   "look.openHint": "The bot writes on the page; only you are in bubbles",
   "look.size": "Text size",
-  "look.sizeHint": "Messages and the composer",
+  "look.sizeHint": "Everything you read in the app",
   "look.small": "Small",
   "look.medium": "Medium",
   "look.large": "Large",

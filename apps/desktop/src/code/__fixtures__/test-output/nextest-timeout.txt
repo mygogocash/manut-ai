@@ -1,0 +1,47 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 6b4481c3-203f-401a-a57b-14f699325861 with nextest profile: timeout
+    Starting 3 tests across 1 binary
+        FAIL [   0.006s] (1/3) shop::slow fails_at_once
+  stdout ───
+
+    running 1 test
+    test fails_at_once ... FAILED
+
+    failures:
+
+    failures:
+        fails_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'fails_at_once' (152865141) panicked at tests/slow.rs:15:5:
+    assertion `left == right` failed
+      left: "59.00"
+     right: "590.00"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ TERMINATING [>  1.000s] (───) shop::slow slow_one
+ TERMINATING [>  1.000s] (───) shop::slow slow_two
+     TIMEOUT [   1.004s] (2/3) shop::slow slow_one
+  stdout ───
+
+    running 1 test
+
+    (test timed out)
+
+     TIMEOUT [   1.004s] (3/3) shop::slow slow_two
+  stdout ───
+
+    running 1 test
+
+    (test timed out)
+
+────────────
+     Summary [   1.004s] 3 tests run: 0 passed, 1 failed, 2 timed out, 0 skipped
+        FAIL [   0.006s] (1/3) shop::slow fails_at_once
+     TIMEOUT [   1.004s] (2/3) shop::slow slow_one
+     TIMEOUT [   1.004s] (3/3) shop::slow slow_two
+error: test run failed

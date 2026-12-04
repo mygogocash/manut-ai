@@ -4,16 +4,20 @@
 #
 # A run does only what its change needs (the owner, 25 Nov 2026: skip what is not used, so CI is faster). The first job
 # works out which parts changed since the last commit CI passed on, and each other job runs only when its part did: a
-# change to the docs runs two short jobs, and only a change to the shell's Rust runs the Rust jobs. A pull request
-# whose branch already runs CI on its pushes skips every job, since that run checks the same commit. A skipped job
+# change to the docs runs two short jobs, and only a change to the shell's Rust runs the Rust jobs. A pull request from
+# main or alpha skips every job, since their push run checks the same commit, and so does a draft, whose branch is
+# checked by the run started by hand on it; any other pull request is checked by its own run. A skipped job
 # counts as passed. Whenever what changed is not certain, every job runs (.github/scripts/changed-areas.mjs).
 #
-# Several agents build at once, each on its own branch, so CI runs on every push of a helper's branch too (the owner,
-# 26 Nov 2026: CI that works in parallel for many agents). A helper merges the lead's branch in and pushes, this checks
-# it on GitHub instead of on the lead's Mac, and the lead merges on green (.claude/skills/lead-merge). A helper's first
-# push is measured from the newest commit CI passed on main, alpha or a pilot branch that its history holds. A push to
-# main or alpha after the lead merged an item is measured from that item's green head when fewer files changed since it, so
-# the merge's run checks only what the lead added on top (the plan marked), not the item again (30 Nov 2026).
+# Several agents build at once, each on its own branch (the owner, 26 Nov 2026: CI that works in parallel for many
+# agents), but CI spends minutes only on what may merge (item 299b, 4 Dec 2026: 61% of a morning's job-minutes went to
+# helpers' push runs that were later cancelled). So a push runs CI on main and alpha alone. A helper's branch is checked by
+# a run started by hand: its open-pr.sh starts one on its pushed head, and the merge queue starts one for its front entry
+# once that holds the current alpha (.claude/skills/lead-merge). Such a run is measured as a push is, from the branch's
+# last green commit, or at first from the newest commit CI passed on main or alpha that its history holds. A push to main
+# or alpha after the lead merged an item is measured from that item's green head when fewer files changed since it, so the
+# merge's run checks only what the lead added on top (the plan marked), not the item again (30 Nov 2026), and nothing at
+# all when the merge left the item's tree as it was.
 #
 # How many runs fit at once: GitHub's Free plan runs 20 jobs at a time for the whole organisation, 5 of them on macOS
 # (GitHub's "Actions limits", job concurrency for standard hosted runners). A full run is 19 jobs at its widest, once
@@ -28,7 +32,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, alpha, "pilot/**", "cloud/**", "feat/**", "fix/**", "refactor/**", "test/**", "docs/**", "ci/**", "chore/**"]
+    branches: [main, alpha]
   workflow_dispatch:
 
 # One run at a time for each branch or pull request. On a helper's branch or a pull request, a newer push makes the run

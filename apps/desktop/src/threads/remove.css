@@ -30,13 +30,13 @@
   border: 1px solid var(--line-strong);
   box-shadow: var(--pop-shadow);
   color: var(--body);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.5;
   animation: var(--anim-arrive);
 }
 .rm-t {
   margin: 0 0 6px;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
   font-weight: 600;
   color: var(--ink);
 }
@@ -51,7 +51,7 @@
 }
 .rm-err {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-danger);
 }
 .rm-f {
@@ -64,7 +64,7 @@
   height: 26px;
   padding: 0 12px;
   border-radius: var(--r);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 560;
   color: var(--body);
   background: var(--seg-on);
