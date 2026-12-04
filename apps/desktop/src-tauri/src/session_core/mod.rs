@@ -1,0 +1,11 @@
+//! The session core in the app's own process (the study `docs/session-core-rust.md`, item 207), built one area per
+//! ticket. Item 215 brings its first part, approval-core's rules ([`asks`]); item 216 opens each agent ask as one of its
+//! records and settles it there ([`agent_asks`]); item 216b keeps the Mac awake while any of those chats is mid-turn
+//! ([`turns`]).
+
+// Only the store and its transitions are used so far; the rest of the rules (standing for a surface, the binding to a
+// turn) are held to the package's case file by the tests in the module, and wait for the rows that read them.
+#[allow(dead_code)]
+pub mod asks;
+pub mod agent_asks;
+pub mod turns;

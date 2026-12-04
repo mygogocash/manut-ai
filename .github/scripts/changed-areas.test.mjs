@@ -53,10 +53,10 @@ describe("what a changed file needs", () => {
     assert.deepEqual(on(areasOf(["apps/phone/src-tauri/Cargo.lock"])), ["desktop", "typecheck", "web"]);
   });
 
-  it("runs every app's jobs for a shared package, and Rust only for the masker's, whose patterns the shell reads", () => {
+  it("runs every app's jobs for a shared package, and Rust only for the masker's and approval-core's case file, which the shell reads", () => {
     assert.deepEqual(on(areasOf(["packages/approval-core/src/index.ts"])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"]);
     for (const path of ["packages/mask-secrets/src/secrets.json", "packages/mask-secrets/test/secrets.cases.json",
-      "packages/mask-secrets/src/index.ts"]) {
+      "packages/mask-secrets/src/index.ts", "packages/approval-core/test/cases.json"]) {
       assert.deepEqual(on(areasOf([path])), ["api", "desktop", "e2e", "packages", "phones", "rust", "typecheck", "web"], path);
     }
   });
