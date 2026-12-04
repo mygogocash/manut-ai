@@ -122,6 +122,7 @@ import { risk } from "./ja/risk";
 import { rm } from "./ja/rm";
 import { rn } from "./ja/rn";
 import { role } from "./ja/role";
+import { room } from "./ja/room";
 import { routines } from "./ja/routines";
 import { row } from "./ja/row";
 import { rp } from "./ja/rp";
@@ -306,6 +307,7 @@ export const ja: Record<Key, string> = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,
