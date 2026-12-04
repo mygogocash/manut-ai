@@ -607,6 +607,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 216: a real chat's ask is a record in the core before any page hears it. Across a reload mid-ask it is put to the new
+    /// page once, and answered from the card, a paired phone and a second window at once it settles once: one answer reaches the
+    /// agent and every other surface hears who decided. The same press sent again is given its receipt and sends nothing.
+    #[cfg(unix)]
+    #[test]
+    fn an_ask_answered_from_three_surfaces_across_a_reload_settles_once_in_the_core() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::agent_chat::ChatSessions;
+        use crate::providers::{Stored, Var};
+        use crate::session_core::agent_asks::{Answer, Receipt};
+        let base = std::env::temp_dir().join(format!("manut-core-asks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = Arc::new(ChatSessions::default());
+        let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let s2 = seen.clone();
+        let id = c.start_recorded_mine("claude", &project, "s16", &mine, CHAT_RECORD, move |o| if let ChatOut::Event(e) = o { s2.lock().unwrap().push(e) }).unwrap();
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-1".into() }).unwrap();
+        assert!(wait_for(|| seen.lock().unwrap().iter().any(|e| s(e, "event") == "approval.request"), 10));
+        let rid = seen.lock().unwrap().iter().find(|e| s(e, "event") == "approval.request").map(|e| s(e, "request_id")).unwrap();
+        assert_eq!(c.asks.open_ids(id), [rid.clone()], "a record before any answer");
+
+        // a reload mid-ask: the new page is put the ask once
+        c.detach_pages();
+        let back: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let b2 = back.clone();
+        c.adopt(id, "s16", move |o| if let ChatOut::Event(e) = o { b2.lock().unwrap().push(e) }).unwrap();
+        assert_eq!(back.lock().unwrap().iter().filter(|e| s(e, "event") == "approval.request").count(), 1);
+
+        let press = |cmd: &str, option: &str, by: &str| Answer { command_id: cmd.into(), request_id: rid.clone(), option: option.into(), answer: None, seen_revision: 1, by: by.into() };
+        let surfaces = [press("card-1", "once", "local:owner"), press("phone-1", "deny", "phone:dev-7"), press("window-1", "once", "local:owner")];
+        let handles: Vec<_> = surfaces.into_iter().map(|a| {
+            let c = c.clone();
+            thread::spawn(move || c.answer(id, &a).unwrap())
+        }).collect();
+        let receipts: Vec<Receipt> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(receipts.iter().filter(|r| **r == Receipt::Accepted).count(), 1, "{receipts:?}");
+        assert!(receipts.iter().filter(|r| **r != Receipt::Accepted).all(|r| matches!(r, Receipt::Refused { code, decided_by: Some(_), .. } if code == "already_decided")), "{receipts:?}");
+        // the press sent again: its receipt, and nothing more
+        let again = c.answer(id, &press("card-1", "once", "local:owner")).unwrap();
+        assert_eq!(again, receipts[0]);
+        assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().lines().filter(|l| l.contains(" answered standin-ask-")).count() == 1, 10));
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read_to_string(&note).unwrap().lines().filter(|l| l.contains(" answered standin-ask-")).count(), 1, "one answer reached the agent");
+        // and the page that loads next is put no card for it
+        c.detach_pages();
+        let after: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let a2 = after.clone();
+        c.adopt(id, "s16", move |o| if let ChatOut::Event(e) = o { a2.lock().unwrap().push(e) }).unwrap();
+        assert!(after.lock().unwrap().iter().filter(|e| s(e, "event") == "approval.request").all(|e| s(e, "request_id") != rid));
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn asks_the_adapter_let_go_are_forgotten() {
         let (p, _seen, mut sink) = page(CHAT_RECORD);
