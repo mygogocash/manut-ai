@@ -64,6 +64,26 @@ describe("Menu", () => {
     expect(focused()).toBe("Delete…");
   });
 
+  it("matches a trimmed label in menu order and ignores icon text", () => {
+    render(
+      <Menu
+        label="Chat actions"
+        items={[
+          { label: "  Delete…  ", onSelect: () => {}, danger: true, icon: <span aria-hidden="true">Trash</span> },
+          { label: "Rename", onSelect: () => {} },
+        ]}
+      >
+        ···
+      </Menu>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
+    const rename = screen.getByRole("menuitem", { name: "Rename" });
+    fireEvent.keyDown(rename, { key: "t" });
+    expect(document.activeElement).toBe(rename);
+    fireEvent.keyDown(rename, { key: "D" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Delete…" }));
+  });
+
   it("opens on its last item with Up, and on its first with Down, Enter or Space", () => {
     const trigger = setup();
     fireEvent.keyDown(trigger, { key: "ArrowUp" });
