@@ -152,6 +152,12 @@ export interface Actions {
    *  `bots.update`. */
   teamPause(): Promise<TeamState>;
   teamResume(): Promise<TeamState>;
+  /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
+  teamAdd(member: string): Promise<TeamState>;
+  /** Removing a member: the shared removal approval opened for exactly it, settled once, then consumed by the removal. */
+  teamRemoval(member: string): Promise<OpMap["team.removal"]["result"]>;
+  teamRemovalDecision(approval: OpMap["team.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  teamRemove(member: string, approval: string): Promise<TeamState>;
   /** Customize: what the team knows and its routines, straight from the runtime and never cached in the store (the page keeps
    *  its own copy). A list says the shop it was read for, and each change names that shop, so it never lands on another one
    *  because the switcher moved meanwhile. They reject with the runtime's own error: a refusal from the rules (`already_known`,
@@ -167,6 +173,8 @@ export interface Actions {
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineRemove(shop: string | null, routine: string): Promise<{ routine: string }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
@@ -1147,7 +1155,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
-        if (route) await route.approve(requestId, choice);
+        if (route) await (by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
@@ -1232,6 +1240,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => bridge.request("team.state", {}),
     teamPause: () => bridge.request("team.pause", {}),
     teamResume: () => bridge.request("team.resume", {}),
+    teamAdd: async (member) => {
+      const team = await bridge.request("team.add", { member });
+      // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
+      // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026).
+      listBot(member, true);
+      return team;
+    },
+    teamRemoval: (member) => bridge.request("team.removal", { member }),
+    teamRemovalDecision: (approval, approve) => bridge.request("team.removalDecision", { approval, approve }),
+    teamRemove: (member, approval) => bridge.request("team.remove", { member, approval }),
     memoryList: () => bridge.request("memory.list", {}),
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),
@@ -1244,6 +1262,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routinePause: (shop, routine) => bridge.request("routine.pause", { shop, routine }),
     routineResume: (shop, routine) => bridge.request("routine.resume", { shop, routine }),
     routineRemove: (shop, routine) => bridge.request("routine.remove", { shop, routine }),
+    routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
+    routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),

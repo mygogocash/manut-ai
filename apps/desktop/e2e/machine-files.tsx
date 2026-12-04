@@ -10,9 +10,9 @@ import "../src/theme/base.css";
 import "../src/theme/motion.css";
 import "../src/settings/settings.css";
 import "../src/machines/machines.css";
-import type { FilesView, MacRemote, RemoteFile } from "@manut/machine-client";
+import type { FilesView, MacRemote, RemoteDraft, RemoteFile } from "@manut/machine-client";
 import { setLang, t } from "../src/i18n";
-import { MachineFilesPanel } from "../src/machines/Files";
+import { MachineDrafts, MachineFilesPanel } from "../src/machines/Files";
 
 export interface Probe {
   /** What the card asked the client for, in order. */
@@ -51,17 +51,47 @@ const set = (change: Partial<FilesView>) => {
   for (const listener of listeners) listener();
 };
 const view = { phase: "paired", operation: { busy: false, note: null, confirm: null } };
+// `?save=1` gives this device Terminal (item 278i): a whole text opens in the editor, and a save comes to what the spec sets in
+// `__next` (written, a conflict, or cut by the link so it is not known), as the shared client leaves its draft.
+const saving = params.get("save") === "1";
+const CHAT = "agent:fix-cart";
+let draft: RemoteDraft | null = null;
+const next = window as unknown as { __next: "saved" | "conflict" | "unknown" };
+next.__next = "saved";
+const setDraft = (d: RemoteDraft | null) => { draft = d; set({}); };
 const remote = {
   get view() { return view; },
-  may: (name: string) => ["files_list", "file_read"].includes(name),
+  may: (name: string) => ["files_list", "file_read", ...(saving ? ["file_save"] : [])].includes(name),
   async listFiles() { probe.asked.push("files_list"); set({ listing: false, list: { paths: PATHS, cut: false }, note: null }); },
   async openFile(path: string) { probe.asked.push(`file_read ${path}`); set({ file: FILES[path] ?? null, reading: null }); },
   closeFile() { probe.asked.push("close"); set({ file: null, reading: null }); },
+  draftOf: (chat: string, path: string) => (draft?.chat === chat && draft.path === path ? draft : null),
+  editFile(text: string) {
+    const file = files?.file;
+    if (!file?.hash || (draft && draft.state !== "editing")) return;
+    setDraft(draft ? { ...draft, text } : { chat: CHAT, path: file.path, text, base: file.hash, state: "editing", theirs: null, found: null, gone: false });
+  },
+  async saveFile() {
+    if (!draft) return;
+    probe.asked.push(`file_save ${draft.path}`);
+    if (next.__next === "saved") { set({ file: { ...files!.file!, content: draft.text, hash: "d".repeat(64) } }); return setDraft(null); }
+    setDraft(next.__next === "conflict" ? { ...draft, state: "conflict", theirs: "c".repeat(64) } : { ...draft, state: "unknown" });
+  },
+  async overwriteFile() { probe.asked.push("overwrite"); setDraft(null); },
+  keepEditing() { if (draft) setDraft({ ...draft, state: "editing", theirs: null }); },
+  async loadFromMachine() { probe.asked.push("load"); setDraft(null); },
+  discardDraft() { setDraft(null); },
+  async lookAgain(path: string) { probe.asked.push(`look ${path}`); if (draft) setDraft({ ...draft, state: "editing", found: "edits" }); },
 } as unknown as MacRemote;
 
 function Card() {
   const shown = useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, () => files);
-  return <MachineFilesPanel remote={remote} files={shown} note={(n) => <p className="mcs-note warn" role="status">{t(`machines.note.${n}` as Parameters<typeof t>[0])}</p>} />;
+  return (
+    <>
+      <MachineFilesPanel remote={remote} files={shown} chat={CHAT} machine="Studio Mac" note={(n) => <p className="mcs-note warn" role="status">{t(`machines.note.${n}` as Parameters<typeof t>[0])}</p>} />
+      <MachineDrafts remote={remote} drafts={draft ? [draft] : []} machine="Studio Mac" shown={shown?.file?.hash && saving ? { chat: CHAT, path: shown.file.path } : null} />
+    </>
+  );
 }
 
 createRoot(document.getElementById("root")!).render(

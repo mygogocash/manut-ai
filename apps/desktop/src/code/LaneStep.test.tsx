@@ -9,7 +9,7 @@ import type { LanePull } from "../tasks/pulls";
 import { resetPulls } from "../tasks/pulls";
 import type { LaneStatus } from "./lane";
 import { HEAD_TAGGED, laneMarkOf } from "./laneMark";
-import { LaneHeadTagsView, LaneStepView, nextStep, pressStep, requestWords, type NextStep, type NextStepInput } from "./LaneStep";
+import { LaneHeadTags, LaneHeadTagsView, LaneStepView, nextStep, pressStep, requestWords, type NextStep, type NextStepInput } from "./LaneStep";
 import { MockHost, type MockCall, type MockGlobals } from "../sessions/host";
 import { setProjectSource, setSourceSettings } from "../lib/sourceControl";
 import { ReviewFlow, useReviewFlow, type FlowHost } from "./Review";
@@ -520,5 +520,21 @@ describe("the header's tags", () => {
       expect(html).not.toContain("lane-head-state");
       expect(renderToString(<LaneHeadTagsView branch={null} status={status} line={null} />)).toBe("");
     }
+  });
+
+  // item 251b: the branch is the code's and the owner's header leaves it out; the lane's state is Kit's and stays
+  it("draw the state alone when the branch is left out, for every state the header tags", () => {
+    for (const status of HEAD_TAGGED) {
+      const html = renderToString(<LaneHeadTagsView branch={null} status={status} line={null} />);
+      expect(html, status).not.toContain("lane-head-branch");
+      expect(html, status).toContain(`data-testid="lane-head-state"`);
+    }
+  });
+
+  it("are drawn live with the branch by default, and without it when the view is the owner's", () => {
+    const rec = { id: "s1", agent: "claude", cwd: "/home/you/code/shop", startedAt: 1, status: "running", view: "chat", lane: { name: "kit/promptpay-qr", base: "main" } } satisfies Parameters<typeof LaneHeadTags>[0]["rec"];
+    const tags = (extra: { showBranch?: boolean } = {}) => renderToString(<LaneHeadTags rec={rec} agent="Claude Code" chatKey="agent:s1" live={{ branch: "kit/promptpay-qr" }} turn={null} needs={false} {...extra} />);
+    for (const html of [tags(), tags({ showBranch: true })]) expect(html).toMatch(/data-testid="lane-head-branch"[^>]*>kit\/promptpay-qr</);
+    expect(tags({ showBranch: false })).not.toContain("lane-head-branch");
   });
 });

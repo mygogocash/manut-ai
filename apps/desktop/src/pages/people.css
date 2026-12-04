@@ -445,3 +445,22 @@
     padding-left: 10px;
   }
 }
+
+/* The desktop's own (item 237i): what the owner lets one helper see, two switches under the helper's row, indented to the
+   name so they read as that helper's. */
+.people .helper {
+  display: flex;
+  flex-direction: column;
+}
+.people .sees {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 10px 6px 62px;
+}
+.people .seesrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}

@@ -716,6 +716,8 @@ describe("the People page's words", () => {
     expect(said(409, "already_invited")).toBe(
       "That account already has an invite waiting. Send its link, or cancel it first.");
     expect(said(409, "already_helper")).toBe("That person is already a helper.");
+    expect(said(409, "helper_limit")).toBe(
+      "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.");
     expect(said(400, "bad_identity")).toBe("Write a LINE ID, or an email address like name@example.com.");
     expect(said(400, "invalid_request")).toBe("Write a name of 1 to 80 characters, and a LINE ID or an email address.");
     expect(said(404, "unknown_invite")).toBe("That invite is already gone. The list was refreshed.");
@@ -871,6 +873,12 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(said({ actor: op, action: "away.cleared", subject: { helperId: "helper-1" } })).toBe("ops@manut.test ended the cover.");
     expect(said({ actor: helper, action: "request.passed_on", subject: { requestId: "req_1", taskId: "t1" } }))
       .toBe("Helper helper-1 passed a request on to Fon.");
+    // What the owner lets one helper see (item 237i): one entry per switch, said as the People board says it.
+    const own = { kind: "owner" as const, id: "acct-1" };
+    expect(said({ actor: own, action: "helper.access_granted", subject: { helperId: "helper-1", access: "sales" } }))
+      .toMatch(/let a helper see sales and the AI budget\.$/);
+    expect(said({ actor: own, action: "helper.access_revoked", subject: { helperId: "helper-1", access: "chats" } }))
+      .toMatch(/stopped a helper seeing customer chats and orders\.$/);
   });
 
   it("names a helper, a removed helper and an invite by what the owner called them, once the people list knows them", () => {
