@@ -14,6 +14,7 @@ import { BridgeClient, bridgeUrlConfigured } from "../lib/bridge";
 import { ALL_CAPABILITIES, type RuntimeAdapter, type RuntimeCapabilities, type RuntimeFeature, type RuntimeKind } from "./adapter";
 import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
 import { MOCK_CAPABILITIES, MockRuntime } from "./mock";
+import { MADE_SHOP } from "./mock/shops";
 import { readRuntimeSetting, type RuntimeSetting } from "./setting";
 
 export type { RuntimeAdapter, RuntimeCapabilities, RuntimeFeature, RuntimeKind } from "./adapter";
@@ -44,6 +45,11 @@ export function teamKey(shop: string | null, setting: RuntimeSetting = startedRu
   const runtime = runtimeKind(setting) === "websocket" ? "local" : setting.mode === "connected" ? setting.origin : "practice";
   return shop ? `${runtime} ${shop}` : runtime;
 }
+
+/** Whether what is kept for `team` (a `teamKey`) outlives this run. A shop made in Practice does not: Practice makes it
+ *  afresh at every start and numbers it from 1 again (mock/shops.ts `MADE_SHOP`), so what is kept for one is kept for the
+ *  run only, and never dresses the next shop made in its place. */
+export const teamLasts = (team: string): boolean => !team.startsWith(`practice ${MADE_SHOP}`);
 
 /** A new client of the runtime. Each caller gets its own, so a short-lived one can close without ending another's;
  *  in-process and connected clients each share one runtime state (the mock host, or the origin's HTTP host). */

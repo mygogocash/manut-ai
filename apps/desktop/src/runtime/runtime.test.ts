@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeClient } from "../lib/bridge";
 import { ALL_CAPABILITIES, NO_CAPABILITIES } from "./adapter";
 import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
-import { answersOnSend, can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime, teamKey } from "./index";
+import { answersOnSend, can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime, teamKey, teamLasts } from "./index";
 import { MockRuntime } from "./mock";
+import { MADE_SHOP, OWN_SHOP } from "./mock/shops";
 import { RUNTIME_KEY } from "./setting";
 
 const win = globalThis as unknown as { window?: Record<string, unknown> };
@@ -59,6 +60,15 @@ describe("the runtime this computer chose", () => {
     expect(teamKey("s1", { mode: "connected", origin: "https://manut.xyz" })).not.toBe(teamKey("s1", CONNECTED));
     win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:5308/?token=e2e" };
     expect(teamKey(null, CONNECTED)).toBe("local");
+  });
+
+  it("keeps what is kept for a shop made in Practice for the run only, since Practice numbers its made shops from 1 again at every start", () => {
+    expect(teamLasts(teamKey(null))).toBe(true);
+    expect(teamLasts(teamKey(OWN_SHOP))).toBe(true);
+    expect(teamLasts(teamKey(`${MADE_SHOP}1`))).toBe(false);
+    // a connected shop lasts, whatever its id
+    expect(teamLasts(teamKey(`${MADE_SHOP}1`, CONNECTED))).toBe(true);
+    expect(teamLasts(teamKey("s1", CONNECTED))).toBe(true);
   });
 
   it("reads the choice once: one saved later waits for the next start, as the store keeps the runtime it was built with", () => {

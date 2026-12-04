@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { teamKey } from "../runtime";
+import { MADE_SHOP } from "../runtime/mock/shops";
 import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KEY, folderKey, parseFaces, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
@@ -711,6 +712,11 @@ describe("store", () => {
       store.actions.setFaceLook("nam", bow, teamKey(null));
       expect(store.getState().ui.faces).toEqual({ [teamKey(null)]: { nam: bow } });
       expect(store.getState().shops.current).toBe("s1");
+      // a shop made in Practice lasts this run only: its looks are drawn, and never saved for the shop made next in its place
+      store.dispatch({ type: "shops", list: [], current: `${MADE_SHOP}1`, left: [] });
+      store.actions.setFaceLook("nam", cap);
+      expect(store.getState().ui.faces[teamKey(`${MADE_SHOP}1`)]).toEqual({ nam: cap });
+      expect(parseFaces(saved.get(FACES_KEY) ?? null)).toEqual({ [teamKey(null)]: { nam: bow } });
     } finally {
       vi.unstubAllGlobals();
     }
