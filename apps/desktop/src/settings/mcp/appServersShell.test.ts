@@ -259,6 +259,17 @@ describe("the browser stand-in", () => {
     expect((await shell.save(draft({ adding: false, name: "from-a-spec", secrets: [{ name: "SHOP_KEY", value: "" }] }))).ok).toBe(true);
   });
 
+  // CodeRabbit on #398: two shells on one list must not hand out the same digest, or a stale form passes the other's check
+  it("gives distinct digests to saves made through two shells on one list", async () => {
+    const { g, shell } = fresh();
+    const other = mockAppServersShell(g);
+    const added = await shell.save(draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
+    const loaded = edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] });
+    const changed = await other.save(edit(g, { args: ["--other"], secrets: [{ name: "SHOP_KEY", value: "" }] }));
+    expect(changed.ok && added.ok && changed.list.servers[0]!.digest).not.toBe(added.ok && added.list.servers[0]!.digest);
+    expect(await shell.save(loaded)).toEqual({ ok: false, refusal: { field: "form", why: "list_changed" } });
+  });
+
   it("refuses the next call with what a spec set, once", async () => {
     const { g, shell } = fresh();
     g.__manutAppServers!.refuse = { field: "name", why: "agent", with: "claude" };

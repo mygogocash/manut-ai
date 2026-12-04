@@ -243,7 +243,7 @@ export function NextFootView({ c, recent, onFolder, onChoose }: { c: NextChips; 
           aria-label={`${t("sessions.folder")}: ${name}`}
           aria-haspopup="dialog"
           aria-expanded={open}
-          disabled={!c.folder}
+          // not disabled with no folder: when the scratch folder could not be made, the menu is how the person picks one
           onClick={() => setOpen((v) => !v)}
           data-testid="next-folder"
         >

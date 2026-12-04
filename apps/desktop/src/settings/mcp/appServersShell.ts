@@ -223,6 +223,8 @@ interface MockState {
   refuse?: Refusal;
   /** The next save, switch or removal waits until this settles, once, so a spec can look at the page while a command is under way. */
   hold?: Promise<void>;
+  /** Saves so far, across every shell on this list, so that no two saves ever give a server the same digest. */
+  saves?: number;
 }
 
 export interface MockGlobals {
@@ -238,8 +240,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
   const refuse = (field: RefusalField, why: string, named?: string): Outcome => ({ ok: false, refusal: { field, why, ...(named ? { with: named } : {}) } });
   const digestOf = (s: AppServer): string => (typeof s.digest === "string" ? s.digest : "");
   const answer = (): Outcome => ({ ok: true, list: structuredClone({ ...m.list, servers: m.list.servers.map((s) => ({ ...s, digest: digestOf(s) })) }) });
-  // each save gives the server a new digest, as the shell's new save generation does
-  let saves = 0;
+  // each save gives the server a new digest, as the shell's new save generation does; the count is in the shared state
   const refused = (): Outcome | null => {
     const r = m.refuse;
     m.refuse = undefined;
@@ -292,7 +293,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
         on: old ? old.on : true,
         added: old ? old.added : now,
         changed: now,
-        digest: (++saves).toString(16).padStart(64, "0"),
+        digest: (m.saves = (m.saves ?? 0) + 1).toString(16).padStart(64, "0"),
       };
       if (at >= 0) m.list.servers[at] = next;
       else m.list.servers.push(next);

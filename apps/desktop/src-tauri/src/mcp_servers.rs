@@ -1555,6 +1555,10 @@ fn note_folder(cx: &Context, folder: &Path) -> bool {
     folders.truncate(FOLDERS_MAX);
     let Ok(mut body) = serde_json::to_vec_pretty(&Folders { version: VERSION, folders }) else { return false };
     body.push(b'\n');
+    // a history the reader would refuse as too big must not replace the one it can read: JSON escaping can push 256 long paths past the cap
+    if body.len() as u64 > FOLDERS_BYTES {
+        return false;
+    }
     write_whole(cx, FOLDERS, &body).is_ok()
 }
 
@@ -3954,6 +3958,30 @@ mod tests {
         // a file another account owns is read as empty
         f.cx.mine = Box::new(|_| false);
         assert!(noted_folders(&f.cx).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_history_too_big_to_read_back_is_not_written_over_the_one_that_can_be() {
+        let f = fixture("folders-big");
+        // control characters cost six bytes each once JSON escapes them, so paths well inside the system's limit still pass the cap
+        let mut last_kept = None;
+        let mut refused = false;
+        for i in 0..FOLDERS_MAX {
+            let each = f.home.join(format!("{i}{}", "\u{1}".repeat(200))).join("\u{1}".repeat(200)).join("\u{1}".repeat(200));
+            std::fs::create_dir_all(&each).unwrap();
+            if note_folder(&f.cx, &each) {
+                last_kept = Some(each.canonicalize().unwrap());
+            } else {
+                refused = true;
+                break;
+            }
+        }
+        assert!(refused, "the history never outgrew the cap");
+        // the file on disk is still one the reader accepts, and still starts with the last folder that was noted
+        let len = std::fs::metadata(dir(&f.home).join(FOLDERS)).unwrap().len();
+        assert!(len <= FOLDERS_BYTES);
+        assert_eq!(noted_folders(&f.cx).first(), last_kept.as_ref());
     }
 
     #[test]
