@@ -42,6 +42,7 @@ import { dw } from "./ko/dw";
 import { editor } from "./ko/editor";
 import { ef } from "./ko/ef";
 import { ew } from "./ko/ew";
+import { face } from "./ko/face";
 import { failed } from "./ko/failed";
 import { fb } from "./ko/fb";
 import { files } from "./ko/files";
@@ -227,6 +228,7 @@ export const ko: Record<Key, string> = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,

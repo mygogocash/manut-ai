@@ -7,7 +7,7 @@ import { memberName } from "../lib/lead";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
-import type { RuntimeAdapter } from "../runtime";
+import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
@@ -65,7 +65,8 @@ import {
   type AppState,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState, FACES_KEY } from "./prefs";
+import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
@@ -246,6 +247,11 @@ export interface Actions {
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
+  /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
+   *  draws it at once. Kept for `team` (runtime/index.ts `teamKey`), since every team has a Nam: the team being viewed
+   *  unless the caller names one, as the editor names the team it opened on, so a shop switched in the meantime never
+   *  takes the look. Saved on this computer (`manut.faces`), but for a shop made in Practice, whose looks last the run. */
+  setFaceLook(bot: string, pick: FacePick | null, team?: string): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -1468,6 +1474,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     pinBot(bot, on) {
       dispatch({ type: "ui.pin", bot, on });
       saveList("manut.pinned", state.ui.pinned);
+    },
+    setFaceLook(bot, pick, team = teamKey(state.shops.current)) {
+      dispatch({ type: "ui.face", team, bot, pick });
+      try {
+        // Every team's looks but those of a team that lasts this run only (a shop made in Practice: runtime/index.ts
+        // `teamLasts`), which stay in memory and go with it.
+        const lasting = Object.fromEntries(Object.entries(state.ui.faces).filter(([t]) => teamLasts(t)));
+        if (typeof localStorage !== "undefined") localStorage.setItem(FACES_KEY, JSON.stringify(lasting));
+      } catch {
+        /* no storage: the look holds for this run */
+      }
     },
     listBot,
     moveBot(bot, to) {

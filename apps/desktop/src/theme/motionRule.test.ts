@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { parseCss, splitTop, type CssRule } from "./cssRules";
 
 const SRC = join(__dirname, "..");
-const KIT_CSS = readFileSync(join(SRC, "..", "..", "..", "packages", "ui-kit", "app.css"), "utf8");
+const FACES_CSS = parseCss(readFileSync(join(SRC, "..", "..", "..", "packages", "faces", "src", "faces.css"), "utf8"));
 const MOTION_FILE = "theme/motion.css";
 
 /** The kit's controls (packages/ui-kit/controls.css, item 321) are drawn in the desktop with its motion.css, so they keep
@@ -31,11 +31,10 @@ const MOTION = sheets.get(MOTION_FILE)!;
 const NAMED = new Set(MOTION.keyframes.map((k) => k.name));
 const LOOPS = new Set(["shim", "pulse", "roll6", "spin"]);
 
-/** The team faces' moves, read from the kit's face section: the board says they are drawn on States: team faces, with
- *  their own moves, so a stylesheet that draws a face may use them as they are. */
-const FACE_MOVES = new Set(
-  [...KIT_CSS.slice(KIT_CSS.indexOf("team faces"), KIT_CSS.lastIndexOf("data-fm=")).matchAll(/@keyframes\s+(f[\w-]+)/g)].map((m) => m[1]).filter((n) => n !== "fspin"),
-);
+/** The team faces' moves (item 322): @manut/faces draws every face and moves it with a stylesheet of its own, which the
+ *  phone loads too, so its times are its own rather than motion.css's tokens. A stylesheet here may use those moves as they
+ *  are; the last test below holds the faces' sheet to the board's two promises. */
+const FACE_MOVES = new Set(FACES_CSS.keyframes.map((k) => k.name));
 
 /** The true exceptions: a keyframes of a stylesheet's own, used as it is, and why. */
 const OWN_MOVES: Record<string, { file: string; why: string }> = {
@@ -193,7 +192,7 @@ describe("every stylesheet moves only by the Motion board", () => {
     expect(files).toContain(MOTION_FILE);
     expect(files).toContain(KIT_CONTROLS);
     expect(NAMED).toEqual(new Set(["rise", "pop", "grow", "shim", "pulse", "roll6", "spin", "leave"]));
-    expect(FACE_MOVES.size).toBeGreaterThan(10);
+    expect([...FACE_MOVES].sort()).toEqual(["mf-cheer-l", "mf-cheer-r", "mf-type", "mf-wave"]);
   });
 
   for (const file of files.filter((f) => f !== MOTION_FILE)) {
@@ -223,7 +222,31 @@ describe("every stylesheet moves only by the Motion board", () => {
     // a stylesheet's own move is allowed only where the list says, and a face's anywhere
     expect(slips("@keyframes ui-ring-turn { to { opacity: 1; } }")).toHaveLength(1);
     expect(problemsIn("ui/ui.css", "@keyframes ui-ring-turn { to { opacity: 1; } } .r { animation: ui-ring-turn 1.2s linear infinite; }")).toEqual([]);
-    expect(slips("@keyframes fblink { to { opacity: 1; } } .f { animation: fblink 6s infinite; }")).toEqual([]);
+    expect(slips("@keyframes mf-wave { to { opacity: 1; } } .f { animation: mf-wave .6s ease-in-out; }")).toEqual([]);
+  });
+
+  it("holds the faces' own stylesheet to the board: only work loops, every other face move plays once inside a second", () => {
+    const moves = FACES_CSS.rules.flatMap((r) =>
+      r.decls.filter((d) => d.prop === "animation" && !/^none\b/.test(d.value)).map((d) => ({ selector: r.selector, at: r.at, value: d.value })),
+    );
+    expect(moves.length).toBe(4);
+    for (const m of moves) {
+      const where = `${m.selector} { animation: ${m.value} }`;
+      expect(m.at, where).toEqual([]);
+      if (/\binfinite\b/.test(m.value)) {
+        expect(m.selector, where).toBe('.mf[data-s="work"] .mf-body');
+        continue;
+      }
+      const seconds = [...m.value.matchAll(/-?\d*\.?\d+(?:ms|s)\b/g)].reduce((sum, t) => sum + secondsOf(t[0]), 0);
+      expect(seconds, where).toBeGreaterThan(0);
+      expect(seconds, where).toBeLessThanOrEqual(1);
+    }
+    // the Faces move switch and the system's reduced motion each stand every face still
+    const stills = FACES_CSS.rules.filter((r) => r.decls.some((d) => d.prop === "animation" && /^none\s*!important$/.test(d.value)));
+    expect(stills.map((r) => [r.at.join(" "), r.selector])).toEqual([
+      ["", '[data-faces="still"] .mf *'],
+      ["@media (prefers-reduced-motion:reduce)", ".mf *"],
+    ]);
   });
 
   it("lets motion.css alone type the moves, and every move there that plays once stays under a second", () => {

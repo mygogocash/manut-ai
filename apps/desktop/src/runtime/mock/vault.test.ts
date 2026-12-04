@@ -132,10 +132,23 @@ describe("Practice adding a sign-in and choosing who may use one", () => {
     expect((await rt.request("connections.list", {})).signIns[1]!.members).toEqual(["nam", "kit"]);
   });
 
+  it("renames a sign-in's site, and nothing else about it, by the vault's rule for a name", async () => {
+    const { rt } = await open();
+    const before = (await rt.request("connections.list", {})).signIns[1]!;
+    const { signIn } = await rt.request("connections.renameSignIn", { shop: OWN_SHOP, signIn: "practice-signin-carrier", site: "  Parcels  " });
+    expect(signIn).toEqual({ ...before, site: "Parcels" });
+    for (const site of ["", "   ", "x".repeat(81), "a\nb"]) {
+      expect(await refusal(rt.request("connections.renameSignIn", { shop: OWN_SHOP, signIn: "practice-signin-carrier", site })), JSON.stringify(site)).toBe("invalid_site");
+    }
+    expect(await refusal(rt.request("connections.renameSignIn", { shop: OWN_SHOP, signIn: "nowhere", site: "x" }))).toBe("sign_in_not_found");
+    expect((await rt.request("connections.list", {})).signIns[1]!.site).toBe("Parcels");
+  });
+
   it("refuses both at Ran Pa Noi, where the person helps, as the API refuses a helper's session", async () => {
     const { rt } = await open();
     expect(await refusal(rt.request("connections.add", { shop: HELPED_SHOP, ...NEW_SIGN_IN }))).toBe("owner_only");
     expect(await refusal(rt.request("connections.members", { shop: HELPED_SHOP, signIn: "practice-signin-shopee", members: ["kit"] }))).toBe("owner_only");
+    expect(await refusal(rt.request("connections.renameSignIn", { shop: HELPED_SHOP, signIn: "practice-signin-shopee", site: "Shopee" }))).toBe("owner_only");
     expect((await rt.request("connections.list", {})).signIns.map((s) => s.members)).toEqual([["nam", "ton"], ["nam"]]);
   });
 });

@@ -108,7 +108,16 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
   appearance: {
     label: "set.appearance",
     rows: () =>
-      under(undefined, ["look.theme", "look.themeHint"], ["look.bubbles"], ["look.size", "look.sizeHint"], ["look.width", "look.widthHint"], ["look.colours", "look.coloursHint"]),
+      under(
+        undefined,
+        ["look.theme", "look.themeHint"],
+        ["look.bubbles"],
+        ["look.size", "look.sizeHint"],
+        ["look.width", "look.widthHint"],
+        // Faces move (item 322), the row between the chat's width and the colours
+        ["look.faces", "look.facesHint"],
+        ["look.colours", "look.coloursHint"],
+      ),
   },
   // every keyboard shortcut, by group, with its keys to set, add, remove and reset (item 99)
   shortcuts: {

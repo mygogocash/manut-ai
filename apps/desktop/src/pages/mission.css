@@ -448,20 +448,6 @@
 .actv .kept {
   margin-left: auto;
 }
-/* The desktop's own: the owner's round initial where the canvas draws Fon's. */
-.actv .own {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--rad-pill);
-  background: #efd3cc;
-  color: #111110;
-  font-size: var(--fs-11);
-  font-weight: 600;
-}
 
 /* The list of events, and the details beside it. */
 .actv .split {

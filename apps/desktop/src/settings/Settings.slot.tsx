@@ -31,7 +31,7 @@ import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
 import { awakePreference, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { machineSetting } from "../remote/machine";
-import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
+import { AvatarEditor, BotFacts, LookLink, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { ShopSettings } from "../onboarding/ShopSettings";
 import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
@@ -360,6 +360,7 @@ function BotPage({ bot }: { bot: Bot }) {
               {t("set.openChat")}
             </button>
             <PictureActions ed={picture} />
+            <LookLink bot={bot} />
           </div>
         </div>
       </div>

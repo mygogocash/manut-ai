@@ -303,6 +303,9 @@ importers:
       '@manut/env-example':
         specifier: workspace:*
         version: link:../../packages/env-example
+      '@manut/faces':
+        specifier: workspace:*
+        version: link:../../packages/faces
       '@manut/format':
         specifier: workspace:*
         version: link:../../packages/format
@@ -586,6 +589,15 @@ importers:
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2))
 
   packages/env-example:
+    devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2))
+
+  packages/faces:
     devDependencies:
       typescript:
         specifier: 7.0.2
