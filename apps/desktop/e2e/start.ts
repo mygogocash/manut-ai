@@ -110,6 +110,20 @@ export async function openHistory(page: Page): Promise<void> {
 export async function settingsFromMenu(page: Page): Promise<void> {
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("acct-settings").click();
+  await settingsArrived(page);
+}
+
+/** The Settings window has arrived. It and its veil rise into place over a quarter of a second (motion.css), and a box measured while
+ *  it rises is a few float32 steps off its size: a 40px field reads 39.99999 and 40.0000076 by turns as its top settles (a probe of
+ *  every frame showed it), so a spec that measured right after opening failed now and then, under load. This waits for the animations
+ *  that end; one that never ends (a spinner) is not waited for, and one that was cancelled meanwhile counts as ended. */
+export async function settingsArrived(page: Page): Promise<void> {
+  const win = page.getByTestId("settings-window");
+  await expect(win).toBeVisible();
+  await win.evaluate(async (el) => {
+    const arriving = (el.parentElement ?? el).getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
+    await Promise.all(arriving.map((a) => a.finished.catch(() => undefined)));
+  });
 }
 
 /** Settings' developer pages, which live under its "Under the hood" entry: read from src/settings/pages.ts's text
