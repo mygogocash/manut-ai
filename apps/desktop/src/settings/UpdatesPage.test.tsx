@@ -147,26 +147,75 @@ describe("Settings › Updates", () => {
     expect(stand.relaunch).toHaveBeenCalledTimes(1);
   });
 
-  it("says a download that failed in the flow's words, as an alert, with the reason, and Retry update tries it again", async () => {
-    let tries = 0;
-    withHost({
+  /** A version whose first install fails with a reason and whose next one works, confirmed once and shown on the page as the failed state. */
+  const failedOnce = async () => {
+    const tries = { n: 0 };
+    const stand = withHost({
       check: async () =>
         pending("1.8.0", async () => {
-          tries += 1;
-          if (tries === 1) throw new Error("The signature did not match");
+          tries.n += 1;
+          if (tries.n === 1) throw new Error("The signature did not match");
         }),
     });
     await open();
     await click(q("update-restart", host));
     await click(q("update-go"));
+    return { tries, stand };
+  };
+
+  it("says a download that failed in the flow's words, as an alert, with the reason", async () => {
+    await failedOnce();
     const status = q("update-status", host);
     expect(status?.dataset.state).toBe("failed");
     expect(status?.getAttribute("role")).toBe("alert");
     expect(text()).toContain("Couldn’t download the update. Will try again later.");
     expect(text()).toContain("The signature did not match");
-    await click(q("update-retry", host));
-    expect(tries).toBe(2);
-    expect(q("update-status", host)?.dataset.state).toBe("restarting");
+  });
+
+  describe("Retry update asks first, as the side menu's Update button does, since a try is a restart of the app (CodeRabbit on #478)", () => {
+    it("asks, and tries again only on the confirm's yes", async () => {
+      const { tries } = await failedOnce();
+      const retry = q("update-retry", host)!;
+      expect(retry.getAttribute("aria-haspopup")).toBe("dialog");
+      expect(retry.getAttribute("aria-expanded")).toBe("false");
+      await click(retry);
+      // asked, not tried: the installer has run once, and the page is still on the failed state
+      expect(q("update-confirm")?.textContent).toContain("Update to 1.8.0?");
+      expect(retry.getAttribute("aria-expanded")).toBe("true");
+      expect(tries.n).toBe(1);
+      expect(q("update-status", host)?.dataset.state).toBe("failed");
+      await click(q("update-go"));
+      expect(q("update-confirm")).toBeNull();
+      expect(tries.n).toBe(2);
+      expect(q("update-status", host)?.dataset.state).toBe("restarting");
+    });
+
+    it.each([
+      ["Cancel", () => click(q("update-cancel"))],
+      [
+        "Esc",
+        () =>
+          act(async () => {
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+          }),
+      ],
+    ])("%s leaves the failed state as it was, with nothing tried and the keyboard back on Retry", async (_how, cancel) => {
+      const { tries, stand } = await failedOnce();
+      await click(q("update-retry", host));
+      expect(q("update-confirm")).not.toBeNull();
+      await cancel();
+      expect(q("update-confirm")).toBeNull();
+      expect(tries.n).toBe(1);
+      expect(q("update-status", host)?.dataset.state).toBe("failed");
+      expect(q("update-retry", host)?.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(q("update-retry", host));
+      expect(stand.relaunch).not.toHaveBeenCalled();
+      expect(saveResumeNow).not.toHaveBeenCalled();
+      // and asking again still works after a no
+      await click(q("update-retry", host));
+      await click(q("update-go"));
+      expect(tries.n).toBe(2);
+    });
   });
 
   it("says Updates need a connection, with the version running, while there is none", async () => {

@@ -18,6 +18,7 @@ import { sessionMode } from "../sessions/agents";
 import { runningLine, UpdateConfirm } from "../sidebar/UpdateConfirm";
 import { availableChannels, holdsAlphaKey, parseChannel, pickChannel, setUpdateChannel, showsBackNote, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
 import { installUpdate, UPDATED_FOR_MS, useUpdates, type UpdateView } from "../sidebar/updateState";
+import type { PendingUpdate } from "../sidebar/updater";
 import { Row } from "./DevRow";
 import { SavedRow } from "./window/SavedRow";
 import { kept } from "./window/kept";
@@ -49,17 +50,38 @@ function Bar({ pct, label }: { pct: number; label: string }) {
 function Status({ v, online }: { v: UpdateView; online: boolean }) {
   const [asking, setAsking] = useState(false);
   const [later, setLater] = useState(false);
-  const restart = useRef<HTMLButtonElement>(null);
+  /** The button that asked (Restart to update, or Retry): the keyboard goes back to it when the question is cancelled. */
+  const asker = useRef<HTMLButtonElement>(null);
   /** Cancel and Esc give the keyboard back to the button once the confirm and its focus trap are gone. */
   const refocus = useRef(false);
   useEffect(() => {
     if (asking || !refocus.current) return;
     refocus.current = false;
-    restart.current?.focus();
+    asker.current?.focus();
   }, [asking]);
 
   const { state } = v;
   const version = v.version;
+  /** The confirm that stands before an install, for a ready version and for a failed try alike (the side menu's button asks both ways, so
+   *  Retry is no way round it: CodeRabbit on #478). It names the sessions that are running and what becomes of them, and installs only on
+   *  its "Update and restart". Cancel and Esc give the keyboard back to the button that asked. */
+  const confirm = (update: PendingUpdate) => {
+    const ss = getSessions().getState();
+    return (
+      <UpdateConfirm
+        version={update.version}
+        running={runningLine(ss.list, (r) => sessionMode(ss.agents, r))}
+        onCancel={() => {
+          refocus.current = true;
+          setAsking(false);
+        }}
+        onConfirm={() => {
+          setAsking(false);
+          void installUpdate(update);
+        }}
+      />
+    );
+  };
   /** The one row, named by `kind` for the browser specs; a polite live region unless it is an alert, or a download (null). */
   const row = (kind: string, children: ReactNode, live: "status" | "alert" | null = "status") => (
     <div role={live ?? undefined} data-testid="update-status" data-state={kind}>
@@ -86,25 +108,29 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
   }
   if (state.kind === "failed") {
     const update = state.update;
+    // Retry asks first, as the side menu's button does: a try that failed is still a restart of the app, and the person has not said yes to
+    // this one. The keyboard goes back to Retry when the question is cancelled.
     return row(
       "failed",
-      <Row title={t("upd.downloadFailed")} hint={state.error}>
-        <button type="button" className="st-btn" onClick={() => void installUpdate(update)} data-testid="update-retry">
-          {t("upd.retry")}
-        </button>
-      </Row>,
+      <>
+        <Row title={t("upd.downloadFailed")} hint={state.error}>
+          <button ref={asker} type="button" className="st-btn" onClick={() => setAsking(true)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-retry">
+            {t("upd.retry")}
+          </button>
+        </Row>
+        {asking && confirm(update)}
+      </>,
       "alert",
     );
   }
   if (state.kind === "ready") {
     const update = state.update;
-    const ss = asking ? getSessions().getState() : null;
     return row(
       "ready",
       <>
         <Row title={t("upd.ready", { version: update.version })} hint={t(later ? "upd.laterHint" : "upd.readyHint")}>
           <span className="st-pair">
-            <button ref={restart} type="button" className="st-btn dark" onClick={() => setAsking(true)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-restart">
+            <button ref={asker} type="button" className="st-btn dark" onClick={() => setAsking(true)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-restart">
               {t("upd.restartNow")}
             </button>
             {!later && (
@@ -114,20 +140,7 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
             )}
           </span>
         </Row>
-        {asking && ss && (
-          <UpdateConfirm
-            version={update.version}
-            running={runningLine(ss.list, (r) => sessionMode(ss.agents, r))}
-            onCancel={() => {
-              refocus.current = true;
-              setAsking(false);
-            }}
-            onConfirm={() => {
-              setAsking(false);
-              void installUpdate(update);
-            }}
-          />
-        )}
+        {asking && confirm(update)}
       </>,
     );
   }
