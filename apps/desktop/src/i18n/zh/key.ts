@@ -8,7 +8,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.settings": "设置",
   "key.nextAsk": "下一个审批或问题",
   "key.newSession": "新建编码会话或终端（代码页）",
-  "key.newChat": "与 Buddy 开始新聊天",
+  "key.newChat": "与 Manut 开始新聊天",
   "key.cardKeys": "拒绝 · 允许一次 · 本会话内允许（当前卡片）",
   "key.stop": "停止正在生成的回复",
   "key.stepPane": "下一个 · 上一个终端分屏",

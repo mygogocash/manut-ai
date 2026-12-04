@@ -8,7 +8,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.settings": "設定",
   "key.nextAsk": "次の承認または質問",
   "key.newSession": "新しいコーディングセッションかターミナル（コードページ）",
-  "key.newChat": "Buddy との新しいチャット",
+  "key.newChat": "Manut との新しいチャット",
   "key.cardKeys": "拒否 · 今回のみ許可 · このセッション中は許可（選択中のカード）",
   "key.stop": "回答中の処理を止める",
   "key.stepPane": "次 · 前のターミナルペイン",

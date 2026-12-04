@@ -63,7 +63,7 @@ describe("the defaults", () => {
   it("are ⌘ on macOS and Ctrl elsewhere, and Ctrl+` on both", () => {
     expect(keysText(defaultKeys(true).search, true)).toBe("⌘K");
     expect(keysText(defaultKeys(false).search, false)).toBe("Ctrl+K");
-    // item 301: ⌘N is a new chat with Buddy and ⌘⇧O is too, as in ChatGPT; a new coding session or terminal is ⌘⇧N, and there is no ⌘T
+    // item 301: ⌘N is a new chat with Manut and ⌘⇧O is too, as in ChatGPT; a new coding session or terminal is ⌘⇧N, and there is no ⌘T
     expect(keysText(defaultKeys(true)["new-chat"], true)).toBe("⌘N · ⇧⌘O");
     expect(keysText(defaultKeys(false)["new-chat"], false)).toBe("Ctrl+N · Ctrl+Shift+O");
     expect(keysText(defaultKeys(true)["new-session"], true)).toBe("⇧⌘N");

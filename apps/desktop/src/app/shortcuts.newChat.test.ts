@@ -1,4 +1,4 @@
-// ⌘N starts a new chat with Buddy, and a new coding session or terminal is ⌘⇧N on the Code page only (item 301). ChatGPT's ⌘⇧O starts a chat too.
+// ⌘N starts a new chat with Manut, and a new coding session or terminal is ⌘⇧N on the Code page only (item 301). ChatGPT's ⌘⇧O starts a chat too.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getStore } from "../state/store";
 import { closePalette } from "../palette/state";

@@ -90,10 +90,10 @@ export function defaultKeys(mac: boolean): Keys {
     "key-sheet": [chord("Slash", m)],
     "next-ask": [chord("KeyJ", m)],
     graph: [chord("KeyG", { ...m, shift: true })],
-    // A new coding or terminal session, from the Code page only (item 301): ⌘N belongs to a new chat with Buddy, as in ChatGPT.
+    // A new coding or terminal session, from the Code page only (item 301): ⌘N belongs to a new chat with Manut, as in ChatGPT.
     // Ctrl+T elsewhere stays a terminal program's (transpose), so there is no ⌘T either.
     "new-session": [chord("KeyN", { ...m, shift: true })],
-    // A new chat with Buddy (item 301): ⌘N, and ⌘⇧O as ChatGPT has it. It opens Home with the box ready to type in.
+    // A new chat with Manut (item 301): ⌘N, and ⌘⇧O as ChatGPT has it. It opens Home with the box ready to type in.
     "new-chat": [chord("KeyN", m), chord("KeyO", { ...m, shift: true })],
     "session-next": [chord("BracketRight", { ...m, shift: true })],
     "session-prev": [chord("BracketLeft", { ...m, shift: true })],
