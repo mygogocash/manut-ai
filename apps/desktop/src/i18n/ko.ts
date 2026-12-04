@@ -178,6 +178,7 @@ import { vault } from "./ko/vault";
 import { voice } from "./ko/voice";
 import { watch } from "./ko/watch";
 import { wf } from "./ko/wf";
+import { wfform } from "./ko/wfform";
 import { win } from "./ko/win";
 import { worktrees } from "./ko/worktrees";
 import { zone } from "./ko/zone";
@@ -361,6 +362,7 @@ export const ko: Record<Key, string> = {
   ...voice,
   ...watch,
   ...wf,
+  ...wfform,
   ...win,
   ...worktrees,
   ...zone,

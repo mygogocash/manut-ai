@@ -225,3 +225,63 @@
 .wf-hook-go {
   margin-left: 8px;
 }
+
+/* The form that writes a workflow (WorkflowForm.tsx, item 271): fields stacked in a Settings group. */
+.wf-new {
+  margin-bottom: 10px;
+}
+.wf-form {
+  padding: 12px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wf-f {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.wf-f .dev-in {
+  width: 100%;
+  box-sizing: border-box;
+}
+.wf-f .wf-kept {
+  width: 96px;
+}
+.wf-step {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-bottom: 6px;
+}
+.wf-step textarea {
+  flex: 1;
+  resize: vertical;
+}
+.wf-days {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.wf-days legend {
+  width: 100%;
+}
+.wf-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.wf-bad-note {
+  color: var(--ink);
+}
+.wf-form-go {
+  display: flex;
+  gap: 8px;
+}
