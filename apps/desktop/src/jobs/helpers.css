@@ -25,7 +25,7 @@
   flex-wrap: wrap;
   gap: 6px;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
 .hl-n {
@@ -49,7 +49,7 @@
   border-radius: var(--rad-lg);
   background: var(--soft);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -70,7 +70,7 @@
 .hl-held {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* The Helpers switch in a lane's box (HelpersSwitch.tsx): the approval level's quiet word (sessions.css .ss-pick); on, it is in ink
    on the raised ground, so the box says at a glance that the agent may ask for helper lanes. */
@@ -83,7 +83,7 @@
 .hl-at-once {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* The Helpers card once a round runs (HelperRunCard.tsx): the Subagents card's form (chat/activity/activity.css, .sa-card and its
    rows), each row's title a link line that opens the helper lane's chat, with Answer in the waiting amber and Stop as quiet outlined
@@ -156,7 +156,7 @@
   border-radius: 4px;
   background: none;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   line-height: 16px;
   color: var(--muted);
   cursor: pointer;
@@ -174,5 +174,5 @@
 }
 .hr-stop-all {
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
 }

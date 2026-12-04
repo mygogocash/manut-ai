@@ -7,7 +7,7 @@
   flex-direction: column;
   gap: 8px;
   margin: 4px 10px 8px;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .review .rv-panel {
   display: flex;
@@ -51,7 +51,7 @@
   border-radius: var(--rad);
   background: var(--aui-surface);
   font-family: var(--aui-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -73,7 +73,7 @@
 .review textarea {
   min-height: 90px;
   font-family: var(--aui-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 .review .rv-actions {
   display: flex;
@@ -96,7 +96,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -117,7 +117,7 @@
   outline-offset: 1px;
 }
 .review .lk {
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   text-decoration: underline;
@@ -143,7 +143,7 @@
   flex: 1;
   min-width: 0;
   font-family: var(--aui-font-mono);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .review .np-pick .btn {
   min-height: 40px;

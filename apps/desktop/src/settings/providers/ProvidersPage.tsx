@@ -28,7 +28,6 @@ import {
   errorText,
   formOf,
   isEmptyPatch,
-  notInstalled,
   patchOf,
   refusalText,
   shownName,
@@ -41,6 +40,13 @@ import {
 
 /** The arguments field's example: an option, not words to translate. */
 const ARGS_EXAMPLE = "--model=opus";
+
+/** An agent's on/off switch. It shows the stored preference even when the program is not installed, and stays
+ *  pressable: the person may turn a missing agent off or on before installing it, and the save re-reads whether the
+ *  program is there, so the row updates without the page being reopened. */
+export function ProviderSwitch({ v, onChange }: { v: ProviderView; onChange: (on: boolean) => void }) {
+  return <Toggle on={!v.off} label={t("prov.switchOf", { agent: shownName(v) })} onChange={onChange} testId={`provider-switch-${v.id}`} />;
+}
 
 /** `focus`: the part to scroll to when the page opens (Settings › Accounts and Tasks' Connect open the accounts). */
 export function ProvidersPage({ focus }: { focus?: "accounts" }) {
@@ -152,7 +158,7 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                   </span>
                 </button>
                 {/* pi and OmO are offered nowhere whatever a switch says (item 170), so they have none */}
-                {asksFirst(v.id) && <Toggle on={!v.off && !notInstalled(v)} disabled={notInstalled(v)} label={t("prov.switchOf", { agent: shownName(v) })} onChange={(on) => void toggle(v, on)} testId={`provider-switch-${v.id}`} />}
+                {asksFirst(v.id) && <ProviderSwitch v={v} onChange={(on) => void toggle(v, on)} />}
               </div>
               {/* the chosen agent's settings open under its own row, where the person pressed */}
               {open && view && (
