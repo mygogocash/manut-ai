@@ -4,6 +4,23 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## The move to the MacBook Pro (4 Dec 2026)
+
+The owner moved the whole operation from the Mac Studio to the MacBook Pro ("Move everything to the MacBook Pro").
+`docs/moving-to-another-mac.md` is the step list and the new lead's first message; `.claude/skills/lead-merge/scripts/new-mac.sh`
+sets the Mac up. On the Mac Studio the day scheduler is stopped and the other lead session is winding down (no new
+helpers, its queue merged, its state written below). Carried over on 4 Dec, about 00:40 UTC:
+
+- Branches pushed with work in progress and no pull request yet, each topped by an empty `[skip ci]` commit so the push
+  ran no CI: `fix/ask-holes-2` (234b, eleven commits), `feat/make-connected` (251f), `feat/chat-in-front` (278b),
+  `feat/pick-by-role` (278f), `feat/remote-save` (278i). `new-mac.sh` makes worktrees only for open pull requests, so
+  make these by hand: `git -C ~/Developer/manut-ai worktree add --track -b <branch> ~/.t3/worktrees/manut-ai/<name>
+  origin/<branch>`, then `pnpm install` there.
+- 235 (`fix/workflow-holes`, #280): its helper was still running at 00:40 UTC with an uncommitted change in
+  `src-tauri/src/lane.rs`; it pushes its own work when its turn ends. Check the branch on GitHub before rebuilding it.
+- Helpers' Claude sessions (their transcripts) stay on the Mac Studio, so a helper on the new Mac starts from its
+  branch, its pull request and its brief in `docs/briefs/`, not from its old session.
+
 ## Now (2 Dec 2026, morning): train 22 merged (99, 109, 110 and two Dependabot bumps); its reviews' points are 99c, 109a and 110a
 
 **`alpha` is the working branch since 2 Dec (the owner).** `main` is production; `alpha` replaces `pilot/week-1`, which is
