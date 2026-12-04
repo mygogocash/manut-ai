@@ -16,6 +16,7 @@ import { clientEnv, machinesClient, useMachines } from "../machines/client";
 import { MachineTerminalPanel } from "../machines/Terminal";
 import { MachineTelemetry, MachineManagement, UpdateAll } from "../machines/Management";
 import { OperationFeedback } from "../machines/MachineChat";
+import { roleWords } from "../machines/roleWords";
 import { Row } from "./DevRow";
 
 /** Why the page shows no machines at all. */
@@ -195,7 +196,7 @@ function MachineRow({ machine, note, onForget, onRevoke, client }: { machine: Ma
   const [device, setDevice] = useState("");
   const id = useId();
   const name = machine.name ?? t("machines.unnamed");
-  const hints = [stateWords(machine), machine.level ? t("machines.holds", { level: t(LEVEL_WORDS[machine.level]) }) : "", countsWords(machine)].filter(Boolean).join(" · ");
+  const hints = [stateWords(machine), machine.role ? roleWords(machine.role) ?? "" : "", machine.level ? t("machines.holds", { level: t(LEVEL_WORDS[machine.level]) }) : "", countsWords(machine)].filter(Boolean).join(" · ");
   return (
     <div className="mc-row" data-testid="machine-row" data-machine={machine.id} data-state={machine.state}>
       <Row title={name} hint={hints}>

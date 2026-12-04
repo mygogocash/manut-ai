@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Bot, BotInfo } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { Avatar, SourceIcon, Spinner } from "../ui";
+import { shownId } from "../ui/face";
 import { shortTime } from "../app/time";
 import { lang, t, tx } from "../i18n";
 import { composing } from "../lib/ime";
@@ -191,7 +192,7 @@ export function NameEditor({ bot }: { bot: Bot }) {
         ref={field}
         value={value}
         maxLength={64}
-        placeholder={bot.name}
+        placeholder={shownId(bot.name)}
         aria-label={t("id.botName")}
         data-testid="rename-input"
         disabled={busy}
@@ -219,7 +220,7 @@ export function NameEditor({ bot }: { bot: Bot }) {
             {err}
           </span>
         ) : (
-          tx("id.nameHint", { id: <code>{bot.name}</code> })
+          tx("id.nameHint", { id: <code>{shownId(bot.name)}</code> })
         )}
       </div>
     </div>

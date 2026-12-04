@@ -1,5 +1,6 @@
 // The small choosers and markers: the chip (a toggle only when it is a choice), the segmented control (the one segmented
-// switch, Modes, with the radio group's arrow keys) and the tag (a word and a dot, the dot moving only while working).
+// switch, Modes, with the radio group's arrow keys turned on, where the pages' own Modes keep them off) and the tag (a
+// word and a dot, the dot moving only while working).
 import { fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useState } from "react";
@@ -90,6 +91,20 @@ describe("Segmented", () => {
     fireEvent.keyDown(screen.getByRole("radio", { name: "Short" }), { key: "ArrowRight" });
     fireEvent.keyDown(screen.getByRole("radio", { name: "Short" }), { key: "a" });
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  // Settings draws Modes for switches that set a policy (the machine role, Remote), where choosing must not follow focus.
+  it("keeps the keys off on the pages' own Modes, so moving focus there chooses nothing, and a click still chooses", () => {
+    const onChange = vi.fn();
+    render(<Modes label="What this machine is for" value="short" options={SIZES} onChange={onChange} />);
+    const short = screen.getByRole("radio", { name: "Short" });
+    short.focus();
+    for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"]) fireEvent.keyDown(short, { key });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(short);
+    expect(short.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: "Long" }));
+    expect(onChange).toHaveBeenCalledWith("long");
   });
 });
 

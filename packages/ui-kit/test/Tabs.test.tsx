@@ -69,9 +69,28 @@ describe("Tabs", () => {
     expect(screen.getByRole("tabpanel", { name: "Rules" })).toBeTruthy();
   });
 
-  it("keeps one stop for Tab when the chosen value is not one of its tabs", () => {
-    render(<Tabs label="Pages" idBase="p" value="gone" options={OPTIONS} onChange={() => {}} />);
-    expect(screen.getAllByRole("tab").filter((t) => t.tabIndex === 0).map((t) => t.textContent)).toEqual(["Memory"]);
+  it.each([["ArrowRight", "skills", "Skills"], ["ArrowLeft", "rules", "Rules"]])(
+    "moves from the Tab stop on %s when the chosen value is missing",
+    (key, value, label) => {
+      const onChange = vi.fn();
+      render(<Tabs label="Pages" idBase="p" value="gone" options={OPTIONS} onChange={onChange} />);
+      expect(screen.getAllByRole("tab").filter((t) => t.tabIndex === 0).map((t) => t.textContent)).toEqual(["Memory"]);
+      fireEvent.keyDown(screen.getByRole("tablist", { name: "Pages" }), { key });
+      expect(onChange).toHaveBeenCalledWith(value);
+      expect(document.activeElement).toBe(screen.getByRole("tab", { name: label }));
+    },
+  );
+
+  it("moves from the focused tab when the selection has not updated", () => {
+    const onChange = vi.fn();
+    render(<Tabs label="Pages" idBase="p" value="memory" options={OPTIONS} onChange={onChange} />);
+    const memory = screen.getByRole("tab", { name: "Memory" });
+    memory.focus();
+    fireEvent.keyDown(memory, { key: "ArrowRight" });
+    const skills = screen.getByRole("tab", { name: "Skills" });
+    expect(document.activeElement).toBe(skills);
+    fireEvent.keyDown(skills, { key: "ArrowRight" });
+    expect(onChange.mock.calls).toEqual([["skills"], ["rules"]]);
   });
 });
 

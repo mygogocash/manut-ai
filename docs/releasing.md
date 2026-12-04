@@ -10,6 +10,14 @@ nightly signs with a key of its own ("The two environments and the nightly key",
 
 ## Cutting a release
 
+The API goes first. A desktop is built against the API the shops run, and an older API refuses what a newer desktop
+sends. Since item 320 (4 Dec 2026) the desktop writes the note head `[Manut AI: a note to Manut]`, which an API from
+before that item answers with 400 `invalid_request`, so the owner's message that carries a note is refused. The API at
+or after item 320 takes both heads; have it live, in dev and then in production, before step 1, and do not roll the API
+back past it while a desktop that writes the new head is out. The nightly channel (below) builds `alpha` on its own and
+the Deploy dev workflow is started by hand, so after item 320 reaches `alpha`, run Deploy dev before the next nightly is
+cut, or an Alpha desktop's notes are refused by the dev API until it is.
+
 1. Set the version in `apps/desktop/src-tauri/tauri.conf.json` (and `Cargo.toml` and `package.json`, which should match) and merge it.
 2. Start the build, either way. Both cost macOS minutes, so do it once the version is final.
    - Push a tag that is exactly `desktop-v` and the version, for example `desktop-v0.1.0`. The run refuses a tag that

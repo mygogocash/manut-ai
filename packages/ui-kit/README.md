@@ -26,6 +26,11 @@ spec and the app's code disagree on behaviour, the code wins. Each such call is 
 | `Tabs`, `TabPanel`, `TextLink` | Tabs with roving focus; words that go somewhere |
 | `Popover`, `Spinner`, `IconButton`, `Modes`, `useLeaving`, `prefersReducedMotion` | The desktop's primitives, moved here unchanged |
 
+The controls draw with `k-` classes: `.k-btn` (with `.k-primary`, `.k-quiet` or `.k-danger`), `.ui-ib.k-icon` and
+`.ui-ib.k-send`, `.k-field` and its box `.k-in`, `.k-switch`, `.k-check`, `.k-chip`, `.k-seg`, `.k-tag`, `.k-menu` and
+its items `.k-mi`, `.k-toast`, `.k-banner`, `.k-empty`, `.k-skel`, `.k-tabs` and `.k-tab`, and `.k-link`. The moved
+primitives keep their `ui-` names (`.ui-pop`, `.ui-spin`, `.ui-ib`, `.ui-modes` and `.ui-mode`).
+
 ## What the host provides
 
 `controls.css` draws only with variables, so a host loads, before it:

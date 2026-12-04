@@ -282,6 +282,7 @@
 .k-btn.k-danger:disabled:hover,
 .k-btn.k-danger[aria-disabled="true"]:hover {
   --k-danger: color-mix(in srgb, var(--aui-red) 88%, #000);
+  background: var(--k-danger);
 }
 /* A button that can be busy holds both of its faces in one cell, the idle words and the busy ring with the ongoing
    verb, and shows one: so it is as wide busy as idle, and nothing beside it moves when it starts working. */
