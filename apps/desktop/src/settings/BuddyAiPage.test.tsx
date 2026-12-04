@@ -31,7 +31,7 @@ function draw(over: Partial<BuddyAiViewProps> = {}) {
 
 afterEach(() => setLang("en"));
 
-describe("Settings › Buddy's AI", () => {
+describe("Settings › Manut's AI", () => {
   it("offers automatic, your own key and a coding agent, with the hosted allowance as coming soon", () => {
     const html = draw();
     expect(html).toMatch(/aria-checked="true"[^>]*>Automatic</);
@@ -63,7 +63,7 @@ describe("Settings › Buddy's AI", () => {
   });
 
   it("says the result of a test in plain words, and says plainly when this computer keeps no keys", () => {
-    expect(words(draw({ notes: { openai: noteOf("openai", "ok"), anthropic: noteOf("anthropic", "no_credit") } }))).toContain("The key works. Buddy can answer through OpenAI.");
+    expect(words(draw({ notes: { openai: noteOf("openai", "ok"), anthropic: noteOf("anthropic", "no_credit") } }))).toContain("The key works. Manut can answer through OpenAI.");
     expect(words(draw({ notes: { openai: null, anthropic: noteOf("anthropic", "no_credit") } }))).toContain("Your Anthropic account has no credit left");
     expect(words(draw({ notes: { openai: noteOf("openai", "bad_key"), anthropic: null } }))).toContain("OpenAI did not accept this key");
     expect(words(draw({ busy: "openai" }))).toContain("Testing the key");

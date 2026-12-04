@@ -444,8 +444,9 @@ describe("Practice", () => {
     vi.useRealTimers();
     await vi.dynamicImportSettled();
     await new Promise((resolve) => setTimeout(resolve, 30));
-    // the one thing the shell is asked is which coding agents this computer has, for Buddy to answer through (buddy.ts)
-    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents")).toEqual([]);
+    // the one thing the shell is asked is which coding agents this computer has, for Buddy to answer through (buddy.ts), and which
+    // own AI key is saved, for Manut to choose its road (ownKey.ts, item 304)
+    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents" && c.cmd !== "own_key_status")).toEqual([]);
     expect(store.calls).toEqual([]);
     expect(store.files.size).toBe(1);
   });

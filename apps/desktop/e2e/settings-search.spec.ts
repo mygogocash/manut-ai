@@ -62,7 +62,7 @@ test("the field heads Settings' list, empty, with no count and no banner, and th
   expect(f!.y + f!.height).toBeLessThanOrEqual(g!.y);
   expect(f!.height).toBeGreaterThanOrEqual(40);
   const names = await page.locator(".st-nav button").allTextContents();
-  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Buddy's AI"]);
+  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Manut's AI"]);
   expect(names.at(-1)).toBe("Under the hood");
   // no page has a count while nothing is typed, but the team's own
   expect((await listed(page)).filter(([, n]) => n).map(([id]) => id)).toEqual(["bots"]);

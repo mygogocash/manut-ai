@@ -30,7 +30,7 @@ test("a pasted key is kept by the shell, tested, and never left on the page", as
   await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
   await expect(field).toHaveValue("");
   await page.getByTestId("bai-test-openai").click();
-  await expect(page.getByTestId("bai-note-openai")).toHaveText("The key works. Buddy can answer through OpenAI.");
+  await expect(page.getByTestId("bai-note-openai")).toHaveText("The key works. Manut can answer through OpenAI.");
 
   // the choice is kept, the key is not
   await page.getByTestId("bai-road").getByText("Your own AI key").click();

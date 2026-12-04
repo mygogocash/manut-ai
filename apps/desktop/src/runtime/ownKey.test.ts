@@ -81,7 +81,7 @@ describe("the words for a key that could not answer", () => {
     expect(failureSaid("no_credit", "anthropic")).toContain("Your Anthropic account has no credit left");
     expect(failureSaid("model", "anthropic")).toContain("claude-sonnet-5-5");
     expect(failureSaid("offline", "openai")).toContain("internet connection");
-    expect(failureSaid("none", "openai")).toContain("Settings › Buddy's AI");
+    expect(failureSaid("none", "openai")).toContain("Settings › Manut's AI");
     for (const lang of ["ja", "ko", "zh"] as const) {
       setLang(lang);
       expect(failureSaid("bad_key", "openai")).toContain("OpenAI");
