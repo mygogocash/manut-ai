@@ -15,7 +15,8 @@
 //!   is never offered: OpenCode saves it as a permanent project rule, which is not manut's "for this session".
 //!   A Stop while a card is open answers `cancelled` and expires the card. A request that offers several `allow_once`
 //!   answers is a question (Cursor asks its own questions this way): it becomes a question card whose choices are those
-//!   answers, and skipping it picks the request's `reject_once`.
+//!   answers, and skipping it picks the request's `reject_once`. A call whose request was refused (a Deny, a skipped question,
+//!   or a request answered `cancelled`) ends declined, whatever the agent reports after: a step that never ran.
 //! - A row with [`AcpAgent::asks_in`] (Cursor, Antigravity, Grok) is held to the session modes in which its agent asks before
 //!   acting: when the agent reports any other mode (Antigravity's `accept-edits` or `auto`, set as its default in its own
 //!   settings, or a switch of its own), manut sets the row's first mode back before any message is sent, stops a running
@@ -33,12 +34,12 @@
 //! and Cursor Agent 2026.11.22 through real turns (`agy-*.jsonl`, `cursor-*.jsonl`, item 101a); Grok Build 1.0.93 and the
 //! other generic agents up to their signed-out `session/new` (`<agent>-signed-out.jsonl`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
-use crate::agent_chat::{last_line, Adapter, Event, Input, Step};
+use crate::agent_chat::{command_end, last_line, printed_tail, says_nothing, Adapter, Event, Input, Step};
 use crate::ask_tool::acp_tool;
 
 fn ev(name: &str, fields: Value) -> Event {
@@ -756,6 +757,41 @@ fn diff_paths(tc: &Value) -> Vec<String> {
         .collect()
 }
 
+/// What one update of a call says about what it printed, each part only when the update says it. An update of ACP carries the
+/// fields that changed, so the one that ends a call may carry none of them: [`Acp::show`] keeps what each earlier update said.
+struct CallOutput {
+    /// The text of the call's `content` blocks (ACP's own field: `{"type": "content", "content": {"type": "text", "text":
+    /// ..}}`, one to a line), when the update carries a `content` list at all. An update's list replaces the call's whole list,
+    /// so an empty one says that the call has no content now, and an update with no `content` leaves the list as it was.
+    content: Option<String>,
+    /// The `output` of its `rawOutput`, for an agent whose calls carry no text blocks (kept apart from `content`, which
+    /// replaces only itself)
+    raw: Option<String>,
+    /// The exit code OpenCode (`rawOutput.metadata.exit`) and Antigravity (`rawOutput.exit_code`) send, which a call that
+    /// "completed" with a failing command must not hide: a run that exited with an error is never read as a pass
+    exit: Option<i64>,
+}
+
+/// What one update of a call says it printed ([`CallOutput`]). The other agents' results are not recorded yet, so they are read
+/// through `content` alone.
+fn call_output(u: &Value) -> CallOutput {
+    let raw = u.get("rawOutput").unwrap_or(&Value::Null);
+    let content = u.get("content").and_then(Value::as_array).map(|list| {
+        list.iter()
+            .filter(|b| s(b, "type") == "content")
+            .filter_map(|b| b.get("content"))
+            .filter(|c| s(c, "type") == "text")
+            .map(|c| s(c, "text"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    CallOutput {
+        content,
+        raw: raw.get("output").and_then(Value::as_str).map(str::to_string),
+        exit: raw.pointer("/metadata/exit").or_else(|| raw.get("exit_code")).and_then(Value::as_i64),
+    }
+}
+
 /// The objects in one line of output: a leading BOM dropped, and two objects printed on one line (`}{`) split.
 /// Anything that does not parse is dropped.
 pub fn json_objects(line: &str) -> Vec<Value> {
@@ -781,12 +817,14 @@ enum Call {
 }
 
 /// An open permission request: its JSON-RPC id and the option id for each answer manut offers. A question (a request
-/// offering several `allow_once` answers) keeps each answer's words and option id in `answers`.
+/// offering several `allow_once` answers) keeps each answer's words and option id in `answers`. `call`: the tool call the
+/// request is about (`toolCall.toolCallId`), so that a Deny can be told from a failure when that call ends.
 struct Ask {
     rpc_id: Value,
     once: Option<String>,
     deny: Option<String>,
     answers: Vec<(String, String)>,
+    call: String,
 }
 
 struct Tool {
@@ -797,6 +835,35 @@ struct Tool {
     skill: bool,
     /// its step is shown (`tool.start` sent): once, as soon as the call says what it does
     shown: bool,
+    /// a command call's whole line, as its newest update named it: its end carries it, for the page to tell a test run by
+    command: String,
+    /// what a command call printed, as the newest update that said each part did (`call_output`): the update that ends a call
+    /// may carry only its status, and the end must not lose what an earlier one carried. The text of its content blocks and
+    /// the `rawOutput` text are kept apart, since an update's `content` replaces only the content (an empty list clears it),
+    /// and each is held as the end carries it, masked and cut (`printed_tail`): all of it was there to mask, and no more
+    /// than a tail is kept.
+    content: String,
+    raw: String,
+    /// whether the newest `content` said anything, asked of all of it and not of the copy kept (`says_nothing`): that copy is a tail,
+    /// and the tail of a text that ends in more blank lines than it holds is blank when the text is not
+    says: bool,
+    /// the exit code it gave, as the newest update that said one did
+    exit: Option<i64>,
+}
+
+impl Tool {
+    /// What the call printed now: the text of its content blocks, and when it has none, the agent's `rawOutput` text. Blank text is
+    /// none, as it is for the end (`command_end` leaves blank output out): a `content` of one newline, or of two empty text blocks
+    /// (which are joined by one), chosen over a `rawOutput` that holds the summary would hide it. A `content` that says something
+    /// is chosen even when the tail kept of it does not, so that an earlier `rawOutput` (a summary the content has replaced) is not
+    /// what the end carries in its place.
+    fn printed(&self) -> &str {
+        if self.says {
+            &self.content
+        } else {
+            &self.raw
+        }
+    }
 }
 
 pub struct Acp {
@@ -811,6 +878,8 @@ pub struct Acp {
     queued: Vec<String>,
     pending: HashMap<String, Ask>,
     tools: HashMap<String, Tool>,
+    /// tool calls whose request the person answered Deny, until the call ends: a command that ends so never ran
+    denied: HashSet<String>,
     /// text of the agent message being streamed, and its id
     text: String,
     text_id: String,
@@ -852,6 +921,7 @@ impl Acp {
             queued: vec![],
             pending: HashMap::new(),
             tools: HashMap::new(),
+            denied: HashSet::new(),
             text: String::new(),
             text_id: String::new(),
             model_labels: HashMap::new(),
@@ -937,10 +1007,21 @@ impl Acp {
             return;
         }
         self.turn = false;
+        // a Deny whose call never reported an end belongs to no later call, but it is still its own call's: the step it refused
+        // ends declined with the turn, as it would have when the agent reported its end, or the page would read it as a test
+        // run with nothing to read and put Not confirmed in place of the result the lane had. A card still open as the turn ends
+        // was never answered, so nothing allowed its call either, and its step is told the same
+        let mut denied = std::mem::take(&mut self.denied);
+        denied.extend(self.pending.values().filter(|a| !a.call.is_empty()).map(|a| a.call.clone()));
         // a step still open when the turn ends ended with it
         for (id, tool) in self.tools.drain() {
             if tool.shown {
-                emit(st, ev("tool.end", json!({"tool_id": id, "name": "", "ok": outcome == "done", "ms": 0})));
+                let end = if tool.name == "terminal" && denied.contains(&id) {
+                    command_end(&id, false, 0, &tool.command, "", true)
+                } else {
+                    json!({"tool_id": id, "name": "", "ok": outcome == "done", "ms": 0})
+                };
+                emit(st, ev("tool.end", end));
             }
         }
         for (rid, _) in self.pending.drain() {
@@ -951,6 +1032,27 @@ impl Acp {
             f["error"] = Value::String(e);
         }
         emit(st, ev("turn.end", f));
+    }
+
+    /// Answer permission request `rpc_id` `cancelled`, which is what manut tells an agent about a request that a Stop or a refusal
+    /// to ask took away (OpenCode's recorded stop shows the answer taken). A request answered so was never allowed, so its call never
+    /// ran as far as manut can say, as for a Deny: `call` is remembered, and a command's end that comes after it, whenever and
+    /// however the agent reports it (OpenCode's recorded stop reports it `failed` between the Stop and its answer to the prompt, and
+    /// another agent could say `completed`), is a failed step that is no test run and no pull request.
+    fn cancel_request(&mut self, st: &mut Step, rpc_id: Value, call: &str) {
+        out(st, json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
+        if !call.is_empty() {
+            self.denied.insert(call.to_string());
+        }
+    }
+
+    /// Every open card is answered `cancelled` and expires (a Stop, an agent that left its asking mode, a notice that its asks
+    /// were turned off).
+    fn cancel_asks(&mut self, st: &mut Step) {
+        for (rid, a) in std::mem::take(&mut self.pending) {
+            self.cancel_request(st, a.rpc_id, &a.call);
+            emit(st, ev("prompt.expired", json!({"request_id": rid, "reason": "cancelled"})));
+        }
     }
 
     /// `configOptions` from new/load/resume/set_config_option or a `config_option_update`: the session's mode (for a
@@ -1014,10 +1116,7 @@ impl Acp {
             None => self.call(st, Call::Mode, "session/set_mode", json!({"sessionId": sid, "modeId": to})),
         };
         if self.turn && self.prompt_id.is_some() {
-            for (rid, a) in self.pending.drain() {
-                out(st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
-                emit(st, ev("prompt.expired", json!({"request_id": rid, "reason": "cancelled"})));
-            }
+            self.cancel_asks(st);
             out(st, json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}));
         }
     }
@@ -1073,10 +1172,7 @@ impl Acp {
         self.mode_refused = true;
         self.mode_from = mode.to_string();
         if let Some(sid) = self.session.clone().filter(|_| self.turn && self.prompt_id.is_some()) {
-            for (rid, a) in self.pending.drain() {
-                out(st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
-                emit(st, ev("prompt.expired", json!({"request_id": rid, "reason": "cancelled"})));
-            }
+            self.cancel_asks(st);
             out(st, json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}));
         }
         emit(st, ev("session.note", json!({"kind": "asks_mode", "agent": self.agent.label, "mode": mode, "to": "", "ok": false})));
@@ -1189,6 +1285,28 @@ impl Acp {
             emit(st, ev("skill", json!({"name": clip(&sk, 80)})));
             self.tools.get_mut(id).unwrap().skill = false;
         }
+        // a command call's whole line, from the newest update that names one (the first update of OpenCode's call has the
+        // folder only, and its last one has no input): the end carries it. What it printed and its exit code are kept the same
+        // way, from the newest update that says them, for an update that carries only a status ends the call too; a `content`
+        // list that is there replaces the one before it, empty or not (`CallOutput`).
+        if name == "terminal" {
+            let line = self.subject("terminal", u);
+            let out = call_output(u);
+            let tool = self.tools.get_mut(id).unwrap();
+            if let Some(line) = line {
+                tool.command = line;
+            }
+            if let Some(content) = out.content {
+                tool.says = !says_nothing(&content);
+                tool.content = printed_tail(&content);
+            }
+            if let Some(raw) = out.raw {
+                tool.raw = printed_tail(&raw);
+            }
+            if out.exit.is_some() {
+                tool.exit = out.exit;
+            }
+        }
     }
 
     fn update(&mut self, st: &mut Step, u: &Value) {
@@ -1219,7 +1337,7 @@ impl Acp {
                 let title = s(u, "title");
                 let name = Acp::kind_of(&Acp::call_kind(u), &title);
                 let skill = self.agent.skill_tool.is_some_and(|t| t == title);
-                self.tools.insert(id.clone(), Tool { started: Instant::now(), name, skill, shown: false });
+                self.tools.insert(id.clone(), Tool { started: Instant::now(), name, skill, shown: false, command: String::new(), content: String::new(), raw: String::new(), says: false, exit: None });
                 self.show(st, &id, u);
             }
             "tool_call_update" => {
@@ -1234,7 +1352,24 @@ impl Acp {
                         emit(st, ev("tool.start", json!({"tool_id": id, "name": tool.name, "detail": ""})));
                     }
                     let ms = tool.started.elapsed().as_millis() as u64;
-                    emit(st, ev("tool.end", json!({"tool_id": id, "name": "", "ok": s(u, "status") == "completed", "ms": ms})));
+                    let ok = s(u, "status") == "completed";
+                    let denied = self.denied.remove(&id);
+                    // a command's end carries its whole line and what it printed, as the other agents' do, for the page to read a
+                    // test run's result from (`show` kept the newest of each from this update and the ones before); any other
+                    // call's end says only how it went. A command call has the end of a command even when no update ever gave its
+                    // line (`command_end` leaves the line out then): the step's start may have been titled with one that reads as
+                    // a test run, and the page reads what the end printed by that title, and, for a call the person denied, only
+                    // the end's `declined` keeps that step from replacing an earlier result.
+                    let end = if tool.name == "terminal" {
+                        // The person's Deny of this call's request means the command never ran, whatever status the agent reported
+                        // after it (a call it called `completed` is the agent's word against the answer manut sent it), so its end
+                        // is a failed step that is no test run and cannot replace an earlier result. A command that exited with an
+                        // error is a failed step too, whatever status the agent gave it.
+                        command_end(&id, ok && !denied && tool.exit.is_none_or(|code| code == 0), ms, &tool.command, tool.printed(), denied)
+                    } else {
+                        json!({"tool_id": id, "name": "", "ok": ok, "ms": ms})
+                    };
+                    emit(st, ev("tool.end", end));
                 }
             }
             "config_option_update" => {
@@ -1279,7 +1414,8 @@ impl Acp {
         }
         // a turn being stopped because the agent left its asking mode takes no new card
         if self.mode_pending || self.mode_refused {
-            out(st, json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
+            let call = p.get("toolCall").map(|t| s(t, "toolCallId")).unwrap_or_default();
+            self.cancel_request(st, rpc_id, &call);
             return;
         }
         let options: Vec<&Value> = p.get("options").and_then(Value::as_array).into_iter().flatten().collect();
@@ -1296,7 +1432,7 @@ impl Acp {
             let question = said.unwrap_or_else(|| s(&tc, "title"));
             let choices: Vec<&str> = answers.iter().map(|(n, _)| n.as_str()).collect();
             emit(st, ev("clarify.request", json!({"request_id": key, "question": question.trim(), "choices": choices})));
-            self.pending.insert(key, Ask { rpc_id, once: None, deny, answers });
+            self.pending.insert(key, Ask { rpc_id, once: None, deny, answers, call: s(&tc, "toolCallId") });
             return;
         }
         let mut choices = Vec::new();
@@ -1308,7 +1444,7 @@ impl Acp {
         }
         if choices.is_empty() {
             // nothing manut can offer honestly (only "always"): refuse rather than leave the agent waiting
-            out(st, json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
+            self.cancel_request(st, rpc_id, &s(&tc, "toolCallId"));
             return;
         }
         let title = s(&tc, "title");
@@ -1330,7 +1466,7 @@ impl Acp {
                 (shown, command)
             }
         };
-        self.pending.insert(key.clone(), Ask { rpc_id, once, deny, answers: Vec::new() });
+        self.pending.insert(key.clone(), Ask { rpc_id, once, deny, answers: Vec::new(), call: s(&tc, "toolCallId") });
         // the card's command is whole, for the person (the page masks its keys); Kit's dial reads the call's own kind and
         // input
         let tool = acp_tool(&tc, &self.cwd);
@@ -1559,10 +1695,7 @@ impl Adapter for Acp {
                     return Err("nothing is running".into());
                 }
                 // an open card is answered `cancelled` and expires; the turn ends when the prompt answers
-                for (rid, a) in self.pending.drain() {
-                    out(&mut st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
-                    emit(&mut st, ev("prompt.expired", json!({"request_id": rid, "reason": "cancelled"})));
-                }
+                self.cancel_asks(&mut st);
                 match self.session.clone() {
                     Some(sid) if self.prompt_id.is_some() => out(&mut st, json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}})),
                     // the message still waits for the conversation: it is never sent
@@ -1581,6 +1714,11 @@ impl Adapter for Acp {
                 }
                 .ok_or_else(|| format!("{} did not offer {choice}", self.agent.label))?;
                 let a = self.pending.remove(&request_id).unwrap();
+                // the call this refuses ends as a failure of the agent's own words, which are no output of a command: its end
+                // is told it never ran
+                if choice == "deny" && !a.call.is_empty() {
+                    self.denied.insert(a.call.clone());
+                }
                 out(&mut st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": {"outcome": "selected", "optionId": option}}}));
             }
             // a question the agent asked as a permission request: the answer's words pick its option, and a skipped
@@ -1602,6 +1740,12 @@ impl Adapter for Acp {
                     }
                 };
                 let a = self.pending.remove(&request_id).unwrap();
+                // a skipped question is a refusal of the call it names, as a Deny is, whether the request had a reject option to pick or
+                // got `cancelled`: nothing allowed that call, so its end after it is told it never ran (a question asked for a command
+                // call is no recorded agent's, but the adapter takes the request whichever call names it)
+                if said.is_empty() && !a.call.is_empty() {
+                    self.denied.insert(a.call.clone());
+                }
                 let outcome = match option {
                     Some(id) => json!({"outcome": "selected", "optionId": id}),
                     None => json!({"outcome": "cancelled"}),
@@ -1800,6 +1944,10 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(end.len(), 1);
         assert_eq!(end[0]["ok"], true);
         assert!(end[0]["ms"].is_u64());
+        // a command's end carries its whole line and what OpenCode printed (its own words when a command printed nothing),
+        // for the page to read a test run's result from; a command that ran is no refusal
+        assert_eq!((s(end[0], "command"), s(end[0], "output")), ("echo hi > a.txt".to_string(), "(no output)".to_string()));
+        assert!(end[0].get("declined").is_none());
     }
 
     #[test]
@@ -1821,6 +1969,406 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], false);
         assert_eq!(s(of(&st.events, "turn.end")[0], "outcome"), "done");
         assert!(!of(&st.events, "thinking").is_empty());
+        // the person's Deny is why it failed: the command never ran, and OpenCode's words for the refusal are no output of it
+        let end = of(&st.events, "tool.end")[0];
+        assert_eq!((end["declined"].clone(), s(end, "command")), (json!(true), "echo bye > b.txt".to_string()));
+        assert!(end.get("output").is_none());
+    }
+
+    /// OpenCode in the middle of a turn: its conversation open as `opencode-2-allow-once.jsonl` opens it, and the person's
+    /// message sent. The updates the tests then send are that recording's, with the one thing each test changes.
+    fn opencode_turn() -> Acp {
+        let mut a = Acp::new(opencode(), "/w/proj", None);
+        a.start();
+        let lines = real("opencode-2-allow-once.jsonl");
+        a.on_line(&lines[0]);
+        a.on_line(&lines[1]);
+        a.on_input(Input::send("run it")).unwrap();
+        a
+    }
+
+    fn opencode_update(u: Value) -> String {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "update": u}}).to_string()
+    }
+
+    /// A bash call as OpenCode reports it, up to its last update, which is `last`.
+    fn opencode_command(a: &mut Acp, command: &str, last: Value) -> Vec<Event> {
+        let mut events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "bash", "kind": "execute", "status": "pending", "rawInput": {"cwd": "/w/proj"}}))).events;
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "kind": "execute", "title": command, "rawInput": {"command": command, "cwd": "/w/proj"}}))).events);
+        events.extend(a.on_line(&opencode_update(last)).events);
+        events
+    }
+
+    /// OpenCode calls a command that exited with an error `completed` and says its exit code in `rawOutput.metadata.exit`. Its
+    /// output can still print a passing summary (a coverage limit, a hook after the run), so the end says the step failed and a
+    /// run is never read as a pass from it.
+    #[test]
+    fn a_command_that_exited_with_an_error_ends_as_a_failed_step() {
+        let said = "      Tests  14 passed (14)\n";
+        let done = |exit: i64| json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": said}}], "rawOutput": {"output": said, "metadata": {"output": said, "exit": exit, "truncated": false}}});
+        let events = opencode_command(&mut opencode_turn(), "pnpm test", done(1));
+        let end = of(&events, "tool.end")[0];
+        assert_eq!(end["ok"], false);
+        assert_eq!((s(end, "command"), s(end, "output")), ("pnpm test".to_string(), said.to_string()));
+        assert!(end.get("declined").is_none());
+        // the same run that exited cleanly is a step that went well
+        let events = opencode_command(&mut opencode_turn(), "pnpm test", done(0));
+        assert_eq!(of(&events, "tool.end")[0]["ok"], true);
+    }
+
+    /// An update of ACP carries the fields that changed, so the one that ends a call may say only its status: what an earlier
+    /// update printed, and the exit code it gave, are still the call's, and the end carries them.
+    #[test]
+    fn an_update_that_ends_a_command_with_only_its_status_keeps_what_an_earlier_one_printed() {
+        let said = "      Tests  14 passed (14)\n";
+        let printed = |exit: i64| json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "content": [{"type": "content", "content": {"type": "text", "text": said}}], "rawOutput": {"output": said, "metadata": {"exit": exit}}});
+        let ends = |exit: i64, last: Value| {
+            let mut a = opencode_turn();
+            let mut events = opencode_command(&mut a, "pnpm test", printed(exit));
+            events.extend(a.on_line(&opencode_update(last)).events);
+            of(&events, "tool.end")[0].clone()
+        };
+        // a final update of the status alone ends with the output of the update before
+        let status_only = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"});
+        let end = ends(0, status_only.clone());
+        assert_eq!((end["ok"].clone(), s(&end, "command"), s(&end, "output")), (json!(true), "pnpm test".to_string(), said.to_string()));
+        // and the exit code it gave then: a call that exited with an error is a failed step though it ended `completed`
+        assert_eq!(ends(1, status_only)["ok"], false);
+        // an update that does carry text replaces the earlier text
+        let newer = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "Tests  2 passed (2)\n"}}]});
+        assert_eq!(s(&ends(0, newer), "output"), "Tests  2 passed (2)\n");
+    }
+
+    /// The `content` an update of ACP sends replaces the call's whole list, so a list with nothing in it says the call has no
+    /// content now: what an earlier update's content said is not the call's output any more, and the end must not carry it.
+    /// The `rawOutput` is a field of its own, which only an update that carries it changes.
+    #[test]
+    fn an_update_that_says_there_is_no_content_clears_the_content_and_leaves_the_raw_output() {
+        let block = |text: &str| json!([{"type": "content", "content": {"type": "text", "text": text}}]);
+        let update = |status: &str, fields: Value| {
+            let mut u = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": status});
+            for (k, v) in fields.as_object().unwrap() {
+                u[k] = v.clone();
+            }
+            u
+        };
+        // the end of a call whose updates are these, after the call's own start and the command's line
+        let end_of = |updates: Vec<Value>| {
+            let mut a = opencode_turn();
+            let mut events = opencode_command(&mut a, "pnpm test", update("in_progress", json!({})));
+            for u in updates {
+                events.extend(a.on_line(&opencode_update(u)).events);
+            }
+            of(&events, "tool.end")[0].clone()
+        };
+        let printed = update("in_progress", json!({"content": block("old content"), "rawOutput": {"output": "raw text"}}));
+        // an empty list clears the content, and the call's `rawOutput` text is what it printed then
+        let end = end_of(vec![printed.clone(), update("completed", json!({"content": []}))]);
+        assert_eq!(s(&end, "output"), "raw text");
+        // a list of blocks that hold no text (a diff, a terminal) clears it as well
+        let end = end_of(vec![printed.clone(), update("completed", json!({"content": [{"type": "terminal", "terminalId": "t1"}]}))]);
+        assert_eq!(s(&end, "output"), "raw text");
+        // with no raw output to fall back to, a call whose content was cleared printed nothing the end can carry
+        let end = end_of(vec![update("in_progress", json!({"content": block("old content")})), update("completed", json!({"content": []}))]);
+        assert!(end.get("output").is_none(), "{end}");
+        // an update with no `content` at all leaves it, and one with text replaces it, so the content is what was printed
+        assert_eq!(s(&end_of(vec![printed.clone(), update("completed", json!({}))]), "output"), "old content");
+        assert_eq!(s(&end_of(vec![printed.clone(), update("completed", json!({"content": block("new content")}))]), "output"), "new content");
+        // the raw output is replaced only by an update that carries one
+        assert_eq!(s(&end_of(vec![update("in_progress", json!({"rawOutput": {"output": "first"}})), update("completed", json!({"rawOutput": {"output": "second"}}))]), "output"), "second");
+        assert_eq!(s(&end_of(vec![update("in_progress", json!({"rawOutput": {"output": "first"}})), update("completed", json!({"content": []}))]), "output"), "first");
+    }
+
+    /// What a command call printed is kept between the call's updates, so a long output must not stay in memory whole until the
+    /// call ends: each copy is cut to the shell's last 64 KiB as it is kept, after the whole of it has been masked (a cut inside
+    /// a private key leaves lines that no masker can tell from other text), and the end carries what was kept.
+    #[test]
+    fn what_a_command_call_printed_is_kept_masked_and_cut_to_the_shells_tail() {
+        const TAIL: usize = 64 * 1024;
+        // made up: the base64 of a repeated "ABC", which is all that the lines of a key are to the masker
+        let body = ["QUJD".repeat(16), "REVG".repeat(16), "R0hJ".repeat(16)];
+        let key = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----", body.join("\n"));
+        // the lines after the key leave 150 bytes of the tail for the key's last lines, so a cut of the raw text falls inside its body
+        let last = "Tests  14 passed (14)\n";
+        let after = format!("{}{last}", "ok\n".repeat((TAIL - 150 - last.len()) / 3));
+        let said = format!("{}{key}\n{after}", "ok\n".repeat(TAIL));
+        let cut = &said[said.len() - TAIL..];
+        assert!(cut.contains(body[2].as_str()) && !cut.contains("BEGIN PRIVATE KEY"), "the cut must fall inside the key's body");
+        let printed = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "content": [{"type": "content", "content": {"type": "text", "text": said}}], "rawOutput": {"output": said}});
+        let mut a = opencode_turn();
+        opencode_command(&mut a, "pnpm test", printed);
+        let kept = &a.tools["c1"];
+        for copy in [&kept.content, &kept.raw] {
+            assert!(copy.len() <= TAIL && copy.len() > TAIL - 400, "{}", copy.len());
+            for line in &body {
+                assert!(!copy.contains(line.as_str()), "{line}");
+            }
+            assert!(copy.contains("••••") && !copy.contains("PRIVATE KEY"), "{}", copy.chars().take(200).collect::<String>());
+            assert!(copy.ends_with(&after));
+        }
+        // a status-only end then carries the kept copy, which is what the page reads
+        let events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}))).events;
+        let out = s(of(&events, "tool.end")[0], "output");
+        assert!(out.ends_with(&after) && !out.contains("PRIVATE KEY") && out.len() <= TAIL);
+    }
+
+    /// A `content` of blank text says nothing, as an empty list does: the end leaves blank output out, so choosing it over a
+    /// `rawOutput` that holds the summary would hide the summary from the page. Text that says something is still preferred.
+    #[test]
+    fn a_content_of_blank_text_leaves_the_raw_output_to_the_end() {
+        let said = "      Tests  14 passed (14)\n";
+        let block = |t: &str| json!({"type": "content", "content": {"type": "text", "text": t}});
+        let end_of = |content: Value| {
+            let mut a = opencode_turn();
+            let last = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": content, "rawOutput": {"output": said}});
+            of(&opencode_command(&mut a, "pnpm test", last), "tool.end")[0].clone()
+        };
+        // a lone newline, other blank text, and two empty text blocks (which join into one newline)
+        for blank in [json!([block("\n")]), json!([block("  \n\t")]), json!([block(""), block("")])] {
+            assert_eq!(s(&end_of(blank.clone()), "output"), said, "{blank}");
+        }
+        // a blank content that replaces one that said something, in a later update, leaves the raw output in the same way
+        let mut a = opencode_turn();
+        opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "content": [block("old content")], "rawOutput": {"output": said}}));
+        let events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [block("\n")]}))).events;
+        assert_eq!(s(of(&events, "tool.end")[0], "output"), said);
+        // text that says something is the output, whatever the raw output says
+        assert_eq!(s(&end_of(json!([block("from content")])), "output"), "from content");
+    }
+
+    /// The copy of a call's `content` that is kept is cut to the shell's last 64 KiB, and that tail is blank when the text ends in more
+    /// blank lines than it holds, though the text is not. Whether the content says anything is read from all of it: an earlier
+    /// update's `rawOutput` (a passing summary that the newer content replaced) must not be chosen over content that failed.
+    #[test]
+    fn a_content_that_ends_in_more_blank_lines_than_the_tail_holds_still_says_something() {
+        const TAIL: usize = 64 * 1024;
+        let said = "      Tests  14 passed (14)\n";
+        let block = |t: &str| json!({"type": "content", "content": {"type": "text", "text": t}});
+        let end_of = |content: String| {
+            let mut a = opencode_turn();
+            // an earlier update printed the passing summary as raw output
+            opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress", "rawOutput": {"output": said}}));
+            let events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [block(&content)]}))).events;
+            of(&events, "tool.end")[0].clone()
+        };
+        // the newer content says the run failed and ends in more newlines than the tail holds: the tail is blank, and the end carries
+        // no output, which the page reads as Not confirmed, and not the earlier summary as a pass
+        let end = end_of(format!("      Tests  1 failed | 13 passed (14)\n{}", "\n".repeat(TAIL + 10)));
+        assert!(end.get("output").is_none(), "{end}");
+        // content that is blank in all of it still leaves the raw output to the end, as it did
+        assert_eq!(s(&end_of("\n".repeat(TAIL + 10)), "output"), said);
+        assert_eq!(s(&end_of("\n".into()), "output"), said);
+    }
+
+    /// A call the person denied has the end of a command even when no update of it ever gave its line: its step's start was
+    /// titled `pnpm test` (the title stands in for a line when the call has no input to read it from), which the page reads as a
+    /// test run, so only the end's `declined` keeps it from replacing the result the lane had. An allowed call of the same shape
+    /// ends as it always did.
+    #[test]
+    fn a_denied_command_call_that_never_named_its_line_still_ends_declined() {
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute"}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}});
+        for (answer, never_ran) in [("deny", true), ("once", false)] {
+            let mut a = opencode_turn();
+            // the call has a description and no command: no update names a line, and the start's detail is the title
+            let mut events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "pnpm test", "kind": "execute", "status": "pending", "rawInput": {"cwd": "/w/proj", "description": "run the tests"}}))).events;
+            assert_eq!(of(&a.on_line(&ask.to_string()).events, "approval.request").len(), 1);
+            a.on_input(Input::Approve { request_id: "acp-41".into(), choice: answer.into() }).unwrap();
+            events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}))).events);
+            assert_eq!(s(of(&events, "tool.start")[0], "detail"), "pnpm test");
+            let end = of(&events, "tool.end")[0];
+            assert_eq!((end["ok"].clone(), end.get("declined").is_some()), (json!(!never_ran), never_ran), "{answer}");
+            // no line and no output either way: the page reads the step by the title its start had
+            assert!(end.get("command").is_none() && end.get("output").is_none(), "{answer}");
+        }
+    }
+
+    /// A command call that no update gave a line for (a description and no command) still ends as a command's end, with no line:
+    /// what it printed and the exit code it gave come with it, and the page reads them by the title its start had, which it reads as
+    /// a test run. A plain end would be a run with nothing to read, and the lane would put Not confirmed in place of its result.
+    #[test]
+    fn an_allowed_command_call_that_never_named_its_line_ends_with_what_it_printed() {
+        let said = "      Tests  1 failed | 2 passed (3)\n";
+        let mut a = opencode_turn();
+        let mut events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "pnpm test", "kind": "execute", "status": "pending", "rawInput": {"cwd": "/w/proj", "description": "run the tests"}}))).events;
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": said}}], "rawOutput": {"output": said, "metadata": {"exit": 1}}}))).events);
+        assert_eq!(s(of(&events, "tool.start")[0], "detail"), "pnpm test");
+        let end = of(&events, "tool.end")[0];
+        // a step that exited with an error, with what it printed and no line
+        assert_eq!((end["ok"].clone(), s(end, "output")), (json!(false), said.to_string()));
+        assert!(end.get("command").is_none() && end.get("declined").is_none());
+    }
+
+    /// A call the person denied that is still open when the turn ends ends declined with it, as it does when the agent reports its
+    /// end: the plain end that a turn's close gives an open step has no `declined`, so the page would read the step, titled
+    /// `pnpm test`, as a test run with nothing to read and put Not confirmed in place of the lane's result. Another call that was
+    /// open then, and one the person allowed, end as the plain steps they were.
+    #[test]
+    fn a_denied_command_call_still_open_when_the_turn_ends_ends_declined() {
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute"}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}});
+        for (answer, never_ran) in [("deny", true), ("once", false)] {
+            let mut a = opencode_turn();
+            let mut events = a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "pnpm test", "kind": "execute", "status": "pending", "rawInput": {"cwd": "/w/proj", "description": "run the tests"}}))).events;
+            assert_eq!(of(&a.on_line(&ask.to_string()).events, "approval.request").len(), 1);
+            a.on_input(Input::Approve { request_id: "acp-41".into(), choice: answer.into() }).unwrap();
+            events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "bash", "kind": "execute", "status": "in_progress", "rawInput": {"command": "ls"}}))).events);
+            // the agent ends its turn with both calls still open
+            let prompt = a.prompt_id.unwrap();
+            events.extend(a.on_line(&json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}).to_string()).events);
+            let ends = of(&events, "tool.end");
+            assert_eq!(ends.len(), 2, "{answer}");
+            let by = |id: &str| ends.iter().find(|e| s(e, "tool_id") == id).copied().unwrap();
+            assert_eq!((by("c1")["ok"].clone(), by("c1").get("declined").is_some()), (json!(!never_ran), never_ran), "{answer}");
+            assert!(by("c1").get("output").is_none() && by("c2").get("declined").is_none() && by("c2")["ok"] == json!(true), "{answer}");
+        }
+    }
+
+    /// Only the person's Deny of a call's request tells its end that the command never ran, whatever status the agent reported
+    /// after it (a `completed` call it denied is the agent's word against the answer it was sent): the same end after an Allow
+    /// is a command that ran, and its words are its output.
+    #[test]
+    fn only_the_persons_deny_marks_a_commands_end_as_never_run() {
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute", "rawInput": {"command": "pnpm test"}}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}});
+        for status in ["failed", "completed"] {
+            let update = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": status, "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": "boom"}}], "rawOutput": {"error": "boom"}});
+            for (answer, never_ran) in [("deny", true), ("once", false)] {
+                let mut a = opencode_turn();
+                let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+                assert_eq!(of(&a.on_line(&ask.to_string()).events, "approval.request").len(), 1);
+                a.on_input(Input::Approve { request_id: "acp-41".into(), choice: answer.into() }).unwrap();
+                events.extend(a.on_line(&opencode_update(update.clone())).events);
+                let end = of(&events, "tool.end")[0];
+                // a refused command is a failed step that never ran; an allowed one ends as the agent said it did
+                assert_eq!((end["ok"].clone(), end.get("declined").is_some()), (json!(status == "completed" && !never_ran), never_ran), "{status} {answer}");
+                assert_eq!(end.get("output").is_some(), !never_ran, "{status} {answer}");
+            }
+        }
+        // a Deny of one call is none of another's
+        let mut a = opencode_turn();
+        let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+        a.on_line(&ask.to_string());
+        a.on_input(Input::Approve { request_id: "acp-41".into(), choice: "deny".into() }).unwrap();
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "bash", "kind": "execute", "status": "in_progress", "rawInput": {"command": "ls"}}))).events);
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "failed", "content": []}))).events);
+        let end = of(&events, "tool.end")[0];
+        assert_eq!((s(end, "tool_id"), end.get("declined").is_none()), ("c2".to_string(), true));
+    }
+
+    /// A request that Stop answered `cancelled` was never allowed, so its command never ran, as for a Deny: an agent that reports the
+    /// call `completed` after the Stop and before it answers the prompt is the agent's word against the answer manut sent it, and so
+    /// is a call still open when the turn closes. Its end is a failed step that never ran, which is no test run and no pull request
+    /// (`declined` keeps it from replacing the lane's result and from starting a Tasks lookup). A card still open when the agent's
+    /// own turn ends is the same: nothing allowed it.
+    #[test]
+    fn a_command_call_whose_request_stop_cancelled_ends_declined_whatever_the_agent_reports_after() {
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute", "rawInput": {"command": "pnpm test"}}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}});
+        let printed = "      Tests  14 passed (14)\n";
+        let report = |status: &str| json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": status, "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}});
+        // [what the person did with the card, how the call ends after it]
+        for (how, then) in [("stop", "completed"), ("stop", "failed"), ("stop", "the turn ends"), ("nothing", "the turn ends")] {
+            let mut a = opencode_turn();
+            let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+            assert_eq!(of(&a.on_line(&ask.to_string()).events, "approval.request").len(), 1, "{how} {then}");
+            if how == "stop" {
+                events.extend(a.on_input(Input::Interrupt).unwrap().events);
+            }
+            let prompt = a.prompt_id.unwrap();
+            match then {
+                "the turn ends" => events.extend(a.on_line(&json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": if how == "stop" { "cancelled" } else { "end_turn" }}}).to_string()).events),
+                status => events.extend(a.on_line(&opencode_update(report(status))).events),
+            }
+            // the call's own end, whether its report or the turn's close made it
+            let ends: Vec<&Value> = of(&events, "tool.end").into_iter().filter(|e| s(e, "tool_id") == "c1").collect();
+            assert_eq!(ends.len(), 1, "{how} {then}");
+            assert_eq!((ends[0]["ok"].clone(), ends[0].get("declined").is_some()), (json!(false), true), "{how} {then}");
+            // nothing it printed is kept: it is no output of a command that ran
+            assert!(ends[0].get("output").is_none(), "{how} {then}");
+        }
+    }
+
+    /// The same for a card that expired because the agent left its asking mode (a Grok that went to plan mode), for one that expired
+    /// because Grok said its asks were turned off, and for a request that came while the switch back was on its way, which is
+    /// answered `cancelled` at once and never shown.
+    #[test]
+    fn a_command_call_whose_request_a_mode_switch_cancelled_ends_declined_whatever_the_agent_reports_after() {
+        let printed = "      Tests  14 passed (14)\n";
+        let call = |id: &str| grok_update(json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Run a terminal command", "status": "pending", "rawInput": {"command": "pnpm test"}, "_meta": {"x.ai/tool": {"name": "bash"}}}));
+        let ask = |rpc: u64, id: &str| json!({"jsonrpc": "2.0", "id": rpc, "method": "session/request_permission", "params": {"sessionId": "g1", "toolCall": {"toolCallId": id, "title": "Run a terminal command", "rawInput": {"command": "pnpm test"}, "_meta": {"x.ai/tool": {"name": "bash"}}}, "options": [{"optionId": "allow_once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject_once", "kind": "reject_once", "name": "Reject once"}]}}).to_string();
+        let done = |id: &str| grok_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}}));
+        let mut a = grok_opened("default");
+        a.on_input(Input::send("hi")).unwrap();
+        a.on_line(&call("t1"));
+        assert_eq!(of(&a.on_line(&ask(5, "t1")).events, "approval.request").len(), 1);
+        // the agent reports plan mode: its card expires, and `default` is asked for
+        assert_eq!(of(&a.on_line(&grok_update(json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"}))).events, "prompt.expired").len(), 1);
+        // a second request comes before the switch is confirmed: cancelled at once, no card
+        a.on_line(&call("t2"));
+        let st = a.on_line(&ask(6, "t2"));
+        assert!(of(&st.events, "approval.request").is_empty());
+        assert_eq!(written(&st)[0]["result"]["outcome"]["outcome"], "cancelled");
+        // both calls complete anyway, with a passing run
+        for id in ["t1", "t2"] {
+            let ends = a.on_line(&done(id)).events;
+            let end = of(&ends, "tool.end")[0];
+            assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(false), true, true), "{id}");
+        }
+        // Grok's notice that its asks were turned off cancels an open card the same way
+        let mut a = grok_opened("default");
+        a.on_input(Input::send("hi")).unwrap();
+        a.on_line(&call("t3"));
+        assert_eq!(of(&a.on_line(&ask(7, "t3")).events, "approval.request").len(), 1);
+        a.on_line(&json!({"jsonrpc": "2.0", "method": "_x.ai/yolo_mode_changed", "params": {"sessionId": "g1", "yolo_mode": true}}).to_string());
+        let ends = a.on_line(&done("t3")).events;
+        let end = of(&ends, "tool.end")[0];
+        assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(false), true, true), "notice");
+    }
+
+    /// A request that offers nothing but "always" is refused at once and never shown, so the call it names was never allowed either.
+    #[test]
+    fn a_command_call_whose_request_offered_only_always_ends_declined_whatever_the_agent_reports_after() {
+        let ask = json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute", "rawInput": {"command": "pnpm test"}}, "options": [{"optionId": "always", "kind": "allow_always", "name": "Always allow"}]}});
+        let printed = "      Tests  14 passed (14)\n";
+        let mut a = opencode_turn();
+        let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+        let st = a.on_line(&ask.to_string());
+        assert!(of(&st.events, "approval.request").is_empty());
+        assert_eq!(written(&st)[0]["result"]["outcome"]["outcome"], "cancelled");
+        events.extend(a.on_line(&opencode_update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}}))).events);
+        let end = of(&events, "tool.end")[0];
+        assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(false), true, true));
+    }
+
+    /// A request that offers several answers is a question card, whichever call it names, and skipping it picks the request's own
+    /// reject option (or answers `cancelled` when it has none): that is a refusal of the call, as a Deny is, so a command call it
+    /// names ends declined whatever the agent reports after it. An answer the person picked is no refusal: the call ends as the agent
+    /// says it did.
+    #[test]
+    fn a_command_call_whose_question_card_was_skipped_ends_declined_whatever_the_agent_reports_after() {
+        let ask = |reject: bool| {
+            let mut options = vec![json!({"optionId": "a", "kind": "allow_once", "name": "Run it"}), json!({"optionId": "b", "kind": "allow_once", "name": "Run it with --dry-run"})];
+            if reject {
+                options.push(json!({"optionId": "skip", "kind": "reject_once", "name": "Skip"}));
+            }
+            json!({"jsonrpc": "2.0", "id": 41, "method": "session/request_permission", "params": {"sessionId": "ses_e34e2534cffe0WvMzCFxar3FpH", "toolCall": {"toolCallId": "c1", "title": "pnpm test", "kind": "execute", "rawInput": {"command": "pnpm test"}}, "options": options}}).to_string()
+        };
+        let printed = "      Tests  14 passed (14)\n";
+        let done = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "title": "pnpm test", "content": [{"type": "content", "content": {"type": "text", "text": printed}}], "rawOutput": {"output": printed}});
+        // [the request offers a reject option, what the person answered, the outcome manut sends, whether the end is declined]
+        let cases = [
+            (true, json!({"q1": null}), json!({"outcome": "selected", "optionId": "skip"}), true),
+            (false, json!(""), json!({"outcome": "cancelled"}), true),
+            (true, json!("Run it"), json!({"outcome": "selected", "optionId": "a"}), false),
+        ];
+        for (reject, answer, sent, never_ran) in cases {
+            let mut a = opencode_turn();
+            let mut events = opencode_command(&mut a, "pnpm test", json!({"sessionUpdate": "plan", "entries": []}));
+            let st = a.on_line(&ask(reject));
+            assert_eq!((of(&st.events, "clarify.request").len(), of(&st.events, "approval.request").len()), (1, 0), "{answer}");
+            let st = a.on_input(Input::Clarify { request_id: "acp-41".into(), answer: answer.clone() }).unwrap();
+            assert_eq!(written(&st)[0]["result"]["outcome"], sent, "{answer}");
+            events.extend(a.on_line(&opencode_update(done.clone())).events);
+            let end = of(&events, "tool.end")[0];
+            assert_eq!((end["ok"].clone(), end.get("declined").is_some(), end.get("output").is_none()), (json!(!never_ran), never_ran, never_ran), "{answer}");
+        }
     }
 
     #[test]
@@ -1836,6 +2384,11 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(expired.len(), 1);
         assert_eq!(s(expired[0], "request_id"), s(of(&st.events, "approval.request")[0], "request_id"));
         assert_eq!(s(of(&st.events, "turn.end")[0], "outcome"), "interrupted");
+        // OpenCode reports the call `failed` ("Tool execution aborted") between the Stop and its answer to the prompt: manut answered
+        // its request `cancelled`, so the end is a refusal's, and the agent's words are no output of a command that ran
+        let ends = of(&st.events, "tool.end");
+        assert_eq!(ends.len(), 1);
+        assert_eq!((ends[0]["ok"].clone(), ends[0].get("declined").is_some(), ends[0].get("output").is_none()), (json!(false), true, true));
         // the answer to a card already withdrawn is refused
         assert!(a.on_input(Input::Approve { request_id: s(expired[0], "request_id"), choice: "once".into() }).is_err());
     }
@@ -1890,6 +2443,8 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         one_clean_turn(&st.events);
         assert!(of(&st.events, "approval.request").is_empty());
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], true);
+        // a command that was never asked about still ends with its line and its output, since the page reads those
+        assert_eq!(s(of(&st.events, "tool.end")[0], "command"), "echo raw > c.txt");
         let probe = opencode().rules.as_ref().unwrap();
         // 2.x's listing first, then 1.x's (item 114)
         let forms: Vec<&[&str]> = probe.forms.iter().map(|f| f.args).collect();
@@ -2876,6 +3431,11 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         let tools: Vec<(String, String)> = of(&st.events, "tool.start").iter().map(|e| (s(e, "name"), s(e, "detail"))).collect();
         assert_eq!(tools, [("terminal".to_string(), "pwd".to_string())]);
         assert_eq!(of(&st.events, "tool.end")[0]["ok"], true);
+        // its end carries the command's `CommandLine` and what it printed, with Antigravity's own lines round it (`exit_code`
+        // 0 is a step that went well); the recording's `\r\n` comes as `\n`, the form the masker reads (`printed_tail`)
+        let end = of(&st.events, "tool.end")[0];
+        assert_eq!(s(end, "command"), "pwd");
+        assert!(s(end, "output").ends_with("Command output:\n/w/proj\n"), "{}", s(end, "output"));
         let msgs: Vec<String> = of(&st.events, "message").iter().map(|e| s(e, "text")).collect();
         assert_eq!(msgs, ["/w/proj"]);
     }
