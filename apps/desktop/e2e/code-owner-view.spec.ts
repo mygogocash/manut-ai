@@ -3,8 +3,9 @@
 // project's lanes as rows of work (the title, the one mark in words, the request's state), then Kit's dial with "Going live always asks,
 // at every level." The Board, the kept folders, New project, a lane's branch, ports and commits, the terminals, Tasks, the phone
 // simulators and the coding plans are not drawn, and a row only opens its lane: its card is there, unanswered, as in the developer's
-// view. The view changes what is drawn and never what may be done or who decides, so each test that finds something missing first sees it
-// drawn in the developer's view of the same project, and a lane that asks is a row in both.
+// view. The view changes what is drawn and never what may be done or who decides: the tests that switch the view see each section of the
+// developer's page drawn before they see it missing (so a test id that matched nothing would not pass for a missing section), and a lane
+// that asks is a row in both.
 // playwright.config.ts seeds the developer's view for every other spec (a returning person who used Code keeps it); this spec sets its own
 // before the page reads it. MANUT_SHOTS=<dir> also keeps pictures of the owner's page, dark and light (the last test; skipped without it).
 import { mkdirSync } from "node:fs";
@@ -120,13 +121,16 @@ test("a project's page is the box, its lanes as rows of work, then Kit's dial: t
   await send(page, working, "/kit slow");
   await openCode(page);
 
+  // the working lane is read first: its turn is the one thing here that ends by itself, after about four seconds
+  const state = (id: string) => row(page, id).getByTestId("owner-lane-state");
+  await expect(state(working)).toHaveText("Working");
+  await expect(state(working)).toHaveAttribute("data-tone", "run");
   await expect(column(page)).toHaveAttribute("data-view", "owner");
   await expect(page.getByTestId("kit-panel")).toHaveAttribute("data-view", "owner");
   await expect(page.getByTestId("owner-work-band")).toHaveText("Kit's work");
   await expect(page.getByTestId("owner-lanes").locator("li")).toHaveCount(4);
 
   // each row says the lane's title and its one mark in words, in the tone the Lanes band draws it in
-  const state = (id: string) => row(page, id).getByTestId("owner-lane-state");
   await expect(row(page, asking).getByTestId("owner-lane-title")).toHaveText(/^Add a PromptPay QR to the checkout\.?$/);
   await expect(state(asking)).toHaveText("Needs you");
   await expect(state(asking)).toHaveAttribute("data-tone", "warn");
@@ -135,8 +139,6 @@ test("a project's page is the box, its lanes as rows of work, then Kit's dial: t
   await expect(state(checked)).toHaveAttribute("data-tone", "ok");
   await expect(state(failed)).toHaveText("Tests failed");
   await expect(state(failed)).toHaveAttribute("data-tone", "err");
-  await expect(state(working)).toHaveText("Working");
-  await expect(state(working)).toHaveAttribute("data-tone", "run");
   // a row is a button that opens its lane, and no lane has a request here yet
   await expect(row(page, asking).getByTestId("owner-lane-open")).toHaveAttribute("title", "Open this lane");
   await expect(page.getByTestId("owner-lane-request")).toHaveCount(0);
