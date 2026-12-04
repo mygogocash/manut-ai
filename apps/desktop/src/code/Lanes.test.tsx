@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { emptyLane, noteLane, type LaneRecord } from "./lane";
 import { sessionRowKey, type RowMarks } from "../sidebar/rows";
-import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneNoteBase, laneRowOf, paneInMain, type LaneRow, type LaneRowInput } from "./Lanes";
+import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneNoteBase, laneRowOf, paneInMain, planProgress, type LaneRow, type LaneRowInput } from "./Lanes";
 import { LOOK_VIEWS } from "./paneState";
 
 type Ev = { event: string; [k: string]: unknown };
@@ -223,7 +223,8 @@ describe("the Lanes band", () => {
   it("draws the canvas's three lanes: Checked, Working with its step and time, and Needs you with Answer Kit", () => {
     const out = html(canvas());
     for (const words of ["Lanes", "PromptPay QR at checkout", "Fix stock sync with Shopee", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-stock-sync-shopee", "Checked: 14 tests passed", "Edited 3 files and ran 14 tests.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
-    expect(byId(canvas(), "lane-state").map((e) => e.props.className)).toEqual(["tag ok", "tag run", "tag warn"]);
+    // the kit's tag (item 328), in the tone of each lane's mark: the mark's own tone is `data-mark`, and the tag's, which draws it, `data-tone`
+    expect(byId(canvas(), "lane-state").map((e) => [e.props.className, e.props["data-mark"], e.props["data-tone"]])).toEqual([["k-tag", "ok", "ok"], ["k-tag", "run", "work"], ["k-tag", "warn", "wait"]]);
   });
 
   it("draws Tests failed with the test it names, and says what could not be read", () => {
@@ -237,7 +238,7 @@ describe("the Lanes band", () => {
 
   it("draws Reverted and Not run yet in the plain tag, and Failed with the session's own words", () => {
     const reverted = byId([laneRowOf(input({ lane: feed([{ event: "rewound" }]) }))], "lane-state");
-    expect(reverted[0].props.className).toBe("tag");
+    expect([reverted[0].props.className, reverted[0].props["data-mark"], reverted[0].props["data-tone"]]).toEqual(["k-tag", "plain", "idle"]);
     expect(html([laneRowOf(input({ lane: feed([{ event: "rewound" }]) }))])).toContain("The files stay as they are.");
     expect(html([laneRowOf(input())])).toContain("Not run yet");
     const failed = html([laneRowOf(input({ rec: { ...input().rec, status: "failed", error: "Claude Code is not signed in." } }))]);
@@ -677,7 +678,7 @@ describe("the Lanes band draws one mark a lane, and a lane not looked at as the 
     const rows = [done("a", "Checked one", { lane: finished(), unseen: true }), done("b", "Working one", { turn: { status: "Reading", startedAt: NOW - 5_000 } }), done("c", "Asking one", { asks: ["Which year?"], turn: { status: "", startedAt: 1 } }), done("d", "Not run one")];
     const out = draw(rows);
     expect(out.split('data-testid="lane-state"').length - 1).toBe(4);
-    expect(byId(rows, "lane-state").map((e) => [e.props.className, e.props["data-tone"]])).toEqual([["tag ok", "ok"], ["tag run", "run"], ["tag warn", "warn"], ["tag", "plain"]]);
+    expect(byId(rows, "lane-state").map((e) => [e.props["data-mark"], e.props["data-tone"]])).toEqual([["ok", "ok"], ["run", "work"], ["warn", "wait"], ["plain", "idle"]]);
   });
 
   it("puts a lane not looked at in weight 600 (the title's `unread`) and says when it finished in front of what its state says", () => {
@@ -688,7 +689,7 @@ describe("the Lanes band draws one mark a lane, and a lane not looked at as the 
     expect(a).toMatch(/class="grow l1 unread" data-testid="lane-title"/);
     expect(a).toContain('data-testid="lane-finished">Finished at 14:32.</span> Edited 3 files and ran 14 tests.');
     // the mark is the same Checked tag, with no tone of its own, and it says how many tests passed
-    expect(a).toMatch(/class="tag ok" data-testid="lane-state"[^>]*>Checked: 14 tests passed</);
+    expect(a).toMatch(/class="k-tag" data-mark="ok" data-tone="ok" data-testid="lane-state"[^>]*><i aria-hidden="true"><\/i>Checked: 14 tests passed</);
     expect(b).not.toContain("data-not-looked");
     expect(b).toMatch(/class="grow l1" data-testid="lane-title"/);
     expect(b).not.toContain("lane-finished");
@@ -842,5 +843,30 @@ describe("a lane's row: the dial's level, a failing check and whose plan it is (
     const out = renderToString(createElement(LanesView, { rows: working, now: 100_000, onOpen: vi.fn() }));
     expect(out).toContain("Costs nothing from the AI budget.");
     expect(out.split('data-testid="lane-plan"').length - 1).toBe(1);
+  });
+});
+
+describe("how far a lane Kit is building has got (item 328)", () => {
+  const row = (over: Partial<LaneRowInput> = {}) => laneRowOf(input(over), (ms) => `at ${ms}`);
+  const plan = (...done: boolean[]) => done.map((d) => ({ status: d ? ("completed" as const) : ("pending" as const) }));
+
+  it("is the count of the steps its agent's own list marks done, of all of them", () => {
+    expect(planProgress(plan(true, true, true, false, false))).toEqual({ done: 3, total: 5 });
+    // a step at work is not yet done
+    expect(planProgress([{ status: "completed" }, { status: "in_progress" }, { status: "pending" }])).toEqual({ done: 1, total: 3 });
+    expect(planProgress(plan(false))).toEqual({ done: 0, total: 1 });
+  });
+
+  it("is not known while the agent keeps no list, so nothing claims a number", () => {
+    expect(planProgress(undefined)).toBeNull();
+    expect(planProgress([])).toBeNull();
+  });
+
+  it("is on a lane's row only while it is working, from its turn's list", () => {
+    expect(row({ turn: { status: "Running the tests", startedAt: 1, plan: plan(true, true, true, false, false) } })).toMatchObject({ status: "working", progress: { done: 3, total: 5 } });
+    expect(row({ turn: { status: "Running the tests", startedAt: 1 } })).not.toHaveProperty("progress");
+    // a lane that asks, or one whose turn ended, has no progress, whatever its list said
+    expect(row({ asks: ["Which year?"], turn: { status: "", startedAt: 1, plan: plan(true, false) } })).not.toHaveProperty("progress");
+    expect(row({ turn: null })).not.toHaveProperty("progress");
   });
 });

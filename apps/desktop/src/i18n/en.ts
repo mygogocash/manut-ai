@@ -106,6 +106,7 @@ import { paste } from "./en/paste";
 import { pause } from "./en/pause";
 import { peer } from "./en/peer";
 import { people } from "./en/people";
+import { phone } from "./en/phone";
 import { pl } from "./en/pl";
 import { plan } from "./en/plan";
 import { plans } from "./en/plans";
@@ -124,6 +125,7 @@ import { risk } from "./en/risk";
 import { rm } from "./en/rm";
 import { rn } from "./en/rn";
 import { role } from "./en/role";
+import { room } from "./en/room";
 import { routines } from "./en/routines";
 import { row } from "./en/row";
 import { rp } from "./en/rp";
@@ -292,6 +294,7 @@ export const en = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
@@ -310,6 +313,7 @@ export const en = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,
