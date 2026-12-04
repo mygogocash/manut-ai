@@ -624,6 +624,19 @@ describe("a delivery waits for the Mac for up to a day", () => {
     expect(((await back.mac.next()) as Message).id).toBe(await idOf(after));
   });
 
+  it("forgets nothing at a Stripe address when its delivery is let go, so a resent payment event runs nothing again (item 274)", async () => {
+    const { host, id } = await macWithHook("stripe");
+    const { body, event } = payment();
+    await bare(await deliverStripe(id, body), 200);
+    const stored = await storedIn(hookStub(id));
+    const at = Math.floor(((stored[`seen:${event}`] as number) - SEEN_MS) / 1000);
+    const answer = await hookStub(id).fetch(new Request("https://hook/unseen", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: host.hostID, id: event, at }),
+    }));
+    expect(answer.status).toBe(200);
+    expect((await storedIn(hookStub(id)))[`seen:${event}`]).toBe(stored[`seen:${event}`]);
+  });
+
   it("forgets at its address only the record that hand-over wrote, and only when its own Mac's relay asks (item 274)", async () => {
     const { host, id } = await macWithHook();
     const body = pullRequest();

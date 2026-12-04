@@ -673,6 +673,10 @@ export class HookObject extends DurableObject {
     }
     const claim = await this.ctx.storage.get<StoredClaim>("claim");
     if (!claim || claim.host !== body.host) return empty(409);
+    // Only GitHub's: its Redeliver, pressed by hand days later, is what this is for. A Stripe event resent from its
+    // Dashboard (a payment that succeeded, say) keeps meeting its record, so a Mac whose own record of it is gone does
+    // not run its workflow a second time (the review of #387, 4 Dec 2026).
+    if (claim.kind !== "github") return empty(200);
     const seen = `seen:${body.id}`;
     if (this.holders.has(seen)) return empty(200);
     const until = await this.ctx.storage.get<number>(seen);
