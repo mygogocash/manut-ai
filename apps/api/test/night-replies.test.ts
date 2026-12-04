@@ -101,8 +101,8 @@ async function replies(shop: Shop): Promise<ReplyRow[]> {
 }
 
 /// Runs the routine as its clock would, four days on, when the shop's LINE connection is past its three days of practice.
-async function runLater(shop: Shop, routineId: string): Promise<void> {
-  const later = Date.now() + 4 * DAY;
+async function runLater(shop: Shop, routineId: string, at?: number): Promise<void> {
+  const later = at ?? Date.now() + 4 * DAY;
   vi.spyOn(Date, "now").mockReturnValue(later);
   const outcome = await runRoutineOccurrence(flowEnv, { tenant: shop.tenant, routineId, instant: later, late: false },
     { flags: ON });
@@ -228,10 +228,15 @@ describe("a night reply under the allowance", () => {
   it("asks the owner outside the night window the owner agreed to", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-4004");
-    const routine = await replyRoutine(owner, windowAround(Date.now(), false));
+    // A fixed noon on Bangkok's clock, at least four days on, with a window that leaves out 11:58 to 12:02: built around
+    // the real clock, an excluded span near midnight cannot be written as a window that crosses midnight, and the run
+    // would land inside it.
+    let noon = Date.now() + 4 * DAY;
+    while (bangkok(noon, 0) !== "12:00") noon += 60_000;
+    const routine = await replyRoutine(owner, { kind: "window", from: "12:02", to: "11:58" });
     await grant(owner, routine.id);
     await customerWrites(shop, "Where is my order ORD-4004?");
-    await runLater(shop, routine.id);
+    await runLater(shop, routine.id, noon);
     const [reply] = await replies(shop);
     expect(reply).toMatchObject({ state: "proposed" });
     expect(line.pushes()).toBe(0);
@@ -283,5 +288,12 @@ describe("the runner's order-status claim", () => {
     expect(orderStatusClaim("Where is A123?", refs, "rt-1")).toBeNull();
     expect(orderStatusClaim("Where is order 77?", refs, "rt-1")).toBeNull();
     expect(orderStatusClaim("Thanks for ORD-1042!", refs, "rt-1")).toBeNull();
+  });
+  it("claims nothing for a request to deliver, and a claim for a question whether it was delivered", () => {
+    expect(orderStatusClaim("Please deliver ORD-1042 tomorrow.", refs, "rt-1")).toBeNull();
+    expect(orderStatusClaim("Was ORD-1042 delivered yet?", refs, "rt-1")?.orderId).toBe("ORD-1042");
+  });
+  it("claims nothing when the message names an amount in another currency", () => {
+    expect(orderStatusClaim("Where is ORD-1042? I paid $250", refs, "rt-1")).toBeNull();
   });
 });

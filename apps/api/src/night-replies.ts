@@ -18,7 +18,8 @@ const ASKS_WHERE = [
   "status",
   "track",
   "shipped",
-  "deliver",
+  // "delivered" and not "deliver": "please deliver ORD-1 tomorrow" asks for an action, not for where the order is.
+  "delivered",
   "arrive",
   "parcel",
   "package",

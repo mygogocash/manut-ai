@@ -659,7 +659,7 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // reply it sent without asking. The reply's text is on its action, which the entry names, never in the log.
   "allowance.granted": () => "let a routine's night replies about order status go out without asking",
   "allowance.revoked": () => "turned off a routine's night replies without asking",
-  "reply.allowed": () => "sent a night reply about an order's status under the owner's allowance",
+  "reply.allowed": () => "approved a night reply about an order's status under the owner's allowance",
 };
 
 /// " in November 2026" for an entry about a month of the model meter, or nothing for one that names none.

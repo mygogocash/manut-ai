@@ -2176,6 +2176,10 @@ export class TaskObject extends DurableObject {
     if (!doc || this.foreign(doc, request)) return Response.json({ error: "not_found" }, { status: 404 });
     const proposed = await readJsonBody<Record<string, unknown>>(request, MAX_BODY_BYTES);
     if (!proposed.ok) return Response.json({ error: proposed.error }, { status: proposed.status });
+    // A `null`, array or scalar body is refused before it is split, as `proposalFields` refuses it.
+    if (proposed.value === null || typeof proposed.value !== "object" || Array.isArray(proposed.value)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
     // A claim comes only from the routine runner, which marks its call `x-routines` (the Worker never passes a client's
     // headers on), and only on a reply. Anything else naming one is refused rather than stored without it, so a claim
     // never looks as if it were taken.

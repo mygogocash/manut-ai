@@ -590,7 +590,7 @@ export type AllowedReply =
 ///    from the routine again at that moment, so one the owner turned off meanwhile settles nothing. A reply it does not
 ///    cover stays open for the owner, who gets its card on LINE as for any proposed reply.
 /// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
-///    allowance sent it (`reply.allowed`), naming the reply's action, whose record keeps its exact text.
+///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
 export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,
   draft: DraftJSON, flags: () => Promise<RunFlags>): Promise<AllowedReply> {
   if (draft.send?.answer !== "ask") return { result: "kept", why: "practice" };

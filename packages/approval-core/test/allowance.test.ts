@@ -227,6 +227,8 @@ describe("what an allowance covers", () => {
 
   it("reads money words in any case", () => {
     expect(touchesMoney("REFUND")).toBe(true);
+    expect(touchesMoney("Your order is on its way. Total: $250.")).toBe(true);
+    expect(touchesMoney("It cost 20 EUR or €20 or £20 or 2000 yen")).toBe(true);
     expect(touchesMoney(TEXT)).toBe(false);
   });
 });

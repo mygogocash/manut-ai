@@ -1656,8 +1656,14 @@ export async function sendAllowedReply(env: PilotEnv, tenant: string, taskId: st
   if (!begun?.ok) return false;
   const finished = await finishDispatchAction(env, taskId, action.id, { ...dispatch, proposal: begun.proposal })
     .catch(() => null);
-  await finished?.body?.cancel();
-  return finished?.ok === true;
+  // A settlement that records `failed` or `unknown` is still an HTTP success, so only the state it answers says whether
+  // LINE confirmed the send.
+  if (!finished?.ok) {
+    await finished?.body?.cancel();
+    return false;
+  }
+  const settled = (await finished.json().catch(() => null)) as { state?: string } | null;
+  return settled?.state === "confirmed";
 }
 
 /// `GET /v1/admin/pilot/actions`: every reply's live state, newest first,
