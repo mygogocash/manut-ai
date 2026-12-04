@@ -4,11 +4,11 @@
 name: CodeQL
 
 on:
-  # A branch with a pull request is scanned by the pull request's run, which is also where an alert is annotated, so a
-  # push to alpha (or a pilot branch before it) is not scanned a second time (the owner, 25 Nov 2026: skip what is not used).
-  pull_request:
+  # What merges is scanned, once (item 299b, 4 Dec 2026): a push to alpha, where every item lands, and to main. A pull
+  # request's scan was cancelled by the lead's guard more often than it finished, and alpha was never scanned, so an
+  # alert reached alpha unseen. An alert now shows under the Security tab after the merge, not on the pull request.
   push:
-    branches: [main]
+    branches: [main, alpha]
   # Weekly, so new queries also reach code nobody has touched. GitHub runs schedules from the default branch only.
   schedule:
     - cron: "17 2 * * 1" # Mondays 02:17 UTC, 09:17 in Bangkok

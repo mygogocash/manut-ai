@@ -196,7 +196,7 @@ describe("every surface that can approve a browser write shows its whole text", 
     expect(row.approve).toBeTypeOf("function");
     const noop = () => {};
     const homeHtml = renderToString(
-      <HomeView mode="chat" modes={["chat", "make"]} text="" canSend={false} onMode={noop} onText={noop} onSubmit={noop} onChip={noop} asks={[row]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
+      <HomeView mode="chat" modes={["chat", "make"]} box={null} onMode={noop} onChip={noop} asks={[row]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
     );
     expect(homeHtml).toContain('data-testid="home-approve"');
     expect(homeHtml).toContain(`<code class="act whole">${escaped(TEXT)}</code>`);

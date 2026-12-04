@@ -130,6 +130,20 @@
   /* a line of the box's text: 20px at the board's 15px and at Small; Large below */
   --lh-box: 20px;
 
+  /* The type scale for the whole interface (item 303). Every `font-size` in a stylesheet is one of these, named by its
+     size at "medium", so a page looks as it did and Settings > Look > Text size moves them all by --ui-scale together
+     (small 14/15, large 17/15, the same steps the message sizes above take). Write `var(--fs-12)`, never `12px`;
+     src/theme/typeScale.test.ts fails on a literal size. Nothing under 12px: typeFloor.test.ts, so no step below --fs-12. */
+  --ui-scale: 1;
+  --fs-12: calc(12px * var(--ui-scale));
+  --fs-12-5: calc(12.5px * var(--ui-scale));
+  --fs-13: calc(13px * var(--ui-scale));
+  --fs-13-5: calc(13.5px * var(--ui-scale));
+  --fs-14: calc(14px * var(--ui-scale));
+  --fs-15: calc(15px * var(--ui-scale));
+  --fs-16: calc(16px * var(--ui-scale));
+  --fs-17: calc(17px * var(--ui-scale));
+
   /* shape + type */
   --r: var(--rad);
   --r-sm: var(--rad-sm);
@@ -178,7 +192,7 @@
   --aui-focus: #2f7fe0;
   --aui-info: #1764c0;
   --bluebg: #e8f2fe;
-  --aui-success: #177a3b;
+  --aui-success: #16783a;
   --okbg: #e4f5ea;
   --aui-danger: #c62f35;
   --errbg: #fbe9ea;
@@ -211,12 +225,14 @@
    headings at 20px and lets weight carry them, as the next step (28px) is a figure's size, not a heading's. */
 [data-text="small"] {
   --fs-msg: 14px;
+  --ui-scale: 0.9333;
   --fs-read: 15px;
   --fs-read-h: 17px;
   --fs-read-code: 13px;
 }
 [data-text="large"] {
   --fs-msg: 17px;
+  --ui-scale: 1.1333;
   --lh-box: 23px;
   --fs-read: 20px;
   --fs-read-h: 20px;

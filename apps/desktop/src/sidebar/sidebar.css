@@ -61,14 +61,14 @@
 }
 .omh-pop-t {
   display: block;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
   line-height: 18px;
   color: var(--ink);
 }
 .omh-pop-p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 18px;
   color: var(--body);
 }
@@ -80,7 +80,7 @@
 }
 .omh-pop-err {
   margin: 0;
-  font: 12px/18px var(--mono);
+  font: var(--fs-12)/18px var(--mono);
   color: var(--danger);
   overflow-wrap: anywhere;
 }
@@ -102,7 +102,7 @@
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 500;
   white-space: nowrap;
   transition: background-color var(--tr-hover);
@@ -117,7 +117,7 @@
   cursor: default;
 }
 .omh-pop-hide {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -142,7 +142,7 @@
 /* The wordmark carries the OMH wordmark gradient (brand point, like the logo). */
 .brand b {
   font-family: var(--mono);
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 800;
   letter-spacing: 0.01em;
   background: var(--g-word);
@@ -164,7 +164,7 @@
   cursor: text;
 }
 .side-sh {
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 500;
   color: var(--muted);
   letter-spacing: 0.06em;
@@ -182,7 +182,7 @@
   background: none;
   border: 0;
   outline: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--ink);
 }
 .search input::placeholder {
@@ -235,7 +235,7 @@
 .bot-n {
   color: var(--ink);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
@@ -248,7 +248,7 @@
 }
 .bot-t {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 18px;
   font-variant-numeric: tabular-nums;
   flex: none;
@@ -267,7 +267,7 @@
 .bot-p {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 17px;
   color: var(--muted);
   white-space: nowrap;
@@ -303,7 +303,7 @@
 /* the live step's command or path in mono, as the activity line shows it */
 .bot-p.live code {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--body);
 }
 .badge {
@@ -313,7 +313,7 @@
   border-radius: 8px;
   background: var(--g-accent);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 700;
   display: grid;
   place-items: center;
@@ -322,7 +322,7 @@
 }
 .bot-empty {
   padding: 8px var(--side-x);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 
@@ -348,7 +348,7 @@
   background: var(--raise2);
   color: var(--body);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-12);
   cursor: pointer;
 }
 .disk-chip svg {
@@ -396,11 +396,11 @@
   top: 2px;
   right: 1px;
   margin: 0;
-  min-width: 14px;
+  min-width: 12px;
   padding: 0 2px;
-  border-radius: 7px;
-  font-size: 12px;
-  line-height: 14px;
+  border-radius: 6px;
+  font-size: var(--fs-12);
+  line-height: 12px;
   font-weight: 600;
   text-align: center;
   color: var(--muted);
@@ -438,7 +438,7 @@
   gap: 10px;
   padding: 6px var(--side-x);
   border-radius: var(--r);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   text-align: left;
   width: 100%;
@@ -461,7 +461,7 @@
   margin-left: auto;
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--muted);
@@ -473,7 +473,7 @@
 }
 .nav-count {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -488,7 +488,7 @@
   margin-top: 2px;
   border-radius: var(--r);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   text-align: left;
 }
 /* The user row holds two controls side by side: the Accounts button (avatar and name) and the update pill. */
@@ -525,7 +525,7 @@
   gap: 6px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 14px;
   font-weight: 600;
   white-space: nowrap;
@@ -567,13 +567,13 @@ button.upd:hover {
   border: 1px solid var(--line-strong);
   box-shadow: var(--pop-shadow);
   color: var(--body);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.5;
   animation: var(--anim-arrive);
 }
 .upd-dlg-t {
   margin: 0 0 6px;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
   font-weight: 600;
   color: var(--ink);
 }
@@ -593,7 +593,7 @@ button.upd:hover {
   height: 26px;
   padding: 0 12px;
   border-radius: var(--r);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 560;
   color: var(--body);
   background: var(--seg-on);
@@ -622,7 +622,7 @@ button.upd:hover {
 .upd-err {
   flex-basis: 100%;
   padding-left: 30px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--danger);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -635,7 +635,7 @@ button.upd:hover {
   background: var(--raise2);
   display: grid;
   place-items: center;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   flex: none;
 }
@@ -729,7 +729,7 @@ button.upd:hover {
   right: calc(var(--side-x) - 4px);
   width: auto;
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   border-radius: 8px;
   color: var(--body);
   overflow: visible;
@@ -757,14 +757,14 @@ button.upd:hover {
   align-items: center;
   gap: 7px;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 .uc-head b {
   font-weight: 600;
 }
 .uc-plan {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .uc-w {
@@ -810,12 +810,12 @@ button.upd:hover {
 .uc-note {
   margin-top: 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   white-space: nowrap;
 }
 .uc-state {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .uc-state.st-limited {
   color: var(--usage-red);
@@ -828,7 +828,7 @@ button.upd:hover {
 }
 .uc-ah {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   margin-bottom: 2px;
 }
 .uc-a {
@@ -837,7 +837,7 @@ button.upd:hover {
   justify-content: space-between;
   gap: 8px;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .uc-who {
   min-width: 0;
@@ -848,7 +848,7 @@ button.upd:hover {
 }
 .uc-a .uc-state {
   flex: none;
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 
 /* ---- Needs you: approvals and questions waiting on the person ------------------------------------
@@ -920,7 +920,7 @@ button.upd:hover {
   border-radius: var(--r);
   background: var(--needs-soft);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   text-align: left;
 }
@@ -957,7 +957,7 @@ button.upd:hover {
   display: inline-block;
 }
 .needs-k {
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 500;
   color: var(--muted);
 }
@@ -986,7 +986,7 @@ button.upd:hover {
 .bot-p.ask code,
 .needs-q code {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   padding: 0 2px;
   margin-right: 1px;
   border-radius: 3px;
@@ -1025,7 +1025,7 @@ button.upd:hover {
   width: 100%;
   padding: 4px 4px 4px 32px;
   border-radius: var(--r-sm);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 16px;
   color: var(--muted);
   text-align: left;
@@ -1044,7 +1044,7 @@ button.upd:hover {
   min-width: 0;
 }
 .needs-b {
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
@@ -1058,14 +1058,14 @@ button.upd:hover {
   height: 15px;
   padding: 0 4px;
   border-radius: var(--r-sm);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   line-height: 15px;
   color: var(--muted);
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 .needs-q {
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 15px;
   color: var(--body);
   display: -webkit-box;
@@ -1077,7 +1077,7 @@ button.upd:hover {
 }
 .needs-age {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   flex: none;
@@ -1210,7 +1210,7 @@ body.row-dragging .bot-w .bot-new {
   min-height: 34px;
   padding: 0 10px;
   border-radius: var(--rad);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
   color: var(--body);
   text-align: left;
   white-space: nowrap;
@@ -1229,7 +1229,7 @@ body.row-dragging .bot-w .bot-new {
 }
 .row-pick label {
   padding: 4px 8px 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .row-pick input {
@@ -1240,11 +1240,11 @@ body.row-dragging .bot-w .bot-new {
   border-radius: var(--r-sm);
   background: var(--bg);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 .row-pick-err {
   padding: 0 8px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--danger);
 }
 /* New thread: its own group above the bot's management items, with its icon and a divider under it */
@@ -1284,7 +1284,7 @@ body.row-dragging .bot-w .bot-new {
   min-width: 0;
 }
 .row-mi-sub {
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 16px;
   color: var(--muted);
   max-width: 100%;
@@ -1305,7 +1305,7 @@ body.row-dragging .bot-w .bot-new {
 /* ---- restart one bot (restart.ts): 12px lines, Cancel first and quiet, the press that goes ahead outlined ----- */
 .rs-line {
   margin: 0 8px 6px 52px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 17px;
   color: var(--body);
 }
@@ -1323,7 +1323,7 @@ body.row-dragging .bot-w .bot-new {
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 /* one line per unit, never broken mid-word: an ellipsis when it does not fit (the full line is its title) */
 .rs-work li {
@@ -1349,7 +1349,7 @@ body.row-dragging .bot-w .bot-new {
   margin-top: 4px;
 }
 .rs-act {
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 18px;
   padding: 0 2px;
   margin: 0 -2px;
@@ -1392,7 +1392,7 @@ body.row-dragging .bot-w .bot-new {
   outline-offset: 1px;
 }
 .rs-wait {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .rs-note .rs-line,
@@ -1401,7 +1401,7 @@ body.row-dragging .bot-w .bot-new {
   text-align: left;
 }
 .pl-load {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--body);
 }
 

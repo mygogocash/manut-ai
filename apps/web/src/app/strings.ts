@@ -286,6 +286,13 @@ export type MacStrings = {
   chooseAgent: string;
   freest: string;
   noMachine: string;
+  noMachineRole: (names: string) => string;
+  roleChanged: (name: string) => string;
+  chipKept: (named: string) => string;
+  roleOption: (name: string, role: string) => string;
+  roleNamed: string;
+  roleProjects: (names: string) => string;
+  roleProjectsNone: string;
   noRoom: string;
   pickChanged: string;
   start: string;
@@ -375,12 +382,21 @@ export type MacStrings = {
   reaching: string;
   down: (why: string, away: "offline" | "paused" | "sleeping" | "off" | null) => string;
   greyed: (when: string) => string;
+  /// A chat kept from before, shown at once while the Mac is asked for what it missed (item 278c).
+  catchingUp: (when: string) => string;
   clearedTitle: string;
   clearedBody: string;
   forgottenTitle: string;
   forgottenBody: string;
   states: { working: string; needs_you: string; done: string };
   loadingChats: string;
+  /// Under an open chat whose answer is slower than 3 seconds (docs/multi-machine.md, part 13).
+  stillLoading: string;
+  /// What stands in place of a chat's messages while nothing of it is held: never an empty chat.
+  chatLoading: string;
+  chatNotLoaded: string;
+  /// The chat is gone at the Mac (`no_chat`): the person is back at the list, and is told so.
+  chatGone: string;
   noChatsTitle: string;
   noChatsBody: string;
   updated: (when: string) => string;
@@ -415,6 +431,8 @@ export type MacStrings = {
   /// A command that holds characters that do not show: each is a visible mark, as on the Mac's card.
   hiddenHere: string;
   answerWhenBack: string;
+  /// An ask shown without its buttons until the Mac has answered for its chat on this link, since it may have been settled there.
+  askWaiting: string;
   notes: Record<
     | "allowed"
     | "declined"
@@ -442,7 +460,12 @@ export type MacStrings = {
     | "too_long"
     | "no_lane"
     | "path_refused"
-    | "unread",
+    | "unread"
+    | "role"
+    | "not_editable"
+    | "too_large"
+    | "unwritten"
+    | "displaced_kept",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -667,6 +690,13 @@ export const en: AppStrings = {
     chooseAgent: "Choose an agent",
     freest: "Freest",
     noMachine: "No machine can take this thread.",
+    noMachineRole: (names) => `No machine can take this thread. Kept for other work: ${names}`,
+    roleChanged: (name) => `${name} is now kept for other projects, so nothing was sent. Pick another machine.`,
+    chipKept: (named) => `${named}, kept for this project`,
+    roleOption: (name, role) => `${name} (${role})`,
+    roleNamed: "Only when picked by name",
+    roleProjects: (names) => `Kept for ${names}`,
+    roleProjectsNone: "Kept for projects it does not list now",
     noRoom: "No room now. This thread will wait.",
     pickChanged: "The machine pick changed. Read the chip and press Start again.",
     start: "Start",
@@ -770,12 +800,17 @@ export const en: AppStrings = {
               ? "Another copy of this phone connected to your Mac."
               : "Your Mac isn't answering.",
     greyed: (when) => `What you see was current at ${when}. Nothing can be answered until your Mac is back, and this clears 15 minutes after that time.`,
+    catchingUp: (when) => `As of ${when}. Bringing it up to date.`,
     clearedTitle: "Waiting for your Mac",
     clearedBody: "Your Mac hasn't answered for 15 minutes, so this phone cleared what it showed. It shows again when your Mac is back.",
     forgottenTitle: "Your Mac doesn't know this phone",
     forgottenBody: "It was unpaired on the Mac. Forget this Mac here, then pair again from your Mac if you want to.",
     states: { working: "Working", needs_you: "Needs you", done: "Done" },
     loadingChats: "Loading your Mac's chats",
+    stillLoading: "Still loading",
+    chatLoading: "Loading",
+    chatNotLoaded: "Not loaded. Your Mac is not connected.",
+    chatGone: "That chat is no longer on your Mac.",
     noChatsTitle: "No chats yet",
     noChatsBody: "Chats you start on your Mac show here.",
     updated: (when) => `Updated ${when}`,
@@ -807,6 +842,7 @@ export const en: AppStrings = {
     keyedHere: "This command may hold a key, so it stays on your Mac, and only your Mac can allow it.",
     hiddenHere: "This command holds hidden characters. Each is shown here as a mark like ⟨U+202E⟩.",
     answerWhenBack: "It can be answered once your Mac is back.",
+    askWaiting: "Waiting for your Mac",
     notes: {
       allowed: "Allowed once.",
       declined: "You said no.",
@@ -835,6 +871,11 @@ export const en: AppStrings = {
       no_lane: "That lane is no longer on your Mac.",
       path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
       unread: "Your Mac could not read that. Try again.",
+      role: "That machine is kept for other projects now. Pick another machine and press Start again.",
+      not_editable: "Your Mac does not save that file from here: it shows it masked, cut short or as not text. Nothing was written.",
+      too_large: "That text is over the 256 KiB a save carries. Nothing was written.",
+      unwritten: "Your Mac could not write the file. Nothing was written.",
+      displaced_kept: "Your Mac may have written your draft, and a newer version of the file was kept beside it in a .manut-edit file. Look at the file before you save again.",
     },
     outcomes: { allowed: "Allowed", declined: "Declined", expired: "Nobody answered in time", answered: "Answered" },
     stop: "Stop",

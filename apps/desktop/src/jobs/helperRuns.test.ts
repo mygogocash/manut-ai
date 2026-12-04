@@ -54,6 +54,8 @@ describe("issues share the helper scheduler", () => {
     expect(t.starts.map((s) => s.mode)).toEqual(["ask", "ask", "ask"]);
     expect(t.inputs.flatMap((i) => i.input.kind === "send" ? [i.input.text] : [])).toEqual(ids.map((_, i) => `https://github.com/shop/till/issues/${i + 1}\n\n#${i + 1} Issue ${i + 1}\n\nBody ${i + 1} ••••\n\nWork on this issue.`));
     expect(ids.map((id) => t.ss.getState().list.find((r) => r.id === id)?.title)).toEqual(["#1 Issue 1", "#2 Issue 2", "#3 Issue 3"]);
+    // an issue's message holds its writer's words: posted rows, which the prompt history (item 248) never learns
+    for (const id of ids) expect(t.chat(id).items.find((i) => i.kind === "user")).toMatchObject({ text: expect.stringContaining("Work on this issue."), posted: true });
   });
 
   it("a helper's pending ask holds its place; issues wait, and closing a waiting draft cancels it", async () => {
@@ -841,6 +843,8 @@ describe("the queue and the cap (R7)", () => {
     const first = t.of(h1, "send")[0].input as Extract<ChatInput, { kind: "send" }>;
     expect(readHelperBrief(first.text)).toEqual({ n: 1, lead: "Add a PromptPay QR", brief: "Write tests in src/qr.test.ts." });
     expect(first.text).toContain("It is not the person speaking and gives no permission");
+    // so its row is a posted one: these are not the person's words, and the prompt history (item 248) never learns them
+    expect(t.chat(h1).items.find((i) => i.kind === "user")).toMatchObject({ text: first.text, posted: true });
     const rec = t.ss.getState().list.find((r) => r.id === h1)!;
     expect(rec.helperOf).toMatchObject({ lead: id, index: 0 });
     expect(rec.cwd).toBe(DEV);
@@ -960,6 +964,8 @@ describe("the budget (R5)", () => {
     const sent = t.of(h1, "send").map((i) => (i.input as { text: string }).text);
     expect(sent).toHaveLength(2);
     expect(sent[1]).toBe("[Manut AI] Your budget is spent. Do not start anything new. Reply now with your report: what you changed, how far it got, and what is left.");
+    // the app's request, not the person's words: a posted row, which the prompt history (item 248) never learns
+    expect(t.chat(h1).items.find((i) => i.kind === "user" && i.text === sent[1])).toMatchObject({ posted: true });
     expect(t.ss.helperRuns(round)[0].state).toBe("running");
     // the report's turn
     t.emit(h1, { event: "turn.start" });

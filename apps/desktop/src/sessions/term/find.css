@@ -15,7 +15,7 @@
   background: var(--pop);
   border: 1px solid var(--line);
   border-radius: var(--r);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--ink);
 }
 .tfind-q {
@@ -26,7 +26,7 @@
   background: transparent;
   border: 0;
   outline: 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--ink);
 }
 .tfind-q::placeholder {
@@ -37,7 +37,7 @@
   padding: 0 6px;
   text-align: right;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
@@ -67,7 +67,7 @@
 /* Aa and .*: the letters themselves are the icon; on, they take the segmented control's fill */
 .tfind-opt {
   width: 24px;
-  font: 600 12px var(--mono);
+  font: 600 var(--fs-12) var(--mono);
   letter-spacing: -0.02em;
 }
 /* on: a fill and a hairline that show on the popover in both themes (the segmented fill is the popover's own white
@@ -90,7 +90,7 @@
   background: var(--pop);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
-  font: 12px var(--font);
+  font: var(--fs-12) var(--font);
   color: var(--muted);
   white-space: nowrap;
   pointer-events: none;

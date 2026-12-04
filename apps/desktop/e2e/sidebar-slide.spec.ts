@@ -70,7 +70,7 @@ test("Home's mode at the top left: a menu of the modes, with Chat alone while th
   await page.getByTestId("menu-home").click();
   const pick = page.getByTestId("home-mode-pick");
   await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
   await pick.click();
   await expect(page.getByRole("menu")).toBeVisible();
   // The mock bridge's team has no Kit, so Make, a conversation with Kit, is not offered (home.ts `offeredModes`)
@@ -103,9 +103,9 @@ test("a pick changes what Home's box asks: Make beside Chat while the team has K
   await page.getByTestId("home-mode-make").click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByTestId("home-mode-now")).toHaveText("Make");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "What should Manut make?");
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "What should Manut make?");
   await pick.click();
   await page.getByTestId("home-mode-chat").click();
   await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
 });

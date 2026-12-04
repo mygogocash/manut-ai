@@ -1,0 +1,18 @@
+# Item @ITEM@: answer CodeRabbit's review on pull request #@PR@
+
+Read `.claude/skills/helper/SKILL.md` first and follow it. You work only in this worktree, on the pull request's own branch;
+merge origin/alpha first if it is behind.
+
+List CodeRabbit's open review threads on #@PR@:
+`gh api graphql -f query='{repository(owner:"mygogocash",name:"manut-ai"){pullRequest(number:@PR@){reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:5){nodes{author{login} body}}}}}}}'`
+(only unresolved, not outdated threads whose first comment is CodeRabbit's), and its review bodies' "Outside diff" comments.
+
+For each: if it is a real bug or a broken rule from CLAUDE.md, fix it with a test that fails before the fix. If it is wrong,
+a matter of taste, or against this repo's rules (reuse, comments in full sentences, money in satang, approvals through
+packages/approval-core), do not change the code; reply on the thread in one or two sentences saying why. Then resolve the
+thread (`gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`). Never weaken
+an approval, a secret's handling or a test to satisfy a comment.
+
+Run the test files you touched, `pnpm lint`, `pnpm --config.verify-deps-before-run=false typecheck`, and the Rust tests if
+you changed Rust. Commit, push, comment `@coderabbitai review` on #@PR@, and end at once with a short report: what you
+fixed, what you answered and why. Do not wait for CI or for CodeRabbit.

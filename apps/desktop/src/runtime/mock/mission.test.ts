@@ -94,6 +94,45 @@ describe("the staged jobs", () => {
   });
 });
 
+describe("Replay as a test", () => {
+  it("does the job again as a new job that only drafted: nobody written to, nothing spent, no rule to keep, listed in History", async () => {
+    const { rt } = await open();
+    const before = await rt.request("jobs.get", { job: "late-parcels" });
+    const test = await rt.request("jobs.replay", { job: "late-parcels" });
+    expect(test.id).not.toBe("late-parcels");
+    expect(test).toMatchObject({ bot: "nam", stage: "drafted", at: T0, goal: before.goal, again: null, recipients: [], costSatang: 0 });
+    expect(test.title).toBe("Test run: Replies about late parcels");
+    expect(test.steps.map((s) => s.stage)).toEqual(["proposed", "drafted"]);
+    expect(test.summary).toContain("sent nothing to anyone");
+    // its trace holds no send of any kind, only what the test did
+    for (const step of test.trace) expect(step.tool).not.toMatch(/send|post|pay|approval/);
+    expect(await rt.request("jobs.get", { job: test.id })).toEqual(test);
+    expect((await rt.request("jobs.list", {})).jobs[0]).toMatchObject({ id: test.id, stage: "drafted" });
+    // the job it replayed is as it was, and a second replay is a job of its own
+    expect(await rt.request("jobs.get", { job: "late-parcels" })).toEqual(before);
+    expect((await rt.request("jobs.replay", { job: "late-parcels" })).id).not.toBe(test.id);
+  });
+
+  it("adds nothing to the activity log and sends nothing in any chat", async () => {
+    const { rt, events } = await open();
+    const activity = await rt.request("activity.list", {});
+    const seen = events.length;
+    await rt.request("jobs.replay", { job: "late-parcels" });
+    expect(await rt.request("activity.list", {})).toEqual(activity);
+    expect(events.slice(seen).filter((e) => e.event.startsWith("tool.") || e.event.startsWith("message"))).toEqual([]);
+  });
+
+  it("starts nothing while Pause everyone holds the job's member, and refuses a job that is not there", async () => {
+    const { rt } = await open();
+    await rt.request("team.pause", {});
+    await expect(rt.request("jobs.replay", { job: "late-parcels" })).rejects.toMatchObject({ code: "paused" });
+    expect((await rt.request("jobs.list", {})).jobs).toHaveLength(JOB_SEED.length);
+    await rt.request("team.resume", {});
+    await expect(rt.request("jobs.replay", { job: "no-such-job" })).rejects.toMatchObject({ code: "not_found" });
+    await expect(rt.request("jobs.replay", {} as { job: string })).rejects.toMatchObject({ code: "bad_request" });
+  });
+});
+
 describe("the staged activity log", () => {
   it("lists events newest first with the time, who, what, the item, who approved and how it ended", async () => {
     const { rt } = await open();
