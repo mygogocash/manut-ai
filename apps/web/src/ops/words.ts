@@ -526,6 +526,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
       : "ran a routine",
   "team.paused": () => "paused everyone",
   "team.resumed": () => "resumed everyone",
+  "team.member_added": (entry) => `added ${entry.subject.memberId ?? "a member"} to the team`,
+  "team.member_removed": (entry) => `removed ${entry.subject.memberId ?? "a member"} from the team`,
   "template.applied": () => "set the shop up from a template",
   "question.answered": () => "recorded the owner's answer to a first-week question",
   // The owner's people (docs/people.md). The log holds ids only, so a name comes from the people list when it has one.
@@ -547,6 +549,11 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
     return name ? `ended ${name}'s cover` : "ended the cover";
   },
   "request.passed_on": (_entry, { ownerName }) => `passed a request on to ${ownerName}`,
+  // The owner letting one helper see more than the requests, or taking it back (item 237i): one entry per switch.
+  "helper.access_granted": (entry, { names }) =>
+    `let ${nameOf(names, entry.subject.helperId) ?? "a helper"} see ${accessWords(entry.subject.access)}`,
+  "helper.access_revoked": (entry, { names }) =>
+    `stopped ${nameOf(names, entry.subject.helperId) ?? "a helper"} seeing ${accessWords(entry.subject.access)}`,
   // The owner's linked account and the shop sessions (docs/several-shops.md). The log holds the link's id only, never the
   // account itself, so the words say whose account by the shop's owner. A device signing in or out is the account's or the
   // helper's own doing, so it is said of them.
@@ -655,11 +662,21 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
   "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,
   "subscription_payment.refused": (entry) => `refused a payment${amountOf(entry)} that Stripe reported`,
+  // The owner's standing allowance for night order-status replies (item 237j): turned on and off by the owner, and each
+  // reply it sent without asking. The reply's text is on its action, which the entry names, never in the log.
+  "allowance.granted": () => "let a routine's night replies about order status go out without asking",
+  "allowance.revoked": () => "turned off a routine's night replies without asking",
+  "reply.allowed": () => "approved a night reply about an order's status under the owner's allowance",
 };
 
 /// " in November 2026" for an entry about a month of the model meter, or nothing for one that names none.
 function monthOfEntry(entry: AuditEntry): string {
   return entry.subject.month ? ` in ${monthName(entry.subject.month)}` : "";
+}
+
+/// What one of a helper's two switches lets them see, as the People board says it (`HELPER_ACCESS` in @manut/people-rules).
+function accessWords(access: string | undefined): string {
+  return access === "sales" ? "sales and the AI budget" : access === "chats" ? "customer chats and orders" : "more of the shop";
 }
 
 /// The words for the kind of step an entry is about, read off the ids it names: a write's carry the request, a sign-in's the
@@ -678,6 +695,8 @@ const PEOPLE_CHANGE_ACTIONS: ReadonlySet<string> = new Set([
   "helper.left",
   "away.set",
   "away.cleared",
+  "helper.access_granted",
+  "helper.access_revoked",
   "owner.linked",
   "owner.unlinked",
 ]);
@@ -935,6 +954,12 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["threadId", "chat thread"],
   // A Stripe payment link, by Stripe's id for it (`cs_…`), which is not the link itself.
   ["checkoutId", "Stripe checkout"],
+  // A member of the AI team, by its roster id (`nam`, `pim`, `ton`).
+  ["memberId", "team member"],
+  // Which of a helper's two switches the owner turned on or off (`sales`, `chats`).
+  ["access", "helper may see"],
+  // The owner's standing allowance for night order-status replies, by its id (`alw-…`).
+  ["allowanceId", "allowance"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {
@@ -1596,6 +1621,8 @@ export function peopleErrorText(error: unknown): string {
         return "That account already has an invite waiting. Send its link, or cancel it first.";
       case "already_helper":
         return "That person is already a helper.";
+      case "helper_limit":
+        return "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.";
       case "bad_identity":
         return "Write a LINE ID, or an email address like name@example.com.";
       case "invalid_request":

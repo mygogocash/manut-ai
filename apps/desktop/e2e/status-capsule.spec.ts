@@ -286,7 +286,7 @@ test.describe("a lane", () => {
     await page.getByTestId(`menu-lane-${a}`).getByTestId("menu-lane").click();
 
     // done: the tag after the branch is the mark, and no grid or light is left
-    await expect(page.getByTestId("lane-head-state")).toHaveText("Checked", { timeout: 20_000 });
+    await expect(page.getByTestId("lane-head-state")).toHaveText("Checked: 14 tests passed", { timeout: 20_000 });
     await expect(mark).toHaveCount(0);
     await expect(status.locator(".capsule-g, .mo-shimmer")).toHaveCount(0);
 

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { importSharedSecret, toBase64Url, type Grant } from "@manut/remote-channel";
 import { expect, it, vi } from "vitest";
 import { MacTab } from "../src/app/mac/MacTab";
-import { CLEAR_MS, type MacBackend, type MacLink, type Message } from "@manut/machine-client";
+import { CLEAR_MS, SLOW_MS, type MacBackend, type MacLink, type Message } from "@manut/machine-client";
 import { memoryVault } from "../src/app/mac/vault";
 import { en as s } from "../src/app/strings";
 import { whenText } from "../src/ui/owner";
@@ -240,4 +240,29 @@ it("says Connecting for a machine that has not answered yet, and counts nothing 
   expect(f.row("one").textContent).not.toContain(m.online);
   expect(f.row("one").textContent).not.toMatch(/\d+ working/);
   expect(f.row("two").textContent).toMatch(/\d+ working/);
+});
+
+// Part 13 of docs/multi-machine.md: a chat the machine answers slowly says "Still loading" after 3 seconds, for as long as the
+// answer takes, and the link stays up. The shared client sets the flag (packages/machine-client/test/macRemote.test.ts
+// drives each path); this is the page reading it.
+it("says Still loading under a chat the machine has not answered in 3 seconds, and takes it away when the chat arrives", async () => {
+  const f = await stage(GRANT("watch"), ["one"]);
+  await waitFor(() => expect(f.row("one").textContent).toContain(m.online));
+  const link = f.links.get("one")!;
+  const answer = link.request.bind(link);
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  link.request = async (request) => (request.t === "open" ? held.then(() => answer(request)) : answer(request));
+  fireEvent.click(await screen.findByRole("button", { name: /Coding chat/ }));
+  await screen.findByRole("heading", { name: "Coding chat" });
+  // The chat shows from its row at once, and says nothing of loading until the 3 seconds are up.
+  expect(screen.queryByTestId("mac-chat-slow")).toBeNull();
+  act(() => { f.clock.advance(SLOW_MS - 1); });
+  expect(screen.queryByTestId("mac-chat-slow")).toBeNull();
+  act(() => { f.clock.advance(1); });
+  expect((await screen.findByTestId("mac-chat-slow")).textContent).toBe(m.stillLoading);
+  expect(f.row("one").textContent).toContain(m.online);
+  await act(async () => { release(); });
+  await screen.findByText("Hello");
+  expect(screen.queryByTestId("mac-chat-slow")).toBeNull();
 });

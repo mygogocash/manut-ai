@@ -26,9 +26,10 @@ import { getStore } from "../state/store";
 import { checksWord, reviewWord } from "../tasks/board";
 import { useLanePulls, type LanePull } from "../tasks/pulls";
 import { showBoardPull } from "../tasks/state";
+import { changedFiles } from "./changes";
 import type { Say } from "./command";
-import type { LaneStatus } from "./lane";
-import { HEAD_TAGGED, laneMarkOf } from "./laneMark";
+import { testState, type LaneStatus } from "./lane";
+import { HEAD_TAGGED, laneMarkOf, markWords } from "./laneMark";
 import { branchTitle, laneRowOf, type LaneBranchTag } from "./Lanes";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
@@ -194,6 +195,8 @@ export function LaneTop({ root, worktree, branch, title, slot }: LaneTopProps) {
 export interface LaneHeadTagsViewProps {
   branch: LaneBranchTag | null;
   status: LaneStatus;
+  /** How many tests the last run passed, for a Checked lane (a row's `passed`): the tag says it, as the band's does. */
+  passed?: number | null;
   /** What the state means, as the row's line says it: the tag's tooltip. */
   line: Say | null;
 }
@@ -204,10 +207,10 @@ export interface LaneHeadTagsViewProps {
 const TAGGED = HEAD_TAGGED;
 
 /** The board's two tags in the header: the lane's branch in mono, and its state. */
-export function LaneHeadTagsView({ branch, status, line }: LaneHeadTagsViewProps) {
+export function LaneHeadTagsView({ branch, status, passed, line }: LaneHeadTagsViewProps) {
   const tagged = TAGGED.includes(status);
   if (!branch && !tagged) return null;
-  const tag = laneMarkOf(status);
+  const tag = laneMarkOf(status, false, null, passed);
   return (
     <span className="ss-head-lane" data-testid="lane-head">
       {branch && (
@@ -217,7 +220,7 @@ export function LaneHeadTagsView({ branch, status, line }: LaneHeadTagsViewProps
       )}
       {tagged && (
         <span className={`tag ${tag.tone}`.trim()} title={line ? t(line.key, line.vars) : undefined} data-testid="lane-head-state" data-status={status} data-tone={tag.tone || "plain"}>
-          {t(tag.words)}
+          {markWords(tag)}
         </span>
       )}
     </span>
@@ -233,12 +236,18 @@ export interface LaneHeadTagsProps {
   /** The chat's running turn, if one runs, and whether an ask of it waits. */
   turn: { status: string; startedAt: number } | null;
   needs: boolean;
+  /** Whether the branch's tag is drawn. The branch is the code's, so the owner's view leaves it out and keeps the state tag, which is
+   *  Kit's (item 251b); the developer's view, and every caller before it, draws both. */
+  showBranch?: boolean;
 }
 
 /** The branch and the state of the lane open in the session view, read as its row in the Lanes band reads them (`laneRowOf`). */
-export function LaneHeadTags({ rec, agent, chatKey, live, turn, needs }: LaneHeadTagsProps) {
+export function LaneHeadTags({ rec, agent, chatKey, live, turn, needs, showBranch = true }: LaneHeadTagsProps) {
   // the lane's record moves with the session's events (its tests, a rewind)
   useLanesVersion();
-  const row = laneRowOf({ rec, agent, ...(live ? { live } : {}), lane: laneOf(chatKey), turn, asks: needs ? [""] : [] });
-  return <LaneHeadTagsView branch={row.branch} status={row.status} line={row.line} />;
+  const lane = laneOf(chatKey);
+  // the files the chat changed, for the line a Checked lane's tag points at; read only once the last run passed, as the band's row does
+  const files = testState(lane) === "passed" ? changedFiles(getStore().getState().chats[chatKey]).length : undefined;
+  const row = laneRowOf({ rec, agent, ...(live ? { live } : {}), lane, ...(files !== undefined ? { files } : {}), turn, asks: needs ? [""] : [] });
+  return <LaneHeadTagsView branch={showBranch ? row.branch : null} status={row.status} {...(row.passed !== undefined ? { passed: row.passed } : {})} line={row.line} />;
 }
