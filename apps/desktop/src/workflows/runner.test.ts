@@ -670,6 +670,32 @@ describe("a run that survives a restart (item 272)", () => {
     expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked", reached: 2, done: 1 });
   });
 
+  it("keeps the person's Stop after this step across a restart: the unfinished step is not followed by the next", async () => {
+    const { t, sid } = await closedInStep2();
+    t.wf.stopAfterStep("nightly.json");
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    // the lane is not resumed only to be stopped, and no step is sent
+    expect(t2.started).toEqual([]);
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "person", reached: 2, done: 1 });
+  });
+
+  it("never sends again a step whose ask marker the storage did not keep", async () => {
+    const { t, sid } = await closedInStep2();
+    // from here the storage refuses every write, as when it is full, but still lets a key go
+    (globalThis as unknown as { localStorage: { setItem: () => void } }).localStorage.setItem = () => {
+      throw new Error("quota");
+    };
+    await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
+    expect(t.live()).toBeUndefined();
+    expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs().filter((r) => r.state === "running")).toEqual([]);
+  });
+
   it("goes on only from the exact text allowed: a file changed while the app was closed ends the run", async () => {
     const { t, sid } = await closedInStep2();
     const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", "Push to main."] }) }] });

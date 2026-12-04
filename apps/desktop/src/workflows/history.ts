@@ -97,6 +97,9 @@ export interface RunRec {
   /** item 272: the 1-based step in which the agent first asked before doing something. Written as the ask arrives, before
    *  anyone can answer it, so a step that may have sent, posted or paid is known to have asked even if the app closes at once. */
   asked?: number;
+  /** item 272: the person pressed Stop after this step while the run went. Kept with the run, so a restart in the middle of that
+   *  step ends the run when it ends, as the person asked, and does not send the next. */
+  stop?: "person";
   /** item 272: how many times the run went on after the app opened again */
   resumed?: number;
 }
@@ -135,6 +138,7 @@ function parseRun(v: unknown): RunRec | null {
   const count = (v: unknown): v is number => num(v) && Number.isInteger(v) && v >= 0 && v <= r.steps;
   if (count(o.done)) r.done = o.done;
   if (count(o.asked) && (o.asked as number) > 0) r.asked = o.asked as number;
+  if (o.stop === "person") r.stop = "person";
   if (num(o.resumed) && Number.isInteger(o.resumed) && o.resumed > 0) r.resumed = o.resumed;
   return r;
 }

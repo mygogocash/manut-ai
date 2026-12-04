@@ -148,7 +148,7 @@ export function createWorkflows(deps: WorkflowDeps) {
   // ends at once, as before.
   const leftRuns = settleLeftovers(parseRuns(read(RUNS_KEY)), loadedAt, !workflowSettings().on);
   const leftLive: Record<string, LiveRun> = {};
-  for (const r of leftRuns) if (r.state === "running" && resumable(r) && !leftLive[r.file]) leftLive[r.file] = { run: r.id, session: r.session!, step: r.reached - 1, steps: [], resuming: "check" };
+  for (const r of leftRuns) if (r.state === "running" && resumable(r) && !leftLive[r.file]) leftLive[r.file] = { run: r.id, session: r.session!, step: r.reached - 1, steps: [], resuming: "check", ...(r.stop ? { stopAfter: r.stop } : {}) };
   let state: WorkflowsState = {
     folder: { path: "", state: "loading", more: 0 },
     files: [],
@@ -172,6 +172,8 @@ export function createWorkflows(deps: WorkflowDeps) {
     write(RUNS_KEY, JSON.stringify(kept));
     set({ runs: kept });
   };
+  /** The run as storage holds it now, which is what a restart would read. */
+  const storedRun = (id: string) => parseRuns(read(RUNS_KEY)).find((x) => x.id === id);
   const addRun = (r: RunRec) => saveRuns([r, ...state.runs]);
   const patchRun = (id: string, p: Partial<RunRec>) => saveRuns(state.runs.map((r) => (r.id === id ? { ...r, ...p } : r)));
   const newId = () => `w${(++seq).toString(36)}-${now().toString(36)}`;
@@ -358,7 +360,22 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (ev.event === "approval.request") {
       const reached = l.step + 1;
       const r = state.runs.find((x) => x.id === l.run);
-      if (reached > 0 && r && r.asked !== reached) patchRun(l.run, { asked: reached });
+      if (reached > 0 && r && r.asked !== reached) {
+        patchRun(l.run, { asked: reached });
+        // The marker is what keeps a restart from sending this step again. When storage did not keep it, the stored record would
+        // read as a step that never asked, so the run ends here instead, and if even that is not kept the stored record is dropped:
+        // a run that cannot be known to be safe to send again is never sent again.
+        if (storedRun(l.run)?.asked !== reached) {
+          endRun(l.run, "stopped", "resume_asked");
+          if (storedRun(l.run)?.state === "running") {
+            try {
+              localStorage.removeItem(RUNS_KEY);
+            } catch {
+              /* no storage at all: nothing was ever kept to send from */
+            }
+          }
+        }
+      }
       return;
     }
     // a run being picked up after a restart is moved only by `resumeLeftovers` and `check`: an end heard meanwhile is the
@@ -463,7 +480,8 @@ export function createWorkflows(deps: WorkflowDeps) {
           // a paused lane runs no turn: when the plan sends nothing, its agent is not started only to be left idle
           const rec = state.runs.find((x) => x.id === l.run);
           const plan = rec ? resumePlan(rec, { turn: false, kept: r.daemonKept === true }) : null;
-          if (!plan || plan.go === "done" || plan.go === "end") {
+          // a stop or Workflows turned off while the lane waited also ends the run in `goOn`, before any Resume
+          if (l.stopAfter || !workflowSettings().on || !plan || plan.go === "done" || plan.go === "end") {
             goOn(file, l, l.session);
             continue;
           }
@@ -618,7 +636,10 @@ export function createWorkflows(deps: WorkflowDeps) {
     /** The run sends no further step: it stops when the step it is on ends. */
     stopAfterStep(file: string) {
       const l = state.live[file];
-      if (l) setLive(file, { ...l, stopAfter: "person" });
+      if (!l) return;
+      setLive(file, { ...l, stopAfter: "person" });
+      // item 272: kept with the run, so closing the app during the step does not lose the request
+      patchRun(l.run, { stop: "person" });
     },
     /** Settings › Workflows' switch. On: the clock starts from now, so nothing missed while off is run or listed. Off: each run going
      *  finishes its turn and stops. */
