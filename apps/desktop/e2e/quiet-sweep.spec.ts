@@ -45,7 +45,7 @@ const PAGES = ["new", "needs", "team", "code", "artifacts", "customize", "histor
 async function offSetIcons(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const out: string[] = [];
-    const notIcon = ".face, .sb-mark, [data-agent], .usage-ring, .src-ic, .tk-mark, .th-g, .ss-st, .agent-ic, .model-ic";
+    const notIcon = ".face, .mf, .sb-mark, [data-agent], .usage-ring, .src-ic, .tk-mark, .th-g, .ss-st, .agent-ic, .model-ic";
     for (const svg of Array.from(document.querySelectorAll("svg"))) {
       const r = svg.getBoundingClientRect();
       if (r.width === 0 || r.height === 0 || svg.closest(notIcon) || svg.matches(notIcon)) continue;

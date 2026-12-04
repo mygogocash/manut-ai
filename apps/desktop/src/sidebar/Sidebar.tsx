@@ -313,7 +313,9 @@ export function Sidebar() {
         needs={selectAsks(s).length + sessions.list.filter((r) => terminalMark(r)?.status === "needs_you").length}
         recent={recent}
         working={parts.working.map(item(undefined))}
-        loading={members.some((m) => s.threads[m] === undefined)}
+        // while the start or a switch of shop reads the lists: a member's list that is absent says nothing of it (an offline member's is never
+        // asked for, a read that failed does not come back), so it is the store's own state and not read from `threads`
+        loading={s.threadsLoading}
         offline={offline}
         settings={s.ui.view === "settings"}
         account={accountLabel({ person: s.ui.shop.person, shop: "" })}

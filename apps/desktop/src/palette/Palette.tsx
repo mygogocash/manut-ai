@@ -267,8 +267,9 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       openMember: (bot) => void s.selectBot(bot),
       // More's Activity and Automations, as its menu opens them and to the same people: none to a helper
       ...moreRoutes(!!helpedShop(s.shops), { activity: () => s.openActivity(), automations: () => s.openAutomations() }),
-      // nothing matched: Home's box takes the words, unsent, as a chip of Home's puts its words there; the person sends them, and a
-      // new chat starts with them. Only while the lead can take a new chat, as New chat with them is offered.
+      // nothing matched: Home's box takes the words, unsent, as a chip of Home's puts its words there. The person sends them from the
+      // box, and where they go is the box's mode's (home.ts `askRoute`): Home opens on Chat, which asks the lead in its main chat, the
+      // sidebar's Manut, and Make would start a thread with Kit. Only while the lead can take a new chat, as New chat with them is offered.
       askManut: leadBot && leadBot.status !== "offline" && !leadBot.host ? (words) => {
         s.openPage("home");
         getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words });

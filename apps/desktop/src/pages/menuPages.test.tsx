@@ -92,13 +92,37 @@ describe("Team", () => {
     expect(html).toMatch(/class="tag err"[^>]*>Could not finish</);
     expect(html).toMatch(/class="tag"[^>]*>Not connected</);
     expect(html).toMatch(/class="tag"[^>]*>Idle</);
-    // Each member's face is the brand's: Buddy's blue face, and the others drawn on their own colour at the kit's 40
+    // Each member's face is the logo's figure (item 322) at the kit's 40: Manut's is the logo itself, the others wear their
+    // own colours, and each face says the status written beside it: working types, an ask raises a hand, and a member that
+    // could not finish, or is idle, stands at rest; one not connected shows no state at all.
     expect(count(html, 'class="ui-av"')).toBe(5);
-    expect(count(html, 'data-face="buddy"')).toBe(1);
-    expect(count(html, 'class="face lg"')).toBe(4);
-    expect(html).toMatch(/data-face="nam"[^]*?class="fg"[^>]*fill="#CDDDEB"/);
-    expect(html).toMatch(/data-face="kit"[^]*?class="fg"[^>]*fill="#E6D9C2"/);
+    expect(count(html, 'class="mf"')).toBe(5);
+    const face = (name: string) => new RegExp(`data-face="${name}"( data-s="([a-z]+)")?[^>]*><svg[^]*?<rect width="512" height="512" fill="(#[0-9A-F]{6})"`).exec(html);
+    expect(face("buddy")?.slice(2)).toEqual(["work", "#E3E1DB"]);
+    expect(face("nam")?.slice(2)).toEqual(["ask", "#F6D5CB"]);
+    expect(face("ton")?.slice(2)).toEqual(["idle", "#F5E8C4"]);
+    expect(face("kit")?.slice(2)).toEqual([undefined, "#D6E2FA"]);
+    expect(face("pim")?.slice(2)).toEqual(["idle", "#EADCF6"]);
     expect(html).toContain('data-testid="team-kit"');
+  });
+
+  it("waves the face of the member just added while it is at rest, and says Saved when a look was saved", () => {
+    const html = draw(
+      <TeamView
+        members={[member({ name: "pim", displayName: "Pim", status: "idle" }), member({ name: "ton", displayName: "Ton", status: "working" })]}
+        joined="pim"
+        saved
+      />,
+    );
+    expect(html).toMatch(/data-face="pim" data-s="join"/);
+    // a member at work shows its work, whatever else is going on
+    expect(draw(<TeamView members={[member({ name: "ton", displayName: "Ton", status: "working" })]} joined="ton" />)).toMatch(/data-face="ton" data-s="work"/);
+    expect(html).toMatch(/class="banner ok" role="status" data-testid="team-look-saved">Saved</);
+  });
+
+  it("names Edit look in a member's menu", () => {
+    const html = draw(<TeamView members={[member({ menu: [{ action: "look", run: () => {} }] })]} menu="nam" />);
+    expect(html).toMatch(/role="menuitem" class="tmenu-i" data-testid="team-menu-look-nam"><span class="tmenu-l">Edit look</);
   });
 
   it("says where the team will show when there is none yet", () => {

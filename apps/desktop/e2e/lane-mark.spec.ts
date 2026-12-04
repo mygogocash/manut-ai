@@ -187,18 +187,27 @@ test("while a turn waits on its card no working ring turns anywhere, and the fac
   await expect(page.locator(".capsule-g, .capsule")).toHaveCount(0);
   await expect(live.locator(".mo-shimmer")).toHaveCount(0);
   await expect(page.getByTestId("activity-wait")).toBeVisible();
-  // the face wears the kit's waiting look: the amber frame, breathing, and the question badge
+  // the face wears its waiting look (item 322): the still amber dot of something that waits for the person, over the agent's
+  // mark, which has no hand to raise
   const face = page.getByTestId("face-waiting");
   await expect(face).toHaveCount(1);
-  const look = face.locator('span.face[data-st="ask"]');
-  await expect(look).toHaveCount(1);
-  expect(await animation(look.locator(".fr"))).toBe("fbreath");
-  await expect(look.locator(".b-ask")).toBeVisible();
-  // nothing on the page turns but the face's own breath, the one loop for something that waits for the person
+  await expect(face).toHaveAttribute("data-s", "ask");
+  await expect(face).toHaveClass(/(^|\s)dot(\s|$)/);
+  const dot = await face.evaluate((e) => {
+    // the theme's amber, read as the browser resolves it, so the check holds in either theme
+    const probe = document.createElement("i");
+    probe.style.background = "var(--aui-amber)";
+    e.append(probe);
+    const amber = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const after = getComputedStyle(e, "::after");
+    return { colour: after.backgroundColor, amber, moves: after.animationName };
+  });
+  expect(dot.colour).toBe(dot.amber);
+  expect(dot.moves).toBe("none");
+  // nothing on the page turns while the turn waits, the face included: a loop says work, and nothing is being worked on
   await motionDone(page);
-  const turning = (await loops(page)).filter((n) => n !== "fbreath");
-  expect(turning).toEqual([]);
-  expect(await loops(page)).toContain("fbreath");
+  expect(await loops(page)).toEqual([]);
 
   // answered, the turn goes on: the ring is back while it works
   await page.getByTestId("card-approval").getByRole("button", { name: "Allow once" }).click();

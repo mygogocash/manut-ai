@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { answerSlot, answerSoFar, activityText, chatRoute, createStore, folderKey, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { describe, expect, it, vi } from "vitest";
+import { teamKey } from "../runtime";
+import { MADE_SHOP } from "../runtime/mock/shops";
+import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KEY, folderKey, parseFaces, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
@@ -745,6 +747,37 @@ describe("store", () => {
     expect(s.ui.roster).toEqual(["friren"]);
     expect(s.ui.pinned).toEqual([]);
     expect(s.selectedBot).toBe("friren");
+  });
+
+  it("keeps a member's look for the team being viewed and saves every team's: a shop's Nam never wears Practice's (item 322)", () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
+    try {
+      const store = createStore(fakeBridge().bridge, { now: () => T0 });
+      const cap = { colour: "aqua", accessory: "cap" } as const;
+      const bow = { colour: "rose", accessory: "bowtie" } as const;
+      store.actions.setFaceLook("nam", cap);
+      store.dispatch({ type: "shops", list: [], current: "s1", left: [] });
+      store.actions.setFaceLook("nam", bow);
+      const both = { [teamKey(null)]: { nam: cap }, [teamKey("s1")]: { nam: bow } };
+      expect(store.getState().ui.faces).toEqual(both);
+      expect(parseFaces(saved.get(FACES_KEY) ?? null)).toEqual(both);
+      // the shop's Nam back to its own look: that team has none left, and Practice's is kept
+      store.actions.setFaceLook("nam", null);
+      expect(store.getState().ui.faces).toEqual({ [teamKey(null)]: { nam: cap } });
+      expect(parseFaces(saved.get(FACES_KEY) ?? null)).toEqual({ [teamKey(null)]: { nam: cap } });
+      // a team named by the caller (the look editor names the one it opened on) is kept for, whatever shop is shown
+      store.actions.setFaceLook("nam", bow, teamKey(null));
+      expect(store.getState().ui.faces).toEqual({ [teamKey(null)]: { nam: bow } });
+      expect(store.getState().shops.current).toBe("s1");
+      // a shop made in Practice lasts this run only: its looks are drawn, and never saved for the shop made next in its place
+      store.dispatch({ type: "shops", list: [], current: `${MADE_SHOP}1`, left: [] });
+      store.actions.setFaceLook("nam", cap);
+      expect(store.getState().ui.faces[teamKey(`${MADE_SHOP}1`)]).toEqual({ nam: cap });
+      expect(parseFaces(saved.get(FACES_KEY) ?? null)).toEqual({ [teamKey(null)]: { nam: bow } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("roster: a member the owner adds from a template is listed at once, not left to a later bots event", async () => {

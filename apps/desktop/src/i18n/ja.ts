@@ -43,6 +43,7 @@ import { dw } from "./ja/dw";
 import { editor } from "./ja/editor";
 import { ef } from "./ja/ef";
 import { ew } from "./ja/ew";
+import { face } from "./ja/face";
 import { failed } from "./ja/failed";
 import { fb } from "./ja/fb";
 import { files } from "./ja/files";
@@ -230,6 +231,7 @@ export const ja: Record<Key, string> = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,

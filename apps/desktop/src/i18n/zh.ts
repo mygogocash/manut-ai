@@ -43,6 +43,7 @@ import { dw } from "./zh/dw";
 import { editor } from "./zh/editor";
 import { ef } from "./zh/ef";
 import { ew } from "./zh/ew";
+import { face } from "./zh/face";
 import { failed } from "./zh/failed";
 import { fb } from "./zh/fb";
 import { files } from "./zh/files";
@@ -230,6 +231,7 @@ export const zh: Record<Key, string> = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,

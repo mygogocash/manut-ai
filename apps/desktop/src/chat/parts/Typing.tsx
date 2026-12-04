@@ -2,8 +2,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Chat } from "../../state/store";
 import { answerSoFar, askOpen } from "../../state/store";
 import { Avatar, LiveRing, StatusCapsule, WaitingFace, type CapsuleState } from "../../ui";
-import { BUDDY } from "../../ui/face";
-import { chatTarget } from "../../state/store";
 import { t } from "../../i18n";
 import { onClockTick } from "../../app/clock";
 import { ANSWER_FACE } from "./faceSize";
@@ -40,11 +38,11 @@ export function answeringOnSend(chat: Chat | undefined): boolean {
  *  streaming answer (liveFaceRow).
  *
  *  `waiting` (item 167b): the turn waits on a card of its own, so nothing is being worked on and no ring turns; the face wears its
- *  waiting look instead (ui/Avatar.tsx `WaitingFace`). Buddy's blue face has no frame to wear, as the boards draw it, so it stays plain:
- *  the words Needs you beside it say what it waits for. */
+ *  waiting look instead (ui/Avatar.tsx `WaitingFace`): a member's face, Manut's too, asks with its hand up and still, and the still
+ *  amber dot sits over it, or over an agent mark, which has no hand to raise. The words Needs you beside it say what it waits for. */
 export function LiveFace({ bot, face, testId = "face-ring", waiting = false }: { bot: string; face?: ReactNode; testId?: string; waiting?: boolean }) {
-  const node = face ?? <Avatar bot={bot} size={ANSWER_FACE} className="msg-face" />;
-  if (waiting) return !face && chatTarget(bot).bot === BUDDY ? <span data-testid="face-waiting">{node}</span> : <WaitingFace size={ANSWER_FACE}>{node}</WaitingFace>;
+  const node = face ?? <Avatar bot={bot} size={ANSWER_FACE} className="msg-face" {...(waiting ? { state: "ask" as const } : {})} />;
+  if (waiting) return <WaitingFace size={ANSWER_FACE}>{node}</WaitingFace>;
   return (
     <LiveRing on size={ANSWER_FACE} gap={3} testId={testId} seed={bot}>
       {node}
