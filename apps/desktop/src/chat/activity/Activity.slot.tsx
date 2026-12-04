@@ -11,6 +11,7 @@ import { useClock } from "../../app/clock";
 import { t, t as tr, tx, type Key } from "../../i18n";
 import { FanoutCard, rowMs } from "./Subagents";
 import { DiffView, PlanList, ThinkingText } from "./Work";
+import { usageWords } from "../parts/costWords";
 import { foldId, releaseFold, useFinding, useForced } from "../find/folds";
 import "./activity.css";
 
@@ -237,6 +238,10 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   else if (state === "interrupted") summary = tr("act.stopped", { t: total });
   else if (state === "ended") summary = tr("act.ended", { t: total });
   else if (state === "error") summary = `${tr("act.failedAfter", { t: total })}${t.error ? ` · ${t.error}` : ""}`;
+  // what the turn used, as its runtime reported (item 247): a lane's trace and a chat's line both end with it, and a turn that reported
+  // nothing ends with nothing
+  const used = live ? "" : usageWords(t.usage);
+  if (used) summary = `${summary} · ${used}`;
 
   return (
     <div className={`act${shown ? " open" : ""}`} data-testid="activity" data-state={state} data-waiting={waiting || undefined}>

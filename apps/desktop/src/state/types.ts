@@ -28,7 +28,9 @@ import type {
   PassedOnNote,
   ShopLeft,
   ShopRow,
+  TurnUsage,
 } from "../lib/protocol";
+import type { ChatSpent } from "./usage";
 import type { ThreadRow } from "../threads/types";
 import type { HelpersAsk } from "../jobs/helperAsks";
 import type { BuddyAsk, ReachAsk } from "../jobs/reachAsks";
@@ -94,6 +96,8 @@ export interface Turn {
   /** A coding chat's turn that started while sharing a file was offered there (item 246, src/jobs/shareChats.ts): its share block is
    *  the app's to read, so the chat hides it while the answer streams and takes it out of the answer it keeps. */
   share?: true;
+  /** What the turn's model calls used, as its runtime reported on `turn.end` (item 247); absent when it reported nothing. */
+  usage?: TurnUsage;
 }
 
 /** One subagent of a fan-out, as its latest event left it. */
@@ -368,6 +372,9 @@ export interface Chat {
   messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
   turn: Turn | null;
   lastTurn: Turn | null;
+  /** What this chat's turns used since it was opened in this app, from each turn's reported usage (item 247): the header's cost
+   *  line. Absent until a turn reports any. */
+  spent?: ChatSpent;
   model: string;
   provider: string;
   reasoning: string;

@@ -17,7 +17,8 @@
 // settings list the same), never a list of ours; the approval levels are `BUDDY_MODES`. A choice reaches a running
 // process at once, and a process that starts later is set to it before the conversation's next message goes. The shell
 // checks every one of them again (`buddy_chat::check`).
-import type { AgentBox, AskTool, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
+import type { AgentBox, AskTool, ClarifyAnswers, ClarifyQuestion, TurnUsage } from "../../lib/protocol";
+import { readUsage } from "../../state/usage";
 import { listText, t } from "../../i18n";
 import { agentDef, INSTALL, type AgentId, type AgentInfo, type BuiltinId } from "../../sessions/agents";
 import type { BuddyChatInput, BuddyHost, ChatEvent } from "../../sessions/host";
@@ -89,7 +90,8 @@ export interface BuddyOut {
   question(q: BuddyQuestion): void;
   /** The agent took back an ask or a question it had asked. */
   withdrawn(id: string): void;
-  end(outcome: "done" | "interrupted" | "error"): void;
+  /** The turn ended. `usage`: what its model calls used, as the agent reported it (item 247), read strictly; null when it said none. */
+  end(outcome: "done" | "interrupted" | "error", usage?: TurnUsage | null): void;
 }
 
 /** What the runtime asks of whatever answers Buddy. */
@@ -512,8 +514,8 @@ export class AgentBuddy implements BuddyMind {
         chat.out = null;
         if (ev.outcome === "error") {
           out.say(whySaid(chat.agent, typeof ev.error === "string" ? ev.error : ""));
-          out.end("error");
-        } else out.end(ev.outcome === "interrupted" ? "interrupted" : "done");
+          out.end("error", readUsage(ev.usage));
+        } else out.end(ev.outcome === "interrupted" ? "interrupted" : "done", readUsage(ev.usage));
         return;
       case "exit":
         chat.dead = true;

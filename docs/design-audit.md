@@ -59,7 +59,8 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
 7. **The chat's header** shows a maker's logo with a model and effort, and "3 other places" with two other companies'
    logos. The board has Answer, Used and Steps, and a cost line. Seen. *Item 85f (26 Nov):* the header holds the
    member's name, the places in words and the panel button; the model and its effort are in the chat box. The Answer,
-   Used and Steps tabs and the cost line wait for runtimes that say what an answer used and what a chat cost.
+   Used and Steps tabs and the cost line wait for runtimes that say what an answer used and what a chat cost. *Item 247 (4 Dec):*
+   the cost line is built, "Since opened: ฿0.05", from what Connected and Claude Code report on each turn; the tabs still wait.
 
 ### The same thing drawn two ways
 
