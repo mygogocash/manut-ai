@@ -1625,7 +1625,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async readThread(bot, thread) {
       const res = await threadReq("thread.open", { bot, thread });
-      return (res.messages ?? []).flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ id: m.id, role: m.role, text: m.text }] : []));
+      // thread.open gives only the newest page of a long thread: the older pages are read too, so a caller (History's search) never
+      // takes the newest fifty for the whole conversation. A cursor that repeats ends the walk, so a faulty runtime cannot loop it.
+      const pages = [res.messages ?? []];
+      let before = res.older;
+      const seen = new Set<string>();
+      while (before && !seen.has(before)) {
+        seen.add(before);
+        const page = await threadReq("thread.older", { bot, thread, before });
+        pages.push(page.messages ?? []);
+        before = page.older ?? undefined;
+      }
+      // each page read is older than the last, so the oldest goes first
+      return pages.reverse().flat().flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ id: m.id, role: m.role, text: m.text }] : []));
     },
     async openThread(bot, thread) {
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);

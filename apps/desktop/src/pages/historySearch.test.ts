@@ -83,9 +83,32 @@ describe("fillIndex", () => {
     const index = new MessageIndex();
     let told = 0;
     let stop = false;
-    await fillIndex(index, Array.from({ length: 20 }, (_, i) => entry(`t${i}`)), {}, async () => ((stop = true), [{ text: "x" }]), () => told++, () => stop);
-    // the first read asked to stop before the other readers began: one thread was read, and the page was told for the list and for it
-    expect(index.size).toBe(1);
-    expect(told).toBe(2);
+    await fillIndex(index, Array.from({ length: 20 }, (_, i) => entry(`t${i}`)), {}, async () => (stop = true, [{ text: "x" }]), () => told++, () => stop);
+    // the first read asked to stop and was itself dropped, and no other reader began: the page was told once, for the list
+    expect(index.size).toBe(0);
+    expect(told).toBe(1);
+  });
+
+  it("drops a read that finishes after its fill was replaced, so it cannot overwrite the newer fill's entry", async () => {
+    const index = new MessageIndex();
+    let release!: () => void;
+    let stopped = false;
+    const slow = fillIndex(index, [entry("a", 100)], {}, () => new Promise((res) => (release = () => res([{ text: "old words" }]))), () => {}, () => stopped);
+    await settle();
+    stopped = true;
+    await fillIndex(index, [entry("a", 200)], {}, async () => [{ text: "new words" }], () => {});
+    release();
+    await slow;
+    expect(index.search("new words", ["buddy:a"]).size).toBe(1);
+    expect(index.search("old words", ["buddy:a"]).size).toBe(0);
+  });
+
+  it("reads a chat that still has older pages whole, and takes a complete one from the store", async () => {
+    const index = new MessageIndex();
+    const partial = { loaded: true, older: "m1", messages: [{ id: "m9", role: "user", text: "newest page", ts: 1 }] } as unknown as Chat;
+    let reads = 0;
+    await fillIndex(index, [entry("a")], { "fold:buddy:a": partial }, async () => (reads++, [{ id: "m1", text: "first message" }]), () => {});
+    expect(reads).toBe(1);
+    expect(index.search("first message", ["buddy:a"]).size).toBe(1);
   });
 });

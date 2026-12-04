@@ -33,7 +33,8 @@ export async function fillIndex(
     const stamp = stampOf(e.row);
     if (index.fresh(key, stamp)) continue;
     const open = chats[threadKey(e.bot, e.row.thread)];
-    if (open?.loaded) {
+    // a chat that still has older pages holds only part of the thread: it is read whole instead
+    if (open?.loaded && !open.older) {
       index.set(key, stamp, open.messages);
       continue;
     }
@@ -45,7 +46,10 @@ export async function fillIndex(
     while (next < todo.length && !stop()) {
       const e = todo[next++];
       try {
-        index.set(indexKey(e.bot, e.row.thread), stampOf(e.row), await read(e.bot, e.row.thread));
+        const messages = await read(e.bot, e.row.thread);
+        // a fill that was replaced while this read ran must not overwrite what the newer fill stored for the thread
+        if (stop()) break;
+        index.set(indexKey(e.bot, e.row.thread), stampOf(e.row), messages);
         onRead();
       } catch {
         /* an offline bot or a thread removed meanwhile: left out of the search until the next time */
