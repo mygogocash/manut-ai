@@ -102,6 +102,21 @@ describe("a staff session ends after 30 minutes idle", () => {
     expect(onTimeout).toHaveBeenCalledTimes(1);
   });
 
+  it("does not let a key pressed after the deadline start another 30 minutes, even if the timer has not run yet", () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    renderHook(() => useIdleTimeout(true, onTimeout));
+    // The clock is past the deadline and the page's timer has not run: a browser may serve a person's input before a timer that
+    // has been due for a while. That input ends the session; it does not renew it.
+    vi.setSystemTime(Date.now() + IDLE_MS + 5000);
+    expect(onTimeout).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("keydown"));
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+    // And only once: the late timer finds the session already over.
+    vi.advanceTimersByTime(IDLE_MS * 2);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
   it("does not end the session on seeing the page again if there was use in time", () => {
     vi.useFakeTimers();
     const onTimeout = vi.fn();

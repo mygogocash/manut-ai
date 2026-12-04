@@ -33,6 +33,13 @@ export function useIdleTimeout(active: boolean, onTimeout: () => void, ms: numbe
       timer = setTimeout(check, ms - idle);
     };
     const used = () => {
+      // A person's input after the deadline must not give the session another 30 minutes. A browser may serve input before a
+      // timer that has been due for a while, so the clock is asked first, and the time of use is recorded only if the
+      // session is still alive.
+      if (Date.now() - lastUsed >= ms) {
+        check();
+        return;
+      }
       lastUsed = Date.now();
     };
     const seen = () => {
