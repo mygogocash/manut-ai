@@ -116,7 +116,32 @@ it as this section describes.
 
 **What building 78b added** (`apps/desktop/src/remote/`, built switched off):
 
-- **The pieces.** `link.ts` (the relay socket), `keys.ts` with `remote_keys.rs` (the keychain item), `pairing.ts` (one
+- **The webhook-only link (item 274).** Item 109 rode the phone switch, so a person with no phone turned on a switch
+named for phones, and let phones in to get webhooks. Now the card offers, while the relay link is down and neither
+switch is on, Webhooks only, which opens a sheet: the Mac keeps a link open to the server for webhook deliveries, and no
+phone can reach the Mac over it, none let in, paired or told anything. Turn on under it starts the same relay link
+(`RemoteMac.turnOn("hooks")`, `remote/host.ts`) with nothing of a phone's: no device is allowed, so at `ready` the relay's
+list of devices is revoked there (the phones stay paired on the Mac, and are let in again when the phone switch goes
+on); no push address or token is handed over; the Mac tells the relay `off`, which turns every phone away and still
+hands this socket every delivery; no server answers a phone, no pairing door is made, neither the Tailscale nor the
+local road opens, and a stream the relay opens anyway is closed at once. The choice is kept apart from the phone
+switch's (`manut.remote.hooksOnly`, with the version of the sheet accepted, `remote/mode.ts`): the phone switch wins
+while it is on, since its link carries webhooks too, and turning it off goes back to the webhook-only link for a person
+who turned that on. The card then says so, with Turn off. Nothing changed at the server: an address, its checks and its
+deliveries are the same whichever mode the link is in.
+
+**Late redelivery (item 274).** A delivery waits at the relay for a day. One the Mac never took in that time (held past
+the day, or the oldest past an address's ten) is let go at its address as well as at the relay (`letGoUntaken` in
+`relay-object.ts`, the address's `/unseen`): the address forgets the id that very hand-over wrote, matched by its time
+to the second, so a copy taken since keeps its own, and only for its own Mac's relay object. GitHub's Redeliver of that
+pull request is then taken once, inside the widened window, and meets the record again after. Best effort: an address
+that does not hear it keeps the id, and Redeliver is answered 200 and starts nothing, as before. Since only a delivery
+the Mac never said `taken` for is let go, and a Mac that started a run whose `taken` was lost finds the id in its own
+record (kept 4 days), the run is still started at most once. What remains: GitHub's three days of Redeliver are from
+its documentation as remembered, not checked in this item; a Redeliver later than the window is refused (401), which
+GitHub's delivery log shows.
+
+**The pieces.** `link.ts` (the relay socket), `keys.ts` with `remote_keys.rs` (the keychain item), `pairing.ts` (one
   pairing at a time), `serve.ts` (the six requests), `project.ts` (what a phone is shown), `journal.ts` (catch-up),
   `host.ts` (all of them together), `fromStore.ts` (the store's chats and actions), `fromShell.ts` (the keychain, the
   page's socket, the health probe), `state.ts` (the switch, the consent and the page's view), and Settings › Sharing and
@@ -721,15 +746,18 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 1. Writes a workflow (`docs/code-editor.md`, "Workflows") whose file names its webhook: `"webhook":
    "github.pull_request.opened"` or `"stripe.payment_intent.succeeded"`. The card shows "Starts when a pull request opens
    on GitHub" under Steps and project, so Allow allows the trigger with the steps.
-2. With Reach this Mac from your phone on, presses Make a webhook address on the allowed workflow's card, under a
-   sentence that says what the server keeps.
+2. With the relay link on, presses Make a webhook address on the allowed workflow's card, under a sentence that says
+   what the server keeps. The link is either Reach this Mac from your phone, or, since item 274, the link for webhooks
+   only, which the card offers while neither is on, under a sheet of its own (below, "The webhook-only link").
 3. GitHub: the card shows the address and a secret the app made, once, and where they go (the repository's Settings ›
    Webhooks, content type `application/json`, only Pull requests). Stripe: the card shows the address; the person adds it
    in Stripe as an endpoint for `payment_intent.succeeded` and pastes the signing secret Stripe shows into the card.
 4. From then on each such event starts the workflow's run: a lane of its own at Kit's lowest level, the agent in its Ask
    mode, every public, costly or irreversible step asking through `packages/approval-core`, as every workflow's run does.
    While the Mac is away (asleep, the app closed, offline), the delivery waits at the API for up to 24 hours and the run
-   starts when the relay link comes back. Stop this address means no delivery starts it again: one already being started
+   starts when the relay link comes back. A Mac away longer than that misses it, and GitHub's Redeliver, pressed on the
+   webhook's Recent Deliveries once the Mac is back, starts it, up to three days and an hour after the pull request
+   opened (item 274). Stop this address means no delivery starts it again: one already being started
    when the press lands starts no lane (it is asked again after each wait, the lane's own branch read and folder included),
    and a run whose agent has started goes on until it ends, Stop after this step is pressed, or its lane is closed.
 
@@ -745,7 +773,8 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   goes on, so a second copy is an empty 200 that starts nothing: Stripe's event id, which its retries keep, and for GitHub
   the SHA-256 of the signed body, which a redelivery keeps. GitHub signs no header, so its `X-GitHub-Delivery` is never
   read: a captured body sent again with a new one is the same delivery (found by CodeRabbit's review of this item). Freshness covers the time after: GitHub signs no time, but a pull request's `created_at`
-  is inside the signed body, and one more than 24 hours old is refused. Stripe's signed `t` must be within 5 minutes, but
+  is inside the signed body, and one more than three days and an hour old is refused (one day until item 274, which
+  widened it so GitHub's Redeliver after a Mac away longer than the relay's hold is taken). Stripe's signed `t` must be within 5 minutes, but
   Stripe signs each attempt afresh, its own resends included (from its Dashboard up to 15 days after the event), so the
   event's `created`, inside the signed body, must be at most three days and an hour old, since Stripe retries an event
   this side failed to take for up to three days (item 109a). Both windows, with five minutes of clock slack, are inside
@@ -754,8 +783,8 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   so it is the hour's allowance that refuses a burst, and only for the rest of that hour (item 109b). Past either, a
   new delivery is answered 429 and remembered nowhere, and no id is forgotten early to make room, so every copy of a
   delivery taken still meets its record, and the one refused started nothing. It is taken only if its sender tries
-  again while it is still fresh (Stripe by itself, for three days; GitHub when Redeliver is pressed, within a day of
-  the pull request) and the address has room again. A delivery the relay did not take uses none of the hour. The
+  again while it is still fresh (Stripe by itself, for three days; GitHub when Redeliver is pressed, within three days and an
+  hour of the pull request) and the address has room again. A delivery the relay did not take uses none of the hour. The
   relay keeps a held delivery under its address and id, and the Mac writes each id as seen
   before it starts anything (in storage, and in memory for the app's run, should storage refuse the write), so neither
   of them starts a run twice either.

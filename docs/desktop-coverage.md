@@ -861,7 +861,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A folder swapped for a link between the project check and git making the lane | missing | `docs/code-editor.md:3306` | `src-tauri/src/workflows.rs` (project check); a re-check at lane creation unchecked | proposed 235 | Re-check the real path after the lane is made |
 | A form to write a workflow | missing | row 77b ("Open") | workflows are files only (`wf.folder.hint`: "One JSON file for each workflow") | 77b; proposed 271 |  |
 | A run on another project's lane settings | missing | `docs/code-editor.md:3310` | `src/code/kitAsks.ts:36-47` (careful) | proposed 273 | A per-workflow level (a safety decision) |
-| A webhook-only mode without the relay; a redelivery more than a day after a pull request opened | missing | row 109 ("left") | none | proposed 274 |  |
+| A webhook-only mode without the relay; a redelivery more than a day after a pull request opened | built | row 109 ("left"), row 274 | `remote/host.test.ts`, `remote/mode.test.ts`, `workflows/WorkflowsPage.test.tsx`, `apps/api/test/workflow-hooks.test.ts` | 274 |  |
 | A workflow run that survives a restart | missing | row 77b ("Open") | `src/workflows/history.ts` ends a run with `app_closed` | 77b; proposed 272 |  |
 | The workflow allowance kept outside the app's web storage | missing | `docs/code-editor.md:3304` | `src/workflows/allow.ts` (localStorage manut.workflows.allowed) | proposed 235 | Keep the allowance where only the app writes it (the shell's own file or the keychain) |
 | Workflow steps that branch, wait or ask the person | missing | `docs/code-editor.md:3311` | `src/workflows/file.ts` (a step is a plain message, 1 to 20 steps) | proposed 273 | A richer step format |

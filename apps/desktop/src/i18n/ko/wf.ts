@@ -114,7 +114,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.starts.github": "GitHub에서 풀 리퀘스트가 열리면 시작합니다.",
   "wf.hook.starts.stripe": "Stripe에서 결제가 성공하면 시작합니다.",
   "wf.hook.allowFirst": "먼저 이 워크플로를 허용하세요. 실행이 허용되면 웹훅 주소를 만들 수 있습니다.",
-  "wf.hook.needsLink": "웹훅은 휴대폰과 같은 방식으로 이 Mac에 닿습니다. 먼저 '공유 및 접근'에서 '휴대폰에서 이 Mac에 접속'을 켜세요.",
+  "wf.hook.needsLink": "웹훅은 이 앱의 서버와의 연결을 통해 이 Mac에 닿습니다. 그 연결을 웹훅 전용으로 켜거나, '공유 및 접근'에서 '휴대폰에서 이 Mac에 접속'을 켜세요.",
   "wf.hook.serverOff": "이 앱의 서버는 아직 웹훅을 받지 않습니다.",
   "wf.hook.consent": "주소는 이 앱의 서버에 있습니다. 서버는 도착하는 웹훅마다 비밀 값으로 확인하고, 그 종류, ID, 도착 시각만, 이 Mac이 연결되어 있지 않은 동안 최대 하루 보관하며, 웹훅의 내용 자체는 절대 보관하지 않습니다. 웹훅이 시작하는 것은 이 단계들뿐이며, 아무도 없는 상태에서 가장 신중한 설정으로 실행됩니다.",
   "wf.hook.make": "웹훅 주소 만들기",
@@ -146,4 +146,12 @@ export const wf: Record<keyof typeof en, string> = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "서버가 이 주소의 비밀 값을 더 이상 읽을 수 없어 들어오는 웹훅을 모두 거절합니다. '새 비밀 값'을 눌러 새 값을 GitHub의 웹훅에 붙여 넣으세요.",
   "wf.hook.unreadable.stripe": "서버가 이 주소의 비밀 값을 더 이상 읽을 수 없어 들어오는 웹훅을 모두 거절합니다. 이 엔드포인트에 대해 Stripe가 보여 주는 서명 비밀 값을 다시 붙여 넣으세요.",
+  // item 274: the webhook-only link
+  "wf.hook.only.ask": "웹훅만",
+  "wf.hook.only.consent": "이 Mac은 이 앱의 서버와의 연결을 열어 두고, 웹훅은 그 연결로 들어옵니다. 이 연결로는 어떤 휴대폰도 이 Mac에 접속할 수 없습니다. 휴대폰을 들이지 않고, 페어링하지 않으며, 아무것도 알리지 않습니다. 앱을 다시 시작해도 켜진 채로 있으며, 여기에서 끌 때까지 유지됩니다.",
+  "wf.hook.only.accept": "웹훅 전용으로 켜기",
+  "wf.hook.only.cancel": "나중에",
+  "wf.hook.only.on": "이 Mac의 서버 연결이 웹훅 전용으로 켜져 있습니다. 이 연결로는 어떤 휴대폰도 이 Mac에 접속할 수 없습니다.",
+  "wf.hook.only.off": "끄기",
+  "wf.hook.only.waiting": "웹훅용 연결이 지금은 끊겨 있습니다. 스스로 다시 시도합니다.",
 };
