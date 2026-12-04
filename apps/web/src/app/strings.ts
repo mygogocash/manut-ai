@@ -454,7 +454,8 @@ export type MacStrings = {
     | "unread"
     | "not_editable"
     | "too_large"
-    | "unwritten",
+    | "unwritten"
+    | "displaced_kept",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -855,6 +856,7 @@ export const en: AppStrings = {
       not_editable: "Your Mac does not save that file from here: it shows it masked, cut short or as not text. Nothing was written.",
       too_large: "That text is over the 256 KiB a save carries. Nothing was written.",
       unwritten: "Your Mac could not write the file. Nothing was written.",
+      displaced_kept: "Your Mac may have written your draft, and a newer version of the file was kept beside it in a .manut-edit file. Look at the file before you save again.",
     },
     outcomes: { allowed: "Allowed", declined: "Declined", expired: "Nobody answered in time", answered: "Answered" },
     stop: "Stop",

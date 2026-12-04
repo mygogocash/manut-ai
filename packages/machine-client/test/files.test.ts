@@ -461,7 +461,18 @@ describe("saving a remote lane's file", () => {
     } finally { s.remote.dispose(); }
   });
 
-  it("a save the link cut is not known, is never sent again by itself, and Look again says what the file holds", async () => {
+  it("a save whose rollback kept a newer local edit is its own word, not nothing written, and keeps the edits", async () => {
+    const s = await editing();
+    try {
+      s.state.save = () => ({ t: "refused", reason: "displaced_kept" }) as never;
+      s.remote.editFile("mine");
+      await s.remote.saveFile();
+      expect(paired(s.remote.view).operation.note).toBe("displaced_kept");
+      expect(draftsOf(s)).toHaveLength(1);
+    } finally { s.remote.dispose(); }
+  });
+
+  it("a save the link cut is not known,is never sent again by itself, and Look again says what the file holds", async () => {
     const s = await editing();
     try {
       s.remote.editFile("mine");

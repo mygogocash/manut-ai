@@ -328,7 +328,7 @@ it("passes the shell's refusal of a save on only as a fixed word: a masked or cu
   s.grants.set(A, TERMINAL);
   await s.proveSave("README.md", "x");
   const cases: [unknown, string][] = [["not_editable", "not_editable"], ["too_large", "too_large"], ["path_refused", "path_refused"], ["not_a_lane", "no_lane"],
-    ["write_failed", "unwritten"], [new Error("/Users/someone/private/path"), "unwritten"], [{ code: 1 }, "unwritten"]];
+    ["displaced_kept", "displaced_kept"], ["write_failed", "unwritten"], [new Error("/Users/someone/private/path"), "unwritten"], [{ code: 1 }, "unwritten"]];
   for (const [thrown, word] of cases) {
     s.host.laneFileSave.mockRejectedValueOnce(thrown);
     const answer = await s.send({ t: "file_save", chat: LANE, path: ".env.example", content: "x", hash: HASH });

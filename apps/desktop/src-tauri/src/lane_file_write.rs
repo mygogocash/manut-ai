@@ -21,6 +21,12 @@ fn before_replace(real: &Path) {
     });
 }
 
+// Tests use this to play a local writer that lands after the exchange, just before the rollback swaps back.
+#[cfg(test)]
+thread_local! {
+    static BEFORE_ROLLBACK: std::cell::RefCell<Option<Box<dyn Fn()>>> = std::cell::RefCell::new(None);
+}
+
 #[derive(Debug, Serialize)]
 pub struct Saved {
     pub status: &'static str,
@@ -348,7 +354,11 @@ mod disk {
                     }
                     return Err("unwritten".into());
                 }
-                let temp = Temp { parent: self, leaf };
+                let temp = Temp {
+                    parent: self,
+                    leaf,
+                    draft: hash(bytes),
+                };
                 let mut file = unsafe { fs::File::from_raw_fd(fd) };
                 file.write_all(bytes).map_err(|_| "unwritten")?;
                 // Preserve executable/read permissions, without carrying setuid or setgid bits into newly authored code.
@@ -381,6 +391,9 @@ mod disk {
     pub struct Temp<'a> {
         parent: &'a Parent,
         leaf: CString,
+        // The hash of the draft this entry was made from, so a rollback can tell whether what it swapped out of the
+        // destination is still the draft or a newer version some other writer put there.
+        draft: String,
     }
     impl Temp<'_> {
         // Exchange the draft with the entry, then read what the exchange displaced. If those bytes are not the version
@@ -416,10 +429,24 @@ mod disk {
         // Exchange back so the other writer's bytes are the file again. If that fails after retries, the draft
         // stays at the destination, so the displaced bytes must stay recoverable: the temporary entry is kept on
         // disk (its drop is skipped) and the word says so, instead of claiming nothing was written.
+        //
+        // A successful exchange back moves whatever was at the destination into the temporary entry. Normally that
+        // is the draft, which dropping `self` unlinks. If a local writer replaced the destination meanwhile, it is
+        // their newer edit instead, and unlinking it would lose it: the entry is kept and the same word is given.
         fn rollback(self) -> Result<(), String> {
+            #[cfg(test)]
+            BEFORE_ROLLBACK.with(|h| {
+                if let Some(f) = h.borrow().as_ref() {
+                    f()
+                }
+            });
             for _ in 0..3 {
                 if self.swap().is_ok() {
-                    return Ok(());
+                    let moved = self.parent.read_leaf(&self.leaf);
+                    if matches!(&moved, Ok(b) if hash(b) == self.draft) {
+                        return Ok(());
+                    }
+                    break;
                 }
             }
             std::mem::forget(self);
@@ -646,6 +673,35 @@ mod tests {
             assert_eq!(temps, 0);
         }
         let _ = old;
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn item278m_a_rollback_keeps_an_edit_that_landed_after_the_exchange() {
+        let (home, wt) = lane("edit-after-exchange");
+        let dir = wt.to_str().unwrap();
+        fs::write(wt.join("a.txt"), "opened").unwrap();
+        let real = wt.join("a.txt");
+        BEFORE_REPLACE.with(|h| {
+            let real = real.clone();
+            *h.borrow_mut() = Some(Box::new(move |_: &Path| fs::write(&real, "first writer").unwrap()));
+        });
+        BEFORE_ROLLBACK.with(|h| {
+            let real = real.clone();
+            *h.borrow_mut() = Some(Box::new(move || fs::write(&real, "second writer").unwrap()));
+        });
+        let got = save(&home, dir, "a.txt", "my draft", &hash(b"opened"));
+        BEFORE_REPLACE.with(|h| *h.borrow_mut() = None);
+        BEFORE_ROLLBACK.with(|h| *h.borrow_mut() = None);
+        assert_eq!(got.err().as_deref(), Some("displaced_kept"));
+        // The first writer's bytes are the file again, and the second writer's edit survives in the kept entry.
+        assert_eq!(fs::read_to_string(&real).unwrap(), "first writer");
+        let kept: Vec<String> = fs::read_dir(&wt)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(".manut-edit"))
+            .map(|p| fs::read_to_string(p).unwrap())
+            .collect();
+        assert_eq!(kept, vec!["second writer".to_string()]);
         fs::remove_dir_all(home).unwrap();
     }
     #[test]

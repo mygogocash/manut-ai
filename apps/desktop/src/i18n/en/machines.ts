@@ -328,6 +328,7 @@ export const machines = {
   "machines.note.unread": "The machine could not read that. Try again.",
   "machines.note.not_editable": "The machine does not save this file from afar: it shows it masked, cut short or as not text. Nothing was written.",
   "machines.note.too_large": "This text is over the 256 KiB a save carries. Nothing was written.",
+  "machines.note.displaced_kept": "The machine may have written your draft, and a newer version of the file was kept beside it in a .manut-edit file. Look at the file before you save again. Your edits are still here.",
   "machines.note.unwritten": "The machine could not write the file. Nothing was written, and your edits are still here.",
   "machines.touch.file_read": "read files on {machine}",
   "machines.touch.file_save": "save files on {machine}",

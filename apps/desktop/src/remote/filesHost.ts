@@ -49,7 +49,7 @@ function shellWord(error: unknown): string {
  *  would not run with, the time it allows) is only that the machine could not write it. */
 function saveWord(error: unknown): string {
   const word = wordOf(error);
-  return word === "not_a_lane" ? "no_lane" : ["path_refused", "too_large", "not_editable"].includes(word) ? word : "unwritten";
+  return word === "not_a_lane" ? "no_lane" : ["path_refused", "too_large", "not_editable", "displaced_kept"].includes(word) ? word : "unwritten";
 }
 
 /** The view that crosses: the shell's, read again by the page's own reader, held to R13's pictures and to a hash only for a

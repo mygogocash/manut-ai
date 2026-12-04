@@ -174,7 +174,9 @@ export type AskNote =
   /// The text is over the 256 KiB a save carries (item 278i).
   | "too_large"
   /// The machine could not write the file; nothing was written (item 278i).
-  | "unwritten";
+  | "unwritten"
+  /// The save may have landed, and a newer local edit was kept in a temporary entry beside the file (item 278m).
+  | "displaced_kept";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -370,6 +372,8 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "too_large";
     case "unwritten":
       return "unwritten";
+    case "displaced_kept":
+      return "displaced_kept";
     default:
       // Every passkey refusal (wrong_credential, no_verification, counter, bad_signature, ...).
       return "passkey_refused";
