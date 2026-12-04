@@ -28,7 +28,7 @@ import { projectName, sessionsWithKeys, useKeysVersion } from "./kitAsks";
 import { showPull } from "../tasks/state";
 import { useRowMarks } from "../sidebar/rows";
 import { MachineRows } from "../machines/MachineRows";
-import { laneBase, LanesView, openLane, useLaneRows, useLaneSettle, type LaneRow, type LanesProps } from "./Lanes";
+import { laneBase, laneNoteBase, LanesView, openLane, useLaneRows, useLaneSettle, type LaneRow, type LanesProps } from "./Lanes";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { usePlace } from "../palette/places";
 import { getHost } from "../sessions/host";
@@ -262,11 +262,13 @@ function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: La
   // a helper lane's work goes back to its lead by landing (item 102i), never by merging its lead's branch into it or by a pull request
   // of its own (docs/several-agents.md, "What it does not do"): it offers neither main-moved's merge nor Put up for review
   const own = row.helper ? null : laneBase(row);
+  // the note also reads a lane whose folder Kit switched to another branch, from the lane's own commits
+  const note = row.helper ? null : laneNoteBase(row);
   return (
     <>
       {backOpen && row.canBringBack ? <BringBack id={row.id} onClose={onCloseBack} /> : null}
       {own && row.worktree && <LaneSync worktree={row.worktree} mark={`${row.status}:${row.lastAt ?? 0}`} />}
-      {own && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={own.base} branch={own.branch} lane={row.id} />}
+      {note && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={note.base} branch={note.branch} lane={row.id} />}
       {own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
       {own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
     </>

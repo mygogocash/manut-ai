@@ -122,7 +122,7 @@ export function MainMoved({ root, dir, base, branch, lane, off }: MainMovedWhere
     }
     let live = true;
     setBoth((was) => (was.state === "open" ? was : { state: "loading" }));
-    void readSides(getHost(), at, [...files.current], base).then(
+    void readSides(getHost(), at, [...files.current], base, branch).then(
       (sides) => {
         if (live) setBoth(sides ? { state: "open", sides } : { state: "failed" });
       },
@@ -134,7 +134,7 @@ export function MainMoved({ root, dir, base, branch, lane, off }: MainMovedWhere
       live = false;
     };
     // `key` stands for `moved`: the files, not the object a new read makes
-  }, [open, gone, at, base, key]);
+  }, [open, gone, at, base, branch, key]);
 
   if (!moved) return null;
   return (
