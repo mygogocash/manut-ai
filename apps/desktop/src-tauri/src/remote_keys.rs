@@ -697,7 +697,8 @@ pub mod mac {
     use zeroize::Zeroizing;
 
     /// Reading the document and writing it back are one step under this lock, so two changes at once never lose one.
-    static LOCK: Mutex<()> = Mutex::new(());
+    /// Visible to this file's tests too, because they learn into the same process-wide gate that every read and change here updates.
+    pub(super) static LOCK: Mutex<()> = Mutex::new(());
 
     /// The item as the page is given it: no `d`, and K only `with_k`.
     pub fn read(keychain: &SecKeychain, with_k: bool) -> Result<Option<Zeroizing<String>>, &'static str> {
@@ -761,6 +762,10 @@ mod tests {
             terminal: false,
             manage: false,
         };
+        // On macOS the keychain tests run in this process and each read or change teaches the same gate, so this sequence
+        // holds their lock to keep another test from replacing the grants between the learn and the assertions.
+        #[cfg(target_os = "macos")]
+        let _serial = super::mac::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::remote_gate::learn(Some(&Doc { v: 1, host: None, devices: vec![phone] }));
         {
             let gate = crate::remote_gate::gate();
