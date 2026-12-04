@@ -1,49 +1,8 @@
-/* The Code room (item 328; docs/design/redesign/flows/code.md): the switch between its two views in the page's top bar, Kit's work as
-   cards in the Simple view, and the room's own states (its two loading cards and its offline line). Drawn with the approved tokens the
-   desktop already names (src/theme/tokens.css, the --aui-* and short names packages/ui-kit keeps), so the room follows when item 321
-   brings their new values. Rows, tags, bands and the buttons' own look are the menu pages' (menuPages.css, home.css); only the room's
-   own pieces are here. */
-
-/* The switch: a two-option radio group, top right ("Choose your view"). The chosen view is the surface with a hairline; hover fills
-   the other, as the flow draws it. */
-.mpage .room-view {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--rad-pill);
-  background: var(--aui-subtle);
-}
-.mpage .room-view-o {
-  position: relative;
-  min-height: 28px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--rad-pill);
-  color: var(--aui-muted);
-  font-size: var(--fs-13);
-  font-weight: 500;
-  line-height: 1.4;
-}
-/* the press area reaches past the 28px pill to the 44px the design asks of every control */
-.mpage .room-view-o::after {
-  content: "";
-  position: absolute;
-  inset: -8px 0;
-}
-.mpage .room-view-o:hover {
-  background: var(--hov);
-  color: var(--ink);
-}
-.mpage .room-view-o[aria-checked="true"] {
-  border-color: var(--line);
-  background: var(--aui-surface);
-  color: var(--ink);
-}
-.mpage .room-view-o:focus-visible {
-  outline: 2px solid var(--aui-focus);
-  outline-offset: 2px;
-}
+/* The Code room (item 328; docs/design/redesign/flows/code.md): Kit's work as cards in the Simple view, and the room's own states (its
+   two loading cards and its offline line). Drawn with the approved tokens (src/theme/tokens.css, the --aui-* and short names
+   packages/ui-kit keeps). The switch between the two views is the kit's segmented control (packages/ui-kit/controls.css, item 321),
+   drawn by the kit's sheet and not here. Rows, tags, bands and the buttons' own look are the menu pages' (menuPages.css, home.css);
+   only the room's own pieces are here. */
 
 /* Kit's work as cards, two or more across as the column allows, one on a narrow window. The band over the cards is a heading of its
    own, so the first row stands apart from it as the rows stand apart from each other. */

@@ -78,6 +78,11 @@ test("the switch sits at the right of the top bar: Simple for this person, Devel
   const bar = (await page.getByTestId("page-code").locator("header.top").boundingBox())!;
   const at = (await sw.boundingBox())!;
   expect(at.x + at.width).toBeGreaterThan(bar.x + bar.width - 40);
+  // drawn by the kit's segmented control (packages/ui-kit/controls.css): the chosen one lifted with the kit's hairline, a 28px pill
+  const look = (o: ReturnType<typeof simple>) => o.evaluate((e) => ({ shadow: getComputedStyle(e).boxShadow, height: e.getBoundingClientRect().height }));
+  expect((await look(simple(page))).shadow).toContain("0px 0px 0px 1px");
+  expect((await look(developer(page))).shadow).toBe("none");
+  expect((await look(simple(page))).height).toBeGreaterThanOrEqual(28);
 
   await developer(page).click();
   await expect(developer(page)).toHaveAttribute("aria-checked", "true");
@@ -106,6 +111,13 @@ test("the switch is one Tab stop, and the arrows move between Simple and Develop
   await expect(developer(page)).toHaveAttribute("aria-checked", "true");
   await expect(column(page)).toHaveAttribute("data-view", "developer");
   await page.keyboard.press("ArrowLeft");
+  await expect(simple(page)).toBeFocused();
+  await expect(column(page)).toHaveAttribute("data-view", "owner");
+  // End and Home go to the ends, as the kit's segmented control's keys do
+  await page.keyboard.press("End");
+  await expect(developer(page)).toBeFocused();
+  await expect(column(page)).toHaveAttribute("data-view", "developer");
+  await page.keyboard.press("Home");
   await expect(simple(page)).toBeFocused();
   await expect(column(page)).toHaveAttribute("data-view", "owner");
   // Tab leaves the group: the other option is never a stop of its own

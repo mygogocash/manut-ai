@@ -1,6 +1,6 @@
-// The Code room's switch between Simple and Developer (item 328, CodeViewSwitch.tsx): a two-option radio group with one Tab stop, whose
-// arrows move between the two and choose, and which sets the one choice of view the app keeps (codeView.ts), on this Mac, for the person
-// at it. The view is drawn with react-dom/server and its presses read from the elements it returns, as KitPanel.test.tsx does.
+// The Code room's switch between Simple and Developer (item 328, CodeViewSwitch.tsx): a two-option radio group with one Tab stop, drawn
+// by the kit's segmented control, whose arrows, Home and End move between the two and choose, and which sets the one choice of view the
+// app keeps (codeView.ts), on this Mac, for the person at it. The view is drawn with react-dom/server and its presses read from the elements it returns, as KitPanel.test.tsx does.
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,15 +18,15 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 const options = (view: CodeView, onPick = vi.fn()) => drawn(CodeViewSwitchView({ view, onPick })).filter((e) => e.props.role === "radio");
 
 /** A key press on option `i` of the switch, with the option its focus would move to standing in for the page's buttons. `order` is
- *  what happened, in the order it happened. */
-function press(view: CodeView, i: number, key: string) {
+ *  what happened, in the order it happened. `held` are the keys held with it. */
+function press(view: CodeView, i: number, key: string, held: { altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean } = {}) {
   const order: string[] = [];
   const onPick = vi.fn(() => void order.push("pick"));
   const focus = vi.fn(() => void order.push("focus"));
   const found: string[] = [];
   const preventDefault = vi.fn();
   const target = { parentElement: { querySelector: (sel: string) => (found.push(sel), { focus }) } };
-  (options(view, onPick)[i].props.onKeyDown as (e: unknown) => void)({ key, preventDefault, currentTarget: target });
+  (options(view, onPick)[i].props.onKeyDown as (e: unknown) => void)({ key, ...held, preventDefault, currentTarget: target });
   return { onPick, focus, found, preventDefault, order };
 }
 /** A press on option `i`, by a pointer that focused the option (`focused`) or did not. */
@@ -56,13 +56,19 @@ describe("the switch", () => {
   it("is a radio group named View with Simple and Developer, the chosen one checked", () => {
     for (const view of ["owner", "developer"] as const) {
       const html = renderToString(<CodeViewSwitchView view={view} onPick={vi.fn()} />);
-      expect(html).toMatch(/^<div class="room-view" role="radiogroup" aria-label="View" data-testid="code-view-switch" data-view="(owner|developer)">/);
+      expect(html).toMatch(/^<div class="ui-modes k-seg" role="radiogroup" aria-label="View" data-testid="code-view-switch" data-view="(owner|developer)">/);
       const [simple, developer] = options(view);
       expect(simple.props.children).toBe("Simple");
       expect(developer.props.children).toBe("Developer");
       expect(simple.props["aria-checked"]).toBe(view === "owner");
       expect(developer.props["aria-checked"]).toBe(view === "developer");
     }
+  });
+
+  it("is drawn by the kit's segmented control, so its look is the kit's one copy and none of the room's own", () => {
+    // the group is Modes' and Segmented's (packages/ui-kit/controls.css: .ui-modes, and .k-seg for the board's hover and ring)
+    for (const o of options("owner")) expect(o.props.className).toBe("ui-mode");
+    expect(renderToString(<CodeViewSwitchView view="owner" onPick={vi.fn()} />)).not.toContain("room-view");
   });
 
   it("is one Tab stop, the chosen option, as any radio group is", () => {
@@ -106,12 +112,42 @@ describe("the switch", () => {
     }
   });
 
+  it("goes to the ends with Home and End, as the kit's segmented control does, choosing and taking the focus along", () => {
+    const home = press("developer", 1, "Home");
+    expect(home.onPick).toHaveBeenCalledWith("owner");
+    expect(home.found).toEqual(['[data-testid="code-view-simple"]']);
+    expect(home.order).toEqual(["pick", "focus"]);
+    const end = press("owner", 0, "End");
+    expect(end.onPick).toHaveBeenCalledWith("developer");
+    expect(end.found).toEqual(['[data-testid="code-view-developer"]']);
+    expect(end.order).toEqual(["pick", "focus"]);
+  });
+
+  it("keeps Home on the first and End on the last from the page, and changes nothing, since that option is chosen already", () => {
+    for (const [view, i, key] of [["owner", 0, "Home"], ["developer", 1, "End"]] as const) {
+      const p = press(view, i, key);
+      expect(p.preventDefault, key).toHaveBeenCalledOnce();
+      expect(p.onPick, key).not.toHaveBeenCalled();
+      expect(p.focus, key).not.toHaveBeenCalled();
+    }
+  });
+
   it("leaves every other key alone: Tab leaves the group, and Space and Enter press the option as a button does", () => {
     for (const key of ["Tab", "Enter", " ", "d", "Escape"]) {
       const p = press("owner", 0, key);
       expect(p.onPick, key).not.toHaveBeenCalled();
       expect(p.preventDefault, key).not.toHaveBeenCalled();
       expect(p.focus, key).not.toHaveBeenCalled();
+    }
+  });
+
+  it("leaves an arrow, Home or End held with ⌘, ⌃ or ⌥ to the browser and the app's own keys", () => {
+    for (const held of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) {
+      for (const key of ["ArrowRight", "ArrowLeft", "Home", "End"]) {
+        const p = press("owner", 0, key, held);
+        expect(p.onPick, `${key} ${JSON.stringify(held)}`).not.toHaveBeenCalled();
+        expect(p.preventDefault, `${key} ${JSON.stringify(held)}`).not.toHaveBeenCalled();
+      }
     }
   });
 

@@ -196,7 +196,7 @@ describe("the switch between the room's two views (item 328)", () => {
     const html = page(view);
     const acts = html.slice(html.indexOf('<div class="acts">'));
     expect(html.indexOf('<div class="acts">')).toBeGreaterThan(-1);
-    expect(acts).toMatch(/^<div class="acts"><div class="room-view" role="radiogroup" aria-label="View" data-testid="code-view-switch" data-view="/);
+    expect(acts).toMatch(/^<div class="acts"><div class="ui-modes k-seg" role="radiogroup" aria-label="View" data-testid="code-view-switch" data-view="/);
     expect(acts).toContain(`data-view="${view}"`);
     const simple = acts.match(/<button[^>]*data-testid="code-view-simple"[^>]*>/)![0];
     const developer = acts.match(/<button[^>]*data-testid="code-view-developer"[^>]*>/)![0];
