@@ -271,10 +271,10 @@ export const lane: Record<keyof typeof en, string> = {
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "店主只会看到 Kit 的说明。开发者还能看到 Diff、预览和测试。",
   "lane.pane.viewLink": "在设置中更改显示内容",
-  // English for now: the owner's one line for a running preview, and its Stop (item 251b)
-  "lane.owner.previewStarting": "Preview starting",
-  "lane.owner.previewRunning": "Preview running",
-  "lane.owner.previewStop": "Stop",
+  // 负责人页眉里预览运行期间的一行文字和“停止” (item 251b)
+  "lane.owner.previewStarting": "正在启动预览",
+  "lane.owner.previewRunning": "预览正在运行",
+  "lane.owner.previewStop": "停止",
   // 所有者的按钮、它的一行和“再检查一次”，以及确认卡片上方的一行 (item 251d)
   "lane.owner.review": "送去审查",
   "lane.owner.merge": "采用这个改动",

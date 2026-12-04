@@ -271,10 +271,10 @@ export const lane: Record<keyof typeof en, string> = {
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "주인에게는 Kit의 메모만 보입니다. 개발자에게는 Diff, 미리보기, 테스트도 보입니다.",
   "lane.pane.viewLink": "보이는 내용을 설정에서 바꾸기",
-  // English for now: the owner's one line for a running preview, and its Stop (item 251b)
-  "lane.owner.previewStarting": "Preview starting",
-  "lane.owner.previewRunning": "Preview running",
-  "lane.owner.previewStop": "Stop",
+  // 오너 헤더에서 미리보기가 실행되는 동안 보이는 한 줄과 멈추기 버튼 (item 251b)
+  "lane.owner.previewStarting": "미리보기를 시작하는 중",
+  "lane.owner.previewRunning": "미리보기 실행 중",
+  "lane.owner.previewStop": "멈추기",
   // 오너의 버튼, 그 한 줄과 "다시 확인", 확인 카드 위의 한 줄 (item 251d)
   "lane.owner.review": "리뷰 보내기",
   "lane.owner.merge": "이 변경 사용하기",

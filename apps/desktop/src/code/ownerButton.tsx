@@ -114,7 +114,9 @@ export function armOwnerTimer(until: number | null, now: number, draw: () => voi
  *  leaving the lane clears it. Returns the time to draw with. */
 export function useOwnerClock(until: number | null): number {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => armOwnerTimer(until, Date.now(), () => setNow(Date.now())), [until]);
+  // `now` is a dependency so a timer that fires a little early (the timer clock and the wall clock can disagree) is set again for the
+  // time that is left, and a late one finds `until` gone and sets nothing
+  useEffect(() => armOwnerTimer(until, Date.now(), () => setNow(Date.now())), [until, now]);
   // a draw for any other reason uses the time of that draw, so the rule is never read against an older moment than now
   return Math.max(now, Date.now());
 }
