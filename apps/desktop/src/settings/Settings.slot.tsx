@@ -17,6 +17,7 @@ import { addToList } from "../addbot/bots";
 import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, ModelIcon, SourceIcon } from "../ui";
+import { shownId } from "../ui/face";
 import { Modes } from "../ui/Modes";
 import { SoundsRows } from "./SoundsRows";
 import { reasoningLabel } from "../chat/model/levels";
@@ -340,7 +341,7 @@ function BotPage({ bot }: { bot: Bot }) {
       <div className="st-gh">{t("set.profile")}</div>
       <div className="st-grp">
         <Row title={t("set.profileId")} hint={bot.is_default ? t("set.profileDefault") : t("set.profileHere")}>
-          <Value mono>{bot.name}</Value>
+          <Value mono>{shownId(bot.name)}</Value>
         </Row>
       </div>
 
@@ -454,7 +455,7 @@ function BotCard({ bot }: { bot: Bot }) {
           <span>
             <i className={`st-dot ${live ? "working" : bot.status}`} aria-hidden="true" />
             {live ? t("bot.working") : statusText(bot.status)}
-            {bot.name !== bot.display_name.toLowerCase() && <code>{bot.name}</code>}
+            {shownId(bot.name) !== bot.display_name.toLowerCase() && <code>{shownId(bot.name)}</code>}
           </span>
         </span>
       </span>

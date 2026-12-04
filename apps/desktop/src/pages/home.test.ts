@@ -64,7 +64,7 @@ describe("the ask box's modes", () => {
       label: "Chat",
       word: "chat",
       placeholder: "Ask anything or give the team a job, in Thai or English",
-      title: "Ask Buddy, or give the team a job",
+      title: "Ask Manut, or give the team a job",
       chips: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post", "Set a routine"],
     });
     // Make is the canvas's Code, saying "make" where it said "build", and naming Manut where it named Kit (the owner,
@@ -97,7 +97,7 @@ describe("the ask box's modes", () => {
 });
 
 describe("where an ask goes", () => {
-  it("Chat goes to Buddy's main chat, where Buddy answers a question or hands a job to the team", () => {
+  it("Chat goes to Manut's main chat, where Manut answers a question or hands a job to the team", () => {
     expect(askRoute("chat", "buddy", "kit")).toEqual({ to: "main", bot: "buddy" });
     expect(askRoute("chat", "buddy", null)).toEqual({ to: "main", bot: "buddy" });
   });
@@ -321,7 +321,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     vi.useRealTimers();
   });
 
-  it("Chat sends a question or a job to Buddy's main chat, and starts no thread of its own", async () => {
+  it("Chat sends a question or a job to Manut's main chat, and starts no thread of its own", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("history");
@@ -362,7 +362,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
   });
 
-  it("Cmd+Enter (stay): Chat sends to Buddy's main chat once, and Home stays open", async () => {
+  it("Cmd+Enter (stay): Chat sends to Manut's main chat once, and Home stays open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");

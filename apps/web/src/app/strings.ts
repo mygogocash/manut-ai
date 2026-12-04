@@ -579,14 +579,14 @@ export const en: AppStrings = {
   sections: "Sections",
   greeting: (part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
-  briefTitle: "Buddy's morning brief",
-  briefWaits: "Buddy writes a brief each morning once the team's AI model is switched on. It isn't on yet.",
+  briefTitle: "Manut's morning brief",
+  briefWaits: "Manut writes a brief each morning once the team's AI model is switched on. It isn't on yet.",
   waitingCount: (n) => (n === 0 ? "Nothing waits for you right now." : `${plural(n, "request waits", "requests wait")} for you.`),
   openNeeds: "Open Needs you",
 
-  chatTitle: "Chat with Buddy",
+  chatTitle: "Chat with Manut",
   chatBody:
-    "Chatting with Buddy comes once the team's AI model is switched on. Until then, the team asks before anything public, costly or final, and you answer in Needs you.",
+    "Chatting with Manut comes once the team's AI model is switched on. Until then, the team asks before anything public, costly or final, and you answer in Needs you.",
 
   shopsTitle: "Your shops",
   youOwn: "You own this shop",

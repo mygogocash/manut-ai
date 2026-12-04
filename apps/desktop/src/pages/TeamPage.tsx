@@ -13,6 +13,7 @@
 // not act on. Pausing never unsends anything and never takes a page offline; the rules and words are pause.ts's.
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { usePlace } from "../palette/places";
+import { memberName } from "../lib/lead";
 import "./mission.css";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
@@ -651,7 +652,7 @@ export function TeamPage() {
         state,
         ui,
         nowMs: Date.now(),
-        nameOf: (bot) => s.bots.find((b) => b.name === bot)?.display_name ?? bot,
+        nameOf: (bot) => memberName(s.bots, bot),
         // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
         onAsk: askPause,
         onKeep: () => dispatch({ type: "keep" }),
