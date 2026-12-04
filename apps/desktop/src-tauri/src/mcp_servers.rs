@@ -1271,12 +1271,21 @@ pub fn switch(cx: &Context, name: &str, on: bool) -> Checked<Listing> {
         // The switch marks the entry again only when it carried the app's mark: a switch is not a look at the program, so one
         // changed outside the app stays unmarked, on or off, until the person saves it from its Edit form. One whose `on` alone
         // was changed outside the app is marked again by the switch that puts it back.
-        let key = key_to_mark(cx)?;
-        let was_marked = marked(&key, entry);
+        // Turning a server off must land even when the keychain cannot give the key: a refusal there would leave it on, and
+        // handed to new sessions. Without the key the mark is dropped, so the old mark (made for `on`) cannot approve the entry
+        // if the file is edited back to on; the person saves it again from its Edit form. Turning one on still needs the key.
+        let key = if on {
+            Some(key_to_mark(cx)?)
+        } else {
+            read_key(cx).ok().flatten()
+        };
+        let was_marked = key.as_ref().is_some_and(|k| marked(k, entry));
         entry.on = on;
         entry.changed = (cx.now)().max(entry.added);
-        if was_marked {
-            entry.mark = mark_of(&key, entry);
+        match &key {
+            Some(k) if was_marked => entry.mark = mark_of(k, entry),
+            Some(_) => {}
+            None => entry.mark = String::new(),
         }
         store(cx, &servers)?;
     }
@@ -1647,9 +1656,16 @@ fn real_as_far_as_there(p: &Path) -> PathBuf {
 ///
 /// What the program itself loads from elsewhere (an interpreter its first line names, a library it imports) is not followed.
 fn runs_where_an_agent_works(cx: &Context, e: &Entry, found: &Path, folders: &[PathBuf]) -> bool {
+    let held = |real: &Path| folders.iter().any(|f| real.starts_with(f));
+    // A link in a held folder that points out is the agent's to retarget, and the launcher is given the link's own pathname, so
+    // each part of the path counts by where it sits (its parent by real path, its own name not followed) as well as the whole by
+    // where it leads.
     let inside = |p: &Path| {
-        let real = real_as_far_as_there(p);
-        folders.iter().any(|f| real.starts_with(f))
+        held(&real_as_far_as_there(p))
+            || p.ancestors().any(|a| match (a.parent(), a.file_name()) {
+                (Some(up), Some(name)) => held(&real_as_far_as_there(up).join(name)),
+                _ => false,
+            })
     };
     let run = dir(&cx.home).join("run");
     // a relative path is read from the folder programs run in, as the program would read it (an absolute one replaces it)
@@ -2428,7 +2444,9 @@ mod tests {
         let shown = list(&f.cx);
         assert!(!shown.keychain && shown.servers[0].withheld.is_none(), "no guess is shown when the keychain does not say");
         assert!(handed_to(&f).is_empty());
-        assert_eq!(refused(switch(&f.cx, "plain", false)), ("form", "unavailable", None));
+        // turning it off needs no key (CodeRabbit on #398); turning it on again does
+        assert!(!switch(&f.cx, "plain", false).unwrap().servers[0].on);
+        assert_eq!(refused(switch(&f.cx, "plain", true)), ("form", "unavailable", None));
         remove(&f.cx, "plain").unwrap();
     }
 
@@ -3797,6 +3815,43 @@ mod tests {
         file_at(&tools);
         save(&f.cx, &with_args("outside", vec![tools.to_str().unwrap().into(), "-y".into(), "--port=8080".into()])).unwrap();
         assert_eq!(handed_to(&f).names(), vec!["root", "outside"]);
+    }
+
+    /// CodeRabbit's finding on #398: a link inside a noted folder that points out is the agent's to retarget, so a program given
+    /// by that link is held back though its target is outside, and so is one reached through a linked folder in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_given_by_a_link_inside_a_noted_folder_is_held_back_though_it_leads_outside() {
+        let mut f = fixture("agent-folder-out-link");
+        finds_files(&mut f);
+        let target = f.home.join("tools").join("server.js");
+        file_at(&target);
+        let link = f.session.join("shop-mcp");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let dir_link = f.session.join("bin");
+        std::os::unix::fs::symlink(f.home.join("tools"), &dir_link).unwrap();
+        save(&f.cx, &program_at("by-link", &link)).unwrap();
+        save(&f.cx, &program_at("by-folder-link", &dir_link.join("server.js"))).unwrap();
+        save(&f.cx, &program_at("direct", &target)).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["direct"]);
+    }
+
+    /// CodeRabbit's finding on #398: turning a server off lands when the keychain cannot give the key, and the old mark does not
+    /// approve the entry if the file is edited back to on.
+    #[test]
+    fn turning_a_server_off_lands_without_the_key_and_leaves_it_unmarked() {
+        let f = fixture("off-without-key");
+        save(&f.cx, &program("shop-db", vec![secret("A", KEY)])).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["shop-db"]);
+        *f.keychain.fail_value.lock().unwrap() = true;
+        assert!(!switch(&f.cx, "shop-db", false).unwrap().servers[0].on);
+        *f.keychain.fail_value.lock().unwrap() = false;
+        edit_by_hand(&f, |servers| server(servers, "shop-db")["on"] = json!(true));
+        assert!(handed_to(&f).is_empty(), "the mark made for on no longer matches");
+        // turning one on still needs the key
+        switch(&f.cx, "shop-db", false).unwrap();
+        *f.keychain.fail_value.lock().unwrap() = true;
+        assert!(switch(&f.cx, "shop-db", true).is_err());
     }
 
     /// A held row's `held_in` and `held_by_now`, by server name.
