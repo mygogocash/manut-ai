@@ -1099,3 +1099,41 @@ fn item_268_a_kept_session_of_a_new_agent_starts_nothing_when_the_helper_cannot_
     // oh-my-pi has no conversation the app resumes, so a start naming one is refused before the helper is asked
     assert_eq!(away.start_lane_with("omp", &home.0, Some("01a1c3b9-4b7f-7542-900c-c5f4dc80eefa"), &[], None, false, None, false, Some("s8"), false, true, |_| {}).unwrap_err(), "not a conversation id");
 }
+
+/// An unsent read that waits on nothing must not stand in the queue ahead of a later reply the helper did send: the receipt
+/// for that reply names its own offset, and the replay matches it past the read (review of #389).
+#[test]
+fn item_268_an_unsent_read_does_not_hide_a_later_receipted_reply() {
+    let seed = seed("omp");
+    let turn = omp_lines("omp-2-approvals.jsonl");
+    let mut acts = lines(&omp_lines("omp-init.jsonl"), 0..=1);
+    acts.push(Act::Do(Input::send("ls")));
+    acts.extend(lines(&turn, 0..=11));
+    acts.push(Act::Do(approve("15c83d5cc8f4cc2c", "deny")));
+    acts.extend(lines(&turn, 12..=23));
+    acts.push(Act::Do(approve("15c83d5ccab4cc2d", "once")));
+    acts.extend(lines(&turn, 24..=35));
+    acts.push(Act::Do(approve("15c83d5cdb74cc2e", "session")));
+    acts.extend(lines(&turn, 36..=45));
+    // the usage read after the turn's end was never sent, then oh-my-pi asked for an editor, which the app cancelled and sent
+    acts.push(Act::Unsent(turn[46].clone()));
+    acts.push(Act::Line(json!({"type": "extension_ui_request", "id": "ed-1", "method": "editor", "title": "Edit"}).to_string()));
+    let (_, tape, history, _) = record(&seed, acts);
+    let (state, events) = replay(&seed, &tape, &history, true);
+    assert!(!state.history_missing, "the unsent read hid the receipt that followed it");
+    assert!(events.iter().any(|e| s(e, "event") == "session.live"));
+}
+
+/// An ACP agent that can neither resume nor load a conversation starts a new one on Resume, so closing its lane would lose
+/// the conversation: it is never reported idle (review of #389).
+#[test]
+fn item_268_an_acp_agent_that_cannot_reopen_its_conversation_is_never_idle() {
+    let seed = acp_seed("opencode");
+    let all = acp_lines("opencode-1-plain.jsonl");
+    let (_, replayed, _) = prove(&seed, lines(&all, 0..=1));
+    assert!(replayed.adapter.safe_idle(), "the stand-in agent can resume");
+    let mut bare = all.clone();
+    bare[0] = json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1, "agentCapabilities": {}}}).to_string();
+    let (_, replayed, _) = prove(&seed, lines(&bare, 0..=1));
+    assert!(!replayed.adapter.safe_idle(), "nothing could continue its conversation");
+}

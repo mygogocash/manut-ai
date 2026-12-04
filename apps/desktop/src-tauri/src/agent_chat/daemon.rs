@@ -440,6 +440,10 @@ impl State {
                     events.extend(fresh.adapter.on_input(saved.restore())?.events)
                 }
                 Entry::Automatic { offset } => {
+                    // A read the helper never sent has no receipt, so it must not stand ahead of a later reply that has one.
+                    while automatic.front().is_some_and(|a| a.only_reads && a.offset != offset) {
+                        automatic.pop_front();
+                    }
                     if automatic.pop_front().is_none_or(|a| a.offset != offset) {
                         return Err("lane reply reconstruction changed".into());
                     }

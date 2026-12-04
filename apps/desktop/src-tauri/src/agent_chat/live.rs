@@ -320,7 +320,7 @@ impl ChatSessions {
                 Kind::Omp => false,
             };
             if resume.is_some_and(|r| !resume_ok(r)) { return Err("not a conversation id".into()); }
-            if fork && !resume.is_some_and(is_uuid) { return Err("not a forkable conversation".into()); }
+            if fork && !(matches!(kind, Kind::Claude | Kind::Codex) && resume.is_some_and(is_uuid)) { return Err("not a forkable conversation".into()); }
             let identity_env = crate::providers::session_env(agent_id, &mine, account_env, true);
             // A session the page saved as kept in the helper (`kept`), or one it comes back to (`adopt_only`), may have its agent
             // running there: when the helper cannot be asked it is refused, and nothing starts beside it (153h review, blocker).
@@ -2430,6 +2430,12 @@ mod tests {
         c.close(id);
         for (agent, resume) in [("claude", None), ("codex", Some("bad")), ("omp", Some(conversation))] {
             assert_eq!(c.start_agent_fork_mine_in(agent, &dir, resume, &[], None, false, None, true, &mine, |_| {}).unwrap_err(), "not a forkable conversation");
+        }
+        // A kept lane's start is refused the same way before it can attach a running ACP or custom lane, even when the
+        // conversation id happens to be shaped like a UUID (review of #389).
+        #[cfg(target_os = "macos")]
+        for agent in ["opencode"] {
+            assert_eq!(c.start_lane_with(agent, &dir, Some(conversation), &[], None, false, None, true, Some("s1"), false, true, |_| {}).unwrap_err(), "not a forkable conversation", "{agent}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }
