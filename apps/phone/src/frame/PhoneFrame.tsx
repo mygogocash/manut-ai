@@ -132,10 +132,13 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
   const candidate = place && remote && view ? sheetAsk(view, place, remote, shown) : null;
   const candidateId = candidate?.id ?? null;
   const sheetOn = sheet !== null;
-  const modalOpen = (modal && menu) || sheetOn;
+  // The drawer is a cover over the page on a phone only. On a tablet it is a sidebar beside the page and covers nothing, so a
+  // menu left open when the screen widened neither holds a sheet back nor makes the page modal.
+  const drawerOpen = modal && menu;
+  const modalOpen = drawerOpen || sheetOn;
   useEffect(() => {
-    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !menu) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
-  }, [sheetOn, candidateId, chatHost, chatId, menu]);
+    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+  }, [sheetOn, candidateId, chatHost, chatId, drawerOpen]);
   const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
   const sheetView = sheetRemote?.view ?? null;
   // The sheet goes by itself once its ask is settled (by this phone's answer, or at the Mac), or its Mac is gone; a closed or

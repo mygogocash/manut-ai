@@ -18,8 +18,9 @@ const s = phoneStrings();
 const m = s.mac;
 const f = phoneWords.frame;
 
-/** What the page asked of the Mac, in order, whole: a wrapper over the session under the app's floor. */
-function recording(backend: MacBackend, sent: Message[]): MacBackend {
+/** What the page asked of the Mac, in order, whole: a wrapper over the session under the app's floor. A request `hold.when` names
+ *  is recorded and then waits for `hold.until` before the Mac answers it: the link is up, the request was made, no answer yet. */
+function recording(backend: MacBackend, sent: Message[], hold?: { when: (message: Message) => boolean; until: Promise<void> }): MacBackend {
   return {
     ...backend,
     connect: async (mac) => {
@@ -32,6 +33,7 @@ function recording(backend: MacBackend, sent: Message[]): MacBackend {
         },
         request: async (message, ms) => {
           sent.push(message);
+          if (hold?.when(message)) await hold.until;
           return link.request(message, ms);
         },
         close: () => link.close(),
@@ -51,13 +53,13 @@ function recording(backend: MacBackend, sent: Message[]): MacBackend {
 const ANSWERING = new Set(["allow", "reply", "stop", "start", "send"]);
 const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING.has(String(message.t)));
 
-function show(options: { machines?: number; relay?: "on" | "off" } = {}) {
+function show(options: { machines?: number; relay?: "on" | "off"; hold?: { when: (message: Message) => boolean; until: Promise<void> } } = {}) {
   // Only the date is faked: the pretend Mac's timers and the page's waits are real.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
   const sent: Message[] = [];
-  const backend = recording(answerOnly(pretend), sent);
+  const backend = recording(answerOnly(pretend), sent, options.hold);
   const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} />);
   return { sent, pretend, view };
 }
@@ -83,6 +85,27 @@ function swipe(target: Element, from: readonly [number, number], to: readonly [n
 /** A screen as wide as a tablet's, for the sidebar. */
 function tabletScreen() {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("600px"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+}
+
+/** A screen that is a phone's until it is turned into a tablet's, as an iPad is turned or its window made wider: the app is told
+ *  by the media query's own change event, as it is on a device. The function it returns sets the width. */
+function turningScreen(): (wide: boolean) => void {
+  let wide = false;
+  const told = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return wide && query.includes("600px");
+    },
+    media: query,
+    addEventListener: (_type: string, listener: () => void) => told.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => told.delete(listener),
+  }));
+  return (now) => {
+    wide = now;
+    act(() => {
+      for (const listener of [...told]) listener();
+    });
+  };
 }
 
 beforeEach(() => {
@@ -393,6 +416,32 @@ describe("the swipe in from the edge", () => {
     await dismissSheet();
     swipe(screen.getByTestId("phone-frame"), [5, 300], [120, 304]);
     expect(drawerOpen()).toBe(true);
+  });
+});
+
+// An approval waits while the drawer is over the page, since a sheet must not open under a cover. A drawer beside the page covers
+// nothing, so a menu left open when the screen widened must not hold the sheet back for ever.
+describe("a sheet that waits behind the drawer", () => {
+  it("is put up once the screen widens and the drawer is a sidebar beside the page, not a cover over it", async () => {
+    const widen = turningScreen();
+    let release!: () => void;
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { sent } = show({ hold: { when: (message) => message.t === "open", until } });
+    // the app opens on its chat, which the Mac has not yet answered for, and the person opens the drawer
+    await waitFor(() => expect(sent.some((message) => message.t === "open")).toBe(true));
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    expect(drawerOpen()).toBe(true);
+    // the chat comes while the drawer is over the page: its approval waits behind the drawer
+    release();
+    await waitFor(() => expect(thread().querySelectorAll("[data-message]").length).toBeGreaterThan(0));
+    expect(screen.queryByTestId("phone-sheet")).toBeNull();
+    // the screen widens: the drawer is beside the page now, with no menu button to close it by
+    widen(true);
+    expect(screen.queryByTestId("phone-menu")).toBeNull();
+    const sheet = await sheetOf();
+    expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
   });
 });
 
