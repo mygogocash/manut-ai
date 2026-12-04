@@ -308,4 +308,13 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.path_refused": "머신이 그 파일을 여기에서 보여 주지 않습니다. 목록을 새로 고친 뒤 다시 시도하세요.",
   "machines.note.unread": "머신이 그것을 읽지 못했습니다. 다시 시도하세요.",
   "machines.touch.file_read": "{machine}에서 파일 읽기",
+  "machines.editor.title": "{machine}의 편집기에서 열기",
+  "machines.editor.help": "{machine} 자체 화면에서 열립니다. 그 머신 앞에 있는 사람을 위한 것입니다. 매번 Touch ID나 암호를 묻습니다.",
+  "machines.editor.project": "프로젝트",
+  "machines.editor.editor": "편집기",
+  "machines.editor.open": "열기",
+  "machines.editor.opened": "{machine} 화면의 {editor}에서 열었습니다.",
+  "machines.note.no_editor": "머신에 지금 그 편집기가 없습니다.",
+  "machines.note.no_project": "그 프로젝트는 지금 머신 목록에 없습니다.",
+  "machines.touch.editor_open": "{machine}의 편집기에서 폴더 열기",
 };
