@@ -94,4 +94,8 @@ export const set: Record<keyof typeof en, string> = {
   "set.allBotsNav": "すべて",
   "set.groupYou": "あなた",
   "set.groupApp": "アプリ",
+  "set.saving": "保存中",
+  "set.saveFailed": "保存できませんでした。",
+  "set.saveTry": "もう一度お試しください。",
+  "set.offlineValue": "オフライン",
 };

@@ -327,6 +327,31 @@
   font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
+/* What a row says about its saving (item 326, window/SaveMark.tsx). The place is always in the row, as a live region a screen reader
+   is on, so it is not hidden while empty: with nothing in it it is no width and no gap. "Saved" is a quiet word, not a colour to learn;
+   the ring is the kit's Spinner. Nothing here moves, so there is nothing for reduced motion to turn off. */
+.st-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 10px;
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+  white-space: nowrap;
+}
+.st-save:empty {
+  margin-right: 0;
+}
+/* a change that could not be saved: the reason, in red, under the row's own name (the canvas's "Couldn't save. Try again.") */
+.st-k span.st-why {
+  margin-top: 2px;
+  font-size: var(--fs-12-5);
+  color: var(--danger);
+}
+/* a row that needs the server when there is none: "Offline" stands where its value was, and it is not a control */
+.st-val.st-off {
+  color: var(--aui-muted);
+}
 .st-tag {
   border: 1px solid var(--line);
   border-radius: var(--rad-sm);

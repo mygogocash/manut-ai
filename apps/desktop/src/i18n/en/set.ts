@@ -96,4 +96,9 @@ export const set = {
   // The Settings window's list (item 326): its groups, with the shop's own, "set.shop", between them
   "set.groupYou": "You",
   "set.groupApp": "App",
+  // What a row says about its own saving (window/save.ts, DevRow.tsx): "Saved" is states.saved
+  "set.saving": "Saving",
+  "set.saveFailed": "Couldn’t save.",
+  "set.saveTry": "Try again.",
+  "set.offlineValue": "Offline",
 };

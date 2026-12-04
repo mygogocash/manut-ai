@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+// Saving at once (save.ts): the states a row goes through, as the flow's "The Settings window" names them.
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextSave, reasonOf, SAVED_MS, useSave, type Saver, type SaveView } from "./save";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+describe("nextSave", () => {
+  const idle: SaveView = { phase: "idle" };
+  it("rings while saving, says Saved when done and goes quiet on its own", () => {
+    expect(nextSave(idle, { type: "start" })).toEqual({ phase: "saving" });
+    expect(nextSave({ phase: "saving" }, { type: "done" })).toEqual({ phase: "saved" });
+    expect(nextSave({ phase: "saved" }, { type: "clear" })).toEqual({ phase: "idle" });
+  });
+
+  it("keeps a failure and a ring when the Saved timer fires, so only Saved ends by itself", () => {
+    const failed: SaveView = { phase: "failed", why: "No network" };
+    expect(nextSave(failed, { type: "clear" })).toBe(failed);
+    const saving: SaveView = { phase: "saving" };
+    expect(nextSave(saving, { type: "clear" })).toBe(saving);
+  });
+
+  it("clears an old failure the moment the next try starts", () => {
+    expect(nextSave({ phase: "failed", why: "No network" }, { type: "start" })).toEqual({ phase: "saving" });
+  });
+});
+
+describe("reasonOf", () => {
+  it("is an error's message or a plain string, and nothing when there is nothing to say", () => {
+    expect(reasonOf(new Error("  The server said no. "))).toBe("The server said no.");
+    expect(reasonOf("Offline")).toBe("Offline");
+    expect(reasonOf(new Error(""))).toBeNull();
+    expect(reasonOf(undefined)).toBeNull();
+    expect(reasonOf({ code: 500 })).toBeNull();
+  });
+});
+
+describe("useSave", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  let saver: Saver;
+  const Probe = () => {
+    saver = useSave();
+    return createElement("span", { id: "p" }, saver.view.phase);
+  };
+  const phase = () => host.querySelector("#p")?.textContent;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    host = document.createElement("div");
+    root = createRoot(host);
+    act(() => root.render(createElement(Probe)));
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  });
+
+  it("says Saved at once for a change kept on this computer, for 2 seconds", () => {
+    const apply = vi.fn();
+    act(() => saver.run(apply));
+    expect(apply).toHaveBeenCalledOnce();
+    expect(phase()).toBe("saved");
+    act(() => void vi.advanceTimersByTime(SAVED_MS - 1));
+    expect(phase()).toBe("saved");
+    act(() => void vi.advanceTimersByTime(1));
+    expect(phase()).toBe("idle");
+  });
+
+  it("rings while a change goes to the server, then says Saved", async () => {
+    let finish: () => void = () => undefined;
+    act(() => saver.run(() => new Promise<void>((resolve) => (finish = resolve))));
+    expect(phase()).toBe("saving");
+    await act(async () => finish());
+    expect(phase()).toBe("saved");
+  });
+
+  it("puts the old value back and keeps the reason when the server refuses", async () => {
+    const undo = vi.fn();
+    await act(async () => saver.run(() => Promise.reject(new Error("Not allowed for helpers.")), undo));
+    expect(undo).toHaveBeenCalledOnce();
+    expect(saver.view).toEqual({ phase: "failed", why: "Not allowed for helpers." });
+    // the failure stays until the person tries again, whatever time passes
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(phase()).toBe("failed");
+    // and the next try clears it
+    act(() => saver.run(() => new Promise<void>(() => undefined)));
+    expect(phase()).toBe("saving");
+  });
+
+  it("treats a change that throws as one that failed", () => {
+    const undo = vi.fn();
+    act(() =>
+      saver.run(() => {
+        throw new Error("Disk full");
+      }, undo),
+    );
+    expect(undo).toHaveBeenCalledOnce();
+    expect(saver.view).toEqual({ phase: "failed", why: "Disk full" });
+  });
+
+  it("lets a later change replace an earlier one that has not finished, and ignores the earlier one's answer", async () => {
+    const undoFirst = vi.fn();
+    let failFirst: (e: Error) => void = () => undefined;
+    act(() => saver.run(() => new Promise<void>((_, reject) => (failFirst = reject)), undoFirst));
+    act(() => saver.run(() => undefined));
+    expect(phase()).toBe("saved");
+    await act(async () => failFirst(new Error("late")));
+    // the first one's refusal comes after the second was saved: it undoes nothing and shows nothing
+    expect(undoFirst).not.toHaveBeenCalled();
+    expect(phase()).toBe("saved");
+  });
+
+  it("stops its timer when the row goes away, so nothing is set on a page that closed", () => {
+    act(() => saver.run(() => undefined));
+    act(() => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+    root = createRoot(host);
+    act(() => root.render(createElement(Probe)));
+  });
+});

@@ -1,0 +1,91 @@
+// Saving at once (item 326): every change in Settings saves as it is made, so there is no Save button to forget, and the row says what
+// became of it. This is the one place that says how (the flow's "The Settings window", States):
+//   - while a change is being saved a small ring stands where the value is (Loading);
+//   - when it is saved "Saved" stands by the row for 2 seconds (Success);
+//   - when it could not be saved the row goes back to its old value and says "Couldn't save" under itself, with the reason when there
+//     is one (Error).
+// A setting kept on this computer has nothing to wait for, so it is saved in the same breath and shows "Saved" at once. A setting that
+// goes to the server (a promise) shows the ring until the server has answered. Pure where it can be (`nextSave`), so a test reads the
+// states without a page; `useSave` is the small hook that drives them.
+import { useCallback, useEffect, useReducer, useRef } from "react";
+
+/** How long "Saved" stays by its row (the flow: "Saved by the row for 2s"). */
+export const SAVED_MS = 2000;
+
+export type SaveView = { phase: "idle" } | { phase: "saving" } | { phase: "saved" } | { phase: "failed"; why: string | null };
+
+type Step = { type: "start" } | { type: "done" } | { type: "fail"; why: string | null } | { type: "clear" };
+
+/** The row's state after `step`. A new change clears an old failure the moment it starts, so a reason never outlives its row's next try. */
+export function nextSave(view: SaveView, step: Step): SaveView {
+  switch (step.type) {
+    case "start":
+      return { phase: "saving" };
+    case "done":
+      return { phase: "saved" };
+    case "fail":
+      return { phase: "failed", why: step.why };
+    case "clear":
+      // only "Saved" ends by itself; a ring is still saving and a failure stays until the person tries again
+      return view.phase === "saved" ? { phase: "idle" } : view;
+  }
+}
+
+/** What a failed save says about itself: an error's message, or a plain string, or nothing (the row then says "Try again"). */
+export function reasonOf(error: unknown): string | null {
+  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const one = text.trim();
+  return one ? one : null;
+}
+
+const isThenable = (v: unknown): v is PromiseLike<unknown> => typeof v === "object" && v !== null && typeof (v as { then?: unknown }).then === "function";
+
+export interface Saver {
+  view: SaveView;
+  /** Make a change: `apply` saves it (a plain call, or a promise for one that goes to the server); `undo` puts the old value back when it
+   *  fails, so the row never keeps a value that was not saved. A later change replaces an earlier one that has not finished. */
+  run(apply: () => unknown, undo?: () => void): void;
+}
+
+export function useSave(): Saver {
+  const [view, step] = useReducer(nextSave, { phase: "idle" } as SaveView);
+  // the change that is current: an answer for an older one says nothing and undoes nothing
+  const latest = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
+
+  const run = useCallback((apply: () => unknown, undo?: () => void) => {
+    const mine = ++latest.current;
+    if (timer.current) clearTimeout(timer.current);
+    const fail = (error: unknown) => {
+      if (mine !== latest.current) return;
+      undo?.();
+      if (live.current) step({ type: "fail", why: reasonOf(error) });
+    };
+    const done = () => {
+      if (mine !== latest.current || !live.current) return;
+      step({ type: "done" });
+      timer.current = setTimeout(() => live.current && step({ type: "clear" }), SAVED_MS);
+    };
+    let result: unknown;
+    try {
+      result = apply();
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    if (isThenable(result)) {
+      step({ type: "start" });
+      result.then(done, fail);
+    } else done();
+  }, []);
+
+  return { view, run };
+}
