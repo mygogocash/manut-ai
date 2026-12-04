@@ -110,3 +110,12 @@ test("a row kept in the terminal helper is not read from the journal: the helper
   await new Promise<void>((done) => setTimeout(done, 0));
   expect(t.reads).toEqual([]);
 });
+
+test("the first send after a restore never reuses the id of a restored message", async () => {
+  const saved = row({ messages: [{ id: "local-s1", role: "user", text: "old question", ts: 1 }, { id: "local-s2", role: "user", text: "older still", ts: 1 }] });
+  const t = await rig([saved], { read: async () => ({ entries: [], more: false }) });
+  await t.sessions.send("s1", "new question");
+  const mine = t.ids("s1").filter((id) => id.startsWith("local-s"));
+  expect(new Set(mine).size, `ids: ${t.ids("s1").join(",")}`).toBe(t.ids("s1").filter((id) => id.startsWith("local-s")).length);
+  expect(t.ids("s1")).toContain("local-s3");
+});

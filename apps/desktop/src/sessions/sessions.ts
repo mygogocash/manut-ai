@@ -2706,6 +2706,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       list.push(r);
       if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
       seq = Math.max(seq, Number(s.id.slice(1)) || 0);
+      // A taken-up chat keeps its saved user-message ids so replay can match them; this page's own ids must start past
+      // them, or the first send would share an id with an old message and its send.ok or send.failed would reach both.
+      for (const m of s.messages ?? []) {
+        const n = /^(?:r-)*local-[sa](\d+)$/.exec(m.id);
+        if (n) localSeq = Math.max(localSeq, Number(n[1]));
+      }
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
         // a chat taken up from the app's process is the same process too, with its own message ids (item 213)

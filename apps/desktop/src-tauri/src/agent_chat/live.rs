@@ -1068,14 +1068,21 @@ impl ChatSessions {
     /// Stop the program (stdin closed, then hang-up, then a hard kill after a grace period) and forget it.
     pub fn close_checked(&self, id: u32) -> Result<(), String> {
         #[cfg(target_os = "macos")]
-        if let Some(result) = self.checked_remote_close(id) { return result; }
+        if let Some(result) = self.checked_remote_close(id) {
+            // a remote stop has no local adapter to remove the mapping, so it is dropped here once the stop went through
+            if result.is_ok() { self.journaled.lock().unwrap().remove(&id); }
+            return result;
+        }
         self.close(id);
         Ok(())
     }
 
     pub fn close(&self, id: u32) {
         #[cfg(target_os = "macos")]
-        if self.close_remote(id) { return; }
+        if self.close_remote(id) {
+            self.journaled.lock().unwrap().remove(&id);
+            return;
+        }
         if let Some(chat) = self.dsh.lock().unwrap().remove(&id) {
             thread::spawn(move || chat.stop(Duration::from_millis(1500)));
         }

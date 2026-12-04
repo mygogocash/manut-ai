@@ -2139,7 +2139,7 @@ async fn journal_read(webview: tauri::Webview, shell: State<'_, Shell>, session:
 async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: Vec<String>) -> Result<(), String> {
     main_only(&webview)?;
     let journal = shell.journal.clone();
-    tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())?
 }
 
 /// The SESSIONS list the core holds (item 218): what the page restores at start, read from the core's file when the app started.
@@ -2621,7 +2621,7 @@ pub fn run() {
             // the session list is read from its file now, at start, before any page asks for it (item 218)
             let table = Arc::new(match user_home() {
                 Ok(home) => session_core::table::Table::open(home.join(".manut").join("sessions.json")),
-                Err(_) => session_core::table::Table::memory(),
+                Err(_) => session_core::table::Table::without_home(),
             });
             let chats = ChatSessions::for_app(user_home().unwrap_or_default());
             chats.set_journal(journal.clone());

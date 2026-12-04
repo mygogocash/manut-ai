@@ -158,6 +158,7 @@ describe("the boot reads the list from the core", () => {
     flushResume();
     await settle();
     expect(c.saves).toHaveLength(1);
+    expect(c.saves[0]!.list.find((s) => s.id === "s2")).toBeDefined();
     expect(c.saves[0]!.list.find((s) => s.id === "s2")?.queued).toBeUndefined();
     expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
   });
