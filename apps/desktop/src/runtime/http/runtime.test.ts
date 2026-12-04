@@ -70,13 +70,13 @@ describe("connecting", () => {
     for (const call of api.calls) expect(call.bearer).toBe("access-1");
   });
 
-  it("answers hello and lists Buddy as the team", async () => {
+  it("answers hello and lists Manut as the team", async () => {
     const { api, rt } = setup();
     serveShop(api, { tasks: [taskJson({ task: { state: "running" } })] });
     await rt.connect();
     expect(await rt.request("hello", {})).toEqual({ bridge: "real", version: "manut-api/v1", hermes: { home: "" } });
     expect(await rt.request("bots.list", {})).toEqual({
-      bots: [{ name: "buddy", display_name: "Buddy", is_default: true, description: "", status: "online", running: true, model: "", provider: "", avatar_rev: null }],
+      bots: [{ name: "buddy", display_name: "Manut", is_default: true, description: "", status: "online", running: true, model: "", provider: "", avatar_rev: null }],
     });
   });
 
@@ -152,7 +152,7 @@ describe("connecting", () => {
 });
 
 describe("reading", () => {
-  it("lists the shop's tasks as Buddy's threads, and opens one as its notes", async () => {
+  it("lists the shop's tasks as Manut's threads, and opens one as its notes", async () => {
     const { api, rt } = setup();
     serveShop(api);
     await rt.connect();
@@ -169,7 +169,7 @@ describe("reading", () => {
     expect(await refusal(threads("thread.open", { bot: "buddy", thread: "task-9" }))).toEqual({ code: "not_found", message: t("rt.notFound") });
   });
 
-  it("opens Buddy's chat with the attention notes, then asks again what waits for the owner", async () => {
+  it("opens Manut's chat with the attention notes, then asks again what waits for the owner", async () => {
     const { api, rt, events } = setup();
     serveShop(api);
     await rt.connect();
@@ -197,7 +197,7 @@ describe("reading", () => {
     ]);
   });
 
-  it("lists the schedules on the Automations page and in Buddy's Schedule tab", async () => {
+  it("lists the schedules on the Automations page and in Manut's Schedule tab", async () => {
     const { api, rt } = setup();
     serveShop(api);
     await rt.connect();
@@ -245,7 +245,7 @@ describe("reading", () => {
     expect(api.calls.length).toBe(before);
   });
 
-  it("knows no member but Buddy, and no op it was not written for", async () => {
+  it("knows no member but Manut, and no op it was not written for", async () => {
     const { api, rt } = setup();
     serveShop(api);
     await rt.connect();
@@ -266,7 +266,7 @@ describe("reading", () => {
 });
 
 describe("writing", () => {
-  it("answers every write but an answer to an ask or to one of Buddy's questions with a clear not yet, and sends nothing to the API", async () => {
+  it("answers every write but an answer to an ask or to one of Manut's questions with a clear not yet, and sends nothing to the API", async () => {
     const { api, rt } = setup();
     serveShop(api);
     await rt.connect();
@@ -323,7 +323,7 @@ describe("staying current", () => {
     ]);
   });
 
-  it("tells a new attention item in Buddy's chat as it arrives", async () => {
+  it("tells a new attention item in Manut's chat as it arrives", async () => {
     const { api, rt, events } = setup();
     serveShop(api);
     await rt.connect();

@@ -20,7 +20,7 @@ export const computer = {
   "computer.open": "Open",
   "computer.openAria": "Open System Settings for {what}",
   "computer.how": "Open shows the pane of System Settings › Privacy & Security where you turn Manut AI on: Accessibility (Device Control and Data Access on macOS 27) and Screen & System Audio Recording. Nothing is turned on from here. When you come back, this page reads again.",
-  "computer.newChats": "Chats with Buddy or Kit through Claude Code that start after Accessibility is on can use the computer.",
+  "computer.newChats": "Chats with Manut or Kit through Claude Code that start after Accessibility is on can use the computer.",
   "computer.bounds": "What your agent may do",
   "computer.looks": "Look: only at the apps you allow, chat by chat. The first look at an app asks you on a card, and that yes lasts until the chat ends. Other apps' window titles are not shown.",
   "computer.acts": "Act: every click, typing, key press or menu choice asks you first on a card that says what and where, with the exact text, and runs once. Never several under one yes, and nothing while the screen is locked.",
