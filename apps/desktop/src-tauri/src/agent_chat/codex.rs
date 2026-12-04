@@ -415,6 +415,11 @@ impl Adapter for Codex {
         self.pending.keys().cloned().collect()
     }
 
+    // every request Codex waits on is in `pending`, by the RPC id it is answered with (`codex.rs`, item 213)
+    fn adoptable(&self) -> bool {
+        true
+    }
+
     fn safe_idle(&self) -> bool {
         !self.turn && self.pending.is_empty() && self.helpers.open().is_empty() && self.queued.is_empty()
     }

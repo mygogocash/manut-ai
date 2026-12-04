@@ -237,6 +237,8 @@ function Answer({ s, answer, email, onSwitch }: { s: JoinStrings; answer: ShownA
       return <Notice icon={<BrokenLinkIcon />} title={s.revokedTitle} body={s.revokedBody} />;
     case "already_used":
       return <Notice icon={<PeopleIcon />} title={s.usedTitle} body={s.usedBody} />;
+    case "helper_limit":
+      return <Notice icon={<PeopleIcon />} title={s.fullTitle} body={s.fullBody} />;
     case "unknown":
       return <Notice icon={<BrokenLinkIcon />} title={s.unknownTitle} body={s.unknownBody} />;
   }

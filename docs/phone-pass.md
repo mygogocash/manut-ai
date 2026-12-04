@@ -75,6 +75,18 @@ built that way would have passed whatever the layout did. The helper stops the t
 word, a button wider than its card, clipped text, overlapping lines, a short button, a covered button, and a fixed-height
 box that holds its text at 100% and cuts it off at 150%) and expects each one to be named, on every phone.
 
+**The staff console.** `console.spec.ts` opens the operator console (`/ops`, item 332) in practice mode. It is staff's, used at
+a desk, so it is not held to the owner pages' 44px rule: its buttons are the desktop kit's 34px, and the spec leaves out the
+harness's lines about a button's size. It is held to the rest. At phone width the Shops table is a real list of cards, never
+a table, each with the same four facts; nothing runs sideways, is cut off or is drawn over other text at 100%, 125% and
+150% text; a card opens its shop; the pause ask fits the screen, starts on Cancel and keeps Pause off until a reason is
+typed; the four lines that say what a pause did start at one left edge; offline is one line, with Refresh off, the
+shops as they were and their names not opening; and a session left alone for 30 minutes (Playwright's own clock) ends with
+only the way back in. A disabled button, which the kit makes unhittable with `pointer-events: none`, is not reported as
+covered; an enabled one still is. The states that need a read to fail or to be slow (not staff, an error, loading) are in
+the unit tests (`ShopsView.test.tsx`, `OneShop.test.tsx`, `OpsConsoleStates.test.tsx`), because the practice fake cannot be
+made to fail from a browser.
+
 **Running it here.**
 
 ```sh

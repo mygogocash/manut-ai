@@ -5,6 +5,9 @@
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(app_store)");
     println!("cargo::rerun-if-env-changed=MANUT_APP_STORE");
+    // The alpha channel's public key (item 111f), read by update_channel.rs with `option_env!`. rustc already records that
+    // read for cargo; saying it here too keeps a build made with and one made without the key from sharing a cache.
+    println!("cargo::rerun-if-env-changed=NIGHTLY_UPDATER_PUBKEY");
     if std::env::var("MANUT_APP_STORE").as_deref() == Ok("1") {
         println!("cargo::rustc-cfg=app_store");
     }

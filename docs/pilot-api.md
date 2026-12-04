@@ -764,9 +764,11 @@ What is written, and by whom:
 | `helper.removed` | operator, or the owner from a session | `helperId` | `ok` |
 | `away.set`, `away.cleared` | operator, or the owner from a session | `helperId` (who covers, or covered) | `ok` |
 | `request.passed_on` | helper | `requestId`, `taskId` | `ok` |
+| `helper.access_granted`, `helper.access_revoked` | the owner from a session (item 237i), one entry for each switch that changed | `helperId`, `access` (`sales` or `chats`) | `ok` |
 | `signin.created`, `signin.password_replaced` | operator, or the owner from a session (the linked account's id; `owner-session` for the shop's own session) | `signInId` | `ok` |
 | `signin.removed` | operator, or the owner from a session (as above) | `signInId` | `ok` |
 | `signin.members_changed` | the owner from a session (as above), or an operator on the owner's word, choosing who may use the sign-in | `signInId` | `ok` |
+| `signin.renamed` | the owner from a session (as above), renaming a sign-in's site | `signInId` | `ok` |
 | `signin.changed` | the owner from a session (as above), changing a sign-in's account or addresses with its password typed again | `signInId` | `ok` |
 | `signin.narrowed` | the owner from a session (as above), taking addresses away from a sign-in and keeping its password | `signInId` | `ok` |
 | `outpost.registered` | operator, or the owner from a session registering this Mac | `outpostId` | `ok` |
@@ -1423,6 +1425,7 @@ signed-in session, and the shop is the session's: no route reads one from a body
 | `POST /v1/vault/sign-ins` | `{ site, origins, username, password, members }` | `{ signIn: SignIn }`, added to the shop's vault as the operator's route adds it, with the password sealed |
 | `POST /v1/vault/sign-ins/password` | `{ signInId, password }` | `{ signIn: SignIn }`, with the new password sealed; a broken sign-in is `working` again |
 | `POST /v1/vault/sign-ins/members` | `{ signInId, members }` | `{ signIn: SignIn }` with its new members; nothing else about it changes |
+| `POST /v1/vault/sign-ins/rename` | `{ signInId, site }` | `{ signIn: SignIn }` with its new site, trimmed (1 to 80 letters, as adding takes one); nothing else about it changes. `invalid_site`, `sign_in_not_found`. Logged `signin.renamed` |
 | `POST /v1/vault/sign-ins/change` | `{ signInId, origins, username, password }`, `password` a string or null | `{ signIn: SignIn }` with its new account and addresses; with a password, that password sealed and a broken sign-in `working` again |
 | `POST /v1/vault/sign-ins/remove` | `{ signInId }` | `{ removed: true, signInId }`, as the operator's removal answers |
 | `GET /v1/vault/outposts` | none | `{ tenant, outposts: Outpost[] }`, as the operator's list answers it for the shop |
@@ -1473,7 +1476,7 @@ signed-in session, and the shop is the session's: no route reads one from a body
 - **The password** goes from the body straight into the vault, a new sign-in's as a new password or one typed again with a
   change. It is never kept, logged or answered: the answer is the sign-in's public view, which says only when its password
   was set.
-- **The log.** `signin.created`, `signin.password_replaced`, `signin.members_changed`, `signin.changed` (a change with the
+- **The log.** `signin.created`, `signin.password_replaced`, `signin.members_changed`, `signin.renamed`, `signin.changed` (a change with the
   password typed again), `signin.narrowed` (addresses only taken away), `signin.removed`, `outpost.renamed` and
   `outpost.removed`, by `{ kind: "owner", id }` (the linked account's id, or `owner-session` for the shop's own session),
   with the record's id only: never a password, an account's name, an address, who may use a sign-in, or the name typed. A
@@ -2469,7 +2472,8 @@ operator's Access identity.
 - **Invites.** `identity` is `{ kind: "line", id }` (a LINE account id, compared exactly) or `{ kind: "email", address }`
   (compared without case); `name` is 1 to 80 characters once trimmed. 400 `invalid_request` for another shape or name,
   400 `bad_identity` for an empty id or an address with no `@`, 409 `already_invited` while an open invite names the
-  same identity, 409 `already_helper` for a current helper. The answer's `inviteUrl` is `${WEB_ORIGIN}/join/{token}`
+  same identity, 409 `already_helper` for a current helper, then 409 `helper_limit` once the shop's helpers and its
+  invites that still wait take all three places (item 237i; `MAX_HELPERS` in `@manut/people-rules`). The answer's `inviteUrl` is `${WEB_ORIGIN}/join/{token}`
   for the operator to copy: **the API never sends it** (LINE and email sending are parked). 503 `not_configured` with
   `setting` when `WEB_ORIGIN` or `APPROVAL_LINK_SECRET` is missing.
 - **The invite token** is an HMAC-SHA256 under `APPROVAL_LINK_SECRET` in its own domain, `manut-ai/pilot-invite/v1.`,
@@ -2487,7 +2491,8 @@ type Identity = { kind: "line"; id: string } | { kind: "email"; address: string 
 type People = {
   tenant: string;
   owner: { name: string; account: OwnerAccountView | null };   // the account linked as the owner's ("Several shops")
-  helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number }[]; // devices: sessions open now
+  helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number;   // devices: sessions open now
+    sees: { sales: boolean; chats: boolean } }[];   // what the owner lets them see (item 237i), both false until set
   invites: InviteView[];
   away: AwayView | null;
   passedOn: { requestId: string; kind: string; by: string; name: string; note: string; at: string }[];
@@ -2521,9 +2526,17 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
 | `POST /v1/people/away/clear` | `{}` | `{ away: null }` |
+| `POST /v1/people/access` | `{ helperId, access, on }`: `access` is `sales` or `chats`, `on` a boolean | `{ helperId, sees: { sales, chats } }`; 404 `not_a_helper` |
 
 - **Who.** An owner session of the account linked to the shop, and the shop's own session (the lifted auth's, whose
-  tenant is the shop). A helper's session answers 403 `owner_only` on all six, its own removal included. A person's own
+  tenant is the shop). A helper's session answers 403 `owner_only` on all seven, its own removal included.
+- **What a helper may see** (`POST /v1/people/access`, item 237i) is the owner's alone: the operator has no route for it,
+  even on the owner's word. One switch is named in each call and the other keeps the value the API holds, so a stale owner window cannot bring back a revoked one. `sales` opens `GET /v1/budget` to that helper's session,
+  and `chats` opens `GET /v1/tasks` and `GET /v1/inbound/attention` to it, reads only; every other route still answers
+  the helper 403 `owner_only`, and what a helper may approve is still approval-core's `mayDecide`. Each switch that
+  changes is its own audit entry, `helper.access_granted` or `helper.access_revoked` with `{ helperId, access }`;
+  setting what is already set changes and records nothing. The session check reads the switches with the session, so a
+  revoke holds from the helper's next request. A person's own
   sign-in acts for their own tenant, which is no pilot shop: 404 `not_found`.
 - **Exact.** A body is exactly the fields above, and an `identity` exactly `{ kind: "line", id }` or
   `{ kind: "email", address }`: anything more, a `tenant`, a `shop` or a `role` above all, answers 400 `invalid_request`,
@@ -2573,6 +2586,7 @@ exists.
 | 200 | `{ answer: "joined", shop: { id, name, ownerName }, helper: { id, name }, session: HelperSession }` | The account the invite names, inside its 7 days, the first time |
 | 403 | `{ answer: "wrong_account", shop: { name, ownerName }, invitedOn: "line" \| "email" }` | Another account; the invite stays unused for the right one. The invited value is never shown |
 | 409 | `{ answer: "already_used" }` | The invite was used |
+| 409 | `{ answer: "helper_limit" }` | The shop already has its three helpers (an invite made before the limit); the invite stays waiting, and only the invited account hears this |
 | 410 | `{ answer: "expired" }`, `{ answer: "revoked" }` | Past its 7 days, or revoked |
 | 404 | `{ answer: "unknown" }` | No such invite, or not an invite token this backend signed |
 | 400 | `{ error: "invalid_request" }` | The body is not exactly `{ token }` |
@@ -2676,11 +2690,55 @@ written: a routine made for it would set a clock that fires for nothing, every t
 never be a session, so its routines are the operator's until the operator links the owner's account: that account's
 owner session then has these routes for its shop ("Several shops", below), and the log names the account's id.
 
+**Choosing the team (item 237e, 4 Dec 2026).** The members are templates the owner adds, not made for them (the owner: "ok
+for agent just make it as template to let user spawn so not prebuilt for them"). A shop its owner makes (`POST /v1/shops/new`)
+starts with `members: []`, template or none; the template's routines and questions are kept, and a routine whose member is
+not on skips its runs (`member_off`) until the owner adds that member. A shop made before, or by an operator, keeps its
+members (`null` in the record still means every worker is on), and a template applied later no longer changes them. Only
+the owner's session has these routes, each a body of exactly the fields named; a helper is 403 `owner_only`, and there is
+no operator route:
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/team/add` | `{ member }` (`nam`, `pim` or `ton`) | `{ team: Team }`; 400 `invalid_request` (a value that is not a member, or any other key in the body); 409 `already_on`; logged `team.member_added` with `{ memberId }` |
+| `POST /v1/team/removal` | `{ member }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team` |
+| `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner |
+| `POST /v1/team/remove` | `{ member, approval }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted |
+
 The console reads a shop's routines, makes one and pauses, resumes and removes them from its Routines page (the paragraph beside
 the Connections page's, above), each change asked first.
 
 Making, pausing, resuming or removing a routine needs neither a switch nor the owner's consent: nothing runs then. Every
 run reads both.
+
+**Night replies without asking** (item 237j, 4 Dec 2026; the owner's "yes" is `docs/decisions/237f-night-replies.md`, the
+calls `docs/decisions/237j-night-replies-on.md`). The owner's session alone turns on approval-core's standing allowance
+(`packages/approval-core/src/allowance.ts`) for one reply routine, and turns it off; no operator route has it, and a helper's
+session answers 403 `owner_only`. Every routine starts without one, a template's included.
+
+| Method and path | Body, exactly | Answer |
+| --- | --- | --- |
+| `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }` | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); one already on answers unchanged and logs nothing |
+| `POST /v1/routines/allowance/revoke` | `{ routineId }` | `{ routine }` with `allowance: null`, from that instant; none on answers unchanged |
+
+Each routine in `RoutinesView` carries `allowance: { id, scope, from, to, timeZone, grantedAt } | null` (the window copied when
+it was granted, so changing the routine's hours never widens it) and `allowable` (a reply routine on a night window). Each change
+is `allowance.granted` or `allowance.revoked` in the audit log, naming the routine and the allowance.
+
+A run of such a routine, once Nam has drafted the reply and only past the connection's practice mode with both switches on: the
+runner claims an order status only when the customer's message names exactly one order the shop has recorded a payment for, asks
+where it is, and says nothing about money (`apps/api/src/night-replies.ts`; the model's words are never read for it). With no
+claim nothing is opened and the draft waits, as before. With one, the reply is proposed through the pilot's reply flow, the
+ordinary `reply` request opening with it (the claim beside the text in its `detail`), and only then the task object's
+`POST /requests/:id/allowance` (the runner's own mark, `x-routines`, with exactly the `{ allowanceId }` the runner saw) reads the
+routine's current allowance from the routine's own record (the shop object's `GET /routines/allowance`, for the routine the
+reply's claim names) as the last step before the settle, and hands approval-core's `settleByAllowance` only that one, and only if
+its id is still the one the runner saw: a Turn off, or a Turn off and on again, that lands after the runner's read answers
+`{ settled: false, reason: "revoked" | "changed" }` and settles nothing. A covered reply settles once through the same `settleSync` a press uses, decided by
+`allowance:<id>` as the owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine,
+the allowance and the reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than
+400 characters, money words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed
+reply.
 
 Pause everyone stops every start of work in the shop, not only the routines' clocks: while the team is paused nothing new starts,
 whether from a routine's clock, an operator's `POST /v1/admin/workers/run` (409 `team_paused`) or the owner's ask for a month of
@@ -2726,7 +2784,8 @@ type RoutineRun = {
 type Team = {
   paused: boolean;               // Pause everyone
   since: string | null;
-  members: ("nam" | "pim" | "ton")[];  // the members on: all three, unless a shop template turned on fewer
+  members: ("nam" | "pim" | "ton")[];  // the members on: none at first for a shop its owner makes (they add each); all three
+                                       // for a shop kept from before, unless an operator's template turned on fewer
 };
 
 type RoutinesView = { tenant: string; team: Team; routines: Routine[] };
@@ -2825,7 +2884,8 @@ three, with no problem `checkTemplate` finds; anything else answers 400 `unknown
 Applying one:
 
 - records the template on the shop (`Shop.template` in the shop list);
-- turns on its members (`Team.members`): a routine whose member is not on is skipped (`member_off`);
+- turns on its members (`Team.members`) for a shop an operator makes; a shop its owner makes starts with none on, and the
+  owner adds each (item 237e, "Choosing the team" above). A routine whose member is not on is skipped (`member_off`);
 - makes its routines, each **paused** until the owner turns it on, so nothing runs by surprise. Each trigger is read
   from the template's words; "When a size drops under 3" is kept as stock below 3, and the routine's name keeps what it
   is for. A reminder is a `brief`, and a post is a `send`, which asks first. Pim drafts the new-arrivals post; Ton runs
@@ -3110,8 +3170,9 @@ keeps three reads there ("What a person's own sign-in reaches", below), and the 
   deletion", above), or the owner deletes their own account from the app, signed in, which deletes the shops it owns
   through the same record and wipe ("Deleting your own account", below).
 - **Who and in what order.** Who is asking comes first (401 `unauthorized`, `unlinked` or `removed`; 503
-  `people_unavailable` when the session cannot be checked), then the role (a helper's session: 403 `owner_only`), then
-  the method (405 `method_not_allowed`: each of these paths takes `GET` alone but consent, which takes `PUT` too, so a
+  `people_unavailable` when the session cannot be checked), then the role (a helper's session: 403 `owner_only`, except
+  a `GET` of `/v1/tasks` or `/v1/inbound/attention` by a helper the owner let see customer chats and orders, item 237i),
+  then the method (405 `method_not_allowed`: each of these paths takes `GET` alone but consent, which takes `PUT` too, so a
   shop session never makes a task or a schedule here), then the query (a `shop`, `tenant` or `role` in it: 400
   `invalid_request`) and the body (not exactly `{ enabled }` with a boolean: 400 `invalid_request`; not JSON: 400
   `invalid_json`). 503 `consent_unavailable` when the shop's consent cannot be read or written, `schedules_unavailable`
@@ -3182,6 +3243,25 @@ type ListedTask = {
   each run's claim, handoff and spend, which the list carries, and nothing else of the log. The lifted
   `GET /v1/tasks/{id}/events` (cursor, floor and tip) and its long poll keep the whole log for a lifted session; neither
   takes a shop session yet (`docs/decisions.md`).
+
+### The shop's AI budget
+
+**`GET /v1/budget`** (item 237i, `apps/api/src/shop-budget.ts`): the shop's AI spend and budget this Bangkok month, for
+its owner and for a helper the owner let see sales, the AI budget and the plan.
+
+```ts
+type Budget = { month: string; capSatang: number; spentSatang: number; heldSatang: number; remainingSatang: number };
+```
+
+- **What it says.** The same month the operator's `GET /v1/admin/model/usage` reads, rounded the same way (spend and
+  holds up, what is left down, never below 0), in whole satang. Only these sums: never a call, a model, a hold or a
+  crossing, which stay the operator's. The app keeps no sales or plan a person chose, so that is all "sales, the AI
+  budget and the plan" has today. `cache-control: no-store`.
+- **Who and in what order.** Who is asking (401 `unauthorized`, `unlinked` or `removed`; 503 `people_unavailable`), then
+  the role (a helper the owner has not let see it: 403 `owner_only`), then the method (`GET` alone, 405 for anyone else,
+  a granted helper included: nothing writes it here), then the query (any query: 400 `invalid_request`), then the shop (a
+  person's own sign-in, which is no pilot shop: 404 `not_found`). 503 `not_configured` with `setting` when the gateway's
+  settings cannot be read, `budget_unavailable` when the meter cannot. Reading it writes nothing.
 
 ### Ending a shop session
 

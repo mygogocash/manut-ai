@@ -101,6 +101,40 @@ describe("linking a chat to the request it opened", () => {
     expect(chatOfPull("github", "baanmali/site", 41)).toBeNull();
   });
 
+  it("links nothing when its chat was closed while the request was being looked up", async () => {
+    // the view is slow, and the chat is closed before it answers
+    type View = Awaited<ReturnType<TaskHost["view"]>>;
+    let answer: (v: View) => void = () => {};
+    const slow = {
+      remote: vi.fn(async () => ({ source: "github" as const, repo: "baanmali/site" })),
+      view: vi.fn(() => new Promise<View>((resolve) => (answer = resolve))),
+    } satisfies Pick<TaskHost, "remote" | "view">;
+    const pending = noteChatPull(slow, "agent:s1", end(), WHERE);
+    await vi.waitFor(() => expect(slow.view).toHaveBeenCalled());
+    forgetChatPull("agent:s1");
+    answer({ item: item(), body: "", comments: [], checks: [] });
+    expect(await pending).toEqual({ why: "closed" });
+    // no link was made for a chat that is gone, in either direction
+    expect(chatPullOf("agent:s1")).toBeNull();
+    expect(chatOfPull("github", "baanmali/site", 41)).toBeNull();
+    // a chat that is open when its answer comes is linked as it always was
+    expect(await noteChatPull(host(), "agent:s2", end(), WHERE)).toMatchObject({ linked: { number: 41 } });
+    expect(chatOfPull("github", "baanmali/site", 41)).toBe("agent:s2");
+  });
+
+  it("takes away only its own chat's name from a request that two chats ended up with", async () => {
+    await noteChatPull(host(), "agent:a", end(), WHERE);
+    await noteChatPull(host(), "agent:b", end(), WHERE);
+    expect(chatOfPull("github", "baanmali/site", 41)).toBe("agent:b");
+    // closing the chat that linked it first leaves the name of the one that linked it last
+    forgetChatPull("agent:a");
+    expect(chatPullOf("agent:a")).toBeNull();
+    expect(chatOfPull("github", "baanmali/site", 41)).toBe("agent:b");
+    expect(chatPullOf("agent:b")?.number).toBe(41);
+    forgetChatPull("agent:b");
+    expect(chatOfPull("github", "baanmali/site", 41)).toBeNull();
+  });
+
   it("refuses an address of another repository than the chat's, before reading it", async () => {
     const h = host();
     const got = await noteChatPull(h, "agent:s1", end({ output: "https://github.com/stranger/site/pull/41\n" }), WHERE);

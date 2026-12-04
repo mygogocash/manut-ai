@@ -10,13 +10,14 @@ import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillToke
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
-import { getDraft, setDraft } from "../../app/drafts";
+import { getDraft, leftOfDraft, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
+import { promptLog, walkable } from "../box/promptLog";
 import { addAt, matchMembers, mentionAt, putMention, withAction, withFolders, type Member } from "../box/context";
 import { CarriedChips, FolderChips, MentionPicker } from "../box/BoxParts";
-import { goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
+import { getCarried, goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
 import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
 import { readRef, THREAD_DRAG, type ThreadRef } from "../box/threadContext";
@@ -29,6 +30,12 @@ import { BoxDraftContext } from "../box/boxDraft";
 
 const MAX_H = 200;
 
+/** The text the app last put in a box (`ui.draft`) that a box took, by the draft's own object. A box that mounts again later
+ *  (Home's, shown and left again) must not take an old one a second time, over what the person typed since; one that no box was
+ *  there to take is still new when its chat opens, so a draft put in the chat that opens next is taken then. */
+// A set mutated in place, not a variable reassigned during render (react/globals); a draft object is new each time, so never taken twice.
+const takenDrafts = new WeakSet();
+
 /** Autosizing textarea with a + at its left edge for files (menu, drop on the chat, paste). Enter sends,
  * Shift+Enter breaks the line, Stop interrupts. Files go first (`chat.attach`), then
  * the text; if one fails nothing is sent and the chips stay. A "Reply there" chip sits above the text: the
@@ -38,7 +45,8 @@ const MAX_H = 200;
  * hoisted to the front as `/name` (store `send`). `/name` and `./name` go out as typed, except `./thread` at the start
  * when `onNewThread` is given: `./` opens a one-row picker for it, and a send makes a new thread of this bot with the
  * rest of the message as its first message (threadCommand.ts); the token never reaches the bot.
- * ArrowUp on the first line and ArrowDown on the last walk the person's earlier prompts of this chat (promptHistory.ts).
+ * ArrowUp on the first line and ArrowDown on the last walk what the person sent before, newest first, in this chat or any
+ * other (promptHistory.ts walks it, chat/box/promptLog.ts keeps it, on this computer only).
  * The + is Add context (item 80): files, a folder (named on its own line by its path when the message goes,
  * chat/box/context.ts), a teammate with `@` (`mentions`: typing `@` at a word's start opens the same menu) and the
  * agent's actions (`actions`: the `/` menu, which the + opens over text already typed, the action then going first).
@@ -81,16 +89,26 @@ export function Composer({
   limit,
   scope = {},
   waitNote = null,
+  placeholder: placeholderText,
+  label: labelText,
+  sendTitle,
+  autoFocus = true,
+  canSend = true,
 }: {
   bot: Bot;
   running: boolean;
   /** An approval or question card of this bot is waiting above: the placeholder points at it. */
   asking?: boolean;
   offline: boolean;
-  /** `how`: while an answer runs, whether the message waits for it or goes into it now (absent: Settings' choice). */
-  onSend: (text: string, how?: FollowUp) => void;
-  /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. */
-  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp) => Promise<void>;
+  /** `how`: while an answer runs, whether the message waits for it or goes into it now (absent: Settings' choice). `key`:
+   *  the key that sent it, Enter or Cmd+Enter (a click on Send is Enter), for a box where the two mean something besides
+   *  waiting or adding to a running answer: Home's box, where one opens what it started and the other stays. A send that
+   *  could not start says so with `false`, or a promise of it: the box then keeps the text and the chips as they were. A
+   *  promise also holds the box (Send off) until it settles; any other result clears the box at once, as always. */
+  onSend: (text: string, how?: FollowUp, key?: "enter" | "cmd") => void | boolean | Promise<boolean | void>;
+  /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. It throws
+   *  when a file cannot go, or resolves to `false` when nothing was sent, and the box then keeps the text and the chips. */
+  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd") => Promise<boolean | void>;
   onStop: () => void;
   reply?: ReplyChip | null;
   onClearReply?: () => void;
@@ -113,7 +131,8 @@ export function Composer({
   heldNote?: string;
   /** `./thread [text]`: a new thread of this bot, `text` its first message (absent: `./thread` goes out as typed). */
   onNewThread?: (first: string) => void;
-  /** The person's earlier prompts of this chat, oldest first (promptHistory.ts): ArrowUp/ArrowDown recall them. */
+  /** The person's earlier prompts of this chat, oldest first (promptHistory.ts). ArrowUp/ArrowDown walk what was sent in any
+   *  chat (chat/box/promptLog.ts); these are joined in for what the log does not hold, such as prompts sent before it began. */
   history?: string[];
   /** Add context › Folder: picks a folder (null when the person cancelled); it is named in the message by its path. */
   onFolder?: () => Promise<string | null>;
@@ -146,6 +165,16 @@ export function Composer({
   /** Why Send waits now (a lane's other chat works there, item 97): the box keeps what is typed, Send and Enter do nothing, and
    *  this line under the box says why. */
   waitNote?: string | null;
+  /** The field's own words where "Message <name>" is not what the box is for (Home's, which says where each mode sends), and
+   *  the name screen readers give it. They are the box's own words only: `offline`, a reply chip and an ask above still win. */
+  placeholder?: string;
+  label?: string;
+  /** What hovering Send says, where it does more than send (Home's: whether the person stays or is taken to the chat). */
+  sendTitle?: string;
+  /** The box takes the focus when it shows (the default, as a chat's does); Home's leaves it where the person was. */
+  autoFocus?: boolean;
+  /** There is nobody to take the message (Home with no member to ask): the box keeps what is typed and Send, with Enter, does nothing. */
+  canSend?: boolean;
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
@@ -175,15 +204,19 @@ export function Composer({
   /** What goes: the carried chips that may, then the text with its folders on their own lines. */
   const full = () => withCarried(folders.length ? withFolders(text, folders) : text, carried, scope);
   /** A send or Cmd+S took the chips that may go here; refused ones stay, as red files do. The chat keeps every shop they
-   *  passed through, so its own chips carry them on (item 121). */
+   *  passed through, so its own chips carry them on (item 121). Only the ones it took leave, read off the chat's list as it is
+   *  now: a send that takes a while leaves the box open (item 248), and a chip brought in meanwhile is the next message's. */
   const sentCarried = () => {
     if (!going.length) return;
     tookIn(bot.name, going);
-    setCarried(bot.name, carried.filter((c) => !going.includes(c)));
+    const took = new Set(going.map((c) => c.id));
+    setCarried(bot.name, getCarried(bot.name).filter((c) => !took.has(c.id)));
   };
   const store = useStore();
-  // where an ArrowUp/ArrowDown walk through `history` stands (promptHistory.ts)
+  // where an ArrowUp/ArrowDown walk through the prompts stands (promptHistory.ts), and the list it walks: read once, when
+  // the walk begins, so a prompt sent meanwhile (in another window) never shifts the entry on show
   const recall = useRef<Recall>(null);
+  const walked = useRef<string[]>([]);
   // leaving this chat mid-walk keeps the text typed before the walk as the draft, not the prompt on show
   useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
@@ -194,6 +227,13 @@ export function Composer({
     setAside(false);
     setText(next);
   };
+  // The words in the box now, for a send that ends later than it began: its own `text` is from when it began.
+  const nowText = useRef(text);
+  nowText.current = text;
+  /** A send went and `taken` is what it took from the box (item 248). A send can be slow (Home makes a thread first, a file is
+   *  attached first) and the box stays open meanwhile, so words typed since are the next message's: they stay, and what went
+   *  does not come back with them. */
+  const spend = (taken: string) => edit(leftOfDraft(taken, nowText.current));
 
   // the microphone's words land in the text with the caret after them; voice mode sends what was said as typed text would
   const vc = useBoxVoice({
@@ -207,7 +247,8 @@ export function Composer({
     running,
     asking,
     offline,
-    send: (said) => onSend(said),
+    // voice only runs in a chat's own box, whose send answers nothing; Home's, which may answer with a promise, has none
+    send: (said) => void onSend(said),
   });
 
   const listPlugins = store.pluginsList;
@@ -428,13 +469,14 @@ export function Composer({
   };
 
   useLayoutEffect(() => {
-    ref.current?.focus();
-  }, [bot.name, reply?.session_id]);
+    if (autoFocus) ref.current?.focus();
+  }, [autoFocus, bot.name, reply?.session_id]);
 
   // "Ask in chat" from the Runs drawer: the text lands here for the person to edit and send.
   const draft = store.ui.draft;
   useLayoutEffect(() => {
-    if (!draft || draft.bot !== bot.name) return;
+    if (!draft || draft.bot !== bot.name || takenDrafts.has(draft)) return;
+    takenDrafts.add(draft);
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);
@@ -500,10 +542,22 @@ export function Composer({
     }
   };
 
-  // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble.
+  // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble. A chip handed to a
+  // send that has not ended counts as sent: a box that goes first (Home opens the chat it started) must not take the
+  // picture out of the bubble. If the send fails, the chips return to the draft or are released if the box already left.
   const latest = useRef(chips);
   latest.current = chips;
-  useEffect(() => () => latest.current.forEach((c) => c.url && URL.revokeObjectURL(c.url)), []);
+  const handedOver = useRef(new Set<string>());
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    // The ref holds one Set for the composer's whole life (only what it holds changes), so the cleanup keeps this one.
+    const handed = handedOver.current;
+    return () => {
+      mounted.current = false;
+      latest.current.forEach((c) => c.url && !handed.has(c.id) && URL.revokeObjectURL(c.url));
+    };
+  }, []);
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
   /** Another chat's context as one chip above the box (item 97), from a row dropped on it or picked in Bring context from…; a
@@ -526,7 +580,7 @@ export function Composer({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || sending || waitNote) return;
+    if (!has || offline || sending || waitNote || !canSend) return;
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
     if (threadCmd && onNewThread) {
@@ -537,22 +591,53 @@ export function Composer({
     }
     // the carried chips go first, then the text, then the folders named on their own lines (none: the text as typed)
     const body = full();
+    // what this send takes from the box, to tell it from words typed while a slow send is on its way (`spend`)
+    const taken = text;
     if (!good.length || !onSendFiles) {
-      onSend(body, how);
-      edit("");
+      let took = onSend(body, how, key);
+      if (took instanceof Promise) {
+        // a send that takes a while (Home makes a thread first) holds the box until it says whether it went
+        setSending(true);
+        setErr(null);
+        try {
+          took = await took;
+        } catch (e) {
+          setErr(e instanceof Error ? e.message : String(e));
+          return;
+        } finally {
+          setSending(false);
+        }
+      }
+      if (took === false) return;
+      spend(taken);
       setFolders([]);
       sentCarried();
       return;
     }
     setSending(true);
     setErr(null);
+    for (const c of good) handedOver.current.add(c.id);
+    const releaseFailed = () => {
+      for (const c of good) {
+        handedOver.current.delete(c.id);
+        if (!mounted.current && c.url) URL.revokeObjectURL(c.url);
+      }
+    };
     try {
-      await onSendFiles(body, good, how);
-      edit("");
+      if ((await onSendFiles(body, good, how, key)) === false) {
+        releaseFailed();
+        return;
+      }
+      spend(taken);
+      // the + waits for the send (`sending`), so no folder can be named meanwhile: the ones named went with it
       setFolders([]);
       sentCarried();
-      setChips((cur) => cur.filter((c) => c.reason)); // red chips stay: they were never sent
+      // only the files this send took leave. Red chips stay, as they were never sent, and so does a picture pasted or a file
+      // dropped while it was on its way: the box stayed open, and those are the next message's
+      const took = new Set(good.map((c) => c.id));
+      setChips((cur) => cur.filter((c) => c.reason || !took.has(c.id)));
     } catch (e) {
+      releaseFailed();
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
@@ -611,9 +696,9 @@ export function Composer({
               ? t("cmp.replyThere", { bot: bot.display_name })
               : asking
                 ? t("cmp.asking")
-                : t("cmp.message", { bot: bot.display_name })
+                : (placeholderText ?? t("cmp.message", { bot: bot.display_name }))
         }
-        aria-label={t("cmp.message", { bot: bot.display_name })}
+        aria-label={labelText ?? t("cmp.message", { bot: bot.display_name })}
         data-testid="composer"
         onChange={(e) => {
           vc.typed();
@@ -724,16 +809,19 @@ export function Composer({
               return;
             }
           }
-          // shell-like history: an arrow with no line left to move to recalls the person's earlier prompts;
-          // Alt+arrow recalls from any line, so a multi-line draft need not be walked to its edge first
+          // shell-like history: an arrow with no line left to move to recalls what the person sent before, in this chat
+          // or any other (chat/box/promptLog.ts); Alt+arrow recalls from any line, so a multi-line draft need not be
+          // walked to its edge first
           const plain = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
           const alt = e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey;
-          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && (plain || alt) && history?.length && !composing && !threadPicking && !cmdOpen && !picking) {
+          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && (plain || alt) && !composing && !threadPicking && !cmdOpen && !picking) {
             const el = e.currentTarget;
+            // a walk keeps the list it began with; with nothing sent anywhere the list is empty and the arrow moves the caret as usual
+            const list = recall.current ? walked.current : (walked.current = walkable(history, promptLog()));
             const step =
               e.key === "ArrowUp"
-                ? alt || onFirstLine(text, el.selectionStart) ? older(history, recall.current, text) : null
-                : alt || onLastLine(text, el.selectionEnd) ? newer(history, recall.current) : null;
+                ? alt || onFirstLine(text, el.selectionStart) ? older(list, recall.current, text) : null
+                : alt || onLastLine(text, el.selectionEnd) ? newer(list, recall.current) : null;
             if (step) {
               e.preventDefault();
               showRecalled(el, step);
@@ -763,8 +851,8 @@ export function Composer({
       type="button"
       className="send"
       aria-label={t("cmp.send")}
-      title={t("cmp.send")}
-      disabled={!has || offline || sending || !!waitNote}
+      title={sendTitle ?? t("cmp.send")}
+      disabled={!has || offline || sending || !!waitNote || !canSend}
       onClick={() => void send()}
       data-testid="send"
     >

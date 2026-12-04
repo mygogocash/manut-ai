@@ -94,6 +94,11 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   no_lane: "info",
   path_refused: "warn",
   unread: "warn",
+  role: "warn",
+  not_editable: "warn",
+  too_large: "warn",
+  unwritten: "warn",
+  displaced_kept: "warn",
 };
 
 /// One `MacRemote` for as long as the tab is shown: made and started when it mounts, and its session closed and what
@@ -603,6 +608,12 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
           ) : (
             m.chatNotLoaded
           )}
+        </p>
+      )}
+      {open.slow && live && (
+        <p className="mut" role="status" data-testid="mac-chat-slow" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+          <Pulse />
+          {m.stillLoading}
         </p>
       )}
       {waiting.length > 0 && (
