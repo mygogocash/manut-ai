@@ -128,7 +128,10 @@ test("a project's page is its lanes as cards, the box, then Kit's dial: the titl
   // the working lane is read first: its turn is the one thing here that ends by itself, after about four seconds
   const state = (id: string) => row(page, id).getByTestId("owner-lane-state");
   await expect(state(working)).toHaveText("Building");
-  await expect(state(working)).toHaveAttribute("data-tone", "run");
+  // the state is the kit's tag: the mark's own tone beside the tag's that draws it, and work is the tag whose dot moves
+  await expect(state(working)).toHaveClass("k-tag");
+  await expect(state(working)).toHaveAttribute("data-mark", "run");
+  await expect(state(working)).toHaveAttribute("data-tone", "work");
   // Kit's own work in progress wants nothing of the person yet: its one button is the plain one
   await expect(row(page, working).getByTestId("owner-lane-open")).not.toHaveAttribute("data-primary", "true");
   await expect(column(page)).toHaveAttribute("data-view", "owner");
@@ -139,12 +142,15 @@ test("a project's page is its lanes as cards, the box, then Kit's dial: the titl
   // each card says the lane's title and its one mark in an owner's words, in the tone the Lanes band draws it in
   await expect(row(page, asking).getByTestId("owner-lane-title")).toHaveText(/^Add a PromptPay QR to the checkout\.?$/);
   await expect(state(asking)).toHaveText("Needs you");
-  await expect(state(asking)).toHaveAttribute("data-tone", "warn");
+  await expect(state(asking)).toHaveAttribute("data-mark", "warn");
+  await expect(state(asking)).toHaveAttribute("data-tone", "wait");
   await expect(row(page, asking)).toHaveAttribute("data-status", "needs_you");
   await expect(state(checked)).toHaveText("Ready for you");
+  await expect(state(checked)).toHaveAttribute("data-mark", "ok");
   await expect(state(checked)).toHaveAttribute("data-tone", "ok");
   await expect(state(failed)).toHaveText("A check failed");
-  await expect(state(failed)).toHaveAttribute("data-tone", "err");
+  await expect(state(failed)).toHaveAttribute("data-mark", "err");
+  await expect(state(failed)).toHaveAttribute("data-tone", "bad");
   // each card has one button, Look at it, which opens its lane; it is the primary one on the three that want the person
   for (const id of [asking, checked, failed]) {
     await expect(row(page, id).getByRole("button")).toHaveCount(1);
@@ -238,6 +244,7 @@ test("a lane whose turn ended while the person was elsewhere has its title in we
   await expect(r.getByTestId("owner-lane-title")).toHaveCSS("font-weight", "600");
   await expect(r.getByTestId("owner-lane-open")).toContainText("Not opened yet");
   // not looked at has no colour of its own: the mark keeps the state's
+  await expect(r.getByTestId("owner-lane-state")).toHaveAttribute("data-mark", "ok");
   await expect(r.getByTestId("owner-lane-state")).toHaveAttribute("data-tone", "ok");
 
   await r.getByTestId("owner-lane-open").click();
