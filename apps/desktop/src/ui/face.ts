@@ -2,6 +2,7 @@
 // what a member's face looks like and which of the kit's states it shows. Avatar.tsx draws it; face.css holds the kit's
 // styles and moves. A face is drawn like the mark, a person in profile in the mark's ink on the member's own colour, and
 // Buddy keeps the blue face (AUTHORING.md, "Team faces").
+import { BUDDY } from "../lib/lead";
 import type { AppState } from "../state/store";
 import { selectAsks } from "../state/store";
 import { asksOf, memberStatus, type MemberStatus } from "../pages/team";
@@ -26,15 +27,9 @@ export function faceState(status: MemberStatus): FaceState | null {
   return STATE_OF[status];
 }
 
-/** The id of the member who is Manut: the lead, whom every runtime lists by this id (runtime/http/view.ts `TEAM`). The id is an
- *  identifier on the wire and in storage, so it stays `buddy` until item 320b renames identifiers; a person never reads it (`shownId`). */
-export const BUDDY = "buddy";
-
-/** A member's id as the profile line shows it to a person. Manut's own is read as `manut`, the one name, while the id itself stays
- *  `buddy`; every other member's id is a word already, as `nam` and `kit` are. */
-export function shownId(id: string): string {
-  return id === BUDDY ? "manut" : id;
-}
+// Manut's id and how a person reads an id are in lib/lead.ts, since the state layer needs them and this file imports the store; they
+// are exported from here as well, where the faces' code has always found them.
+export { BUDDY, shownId } from "../lib/lead";
 
 /** The kit's hair shapes (KitFaces, "Hair"), each a `d` for the face's `fh` path, word for word. */
 export const HAIR = {
