@@ -378,7 +378,9 @@ impl ChatSessions {
             // `live` only after it stopped routes. Looked at after the insert, a chat that is no longer live is one nobody will
             // close again, so its route closes here; one still live is closed by whichever close removes it ([`ChatSessions::close`]
             // forgets the route again after it removed the chat).
-            if !self.live.lock().unwrap().contains_key(&id) {
+            // A chat lives in `live`, in `dsh` (DeepSeek Harness) or, on macOS, in `remote` (attached to the terminal helper);
+            // `close` removes it from whichever holds it, so all three count here (CodeRabbit on #419).
+            if !self.is_open(id) {
                 self.forget_journal(id);
             }
         }
@@ -403,6 +405,15 @@ impl ChatSessions {
             }
         }
         Ok(id)
+    }
+
+    /// Whether chat `id` is held by any store [`ChatSessions::close`] removes chats from.
+    fn is_open(&self, id: u32) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.remote.lock().unwrap().contains_key(&id) {
+            return true;
+        }
+        self.live.lock().unwrap().contains_key(&id) || self.dsh.lock().unwrap().contains_key(&id)
     }
 
     /// Chat `id` is closed: nothing more of it is journalled, an exit that arrives late included.

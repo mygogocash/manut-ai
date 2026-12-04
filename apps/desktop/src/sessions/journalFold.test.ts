@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
-import { foldJournal, olderThan } from "./journalFold";
+import { foldJournal, journalHeldIds, olderThan } from "./journalFold";
 import type { Entry } from "./journalProtocol.gen";
 
 type Replay = { name: string; agent: string; events: Record<string, unknown>[] };
@@ -98,6 +98,18 @@ describe("a journal folded into a chat", () => {
       { event: "user.message", id: "local-1", text: "same id, new run" },
     ]));
     expect(got.map((m) => m.text)).toEqual(["taken steer", "same id, new run"]);
+  });
+
+  it("anchors on the first id the journal can hold, so a leading attachment bubble keeps the older history", () => {
+    const folded = foldJournal(entries([
+      { event: "user.message", id: "old", text: "old" },
+      { event: "message", id: "m1", text: "kept" },
+    ]));
+    const held = journalHeldIds(["local-f7", "r-r-m1"]);
+    expect(held).toEqual(["m1"]);
+    expect(olderThan(folded, held).map((m) => m.text)).toEqual(["old"]);
+    // the unfiltered ids found no anchor: this is what lost the history before
+    expect(olderThan(folded, ["local-f7", "m1"])).toEqual([]);
   });
 
   it("puts nothing above a chat whose messages the page of the journal does not reach", () => {

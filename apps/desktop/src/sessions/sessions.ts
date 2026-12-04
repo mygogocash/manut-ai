@@ -35,7 +35,7 @@ import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./t
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
-import { foldJournal, olderThan } from "./journalFold";
+import { foldJournal, journalHeldIds, olderThan } from "./journalFold";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
 import { heldByCore, noticeEvent } from "./turnNotice";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
@@ -1158,7 +1158,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const chat = key ? store().getState().chats[key] : undefined;
     if (!key || !chat || !got?.entries.length) return;
     // every restore's prefix goes, however many restarts the message has been through (a restore keeps one, see `restore`)
-    const held = chat.messages.map((m) => m.id.replace(/^(?:r-)+/, ""));
+    const held = journalHeldIds(chat.messages.map((m) => m.id));
     const older = olderThan(foldJournal(got.entries), held);
     if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
   };

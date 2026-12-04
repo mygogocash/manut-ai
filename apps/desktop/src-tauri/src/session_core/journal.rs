@@ -451,9 +451,9 @@ impl Journal {
     /// None when the file exists and could not be read whole.
     fn scan_disk(&self, session: &str) -> Option<(u64, bool)> {
         let Some(p) = self.file(session) else { return Some((0, false)) };
-        let (lines, sealed, complete) = scan_lines(&p);
+        let (last, sealed, complete) = scan_last(&p);
         // a marker of a newer version ends the reading on purpose: that file is sealed, not unreadable
-        (complete || sealed).then(|| (lines.last().map(|(_, e)| e.seq).unwrap_or(0), sealed))
+        (complete || sealed).then_some((last, sealed))
     }
 
     /// Send every entry this run kept after cursor `after` to `send`, in cursor order, and give the sessions whose entries after
@@ -733,6 +733,28 @@ fn ends_a_line(f: &mut File) -> std::io::Result<bool> {
 /// a crash cut short, even inside a multibyte character) is passed over; a marker of a newer version ends the reading. With them,
 /// whether the reading stopped at a marker of a newer version, and whether the whole file was read (a missing
 /// file is a whole, empty one; a read that failed is not, and what came before it is only a prefix).
+/// What [`scan_lines`] says of a file, with the entries counted and never kept: the newest seq, whether a newer version's
+/// marker ended the reading, and whether the file was read whole. The first append of a restored session needs only these, and
+/// holds the journal's lock while it reads, so a file near `SESSION_FILE` must not become a `Vec` of its parsed lines
+/// (CodeRabbit on #419).
+fn scan_last(path: &Path) -> (u64, bool, bool) {
+    let f = match File::open(path) {
+        Ok(f) => f,
+        Err(e) => return (0, false, e.kind() == std::io::ErrorKind::NotFound),
+    };
+    let mut last = 0;
+    for raw in BufReader::new(f).split(b'\n') {
+        let Ok(raw) = raw else { return (last, false, false) };
+        let Ok(line) = String::from_utf8(raw) else { continue };
+        match parse_line(&line) {
+            Some(Line::Marker { version, .. }) if version > VERSION as u64 => return (last, true, true),
+            Some(Line::Entry(e)) => last = e.seq,
+            _ => {}
+        }
+    }
+    (last, false, true)
+}
+
 fn scan_lines(path: &Path) -> (Vec<(String, Entry)>, bool, bool) {
     let f = match File::open(path) {
         Ok(f) => f,
@@ -771,6 +793,19 @@ mod tests {
 
     fn texts(entries: &[Entry]) -> Vec<String> {
         entries.iter().map(|e| e.event["text"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    #[test]
+    fn the_streaming_scan_agrees_with_the_full_one() {
+        let dir = temp("scan-last");
+        let j = Journal::open(dir.join("journal"));
+        for t in ["a", "b", "c"] {
+            j.append("s1", msg(t)).unwrap();
+        }
+        let p = dir.join("journal").join("s1.jsonl");
+        let (lines, sealed, complete) = scan_lines(&p);
+        assert_eq!(scan_last(&p), (lines.last().map(|(_, e)| e.seq).unwrap(), sealed, complete));
+        assert_eq!(scan_last(&dir.join("none.jsonl")), (0, false, true));
     }
 
     #[test]

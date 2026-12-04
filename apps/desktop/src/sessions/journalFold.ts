@@ -61,6 +61,14 @@ export function foldJournal(entries: readonly Entry[]): FoldedMsg[] {
   return (s.chats[KEY]?.messages ?? []).filter((m) => m.text).map((m) => ({ id: m.id, role: m.role, text: m.text, ts: m.ts }));
 }
 
+/** The ids a restored chat shows that its journal can hold, without their `r-`: every restore's prefix goes, however many restarts
+ *  the message has been through, and a file-backed bubble (`local-f`, built from the snapshot's files, never sent through the
+ *  chat's input) goes too. Left in, one of them first in the chat would be the anchor `olderThan` looks for, would never be found,
+ *  and the older history would be lost (CodeRabbit on #419). */
+export function journalHeldIds(ids: readonly string[]): string[] {
+  return ids.map((id) => id.replace(/^(?:r-)+/, "")).filter((id) => !id.startsWith("local-f"));
+}
+
 /** The folded messages that belong above `held` (the ids a restored chat shows already, without their `r-`): every message before
  *  the place where the chat's own run of messages begins in the journal, so the journal fills in what the snapshot cut and never
  *  repeats or reorders what it kept. The place is found by the whole run of held ids and not by one of them, since the page's own

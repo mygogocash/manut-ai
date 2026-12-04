@@ -1293,6 +1293,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// CodeRabbit on #419: a DeepSeek Harness chat is held in `dsh`, not `live`, and still keeps its journal route until closed.
+    #[cfg(unix)]
+    #[test]
+    fn a_dsh_chat_keeps_its_journal_route_until_it_is_closed() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-journal-dsh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let c = crate::agent_chat::ChatSessions::default();
+        c.set_journal(Arc::new(crate::session_core::journal::Journal::open(dir.join("journal"))));
+        let id = c.start_recorded_mine("dsh", &dir.join("project"), "s16", &mine, CHAT_RECORD, |_| {}).unwrap();
+        assert_eq!(c.journal_routes(), 1, "chat {id} is open in `dsh`, so its route stays");
+        c.close(id);
+        assert_eq!(c.journal_routes(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A page that begins loading while a chat is starting is one `detach_pages` cannot see the record of yet: the chat must not
     /// keep that page's channel, or the new page could neither list nor adopt it.
     #[cfg(unix)]
