@@ -86,9 +86,11 @@ export function MachineDrafts({ remote, drafts, machine, shown }: { remote: MacR
       <p className="help">{t("machines.files.draftsHelp")}</p>
       <ul className="mcs-files-list">
         {rest.map((draft) => (
-          <li key={`${draft.chat}\u0000${draft.path}`} data-testid="machine-draft">
-            <span className="mcs-file-path">{draft.path}</span>
-            <span role="status">{t("machines.files.notSaved", { machine })}</span>
+          <li key={`${draft.chat}\u0000${draft.path}`} className="mcs-draft" data-testid="machine-draft">
+            <div className="mcs-draft-head">
+              <span className="mcs-file-path">{draft.path}</span>
+              <span className="help" role="status">{t("machines.files.notSaved", { machine })}</span>
+            </div>
             <DraftState draft={draft} machine={machine} />
             <div className="mcs-acts">
               <button type="button" className="btn ghost" onClick={() => copy(draft.text)} data-testid="machine-draft-copy">{t("machines.files.copy")}</button>
