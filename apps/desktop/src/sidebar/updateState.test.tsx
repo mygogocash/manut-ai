@@ -83,7 +83,10 @@ describe("the shared state", () => {
     (window as unknown as { __manutUpdateHost?: UpdateHost }).__manutUpdateHost = stand;
     return stand;
   };
-  const mount = () => act(async () => void root.render(h(Probe)));
+  const mount = () =>
+    act(async () => {
+      root.render(h(Probe));
+    });
 
   beforeEach(() => {
     localStorage.clear();

@@ -28,11 +28,19 @@ describe("Settings › Updates", () => {
     (window as unknown as { __manutUpdateHost?: UpdateHost }).__manutUpdateHost = stand;
     return stand;
   };
-  const open = () => act(async () => void root.render(<UpdatesPage />));
-  const click = (el: Element | null) => act(async () => void (el as HTMLElement).click());
+  const open = () =>
+    act(async () => {
+      root.render(<UpdatesPage />);
+    });
+  const click = (el: Element | null) =>
+    act(async () => {
+      (el as HTMLElement).click();
+    });
   const setOnline = (on: boolean) => {
     Object.defineProperty(navigator, "onLine", { value: on, configurable: true });
-    act(() => void window.dispatchEvent(new Event(on ? "online" : "offline")));
+    act(() => {
+      window.dispatchEvent(new Event(on ? "online" : "offline"));
+    });
   };
 
   beforeEach(() => {
