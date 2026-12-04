@@ -2,6 +2,10 @@
 import { DEFAULT_GRANT, covers, isGrant, ruleFor, type Grant } from "@manut/remote-channel";
 import type { Message } from "./session";
 
+/** What a machine says it is kept for (docs/multi-machine.md, part 14, item 278e's `status`). The ids are the ones `projects` lists, and a machine tells them only
+ *  to a connection that may read `projects`; to any other it sends the kind alone, which reads here as no project named. A machine from before roles
+ *  sends none, and then `MachineStatus.role` is left out, which every pick reads as Anything. */
+export type MachineRoleStatus = { kind: "any" } | { kind: "named" } | { kind: "projects"; projects: string[] };
 export interface MachineStatus {
   name: string;
   atOnce: number;
@@ -9,6 +13,7 @@ export interface MachineStatus {
   waiting: number;
   disk: { level: "ok" | "low" | "critical"; free: number };
   agents: { id: string; name: string; ready: boolean; installed?: boolean; enabled?: boolean; signedIn?: boolean }[];
+  role?: MachineRoleStatus;
   version?: string;
   update?: { newest: string | null; state: "idle" | "waiting" | "installing" | "failed"; reason: string | null };
   asks?: number;
@@ -34,6 +39,19 @@ export interface WorkStart { project: string; agent: string; title: string; mess
 const object = (v: unknown): Record<string, unknown> | null => v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
+/** A role as the machine's `status` says it, or null for one that is not. Only the fields a role has are kept. The machine lists at most 20 projects, and
+ *  this takes up to the 200 that `projects` may list, so a longer list is a message no machine of ours made. */
+function readRole(value: unknown): MachineRoleStatus | null {
+  const role = object(value);
+  if (!role) return null;
+  if (role.kind === "any" || role.kind === "named") return { kind: role.kind };
+  if (role.kind !== "projects") return null;
+  if (role.projects === undefined) return { kind: "projects", projects: [] };
+  const ids = role.projects;
+  if (!Array.isArray(ids) || ids.length > 200 || !ids.every((id): id is string => typeof id === "string")) return null;
+  return { kind: "projects", projects: [...ids] };
+}
+
 export function readMachine(message: Message): MachineInfo | null {
   const s = object(message.status), disk = object(s?.disk);
   if (message.t !== "status" || !s || typeof s.name !== "string" || !count(s.atOnce) || s.atOnce < 1 || !count(s.working) || !count(s.waiting)
@@ -52,6 +70,7 @@ export function readMachine(message: Message): MachineInfo | null {
   }
   const extra: Partial<MachineStatus> = {};
   if (s.version !== undefined) { if (typeof s.version !== "string") return null; extra.version = s.version; }
+  if (s.role !== undefined) { const role = readRole(s.role); if (!role) return null; extra.role = role; }
   if (s.asks !== undefined) { if (!count(s.asks)) return null; extra.asks = s.asks; }
   if (s.keepAwake !== undefined) { if (typeof s.keepAwake !== "boolean") return null; extra.keepAwake = s.keepAwake; }
   if (s.tailscale !== undefined) { if (!["off", "starting", "on", "failed"].includes(String(s.tailscale))) return null; extra.tailscale = s.tailscale as NonNullable<MachineStatus["tailscale"]>; }

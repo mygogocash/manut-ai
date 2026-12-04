@@ -3,7 +3,7 @@ import type { team as en } from "../en/team";
 export const team: Record<keyof typeof en, string> = {
   "team.stuck": "未能完成",
   "team.emptyTitle": "还没有团队",
-  "team.emptyText": "应用连接到 Buddy 和团队后，会显示在这里。",
+  "team.emptyText": "应用连接到 Manut 和团队后，会显示在这里。",
   // Pause everyone, on the Team page (src/pages/TeamPage.tsx)
   "team.paused": "已暂停",
   // a member's line on the Team page: what they are doing, what waits for them, or why they are not at work
