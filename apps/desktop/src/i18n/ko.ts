@@ -105,6 +105,7 @@ import { paste } from "./ko/paste";
 import { pause } from "./ko/pause";
 import { peer } from "./ko/peer";
 import { people } from "./ko/people";
+import { phone } from "./ko/phone";
 import { pl } from "./ko/pl";
 import { plan } from "./ko/plan";
 import { plans } from "./ko/plans";
@@ -291,6 +292,7 @@ export const ko: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,

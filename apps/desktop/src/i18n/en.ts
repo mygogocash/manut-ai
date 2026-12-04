@@ -106,6 +106,7 @@ import { paste } from "./en/paste";
 import { pause } from "./en/pause";
 import { peer } from "./en/peer";
 import { people } from "./en/people";
+import { phone } from "./en/phone";
 import { pl } from "./en/pl";
 import { plan } from "./en/plan";
 import { plans } from "./en/plans";
@@ -292,6 +293,7 @@ export const en = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
