@@ -2816,6 +2816,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_open_secondary,
         windows::windows_close_secondary,
         windows::windows_display,
+        windows::windows_take_carried,
         windows::focus::windows_menu_take,
         windows::focus::windows_focus_target,
         windows::focus::windows_focus_main,
@@ -3433,7 +3434,7 @@ mod tests {
         // two that give the display back and read it, and item 163l the two that bring a window forward)
         // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
         // review of 163n the one that hands it dictation's words on one
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

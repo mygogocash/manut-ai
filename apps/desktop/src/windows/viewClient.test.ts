@@ -306,7 +306,8 @@ describe("sending an intent", () => {
     expect(await client.send(intent(2, identity(2)))).toMatchObject({ ok: true, value: { state: "pending", reason: "queued" } });
   });
 
-  it.each(["stale_owner", "stale_scope", "wrong_target", "stale_display", "unsupported_version", "not_available"] as const)("takes the view away when the shell says %s, which no waiting changes", async (reason) => {
+  // An older owner's refusal is read again against the shell's registration first (item 221): see "a window kept through a load of main's page".
+  it.each(["stale_scope", "wrong_target", "stale_display", "unsupported_version", "not_available"] as const)("takes the view away when the shell says %s, which no waiting changes", async (reason) => {
     await publish(snapshot(1));
     const client = await connected({ ...secondary, enqueue: async () => ({ ok: false, reason }) });
     expect(await client.send(intent(1))).toEqual({ ok: false, reason });
@@ -334,5 +335,102 @@ describe("sending an intent", () => {
     expect(client.getSnapshot().ready).toBe(false);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Item 221: a page of main that loads again keeps a lane's window for the page after it. The shell then holds the same window under a new
+// owner epoch, refuses the window's old identity as the old owner's, and has nothing published until the new page publishes.
+describe("a window kept through a load of main's page", () => {
+  const registrationOf = (g: { ownerEpoch: number; scopeGeneration: number; displayGeneration: number; target: SnapshotIdentity["target"] }) =>
+    ({ label: "secondary", role: "secondary", target: g.target, lifecycle: "ready", ownerEpoch: g.ownerEpoch, scopeGeneration: g.scopeGeneration, displayGeneration: g.displayGeneration }) as const;
+  /** The secondary's commands, against whichever shell holds the window now, and its registration read from that shell. */
+  function kept(over: { bootstrap?: () => Promise<ReturnType<typeof registrationOf>> } = {}) {
+    let current = shell;
+    const bridge = (): WindowBridge => current.bridgeFor("secondary");
+    const window: WindowBridge = {
+      bootstrap: over.bootstrap ?? (async () => registrationOf(current.assigned)),
+      snapshot: (seen) => bridge().snapshot(seen),
+      enqueue: (input) => bridge().enqueue(input),
+      receipt: (seen, id) => bridge().receipt(seen, id),
+      publish: (input) => bridge().publish(input),
+      drain: () => bridge().drain(),
+      complete: (input) => bridge().complete(input),
+      forget: (seen, through) => bridge().forget(seen, through),
+      listen: (wake) => bridge().listen(wake),
+      hint: (label) => bridge().hint(label),
+    };
+    /** Main's page loads again: the shell holds the window under `over`, with nothing published. */
+    const reload = (over: Partial<SnapshotIdentity> = { ownerEpoch: 2 }) => {
+      current = new FakeShell(assignedTo(lane(), over));
+      return current;
+    };
+    return { window, reload };
+  }
+
+  it("takes the new epoch for the same window, keeps the words it had while it waits, and shows the new owner's first snapshot", async () => {
+    const { window, reload } = kept();
+    await publish(snapshot(5, "before"));
+    const client = createViewClient(shell.assigned, window);
+    await client.connect();
+    expect(textOf(client.getSnapshot().snapshot)).toBe("before");
+    const next = reload();
+    await vi.advanceTimersByTimeAsync(1000);
+    // not refused for good: the view still has the old words, waiting for the new owner, which a lane's screen draws as waiting
+    expect(client.getSnapshot()).toMatchObject({ ready: false, reason: "snapshot_required" });
+    expect(textOf(client.getSnapshot().snapshot)).toBe("before");
+    // the new owner counts from the start again, and its first snapshot is taken whole
+    const fresh = await next.bridgeFor("main").publish(snapshot(1, "after", { ownerEpoch: 2 }));
+    expect(fresh.ok).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(client.getSnapshot()).toMatchObject({ ready: true, reason: null });
+    expect(textOf(client.getSnapshot().snapshot)).toBe("after");
+    expect(client.getSnapshot().snapshot?.identity.ownerEpoch).toBe(2);
+    // and an intent from it carries the new epoch and is taken
+    const sent = await client.send(intent(Date.now() * 1000, identity(1, { ownerEpoch: 2 })));
+    expect(sent.ok && sent.value.state).toBe("pending");
+  });
+
+  it("re-reads its registration when an intent is refused as the old owner's, and keeps the view while it does", async () => {
+    const { window, reload } = kept();
+    await publish(snapshot(1));
+    const client = createViewClient(shell.assigned, window);
+    await client.connect();
+    // the new owner has published already, so the old identity is refused by the generation, before anything is queued
+    const next = reload();
+    expect((await next.bridgeFor("main").publish(snapshot(1, "after", { ownerEpoch: 2 }))).ok).toBe(true);
+    const sent = await client.send(intent(1));
+    expect(sent).toEqual({ ok: false, reason: "stale_owner" });
+    // never "failed": the view is read again under the new epoch, and nothing the old owner was asked is sent again
+    expect(client.getSnapshot().reason).not.toBe("stale_owner");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getSnapshot()).toMatchObject({ ready: true, reason: null });
+    expect(textOf(client.getSnapshot().snapshot)).toBe("after");
+    expect(next.ledger.receipt(1, identity(1, { ownerEpoch: 2 })).ok).toBe(false);
+  });
+
+  it("stays refused as the old owner's when the shell holds another window, another display, the same epoch, or no registration", async () => {
+    const cases: { bootstrap: () => Promise<ReturnType<typeof registrationOf>>; over?: Partial<SnapshotIdentity> }[] = [
+      { bootstrap: async () => registrationOf({ ...shell.assigned, ownerEpoch: 2, displayGeneration: 9 }) },
+      { bootstrap: async () => registrationOf({ ...shell.assigned, ownerEpoch: 2, target: lane("lane-2") }) },
+      { bootstrap: async () => registrationOf({ ...shell.assigned, ownerEpoch: 2, scopeGeneration: 3 }) },
+      { bootstrap: async () => registrationOf(shell.assigned) },
+      {
+        bootstrap: async () => {
+          throw new Error("not allowed");
+        },
+      },
+    ];
+    for (const c of cases) {
+      shell = new FakeShell(assignedTo(lane()));
+      owner = shell.bridgeFor("main");
+      await publish(snapshot(1));
+      const { window, reload } = kept({ bootstrap: c.bootstrap });
+      const client = createViewClient(shell.assigned, window);
+      await client.connect();
+      reload();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(client.getSnapshot()).toMatchObject({ ready: false, reason: "stale_owner" });
+      client.stop();
+    }
   });
 });
