@@ -1,0 +1,8 @@
+test_builds_the_payload (tests.test_promptpay.PromptPay.test_builds_the_payload) ... ok
+test_handles_a_refund (tests.test_promptpay.PromptPay.test_handles_a_refund) ... skipped 'later'
+test_locks_the_amount_into_the_qr (tests.test_promptpay.PromptPay.test_locks_the_amount_into_the_qr) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+OK (skipped=1)

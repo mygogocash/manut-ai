@@ -150,7 +150,7 @@ test("Bring it back goes when the next turn starts, and its files are not offere
   await expect(row.getByTestId("lane-state")).toContainText("Running tests");
   await expect(row.getByTestId("lane-back")).toHaveCount(0);
   await expect(row.getByTestId("bring-back")).toHaveCount(0);
-  await expect(row.getByTestId("lane-state")).toHaveText("Checked", { timeout: 10_000 });
+  await expect(row.getByTestId("lane-state")).toHaveText("Checked: 14 tests passed", { timeout: 10_000 });
   expect(await files(page)).not.toContain("notes/turn-2.md");
 });
 
@@ -158,7 +158,7 @@ test("the agent's own rewind of the last message leaves the files where they are
   const id = await startIn(page, "Add a PromptPay QR to the checkout.");
   await send(page, id, "/kit pass");
   await openCode(page);
-  await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked");
+  await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
   await page.evaluate((i) => (window as any).__manutSessions.rewind(i), id);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Reverted");
   await expect(lane(page, id).getByTestId("lane-line")).toContainText("The files stay as they are.");

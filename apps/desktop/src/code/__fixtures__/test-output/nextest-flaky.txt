@@ -1,0 +1,28 @@
+   Compiling shop v0.1.0 (/work/shop/shop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+────────────
+ Nextest run ID d899d55c-2ccc-4327-92c4-0c0b62b25282 with nextest profile: flaky
+    Starting 1 test across 1 binary
+  TRY 1 FAIL [   0.011s] (───) shop::flaky passes_on_the_second_try
+  stdout ───
+
+    running 1 test
+    test passes_on_the_second_try ... FAILED
+
+    failures:
+
+    failures:
+        passes_on_the_second_try
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'passes_on_the_second_try' (152866435) panicked at tests/flaky.rs:12:5:
+    first attempt
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 PASS [   0.009s] (1/1) shop::flaky passes_on_the_second_try
+────────────
+     Summary [   0.023s] 1 test run: 1 passed (1 flaky), 0 skipped
+   FLAKY 2/3 [   0.009s] (1/1) shop::flaky passes_on_the_second_try
