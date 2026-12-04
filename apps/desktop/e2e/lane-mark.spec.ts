@@ -82,13 +82,14 @@ test("a lane whose turn ended while its chat was off screen is not looked at unt
   await expect(bandRow(page, a)).toHaveAttribute("data-not-looked", "true");
   await expect(bandRow(page, a).getByTestId("lane-title")).toHaveCSS("font-weight", "600");
   await expect(bandRow(page, a).getByTestId("lane-finished")).toHaveText(finished);
-  await expect(bandRow(page, a).getByTestId("lane-line")).toContainText("14 tests passed.");
-  await expect(bandRow(page, a).getByTestId("lane-state")).toHaveText("Checked");
+  // the tag says how many tests passed and the line what Kit did to get there (item 250); how many files the chat changed is the stand-in's
+  await expect(bandRow(page, a).getByTestId("lane-line")).toContainText(/Edited \d+ files? and ran 14 tests\./);
+  await expect(bandRow(page, a).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
   await expect(bandRow(page, a).getByTestId("lane-state")).toHaveAttribute("data-tone", "ok");
 
   // opening it puts the weight and the line behind it, in the menu and in the band
   await menuRow(page, a).getByTestId("menu-lane").click();
-  await expect(tag(page)).toHaveText("Checked");
+  await expect(tag(page)).toHaveText("Checked: 14 tests passed");
   await expect(menuRow(page, a)).not.toHaveAttribute("data-not-looked", "true");
   await expect(menuRow(page, a).getByTestId("menu-lane")).not.toHaveCSS("font-weight", "600");
   await expect(menuRow(page, a).getByTestId("menu-lane-finished")).toHaveCount(0);
@@ -96,7 +97,7 @@ test("a lane whose turn ended while its chat was off screen is not looked at unt
   // a turn that ends with the lane on screen is looked at as it ends: leaving afterwards finds nothing new
   await send(page, a, "/kit pass");
   await expect(status(page)).toHaveText("Working");
-  await expect(tag(page)).toHaveText("Checked", { timeout: 20_000 });
+  await expect(tag(page)).toHaveText("Checked: 14 tests passed", { timeout: 20_000 });
   await openCode(page);
   await expect(menuRow(page, a)).toHaveAttribute("data-status", "checked");
   await expect(menuRow(page, a)).not.toHaveAttribute("data-not-looked", "true");
@@ -131,7 +132,7 @@ test("the open lane's header says the lane's one mark once: the dot for Working 
   expect(await page.getByTestId("session-status").evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
 
   // tests passed: green, in the tag, and still
-  await expect(tag(page)).toHaveText("Checked", { timeout: 20_000 });
+  await expect(tag(page)).toHaveText("Checked: 14 tests passed", { timeout: 20_000 });
   await expect(tag(page)).toHaveAttribute("data-tone", "ok");
   await expect(status(page)).toHaveText("Ready");
   await expect(dot).toHaveCount(0);
@@ -171,7 +172,7 @@ test("while a turn waits on its card no working ring turns anywhere, and the fac
   await expect(live.getByTestId("activity-capsule")).toHaveCount(1);
   await expect(live.locator(".mo-shimmer")).toHaveCount(1);
   expect(await loops(page)).toContain("ui-ring-turn");
-  await expect(tag(page)).toHaveText("Checked", { timeout: 20_000 });
+  await expect(tag(page)).toHaveText("Checked: 14 tests passed", { timeout: 20_000 });
 
   await send(page, a, "/kit install");
   await expect(page.getByTestId("card-approval")).toBeVisible();
@@ -186,18 +187,27 @@ test("while a turn waits on its card no working ring turns anywhere, and the fac
   await expect(page.locator(".capsule-g, .capsule")).toHaveCount(0);
   await expect(live.locator(".mo-shimmer")).toHaveCount(0);
   await expect(page.getByTestId("activity-wait")).toBeVisible();
-  // the face wears the kit's waiting look: the amber frame, breathing, and the question badge
+  // the face wears its waiting look (item 322): the still amber dot of something that waits for the person, over the agent's
+  // mark, which has no hand to raise
   const face = page.getByTestId("face-waiting");
   await expect(face).toHaveCount(1);
-  const look = face.locator('span.face[data-st="ask"]');
-  await expect(look).toHaveCount(1);
-  expect(await animation(look.locator(".fr"))).toBe("fbreath");
-  await expect(look.locator(".b-ask")).toBeVisible();
-  // nothing on the page turns but the face's own breath, the one loop for something that waits for the person
+  await expect(face).toHaveAttribute("data-s", "ask");
+  await expect(face).toHaveClass(/(^|\s)dot(\s|$)/);
+  const dot = await face.evaluate((e) => {
+    // the theme's amber, read as the browser resolves it, so the check holds in either theme
+    const probe = document.createElement("i");
+    probe.style.background = "var(--aui-amber)";
+    e.append(probe);
+    const amber = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const after = getComputedStyle(e, "::after");
+    return { colour: after.backgroundColor, amber, moves: after.animationName };
+  });
+  expect(dot.colour).toBe(dot.amber);
+  expect(dot.moves).toBe("none");
+  // nothing on the page turns while the turn waits, the face included: a loop says work, and nothing is being worked on
   await motionDone(page);
-  const turning = (await loops(page)).filter((n) => n !== "fbreath");
-  expect(turning).toEqual([]);
-  expect(await loops(page)).toContain("fbreath");
+  expect(await loops(page)).toEqual([]);
 
   // answered, the turn goes on: the ring is back while it works
   await page.getByTestId("card-approval").getByRole("button", { name: "Allow once" }).click();
@@ -237,7 +247,7 @@ for (const theme of ["light", "dark"] as const)
     await page.screenshot({ path: join(SHOTS!, `lane-mark-header-${theme}.png`), clip: { x: 220, y: 0, width: 1060, height: 120 }, animations: "disabled" });
     // a lane whose tests passed, open: the tag after its branch is the mark, beside the plain word Ready
     await menuRow(page, a).getByTestId("menu-lane").click();
-    await expect(page.getByTestId("lane-head-state")).toHaveText("Checked");
+    await expect(page.getByTestId("lane-head-state")).toHaveText("Checked: 14 tests passed");
     await motionDone(page);
     await page.screenshot({ path: join(SHOTS!, `lane-mark-header-checked-${theme}.png`), clip: { x: 220, y: 0, width: 1060, height: 120 }, animations: "disabled" });
   });

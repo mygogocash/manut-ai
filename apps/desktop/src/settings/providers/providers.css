@@ -4,7 +4,7 @@
 .prov-lead {
   margin: 0 10px 12px;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.5;
 }
 .prov-row {
@@ -42,7 +42,7 @@
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 .prov-n b {
   font-weight: 500;
@@ -53,14 +53,14 @@
 .prov-own,
 .prov-ver {
   color: var(--aui-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   white-space: nowrap;
 }
 .prov-ver {
   font-family: var(--mono);
 }
 .prov-s {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -95,7 +95,7 @@
 .prov-mono,
 .prov-runs code {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   overflow-wrap: anywhere;
 }
 .prov-quiet {

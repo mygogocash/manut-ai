@@ -3,6 +3,7 @@
 // on the demo runtime, the way the ask box does.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
+import type { AgentBox } from "../lib/protocol";
 import { createStore, selectAsks, type ApprovalItem, type Ask, type Chat, type ClarifyItem } from "../state/store";
 import { threadKey } from "../threads/types";
 import { MockHost, MockRuntime } from "../runtime/mock";
@@ -15,7 +16,9 @@ import {
   HOME_MODES,
   homeAsks,
   kitOf,
+  liveChoice,
   MODE_WORDS,
+  newChatBox,
   offeredModes,
   sendAsk,
   settledAsks,
@@ -61,7 +64,7 @@ describe("the ask box's modes", () => {
       label: "Chat",
       word: "chat",
       placeholder: "Ask anything or give the team a job, in Thai or English",
-      title: "Ask Buddy, or give the team a job",
+      title: "Ask Manut, or give the team a job",
       chips: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post", "Set a routine"],
     });
     // Make is the canvas's Code, saying "make" where it said "build", and naming Manut where it named Kit (the owner,
@@ -94,7 +97,7 @@ describe("the ask box's modes", () => {
 });
 
 describe("where an ask goes", () => {
-  it("Chat goes to Buddy's main chat, where Buddy answers a question or hands a job to the team", () => {
+  it("Chat goes to Manut's main chat, where Manut answers a question or hands a job to the team", () => {
     expect(askRoute("chat", "buddy", "kit")).toEqual({ to: "main", bot: "buddy" });
     expect(askRoute("chat", "buddy", null)).toEqual({ to: "main", bot: "buddy" });
   });
@@ -107,6 +110,42 @@ describe("where an ask goes", () => {
     expect(askRoute("chat", null, "kit")).toBeNull();
     expect(askRoute("chat", null, null)).toBeNull();
     expect(askRoute("make", "buddy", null)).toBeNull();
+  });
+});
+
+// The model, effort and approval level picked in Home's box for a chat that does not exist yet (item 248). No mode reaches a
+// member whose box the runtime lists since Chat went to Buddy's main chat (#312), so these rules are pinned here, apart from the
+// box, and `newThreadWith` setting them before the first message is pinned in runtime/mock/buddy.test.ts.
+describe("the picks Home holds for a chat it has not made yet", () => {
+  /** A box as the agent lists it: two models, two effort levels and Buddy's two approval levels, with the main chat's own picks. */
+  const BOX: AgentBox = {
+    agent: "claude",
+    label: "Claude Code",
+    models: [
+      { id: "default", label: "Default" },
+      { id: "opus", label: "Opus 5.5" },
+    ],
+    model: "opus",
+    running: "Opus 5.5",
+    efforts: ["low", "high"],
+    effort: "high",
+    approvals: ["default", "plan"],
+    approval: "plan",
+  };
+
+  it("keeps only what the agent still lists, each pick judged alone, so a stale pick is never sent with the first message", () => {
+    expect(liveChoice(BOX, { model: "opus", effort: "low", approval: "plan" })).toEqual({ model: "opus", effort: "low", approval: "plan" });
+    expect(liveChoice(BOX, { model: "opus-9", effort: "ultra", approval: "bypassPermissions" })).toEqual({});
+    expect(liveChoice(BOX, { model: "gone", effort: "high" })).toEqual({ effort: "high" });
+    // a pick never made stays unmade
+    expect(liveChoice(BOX, {})).toEqual({});
+  });
+
+  it("shows the chat as it will start: the agent's own model and effort, its first approval level, the live picks over them and nothing of the main chat's own", () => {
+    expect(newChatBox(BOX, {})).toMatchObject({ label: "Claude Code", model: "", running: "", effort: "", approval: "default" });
+    expect(newChatBox(BOX, { model: "opus", effort: "low", approval: "plan" })).toMatchObject({ model: "opus", running: "", effort: "low", approval: "plan" });
+    // a pick the agent no longer lists is not shown as if it would be set
+    expect(newChatBox(BOX, { model: "gone", approval: "bypassPermissions" })).toMatchObject({ model: "", approval: "default" });
   });
 });
 
@@ -282,7 +321,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     vi.useRealTimers();
   });
 
-  it("Chat sends a question or a job to Buddy's main chat, and starts no thread of its own", async () => {
+  it("Chat sends a question or a job to Manut's main chat, and starts no thread of its own", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("history");
@@ -323,7 +362,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
   });
 
-  it("Cmd+Enter (stay): Chat sends to Buddy's main chat once, and Home stays open", async () => {
+  it("Cmd+Enter (stay): Chat sends to Manut's main chat once, and Home stays open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");

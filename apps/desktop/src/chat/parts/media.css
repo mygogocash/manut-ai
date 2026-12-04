@@ -79,7 +79,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--bub-bot);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .media-ic {
   flex: none;
@@ -95,7 +95,7 @@
 .media-size {
   flex: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
 }
 .media-acts {
@@ -112,7 +112,7 @@
   background: transparent;
   color: var(--body);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-12);
   cursor: pointer;
 }
 .media-acts button:hover {
@@ -148,7 +148,7 @@
 }
 .media-err {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .media-err span {
   color: var(--muted);

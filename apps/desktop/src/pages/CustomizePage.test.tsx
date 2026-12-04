@@ -70,6 +70,7 @@ const routinesPane = (state: Load<RoutineRow[]>, over: Partial<RoutinesPaneProps
   onAdd: noop,
   onSwitch: noop,
   onRemove: noop,
+  onNight: noop,
   ...over,
 });
 const form = (over: Partial<RoutineForm> = {}): RoutineForm => ({ ...FORM_START, weekdays: [...FORM_START.weekdays], ...over });
@@ -133,10 +134,10 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     expect(count(html, 'data-testid="fact-confirm"')).toBe(1);
   });
 
-  it("has a box to tell Buddy something to remember, labelled, with a Remember button", async () => {
+  it("has a box to tell Manut something to remember, labelled, with a Remember button", async () => {
     const html = await drawDemo();
-    expect(html).toMatch(/<label[^>]*for="remember"[^>]*>Tell Buddy something to remember<\/label>/);
-    expect(html).toMatch(/<input[^>]*id="remember"[^>]*placeholder="Tell Buddy something to remember"/);
+    expect(html).toMatch(/<label[^>]*for="remember"[^>]*>Tell Manut something to remember<\/label>/);
+    expect(html).toMatch(/<input[^>]*id="remember"[^>]*placeholder="Tell Manut something to remember"/);
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*data-testid="remember-submit"[^>]*>Remember<\/button>/);
   });
 
@@ -183,7 +184,8 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
 
   it("shows each routine's switch on, named for the routine", async () => {
     const html = await drawDemo();
-    expect(count(html, 'role="switch"')).toBe(5);
+    // the five routines' own switches, on, and the night-replies switch of the one routine that may have it, off
+    expect(count(html, 'role="switch"')).toBe(6);
     expect(count(html, 'aria-checked="true"')).toBe(5);
     expect(html).toMatch(/<button[^>]*role="switch"[^>]*aria-label="Morning brief"/);
     expect(html).toMatch(/aria-label="Answer order-status questions"/);
@@ -434,7 +436,7 @@ describe("the routines when they cannot be shown as a list", () => {
   });
 
   it("shows each half on its own, since the connected runtime shows routines but not memory", () => {
-    const rows: RoutineRow[] = [{ id: "s1", name: "Morning brief", when: "Every Monday at 08:30", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false }];
+    const rows: RoutineRow[] = [{ id: "s1", name: "Morning brief", when: "Every Monday at 08:30", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null }];
     const html = draw(memoryPane({ kind: "unavailable", code: "not_yet", message: "Not yet: nothing to show." }), routinesPane(ready(rows)));
     expect(html).toContain('data-testid="memory-unavailable"');
     expect(words(between(html, "routines"))).toContain("Every Monday at 08:30 Morning brief Next: Today 11:00");
@@ -442,7 +444,7 @@ describe("the routines when they cannot be shown as a list", () => {
 });
 
 describe("a routine as the runtime says it", () => {
-  const base: RoutineRow = { id: "r1", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: BOOT + 86_400 - 7200, timeZone: "Asia/Bangkok", removable: true };
+  const base: RoutineRow = { id: "r1", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: BOOT + 86_400 - 7200, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null };
   const one = (over: Partial<RoutineRow>) => draw(memoryPane(ready([])), routinesPane(ready([{ ...base, ...over }])));
 
   it("shows a paused routine as paused, with its switch off and no next run", () => {
@@ -757,7 +759,7 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
     const html = draw(memoryPane(ready(facts)), routinesPane(ready([])));
     const known = words(between(html, "memory-known", "remember-form"));
     expect(known).toContain("Closed on Mondays");
-    expect(known).toContain("We ship on weekdays You told Buddy");
+    expect(known).toContain("We ship on weekdays You told Manut");
     expect(html).not.toContain('data-testid="memory-waiting"');
   });
 
@@ -821,7 +823,7 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
 describe("the connected runtime's page", () => {
   it("shows memory as not yet and the shop's schedules as routines, and a switch says not yet in the runtime's words", async () => {
     const memoryNotYet = { kind: "unavailable", code: "not_yet", message: t("rt.notYetShow") } as const;
-    const rows: RoutineRow[] = [{ id: "sched-1", name: "Morning brief", when: "Every Monday at 08:30", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false }];
+    const rows: RoutineRow[] = [{ id: "sched-1", name: "Morning brief", when: "Every Monday at 08:30", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null }];
     const calls = {
       routineCreate: async (): Promise<never> => {
         throw { code: "not_yet", message: t("rt.notYet") };
@@ -830,6 +832,12 @@ describe("the connected runtime's page", () => {
         throw { code: "not_yet", message: t("rt.notYet") };
       },
       routineResume: async (): Promise<never> => {
+        throw { code: "not_yet", message: t("rt.notYet") };
+      },
+      routineAllowNightReplies: async (): Promise<never> => {
+        throw { code: "not_yet", message: t("rt.notYet") };
+      },
+      routineStopNightReplies: async (): Promise<never> => {
         throw { code: "not_yet", message: t("rt.notYet") };
       },
       routineRemove: async (): Promise<never> => {
@@ -861,7 +869,7 @@ describe("removing a routine, as the page draws it", () => {
   it("offers Remove on each of the team's routines, named for the routine, and on nothing the runtime cannot remove", async () => {
     const rt = await demo();
     const team = await routinesOf(rt);
-    const schedule: RoutineRow = { id: "sched-1", name: "Stock check", when: "Every day at 18:00", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false };
+    const schedule: RoutineRow = { id: "sched-1", name: "Stock check", when: "Every day at 18:00", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null };
     const html = draw(memoryPane(ready([])), routinesPane(ready([...team, schedule])));
     expect(count(html, 'data-testid="routine-remove"')).toBe(5);
     expect(count(html, 'data-testid="routine"')).toBe(6);
@@ -991,5 +999,104 @@ describe("the page names the shop its lists were read for", () => {
     const refused = await routineDo(routineCallsFor(actions, HELPED_SHOP), step.rows, { what: "save", form: { ...FORM_START, name: "Remind me" } });
     expect(refused.action).toMatchObject({ type: "failed" });
     expect(refused.rows).toEqual(step.rows);
+  });
+});
+
+describe("night replies on a routine's card", () => {
+  const byTestId = (view: ReactElement, id: string, routine?: string) =>
+    drawn(view).filter((e) => e.props["data-testid"] === id && (routine === undefined || e.props["data-routine"] === routine));
+  const press = (el: ReactElement<Record<string, unknown>>) => (el.props.onClick as () => void)();
+
+  async function view(routinesUi: Partial<RoutinesUi>, over: Partial<RoutinesPaneProps> = {}, edit: (rows: RoutineRow[]) => RoutineRow[] = (r) => r) {
+    const rt = await demo();
+    const rows = edit(await routinesOf(rt));
+    return { rows, view: <CustomizeView memory={memoryPane(ready([]))} routines={routinesPane(ready(rows), over, routinesUi)} /> };
+  }
+  const night = (rows: RoutineRow[]) => rows.find((r) => r.nightRepliesAllowable) as RoutineRow;
+  const SAYS = "From 21:00 to 08:00, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order the shop cannot find still asks first.";
+
+  it("offers the switch on the one routine that may have it, never on a brief, a send or a schedule, and still says it asks first", async () => {
+    const { rows, view: v } = await view({});
+    const [one, ...more] = byTestId(v, "routine-night");
+    expect(more).toEqual([]);
+    expect(one.props.role).toBe("switch");
+    expect(one.props["aria-checked"]).toBe(false);
+    const html = draw(memoryPane(ready([])), routinesPane(ready(rows)));
+    expect(words(between(html, "routine-night"))).toContain("Night replies without asking");
+    expect(words(html)).toContain("Answer order-status questions. Asks first.");
+    expect(html).not.toContain('data-testid="routine-night-confirm"');
+  });
+
+  it("does not turn it on by one press: the press opens its own confirm, and nothing is sent", async () => {
+    const dispatch = vi.fn();
+    const onNight = vi.fn();
+    const { rows, view: closed } = await view({}, { dispatch, onNight });
+    press(byTestId(closed, "routine-night")[0]);
+    expect(dispatch).toHaveBeenCalledWith({ type: "nightAsk", routine: night(rows).id });
+    expect(onNight).not.toHaveBeenCalled();
+  });
+
+  it("says in the confirm exactly what goes without asking and when, with Cancel holding the focus, and turns on only from Turn on", async () => {
+    const dispatch = vi.fn();
+    const onNight = vi.fn();
+    const { rows, view: asked } = await view({ night: "night-replies" }, { dispatch, onNight });
+    const html = draw(memoryPane(ready([])), routinesPane(ready(rows), {}, { night: "night-replies" }));
+    expect(words(between(html, "routine-night-says"))).toContain(SAYS);
+    expect(html).toMatch(/<button[^>]*data-testid="routine-night-yes"[^>]*>Turn on<\/button>/);
+    expect(html).toMatch(/<button[^>]*data-testid="routine-night-cancel"[^>]*>Cancel<\/button>/);
+    // the confirm replaces the switch, in this card alone
+    expect(html).not.toContain('data-testid="routine-night"');
+    expect(byTestId(asked, "routine-night-says")).toHaveLength(1);
+    const [cancel] = byTestId(asked, "routine-night-cancel");
+    expect(cancel.props.autoFocus).toBe(true);
+    press(cancel);
+    expect(dispatch).toHaveBeenCalledWith({ type: "nightKeep" });
+    expect(onNight).not.toHaveBeenCalled();
+    press(byTestId(asked, "routine-night-yes")[0]);
+    expect(onNight).toHaveBeenCalledWith(night(rows), true);
+    // Escape cancels it, unless the key only cancels a composition
+    const [box] = byTestId(asked, "routine-night-confirm");
+    const key = (k: string, over: { isComposing?: boolean; keyCode?: number } = {}) => (box.props.onKeyDown as (e: unknown) => void)({ key: k, preventDefault: vi.fn(), ...over });
+    dispatch.mockClear();
+    key("Escape", { isComposing: true });
+    expect(dispatch).not.toHaveBeenCalled();
+    key("Escape");
+    expect(dispatch).toHaveBeenCalledWith({ type: "nightKeep" });
+  });
+
+  it("says once it is on that order-status replies go out on their own in that window, and Turn off acts at once with no confirm", async () => {
+    const onNight = vi.fn();
+    const dispatch = vi.fn();
+    const on = (rows: RoutineRow[]) => rows.map((r) => (r.nightRepliesAllowable ? { ...r, nightReplies: { from: "21:00", to: "08:00", timeZone: "Asia/Bangkok", since: BOOT } } : r));
+    const { rows, view: v } = await view({}, { onNight, dispatch }, on);
+    const html = draw(memoryPane(ready([])), routinesPane(ready(rows)));
+    expect(words(between(html, "routine-night-on"))).toContain("Order-status replies go out on their own from 21:00 to 08:00. Anything else still asks first.");
+    expect(html).not.toContain('data-testid="routine-night"');
+    expect(html).not.toContain('data-testid="routine-night-confirm"');
+    press(byTestId(v, "routine-night-off")[0]);
+    expect(onNight).toHaveBeenCalledWith(night(rows), false);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("holds the switch and its answers while a request is on its way", async () => {
+    const { rows } = await view({});
+    const disabled = (id: string) => new RegExp(`<button[^>]*disabled=""[^>]*data-testid="${id}"|<button[^>]*data-testid="${id}"[^>]*disabled=""`);
+    expect(draw(memoryPane(ready([])), routinesPane(ready(rows), {}, { switching: "night-replies" }))).toMatch(disabled("routine-night"));
+    const html = draw(memoryPane(ready([])), routinesPane(ready(rows), {}, { night: "night-replies", switching: "night-replies" }));
+    expect(html).toMatch(disabled("routine-night-yes"));
+    expect(html).toMatch(disabled("routine-night-cancel"));
+  });
+
+  it("says it in each language, and none of it is an untranslated key", async () => {
+    const { rows } = await view({});
+    for (const l of LANGS) {
+      setLang(l);
+      for (const ui of [{}, { night: "night-replies" }] as const) {
+        const html = draw(memoryPane(ready([])), routinesPane(ready(rows), {}, ui));
+        expect(html, l).not.toMatch(/routines\.night\./);
+      }
+      expect(words(between(draw(memoryPane(ready([])), routinesPane(ready(rows), {}, { night: "night-replies" })), "routine-night-says")), l).toContain(t("routines.night.says", { from: "21:00", to: "08:00" }));
+    }
+    setLang("en");
   });
 });
