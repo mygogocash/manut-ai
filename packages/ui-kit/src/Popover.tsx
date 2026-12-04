@@ -10,20 +10,22 @@ export interface PopoverProps {
   open: boolean;
   onClose: (why: "escape" | "outside") => void;
   children: ReactNode;
-  align?: "left" | "right";
-  side?: "top" | "bottom";
+  align?: "left" | "right" | undefined;
+  side?: "top" | "bottom" | undefined;
   /** px, or any CSS width (e.g. a `min()` that keeps a menu inside the sidebar) */
-  width?: number | string;
-  className?: string;
-  label?: string;
+  width?: number | string | undefined;
+  className?: string | undefined;
+  label?: string | undefined;
   /** What the popover is to a screen reader: a dialog unless it is itself a menu or a list. */
-  role?: AriaRole;
+  role?: AriaRole | undefined;
   /** Keys pressed inside it (a menu moves between its items with the arrows). */
-  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
-  testId?: string;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement> | undefined;
+  /** Its id, for the trigger's aria-controls. */
+  id?: string | undefined;
+  testId?: string | undefined;
 }
 
-export function Popover({ open, onClose, children, align = "right", side = "bottom", width = 248, className, label, role = "dialog", onKeyDown, testId }: PopoverProps) {
+export function Popover({ open, onClose, children, align = "right", side = "bottom", width = 248, className, label, role = "dialog", onKeyDown, id, testId }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const { drawn, leaving } = useLeaving(open);
   // what it showed while open, so a parent that draws nothing once closed does not empty a popover that is fading
@@ -50,6 +52,7 @@ export function Popover({ open, onClose, children, align = "right", side = "bott
   return (
     <div
       ref={ref}
+      id={id}
       role={role}
       aria-label={label}
       className={`ui-pop ui-pop-${side} ui-pop-${align}${className ? ` ${className}` : ""}`}
