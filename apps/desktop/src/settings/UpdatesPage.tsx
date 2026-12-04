@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
-import { Modes } from "../ui/Modes";
+import { Modes } from "./window/controls";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { isAppStore } from "../appStore";
 import { getSessions } from "../sessions/sessions";
@@ -19,6 +19,9 @@ import { runningLine, UpdateConfirm } from "../sidebar/UpdateConfirm";
 import { availableChannels, holdsAlphaKey, parseChannel, pickChannel, setUpdateChannel, showsBackNote, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
 import { installUpdate, UPDATED_FOR_MS, useUpdates, type UpdateView } from "../sidebar/updateState";
 import { Row } from "./DevRow";
+import { SavedRow } from "./window/SavedRow";
+import { NO_CHANGE } from "./window/save";
+import { useRowSave } from "./window/rowSave";
 
 const subscribeOnline = (changed: () => void) => {
   window.addEventListener("online", changed);
@@ -151,18 +154,29 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
  *  (docs/decisions/111f-alpha-channel.md). Kept on this Mac and read at every check (sidebar/updateChannel.ts). */
 function ChannelRow() {
   const [channel, setChannel] = useState<UpdateChannel>(updateChannel());
-  const [asking, setAsking] = useState(false);
-  const choose = (next: UpdateChannel) => {
-    setUpdateChannel(next);
-    setChannel(updateChannel());
-  };
   const alpha = holdsAlphaKey();
   return (
-    <Row
+    <SavedRow
       title={t("set.updatesChannel")}
       hint={t(alpha ? "set.updatesAlphaNote" : "set.updatesStableNote")}
       hints={[showsBackNote(channel) ? t("set.updatesBackNote") : null]}
     >
+      <ChannelControl channel={channel} onChannel={setChannel} />
+    </SavedRow>
+  );
+}
+
+/** The channel's switch and its confirm, inside its row so a change says "Saved" there. Choosing Alpha only asks (nothing changes until
+ *  the person says yes), so that choice is `NO_CHANGE` to the row, and the yes is the change. */
+function ChannelControl({ channel, onChannel }: { channel: UpdateChannel; onChannel: (channel: UpdateChannel) => void }) {
+  const run = useRowSave();
+  const [asking, setAsking] = useState(false);
+  const choose = (next: UpdateChannel) => {
+    setUpdateChannel(next);
+    onChannel(updateChannel());
+  };
+  return (
+    <>
       <Modes
         label={t("set.updatesChannel")}
         value={channel}
@@ -170,8 +184,9 @@ function ChannelRow() {
         onChange={(v) => {
           const next = parseChannel(v);
           const what = pickChannel(channel, next);
+          if (what === "set") return choose(next);
           if (what === "ask") setAsking(true);
-          else if (what === "set") choose(next);
+          return NO_CHANGE;
         }}
         testId="update-channel-seg"
       />
@@ -190,7 +205,7 @@ function ChannelRow() {
                 className="upd-dlg-btn"
                 onClick={() => {
                   setAsking(false);
-                  choose("nightly");
+                  run(() => choose("nightly"));
                 }}
                 data-testid="alpha-ask-yes"
               >
@@ -202,7 +217,7 @@ function ChannelRow() {
           {t("set.alphaAskBody")}
         </ConfirmDialog>
       )}
-    </Row>
+    </>
   );
 }
 

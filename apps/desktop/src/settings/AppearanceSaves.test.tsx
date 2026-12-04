@@ -1,0 +1,198 @@
+// @vitest-environment jsdom
+// Settings > Appearance as a page of the window (item 326), drawn and used in a browser document: every choice saves at once and says
+// "Saved" by its own row; the theme chosen is said to a screen reader ("Dark theme", the flow's Appearance); and a name the library
+// will not keep is "Couldn't save" with the reason, the old name back in the field (before, the field went on showing a name that was
+// not kept). The page's words in the four languages and its look are Appearance.test.tsx's.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "../i18n";
+import { reloadThemes, themeById } from "../theme/library";
+import type { UserTheme } from "../theme/themes";
+import type { Store } from "../state/store";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// The library keeps its own rules (library.test.ts): here it is made to refuse, which a name that was read back through the same checks
+// seldom does, so the page's answer to a refusal can be seen.
+const library = vi.hoisted(() => ({ refuse: false }));
+vi.mock("../theme/library", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../theme/library")>();
+  return { ...real, putTheme: (th: UserTheme) => (library.refuse ? { ok: false as const, why: "invalid" as const } : real.putTheme(th)) };
+});
+
+const harbor: UserTheme = { id: "mine-harbor01", name: "Harbor Night", from: "vscode", dark: { "--main": "#1b2330", "--aui-ink": "#d8dee9", "--side": "#161d28" } };
+
+function disk(seed: Record<string, string> = {}) {
+  const m = new Map(Object.entries(seed));
+  vi.stubGlobal("localStorage", { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) });
+}
+
+let store: Store;
+let Appearance: () => React.ReactElement;
+beforeAll(async () => {
+  Appearance = (await import("./Appearance")).Appearance;
+  store = (await import("../state/store")).getStore();
+}, 30_000);
+
+describe("Settings > Appearance, used", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  const q = <E extends HTMLElement>(testId: string) => host.querySelector<E>(`[data-testid="${testId}"]`)!;
+  /** The "Saved" mark of the row a control is in. */
+  const markOf = (testId: string) => q(testId).closest(".st-row")!.querySelector<HTMLElement>('[data-testid="row-save"]')!;
+  const whyOf = (testId: string) => q(testId).closest(".st-row")!.querySelector<HTMLElement>('[data-testid="row-why"]');
+  const radios = (testId: string) => [...q(testId).querySelectorAll<HTMLElement>('[role="radio"]')];
+  const choose = (testId: string, label: string) =>
+    act(async () => {
+      radios(testId)
+        .find((r) => r.textContent === label)!
+        .click();
+    });
+  /** Type into a field the way a person does: React reads the value the browser holds, so it is set through the browser's own setter. */
+  const type = (el: HTMLInputElement, value: string) =>
+    act(() => {
+      el.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const leave = (el: HTMLInputElement) =>
+    act(() => {
+      el.blur();
+    });
+  const key = (el: HTMLInputElement, name: string) => {
+    const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
+    act(() => {
+      el.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setLang("en");
+    disk({ "manut.themes": JSON.stringify({ v: 1, themes: [harbor] }) });
+    reloadThemes();
+    library.refuse = false;
+    act(() => {
+      store.actions.setLook({ palette: "manut", width: "medium", text: "medium", bubbles: "soft" });
+      store.actions.setTheme("dark");
+    });
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root.render(<Appearance />));
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    reloadThemes();
+  });
+
+  it("offers System, Light and Dark in the order the drawing has them", () => {
+    expect(radios("theme-seg").map((r) => r.textContent)).toEqual(["System", "Light", "Dark"]);
+  });
+
+  it("says the theme chosen to a screen reader in a live region that was there, empty, before, and Saved by its row", async () => {
+    expect(q("theme-said").getAttribute("role")).toBe("status");
+    expect(q("theme-said").textContent).toBe("");
+    await choose("theme-seg", "Light");
+    expect(store.getState().ui.theme).toBe("light");
+    expect(q("theme-said").textContent).toBe("Light theme");
+    expect(markOf("theme-seg").textContent).toBe("Saved");
+    await choose("theme-seg", "System");
+    expect(q("theme-said").textContent).toBe("System theme");
+    await choose("theme-seg", "Dark");
+    expect(q("theme-said").textContent).toBe("Dark theme");
+  });
+
+  it("saves a text size at once and says Saved by that row and no other", async () => {
+    await choose("text-seg", "Large");
+    expect(store.getState().ui.look.text).toBe("large");
+    expect(markOf("text-seg").textContent).toBe("Saved");
+    expect(markOf("bubbles-seg").textContent).toBe("");
+    expect(markOf("width-seg").textContent).toBe("");
+    // and goes quiet on its own after 2 seconds
+    act(() => void vi.advanceTimersByTime(2000));
+    expect(markOf("text-seg").textContent).toBe("");
+  });
+
+  it("saves the bubble style, the chat width and the colours the same way", async () => {
+    await choose("bubbles-seg", "Solid");
+    expect(store.getState().ui.look.bubbles).toBe("solid");
+    expect(markOf("bubbles-seg").textContent).toBe("Saved");
+    await choose("width-seg", "Wide");
+    expect(store.getState().ui.look.width).toBe("wide");
+    expect(markOf("width-seg").textContent).toBe("Saved");
+    const pick = q<HTMLSelectElement>("theme-pick");
+    await act(async () => {
+      pick.value = harbor.id;
+      pick.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(store.getState().ui.look.palette).toBe(harbor.id);
+    expect(markOf("theme-pick").textContent).toBe("Saved");
+  });
+
+  describe("the name of a theme of the person's own", () => {
+    beforeEach(() => {
+      act(() => store.actions.setLook({ palette: harbor.id }));
+    });
+    const field = () => q<HTMLInputElement>("theme-name");
+
+    it("is kept when the field is left, and its row says Saved", () => {
+      type(field(), "Harbor Day");
+      leave(field());
+      expect(themeById(harbor.id)?.name).toBe("Harbor Day");
+      expect(markOf("theme-name").textContent).toBe("Saved");
+    });
+
+    it("is kept on Enter, which leaves the field", () => {
+      type(field(), "Quiet Harbor");
+      const enter = key(field(), "Enter");
+      expect(enter.defaultPrevented).toBe(false);
+      expect(themeById(harbor.id)?.name).toBe("Quiet Harbor");
+      expect(markOf("theme-name").textContent).toBe("Saved");
+    });
+
+    it("is put back on Esc when it was changed, and the Esc goes no further, so the window stays", () => {
+      type(field(), "Something else");
+      const esc = key(field(), "Escape");
+      expect(esc.defaultPrevented).toBe(true);
+      expect(field().value).toBe("Harbor Night");
+      leave(field());
+      expect(themeById(harbor.id)?.name).toBe("Harbor Night");
+    });
+
+    it("lets an Esc that has nothing to undo go on to the window, which closes", () => {
+      expect(key(field(), "Escape").defaultPrevented).toBe(false);
+    });
+
+    it("saves nothing, and says nothing, for a name left as it was or cleared (the old name comes back)", () => {
+      leave(field());
+      type(field(), "   ");
+      leave(field());
+      expect(field().value).toBe("Harbor Night");
+      expect(themeById(harbor.id)?.name).toBe("Harbor Night");
+      expect(markOf("theme-name").textContent).toBe("");
+      expect(whyOf("theme-name")).toBeNull();
+    });
+
+    it("says Couldn't save with the reason and puts the old name back when the library refuses the new one", () => {
+      library.refuse = true;
+      type(field(), "Harbor Day");
+      leave(field());
+      expect(field().value).toBe("Harbor Night");
+      expect(themeById(harbor.id)?.name).toBe("Harbor Night");
+      expect(whyOf("theme-name")?.textContent).toBe("Couldn’t save. it is not a theme file Manut AI can read (JSON, comments allowed).");
+      expect(markOf("theme-name").textContent).toBe("");
+      // the next try that goes through clears it
+      library.refuse = false;
+      type(field(), "Harbor Day");
+      leave(field());
+      expect(whyOf("theme-name")).toBeNull();
+      expect(themeById(harbor.id)?.name).toBe("Harbor Day");
+    });
+  });
+});

@@ -73,4 +73,8 @@ export const look = {
   "look.widthHint": "How wide the conversation runs",
   "look.narrow": "Narrow",
   "look.wide": "Wide",
+  // said to a screen reader once a theme is chosen (the flow: "The change is announced: 'Dark theme'")
+  "look.saidSystem": "System theme",
+  "look.saidLight": "Light theme",
+  "look.saidDark": "Dark theme",
 };

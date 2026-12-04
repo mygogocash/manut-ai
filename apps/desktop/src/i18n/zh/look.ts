@@ -75,4 +75,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.widthHint": "对话栏的宽度。",
   "look.narrow": "窄",
   "look.wide": "宽",
+  "look.saidSystem": "跟随系统的主题",
+  "look.saidLight": "浅色主题",
+  "look.saidDark": "深色主题",
 };

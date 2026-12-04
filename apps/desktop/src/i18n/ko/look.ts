@@ -75,4 +75,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.widthHint": "대화 열의 너비",
   "look.narrow": "좁게",
   "look.wide": "넓게",
+  "look.saidSystem": "시스템 테마",
+  "look.saidLight": "밝은 테마",
+  "look.saidDark": "어두운 테마",
 };

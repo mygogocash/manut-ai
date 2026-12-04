@@ -204,6 +204,60 @@ describe("Settings › Updates", () => {
     expect(q("update-channel-seg", host)).not.toBeNull();
   });
 
+  describe("the channel saves like every other row of Settings", () => {
+    const KEY = "manut.update.channel";
+    const ALPHA = "Alpha (early builds)";
+    const radio = (label: string) => [...host.querySelectorAll<HTMLElement>('[data-testid="update-channel-seg"] [role="radio"]')].find((r) => r.textContent === label)!;
+    /** What the channel's own row says about its saving. */
+    const mark = () => q("update-channel-seg", host)!.closest(".st-row")!.querySelector<HTMLElement>('[data-testid="row-save"]')!;
+    beforeEach(() => {
+      // a build holding the alpha key offers both channels
+      vi.stubGlobal("__manutAlphaKey", true);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("says Saved by its row when Stable is chosen again after Alpha, and the choice is kept", async () => {
+      localStorage.setItem(KEY, "nightly");
+      await open();
+      expect(radio(ALPHA).getAttribute("aria-checked")).toBe("true");
+      await click(radio("Stable"));
+      expect(radio("Stable").getAttribute("aria-checked")).toBe("true");
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(mark().textContent).toBe("Saved");
+    });
+
+    it("only asks when Alpha is chosen: nothing is kept and the row says nothing until the person says yes", async () => {
+      await open();
+      await click(radio(ALPHA));
+      expect(q("alpha-ask")).not.toBeNull();
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(mark().dataset.phase).toBe("idle");
+      expect(mark().textContent).toBe("");
+      // no keeps Stable, and the row is as quiet as it was
+      await click(q("alpha-ask-no"));
+      expect(q("alpha-ask")).toBeNull();
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(radio("Stable").getAttribute("aria-checked")).toBe("true");
+      expect(mark().textContent).toBe("");
+      // yes is the change: kept, shown as chosen, and Saved by the row
+      await click(radio(ALPHA));
+      await click(q("alpha-ask-yes"));
+      expect(q("alpha-ask")).toBeNull();
+      expect(localStorage.getItem(KEY)).toBe("nightly");
+      expect(radio(ALPHA).getAttribute("aria-checked")).toBe("true");
+      expect(mark().textContent).toBe("Saved");
+    });
+
+    it("says nothing, and asks nothing, when the channel already chosen is chosen again", async () => {
+      await open();
+      await click(radio("Stable"));
+      expect(q("alpha-ask")).toBeNull();
+      expect(mark().dataset.phase).toBe("idle");
+    });
+  });
+
   it("says the Mac App Store updates this edition, and offers nothing else: no status, no channel", async () => {
     (globalThis as { __manutAppStore?: unknown }).__manutAppStore = true;
     withHost({ check: async () => pending("1.8.0") });

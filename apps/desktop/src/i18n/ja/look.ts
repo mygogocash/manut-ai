@@ -75,4 +75,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.widthHint": "会話の列の幅",
   "look.narrow": "狭い",
   "look.wide": "広い",
+  "look.saidSystem": "システムのテーマ",
+  "look.saidLight": "ライトテーマ",
+  "look.saidDark": "ダークテーマ",
 };

@@ -8,21 +8,25 @@
 import { useRef, useState } from "react";
 import { useStore, BUBBLE_STYLES, CHAT_WIDTHS, type BubbleStyle, type ChatWidth, type TextSize, type Theme } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
-import { Modes } from "../ui/Modes";
+import { Modes } from "./window/controls";
 import { t, tx, type Key } from "../i18n";
 import { ratioText } from "../theme/colour";
 import { freeName, MAX_THEMES, newThemeId, putTheme, removeTheme, useThemes } from "../theme/library";
 import { BRAND_ID, cleanName, copyOf, editKind, fullColors, kindsOf, ROLE_TOKEN, ROLES, withColour, type Band, type Kind, type Role, type Shortfall, type UserTheme } from "../theme/themes";
 import { importVsCode, VSCODE_MAX_BYTES, type ImportRefusal } from "../theme/vscode";
-import { Row } from "./DevRow";
+import { SavedRow } from "./window/SavedRow";
+import { useRowSave } from "./window/rowSave";
 
 const BUBBLE_NAME: Record<BubbleStyle, Key> = { soft: "look.soft", solid: "look.solid", open: "look.open" };
 const BUBBLE_HINT: Record<BubbleStyle, Key> = { soft: "look.softHint", solid: "look.solidHint", open: "look.openHint" };
+// in the order the drawing has them: System, Light, Dark
 const THEMES: { value: Theme; label: Key }[] = [
   { value: "system", label: "look.system" },
-  { value: "dark", label: "look.dark" },
   { value: "light", label: "look.light" },
+  { value: "dark", label: "look.dark" },
 ];
+/** What a screen reader is told once a theme is chosen (the flow: "The change is announced: 'Dark theme'"). */
+const THEME_SAID: Record<Theme, Key> = { system: "look.saidSystem", light: "look.saidLight", dark: "look.saidDark" };
 const SIZES: { value: TextSize; label: Key }[] = [
   { value: "small", label: "look.small" },
   { value: "medium", label: "look.medium" },
@@ -91,6 +95,8 @@ export function Appearance() {
   const themes = useThemes();
   const picked = themes.find((th) => th.id === look.palette) ?? null;
   const [note, setNote] = useState<Note>(null);
+  // the theme just chosen, in words, for a screen reader: the segmented switch shows the change to the eye, and this says it to the ear
+  const [said, setSaid] = useState("");
   const file = useRef<HTMLInputElement>(null);
 
   /** Draw a theme (null: the brand's). A theme of one kind is drawn in it, so the app's Theme follows it there. */
@@ -148,10 +154,23 @@ export function Appearance() {
       </div>
 
       <div className="st-grp">
-        <Row title={t("look.theme")} hint={t("look.themeHint")}>
-          <Modes label={t("look.theme")} value={s.ui.theme} options={opts(THEMES)} onChange={(v) => s.setTheme(v as Theme)} testId="theme-seg" />
-        </Row>
-        <Row title={t("look.bubbles")} hint={t(BUBBLE_HINT[look.bubbles])} hintTestId="bubbles-hint">
+        <SavedRow title={t("look.theme")} hint={t("look.themeHint")}>
+          <Modes
+            label={t("look.theme")}
+            value={s.ui.theme}
+            options={opts(THEMES)}
+            onChange={(v) => {
+              s.setTheme(v as Theme);
+              setSaid(t(THEME_SAID[v as Theme]));
+            }}
+            testId="theme-seg"
+          />
+          {/* said once the theme is chosen: a polite live region that is already there, empty, so it is announced */}
+          <span className="k-vh" role="status" data-testid="theme-said">
+            {said}
+          </span>
+        </SavedRow>
+        <SavedRow title={t("look.bubbles")} hint={t(BUBBLE_HINT[look.bubbles])} hintTestId="bubbles-hint">
           <Modes
             label={t("look.bubbles")}
             value={look.bubbles}
@@ -159,8 +178,8 @@ export function Appearance() {
             onChange={(b) => s.setLook({ bubbles: b as BubbleStyle })}
             testId="bubbles-seg"
           />
-        </Row>
-        <Row title={t("look.size")} hint={t("look.sizeHint")}>
+        </SavedRow>
+        <SavedRow title={t("look.size")} hint={t("look.sizeHint")}>
           <Modes
             label={t("look.size")}
             value={look.text}
@@ -168,8 +187,8 @@ export function Appearance() {
             onChange={(v) => s.setLook({ text: v as TextSize })}
             testId="text-seg"
           />
-        </Row>
-        <Row title={t("look.width")} hint={t("look.widthHint")}>
+        </SavedRow>
+        <SavedRow title={t("look.width")} hint={t("look.widthHint")}>
           <Modes
             label={t("look.width")}
             value={look.width}
@@ -177,26 +196,17 @@ export function Appearance() {
             onChange={(v) => s.setLook({ width: v as ChatWidth })}
             testId="width-seg"
           />
-        </Row>
-        <Row title={t("look.colours")} hint={t(only === "dark" ? "look.onlyDark" : only === "light" ? "look.onlyLight" : "look.coloursHint")} hintTestId="colours-hint">
-          <select
-            className="dev-in"
+        </SavedRow>
+        <SavedRow title={t("look.colours")} hint={t(only === "dark" ? "look.onlyDark" : only === "light" ? "look.onlyLight" : "look.coloursHint")} hintTestId="colours-hint">
+          <ColoursSelect
             value={picked ? picked.id : BRAND_ID}
-            aria-label={t("look.colours")}
-            onChange={(e) => {
+            themes={themes}
+            onPick={(id) => {
               setNote(null);
-              show(themes.find((th) => th.id === e.currentTarget.value) ?? null);
+              show(themes.find((th) => th.id === id) ?? null);
             }}
-            data-testid="theme-pick"
-          >
-            <option value={BRAND_ID}>{t("look.brand")}</option>
-            {themes.map((th) => (
-              <option key={th.id} value={th.id}>
-                {th.name}
-              </option>
-            ))}
-          </select>
-        </Row>
+          />
+        </SavedRow>
         <div className="st-row ap-acts">
           {note ? (
             <span className={`ap-note${note.bad ? " bad" : ""}`} role={note.bad ? "alert" : "status"} data-testid="theme-note">
@@ -242,40 +252,71 @@ export function Appearance() {
   );
 }
 
+/** The colours' select: it reports its change to its row (window/rowSave.ts), so the row says "Saved". */
+function ColoursSelect({ value, themes, onPick }: { value: string; themes: readonly UserTheme[]; onPick: (id: string) => void }) {
+  const run = useRowSave();
+  return (
+    <select className="dev-in" value={value} aria-label={t("look.colours")} onChange={(e) => run(() => onPick(e.currentTarget.value))} data-testid="theme-pick">
+      <option value={BRAND_ID}>{t("look.brand")}</option>
+      {themes.map((th) => (
+        <option key={th.id} value={th.id}>
+          {th.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The name of the person's own theme. Like every text field of Settings it saves on Enter or when it is left, and its row says "Saved";
+ *  a name the library refuses (item 326: before, the field kept showing it) is "Couldn't save" with the reason, and the old name is
+ *  back in the field. The editor is drawn again for each theme (its key) and only this field renames it, so the field holds the name. */
+function ThemeNameField({ theme }: { theme: UserTheme }) {
+  const run = useRowSave();
+  const [name, setName] = useState(theme.name);
+  const rename = () => {
+    const next = cleanName(name);
+    if (!next || next === theme.name) return setName(theme.name);
+    setName(next);
+    run(
+      () => {
+        const r = putTheme({ ...theme, name: next });
+        if (!r.ok) throw new Error(refusalWords({ kind: r.why === "many" ? "many" : "parse" }));
+      },
+      () => setName(theme.name),
+    );
+  };
+  return (
+    <input
+      className="dev-in"
+      value={name}
+      maxLength={60}
+      aria-label={t("look.name")}
+      onChange={(e) => setName(e.currentTarget.value)}
+      onBlur={rename}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+        // A name that was changed takes the Esc to put the old one back; one that was not has nothing to undo, so the Esc goes
+        // on to the Settings window, which closes (item 326).
+        if (e.key === "Escape" && name !== theme.name) {
+          e.preventDefault();
+          setName(theme.name);
+        }
+      }}
+      data-testid="theme-name"
+    />
+  );
+}
+
 /** The person's own theme: its name, its six main colours for the kind being changed, and Delete. */
 function ThemeEditor({ theme, mode, onDeleted }: { theme: UserTheme; mode: Kind; onDeleted: () => void }) {
   const kind = editKind(theme, mode);
   const full = fullColors(kind, theme[kind] ?? {});
-  // the editor is drawn again for each theme (its key), and only this field renames it, so the field holds the name
-  const [name, setName] = useState(theme.name);
   const [asking, setAsking] = useState(false);
-  const rename = () => {
-    const next = cleanName(name);
-    if (next && next !== theme.name) putTheme({ ...theme, name: next });
-    setName(next || theme.name);
-  };
   return (
     <div className="ap-edit" data-testid="theme-editor" data-kind={kind}>
-      <Row title={t("look.name")} hint={kindsOf(theme).length > 1 ? t(kind === "dark" ? "look.editsDark" : "look.editsLight") : t("look.nameHint")}>
-        <input
-          className="dev-in"
-          value={name}
-          maxLength={60}
-          aria-label={t("look.name")}
-          onChange={(e) => setName(e.currentTarget.value)}
-          onBlur={rename}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
-            // A name that was changed takes the Esc to put the old one back; one that was not has nothing to undo, so the Esc goes
-            // on to the Settings window, which closes (item 326).
-            if (e.key === "Escape" && name !== theme.name) {
-              e.preventDefault();
-              setName(theme.name);
-            }
-          }}
-          data-testid="theme-name"
-        />
-      </Row>
+      <SavedRow title={t("look.name")} hint={kindsOf(theme).length > 1 ? t(kind === "dark" ? "look.editsDark" : "look.editsLight") : t("look.nameHint")}>
+        <ThemeNameField theme={theme} />
+      </SavedRow>
       {ROLES.map((role) => (
         <ColourRow key={role} theme={theme} kind={kind} role={role} value={full[ROLE_TOKEN[role]]} />
       ))}
