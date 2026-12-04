@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BUDDY, EXTRA, FACE_COLOURS, FACE_SIZES, HAIR, TEAM_LOOKS, faceBox, faceState, faceStateIn, lookIn, lookOf, teamLooks } from "./face";
+import { BUDDY, EXTRA, FACE_COLOURS, FACE_SIZES, HAIR, TEAM_LOOKS, faceBox, faceState, faceStateIn, lookIn, lookOf, shownId, teamLooks } from "./face";
 import type { MemberStatus } from "../pages/team";
 import type { AppState } from "../state/store";
 
@@ -55,6 +55,18 @@ describe("a member's face state", () => {
     expect(faceStateIn(stopped, "nam")).toBe("idle");
     const failed = { ...stopped, chats: { ...stopped.chats, nam: { items: [], turn: null, lastTurn: { id: "x", outcome: "error" } } } } as unknown as AppState;
     expect(faceStateIn(failed, "nam")).toBe("stuck");
+  });
+});
+
+describe("a member's id as a person reads it (item 320)", () => {
+  it("reads Manut's id, which is `buddy` on the wire, as manut, and leaves every other member's id as it is", () => {
+    expect(BUDDY).toBe("buddy");
+    expect(shownId(BUDDY)).toBe("manut");
+    expect(shownId("nam")).toBe("nam");
+    expect(shownId("kit")).toBe("kit");
+    expect(shownId("kami")).toBe("kami");
+    // only the whole id is Manut's: an id that merely holds the letters is not
+    expect(shownId("buddy-2")).toBe("buddy-2");
   });
 });
 

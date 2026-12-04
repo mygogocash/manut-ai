@@ -26,8 +26,15 @@ export function faceState(status: MemberStatus): FaceState | null {
   return STATE_OF[status];
 }
 
-/** The member who is Buddy: the lead, whom every runtime lists by this name (runtime/http/view.ts `TEAM`). */
+/** The id of the member who is Manut: the lead, whom every runtime lists by this id (runtime/http/view.ts `TEAM`). The id is an
+ *  identifier on the wire and in storage, so it stays `buddy` until item 320b renames identifiers; a person never reads it (`shownId`). */
 export const BUDDY = "buddy";
+
+/** A member's id as the profile line shows it to a person. Manut's own is read as `manut`, the one name, while the id itself stays
+ *  `buddy`; every other member's id is a word already, as `nam` and `kit` are. */
+export function shownId(id: string): string {
+  return id === BUDDY ? "manut" : id;
+}
 
 /** The kit's hair shapes (KitFaces, "Hair"), each a `d` for the face's `fh` path, word for word. */
 export const HAIR = {
