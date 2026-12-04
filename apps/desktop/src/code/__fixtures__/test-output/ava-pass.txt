@@ -1,0 +1,8 @@
+
+  - [skip] promptpay > handles a refund
+  ✔ promptpay > builds the payload
+  ✔ promptpay > locks the amount into the QR
+  ─
+
+  2 tests passed
+  1 test skipped

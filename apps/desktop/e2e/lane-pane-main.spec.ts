@@ -189,7 +189,8 @@ test("the window's first page is the lane's own chip, read from the lane's own f
   // lane B is the chat in view, with its pane on Files: that is what a read by the selected chat would reach
   await openSession(page, b);
   await page.getByTestId("lane-chip-files").click();
-  await expect(page.getByTestId("lane-files-list")).toContainText("src/main.ts");
+  // the tree (item 255) draws a folder and a file of the default pair, and a row's name is not its whole path
+  await expect(page.getByTestId("lane-files-list").locator('[data-path="src"], [data-path="new.txt"]')).toHaveCount(2);
   expect(await display(page, "open", a)).toEqual({ ok: true });
   await expect.poll(() => published(page)).toBeGreaterThan(0);
   const side = await ask(page, { kind: "pane-read", pane: "files", resourceId: "files", offset: 0 });

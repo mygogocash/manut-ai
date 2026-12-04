@@ -9,8 +9,12 @@
 // with Open in browser and Stop, its page in a frame that fills the view while it runs, and how it ended; under it the Sample
 // rows of the secrets Kit's changed code reads (PreviewSample.tsx).
 // Tests shows what the lane keeps of its tests (lane.ts): the last run that finished, as testRun.ts read it, with when it finished
-// and the command that ran it, whether a file changed since, and any run still in progress. The lane keeps none of a test's output
-// (it can print anything), so the board's sample output is not drawn: what is shown is the result that was read.
+// and the command that ran it, whether a file changed since, and any run still in progress. Under each failing test's name are the
+// lines in which the runner said what was wrong (its values as it printed them), and under a fold the end of what the run printed, as
+// the board's sample output draws it (item 250). A test can print anything, so both are what the lane kept after the app's one
+// masker hid any key in them and each line was cut (`keptOutput`), never the raw output. Whether the fold is open is the person's choice
+// and is kept by `LanePane`, as the Diff's folds are: a run that printed nothing has no fold to keep it, and the Tests view itself is not
+// drawn while Diff or Preview is up, so the next run that printed something draws the fold as it was left.
 // Put up for review and Merge are not here since item 167e: the lane's top bar holds its one button (LaneStep.tsx), as the canvas's Code
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
@@ -69,6 +73,10 @@ export interface LanePaneProps {
   preview: LanePreviewProps;
   /** What the lane keeps of its tests (lane.ts). */
   tests: LaneTests;
+  /** Whether the fold that holds the end of the last run's output is open, and what a press on it did. The choice is the person's and
+   *  outlives the fold, which a run that printed nothing does not draw (item 250), so it is not the fold's to keep; shut until chosen. */
+  outputOpen?: boolean;
+  onOutputOpen?: (open: boolean) => void;
   /** How a time (ms) is written; the time of day by default. */
   time?: (ms: number) => string;
   /** The Diff's scopes (All changes, Not committed, Commits) and the review that fills the last two (item 146): none where only the
@@ -103,7 +111,7 @@ function PreviewPane({ needs, asked, onAdd, preview }: Pick<LanePaneProps, "need
   );
 }
 
-function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => string }) {
+function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests; time: (ms: number) => string; outputOpen: boolean; onOutputOpen: (open: boolean) => void }) {
   const { running, last, stale } = tests;
   if (!last && running.length === 0) {
     return (
@@ -139,11 +147,30 @@ function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => st
           )}
           {last.names.length > 0 && (
             <ul className="lnames" data-testid="lane-tests-names">
-              {last.names.map((name) => (
-                <li key={name}>{name}</li>
-              ))}
+              {last.names.map((name, i) => {
+                // what the runner said was wrong under this test, as it printed it: nothing is worked out from the lines
+                const said = last.wrong?.find((w) => w.name === name);
+                return (
+                  <li key={`${i}:${name}`}>
+                    {name}
+                    {said && (
+                      <pre className="mono lp-lines lp-wrong" tabIndex={0} data-testid="lane-tests-wrong">
+                        {said.lines.join("\n")}
+                      </pre>
+                    )}
+                  </li>
+                );
+              })}
               {last.more > 0 && <li className="mut">{t("lane.moreNames", { n: last.more })}</li>}
             </ul>
+          )}
+          {last.output && (
+            <details className="lp-output" data-testid="lane-tests-output" open={outputOpen} onToggle={(e) => onOutputOpen(e.currentTarget.open)}>
+              <summary>{t("lane.pane.tests.output")}</summary>
+              <pre className="mono lp-lines lp-out" tabIndex={0} data-testid="lane-tests-output-text">
+                {last.output}
+              </pre>
+            </details>
           )}
           <div className="mut" data-testid="lane-tests-at">
             {t("lane.pane.tests.at", { time: time(last.at) })}
@@ -162,7 +189,7 @@ function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => st
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, running }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, running }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -179,7 +206,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
         {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
         {view === "files" && filePane}
-        {view === "tests" && <TestsPane tests={tests} time={time} />}
+        {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} />}
       </div>
     </aside>
   );
@@ -239,6 +266,9 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const prefs = useDiffPrefs();
   const viewed = useViewedDiffs(chatKey);
   const [folds, setFolds] = useState<DiffFolds>(OPEN_FILES);
+  // whether the Tests view's fold of the run's output is open: kept here, not by the view that draws it, which is not drawn while another
+  // view is up, and not by the fold, which is not drawn for a run that printed nothing
+  const [outputOpen, setOutputOpen] = useState(false);
   const read = useLaneReview(diffDir, mark, view === "diff" && scope !== "all" && folder !== null, undefined, since);
   // A line of the Diff opens its file only where git read it, whose paths are relative to one folder: the repository's top for the
   // developer's own folder (the shell says which), the lane's worktree for a lane. The chat's events name no such folder.
@@ -300,6 +330,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       onAdd={setAsked}
       preview={preview}
       tests={laneTests(laneOf(chatKey))}
+      outputOpen={outputOpen}
+      onOutputOpen={setOutputOpen}
       scopes={scopes}
       prefs={prefs}
       onPrefs={setDiffPrefs}
