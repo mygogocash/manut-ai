@@ -6,17 +6,19 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 37, waiting on another item 8, waiting on the owner 34, later 16, parked 4.
+In flight 5, ready to build 37, waiting on another item 8, waiting on the owner 34, later 16, parked 4.
 
-## In flight (3)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
+| 111f | `` | An opt-in Alpha channel (the owner, 4 Dec 2026: "offer users to use alpha version as well ... as opt-in"): Settings > General > Updates offers Stable and "Alpha (early ... | Opus |
 | 234b | `` | The asking rules' remaining holes, second slice (item 234's first slice put the everyday reads on option allow-lists; docs/decisions/234-ask-holes.md): a push read by ... | Opus |
 | 235 | `fix/workflow-holes` | Workflows' two safety holes (`docs/code-editor.md:3304-3306`): the workflow allowance kept where only the app writes it (the shell's own file or the keychain), not in ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
+| 299 | `chore/ci-runner` | CI on Blacksmith (the owner, 4 Dec 2026): `ci.yml`'s Linux jobs run on the repository variable `CI_LINUX_RUNNER`, falling back to `ubuntu-latest`; the owner installs ... | Opus |
 
 ## Ready to build (37)
 
