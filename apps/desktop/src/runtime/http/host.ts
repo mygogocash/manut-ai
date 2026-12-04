@@ -261,7 +261,7 @@ const scheduleSig = (s: ShopSnapshot) =>
 const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.status, b.running, b.paused ?? false]));
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["team.pause", "team.resume", "routine.create", "routine.pause", "routine.resume", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume"]);
+const TEAM_CHANGES = new Set(["team.pause", "team.resume", "routine.create", "routine.pause", "routine.resume", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is: a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1297,12 +1297,28 @@ export class HttpHost {
     return { routine: routineId };
   }
 
-  /** The Automations page pausing or resuming a row: one of the team's routines goes the same way as from Customize, for the shop
-   *  viewed. A schedule of the shop's own is not the owner's to change from a session (the API answers it 401), so it is not yet. */
-  private async switchAutomation(p: { bot?: unknown; job?: unknown }, on: boolean): Promise<{ job: string }> {
+  /** The routine an Automations row stands for, at the shop viewed: the row's `job` is the routine's id and its `bot` the routine's
+   *  member. A row that is none (a schedule of the shop's own, which the API refuses a session on purpose, since a schedule that
+   *  fires mints work) is not the owner's to change here, and the page is told why in words, never the generic "not yet". */
+  private routineOfRow(p: { bot?: unknown; job?: unknown }): TeamRoutine {
     const routine = this.snapshot?.routines?.find((r) => r.id === p.job && r.member === p.bot);
-    if (!routine) return notYet();
+    if (!routine) throw new OpError("not_yet", t("rt.notRoutine"));
+    return routine;
+  }
+
+  /** The Automations page pausing or resuming a row: one of the team's routines goes the same way as from Customize, for the shop
+   *  viewed. */
+  private async switchAutomation(p: { bot?: unknown; job?: unknown }, on: boolean): Promise<{ job: string }> {
+    const routine = this.routineOfRow(p);
     await this.switchRoutine(this.snapshot?.viewing, routine.id, on);
+    return { job: routine.id };
+  }
+
+  /** The Automations page's Delete (item 238c): finds the row's routine as `switchAutomation` does and goes through `removeRoutine`,
+   *  so both pages take the one path and the one approval (238b). Without the settled yes its question holds, nothing is sent. */
+  private async removeAutomation(p: OpMap["automations.remove"]["params"]): Promise<{ job: string }> {
+    const routine = this.routineOfRow(p);
+    await this.removeRoutine({ shop: this.snapshot?.viewing ?? null, routine: routine.id, approval: p.approval });
     return { job: routine.id };
   }
 
@@ -1600,7 +1616,7 @@ export class HttpHost {
       "automations.add": notYet,
       "automations.pause": (p) => this.switchAutomation(p, false),
       "automations.resume": (p) => this.switchAutomation(p, true),
-      "automations.remove": notYet,
+      "automations.remove": (p) => this.removeAutomation(p),
       "plugins.inspect": notYet,
       "plugins.install": notYet,
       "plugins.toggle": notYet,

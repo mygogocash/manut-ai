@@ -158,7 +158,12 @@ and faces, and Buddy's model, are settings an owner may never touch.
   kind in `removal-approval.ts` and the workerd tests in `apps/api/test/routine-removal.test.ts`. The desktop half is the
   `routine.removal` and `routine.removalDecision` ops beside `routine.remove`, which now takes the settled yes, on the connected
   runtime (`src/runtime/http/host.ts`) and in Practice (`src/runtime/mock/host.ts`), driven from Customize's Remove question by
-  the shared `RemovalIntent`. The Automations page's Delete (238c) is not built: `automations.remove` still answers "not yet".
+  the shared `RemovalIntent`. 
+- **Built (item 238c, 4 Dec 2026): the Automations page on Connected.** `automations.remove` finds the row's routine
+  (`routineOfRow`) and goes through `removeRoutine` with the `approval` its Delete question settled (`src/pages/automationRemoval.ts`,
+  `Automations.tsx`); a row that is no routine (a schedule of the shop's own) is refused in words for pause, resume and remove
+  (`rt.notRoutine`). New draws Customize's `RoutineFormView` and sends `routine.create`; `automations.add` still answers `not_yet`.
+  The "Watch a channel" form is unchanged and still sends `automations.add`. Decisions: `docs/decisions/238c-automations-connected.md`.
 
 ### 3. Attach a file (`chat.attach`)
 

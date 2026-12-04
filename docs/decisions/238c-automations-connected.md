@@ -1,0 +1,10 @@
+# Item 238c: the Automations page on Connected
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 4 Dec 2026 | A schedule that is no routine is refused in its own words (`rt.notRoutine`) for pause, resume and remove, not the generic "not yet" | The owner sees why the row cannot change: the API refuses a session a schedule of the shop's own on purpose, so waiting for a later version would mislead | Claude | `routineOfRow` in `src/runtime/http/host.ts` |
+| 4 Dec 2026 | `automations.remove` takes an optional `approval` and goes through `removeRoutine`, so the page has no second way round the 238b approval; without the settled yes nothing is sent | One path and one ask for both pages, as the design (docs/connected-writes.md, 2) says | Claude | `removeAutomation` in the host and `approval?` in `lib/protocol.ts` |
+| 4 Dec 2026 | The Delete question opens its ask when it opens (`removalAsk`, `src/pages/automationRemoval.ts`); Keep, Escape, another row, New or leaving the page settle no | Same `RemovalIntent` rules as Customize's Remove, so a press settles once and a retry reuses the same yes | Claude | `askRemoval` and `dropAsk` in `src/pages/Automations.tsx` |
+| 4 Dec 2026 | The page picks Connected's behaviour with `runtimeKind() === "http"`, and Hermes' own flow stays as it was elsewhere | `can("automations")` is true for Hermes too, and its bots take `cron.manage` as before | Claude | `connected` in `Automations.tsx` |
+| 4 Dec 2026 | New on Connected draws Customize's `RoutineFormView` (now exported) inside a `.brain` wrapper for its styles, and sends `routine.create` through `routineDo`; `automations.add` stays `not_yet` for Hermes' shape | Hermes' form (member, prompt, delivery) fits no routine; reusing the form keeps the package's checks | Claude | `NewRoutineForm` in `Automations.tsx` |
+| 4 Dec 2026 | The "Watch a channel" button is left as it was on Connected | Its form also sends `automations.add`, which still answers not yet; hiding it is a separate call for the owner | Claude | Hide `watch-new` when `connected` |

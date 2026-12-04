@@ -2,11 +2,16 @@
 // panel for the one picked, and the "say it in words" box that hands a request to a bot's chat. The only changes
 // this page makes itself go through the bot's own `cron.manage` (add, pause, resume, remove); Run now and Edit are
 // chat messages, because cron.manage has neither (BOUNDARY rule 24).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Automation, Bot } from "../lib/protocol";
 import { helpedShop, ownersWords } from "../lib/shops";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
+import { runtimeKind } from "../runtime";
+import { RemovalIntent } from "../runtime/removalIntent";
+import { removalAsk } from "./automationRemoval";
+import { RoutineFormView } from "./CustomizePage";
+import { FORM_START, formProblem, ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction } from "./routines";
 import { RunOnce } from "./RunOnce";
 import { holdImeEnter } from "../lib/ime";
 import { Avatar, PlusIcon, SourceIcon } from "../ui";
@@ -67,6 +72,10 @@ export function AutomationsPage() {
   const [adding, setAdding] = useState(false);
   const [addingWatch, setAddingWatch] = useState(false);
   const askRef = useRef<HTMLInputElement>(null);
+  // On Connected a row is one of the team's routines (item 238c): New draws Customize's routine form, and Delete goes through the
+  // shared removal approval its question opens, as Customize's Remove does (item 238b).
+  const connected = runtimeKind() === "http";
+  const removal = useRef<{ key: string; intent: RemovalIntent } | null>(null);
 
   const bot = bots.find((b) => b.name === askBot) ?? bots.find((b) => b.name === s.selectedBot) ?? bots[0];
   const shown = filter ? list.filter((a) => a.bot === filter) : list;
@@ -85,6 +94,23 @@ export function AutomationsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Settles the open Delete question no (Keep, Escape, another row, New, or leaving the page), as Customize's Remove does. */
+  const dropAsk = () => {
+    const held = removal.current;
+    removal.current = null;
+    if (held) void held.intent.cancel().catch(() => undefined);
+  };
+  useEffect(() => dropAsk, []);
+  useEffect(() => {
+    if (removal.current && removal.current.key !== s.ui.automation) dropAsk();
+  }, [s.ui.automation]);
+  /** Opening the question opens its exact ask: the routine's id and the name the owner saw. */
+  const askRemoval = (a: Automation) => {
+    if (!connected) return;
+    dropAsk();
+    removal.current = { key: keyOf(a), intent: removalAsk(s, a.id, a.name) };
+  };
+
   const send = () => {
     if (!bot || !text.trim()) return;
     const msg = text.trim();
@@ -96,7 +122,15 @@ export function AutomationsPage() {
     setErr(null);
     setBusy(keyOf(a));
     try {
-      await s.automationDo(a.bot, a.id, action);
+      if (connected && action === "remove") {
+        const held = removal.current;
+        if (held?.key !== keyOf(a)) throw new Error(t("rt.change.refused"));
+        // The destructive press settles yes, then consumes it. A refusal keeps the question open with the same yes, so a retry
+        // never asks the owner again.
+        const approval = await held.intent.approve();
+        await s.automationDo(a.bot, a.id, action, approval.id);
+        if (removal.current === held) removal.current = null;
+      } else await s.automationDo(a.bot, a.id, action);
       if (action === "remove" && s.ui.automation === keyOf(a)) s.openAutomations(null);
     } catch (e) {
       setErr(errorLine(e, nameOf(a.bot)));
@@ -198,6 +232,7 @@ export function AutomationsPage() {
               className="pg-btn"
               onClick={() => {
                 setAddingWatch(false);
+                if (connected && !adding) s.openAutomations(null);
                 setAdding((v) => !v);
               }}
               aria-expanded={adding}
@@ -212,7 +247,7 @@ export function AutomationsPage() {
               {err}
             </p>
           )}
-          {adding && <NewForm bots={bots} initial={bot?.name} onDone={() => setAdding(false)} />}
+          {adding && (connected ? <NewRoutineForm onDone={() => setAdding(false)} /> : <NewForm bots={bots} initial={bot?.name} onDone={() => setAdding(false)} />)}
           {addingWatch && <NewWatchForm bots={bots} initial={bot?.name} onDone={() => setAddingWatch(false)} />}
           {shown.length === 0 ? (
             <div className="pg-empty" data-testid="auto-empty">
@@ -252,6 +287,8 @@ export function AutomationsPage() {
               });
             }}
             onAct={(action) => void act(sel, action)}
+            onAsk={() => askRemoval(sel)}
+            onKeep={dropAsk}
           />
         )}
       </div>
@@ -323,6 +360,8 @@ function Detail({
   onRun,
   onEdit,
   onAct,
+  onAsk,
+  onKeep,
 }: {
   a: Automation;
   bots: Bot[];
@@ -331,6 +370,9 @@ function Detail({
   onRun: () => void;
   onEdit: () => void;
   onAct: (action: "pause" | "resume" | "remove") => void;
+  /** the Delete question opened, and the answer that keeps the job */
+  onAsk: () => void;
+  onKeep: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   useEffect(() => setConfirm(false), [a.id]);
@@ -389,13 +431,31 @@ function Detail({
         {a.last_error && st === "failed" && !w && <div className="au-errline">{t("auto.lastError", { error: a.last_error })}</div>}
       </div>
       {confirm ? (
-        <div className="pg-confirm" role="alertdialog" data-testid="auto-confirm">
+        <div
+          className="pg-confirm"
+          role="alertdialog"
+          data-testid="auto-confirm"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            setConfirm(false);
+            onKeep();
+          }}
+        >
           <span>{t("auto.confirmDelete", { name: a.name, bot: botName })}</span>
           <div className="pg-btns">
             <button type="button" className="pg-btn danger-fill" disabled={busy} onClick={() => onAct("remove")} data-testid="auto-confirm-delete">
               {t("auto.delete")}
             </button>
-            <button type="button" className="pg-btn" onClick={() => setConfirm(false)}>
+            <button
+              type="button"
+              className="pg-btn"
+              onClick={() => {
+                setConfirm(false);
+                onKeep();
+              }}
+              data-testid="auto-confirm-keep"
+            >
               {t("page.cancel")}
             </button>
           </div>
@@ -408,7 +468,11 @@ function Detail({
           <button type="button" className="pg-btn" disabled={busy} onClick={() => onAct(a.paused ? "resume" : "pause")} data-testid="auto-pause">
             {a.paused ? t("auto.resume") : t("auto.pause")}
           </button>
-          <button type="button" className="pg-btn danger" onClick={() => setConfirm(true)} data-testid="auto-delete">
+          <button type="button" className="pg-btn danger" onClick={() => {
+              setConfirm(true);
+              onAsk();
+            }}
+            data-testid="auto-delete">
             {t("auto.delete")}
           </button>
           {/* outside the schedule, so quiet and one step more: never the button that asks to be pressed */}
@@ -417,6 +481,45 @@ function Detail({
       )}
       <p className="au-note" data-testid="auto-note">{t(w ? "watch.note" : "auto.note", { bot: botName, name: a.name })}</p>
     </aside>
+  );
+}
+
+/** "+ New" on Connected (item 238c): Customize's routine form, which sends `routine.create`. The shop's schedules are routines, and Hermes'
+ *  shape (a member, a prompt, where to deliver) fits none of them, so the page never sends `automations.add` there. */
+function NewRoutineForm({ onDone }: { onDone: () => void }) {
+  const s = useStore();
+  const [ui, dispatch] = useReducer(routinesReduce, ROUTINES_START, (start) => routinesReduce(start, { type: "open" }));
+  const add = async () => {
+    const form = ui.form;
+    if (!form || ui.saving) return;
+    // The package says whether this is a routine before anything is sent; the runtime says it again.
+    const problem = formProblem(form);
+    if (problem) return dispatch({ type: "problem", reason: problem });
+    dispatch({ type: "begin", what: "save" });
+    try {
+      const { shop } = await s.routineList();
+      const step = await routineDo(routineCallsFor(s, shop), [], { what: "save", form });
+      dispatch(step.action);
+      // Whether it was made or the answer was lost, the list is read again, so the page shows what the API holds.
+      if (step.action.type === "done" || step.reread) await s.loadAutomations();
+      if (step.action.type === "done") onDone();
+    } catch (e) {
+      dispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
+    }
+  };
+  const route = (a: RoutinesAction) => (a.type === "close" ? !ui.saving && onDone() : dispatch(a));
+  return (
+    <div className="brain au-routine-form">
+      <RoutineFormView
+        p={{ state: { kind: "ready", value: [] }, ui, nowMs: Date.now(), dispatch: route, onAdd: () => void add(), onSwitch: () => undefined, onRemove: () => undefined }}
+        f={ui.form ?? FORM_START}
+      />
+      {ui.error && (
+        <p className="pg-err" role="alert" data-testid="routine-new-error">
+          {ui.error}
+        </p>
+      )}
+    </div>
   );
 }
 

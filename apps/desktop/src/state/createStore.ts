@@ -186,7 +186,7 @@ export interface Actions {
   sendTo(bot: string, text: string): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
-  automationDo(bot: string, job: string, action: "pause" | "resume" | "remove"): Promise<void>;
+  automationDo(bot: string, job: string, action: "pause" | "resume" | "remove", approval?: string): Promise<void>;
   addAutomation(p: OpMap["automations.add"]["params"]): Promise<{ job: string; name: string }>;
   /** Plugins: reads and the bot's own `plugins.manage` (the page keeps its own copy). */
   pluginsList(bot: string): Promise<PluginRow[]>;
@@ -1276,8 +1276,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
       await sendIn(bot, text, undefined, false);
     },
-    async automationDo(bot, job, action) {
-      await bridge.request(`automations.${action}` as "automations.pause", { bot, job });
+    async automationDo(bot, job, action, approval) {
+      await bridge.request(`automations.${action}` as "automations.remove", approval ? { bot, job, approval } : { bot, job });
       await loadAutomations();
     },
     async addAutomation(p) {
