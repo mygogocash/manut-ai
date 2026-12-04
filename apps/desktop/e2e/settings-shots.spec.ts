@@ -58,6 +58,20 @@ for (const theme of THEMES) {
   });
 }
 
+for (const theme of THEMES) {
+  test(`a row that was just changed says Saved by itself (${theme})`, async ({ page }) => {
+    test.skip(!SHOTS, "SETTINGS_SHOTS=<dir> keeps the pictures");
+    await keepTheme(page, theme);
+    await page.goto("/");
+    await chatOpen(page);
+    await page.getByTestId("nav-settings").click();
+    await page.getByTestId("settings-nav-appearance").click();
+    await page.getByTestId("bubbles-seg").getByRole("radio", { name: "Solid" }).click();
+    // the mark stays for two seconds, longer than the picture takes
+    await shot(page, `saved-${theme}`);
+  });
+}
+
 test("a narrow app: the list stacks above the page (light and dark)", async ({ page }) => {
   test.skip(!SHOTS, "SETTINGS_SHOTS=<dir> keeps the pictures");
   for (const theme of THEMES) {
