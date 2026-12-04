@@ -2,7 +2,7 @@ You are a Claude helper (Opus) building plan item 325 of Manut AI: The canvas be
 
 Branch `feat/redesign-canvas`, made from `alpha`, in a worktree of your own. If you were not handed one, make it: `git -C ~/Developer/manut-ai fetch -q origin && git -C ~/Developer/manut-ai worktree add ~/.t3/worktrees/manut-ai/cc-item325-redesign-canvas -b feat/redesign-canvas origin/alpha`, then `pnpm install --frozen-lockfile --prefer-offline` there. Run every command from your worktree; never run git in another folder, and never touch another worktree.
 
-Depends on: 324. Row 325 in `docs/plan.md` and issue #453 are yours.
+Depends on: 324, and items 238f and 238g (Stop and Do it again; if they are not in alpha when you start, stop and report instead of building a second copy). Row 325 in `docs/plan.md` and issue #453 are yours.
 
 ## The spec
 

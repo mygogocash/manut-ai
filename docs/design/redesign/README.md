@@ -55,11 +55,31 @@ A section's id is in the page's own table of contents (`grep -o 'id="[^"]*"' doc
 - **Every state is part of the screen**: an item is not done while a screen it owns has no empty, loading, error or
   offline state from its flow.
 
+## Corrections (these win over the flows)
+
+The review of this folder found places where two flows disagree. Until the pages are redrawn, these rulings are the
+spec, and each takes the safer reading:
+
+- **Offline approvals.** A cached card can be answered offline and the answer queues, except a payment and a delete:
+  those are never queued. Offline, their button is disabled with the reason "You are offline. Paying and deleting
+  need a connection." (This overrides the general offline rule in `flows/approvals.md`.)
+- **A message over 20,000 characters.** "Attach as file" turns the text into a text file, and the 20,000 limit does
+  not apply to a file made this way (the usual file size limit does). The other way forward is to shorten it.
+- **Stop while a send is in flight.** A send the person already approved finishes; Stop cancels everything after it.
+  The status says what happened: "Stopped. Nothing was sent." only when nothing was, otherwise "Stopped. 1 message was
+  already sent." with the sent item still shown.
+- **The microphone** always turns speech into text in the box and leaves it unsent, on the phone as on the desktop.
+  There is no voice message.
+- **Approving from a link.** Who may approve follows the permission, not ownership: a helper with "Answer approvals"
+  signs in as themself and can approve a send or a post. Payments and deletes stay with the owner.
+- **Danger buttons.** White text on `--aui-red` is about 3.9 to 1. The filled danger button uses a darker red that
+  reaches 4.5 to 1 (item 321 picks it and tests it); `--aui-red` stays for dots and outlines.
+
 ## The order
 
 | Wave | Items | Starts when |
 | --- | --- | --- |
 | 1 | 320 words, 321 tokens and controls, 322 faces, 323 sidebar, 331 web link pages, 332 operator console | now |
-| 2 | 324 chat (after 323), 326 Settings (after 321), 327 team (after 322 and 323), 328 Code (after 323), 330 phone (after 322) | its base merges |
-| 3 | 325 canvas (after 324), 329 first run (after 324) | its base merges |
+| 2 | 324 chat (after 321 and 323; it also moves the sidebar onto 321's controls if 323 merged first), 326 Settings (after 321), 327 team (after 322 and 323), 328 Code (after 323), 330 phone (after 322) | its base merges |
+| 3 | 325 canvas (after 324, 238f and 238g), 329 first run (after 324) | its base merges |
 | Later | 333 Manut's update feed, 334 the Thai dictionary after the owner's read | the owner says |

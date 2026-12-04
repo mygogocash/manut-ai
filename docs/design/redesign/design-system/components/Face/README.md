@@ -2,7 +2,7 @@
 
 A member of the Manut family: the brand logo itself, in the member's own colours, with one thing it wears for its job.
 
-Draw it with `ManutUI.fam()` (or `ManutUI.paint()` on any element with `data-m` and `data-s`). It is the logo's exact silhouette, frame, 115.2 corner and 28-unit round stroke, with details cut out in the ground colour, as the logo cuts out its tick.
+Draw it with `ManutUI.fam()` (or `ManutUI.paint(root)`, which fills every element with `data-m` and `data-s` inside `root`; it does not paint `root` itself, so pass the parent of a face you just added). It is the logo's exact silhouette, frame, 115.2 corner and 28-unit round stroke, with details cut out in the ground colour, as the logo cuts out its tick.
 
 **States** (`data-s`), under the motion rules:
 

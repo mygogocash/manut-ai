@@ -1,8 +1,10 @@
 # Generates the flow-spec pages from the area data files. Each feature is a dict; see F() for the fields.
 import html, json, os, re, importlib.util, sys
-sys.path.insert(0,'/tmp/claude-0/flows')
-OUT='/mnt/project-files/ux/flows/'
-URLS=json.load(open('/tmp/claude-0/flows/urls.json')) if os.path.exists('/tmp/claude-0/flows/urls.json') else {}
+HERE=os.path.dirname(os.path.abspath(__file__))
+# Pages are written beside this folder (docs/design/redesign/flows), or to FLOWS_OUT when it is set.
+OUT=os.path.join(os.environ.get("FLOWS_OUT",os.path.dirname(HERE)),"")
+sys.path.insert(0,HERE)
+URLS=json.load(open(os.path.join(HERE,'urls.json'))) if os.path.exists(os.path.join(HERE,'urls.json')) else {}
 P='https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr'; C='https://claude.ai/artifact/PJTTnvjCs8UyQq9AApE2qr'
 FIRST='https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv'; DS='https://claude.ai/artifact/HhsqzZB5VLyzJpXABa2jD4'
 PAGES=[('index','Flow specs','All features, end to end'),('states','States and controls','Every control and every state pattern'),
@@ -20,8 +22,8 @@ def md(s):
     s=re.sub(r'\b(P\d+[a-c]?)\b',lambda m:f'<a href="{P}">{m.group(1)}</a>',s)
     s=re.sub(r'\b(C\d+)\b',lambda m:f'<a href="{C}#{m.group(1)}">{m.group(1)}</a>',s)
     return s
-CSS=open('/tmp/claude-0/flows/style.css').read()
-JS=open('/tmp/claude-0/flows/faces.js').read()
+CSS=open(os.path.join(HERE,'style.css')).read()
+JS=open(os.path.join(HERE,'faces.js')).read()
 def page(key,title,sub,body,toc=''):
     nav=''.join(f'<a href="{url(k)}"{" class=on" if k==key else ""}>{t}</a>' for k,t,_ in PAGES)
     tt={'index':'Manut flow specs'}.get(key,{'states':'Manut states and controls','words':'Manut Thai word list'}.get(key,[x for x in PAGES if x[0]==key][0][1]+' flows'))
@@ -58,7 +60,7 @@ def feature(f):
     h.append(f'<div><h4>Keyboard and screen reader</h4><p>{md(f["kb"])}</p><h4>Desktop and phone</h4><p>{md(f["resp"])}</p></div></div></article>')
     return ''.join(h)
 def load(name):
-    spec=importlib.util.spec_from_file_location(name,f'/tmp/claude-0/flows/{name}.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
+    spec=importlib.util.spec_from_file_location(name,os.path.join(HERE,f'{name}.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 def area(key):
     m=load(key); fs=m.FEATURES
     toc='<nav class="toc">'+''.join(f'<a href="#{f["id"]}">{e(f["title"])}</a>' for f in fs)+'</nav>'

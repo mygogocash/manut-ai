@@ -1,15 +1,19 @@
 // Screenshots one section of a design page, so a helper can look at the drawing it is building.
 // Usage: node docs/design/redesign/shot.mjs <page under docs/design/redesign> <section id, or - for the whole page> <out.png> [dark]
-import { chromium } from "playwright";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
+
+// Playwright is a dependency of apps/desktop (and apps/web), not of the repository root, and pnpm keeps it out of the
+// root's node_modules. So it is resolved from apps/desktop, where `pnpm install` put it.
+const here = path.dirname(fileURLToPath(import.meta.url));
+const { chromium } = createRequire(path.join(here, "../../../apps/desktop/package.json"))("@playwright/test");
 
 const [page, id = "-", out = "/tmp/design.png", scheme = "light"] = process.argv.slice(2);
 if (!page) {
   console.error("usage: shot.mjs <page> <section id or -> <out.png> [dark]");
   process.exit(1);
 }
-const here = path.dirname(fileURLToPath(import.meta.url));
 const browser = await chromium.launch();
 const tab = await browser.newPage({ viewport: { width: 1280, height: 1000 }, colorScheme: scheme === "dark" ? "dark" : "light" });
 await tab.goto(pathToFileURL(path.join(here, page)).href);
