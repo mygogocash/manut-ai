@@ -15,6 +15,7 @@
 /// - `POST /sign-ins` `{ site, origins, username, password, members }`: a new sign-in.
 /// - `POST /sign-ins/password` `{ signInId, password }`: a new password, which also mends a broken sign-in.
 /// - `POST /sign-ins/members` `{ signInId, members }`: who may use it from now on, and nothing else changed.
+/// - `POST /sign-ins/rename` `{ signInId, site }`: the name people use for it, and nothing else changed.
 /// - `POST /sign-ins/change` `{ signInId, origins, username, password }`: its account and its addresses, with its password
 ///   typed again (`password` a string), or only addresses taken away (`password` null). See `changeSignIn`.
 /// - `POST /sign-ins/broken` `{ signInId, member }`: a member named on it reports that the site refused the password.
@@ -347,6 +348,8 @@ export async function signInVaultRoute(
       return replacePassword(storage, vaultKeys, tenant, body);
     case "POST /sign-ins/members":
       return changeMembers(storage, tenant, body);
+    case "POST /sign-ins/rename":
+      return renameSignIn(storage, tenant, body);
     case "POST /sign-ins/change":
       return changeSignIn(storage, vaultKeys, tenant, body);
     case "POST /sign-ins/broken":
@@ -708,6 +711,19 @@ async function changeMembers(storage: DurableObjectStorage, tenant: string, body
   const changed: SignInRecord = { ...record, members };
   await storage.put(keys.signIn(record.id), changed);
   return json({ signIn: viewOf(changed) });
+}
+
+/// A new name for a sign-in's site, as people write one (`siteOf`). The name is a label for the owner and the team: grants,
+/// redeems and steps are decided by the record's id, addresses, account and members, so nothing else about it changes, not
+/// its password, whether it works, or when it was last used, and a rename can send a password nowhere new.
+async function renameSignIn(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>): Promise<Response> {
+  const site = siteOf(body.site);
+  if (site === null) return json({ error: "invalid_site" }, 400);
+  const record = await liveSignIn(storage, tenant, body.signInId);
+  if (!record) return json(NOT_FOUND, 404);
+  const renamed: SignInRecord = { ...record, site };
+  await storage.put(keys.signIn(record.id), renamed);
+  return json({ signIn: viewOf(renamed) });
 }
 
 /// A sign-in's account and its addresses from now on (docs/browser-control.md, "Changing a sign-in"). The danger is a

@@ -14,11 +14,14 @@ import { getHost } from "../sessions/host";
 import { useSessions } from "../sessions/sessions";
 import { keptLanesChanged, useKeptLanesVersion } from "./laneStore";
 import { cleanupDue, lastCleanup, markCleanup, worktreeSettings } from "../lib/worktrees";
-import type { KeptLane, LaneRemoveAsk } from "./laneBranch";
+import type { KeptLane, LaneRemoveAsk, LaneRemoved } from "./laneBranch";
 import { openNewSessionMenu } from "../sessions/newMenu";
 
 /** How often the kept folders are read again while the page stays open: what is in a folder changes only by hand. */
 const KEPT_POLL_MS = 60_000;
+
+/** How many unread folders are asked for at once (see `extra` in `KeptLanes`). */
+const STATUS_BATCH = 5;
 
 /** The Remove panel of one kept folder: the numbers the person sees (read again when the shell said they changed), whether
  *  the branch goes too, a press on its way, and what went wrong. */
@@ -51,6 +54,22 @@ export interface KeptLanesProps {
   onBranch: (on: boolean) => void;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Several in one go (item 256): the folders ticked, and the batch panel once Remove is pressed on them. Absent: no ticks. */
+  picked?: ReadonlySet<string>;
+  onPick?: (lane: KeptLane, on: boolean) => void;
+  batch?: KeptBatch | null;
+  onBatch?: () => void;
+  onBatchConfirm?: () => void;
+  onBatchCancel?: () => void;
+}
+
+/** The panel for several folders at once: the files that go with them, a press on its way, and what was left when it ended. */
+export interface KeptBatch {
+  /** The folders asked about, in the order the page lists them, each with the changed files the person saw counted. */
+  asks: { worktree: string; branch: string; changed: number }[];
+  busy: boolean;
+  /** After the press: how many went and how many stayed (changed since, or git refused). */
+  done: { removed: number; left: number } | null;
 }
 
 /** A folder as the developer reads it: `~` for the home folder. */
@@ -88,8 +107,83 @@ function cleanLine(k: KeptLane, why: string | undefined): string | null {
   return null;
 }
 
+/** One folder's Remove panel: the numbers the person sees and the press that is the yes to exactly them. Used under a kept folder's
+ *  row and under a listed lane's own row (LaneFolderRemove.tsx), so both ask in the same words and send the same ask. */
+export function RemovePanel({ k, open, home, onBranch, onConfirm, onCancel }: { k: KeptLane; open: KeptOpen; home: string | null; onBranch: (on: boolean) => void; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div className="banner warn kept-confirm" role="group" aria-label={t("lane.kept.confirm", { branch: k.branch })} data-testid="kept-confirm">
+      <p>{t("lane.kept.confirm", { branch: k.branch })}</p>
+      <p className="mono mut">{tilde(k.worktree, home)}</p>
+      {open.changed > 0 && (
+        <p data-testid="kept-lose">{open.changed === 1 ? t("lane.kept.loseOne") : t("lane.kept.loseMany", { n: open.changed })}</p>
+      )}
+      {!!k.ignored?.length && <p data-testid="kept-lose-ignored">{t("lane.kept.loseIgnored", { files: fewFiles(k.ignored) })}</p>}
+      <label className="kept-tick">
+        <input type="checkbox" checked={open.branch} onChange={(e) => onBranch(e.currentTarget.checked)} data-testid="kept-branch" />{" "}
+        {t("lane.kept.branchToo", { branch: k.branch })}
+      </label>
+      <p className={open.branch && open.ahead !== 0 ? "" : "mut"} data-testid="kept-ahead">
+        {open.branch ? aheadLine(open.ahead, k.base) : t("lane.kept.branchStays")}
+      </p>
+      {open.why === "changed" && (
+        <p role="alert" data-testid="kept-changed">
+          {t("lane.kept.changedSince")}
+        </p>
+      )}
+      {open.why === "failed" && (
+        <p role="alert" data-testid="kept-failed">
+          {t("lane.kept.failed", { error: open.error ?? "" })}
+        </p>
+      )}
+      <div className="chips">
+        <button type="button" className="btn dark" disabled={open.busy} onClick={onConfirm} data-testid="kept-confirm-remove">
+          {t("lane.kept.doRemove")}
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          {t("lane.kept.cancel")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Several folders at once: one panel with the total of changed files that go with them, and the branches staying. The press is
+ *  the yes to exactly each folder's own number, so the shell leaves any folder whose files changed since (see `askOf`). */
+function BatchPanel({ batch, onConfirm, onCancel }: { batch: KeptBatch; onConfirm?: () => void; onCancel?: () => void }) {
+  const total = batch.asks.reduce((n, a) => n + a.changed, 0);
+  if (batch.done) {
+    return (
+      <div className="banner warn kept-confirm" role="status" data-testid="kept-batch-done">
+        <p>{t("lane.kept.batchDone", { n: batch.done.removed })}</p>
+        {batch.done.left > 0 && <p data-testid="kept-batch-left">{t("lane.kept.batchLeft", { n: batch.done.left })}</p>}
+        <div className="chips">
+          <button type="button" className="btn" onClick={onCancel} data-testid="kept-batch-close">
+            {t("lane.kept.batchClose")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="banner warn kept-confirm" role="group" aria-label={t("lane.kept.batchConfirm", { n: batch.asks.length })} data-testid="kept-batch">
+      <p>{t("lane.kept.batchConfirm", { n: batch.asks.length })}</p>
+      <p className="mono mut">{batch.asks.map((a) => a.branch).join(", ")}</p>
+      {total > 0 && <p data-testid="kept-batch-lose">{total === 1 ? t("lane.kept.loseOne") : t("lane.kept.loseMany", { n: total })}</p>}
+      <p className="mut">{t("lane.kept.batchBranches")}</p>
+      <div className="chips">
+        <button type="button" className="btn dark" disabled={batch.busy} onClick={onConfirm} data-testid="kept-batch-remove">
+          {t("lane.kept.doRemove")}
+        </button>
+        <button type="button" className="btn" onClick={onCancel} data-testid="kept-batch-cancel">
+          {t("lane.kept.cancel")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function KeptLanesView(p: KeptLanesProps) {
-  if (p.rows.length === 0 && !p.notice && !p.cannot && !p.board) return null;
+  if (p.rows.length === 0 && !p.notice && !p.cannot && !p.board && !p.batch) return null;
   return (
     <>
       {!p.board && <div className="band">
@@ -106,12 +200,23 @@ export function KeptLanesView(p: KeptLanesProps) {
         </p>
       )}
       {p.board && p.rows.length === 0 && <p className="mut lane-board-empty">{t("lane.board.empty")}</p>}
+      {p.onPick && p.picked && p.picked.size > 0 && !p.batch && (
+        <p className="lline" data-testid="kept-picked">
+          <button type="button" className="lk" onClick={p.onBatch} data-testid="kept-remove-picked">
+            {t("lane.kept.removePicked", { n: p.picked.size })}
+          </button>
+        </p>
+      )}
+      {p.batch && <BatchPanel batch={p.batch} onConfirm={p.onBatchConfirm} onCancel={p.onBatchCancel} />}
       {p.rows.map((k) => {
         const clean = cleanLine(k, p.why?.[k.branch]);
         const open = p.open?.worktree === k.worktree ? p.open : null;
         return (
           <div key={k.worktree} className="lane kept" data-testid="kept-lane">
             <div className="rowl">
+              {p.onPick && p.rows.length > 1 && (
+                <input type="checkbox" checked={!!p.picked?.has(k.worktree)} aria-label={t("lane.kept.pick", { branch: k.branch })} onChange={(e) => p.onPick?.(k, e.currentTarget.checked)} data-testid="kept-pick" />
+              )}
               <span className="tag mono" title={tilde(k.worktree, p.home)}>
                 {k.branch}
               </span>
@@ -133,41 +238,7 @@ export function KeptLanesView(p: KeptLanesProps) {
                 {clean}
               </p>
             )}
-            {open && (
-              <div className="banner warn kept-confirm" role="group" aria-label={t("lane.kept.confirm", { branch: k.branch })} data-testid="kept-confirm">
-                <p>{t("lane.kept.confirm", { branch: k.branch })}</p>
-                <p className="mono mut">{tilde(k.worktree, p.home)}</p>
-                {open.changed > 0 && (
-                  <p data-testid="kept-lose">{open.changed === 1 ? t("lane.kept.loseOne") : t("lane.kept.loseMany", { n: open.changed })}</p>
-                )}
-                {!!k.ignored?.length && <p data-testid="kept-lose-ignored">{t("lane.kept.loseIgnored", { files: fewFiles(k.ignored) })}</p>}
-                <label className="kept-tick">
-                  <input type="checkbox" checked={open.branch} onChange={(e) => p.onBranch(e.currentTarget.checked)} data-testid="kept-branch" />{" "}
-                  {t("lane.kept.branchToo", { branch: k.branch })}
-                </label>
-                <p className={open.branch && open.ahead !== 0 ? "" : "mut"} data-testid="kept-ahead">
-                  {open.branch ? aheadLine(open.ahead, k.base) : t("lane.kept.branchStays")}
-                </p>
-                {open.why === "changed" && (
-                  <p role="alert" data-testid="kept-changed">
-                    {t("lane.kept.changedSince")}
-                  </p>
-                )}
-                {open.why === "failed" && (
-                  <p role="alert" data-testid="kept-failed">
-                    {t("lane.kept.failed", { error: open.error ?? "" })}
-                  </p>
-                )}
-                <div className="chips">
-                  <button type="button" className="btn dark" disabled={open.busy} onClick={p.onConfirm} data-testid="kept-confirm-remove">
-                    {t("lane.kept.doRemove")}
-                  </button>
-                  <button type="button" className="btn" onClick={p.onCancel}>
-                    {t("lane.kept.cancel")}
-                  </button>
-                </div>
-              </div>
-            )}
+            {open && <RemovePanel k={k} open={open} home={p.home} onBranch={p.onBranch} onConfirm={p.onConfirm} onCancel={p.onCancel} />}
           </div>
         );
       })}
@@ -203,8 +274,36 @@ export function useLaneProjects(): string[] {
 /** The ask the press sends: the numbers the person saw. */
 export const askOf = (open: KeptOpen): LaneRemoveAsk => ({ changed: open.changed, branch: open.branch, ahead: open.ahead });
 
-/** Kit's folders kept for project `root`: the lanes' folders the shell made for its repository that no listed session holds. */
-export function KeptLanes({ root, board = false }: { root: string; board?: boolean }) {
+/** The panel after the shell answered the press: null when the folder went, else the panel again with the numbers there are now
+ *  (what is there is not what the person saw, so nothing was removed). Shared by the kept list and a lane's own row. */
+export function afterRemove(open: KeptOpen, got: LaneRemoved): KeptOpen | null {
+  if (got.removed) return null;
+  return { ...open, busy: false, why: "changed", changed: got.changed ?? open.changed, ahead: open.branch ? got.ahead : open.ahead };
+}
+
+/** The panel after the shell refused or could not be reached, with its words. */
+export const failedRemove = (open: KeptOpen, e: unknown): KeptOpen => ({ ...open, busy: false, why: "failed", error: e instanceof Error ? e.message : String(e) });
+
+/** Removes several folders one after another, each only with the changed-file count the person saw for it and never its branch.
+ *  The shell does nothing for a folder whose files changed since, and a refusal of any kind leaves that folder: both count as
+ *  left, and the rest go on. */
+export async function removeAll(remove: (worktree: string, ask: LaneRemoveAsk) => Promise<LaneRemoved>, asks: KeptBatch["asks"]): Promise<{ removed: number; left: number }> {
+  let removed = 0;
+  for (const a of asks) {
+    try {
+      if ((await remove(a.worktree, { changed: a.changed, branch: false, ahead: null })).removed) removed++;
+    } catch {
+      /* left: git's refusal, a teardown that needs its answer, or a folder that is no longer one of ours */
+    }
+  }
+  return { removed, left: asks.length - removed };
+}
+
+/** Kit's folders kept for project `root`: the lanes' folders the shell made for its repository that no listed session holds. `quiet`
+ *  (the owner's view, item 251e) draws nothing and reads no list, and keeps the one thing this does for the person without being
+ *  asked: Settings › Worktrees' removal of the folders of lanes whose pull request merged, so a switch the person turned on keeps
+ *  working when the view changes (a view changes what is drawn, never what is done). */
+export function KeptLanes({ root, board = false, quiet = false }: { root: string; board?: boolean; quiet?: boolean }) {
   const ss = useSessions();
   const version = useKeptLanesVersion();
   const [rows, setRows] = useState<KeptLane[]>([]);
@@ -262,7 +361,8 @@ export function KeptLanes({ root, board = false }: { root: string; board?: boole
   // read keeps what was said after a removal (the branch that stayed) until the project changes
   useEffect(() => {
     const host = getHost();
-    if (!host.laneList || !root) return;
+    // nothing is read for a list that is not drawn
+    if (!host.laneList || !root || quiet) return;
     let live = true;
     const read = () =>
       void host.laneList!(root).then(
@@ -277,11 +377,58 @@ export function KeptLanes({ root, board = false }: { root: string; board?: boole
       clearInterval(timer);
       window.removeEventListener("focus", read);
     };
-  }, [root, version]);
+  }, [root, version, quiet]);
 
   // a folder a listed session holds is that lane's own, not kept
   const held = new Set(ss.list.map((r) => r.lane?.worktree).filter((w): w is string => !!w));
-  const kept = rows.filter((k) => !held.has(k.worktree));
+  // The list reads the counts of a repository's newest 20 folders only (lane.rs STATUS_MAX); the rest are read here, a few at a
+  // time and each once until the project or the kept folders change, so a long list is never read in one burst. What was read
+  // stands in for the list's null counts.
+  const [extra, setExtra] = useState<Record<string, KeptLane>>({});
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    asked.current.clear();
+    setExtra({});
+  }, [root, version]);
+  const kept = rows.filter((k) => !held.has(k.worktree)).map((k) => (k.changed === null && extra[k.worktree] ? extra[k.worktree]! : k));
+  const unreadKey = kept.filter((k) => k.exists && k.changed === null && !asked.current.has(k.worktree)).slice(0, STATUS_BATCH).map((k) => k.worktree).join("\n");
+  useEffect(() => {
+    const host = getHost();
+    if (!host.laneStatus || !unreadKey) return;
+    let live = true;
+    for (const worktree of unreadKey.split("\n")) {
+      asked.current.add(worktree);
+      void host.laneStatus(worktree).then(
+        (got) => live && setExtra((was) => ({ ...was, [worktree]: got })),
+        () => live && setExtra((was) => ({ ...was })),
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [unreadKey]);
+
+  // several in one go: the folders ticked, and the panel once Remove is pressed on them
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [batch, setBatch] = useState<KeptBatch | null>(null);
+  // a folder that went, or a project that changed, is no longer ticked
+  useEffect(() => {
+    const here = new Set(rows.map((k) => k.worktree));
+    setPicked((was) => (was.size === 0 || [...was].every((w) => here.has(w)) ? was : new Set([...was].filter((w) => here.has(w)))));
+  }, [rows]);
+  useEffect(() => {
+    setPicked(new Set());
+    setBatch(null);
+  }, [root]);
+  const confirmBatch = useCallback(async () => {
+    const host = getHost();
+    if (!batch || batch.busy || batch.done || !host.laneRemove) return;
+    setBatch({ ...batch, busy: true });
+    const { removed, left } = await removeAll(host.laneRemove, batch.asks);
+    setBatch({ ...batch, busy: false, done: { removed, left } });
+    setPicked(new Set());
+    keptLanesChanged();
+  }, [batch]);
 
   const confirm = useCallback(async () => {
     const host = getHost();
@@ -289,19 +436,21 @@ export function KeptLanes({ root, board = false }: { root: string; board?: boole
     setOpen({ ...open, busy: true, why: null });
     try {
       const got = await host.laneRemove(open.worktree, askOf(open));
-      if (!got.removed) {
+      const again = afterRemove(open, got);
+      if (again) {
         // what is there is not what the person saw: nothing was done, and the panel shows the numbers there are now
-        setOpen({ ...open, busy: false, why: "changed", changed: got.changed ?? open.changed, ahead: open.branch ? got.ahead : open.ahead });
+        setOpen(again);
         return;
       }
       setOpen(null);
       setNotice(open.branch && !got.deleted ? t("lane.kept.branchFailed", { error: got.error ?? "" }) : null);
       keptLanesChanged();
     } catch (e) {
-      setOpen({ ...open, busy: false, why: "failed", error: e instanceof Error ? e.message : String(e) });
+      setOpen(failedRemove(open, e));
     }
   }, [open]);
 
+  if (quiet) return null;
   return (
     <KeptLanesView
       board={board}
@@ -318,6 +467,12 @@ export function KeptLanes({ root, board = false }: { root: string; board?: boole
       onBranch={(on) => open && setOpen({ ...open, branch: on, why: null })}
       onConfirm={() => void confirm()}
       onCancel={() => setOpen(null)}
+      picked={picked}
+      onPick={(k, on) => setPicked((was) => { const next = new Set(was); if (on) next.add(k.worktree); else next.delete(k.worktree); return next; })}
+      batch={batch}
+      onBatch={() => setBatch({ asks: kept.filter((k) => picked.has(k.worktree)).map((k) => ({ worktree: k.worktree, branch: k.branch, changed: k.exists ? (k.changed ?? 0) : 0 })), busy: false, done: null })}
+      onBatchConfirm={() => void confirmBatch()}
+      onBatchCancel={() => setBatch(null)}
     />
   );
 }

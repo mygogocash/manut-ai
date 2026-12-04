@@ -13,11 +13,13 @@
 // not act on. Pausing never unsends anything and never takes a page offline; the rules and words are pause.ts's.
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { usePlace } from "../palette/places";
+import { memberName } from "../lib/lead";
 import "./mission.css";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
-import type { TeamState } from "../runtime/mission";
+import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
+import { RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { useNow } from "../elsewhere/useNow";
 import { can } from "../runtime";
 import type { JobRow } from "../runtime/mission";
@@ -28,7 +30,9 @@ import { AskLine } from "../sidebar/Needs";
 import { RestartLine } from "../sidebar/RestartLine";
 import { NewThreadIcon } from "../threads/NewThreadIcon";
 import { Avatar } from "../ui";
+import { BUDDY, faceState } from "../ui/face";
 import { LOADING, load, type Load } from "./load";
+import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, sinceText, type PauseUi } from "./pause";
@@ -84,7 +88,9 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
   const restart = opts.restart ?? ((bot: string) => void getRestarts().press(bot));
   return selectSidebarBots(s).map((b) => {
     const pinned = s.ui.pinned.includes(b.name);
-    const run: Record<MemberAction, () => void | Promise<unknown>> = {
+    // Edit look and Remove from team are the page's to add (TeamPage, below): the look editor is the page's, and removing is
+    // offered where the runtime lets the owner choose the team.
+    const run: Record<Exclude<MemberAction, "look" | "remove">, () => void | Promise<unknown>> = {
       new: () => s.newThread(b.name),
       pin: () => s.pinBot(b.name, true),
       unpin: () => s.pinBot(b.name, false),
@@ -219,7 +225,77 @@ function itemLabel(action: MemberAction, name: string): string {
       return t("row.restart");
     case "start":
       return t("row.start");
+    case "look":
+      return t("face.edit");
+    case "remove":
+      return t("team.members.remove");
   }
+}
+
+/** Choosing who is on the team (item 237e): nobody is added for the owner, who adds each member from its template and removes
+ *  one through the shared removal approval. Offered only where the runtime lets the owner choose (`TeamState.templates`). */
+export interface TeamRosterProps {
+  /** the members the owner can add, not on the team yet */
+  templates: { name: string; displayName: string; description: string }[];
+  /** a member being added or removed, or a removal settling: every button waits */
+  busy: boolean;
+  onAdd: (name: string) => void;
+  /** the member whose removal is being asked about */
+  removing: { name: string; displayName: string } | null;
+  onRemove: () => void;
+  onKeep: () => void;
+  /** what the last change did, in words */
+  done: string | null;
+}
+
+/** The question before a member leaves the team, as the People page asks before a helper does: it names the member, says what
+ *  stays, and the safe answer holds the focus. */
+function RemoveQuestion({ r }: { r: TeamRosterProps }) {
+  if (!r.removing) return null;
+  const name = r.removing.displayName;
+  return (
+    <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
+      <h3 id="team-remove-title">{t("team.members.removeQ", { name })}</h3>
+      <p>{t("team.members.removeBody", { name })}</p>
+      <div className="chips">
+        <button type="button" className="btn danger solid" disabled={r.busy} onClick={r.onRemove} data-testid="team-remove-confirm">
+          {t("team.members.removeYes", { name })}
+        </button>
+        <button type="button" className="btn" autoFocus onClick={r.onKeep} data-testid="team-remove-keep">
+          {t("team.members.keep", { name })}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The members the owner can add, each from its template, under the team's list. */
+function AddMembers({ r }: { r: TeamRosterProps }) {
+  if (r.templates.length === 0) return null;
+  return (
+    <section className="addm" data-testid="team-add">
+      <h2 className="h2">{t("team.members.addTitle")}</h2>
+      <p className="hint">{t("team.members.addLead")}</p>
+      <ul className="rows">
+        {r.templates.map((m) => (
+          <li key={m.name} className="tli" data-testid={`team-template-${m.name}`}>
+            <div className="rowl trow">
+              <Avatar bot={m.name} size={40} />
+              <span className="grow">
+                <span className="l1">
+                  {m.displayName}
+                  {m.description && <span className="role">{m.description}</span>}
+                </span>
+              </span>
+              <button type="button" className="btn" disabled={r.busy} onClick={() => r.onAdd(m.name)} data-testid={`team-add-${m.name}`}>
+                {t("team.members.add", { name: m.displayName })}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 /** What a member is doing under their name, in the canvas's member states: the words (teamLine.ts) and, quietly beside them,
@@ -254,9 +330,18 @@ export function TeamView({
   nowMs,
   helped = null,
   onNeeds,
+  roster,
+  joined = null,
+  saved = false,
 }: {
   members: TeamRow[];
+  /** the member just added to the team: its face waves once, while it has nothing else to show (item 322) */
+  joined?: string | null;
+  /** a look was just saved: the flow's toast, Saved */
+  saved?: boolean;
   pause?: TeamPauseProps;
+  /** adding members from their templates and removing one, where the runtime lets the owner choose the team */
+  roster?: TeamRosterProps;
   /** The shop shown, when the person only helps there: its team and Pause everyone are its owner's, so the page lists Buddy,
    *  who holds what waits for them, and says whose the rest is. Pause is never offered for it. */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
@@ -295,6 +380,14 @@ export function TeamView({
     <div className="banner err" role="alert" data-testid="team-action-error">
       {error}
     </div>
+  ) : saved ? (
+    <div className="banner ok" role="status" data-testid="team-look-saved">
+      {t("face.saved")}
+    </div>
+  ) : roster?.done ? (
+    <div className="banner ok" role="status" data-testid="team-members-done">
+      {roster.done}
+    </div>
   ) : null;
   const list = members.length ? (
     <ul className="rows" data-arrive="team" data-arrive-rows=":scope > li" data-flip-list>
@@ -306,7 +399,8 @@ export function TeamView({
           <li key={m.name} className="tli" data-flip={m.name} data-testid={`team-row-${m.name}`}>
             <div className="rowl trow">
               <button type="button" className="rowmain" onClick={m.open} data-testid={`team-${m.name}`}>
-                <Avatar bot={m.name} size={40} live />
+                {/* the face says the row's own status, the word beside it (a member just added waves while it is at rest) */}
+                <Avatar bot={m.name} size={40} state={(joined === m.name && m.status === "idle" ? "join" : faceState(m.status)) ?? undefined} />
                 <span className="grow">
                   <span className="l1">
                     {m.displayName}
@@ -413,7 +507,9 @@ export function TeamView({
             </div>
           )}
           {notice}
+          {roster && <RemoveQuestion r={roster} />}
           {list}
+          {roster && <AddMembers r={roster} />}
         </div>
         <aside className="side2" data-testid="pause-side">
           <PauseSide p={pause} state={state} />
@@ -453,12 +549,117 @@ export function TeamPage() {
   const jobs = useJobs();
   const now = useNow(s.bots.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
   const pausedSince = state.kind === "ready" && state.value.paused ? state.value.since : null;
-  const members = teamRows(s, { jobs, pausedSince }).map((r) => ({ ...r, menu: r.menu?.map((item) => ({ ...item, run: () => report(item.run) })) }));
-  // A shop the person only helps at: its team is its owner's, so it is never read here and never paused from here.
+  // Choosing the team (item 237e), where the runtime offers it: the members' templates not on the team yet, Add for each, and
+  // Remove from team in each member's menu but the lead's, through the shared removal approval.
+  const templates = state.kind === "ready" ? state.value.templates : undefined;
+  const [removing, setRemoving] = useState<{ name: string; displayName: string; intent: RemovalIntent } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  // The member just added, whose face waves once (item 322), until the next change of the team.
+  const [joined, setJoined] = useState<string | null>(null);
+  // The look editor (item 322) on the member it was opened for, and its Saved, until the next thing done here.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const slot = useRef(new RemovalSlot()).current;
+  // Leaving the page settles an open removal no and stops one whose approval is still being decided from being carried out.
+  useEffect(() => () => slot.drop(), [slot]);
+  const changeTeam = async (change: () => Promise<TeamState | null>, said: string) => {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    setSaved(false);
+    setJoined(null);
+    try {
+      const next = await change();
+      // Nothing changed: the owner pressed Keep while the removal was being approved, so it was never carried out.
+      if (!next) return false;
+      setState({ kind: "ready", value: next });
+      setDone(said);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const askRemove = (name: string, displayName: string) => {
+    setDone(null);
+    const intent = new RemovalIntent({
+      open: () => s.teamRemoval(name),
+      decide: async (approval, approve) => void (await s.teamRemovalDecision(approval, approve)),
+    });
+    slot.hold(intent);
+    setRemoving({ name, displayName, intent });
+  };
+  // A shop the person only helps at: its team is its owner's, so it is never read here, never paused from here, and no look
+  // in it is changed from here.
   const helped = helpedShop(s.shops);
+  const openLook = (name: string) => {
+    setError(null);
+    setSaved(false);
+    setEditing(name);
+  };
+  // The editor gives the focus back to what held it as it opened, which was the menu entry that is gone with the menu, so the
+  // member's More button takes it: the keyboard carries on from the row it was on. That waits for the editor to be gone: while
+  // it is open it keeps the focus inside itself, and would take back a focus moved out from here. React runs the editor's
+  // cleanups before this page's effects, so by then nothing holds the focus unless the editor put it back somewhere itself.
+  const lookBack = useRef<string | null>(null);
+  useEffect(() => {
+    const name = lookBack.current;
+    if (editing || !name) return;
+    lookBack.current = null;
+    if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-testid="team-more-${name}"]`)?.focus();
+  }, [editing]);
+  const closeLook = (didSave: boolean) => {
+    lookBack.current = editing;
+    setEditing(null);
+    setSaved(didSave);
+  };
+  const members = teamRows(s, { jobs, pausedSince }).map((r) => {
+    const lead = !!s.bots.find((b) => b.name === r.name)?.is_default;
+    const own = (r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) }));
+    // Edit look stands where the team flow's menu has it, second after Message (here New thread), or first when the member
+    // offers no new thread; Remove stays last, after the rest.
+    const at = own[0]?.action === "new" ? 1 : 0;
+    const look = r.name !== BUDDY && !helped ? [{ action: "look" as const, run: () => openLook(r.name) }] : [];
+    const menu = [...own.slice(0, at), ...look, ...own.slice(at),
+      ...(templates && !lead ? [{ action: "remove" as const, run: () => askRemove(r.name, r.displayName) }] : [])];
+    return { ...r, menu };
+  });
+  const roster: TeamRosterProps | undefined = templates && {
+    templates: templates.map((name) => ({ name, displayName: MEMBER_TEMPLATES[name]?.name ?? name,
+      description: MEMBER_TEMPLATES[name] ? t(MEMBER_TEMPLATES[name].role) : "" })),
+    busy,
+    onAdd: (name) => void changeTeam(() => s.teamAdd(name), t("team.members.added", { name: MEMBER_TEMPLATES[name]?.name ?? name })).then((ok) => ok && setJoined(name)),
+    removing,
+    onRemove: () => {
+      if (!removing) return;
+      const { name, displayName, intent } = removing;
+      let after: TeamState | null = null;
+      void changeTeam(async () => {
+        // Only while this very dialog is still the open one: another member's dialog, or leaving the page, ends it.
+        const went = await intent.perform(() => slot.isCurrent(intent), async (approval) => { after = await s.teamRemove(name, approval.id); });
+        if (!after && !went) return null;
+        if (!after) throw new Error(t("rt.change.noReply"));
+        return after;
+      }, t("team.members.removed", { name: displayName })).then((ok) => {
+        if (ok) slot.clear();
+        return ok && setRemoving(null);
+      });
+    },
+    onKeep: () => {
+      slot.drop();
+      setRemoving(null);
+    },
+    done,
+  };
   // The team's state is read when the page opens and again whenever a member is paused or resumed, from anywhere, and when
   // the switcher shows another shop.
   const held = s.bots.map((b) => (b.paused ? b.name : "")).join();
+  // Who is on the team too: the templates offered are the ones nobody on it already is, so a change of members between two
+  // unpaused teams must read them again (CodeRabbit, 4 Dec 2026).
+  const memberNames = s.bots.map((b) => b.name).join();
   useEffect(() => {
     if (helped) return;
     let live = true;
@@ -470,7 +671,7 @@ export function TeamPage() {
     };
     // `helped` is read by its id: a new object for the same shop reads nothing again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, helped?.id]);
+  }, [held, memberNames, helped?.id]);
 
   // The command palette offers Pause everyone while this page offers it: the button's own question, nothing more.
   const offersPause = !helped && members.length > 0 && !(state.kind === "ready" && (state.value.paused || state.value.members.length === 0)) && state.kind !== "loading" && !ui.busy;
@@ -488,26 +689,32 @@ export function TeamPage() {
   };
 
   return (
-    <TeamView
-      members={members}
-      nowMs={now}
-      menu={menu}
-      onMenu={setMenu}
-      error={error}
-      helped={helped}
-      onNeeds={() => s.openPage("needs")}
-      pause={{
-        state,
-        ui,
-        nowMs: Date.now(),
-        nameOf: (bot) => s.bots.find((b) => b.name === bot)?.display_name ?? bot,
-        // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
-        onAsk: askPause,
-        onKeep: () => dispatch({ type: "keep" }),
-        onPause: () => void run(false),
-        onResume: () => void run(true),
-        onOpenJob: (id) => s.openJob(id),
-      }}
-    />
+    <>
+      <TeamView
+        members={members}
+        nowMs={now}
+        menu={menu}
+        onMenu={setMenu}
+        error={error}
+        helped={helped}
+        joined={joined}
+        saved={saved}
+        onNeeds={() => s.openPage("needs")}
+        {...(roster ? { roster } : {})}
+        pause={{
+          state,
+          ui,
+          nowMs: Date.now(),
+          nameOf: (bot) => memberName(s.bots, bot),
+          // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
+          onAsk: askPause,
+          onKeep: () => dispatch({ type: "keep" }),
+          onPause: () => void run(false),
+          onResume: () => void run(true),
+          onOpenJob: (id) => s.openJob(id),
+        }}
+      />
+      {editing && <LookEditor member={editing} onClose={() => closeLook(false)} onSaved={() => closeLook(true)} />}
+    </>
   );
 }

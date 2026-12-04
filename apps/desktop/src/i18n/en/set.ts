@@ -81,9 +81,15 @@ export const set = {
   // Settings › Workflows (item 77b): workflows run from the files in ~/.manut/workflows (src/workflows/)
   "set.workflows": "Workflows",
   "set.updatesChannel": "Channel",
-  "set.updatesChannelNote": "Stable is the release we publish. Nightly is a new build of the work in progress, made each night it changed, and it may break. Kept on this Mac.",
-  "set.updatesStableNote": "Get the nightly build from the newest nightly-<date> release at github.com/mygogocash/manut-ai/releases.",
+  // the Alpha channel (item 111f): opt-in early builds; inside, the channel is still named "nightly"
+  "set.updatesAlphaNote": "Alpha gets new features sooner, and they may have rough edges. You can go back to Stable any time. Kept on this Mac.",
+  "set.updatesBackNote": "This is an Alpha build. You will get the next Stable release that is newer than this one, and stay on this build until then.",
+  "set.updatesStableNote": "Get an Alpha (early) build from the newest nightly-<date> release at github.com/mygogocash/manut-ai/releases.",
   "set.channelStable": "Stable",
-  "set.channelNightly": "Nightly",
+  "set.channelAlpha": "Alpha (early builds)",
+  "set.alphaAskTitle": "Get early builds?",
+  "set.alphaAskBody": "Alpha brings new features sooner, before they are finished, so some things may not work well yet. You can go back to Stable any time here.",
+  "set.alphaAskYes": "Use Alpha",
+  "set.alphaAskNo": "Stay on Stable",
   "set.shortcuts": "Shortcuts",
 };

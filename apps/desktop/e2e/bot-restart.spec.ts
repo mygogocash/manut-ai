@@ -19,7 +19,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen } from "./start";
+import { chatOpen, openMore } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -87,20 +87,22 @@ test.beforeEach(async () => {
 });
 
 for (const theme of ["dark", "light"] as const) {
-  test(`a member's menu on Team has New thread, Pin to top, then Restart; an offline member's has Start (${theme})`, async ({ page }) => {
+  test(`a member's menu on Team has New thread, Edit look, Pin to top, then Restart; an offline member's has Start (${theme})`, async ({ page }) => {
     await setup(page, theme);
     const menu = await menuOf(page, "friren");
-    await expect(menu.getByRole("menuitem")).toHaveText([/^New thread · /, "Pin to top", "Restart"]);
+    // Edit look (item 322) second, where the team flow's menu has it, after New thread
+    await expect(menu.getByRole("menuitem")).toHaveText([/^New thread · /, "Edit look", "Pin to top", "Restart"]);
     // the menu stays inside the window
     const box = (await menu.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
     await shot(page, "menu", theme);
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
-    // an offline member has no New thread, and Start where Restart was
+    // an offline member has no New thread, and Start where Restart was; its look is kept on this computer, so it can still
+    // be changed, and Edit look comes first
     await mock("mock.botStatus", { bot: "friren", status: "offline" });
     await expect(page.getByTestId("team-friren")).toContainText("Not connected");
-    await expect((await menuOf(page, "friren")).getByRole("menuitem")).toHaveText(["Pin to top", "Start"]);
+    await expect((await menuOf(page, "friren")).getByRole("menuitem")).toHaveText(["Edit look", "Pin to top", "Start"]);
   });
 
   test(`one press restarts the host gateway: every bot on it reads Restarting together, then back (${theme})`, async ({ page }) => {
@@ -276,7 +278,7 @@ for (const theme of ["dark", "light"] as const) {
 
   test(`Plugins: only the restart that loads it is offered, never a per-bot one (${theme})`, async ({ page }) => {
     await setup(page, theme);
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await page.getByTestId("nav-plugins").click();
     await page.getByTestId("plug-tab-browse").click();
     await mock("mock.pluginLoad", { load: "restart" });
@@ -329,7 +331,7 @@ for (const theme of ["dark", "light"] as const) {
 
 test("Plugins: a gateway that did not reload gets Load now (Hermes' reload-plugins), never a restart", async ({ page }) => {
   await setup(page);
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await page.getByTestId("nav-plugins").click();
   await page.getByTestId("plug-tab-browse").click();
   await mock("mock.pluginLoad", { load: "reload" });
@@ -349,7 +351,7 @@ test("Plugins: a gateway that did not reload gets Load now (Hermes' reload-plugi
 for (const theme of ["dark", "light"] as const) {
   test(`Plugins: the reload was enough: ready in the next conversation, no restart offered (${theme})`, async ({ page }) => {
     await setup(page, theme);
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await page.getByTestId("nav-plugins").click();
     await page.getByTestId("plug-tab-browse").click();
     await mock("mock.pluginLoad", { load: "live" });

@@ -6,7 +6,7 @@ import { answerOption, decisionChallenge, fromBase64Url, importSharedSecret, toB
 import { describe, expect, it } from "vitest";
 import type { PairResult } from "../src/pair";
 import { PasskeyCancelled } from "../src/passkeys";
-import { CLEAR_MS, MacRemote, type MacBackend, type MacView, noteFor } from "../src/remote";
+import { CLEAR_MS, MacRemote, SLOW_MS, type MacBackend, type MacView, noteFor } from "../src/remote";
 import type { MacLink, Message, SessionEnd } from "../src/session";
 import { memoryVault, type PairedMac } from "../src/vault";
 import type { ChatView } from "../src/wire";
@@ -73,7 +73,7 @@ function macAnswers(more: (message: Message) => Message | null = () => null) {
   };
 }
 
-async function setup(options: { relay?: "on" | "off" | "unknown"; paired?: boolean; answer?: (message: Message) => Message | null } = {}) {
+async function setup(options: { relay?: "on" | "off" | "unknown"; paired?: boolean; answer?: (message: Message) => Message | null | Promise<Message | null> } = {}) {
   const clock = new ManualClock();
   const vault = memoryVault();
   const passkeys = new StandInPasskeys();
@@ -413,6 +413,106 @@ describe("staying current", () => {
     links[0]!.drop("revoked");
     expect(paired(remote.view)).toMatchObject({ forgotten: true, link: "down" });
     expect(clock.pending()[0]).toBe(60_000);
+  });
+});
+
+// A chat that comes slowly says so (docs/multi-machine.md, part 13): "Still loading" after 3 seconds, while the session, which
+// waits as long as the Mac's frames come (session.ts), stays up. The Mac here holds its answers to `open` and `catchup` back
+// until the test lets one go, on the same clock the client's timers run on.
+describe("a slow answer for the chat on screen", () => {
+  function heldBack(holding: () => boolean = () => true) {
+    const answers = macAnswers();
+    const held: ((answer: Message | null) => void)[] = [];
+    return {
+      held,
+      answer: (message: Message): Message | null | Promise<Message | null> =>
+        holding() && (message.t === "open" || message.t === "catchup") ? new Promise((resolve) => held.push(resolve)) : answers(message),
+      chat: { t: "chat", view: BUDDY, cursor: { journal: "j1", seq: 0 } } as Message,
+    };
+  }
+
+  it("adds Still loading when the Mac has not answered in 3 seconds, keeps the link up, and takes it away when the answer comes", async () => {
+    const mac = heldBack();
+    const { remote, clock } = await setup({ answer: mac.answer });
+    await remote.start();
+    await settle();
+    const opening = remote.openChat("buddy");
+    await settle();
+    // The chat shows from its row at once, with nothing yet to say it is slow.
+    expect(paired(remote.view).open).toMatchObject({ slow: false, view: { chat: "buddy", messages: [] } });
+    clock.advance(SLOW_MS - 1);
+    expect(paired(remote.view).open!.slow).toBe(false);
+    clock.advance(1);
+    expect(paired(remote.view).open!.slow).toBe(true);
+    expect(paired(remote.view)).toMatchObject({ link: "live", down: null });
+    mac.held[0]!(mac.chat);
+    await opening;
+    expect(paired(remote.view).open).toMatchObject({ slow: false, view: { messages: [{ id: "m1" }] } });
+  });
+
+  it("says nothing of a chat the Mac answers in time, and leaves no timer to say it later", async () => {
+    const { remote, clock } = await setup();
+    await openBuddy(remote);
+    clock.advance(10 * SLOW_MS);
+    expect(paired(remote.view).open!.slow).toBe(false);
+  });
+
+  it("says it of the catch-up after a redial too, which is the answer a greyed chat waits for", async () => {
+    let holding = false;
+    const mac = heldBack(() => holding);
+    const { remote, clock, links } = await setup({ answer: mac.answer });
+    await openBuddy(remote);
+    links[0]!.drop("lost");
+    holding = true;
+    clock.advance(1_000);
+    await settle();
+    expect(links.length).toBe(2);
+    expect(paired(remote.view)).toMatchObject({ link: "live", open: { slow: false } });
+    clock.advance(SLOW_MS);
+    expect(paired(remote.view).open!.slow).toBe(true);
+    mac.held[0]!(mac.chat);
+    await settle();
+    expect(paired(remote.view).open!.slow).toBe(false);
+  });
+
+  it("stops saying it when the link goes, since a greyed chat is told by its own words", async () => {
+    const mac = heldBack();
+    const { remote, clock, links } = await setup({ answer: mac.answer });
+    await remote.start();
+    await settle();
+    void remote.openChat("buddy");
+    await settle();
+    clock.advance(SLOW_MS);
+    expect(paired(remote.view).open!.slow).toBe(true);
+    links[0]!.drop("lost");
+    expect(paired(remote.view)).toMatchObject({ link: "down", open: { slow: false } });
+  });
+
+  it.each(["kit", "buddy"])("keeps the slow state of a new opening of %s separate from the earlier Buddy request", async (chat) => {
+    const mac = heldBack();
+    const { remote, clock } = await setup({ answer: mac.answer });
+    await remote.start();
+    await settle();
+    void remote.openChat("buddy");
+    await settle();
+    // The earlier timer comes due just after the person goes back and opens a chat, possibly the same one.
+    clock.advance(SLOW_MS - 1);
+    remote.closeChat();
+    void remote.openChat(chat);
+    await settle();
+    clock.advance(1);
+    expect(paired(remote.view).open).toMatchObject({ view: { chat }, slow: false });
+    // The new opening reaches its own 3 seconds. The earlier answer must not clear its indicator.
+    clock.advance(SLOW_MS - 2);
+    expect(paired(remote.view).open!.slow).toBe(false);
+    clock.advance(1);
+    expect(paired(remote.view).open!.slow).toBe(true);
+    mac.held[0]!(mac.chat);
+    await settle();
+    expect(paired(remote.view).open).toMatchObject({ view: { chat }, slow: true });
+    mac.held[1]!(null);
+    await settle();
+    expect(paired(remote.view).open!.slow).toBe(false);
   });
 });
 
