@@ -755,3 +755,47 @@ describe("Diff, Preview and Tests from a lane's row (item 249)", () => {
     expect(paneInMain(undefined, false)).toBe(false);
   });
 });
+
+// ---- the row as the canvas draws it (item 252) -----------------------------------------------------------------------
+
+describe("a lane's row: the dial's level, a failing check and whose plan it is (item 252)", () => {
+  const failing = (over: Partial<LaneRow> = {}): LaneRow[] =>
+    canvas().map((r, i) => (i === 0 ? { ...r, effort: "high", pull: { source: "github", repo: "o/r", number: 12, state: "open", title: "x", checks: { passed: 3, failed: 1, pending: 0, total: 4 } }, ...over } : r));
+
+  it("takes the effort the agent reported, else the one the person picked, and none when neither is known", () => {
+    expect(laneRowOf(input({ live: { branch: "kit/promptpay-qr", effort: "xhigh" }, rec: { ...input().rec, effort: "low" } })).effort).toBe("xhigh");
+    expect(laneRowOf(input({ rec: { ...input().rec, effort: "low" } })).effort).toBe("low");
+    expect("effort" in laneRowOf(input())).toBe(false);
+  });
+
+  it("says the level beside the agent in the agent's own word, English in every language", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = renderToString(createElement(LanesView, { rows: failing({ effort: "xhigh" }), now: 100_000, onOpen: vi.fn() }));
+      expect(out, lang).toContain("Extra High");
+    }
+    setLang("en");
+    expect(renderToString(createElement(LanesView, { rows: canvas(), now: 100_000, onOpen: vi.fn() }))).not.toContain("lane-effort");
+  });
+
+  it("offers Ask Kit to fix it, with the effort word, only for a failing check and only where the page can send it", () => {
+    const onFix = vi.fn();
+    const out = renderToString(createElement(LanesView, { rows: failing(), now: 100_000, onOpen: vi.fn(), onFix }));
+    expect(out).toContain("Ask Kit to fix it");
+    expect(out).toContain('data-testid="lane-fix-effort"');
+    expect(renderToString(createElement(LanesView, { rows: failing(), now: 100_000, onOpen: vi.fn() }))).not.toContain("lane-fix");
+    const passing = failing({ pull: { source: "github", repo: "o/r", number: 12, state: "open", title: "x", checks: { passed: 4, failed: 0, pending: 0, total: 4 } } });
+    expect(renderToString(createElement(LanesView, { rows: passing, now: 100_000, onOpen: vi.fn(), onFix }))).not.toContain("lane-fix");
+    const els = drawn(LanesView({ rows: failing(), now: 100_000, onOpen: vi.fn(), onFix })).filter((e) => e.props["data-testid"] === "lane-fix");
+    expect(els).toHaveLength(1);
+    (els[0].props.onClick as () => void)();
+    expect(onFix).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }));
+  });
+
+  it("says a working lane costs nothing from the AI budget, and says nothing of it for a lane that is not working", () => {
+    const working = canvas().map((r, i) => (i === 0 ? { ...r, status: "working" as const, step: "", since: 1 } : { ...r, status: "checked" as const }));
+    const out = renderToString(createElement(LanesView, { rows: working, now: 100_000, onOpen: vi.fn() }));
+    expect(out).toContain("Costs nothing from the AI budget.");
+    expect(out.split('data-testid="lane-plan"').length - 1).toBe(1);
+  });
+});
