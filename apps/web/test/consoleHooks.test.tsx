@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type ModelUsage, type PilotApi, type ReadOptions, type RoutinesView } from "../src/api";
 import type { ShopReading } from "../src/ops/console/rows";
-import { useDebounced } from "../src/ops/console/useDebounced";
+import { SEARCH_DEBOUNCE_MS, useDebounced } from "../src/ops/console/useDebounced";
 import { IDLE_MS, useIdleTimeout } from "../src/ops/console/useIdleTimeout";
 import { useNarrow } from "../src/ops/console/useNarrow";
 import { useNow } from "../src/ops/console/useNow";
@@ -160,6 +160,31 @@ describe("a staff session ends after 30 minutes idle", () => {
 });
 
 describe("a search's debounce", () => {
+  it("applies a value it is told to at once, and does not bring back the value before it when the next is typed before its pause is over", () => {
+    vi.useFakeTimers();
+    const cleared = (value: string) => value === "";
+    const { result, rerender } = renderHook(({ value }) => useDebounced(value, SEARCH_DEBOUNCE_MS, cleared), { initialProps: { value: "" } });
+    rerender({ value: "sabai" });
+    act(() => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    });
+    expect(result.current).toBe("sabai");
+    // Cleared: in that very render, with no pause.
+    rerender({ value: "" });
+    expect(result.current).toBe("");
+    // Typed again before any pause is over: the term that was cleared is not what is applied while the new one waits for its own.
+    rerender({ value: "b" });
+    expect(result.current).toBe("");
+    act(() => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1);
+    });
+    expect(result.current).toBe("");
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(result.current).toBe("b");
+  });
+
   it("follows the typed value once typing has paused for 0.15 s, and not before", () => {
     vi.useFakeTimers();
     const { result, rerender } = renderHook(({ value }) => useDebounced(value), { initialProps: { value: "" } });

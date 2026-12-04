@@ -5,6 +5,7 @@ import { ageText, failedRunsOf, healthOf, waitingOf } from "../src/ops/console/h
 import {
   buildRows,
   filterRows,
+  heldRow,
   nextSort,
   pageOf,
   readingOf,
@@ -228,6 +229,33 @@ describe("a row's four facts, from the shop list, the gate and each shop's reads
     expect(text).not.toContain("Fon");
     expect(text).not.toContain("Dao");
     expect(Object.keys(rows[0]!).sort()).toEqual(["name", "plan", "selfServe", "spend", "state", "tenant"]);
+  });
+});
+
+describe("a row as a page that cannot read draws it", () => {
+  it("calls a plan and a spend that were never read unreadable, and leaves what was read, and what failed, as it was", () => {
+    const rows = buildRows(SHOPS, gateOk, readings({
+      t1: { usage: ok(usage(41250, 100000)), routines: ok(view()) },
+      t2: { usage: failed, routines: failed },
+    }));
+    // t1 was read; t2's spend failed; t3 has no reading at all, so its spend is on its way as far as the rows can tell.
+    expect(rows[2]!.spend).toEqual({ kind: "pending" });
+    expect(heldRow(rows[0]!)).toEqual(rows[0]);
+    expect(heldRow(rows[1]!)).toEqual(rows[1]);
+    expect(heldRow(rows[2]!)).toEqual({ ...rows[2], spend: { kind: "unreadable" } });
+    const unread = buildRows(SHOPS, pending, readings({}));
+    for (const row of unread) {
+      expect(heldRow(row)).toMatchObject({ plan: { kind: "unreadable" }, spend: { kind: "unreadable" } });
+    }
+  });
+
+  it("keeps a state that is not known as Checking…, which is never ok, and does not change the row it was given", () => {
+    const [row] = buildRows([SHOPS[0]!], pending, readings({}));
+    const held = heldRow(row!);
+    expect(held.state).toEqual({ kind: "checking" });
+    expect(row!.plan).toEqual({ kind: "pending" });
+    expect(row!.spend).toEqual({ kind: "pending" });
+    expect(held).not.toBe(row);
   });
 });
 

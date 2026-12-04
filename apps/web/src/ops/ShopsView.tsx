@@ -8,6 +8,7 @@ import type { ShopPage } from "./console/pages";
 import {
   buildRows,
   filterRows,
+  heldRow,
   nextSort,
   PAGING_OVER,
   pageOf,
@@ -21,7 +22,7 @@ import { OfflineBanner, ReadBanner } from "./console/screens";
 import { ShopCards, ShopsSkeleton, ShopsTable } from "./console/ShopsTable";
 import { consoleStrings } from "./console/strings";
 import { SKELETON_AFTER_MS, STILL_LOADING_AFTER_MS, useDelayed } from "./console/useDelayed";
-import { useDebounced } from "./console/useDebounced";
+import { SEARCH_DEBOUNCE_MS, useDebounced } from "./console/useDebounced";
 import { useNarrow } from "./console/useNarrow";
 import { newestReadAt, useShopReadings } from "./console/useShopReadings";
 import { useLoad } from "./useLoad";
@@ -29,19 +30,6 @@ import { isAuthError } from "./words";
 import "./console/console.css";
 
 const W = consoleStrings;
-
-/// The Shops page of the redesigned operator console (docs/design/redesign/flows/weblinks.md, "The operator console"): every shop
-/// as a table of four facts, its name, its plan (where it stands on the pilot gate), this month's spend, and its state in
-/// words, with a search on top; a click on a row opens that shop (one shop: its team, its failed runs, its waiting approvals, its
-/// spend, and the one thing an operator may do, pause its team). At phone width the table is a list of cards with the same
-/// four facts, and a table of more than 500 shops is shown 50 at a time with the count.
-///
-/// Nothing here is guessed. The shop list is read by the console's side menu and passed in; the pilot gate gives every plan in
-/// one read; and each shop's spend and routines are read by themselves, a few at a time, so a slow shop never holds up another.
-/// A part not read yet is a bar, a part that could not be read says so in its own cell and is named in a banner, and a state
-/// that is not known says "Checking…" and is never drawn as OK. No customer's message, name or file is read onto this page.
-/// While the browser is offline nothing is read and the table is frozen at what it had, with the time of it, and its actions
-/// are off.
 
 const NO_READINGS: ReadonlyMap<string, ShopReading> = new Map();
 
@@ -51,6 +39,22 @@ function sortWithoutReadings(sort: SortState | null): SortState | null {
   return sort && (sort.column === "shop" || sort.column === "plan") ? sort : null;
 }
 
+/// A search that has been cleared is applied at once, with no pause, and does not leave its old term behind (`useDebounced`).
+const isCleared = (query: string): boolean => query === "";
+
+/// The Shops page of the redesigned operator console (docs/design/redesign/flows/weblinks.md, "The operator console"): every shop
+/// as a table of four facts, its name, its plan (where it stands on the pilot gate), this month's spend, and its state in
+/// words, with a search on top; a click on a row opens that shop (one shop: its team, its failed runs, its waiting approvals, its
+/// spend, and the one thing an operator may do, pause its team). At phone width the table is a list of cards with the same
+/// four facts, and a table of more than 500 shops is shown 50 at a time with the count.
+///
+/// Nothing here is guessed. The shop list is read by the console's side menu and passed in; the pilot gate gives every plan in
+/// one read; and each shop's spend and routines are read by themselves, a few at a time, so a slow shop never holds up another.
+/// A part not read yet is a bar (offline, where nothing is on its way, it says that it could not be read), a part that could not be
+/// read says so in its own cell and is named in a banner, and a state that is not known says "Checking…" and is never drawn as OK. No
+/// customer's message, name or file is read onto this page.
+/// While the browser is offline nothing is read and the table is frozen at what it had, with the time of it, and its actions
+/// are off.
 export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   shops: Shop[] | null;
   /// The shop list's own read, which the console's side menu makes: why it failed, if it did, and when it last read well.
@@ -64,9 +68,9 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   const api = useApi();
   const narrow = useNarrow();
   const [query, setQuery] = useState("");
-  const typed = useDebounced(query);
-  // Clearing the search shows every shop at once; only typing waits for a pause.
-  const applied = query === "" ? "" : typed;
+  // Clearing the search shows every shop at once, and the term that was cleared does not come back while the next one is waited for;
+  // only typing waits for a pause.
+  const applied = useDebounced(query, SEARCH_DEBOUNCE_MS, isCleared);
   const [sort, setSort] = useState<SortState | null>(null);
   const [page, setPage] = useState(1);
   // The page belongs to the search that is applied, not to the one being typed. Typing puts the page back at the first at once, but a Next
@@ -113,6 +117,9 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   const ordered = useMemo(() => sortRows(filterRows(rows, applied), shownSort), [rows, applied, shownSort]);
   const view = paged ? pageOf(ordered, page) : null;
   const visible = view ? view.items : ordered;
+  // Offline nothing is on its way, so a fact that was never read is not drawn as one that is being read: it says it could not be read,
+  // and what was read stays as it was. The rows are held only for drawing, so their order, count and times are the same either way.
+  const shown = online ? visible : visible.map(heldRow);
   const sortable: Record<SortColumn, boolean> = { shop: true, plan: true, month: !paged, state: !paged };
 
   const failures = useMemo(
@@ -277,10 +284,10 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
             ) : null}
           </div>
         ) : narrow ? (
-          <ShopCards rows={visible} onOpen={open} canOpen={online} />
+          <ShopCards rows={shown} onOpen={open} canOpen={online} />
         ) : (
           <ShopsTable
-            rows={visible}
+            rows={shown}
             canOpen={online}
             sort={shownSort}
             sortable={sortable}

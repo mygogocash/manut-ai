@@ -225,6 +225,25 @@ describe("searching the table", () => {
     expect(screen.queryByText(/No shops match/)).toBeNull();
   });
 
+  it("does not bring a cleared search back when the next one is typed before its pause is over", async () => {
+    show(reads());
+    await loaded();
+    const box = screen.getByRole("searchbox", { name: "Search shops" }) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "sabai" } });
+    await screen.findByText("1 of 2 shops");
+    expect(table().map((row) => row[0])).toEqual(["Sabai Tea"]);
+    // The box is emptied: every shop is back in the same moment.
+    fireEvent.change(box, { target: { value: "" } });
+    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+    // A new term is typed before the pause is over: the table stays whole until it takes effect, and is not filtered by "sabai" meanwhile.
+    fireEvent.change(box, { target: { value: "Baan" } });
+    expect(box.value).toBe("Baan");
+    expect(screen.getByText("2 shops")).toBeTruthy();
+    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+    await screen.findByText("1 of 2 shops");
+    expect(table().map((row) => row[0])).toEqual(["Baan Mali"]);
+  });
+
   it("searches only the shop's name: an owner's name finds nothing", async () => {
     show(reads());
     await loaded();
@@ -423,6 +442,28 @@ describe("the states of the table", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it("says a fact that was never read could not be read while offline, and not that it is loading, and keeps what was read", async () => {
+    const never = new Promise<never>(() => {});
+    const api = reads({
+      getGate: vi.fn(() => never),
+      getModelUsage: vi.fn((tenant: string) => (tenant === "t1" ? Promise.resolve(usage(tenant, 41250, 100000)) : never)),
+    });
+    const { rerender } = show(api);
+    await waitFor(() => expect(table()[0]![2]).toBe("฿412.50"));
+    // On its way, a fact is a bar and the word Loading.
+    expect(table()[1]![1]).toBe("Loading");
+    expect(table()[1]![2]).toBe("Loading");
+    // Offline nothing is on its way: what was read is as it was, and what was not says it could not be read.
+    rerender({ online: false });
+    expect(table()[0]![2]).toBe("฿412.50");
+    expect(table()[1]![1]).toBe("Could not be read");
+    expect(table()[1]![2]).toBe("Could not be read");
+    expect(screen.queryByText("Loading")).toBeNull();
+    // Back online they are asked for again, and are bars again.
+    rerender({ online: true });
+    await waitFor(() => expect(table()[1]![2]).toBe("Loading"));
+  });
+
   it("reads everything again when the browser is back online", async () => {
     const api = reads();
     const { rerender } = show(api);
@@ -583,6 +624,29 @@ describe("a long table", () => {
     // A page that was read is not read again.
     await settle();
     expect(api.getRoutines).toHaveBeenCalledTimes(100);
+  });
+
+  it("says the shops of a page that was never read could not be read while offline, keeps the page that was read, and reads the other when the browser is back", async () => {
+    const api = manyReads();
+    const { rerender } = show(api, { shops: MANY });
+    await screen.findByText("Showing 1 to 50 of 612 shops");
+    await waitFor(() => expect(table().every((row) => /฿/.test(row[2]!))).toBe(true));
+    rerender({ online: false });
+    const pager = screen.getByRole("navigation", { name: "Pages of shops" });
+    fireEvent.click(within(pager).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 51 to 100 of 612 shops");
+    // None of this page was read, and with the browser offline none of it is on its way: it does not say that it is loading.
+    expect(table().every((row) => row[2] === "Could not be read")).toBe(true);
+    expect(screen.queryByText("Loading")).toBeNull();
+    expect(api.getModelUsage).toHaveBeenCalledTimes(50);
+    // The page that was read is there to go back to, as it was.
+    fireEvent.click(within(pager).getByRole("button", { name: "Previous page" }));
+    await screen.findByText("Showing 1 to 50 of 612 shops");
+    expect(table().every((row) => /฿/.test(row[2]!))).toBe(true);
+    fireEvent.click(within(pager).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 51 to 100 of 612 shops");
+    rerender({ online: true });
+    await waitFor(() => expect(table().every((row) => /฿/.test(row[2]!))).toBe(true));
   });
 
   it("keeps the spend and state columns from sorting, since only one page is read, and sorts by name across every page", async () => {

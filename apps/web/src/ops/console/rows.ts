@@ -100,6 +100,18 @@ export function buildRows(
   });
 }
 
+/// A row as a page that cannot read draws it, while the browser is offline: a fact that was never read (the plan or the spend, say, of a
+/// page of a long table that was not on screen when the connection went) is not a bar that says it is on its way, since nothing is, but
+/// "Could not be read". A fact that was read, or that failed, is as it was. The state keeps its own words: "Checking…" says that the
+/// shop's health is not known and is never OK, and is true offline as it is after a read that failed.
+export function heldRow(row: Row): Row {
+  return {
+    ...row,
+    plan: row.plan.kind === "pending" ? { kind: "unreadable" } : row.plan,
+    spend: row.spend.kind === "pending" ? { kind: "unreadable" } : row.spend,
+  };
+}
+
 /// What a search compares: the text as the person sees it, without case, width or composition differences, so "SABAI" finds
 /// "Sabai Tea" and a Thai name typed with a different mark order still matches itself.
 function foldedText(text: string): string {
