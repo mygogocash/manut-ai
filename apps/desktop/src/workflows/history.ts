@@ -174,9 +174,14 @@ export function keepRuns(list: readonly RunRec[], skippedKept: number): RunRec[]
 export const resumable = (r: RunRec): boolean => r.state === "running" && !!r.session && !!r.digest && r.done !== undefined && r.reached > 0;
 
 /** Runs saved as still going by an earlier run of the app that cannot go on (`resumable`): it closed while they ran, so they
- *  ended then. `all`: every run still going, as when Workflows is off. */
-export function settleLeftovers(list: readonly RunRec[], now: number, all = true): RunRec[] {
-  return list.map((r) => (r.state === "running" && (all || !resumable(r)) ? { ...r, state: "stopped", why: "app_closed", ended: now } : r));
+ *  ended then. `all`: every run still going, as when Workflows is off. `barred`: ids of runs whose step asked but whose `asked`
+ *  marker the storage would not keep; such a run ends `resume_asked` however its stored record reads. */
+export function settleLeftovers(list: readonly RunRec[], now: number, all = true, barred: ReadonlySet<string> = new Set()): RunRec[] {
+  return list.map((r) => {
+    if (r.state !== "running") return r;
+    if (barred.has(r.id)) return { ...r, state: "stopped", why: "resume_asked", ended: now };
+    return all || !resumable(r) ? { ...r, state: "stopped", why: "app_closed", ended: now } : r;
+  });
 }
 
 /** What a resumed run does once its lane is running again (item 272). `step` is 0-based. */

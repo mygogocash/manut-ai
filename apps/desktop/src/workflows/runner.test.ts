@@ -696,6 +696,27 @@ describe("a run that survives a restart (item 272)", () => {
     expect(t2.runs().filter((r) => r.state === "running")).toEqual([]);
   });
 
+  it("never sends again a step whose ask marker, end and removal the storage all refused, as long as the small barred key was kept", async () => {
+    const { t, sid } = await closedInStep2();
+    const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void; removeItem: () => void } }).localStorage;
+    const keep = ls.setItem;
+    // a full storage refuses the big runs list and every removal, but still keeps a tiny key
+    ls.setItem = (k, v) => {
+      if (k !== "manut.workflows.barred") throw new Error("quota");
+      keep(k, v);
+    };
+    ls.removeItem = () => {
+      throw new Error("denied");
+    };
+    await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
+    // the stored record still reads as a running step that never asked
+    expect(JSON.parse(t.storage.get("manut.workflows.runs")!)[0]).toMatchObject({ state: "running" });
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+  });
+
   it("goes on only from the exact text allowed: a file changed while the app was closed ends the run", async () => {
     const { t, sid } = await closedInStep2();
     const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", "Push to main."] }) }] });

@@ -118,7 +118,8 @@ export type HookRefusal = Exclude<HookAnswer, "kept"> | "not_allowed" | "no_webh
 export type HookMade = { ok: true; id: string; secret: string | null; ask?: string } | { ok: false; why: HookRefusal };
 
 const RUNS_KEY = "manut.workflows.runs";
-const CLOCK_KEY = "manut.workflows.clock";
+const BARRED_KEY = "manut.workflows.barred";
+const CLOCK_KEY ="manut.workflows.clock";
 const SEEN_KEY = "manut.workflows.seen";
 
 function write(key: string, v: string): void {
@@ -146,7 +147,17 @@ export function createWorkflows(deps: WorkflowDeps) {
   // Item 272: a run an earlier run of the app left going is held as live, so no time or press starts a second run of its
   // workflow, until `resumeLeftovers` decides whether it goes on. One that cannot (Workflows off, a record from before item 272)
   // ends at once, as before.
-  const leftRuns = settleLeftovers(parseRuns(read(RUNS_KEY)), loadedAt, !workflowSettings().on);
+  const barredIds = (): string[] => {
+    try {
+      const v: unknown = JSON.parse(read(BARRED_KEY) ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  /** Marks a run never to be picked up again, in a key far smaller than the runs list so a full storage is likelier to keep it. */
+  const bar = (id: string) => write(BARRED_KEY, JSON.stringify([...barredIds(), id].slice(-20)));
+  const leftRuns = settleLeftovers(parseRuns(read(RUNS_KEY)), loadedAt, !workflowSettings().on, new Set(barredIds()));
   const leftLive: Record<string, LiveRun> = {};
   for (const r of leftRuns) if (r.state === "running" && resumable(r) && !leftLive[r.file]) leftLive[r.file] = { run: r.id, session: r.session!, step: r.reached - 1, steps: [], resuming: "check", ...(r.stop ? { stopAfter: r.stop } : {}) };
   let state: WorkflowsState = {
@@ -364,14 +375,17 @@ export function createWorkflows(deps: WorkflowDeps) {
         patchRun(l.run, { asked: reached });
         // The marker is what keeps a restart from sending this step again. When storage did not keep it, the stored record would
         // read as a step that never asked, so the run ends here instead, and if even that is not kept the stored record is dropped:
-        // a run that cannot be known to be safe to send again is never sent again.
+        // a run that cannot be known to be safe to send again is never sent again. The run's id also goes into a small key of its
+        // own first: a full storage refuses the big runs list but may keep this, and an earlier write may already have stored
+        // the run as running, so the next start reads that key and ends the run whatever its record says.
         if (storedRun(l.run)?.asked !== reached) {
+          bar(l.run);
           endRun(l.run, "stopped", "resume_asked");
           if (storedRun(l.run)?.state === "running") {
             try {
               localStorage.removeItem(RUNS_KEY);
             } catch {
-              /* no storage at all: nothing was ever kept to send from */
+              /* storage refuses even a removal: the barred id above is what stops a restart */
             }
           }
         }
