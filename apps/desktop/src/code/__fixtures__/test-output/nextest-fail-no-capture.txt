@@ -1,0 +1,37 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 029bdb6b-867a-4d42-8d95-fc3741cc9676 with nextest profile: default
+    Starting 6 tests across 3 binaries (1 test skipped)
+       START [         ] (1/6) shop tests::builds_the_payload
+
+running 1 test
+test tests::builds_the_payload ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+        PASS [   0.006s] (1/6) shop tests::builds_the_payload
+       START [         ] (2/6) shop tests::locks_the_amount_into_the_qr
+
+running 1 test
+
+thread 'tests::locks_the_amount_into_the_qr' (167388042) panicked at src/lib.rs:21:9:
+assertion `left == right` failed
+  left: "59.00"
+ right: "590.00"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test tests::locks_the_amount_into_the_qr ... FAILED
+
+failures:
+
+failures:
+    tests::locks_the_amount_into_the_qr
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+        FAIL [   0.006s] (2/6) shop tests::locks_the_amount_into_the_qr
+  Cancelling due to test failure
+────────────
+     Summary [   0.012s] 2/6 tests run: 1 passed, 1 failed, 1 skipped
+        FAIL [   0.006s] (2/6) shop tests::locks_the_amount_into_the_qr
+warning: 4/6 tests were not run due to test failure (run with --no-fail-fast to run all tests, or run with --max-fail)
+error: test run failed

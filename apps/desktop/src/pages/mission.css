@@ -948,3 +948,13 @@
   background: var(--errbg);
   color: var(--aui-danger);
 }
+/* The job's three answers to "not yet" (jobActions.ts) draw Customize's own forms, whose rules are scoped under .brain, so
+   each panel carries .brain for them; here it is a plain block under the actions rather than Customize's two columns. */
+.jobv .jobfix.brain {
+  display: block;
+  min-height: 0;
+  margin-top: 12px;
+}
+.jobv .jobfix.brain .rform {
+  max-width: 560px;
+}

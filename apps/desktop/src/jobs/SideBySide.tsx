@@ -21,7 +21,7 @@ import { CardFallback } from "../chat/parts/fallbacks";
 import { slots } from "../features";
 import { useNow } from "../elsewhere/useNow";
 import type { LaneStatus } from "../code/lane";
-import { laneMarkOf } from "../code/laneMark";
+import { laneMarkOf, markWords } from "../code/laneMark";
 import { openLane, useLaneRows, type LaneRow } from "../code/Lanes";
 import { AgentMark } from "../sessions/AgentMark";
 import { SessionFace } from "../sessions/SessionFace";
@@ -47,6 +47,8 @@ export interface JobColumn {
   /** The lane's own branch ("" for none). */
   branch: string;
   status: LaneStatus;
+  /** How many tests the last run passed, for a Checked lane (a row's `passed`): its tag says it, as the band's does. */
+  passed?: number | null;
   /** The step a working lane is on and since when its turn runs (ms), as the Lanes band tags it. */
   step: string;
   since: number | null;
@@ -84,17 +86,17 @@ export interface SideBySideProps {
 
 /** A lane's state as a tag: Working with the step and its time, else the words the Lanes band uses. It is the lane's one mark
  *  (code/laneMark.ts, item 167b), the same tone and words as the band's, the menu's and the header's. */
-function StateTag({ c, now }: { c: Pick<JobColumn, "id" | "status" | "step" | "since" | "testing">; now: number }) {
-  const mark = laneMarkOf(c.status);
+function StateTag({ c, now }: { c: Pick<JobColumn, "id" | "status" | "passed" | "step" | "since" | "testing">; now: number }) {
+  const mark = laneMarkOf(c.status, false, null, c.passed);
   return (
     <span className={`tag ${mark.tone}`.trim()} data-testid={`jv-state-${c.id}`} data-status={c.status}>
       {c.status === "working" ? (
         <>
-          {c.testing ? t("lane.testing") : c.step || t(mark.words)}
+          {c.testing ? t("lane.testing") : c.step || markWords(mark)}
           {c.since !== null && <span className="when">{elapsed(now - c.since)}</span>}
         </>
       ) : (
-        t(mark.words)
+        markWords(mark)
       )}
     </span>
   );
@@ -268,6 +270,7 @@ export function SideBySide({ job, onBack, onAgain }: { job: string; onBack: () =
       model: rec.model ? modelName(rec.model) : "",
       branch: row.branch?.name ?? "",
       status: row.status,
+      ...(row.passed !== undefined ? { passed: row.passed } : {}),
       step: row.step,
       since: row.since,
       testing: row.testing,
