@@ -48,6 +48,14 @@ describe("a folder's name where the room shows no path", () => {
     expect(labels.get("/z/y/shop")).toBe("shop (in z)");
   });
 
+  it("checks the labels as they are shown, across heights: a folder named at one height never meets another named at another", () => {
+    // by height alone /x/site/shop and /z/x/shop were both "shop (in x)" (CodeRabbit on #476)
+    const labels = folderLabels(["/x/site/shop", "/y/site/shop", "/z/x/shop"]);
+    expect(labels.get("/x/site/shop")).toBe("shop (in site)");
+    expect(labels.get("/y/site/shop")).toBe("shop (in y)");
+    expect(labels.get("/z/x/shop")).toBe("shop (in z)");
+  });
+
   it("moves a label that would meet another's up to a holder no label names yet", () => {
     // every folder holding /b/a/shop holds another too (a holds /a/shop, b holds /b/x/shop), so it starts as "in a", meets /a/shop's
     // label, and moves up to b, which no label names
