@@ -25,10 +25,25 @@ describe("a folder's name where the room shows no path", () => {
     expect(folderLabels(["/home/you/code/shop", "/home/you/code/shop"]).get("/home/you/code/shop")).toBe("shop");
   });
 
-  it("leaves alike two folders whose parents share a name too, since telling them apart would take a path", () => {
-    const labels = folderLabels(["/a/x/shop", "/b/x/shop"]);
-    expect(labels.get("/a/x/shop")).toBe("shop (in x)");
-    expect(labels.get("/b/x/shop")).toBe("shop (in x)");
+  it("tells apart two folders whose parents share a name too by the nearest folder above whose name differs, still one name each", () => {
+    const labels = folderLabels(["/home/you/clients/a/site/shop", "/home/you/clients/b/site/shop"]);
+    expect(labels.get("/home/you/clients/a/site/shop")).toBe("shop (in a)");
+    expect(labels.get("/home/you/clients/b/site/shop")).toBe("shop (in b)");
+  });
+
+  it("names each of three folders of one name by a folder no other has at that height, so all three differ", () => {
+    const labels = folderLabels(["/code/shop", "/work/shop", "/b/work/shop"]);
+    expect(labels.get("/code/shop")).toBe("shop (in code)");
+    expect(labels.get("/b/work/shop")).toBe("shop (in b)");
+    // nothing above it differs from the others, so it is named by the folder it is in, which is still its own among the three
+    expect(labels.get("/work/shop")).toBe("shop (in work)");
+    expect(new Set(labels.values()).size).toBe(3);
+  });
+
+  it("names a folder at the disk's top by its name alone: the top is no folder's name to go by", () => {
+    const labels = folderLabels(["/shop", "/x/shop"]);
+    expect(labels.get("/shop")).toBe("shop");
+    expect(labels.get("/x/shop")).toBe("shop (in x)");
   });
 
   it("reads Windows paths as the shell gives them", () => {
