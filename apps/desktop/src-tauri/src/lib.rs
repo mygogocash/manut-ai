@@ -73,6 +73,7 @@ mod remote_keys;
 mod pty_bench;
 mod pty_open;
 mod running;
+mod session_core;
 mod session_files;
 mod sessions;
 mod terminal_scripts;
@@ -126,6 +127,9 @@ struct Shell {
     buddy: Arc<ChatSessions>,
     /// The lanes' previews (preview.rs): each a project's dev server, started by the page in a lane's own folder.
     previews: Arc<preview::Previews>,
+    /// Every event of each SESSIONS chat, kept with its place and a cursor, in memory and on disk (item 217,
+    /// `session_core/journal.rs`).
+    journal: Arc<session_core::journal::Journal>,
 }
 
 /// Open a link the person clicked: a thread in its own app (Slack / Discord / Telegram), a plan node's GitHub
@@ -2086,6 +2090,53 @@ fn chat_ack(shell: State<'_, Shell>, id: u32, seq: u64) -> Result<(), String> {
     shell.chats.ack(id, seq)
 }
 
+/// The journal's greeting (item 217): its protocol version, which run of the app this is, and the newest cursor. A page that
+/// remembers another run's `started` reads its sessions with `journal_read` rather than subscribing after an old cursor.
+#[tauri::command]
+fn core_hello(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<session_core::journal::Hello, String> {
+    main_only(&webview)?;
+    Ok(shell.journal.hello())
+}
+
+/// Window main subscribes to the journal after cursor `after` of run `started`: what this run kept after it comes first on
+/// `on_event`, marked `replay`, then every entry as it is kept, until the page starts loading another (`chat_pages`).
+#[tauri::command]
+async fn core_subscribe(webview: tauri::Webview, shell: State<'_, Shell>, after: u64, started: Option<String>, on_event: Channel<session_core::journal::Delivered>) -> Result<session_core::journal::Subscribed, String> {
+    main_only(&webview)?;
+    let journal = shell.journal.clone();
+    let label = webview.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || journal.subscribe(&label, after, started.as_deref(), move |d| {
+        let _ = on_event.send(d.clone());
+    }))
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), up to
+/// `max` bytes (at most `journal::READ_MAX`). What a page folds into the chat after the app starts again (item 217).
+#[tauri::command]
+async fn journal_read(webview: tauri::Webview, shell: State<'_, Shell>, session: String, before: Option<u64>, max: Option<usize>) -> Result<session_core::journal::Read, String> {
+    main_only(&webview)?;
+    let journal = shell.journal.clone();
+    let max = max.unwrap_or(session_core::journal::READ_MAX).min(session_core::journal::READ_MAX);
+    tauri::async_runtime::spawn_blocking(move || journal.read(&session, before, max)).await.map_err(|e| e.to_string())
+}
+
+/// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's
+/// files: a closed row's chat is not kept on disk after it.
+#[tauri::command]
+async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: Vec<String>) -> Result<(), String> {
+    main_only(&webview)?;
+    let journal = shell.journal.clone();
+    tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())
+}
+
+/// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main
+/// until row 221 lets it read the core for the sessions it shows.
+fn main_only(webview: &tauri::Webview) -> Result<(), String> {
+    if webview.label() == MAIN { Ok(()) } else { Err("only the main window reads the journal".into()) }
+}
+
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
 /// folder that exists crosses from the page.
 #[tauri::command]
@@ -2534,12 +2585,20 @@ pub fn run() {
             app.manage(computer::snap::Snap::start(user_home().ok(), keys, cfg!(target_os = "macos") && !app_store::APP_STORE));
             app.manage(Arc::new(std::sync::Mutex::new(running::ResourceMeter::default())));
             app.manage(term_daemon::page::QuitState::default());
+            // the journal lives beside the session files, in the person's own `~/.manut` (item 217); with no home it keeps memory only
+            let journal = Arc::new(match user_home() {
+                Ok(home) => session_core::journal::Journal::open(home.join(".manut").join("journal")),
+                Err(_) => session_core::journal::Journal::with_bounds(None, session_core::journal::SESSION_MEMORY, session_core::journal::TOTAL_MEMORY, session_core::journal::SESSION_FILE),
+            });
+            let chats = ChatSessions::for_app(user_home().unwrap_or_default());
+            chats.set_journal(journal.clone());
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
-                chats: ChatSessions::for_app(user_home().unwrap_or_default()),
+                chats,
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),
+                journal,
             });
             Ok(())
         })
@@ -2634,6 +2693,12 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             if webview.label() == MAIN && payload.event() == tauri::webview::PageLoadEvent::Started {
                 if let Some(shell) = webview.try_state::<Shell>() {
                     shell.chats.detach_pages();
+                }
+            }
+            // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(shell) = webview.try_state::<Shell>() {
+                    shell.journal.drop_webview(webview.label());
                 }
             }
         })
@@ -2795,6 +2860,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         chat_list,
         chat_adopt,
         chat_ack,
+        core_hello,
+        core_subscribe,
+        journal_read,
+        journal_prune,
         buddy_start,
         buddy_input,
         buddy_file_save,

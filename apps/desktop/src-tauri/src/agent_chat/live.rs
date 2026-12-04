@@ -55,6 +55,11 @@ pub struct ChatSessions {
     /// The record of each chat a page that loads may take up again, and the page that listens to it (item 213, `adopt.rs`). Only
     /// a chat in `live` whose adapter says which asks it holds is here.
     pages: Mutex<HashMap<u32, super::adopt::Page>>,
+    /// The app's journal (item 217, `session_core/journal.rs`): every event of each chat the page started for a SESSIONS row,
+    /// and what the person sent it. None for Buddy's chats and in tests that do not ask for one.
+    journal: Mutex<Option<Arc<crate::session_core::journal::Journal>>>,
+    /// The SESSIONS id of each journalled chat, by chat id, so the person's own messages join its journal ([`ChatSessions::input`]).
+    journaled: Mutex<HashMap<u32, String>>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
     pub(super) next: AtomicU32,
@@ -300,7 +305,7 @@ impl ChatSessions {
     #[allow(clippy::too_many_arguments)]
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
-        let page = super::adopt::Page::new(agent_id, session);
+        let page = super::adopt::Page::new(agent_id, session).with_journal(self.journal());
         let started = self.start_lane_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, session, adopt_only, kept, page.recorder(sink));
         self.keep_page(started, page)
     }
@@ -309,7 +314,7 @@ impl ChatSessions {
     #[cfg(test)]
     pub(crate) fn start_recorded_mine<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, bound: usize, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
-        let page = super::adopt::Page::bounded(agent_id, Some(session), bound);
+        let page = super::adopt::Page::bounded(agent_id, Some(session), bound).with_journal(self.journal());
         let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
         self.keep_page(started, page)
     }
@@ -324,6 +329,9 @@ impl ChatSessions {
                 return Err(e);
             }
         };
+        if let (Some(_), Some(session)) = (self.journal(), page.session()) {
+            self.journaled.lock().unwrap().insert(id, session);
+        }
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
         match adapter {
             Some(a) if a.lock().unwrap().adoptable() && page.session().is_some() => {
@@ -332,6 +340,15 @@ impl ChatSessions {
             _ => page.pass_through(),
         }
         Ok(id)
+    }
+
+    /// Keep every chat the page starts from now on in `journal` too (item 217). Set once, by the app's setup.
+    pub fn set_journal(&self, journal: Arc<crate::session_core::journal::Journal>) {
+        *self.journal.lock().unwrap() = Some(journal);
+    }
+
+    fn journal(&self) -> Option<Arc<crate::session_core::journal::Journal>> {
+        self.journal.lock().unwrap().clone()
     }
 
     /// Main's page began loading another (`PageLoadEvent::Started`): no chat sends to its channel any more, since a send to a page
@@ -998,6 +1015,20 @@ impl ChatSessions {
 
     /// One thing the person did in chat `id`.
     pub fn input(&self, id: u32, input: Input) -> Result<(), String> {
+        // what the person sent joins the chat's journal (item 217) once the chat has taken it, since an agent's events never
+        // repeat the person's message and a journal without them could not draw the chat again
+        let sent = match &input {
+            Input::Send { text, id: local, .. } => self.journaled.lock().unwrap().get(&id).cloned().map(|session| (session, text.clone(), local.clone())),
+            _ => None,
+        };
+        let taken = self.input_now(id, input);
+        if let (Ok(()), Some((session, text, local)), Some(j)) = (&taken, sent, self.journal()) {
+            j.append(&session, json!({"event": "user.message", "id": local, "text": text}));
+        }
+        taken
+    }
+
+    fn input_now(&self, id: u32, input: Input) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(result) = self.remote_input(id, input.clone()) { return result; }
         let dsh = self.dsh.lock().unwrap().get(&id).cloned();
@@ -1042,6 +1073,7 @@ impl ChatSessions {
             thread::spawn(move || chat.stop(Duration::from_millis(1500)));
         }
         self.pages.lock().unwrap().remove(&id);
+        self.journaled.lock().unwrap().remove(&id);
         let live = self.live.lock().unwrap().remove(&id);
         if let Some(s) = live {
             thread::spawn(move || stop(s, Duration::from_millis(1500)));

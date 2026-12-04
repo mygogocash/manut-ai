@@ -60,6 +60,8 @@ struct Held {
     acked: u64,
     /// How the chat's program ended, when it did, so a page that adopts it afterwards learns that too.
     exit: Option<(Option<i32>, String)>,
+    /// The app's journal (item 217), which keeps every event of the session whether or not the chat can be adopted.
+    journal: Option<Arc<crate::session_core::journal::Journal>>,
 }
 
 /// What [`Page::list`] tells a page that loads about one chat it may adopt.
@@ -100,8 +102,16 @@ impl Page {
             ends: VecDeque::new(),
             acked: 0,
             exit: None,
+            journal: None,
         };
         Page { inner: Arc::new(Mutex::new(held)) }
+    }
+
+    /// Keep every event of this chat in the app's journal too (item 217), under its SESSIONS id. A chat with no such id keeps
+    /// nothing there.
+    pub(crate) fn with_journal(self, journal: Option<Arc<crate::session_core::journal::Journal>>) -> Page {
+        self.held().journal = journal;
+        self
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -196,6 +206,9 @@ impl Held {
     fn take(&mut self, o: ChatOut) {
         match o {
             ChatOut::Event(mut e) => {
+                if let (Some(j), Some(session)) = (&self.journal, &self.session) {
+                    j.append(session, e.clone());
+                }
                 if self.recording {
                     self.seq += 1;
                     let n = self.seq;
@@ -228,6 +241,9 @@ impl Held {
                 }
             }
             ChatOut::Exit(code, why) => {
+                if let (Some(j), Some(session)) = (&self.journal, &self.session) {
+                    j.append(session, json!({"event": "exit", "code": code, "error": why}));
+                }
                 if self.recording {
                     self.exit = Some((code, why.clone()));
                 }
@@ -603,6 +619,63 @@ mod tests {
         c.input(id, Input::Approve { request_id: rid.clone(), choice: "once".into() }).unwrap();
         assert!(c.input(id, Input::Approve { request_id: rid, choice: "once".into() }).is_err(), "answered once");
         assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().lines().filter(|l| l.contains(" answered standin-ask-")).count() == 1, 10));
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 217: every event of a SESSIONS chat goes into the journal, adopted or not, its exit included, and a chat with no
+    /// SESSIONS id keeps nothing there.
+    #[test]
+    fn the_journal_keeps_every_event_of_a_sessions_chat_even_one_that_cannot_be_adopted() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s7")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        p.pass_through();
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        sink(ChatOut::Event(ev("delta", json!({"text": "o"}))));
+        sink(line("ok"));
+        sink(ChatOut::Exit(Some(0), "done".into()));
+        let kinds: Vec<String> = j.read("s7", None, READ_MAX).entries.iter().map(|e| s(&e.event, "event")).collect();
+        assert_eq!(kinds, ["turn.start", "message", "exit"], "a delta is not kept");
+        let nameless = Page::new("claude", None).with_journal(Some(j.clone()));
+        let mut sink = nameless.recorder(|_| {});
+        sink(line("nowhere"));
+        assert_eq!(j.hello().cursor, 3);
+    }
+
+    /// Item 217 with item 212's stand-in agent: what the person sends joins the journal once the chat took it, before the agent's
+    /// answer, so a page that reads the journal draws both sides of the chat.
+    #[cfg(unix)]
+    #[test]
+    fn the_journal_holds_what_the_person_sent_and_what_the_agent_answered() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::agent_chat::ChatSessions;
+        use crate::providers::{Stored, Var};
+        use crate::session_core::journal::{Journal, READ_MAX};
+        let base = std::env::temp_dir().join(format!("manut-journal-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let j = Arc::new(Journal::open(dir.join("journal")));
+        c.set_journal(j.clone());
+        let id = c.start_recorded_mine("claude", &dir.join("project"), "s12", &mine, CHAT_RECORD, |_| {}).unwrap();
+        c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
+        let read = || j.read("s12", None, READ_MAX).entries;
+        assert!(wait_for(|| read().iter().any(|e| s(&e.event, "event") == "turn.end"), 10), "{:?}", read());
+        let entries = read();
+        let user: Vec<&Value> = entries.iter().map(|e| &e.event).filter(|e| s(e, "event") == "user.message").collect();
+        assert_eq!(user.len(), 1);
+        assert_eq!(s(user[0], "text"), "please fill 2 now");
+        assert_eq!(s(user[0], "id"), "local-1");
+        let at = |kind: &str| entries.iter().position(|e| s(&e.event, "event") == kind).unwrap();
+        assert!(at("user.message") < at("turn.end"));
+        assert!(entries.windows(2).all(|w| w[0].seq + 1 == w[1].seq && w[0].cursor < w[1].cursor));
         c.close(id);
         let _ = std::fs::remove_dir_all(&dir);
     }
