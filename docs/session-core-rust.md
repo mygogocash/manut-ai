@@ -159,7 +159,7 @@ message or reconstruct an application owner from them" (`docs/second-window.md:9
 keep a second owner from growing beside main. Here each ticket makes the core the one owner of its domain and takes that
 domain from the page in the same change, so two stores of the same thing never exist. The core records the person's
 answer and settles it once; it does not answer for the person. Kit's dial, the one thing that does, stays in the page
-until its own cases are shared (row 223).
+until its own cases are shared (row 223, built: `apps/desktop/src/code/dial.cases.json`, written by `dialCases.test.ts` from the calls the dial's own suites make).
 
 ### What moves, and where
 
