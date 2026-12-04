@@ -41,16 +41,20 @@ describe("suggest a commit message", () => {
 });
 
 describe("the proposal's box", () => {
-  const props = { text: "", writing: false, why: null, copied: false, onSuggest() {}, onText() {}, onCopy() {} };
+  const props = { text: "", proposed: false, writing: false, why: null, copied: false, onSuggest() {}, onText() {}, onCopy() {} };
+  it("keeps the box when the person clears an edited proposal", () => {
+    expect(renderToString(<CommitWordsView {...props} proposed text="" />)).toContain("commit-words-text");
+  });
+
   it("shows Suggest alone at first, then the editable message with Copy", () => {
     const first = renderToString(<CommitWordsView {...props} />);
     expect(words(first)).toContain("Nothing is committed for you");
     expect(first).toContain('data-testid="commit-words-suggest"');
     expect(first).not.toContain("commit-words-text");
-    const then = renderToString(<CommitWordsView {...props} text={"Add it\n\nWhy"} />);
+    const then = renderToString(<CommitWordsView {...props} proposed text={"Add it\n\nWhy"} />);
     expect(then).toContain("commit-words-text");
     expect(words(then)).toContain("Copy");
-    expect(words(renderToString(<CommitWordsView {...props} text="x" copied />))).toContain("Copied");
+    expect(words(renderToString(<CommitWordsView {...props} proposed text="x" copied />))).toContain("Copied");
     expect(words(renderToString(<CommitWordsView {...props} why="Stopped." />))).toContain("Stopped.");
     expect(renderToString(<CommitWordsView {...props} writing />)).toMatch(/disabled=""/);
   });
