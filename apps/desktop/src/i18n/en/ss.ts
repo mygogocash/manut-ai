@@ -147,4 +147,5 @@ export const ss = {
   // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
   "ss.ompProjectCode": "{agent} did not start because this folder holds its own code or variables for it ({what}), which would run or apply as soon as it starts, before anything asks you. To use them, open this folder in a terminal session of {agent}; otherwise remove {what} (for .env, only its lines that start with PI_ or OMP_), then start the chat again.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
+  "ss.plan": "Your {agent} plan",
 };
