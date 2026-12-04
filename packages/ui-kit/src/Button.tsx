@@ -122,7 +122,8 @@ function shared(c: Common, reasonId: string) {
     attrs: {
       ...rest,
       type,
-      disabled: disabled && !held ? true : undefined,
+      // given as it came (`false` too), so a host that draws or tests the element sees what it passed
+      disabled: held ? undefined : disabled,
       "aria-disabled": held || undefined,
       "aria-busy": busy || undefined,
       "aria-describedby": described || undefined,

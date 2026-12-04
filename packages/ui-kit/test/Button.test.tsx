@@ -3,7 +3,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Button } from "../src/Button";
+import { Button, type WordButtonProps } from "../src/Button";
 
 const Arrow = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -126,6 +126,18 @@ describe("Button", () => {
     const b = screen.getByRole("button", { name: "Change" });
     expect(b.hasAttribute("disabled")).toBe(true);
     expect(b.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("gives the browser the `disabled` it was given, a false one too, and none while it is held by a reason or work", () => {
+    const attr = (over: Partial<WordButtonProps>) => {
+      const drawn = Button({ children: "Go", ...over }) as ReactElement<{ children: ReactNode[] }>;
+      return (drawn.props.children[0] as ReactElement<Record<string, unknown>>).props.disabled;
+    };
+    expect(attr({ disabled: true })).toBe(true);
+    expect(attr({ disabled: false })).toBe(false);
+    expect(attr({})).toBeUndefined();
+    // a busy button is held by the kit and stays in the tab order, so it is never the browser's own disabled
+    expect(attr({ busy: true, busyLabel: "Going…", disabled: true })).toBeUndefined();
   });
 
   it("keeps the caller's own description beside its reason", () => {
