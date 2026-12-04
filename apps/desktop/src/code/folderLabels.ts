@@ -21,10 +21,11 @@ function holders(path: string): string[] {
   return names;
 }
 
-/** What each of `paths` is called: its name, and for folders of one name the name of the nearest folder holding each whose name the
- *  others do not have at that height: `/home/you/code/shop` and `/home/you/work/shop` are "shop (in code)" and "shop (in work)", and
- *  `/a/site/shop` and `/b/site/shop` are "shop (in a)" and "shop (in b)". Still one name each, never the names between, which would be
- *  a path in all but its slashes. A folder no height tells apart (rare) is named by the folder it is in. */
+/** What each of `paths` is called: its name, and for folders of one name the name of the nearest folder holding each that holds none
+ *  of the others, so "in a" says which one it is: `/home/you/code/shop` and `/home/you/work/shop` are "shop (in code)" and "shop (in
+ *  work)", `/a/site/shop` and `/b/site/shop` are "shop (in a)" and "shop (in b)". A folder with no such holder is named by the folder
+ *  it is in, and when that meets another's label it moves up to a holder no label names yet. Still one name each, never the names
+ *  between, which would be a path in all but its slashes; folders nested so that no single name is left for one stay alike (rare). */
 export function folderLabels(paths: readonly string[]): Map<string, string> {
   const byName = new Map<string, string[]>();
   for (const p of new Set(paths)) {
@@ -38,11 +39,13 @@ export function folderLabels(paths: readonly string[]): Map<string, string> {
       continue;
     }
     const up = same.map(holders);
-    same.forEach((p, i) => {
-      const mine = up[i]!;
-      const at = mine.findIndex((holder, height) => up.every((other, j) => j === i || other[height] !== holder));
-      const holder = mine[at >= 0 ? at : 0];
-      labels.set(p, holder ? t("room.folderIn", { name, parent: holder }) : name);
+    const pick = up.map((mine, i) => mine.find((h) => up.every((other, j) => j === i || !other.includes(h))) ?? mine[0]);
+    // the labels as they are given, so a later folder whose label would meet an earlier one's takes another
+    const given = new Set<string | undefined>();
+    pick.forEach((h, i) => {
+      const holder = given.has(h) ? (up[i]!.find((x) => !given.has(x) && !pick.includes(x)) ?? h) : h;
+      given.add(holder);
+      labels.set(same[i]!, holder ? t("room.folderIn", { name, parent: holder }) : name);
     });
   }
   return labels;

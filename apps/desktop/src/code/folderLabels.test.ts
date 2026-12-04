@@ -40,6 +40,23 @@ describe("a folder's name where the room shows no path", () => {
     expect(new Set(labels.values()).size).toBe(3);
   });
 
+  it("never gives two folders one label when one is nested where another is: each is named by a folder that holds none of the others", () => {
+    // by height alone /x/shop and /x/y/shop were both "shop (in x)" (CodeRabbit on #476)
+    const labels = folderLabels(["/x/shop", "/x/y/shop", "/z/y/shop"]);
+    expect(labels.get("/x/shop")).toBe("shop (in x)");
+    expect(labels.get("/x/y/shop")).toBe("shop (in y)");
+    expect(labels.get("/z/y/shop")).toBe("shop (in z)");
+  });
+
+  it("moves a label that would meet another's up to a holder no label names yet", () => {
+    // every folder holding /b/a/shop holds another too (a holds /a/shop, b holds /b/x/shop), so it starts as "in a", meets /a/shop's
+    // label, and moves up to b, which no label names
+    const labels = folderLabels(["/a/shop", "/b/a/shop", "/b/x/shop"]);
+    expect(labels.get("/a/shop")).toBe("shop (in a)");
+    expect(labels.get("/b/a/shop")).toBe("shop (in b)");
+    expect(labels.get("/b/x/shop")).toBe("shop (in x)");
+  });
+
   it("names a folder at the disk's top by its name alone: the top is no folder's name to go by", () => {
     const labels = folderLabels(["/shop", "/x/shop"]);
     expect(labels.get("/shop")).toBe("shop");
