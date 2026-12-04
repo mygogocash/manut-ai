@@ -115,6 +115,15 @@ just before `ui.css`. They draw only with these tokens, motion.css's moves and t
 (`packages/ui-kit/README.md`), and `e2e/kit.html` shows each one in every state. `src/ui/Popover.tsx`, `Spinner.tsx`,
 `IconButton.tsx`, `Modes.tsx` and `leave.ts` pass the kit's on, so the app's imports did not change.
 
+The app has one shelf of toasts, `AppToasts` in `src/ui/toasts.tsx`, drawn at the root, so a page says what it did with
+`sayToast` and the note outlives the page: Undo is still there after My team is left. While everyone is paused,
+`PauseBanner` (`src/app/PauseBanner.tsx`) is the first thing in the main column on every page, with Resume the first stop
+for the keyboard; it and My team read the team's state into one place (`src/pages/pauseShared.ts`), so the banner follows a
+pause made on the page. My team (`src/pages/TeamPage.tsx`) is the members' tiles, with People under them
+(`TeamPeople.tsx`) and the Add a member dialog (`AddMember.tsx`); the rules for a name and for what a role may do are in
+`addMemberRules.ts` and `@manut/member-grants`. The mock bridge answers the team's ops after `mock.team` (`e2e/mock-bridge.mjs`),
+which `e2e/team-page.spec.ts` uses; People is Practice's (`e2e/team-people.spec.ts`).
+
 ## Settings
 
 Settings (`src/settings`) is drawn as the canvas's Settings board: a quiet list of its pages beside one reading
