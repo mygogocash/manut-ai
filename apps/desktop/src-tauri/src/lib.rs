@@ -130,6 +130,8 @@ struct Shell {
     /// Every event of each SESSIONS chat, kept with its place and a cursor, in memory and on disk (item 217,
     /// `session_core/journal.rs`).
     journal: Arc<session_core::journal::Journal>,
+    /// The SESSIONS list, held and saved by the core and read from its file at start (item 218, `session_core/table.rs`).
+    table: Arc<session_core::table::Table>,
 }
 
 /// Open a link the person clicked: a thread in its own app (Slack / Discord / Telegram), a plan node's GitHub
@@ -2140,6 +2142,23 @@ async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: V
     tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())
 }
 
+/// The SESSIONS list the core holds (item 218): what the page restores at start, read from the core's file when the app started.
+/// `saved` is false until the core has a list, and the page then restores from its own snapshot.
+#[tauri::command]
+fn core_sessions(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<session_core::table::CoreSessions, String> {
+    main_only(&webview)?;
+    Ok(shell.table.read())
+}
+
+/// Keep `list` as the SESSIONS list saved at `at` (milliseconds), and write it to the core's file. Refused whole when a record
+/// has no id, agent or folder, or the list is past its bound; the page then keeps the list in its own snapshot as before.
+#[tauri::command]
+async fn core_sessions_save(webview: tauri::Webview, shell: State<'_, Shell>, at: u64, list: Vec<serde_json::Value>) -> Result<(), String> {
+    main_only(&webview)?;
+    let table = shell.table.clone();
+    tauri::async_runtime::spawn_blocking(move || table.save(at, list)).await.map_err(|e| e.to_string())?
+}
+
 /// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main
 /// until row 221 lets it read the core for the sessions it shows.
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
@@ -2599,6 +2618,11 @@ pub fn run() {
                 Ok(home) => session_core::journal::Journal::open(home.join(".manut").join("journal")),
                 Err(_) => session_core::journal::Journal::with_bounds(None, session_core::journal::SESSION_MEMORY, session_core::journal::TOTAL_MEMORY, session_core::journal::SESSION_FILE),
             });
+            // the session list is read from its file now, at start, before any page asks for it (item 218)
+            let table = Arc::new(match user_home() {
+                Ok(home) => session_core::table::Table::open(home.join(".manut").join("sessions.json")),
+                Err(_) => session_core::table::Table::memory(),
+            });
             let chats = ChatSessions::for_app(user_home().unwrap_or_default());
             chats.set_journal(journal.clone());
             app.manage(Shell {
@@ -2608,6 +2632,7 @@ pub fn run() {
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),
                 journal,
+                table,
             });
             Ok(())
         })
@@ -2873,6 +2898,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_subscribe,
         journal_read,
         journal_prune,
+        core_sessions,
+        core_sessions_save,
         buddy_start,
         buddy_input,
         buddy_file_save,
