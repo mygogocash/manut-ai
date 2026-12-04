@@ -34,8 +34,8 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | 321 | `feat/redesign-tokens` | [321-redesign.md](321-redesign.md) | Redesign, Opus; ticket #449; depends on: none (4 Dec 2026) |
 | 322 | `feat/redesign-faces` | [322-redesign.md](322-redesign.md) | Redesign, Opus; ticket #450; depends on: none (4 Dec 2026) |
 | 323 | `feat/redesign-sidebar` | [323-redesign.md](323-redesign.md) | Redesign, Opus; ticket #451; depends on: none (4 Dec 2026) |
-| 324 | `feat/redesign-chat` | [324-redesign.md](324-redesign.md) | Redesign, Opus; ticket #452; depends on: 323 (4 Dec 2026) |
-| 325 | `feat/redesign-canvas` | [325-redesign.md](325-redesign.md) | Redesign, Opus; ticket #453; depends on: 324 (4 Dec 2026) |
+| 324 | `feat/redesign-chat` | [324-redesign.md](324-redesign.md) | Redesign, Opus; ticket #452; depends on: 321, 323 (4 Dec 2026) |
+| 325 | `feat/redesign-canvas` | [325-redesign.md](325-redesign.md) | Redesign, Opus; ticket #453; depends on: 324, 238f, 238g (4 Dec 2026) |
 | 326 | `feat/redesign-settings` | [326-redesign.md](326-redesign.md) | Redesign, Sonnet; ticket #454; depends on: 321 (4 Dec 2026) |
 | 327 | `feat/redesign-team` | [327-redesign.md](327-redesign.md) | Redesign, Sonnet; ticket #455; depends on: 322, 323 (4 Dec 2026) |
 | 328 | `feat/redesign-code` | [328-redesign.md](328-redesign.md) | Redesign, Opus; ticket #456; depends on: 323 (4 Dec 2026) |

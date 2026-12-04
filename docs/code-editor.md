@@ -3648,6 +3648,28 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
 `carry.test.ts`, `threadContext.test.ts` and `sessions/continueWith.test.ts` hold the rules; `e2e/thread-context.spec.ts` walks
 all three on the mock host, by mouse and by keyboard, with pictures in light and dark at 1280 and 900 (`MANUT_SHOTS`).
 
+## Kept folders, the rest (item 256)
+
+Four parts of the kept-folder work, on one panel and one ask.
+
+- **Remove from a lane's own row** (`code/LaneFolderRemove.tsx`, under the row in `LaneBelow`). While the session is listed and its
+  agent is neither working nor waiting for an answer, the row offers Remove this lane's folder. It reads the folder
+  (`lane_status`), opens the kept list's own panel (`RemovePanel`: changed files, ignored files, the branch tick with its commit
+  count) and sends the same `lane_remove` with the numbers the person saw. The session stays listed; its row then says the folder
+  is gone.
+- **Several in one go** (`code/KeptLanes.tsx`). With two or more kept folders, each has a tick; Remove N picked folders opens one
+  panel naming them and the total of changed files. Branches always stay. Each folder is removed with its own count, one after
+  another (`removeAll`); one that changed since, or that git or a teardown refused, is counted as left.
+- **Counts past the newest 20** (`lane.rs` `status`, command `lane_status`). `lane_list` still reads the newest 20 folders of a
+  repository; the page asks for each unread one itself, five at a time and once each, and the row then shows its counts. Only reads.
+- **A note at close** (`sessions.ts` `letLaneGo`, `code/laneStore.ts` `noteKeptAtClose`, `sessions/CloseToasts.tsx`). When the
+  clean-up keeps a closed lane's folder, a toast in the undo corner says it is kept, why, and that the Code page lists it, with
+  Dismiss; it goes after 15 seconds.
+
+Tests: `code/KeptLanes.test.tsx`, `code/LaneFolderRemove.test.tsx`, `code/keptNote.test.ts`, `sessions/laneHost.test.ts`, and
+`lane::tests::reads_the_folder_past_the_newest_twenty...` in Rust. Not built: the diff to apply, a moved repository found again,
+and a closed lane's conversation in the + menu (Left for later).
+
 ## Left for later
 
 - From item 91 (Workflows): the allowance lives in the app's web storage on this computer, which a program of the person's can
@@ -3684,14 +3706,12 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 - Codex in a lane's folder: a worktree keeps its git data in the developer's repository, outside the folder, so a `git
   commit` that Codex runs inside its workspace sandbox may be refused there and ask to run outside it. Not tried with a real
   Codex.
-- A lane's folder from its own row: Remove while the session is listed (today the folder goes, or is kept, when the session
-  closes), and a way to bring a kept folder's changes into the developer's (a diff to apply). A kept folder past the newest
-  20 of its repository shows no counts until Remove reads them.
+- A kept folder's changes brought into the developer's folder as a diff to apply (item 256 built Remove from a lane's row, several
+  at once, counts past the newest 20 and the note at close; see [Kept folders, the rest](#kept-folders-the-rest-item-256)).
 - A kept folder whose repository moved on disk: its record names the old place, so it is no longer listed; it stays under
-  `~/.manut/lanes` until removed by hand.
+  `~/.manut/lanes` until removed by hand. Found again, or pointed to, is not built.
 - A closed lane's conversation: Claude Code and Codex keep it for the folder they ran in, the lane's own, so the + menu's
-  past conversations of the project do not list it. And closing a lane says nothing at that moment about its folder being
-  kept: the kept list on the Code page is where it shows.
+  past conversations of the project do not list it. Not built.
 - What item 250 did not finish, in test results. DeepSeek Harness hands on no command's output, so its test runs are Not
   confirmed, as is the step of an ACP agent that carries neither its command nor its output (OpenCode and Antigravity were
   recorded; another agent's shape was not). The lane's kept output hides a key, never a password a test printed in plain words:
