@@ -1554,7 +1554,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const rowMark = useRowMarks()[sessionRowKey(rec)];
   const titleSettings = useTitleModel();
   // Open in <editor> is offered only while one is installed here (code/editor.ts)
-  const editor = useEditorChoice(getHost());
+  const editor = useEditorChoice(getHost(), rec.cwd);
   const actions = termMenuItems(rec, rowMark ?? null, rec.status !== "draft" && wantsTitle(rec, titleSettings, true), editor !== null);
   const pick = (a: RowAction) => {
     const sx = getSessions();

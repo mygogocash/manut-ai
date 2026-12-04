@@ -238,8 +238,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   // A line of the Diff opens its file only where git read it, whose paths are relative to one folder: the repository's top for the
   // developer's own folder (the shell says which), the lane's worktree for a lane. The chat's events name no such folder.
   const editorHost = getHost();
-  const editorChoice = useEditorChoice(editorHost);
   const editorFolder = folder ? (folder.root ?? (laneDir ? (worktree ?? laneDir) : null)) : null;
+  const editorChoice = useEditorChoice(editorHost, editorFolder);
   const openLine = useOpenLine(editorChoice && editorFolder ? { host: editorHost, folder: editorFolder, name: editorChoice.label } : undefined);
   const scopes: PaneScopes | null = folder
     ? {

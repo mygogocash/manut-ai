@@ -86,7 +86,7 @@ function LaneFilesView(p: FilesViewProps) {
 export function LaneFiles({ dir, mark, running = false }: { dir: string | null; mark: string; running?: boolean }) {
   const state = useFiles(dir, mark, true);
   const host = getHost();
-  const editor = useEditorChoice(host);
+  const editor = useEditorChoice(host, dir);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<FileSearch | null>(null);
   const [searching, setSearching] = useState(false);
