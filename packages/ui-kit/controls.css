@@ -342,7 +342,10 @@
   stroke-width: 2;
 }
 
-/* ---- Field: a label above, the box, one line of help or error under it ------------------------------------------ */
+/* ---- Field: a label above, the box, one line of help or error under it ------------------------------------------
+   The words in the box are the board's 13px with 10px either side ("if a control looks different somewhere, this page
+   wins"); the design system's Field draws 14px and 12px, and its height (40px), edge and corner, which the board
+   shares, are kept. */
 .k-field {
   display: flex;
   flex-direction: column;
@@ -363,17 +366,17 @@
   flex: 1;
   min-width: 0;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 10px;
   border-radius: var(--rad);
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-surface);
   color: var(--aui-ink);
   font-family: inherit;
-  font-size: var(--fs-14);
+  font-size: var(--fs-13);
   line-height: 1.5;
 }
 textarea.k-in {
-  padding: 9px 12px;
+  padding: 9px 10px;
   resize: vertical;
 }
 .k-in::placeholder {
@@ -393,7 +396,7 @@ textarea.k-in {
 }
 .k-field-busy {
   position: absolute;
-  right: 12px;
+  right: 10px;
   display: inline-flex;
   color: var(--aui-muted);
 }
@@ -706,14 +709,15 @@ textarea.k-in {
 .k-toast-msg {
   padding: 12px 6px 12px 0;
 }
+/* the action is the design system's quiet button in the toast's own ink: 34px, 12px either side, 13px words */
 .k-toast-act {
   position: relative;
   min-height: 34px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--rad);
   color: inherit;
   font-family: inherit;
-  font-size: inherit;
+  font-size: var(--fs-13);
   font-weight: 500;
   text-decoration: underline;
   cursor: pointer;
