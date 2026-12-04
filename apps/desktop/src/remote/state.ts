@@ -24,6 +24,7 @@ import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
 import { readRole } from "./role";
 import { localMoves } from "./localMoves";
+import { shellGate } from "./coreGate";
 import { machineFiles } from "./filesHost";
 import { MachineUpdater, machineUpdateHost } from "./update";
 import { reserveMachineUpdate } from "./updateGate";
@@ -273,6 +274,8 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       now: () => Date.now(),
       door: shellDoor(),
       localDoor: shellLocalDoor(),
+      // The gate in the Rust core (item 206): every phone request is admitted by it as well as by the page.
+      ...(inTauri() ? { core: shellGate(async (cmd, args) => (await import("@tauri-apps/api/core")).invoke(cmd, args)) } : {}),
       pushes: localPushStore(),
       // Webhook addresses (item 109): a delivery the relay held starts its workflow only through the workflows' own checks.
       hooks: appHookDesk,

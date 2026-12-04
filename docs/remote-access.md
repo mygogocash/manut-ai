@@ -687,6 +687,15 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
 - **Each phone's level** (item 108b): Settings, Sharing and access sets each paired phone to Watch (it sees the chats, says
   No and stops a turn), Answer (also Allow once and answers, each with Face ID) or Work (item 108c: also starts lanes and messages coding chats). The Mac reads it from the phone's own
   record for every request, never from what the phone sends, and it applies to the phone's next request.
+- **The gate in the core** (item 206, first slice): the desktop's Rust shell decides each request beside the page
+  (`src-tauri/src/remote_gate.rs`, asked through `src/remote/coreGate.ts`). It holds the request table compiled in
+  (`remote_gate_table.json`, which `gateTable.test.ts` keeps equal to `levels.ts`), learns each phone's level from the
+  keychain record each time the shell reads or writes it, and keeps Work's 15 minutes for each channel on its own clock,
+  renewed when an act is done, ended with the channel, forgotten when the switch turns off or the page starts its server
+  again. A request goes on only when the page and the shell both say yes, and the stricter passkey of the two is asked;
+  a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: the
+  channel's keys and every act are still in the page, and moving them into the shell is the rest of item 206, after
+  which a paired phone's session also survives the page reloading.
 - **A lost or stolen phone** can read the chats, say No and Stop. It cannot Allow, or answer an agent's question,
   without Face ID or the passcode.
   Unpair on the Mac sends `revoke`: the relay closes that phone's door and the Mac deletes its K. A copied token opens

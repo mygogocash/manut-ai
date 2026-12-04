@@ -30,7 +30,8 @@
 //! exactly what a phone could do then, and Answer is written as no level at all, so a build from before the item still
 //! reads every record whose phone was never narrowed. A level this build does not know is refused with the whole
 //! document, as any field it cannot read is: never read as Answer or anything wider. The page checks the level for every
-//! request; the shell only keeps it.
+//! request, and since item 206 the shell's gate (`remote_gate.rs`) checks it too, from the levels it learns here each time
+//! the record is read or written.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -692,8 +693,15 @@ pub mod mac {
     /// The item as the page is given it: no `d`, and K only `with_k`.
     pub fn read(keychain: &SecKeychain, with_k: bool) -> Result<Option<Zeroizing<String>>, &'static str> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(held) = read_item(keychain, ACCOUNT)? else { return Ok(None) };
-        match parse(&held) {
+        // The shell's gate learns each phone's level from what is kept, here and after every write (item 206), so the page
+        // never tells it one. An item that is missing or unreadable keeps no phone, so the gate admits none.
+        let Some(held) = read_item(keychain, ACCOUNT)? else {
+            crate::remote_gate::learn(None);
+            return Ok(None);
+        };
+        let doc = parse(&held);
+        crate::remote_gate::learn(doc.as_ref());
+        match doc {
             Some(doc) => page_text(&doc, with_k).map(Some),
             None => Ok(None),
         }
@@ -715,7 +723,10 @@ pub mod mac {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let doc = read_item(keychain, ACCOUNT)?.and_then(|held| parse(&held)).unwrap_or_default();
         let next = edit(doc)?;
-        write_item(keychain, ACCOUNT, &write_text(&next)?)
+        write_item(keychain, ACCOUNT, &write_text(&next)?)?;
+        // Learned only once written, so the gate never holds a level the keychain does not (item 206).
+        crate::remote_gate::learn(Some(&next));
+        Ok(())
     }
 }
 
