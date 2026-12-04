@@ -562,6 +562,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | later | 333. Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). | 323 | |
 | later | 334. The Thai dictionary for the app, from `docs/design/redesign/flows/words.html` after the owner's read as a Thai speaker (redesign). | 320 | |
 | started (`feat/new-chat-keys`) | 301. A new chat is one keystroke, and Home's box is the chat's box (the lead's UX cross-check of 4 Dec 2026, for ChatGPT users and small businesses): ⌘N and ⌘⇧O open Home with the cursor in its box, a new coding session or terminal moves to ⌘⇧N on the Code page only, and Home's box is the chat's own box, which item 248 built and this item only hands the cursor to (`docs/decisions/301-new-chat-keys.md`) | | Sonnet |
+| started (`feat/chat-regenerate`) | 302. Regenerate, and History that searches every word (the lead's UX cross-check, 4 Dec, for ChatGPT users and small and medium businesses): Buddy's last answer in a chat carries Regenerate beside Copy, which sends the person's last message again through the very send a typed message takes (so any approval it leads to is asked as ever) and is Stop while the new answer is written; History's search finds a chat by any message kept in it, shows the matching line under the result and opens the chat at that message, from an index built on the first search and kept up to date by each thread's stamp (`src/pages/messageIndex.ts`, `historySearch.ts`). |
 
 ## Queue for cloud routines
 

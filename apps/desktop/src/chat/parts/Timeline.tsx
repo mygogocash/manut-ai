@@ -16,6 +16,8 @@ export interface SessionQueue {
   pick(id: string, c: QueueChoice): void;
 }
 import { quoteFor } from "./answers";
+import { regenerateTarget } from "./regenerate";
+import { takeJump } from "./jump";
 import { SystemDetail } from "./SystemDetail";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
 import { capsuleOf } from "../../ui/capsule";
@@ -58,6 +60,8 @@ export function Timeline({
   bot,
   face,
   onEditLast,
+  onRegenerate,
+  onStop,
   connectionNotice = true,
   queue,
   emptyHint,
@@ -68,6 +72,11 @@ export function Timeline({
   bot: Bot;
   face?: ReactNode;
   onEditLast?: () => void;
+  /** Sends the words of the person's last message again (regenerate.ts); the last answer carries Regenerate when it is given. The very
+   *  function that sends a typed message, so an approval it leads to is asked as ever. */
+  onRegenerate?: (text: string) => void;
+  /** Stops the turn: the last answer's control is Stop while one runs. */
+  onStop?: () => void;
   connectionNotice?: boolean;
   queue?: SessionQueue;
   /** what an empty chat says instead of "Say hi to <bot>" (a new thread asks what it is about): one line, not two */
@@ -112,6 +121,8 @@ export function Timeline({
   const lastBot = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
   const lastUser = onEditLast ? [...items].reverse().find((i) => i.kind === "user") : undefined;
+  // the answer that carries Regenerate (regenerate.ts)
+  const regen = onRegenerate ? regenerateTarget(items) : null;
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
@@ -177,6 +188,21 @@ export function Timeline({
     window.setTimeout(() => el.classList.remove("lit"), 1400);
   }, []);
 
+  // History opened this chat at a message (item 302, jump.ts): bring that row into view and light it, once its row is drawn. The view
+  // is unpinned from the bottom first, or the next arrival would take it back down.
+  useEffect(() => {
+    const id = takeJump(bot.name, (m) => !!ref.current?.querySelector(`[data-row="${CSS.escape(m)}"]`));
+    if (!id) return;
+    const el = ref.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
+    if (!el) return;
+    pinned.current = false;
+    el.scrollIntoView({ block: "center" });
+    el.classList.remove("lit");
+    void el.offsetWidth;
+    el.classList.add("lit");
+    window.setTimeout(() => el.classList.remove("lit"), 1400);
+  }, [bot.name, items]);
+
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1): ReactNode => {
     switch (it.kind) {
       case "user": {
@@ -204,7 +230,7 @@ export function Timeline({
             </>
           );
         // a finished answer's html and svg blocks offer a drawing by this chat's member or agent (src/chat/drawing/)
-        return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} />;
+        return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} onRegenerate={regen?.answer === it.id ? () => onRegenerate?.(regen.text) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
         return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;

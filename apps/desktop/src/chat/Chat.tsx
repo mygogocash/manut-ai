@@ -46,7 +46,7 @@ export function Chat() {
     <>
       <Header bot={bot} />
       <div className="pane" data-pane={bot.name}>
-        <Timeline bot={bot} answersOnSend={answersOnSend()} />
+        <Timeline bot={bot} answersOnSend={answersOnSend()} onRegenerate={(text) => void s.send(text)} onStop={() => void s.interrupt()} />
         <Composer
           key={bot.name}
           bot={bot}
