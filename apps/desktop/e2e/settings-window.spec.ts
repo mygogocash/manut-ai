@@ -106,3 +106,44 @@ test("a switch on General saves from the keyboard too, and says Saved by its own
   await expect(page.getByTestId("settings-page-general").getByTestId("row-save").filter({ hasText: "Saved" })).toHaveCount(1);
   await expect(saved).toHaveText("", { timeout: 4_000 });
 });
+
+/** The row a control stands in. */
+const rowOf = (control: Locator) => control.locator("xpath=ancestor::div[contains(@class,'st-row')][1]");
+/** What a row is filled with, as the browser draws it now. */
+const fillOf = (row: Locator) => row.evaluate((el) => getComputedStyle(el).backgroundColor);
+/** The ring an element shows now, as the browser draws it. */
+const ringOf = (el: Locator) => el.evaluate((node) => ({ style: getComputedStyle(node).outlineStyle, width: getComputedStyle(node).outlineWidth }));
+
+test("the drawing's row hover and focus: a row with a control takes a fill under the pointer, a row with a value to read does not, and the keyboard's ring is on the control", async ({
+  page,
+}) => {
+  await open(page);
+  await settingsFromMenu(page);
+  const general = page.getByTestId("settings-page-general");
+  // Hide details is a switch, so its row can be pressed and the pointer over it fills it
+  const hide = page.getByTestId("set-hide-details");
+  const pressable = rowOf(hide);
+  await pressable.scrollIntoViewIfNeeded();
+  await page.mouse.move(0, 0);
+  const rest = await fillOf(pressable);
+  await pressable.hover();
+  await expect.poll(() => fillOf(pressable)).not.toBe(rest);
+  // "Works with" names the agent and has nothing to press, so the pointer over it changes nothing
+  const reading = general.locator(".st-row", { hasText: "Works with" }).first();
+  await reading.scrollIntoViewIfNeeded();
+  await page.mouse.move(0, 0);
+  const still = await fillOf(reading);
+  await reading.hover();
+  await expect.poll(() => fillOf(reading)).toBe(still);
+  // the keyboard: Tab on from the list to the switch, and the app's ring (2px, in the focus colour) is on the switch and not on its row
+  await page.mouse.move(0, 0);
+  await page.getByRole("tab", { selected: true }).focus();
+  for (let stops = 0; stops < 60; stops++) {
+    await page.keyboard.press("Tab");
+    if (await hide.evaluate((el) => el === document.activeElement)) break;
+  }
+  await expect(hide).toBeFocused();
+  expect(await ringOf(hide)).toEqual({ style: "solid", width: "2px" });
+  expect((await ringOf(pressable)).style).toBe("none");
+  await shot(page, "row-hover-focus");
+});

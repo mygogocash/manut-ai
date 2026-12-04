@@ -66,3 +66,10 @@
   min-height: 0;
   container: settings / inline-size;
 }
+/* Row hover, from the drawing's "Row hover and focus" (fill on hover, ring on keyboard focus). A row that holds a control takes the fill
+   the list's entries take under the pointer. The ring is the app's own (theme/base.css, `:focus-visible`: 2px in --focus, 2px away, the
+   very ring the drawing draws), and it stands on the control the keyboard is on, so a row asks for none of its own and a ring never sits
+   in a ring. A row with nothing to press, a name and a value to read, keeps no fill: a fill would say it can be pressed. */
+.sw .st-row:has(button, select, textarea, a[href], input:not([hidden], [type="hidden"])):hover {
+  background: var(--hov);
+}
