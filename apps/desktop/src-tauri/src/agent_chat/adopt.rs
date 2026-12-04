@@ -177,10 +177,10 @@ impl Page {
         Ok(())
     }
 
-    /// Forget each ask the adapter no longer holds (answered, taken back, or ended with its turn), so the asks kept apart from the
-    /// bound stay as few as the asks that wait.
-    pub(crate) fn keep_asks(&self, pending: &[String]) {
-        self.held().asks.retain(|rid, _| pending.contains(rid));
+    /// Forget the ask `rid` the person just answered, so the asks kept apart from the bound stay as few as the asks that wait. An
+    /// ask that ended with its turn is let go by its own `prompt.expired`, which the record sees.
+    pub(crate) fn settle_ask(&self, rid: &str) {
+        self.held().asks.remove(rid);
     }
 
     /// The chat's events since the page let it go, for a page that adopts it with channel `out`: `session.kept`, the record (or,
@@ -212,8 +212,11 @@ impl Held {
     fn take(&mut self, o: ChatOut) {
         match o {
             ChatOut::Event(mut e) => {
+                // an event the terminal helper replays on a reattach is one this journal took when it first happened
                 if let (Some(j), Some(session)) = (&self.journal, &self.session) {
-                    j.append(session, e.clone());
+                    if e.get("replay") != Some(&Value::Bool(true)) {
+                        j.append(session, e.clone());
+                    }
                 }
                 if self.recording {
                     self.seq += 1;
@@ -690,12 +693,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// CodeRabbit on #422: a chat whose start was still completing when its page began loading another is offered to the page that
+    /// loads, not kept attached to the channel of the page that left.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_started_across_a_page_reload_is_listed_for_the_page_that_loads() {
+        use crate::agent_chat::ChatSessions;
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-reload-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let across = c.start_recorded_mine_across_a_reload("claude", &dir.join("project"), "s30", &mine, |_| {}).unwrap();
+        let same = c.start_recorded_mine("claude", &dir.join("project"), "s31", &mine, CHAT_RECORD, |_| {}).unwrap();
+        let listed: Vec<u32> = c.list().iter().map(|l| l.id).collect();
+        assert_eq!(listed, [across], "the chat the loading page never started is its to take; the one it started itself is not");
+        c.close(across);
+        c.close(same);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn asks_the_adapter_let_go_are_forgotten() {
         let (p, _seen, mut sink) = page(CHAT_RECORD);
         sink(ask("a"));
         sink(ask("b"));
-        p.keep_asks(&["b".to_string()]);
+        p.settle_ask("a");
         assert_eq!(p.held().asks.keys().cloned().collect::<Vec<_>>(), ["b"]);
+    }
+
+    /// CodeRabbit on #422: an ask the agent raised while another was being answered stays replayable.
+    #[test]
+    fn answering_one_ask_leaves_one_raised_meanwhile() {
+        let (p, _seen, mut sink) = page(CHAT_RECORD);
+        sink(ask("a"));
+        p.settle_ask("a");
+        sink(ask("b"));
+        p.settle_ask("a");
+        assert_eq!(p.held().asks.keys().cloned().collect::<Vec<_>>(), ["b"]);
+    }
+
+    /// CodeRabbit on #422: what the terminal helper replays on a reattach is not journaled a second time.
+    #[test]
+    fn a_replayed_event_is_not_journaled_again() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s8")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        sink(line("first"));
+        let mut again = ev("message", json!({"text": "first"}));
+        again["replay"] = Value::Bool(true);
+        sink(ChatOut::Event(again));
+        sink(line("second"));
+        assert_eq!(j.read("s8", None, READ_MAX).entries.len(), 2);
     }
 }

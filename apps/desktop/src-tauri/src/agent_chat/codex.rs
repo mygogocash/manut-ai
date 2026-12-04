@@ -845,6 +845,13 @@ impl Adapter for Codex {
         let mut st = Step::default();
         match input {
             Input::Send { text, images, id } => {
+                // a typed message moves the person past any question the agent asked in a message, so its card is let go here,
+                // not left in `pending` for a reload to put back as waiting (CodeRabbit on #422)
+                let asked: Vec<String> = self.pending.iter().filter(|(_, a)| matches!(a, CodexAsk::Message)).map(|(r, _)| r.clone()).collect();
+                for rid in asked {
+                    self.pending.remove(&rid);
+                    st.emit(ev("prompt.expired", json!({"request_id": rid, "reason": "answered"})));
+                }
                 // a message sent while a turn runs joins it once Codex records it
                 self.waiting.push(&mut st, id.clone(), self.turn);
                 if !self.turn {
@@ -1223,6 +1230,20 @@ mod tests {
         let rest = run(&mut x, &lines[at + 1..]);
         assert_eq!(tools(&rest.events), [("Waiting".to_string(), "60s".to_string())]);
         assert_eq!(ends(&rest.events), [("done".into(), "".into())]);
+    }
+
+    #[test]
+    fn a_typed_message_lets_go_of_an_open_message_question() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = of(&st.events, "clarify.request")[0].clone();
+        let rid = s(&q, "request_id");
+        assert_eq!(x.pending_requests(), [rid.clone()]);
+        let st = x.on_input(Input::send("never mind")).unwrap();
+        assert_eq!(of(&st.events, "prompt.expired").iter().map(|e| s(e, "request_id")).collect::<Vec<_>>(), [rid.clone()]);
+        assert!(x.pending_requests().is_empty(), "a reload must not put the answered question back as waiting");
+        assert!(x.on_input(Input::Clarify { request_id: rid, answer: json!("hi") }).is_err());
     }
 
     #[test]

@@ -672,7 +672,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
               // A kept process reuses its native message ids. Ordinary Resume still prefixes the saved ids because
               // its fresh process starts its counters again. Replaying cannot duplicate an already saved answer.
               const key = keys.get(id);
-              if (key) { store().dispatch({ type: "chat.forget", bot: key }); openChat(id, rec(id)?.model, messages); }
+              if (key) {
+                // `chat.forget` drops the whole record, the Land and Report to Kit card of a restored lead among it (CodeRabbit on #422)
+                const restart = store().getState().chats[key]?.items.find((item) => item.kind === "helpersRestart");
+                store().dispatch({ type: "chat.forget", bot: key });
+                openChat(id, rec(id)?.model, messages);
+                if (restart) store().dispatch({ type: "helpers.restart", bot: key, item: restart });
+              }
               daemonSavedMessages.delete(id);
             }
           }
@@ -1003,12 +1009,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const seq = ev.chat_seq;
     if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 || !host.chatAck) return;
     if (proc.hostId === undefined) (proc.acks ??= []).push(seq);
-    else void host.chatAck(proc.hostId, seq).catch(() => undefined);
+    else sendAck(proc.hostId, seq);
+  };
+  /** One acknowledgment, tried again a few times when the shell refuses or does not answer: an end left unacknowledged comes back as
+   *  one no page handled, and its notification would repeat on the next adoption (CodeRabbit on #422). */
+  const ACK_RETRIES = 3;
+  const ACK_RETRY_MS = 250;
+  const sendAck = (hostId: number, seq: number, tried = 0) => {
+    void host.chatAck?.(hostId, seq).catch(() => {
+      if (tried < ACK_RETRIES) setTimeout(() => sendAck(hostId, seq, tried + 1), ACK_RETRY_MS * 2 ** tried);
+    });
   };
   const flushAcks = (proc: ChatProc) => {
     const acks = proc.acks;
     proc.acks = undefined;
-    if (acks?.length && proc.hostId !== undefined && host.chatAck) void host.chatAck(proc.hostId, Math.max(...acks)).catch(() => undefined);
+    if (acks?.length && proc.hostId !== undefined && host.chatAck) sendAck(proc.hostId, Math.max(...acks));
   };
 
   /** A turn of a chat taken up after a reload whose end no page handled (item 213, the study's section 4): it ended while Manut AI
@@ -1124,14 +1139,27 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  (`session_core/journal.rs`), folded by the store's own reducer on a chat of its own (`journalFold.ts`); what goes above is
    *  messages only, through `chat.older`, so nothing automatic runs. Ids keep the `r-` of a restored message, which a new run of the
    *  agent never gives. A host with no journal, a read that fails, or a journal with nothing older changes nothing. */
+  const JOURNAL_PAGES = 50;
   const fillFromJournal = async (id: string) => {
     if (!host.journalRead) return;
     const got = await host.journalRead(id).catch(() => null);
+    if (!got?.entries.length) return;
+    // a journal larger than one page is read back page by page, each ending where the one after it begins, until it says there is no
+    // more or a page does not reach further back than the last (CodeRabbit on #422)
+    const entries = [...got.entries];
+    let more = got.more;
+    for (let pages = 0; more && pages < JOURNAL_PAGES; pages++) {
+      const first = entries[0]!.seq;
+      const page = await host.journalRead(id, first).catch(() => null);
+      if (!page?.entries.length || page.entries[page.entries.length - 1]!.seq >= first) break;
+      entries.unshift(...page.entries);
+      more = page.more;
+    }
     const key = keys.get(id);
     const chat = key ? store().getState().chats[key] : undefined;
-    if (!key || !chat || !got?.entries.length) return;
+    if (!key || !chat) return;
     const held = chat.messages.map((m) => m.id.replace(/^(?:r-)+/, ""));
-    const older = olderThan(foldJournal(got.entries), held);
+    const older = olderThan(foldJournal(entries), held);
     if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
   };
 
@@ -2374,7 +2402,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  the snapshot says so, so a restart that takes the lane up again holds the place and the waiting issues do not start over the cap. */
   const savedPlaceHeld = (id: string): boolean => {
     const r = rec(id);
-    return !!r && r.status !== "draft" && r.daemonKept === true && runs.holdsPlace(id);
+    // a chat the app's own process keeps for a reload (item 213) is held too: nothing else counts it until its adoption replays its turn
+    return !!r && r.status !== "draft" && (r.daemonKept === true || procs.get(id)?.local === true) && runs.holdsPlace(id);
   };
 
   // ---- terminals (terminals.ts) ------------------------------------------------------------------------------------------
@@ -2552,12 +2581,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * oh-my-hermes folder chat is attached again (`folder.resume`), paused with the reason when the bridge refuses; any
    * other running one comes back paused; ended ones stay ended (with Restart).
    */
-  const restore = (saved: SavedSession[], manual = false, closedAt?: number) => {
+  const restore = (saved: SavedSession[], manual = false, closedAt?: number, listKnown = true) => {
     if (restored || state.list.length > 0) return;
     restored = true;
     if (!saved.length) {
+      // The core's list could not be read, so an empty one is not known to be empty: what its sessions saved stays until a boot that
+      // reads the list can say which are gone (CodeRabbit on #422).
+      if (!listKnown) return;
       // the drafts kept on Home keep their files' folders (app/stash.ts)
       void ready().then(() => host.pruneFiles(draftFolders()).catch(() => undefined));
+      // a list known to be empty leaves no journal worth keeping, and the next row would start numbering at s1 again over the old one
+      void ready().then(() => host.journalPrune?.([]).catch(() => undefined));
       void ready().then(() => turns.prune([]));
       void ready().then(() => pruneHistory(host, savedPanelKeys()));
       sentFiles.keepOnly([]);
@@ -2750,7 +2784,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // closed: its row is failed and keeps the helper's flag, so its agent may still be working. It is not taken up here, since a failed
     // row never starts by itself, but its place is held until the person's Restart or close, or the helper's word, gives it back (item 259b)
     for (const s of saved) {
-      if (!s.placeHeld || !keptLane(s)) continue;
+      if (!s.placeHeld || !(keptLane(s) || takeUps.includes(s.id))) continue;
       holding.add(s.id);
       runs.holdPlace(s.id);
     }
@@ -2823,6 +2857,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // the shell no longer has it (the app's process started again, or it ended and went), or it could not be taken up: the row waits
         // for Resume, as every chat's did after a load before, and what the shell may still keep of it stops
         if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
+        // its agent is closed below, so the place it held waits for nothing
+        giveBack(id);
         chatNotContinuing(id);
         // its history then comes from the journal, as for any chat the app started again (item 217)
         void fillFromJournal(id);
@@ -3192,8 +3228,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    /** Stop whatever an earlier load of this page left running (called once at startup). */
-    reset: ready,
+    /** Stop whatever an earlier load of this page left running (called once at startup). The stop waits for `restore`, which names the
+     *  chats this page takes up first: a reset that ran before it would stop those chats too, and their adoption would find them gone.
+     *  `restore` always runs right after, and everything it starts goes through `ready`. */
+    reset: () => (restored ? ready() : Promise.resolve()),
     loadAgents,
     endAgent,
     draft,

@@ -115,6 +115,45 @@ describe("the boot reads the list from the core", () => {
     }
   });
 
+  it("keeps the whole snapshot in storage while the core's save is on its way, and the view alone once the core has it", async () => {
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
+    stored([], 3, true);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => { release = done; });
+    const c = core([row("s1")], 2);
+    c.port.save = vi.fn(() => gate);
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(c.port);
+    f.list = [...f.list, { id: "s2", agent: "codex", cwd: "/w/till", startedAt: 2, view: "chat", status: "draft" }];
+    boot.saveResumeNow();
+    await settle();
+    // a page that went now would leave the core's older list, so the new session must still be in this page's own copy
+    expect(parseResume(values.get(RESUME_KEY))?.sessions.map((s) => s.id)).toEqual(["s1", "s2"]);
+    release();
+    await settle();
+    expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
+  });
+
+  it("does not take a view-only snapshot for an empty list when the core cannot be read: nothing is pruned and no list is written", async () => {
+    vi.useFakeTimers();
+    try {
+      stored([], 3, true);
+      const c = core([row("s9")], 9, { read: "fails" });
+      const boot = await import("./resumeBoot");
+      const booting = boot.bootResume(c.port)!;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await booting;
+      expect(f.restore).toHaveBeenCalledExactlyOnceWith([], false, 3, false);
+      boot.saveResumeNow();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(c.port.save).not.toHaveBeenCalled();
+      // what is kept still says the core holds the list, so the next boot that reads it restores the core's
+      expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the whole list in the snapshot again once the core refuses a save, and the next boot restores the newer of the two", async () => {
     f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
     stored([], 3, true);

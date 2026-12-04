@@ -34,15 +34,15 @@ const snapshot = (n: number, keep: number) =>
     { id: `m${i}`, role: "assistant" as const, text: `answer ${i}`, ts: 1 },
   ]);
 
-async function rig(saved: SavedSession[], options: { held?: HeldChat[]; read?: (session: string) => Promise<JournalRead> } = {}) {
+async function rig(saved: SavedSession[], options: { held?: HeldChat[]; read?: (session: string, before?: number) => Promise<JournalRead> } = {}) {
   const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
   const host: SessionHost = new MockHost(g);
   host.reset = async () => undefined;
   const reads: string[] = [];
   const prunes: string[][] = [];
-  host.journalRead = async (session: string) => {
+  host.journalRead = async (session: string, before?: number) => {
     reads.push(session);
-    return options.read ? options.read(session) : { entries: journal(session, 30), more: false };
+    return options.read ? options.read(session, before) : { entries: journal(session, 30), more: false };
   };
   host.journalPrune = async (keep: string[]) => { prunes.push(keep); };
   host.chatList = async () => options.held ?? [];
@@ -118,4 +118,20 @@ test("the first send after a restore never reuses the id of a restored message",
   const mine = t.ids("s1").filter((id) => id.startsWith("local-s"));
   expect(new Set(mine).size, `ids: ${t.ids("s1").join(",")}`).toBe(t.ids("s1").filter((id) => id.startsWith("local-s")).length);
   expect(t.ids("s1")).toContain("local-s3");
+});
+
+// CodeRabbit on #422: a journal larger than one page is read back through its cursor, not only its newest page.
+test("a journal of several pages draws every page, newest first by cursor, and stops when a page does not reach further back", async () => {
+  const all = journal("s1", 30);
+  const page = (before?: number): JournalRead => {
+    const upto = all.filter((e) => before === undefined || e.seq < before);
+    const entries = upto.slice(-40);
+    return { entries, more: entries.length < upto.length };
+  };
+  const t = await rig([row()], { read: async (_s, before) => page(before) });
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(60));
+  expect(t.reads.length).toBe(3);
+  const stuck = await rig([row()], { read: async () => ({ entries: all.slice(-40), more: true }) });
+  await vi.waitFor(() => expect(stuck.reads.length).toBe(2));
+  expect(stuck.texts("s1").length).toBeLessThan(60);
 });

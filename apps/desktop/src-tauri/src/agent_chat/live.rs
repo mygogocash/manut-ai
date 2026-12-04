@@ -55,6 +55,9 @@ pub struct ChatSessions {
     /// The record of each chat a page that loads may take up again, and the page that listens to it (item 213, `adopt.rs`). Only
     /// a chat in `live` whose adapter says which asks it holds is here.
     pages: Mutex<HashMap<u32, super::adopt::Page>>,
+    /// How many times main's page has begun loading another ([`ChatSessions::detach_pages`]). A chat whose start was still
+    /// completing when that happened registers detached, since the channel it holds belongs to a page that is gone.
+    page_loads: AtomicU64,
     /// The app's journal (item 217, `session_core/journal.rs`): every event of each chat the page started for a SESSIONS row,
     /// and what the person sent it. None for Buddy's chats and in tests that do not ask for one.
     journal: Mutex<Option<Arc<crate::session_core::journal::Journal>>>,
@@ -306,8 +309,9 @@ impl ChatSessions {
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let page = super::adopt::Page::new(agent_id, session).with_journal(self.journal());
+        let loads = self.page_loads.load(Ordering::SeqCst);
         let started = self.start_lane_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, session, adopt_only, kept, page.recorder(sink));
-        self.keep_page(started, page)
+        self.keep_page(started, page, loads)
     }
 
     /// [`ChatSessions::start_lane_with`] for a test: a chat of `agent_id` with Settings › Providers' `mine`, recorded as the page's are.
@@ -316,12 +320,25 @@ impl ChatSessions {
     where F: FnMut(ChatOut) + Send + 'static {
         let page = super::adopt::Page::bounded(agent_id, Some(session), bound).with_journal(self.journal());
         let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
-        self.keep_page(started, page)
+        self.keep_page(started, page, self.page_loads.load(Ordering::SeqCst))
+    }
+
+    /// tests: [`ChatSessions::start_recorded_mine`] for a chat whose page began loading another while the chat was still starting.
+    #[cfg(test)]
+    pub(crate) fn start_recorded_mine_across_a_reload<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let page = super::adopt::Page::new(agent_id, Some(session)).with_journal(self.journal());
+        let loads = self.page_loads.load(Ordering::SeqCst);
+        let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
+        self.detach_pages();
+        self.keep_page(started, page, loads)
     }
 
     /// Keep chat `started`'s record when a page may take it up again: it runs in this process (not in the terminal helper, which
     /// keeps its own) and its adapter says which asks it holds. Any other chat keeps nothing, and its events pass straight through.
-    fn keep_page(&self, started: Result<u32, String>, page: super::adopt::Page) -> Result<u32, String> {
+    /// `loads` is [`ChatSessions::page_loads`] as the start began: when the page has begun loading another since, the chat is
+    /// kept detached, so the page that loads is offered it and no send goes to the channel of the page that left.
+    fn keep_page(&self, started: Result<u32, String>, page: super::adopt::Page, loads: u64) -> Result<u32, String> {
         let id = match started {
             Ok(id) => id,
             Err(e) => {
@@ -335,7 +352,12 @@ impl ChatSessions {
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
         match adapter {
             Some(a) if a.lock().unwrap().adoptable() && page.session().is_some() => {
-                self.pages.lock().unwrap().insert(id, page);
+                // `detach_pages` counts a load and detaches under this same lock, so a start is either seen by it or sees its count
+                let mut pages = self.pages.lock().unwrap();
+                if self.page_loads.load(Ordering::SeqCst) != loads {
+                    page.detach();
+                }
+                pages.insert(id, page);
             }
             _ => page.pass_through(),
         }
@@ -354,7 +376,9 @@ impl ChatSessions {
     /// Main's page began loading another (`PageLoadEvent::Started`): no chat sends to its channel any more, since a send to a page
     /// that is gone is lost and still answers `Ok`. Each chat goes on, and what it sends is recorded for the page that adopts it.
     pub fn detach_pages(&self) {
-        for page in self.pages.lock().unwrap().values() {
+        let pages = self.pages.lock().unwrap();
+        self.page_loads.fetch_add(1, Ordering::SeqCst);
+        for page in pages.values() {
             page.detach();
         }
     }
@@ -1028,38 +1052,62 @@ impl ChatSessions {
             Input::Send { text, id: local, .. } | Input::Steer { text, id: local } => self.journaled.lock().unwrap().get(&id).cloned().map(|session| (session, text.clone(), local.clone())),
             _ => None,
         };
-        let taken = self.input_now(id, input);
-        if let (Ok(()), Some((session, text, local)), Some(j)) = (&taken, sent, self.journal()) {
-            j.append(&session, json!({"event": "user.message", "id": local, "text": text}));
+        let journal = self.journal();
+        // a local chat's adapter takes the message before anything is written to the agent, so the entry joins the journal at that
+        // moment and the agent's answer, which cannot exist before the write, never gets an earlier place than the question
+        let record = || {
+            if let (Some((session, text, local)), Some(j)) = (&sent, &journal) {
+                j.append(session, json!({"event": "user.message", "id": local, "text": text}));
+            }
+        };
+        let (taken, recorded) = self.input_now(id, input, record);
+        if taken.is_ok() && !recorded {
+            record();
         }
         taken
     }
 
-    fn input_now(&self, id: u32, input: Input) -> Result<(), String> {
+    /// Returns the result and whether `record` ran before the agent could answer (a chat held by the terminal helper or one of the
+    /// DSH kind has its own channel back, so the caller records for it once the input is taken).
+    fn input_now(&self, id: u32, input: Input, record: impl FnOnce()) -> (Result<(), String>, bool) {
         #[cfg(target_os = "macos")]
-        if let Some(result) = self.remote_input(id, input.clone()) { return result; }
+        if let Some(result) = self.remote_input(id, input.clone()) { return (result, false); }
         let dsh = self.dsh.lock().unwrap().get(&id).cloned();
         if let Some(chat) = dsh {
-            return chat.input(input);
+            return (chat.input(input), false);
         }
+        self.input_local(id, input, record)
+    }
+
+    fn input_local(&self, id: u32, input: Input, record: impl FnOnce()) -> (Result<(), String>, bool) {
+        let mut recorded = false;
+        let result = self.input_local_inner(id, input, || {
+            record();
+            recorded = true;
+        });
+        (result, recorded)
+    }
+
+    fn input_local_inner(&self, id: u32, input: Input, record: impl FnOnce()) -> Result<(), String> {
         let (adapter, stdin, sink) = {
             let g = self.live.lock().unwrap();
             let s = g.get(&id).ok_or("no such session")?;
             (s.adapter.clone(), s.stdin.clone(), s.sink.clone())
         };
-        let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. });
-        let (step, pending) = {
-            let mut a = adapter.lock().unwrap();
-            let step = a.on_input(input)?;
-            (step, answer.then(|| a.pending_requests()))
+        let settled = match &input {
+            Input::Approve { request_id, .. } | Input::Clarify { request_id, .. } => Some(request_id.clone()),
+            _ => None,
         };
-        // an answered ask is no longer one a page that loads must be put (item 213): the record lets its event go
-        if let Some(pending) = pending {
+        let step = adapter.lock().unwrap().on_input(input)?;
+        // an answered ask is no longer one a page that loads must be put (item 213): the record lets its event go. Only the ask this
+        // input settled goes, not whatever the adapter held when it was read, so an ask the agent raised meanwhile stays replayable.
+        if let Some(rid) = settled {
             let page = self.pages.lock().unwrap().get(&id).cloned();
             if let Some(p) = page {
-                p.keep_asks(&pending);
+                p.settle_ask(&rid);
             }
         }
+        record();
         write_lines(&stdin, &step.write)?;
         deliver(&sink, step.events);
         Ok(())
