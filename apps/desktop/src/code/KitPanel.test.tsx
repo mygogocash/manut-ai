@@ -275,6 +275,13 @@ describe("the panel in both views (item 251e)", () => {
       expect(out).toContain('data-testid="kit-panel" data-view="owner"');
     });
 
+    it("names the project over the dial by its name alone, with no path even on hover, where the developer's keeps the path", () => {
+      const own = html(full("owner"));
+      expect(own).toMatch(/<span data-testid="kit-project-name">baanmali-preorder<\/span>/);
+      expect(own).not.toContain(`title="${root}"`);
+      expect(html(full("developer"))).toMatch(new RegExp(`<span class="mono" title="${root}" data-testid="kit-project-name">baanmali-preorder</span>`));
+    });
+
     it("puts what a screen reader is told of a card in the cards' polite region", () => {
       expect(html(full("owner", { news: "PromptPay QR at checkout is ready for you" }))).toMatch(/aria-live="polite" data-testid="owner-news">PromptPay QR at checkout is ready for you</);
       expect(html(full("owner"))).toMatch(/aria-live="polite" data-testid="owner-news"><\/p>/);

@@ -159,6 +159,13 @@ describe("the box in the Simple view (item 328)", () => {
     expect(renderToString(<NextStepView box={null} empty={false} onFill={onFill} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />)).not.toContain("next-suggestions");
   });
 
+  it("offers no starters under cards: they are the empty room's, and a box offered none draws no empty list", () => {
+    const html = renderToString(<NextStepView box={<textarea data-testid="composer" />} empty onFill={vi.fn()} head={simpleHead(false)} suggestions={[]} suggestLabel="room.starters" />);
+    expect(html).toContain('data-testid="composer"');
+    expect(html).not.toContain("next-suggestions");
+    expect(html).not.toContain("<ul");
+  });
+
   it("names the folder by its name alone and draws no branch, so no file path and no branch is ever shown", () => {
     const simple = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn(), simple: true }));
     expect(simple).toMatch(/data-testid="next-folder"[^>]*>.*baanmali-preorder/);

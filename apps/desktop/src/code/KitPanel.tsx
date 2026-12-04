@@ -142,8 +142,11 @@ export function KitPanelView(p: KitPanelProps) {
                 </option>
               ))}
             </select>
+          ) : owner ? (
+            // the project by its name alone: the Simple view never shows a path, not even on hover (item 328)
+            <span data-testid="kit-project-name">{name}</span>
           ) : (
-            <span className="mono" title={root}>
+            <span className="mono" title={root} data-testid="kit-project-name">
               {name}
             </span>
           )}
@@ -394,7 +397,8 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   // the owner's box stands under the cards whether the project has lanes or not (items 251e and 328); the developer's only while the
   // project is empty
   let next: ReactNode;
-  if (owner) next = loading ? <RoomLoading /> : <NextStep root={root} simple nothing={nothing} />;
+  // with cards over it the box does not take the focus as it is drawn: the room opens on the cards, not scrolled down to the box
+  if (owner) next = loading ? <RoomLoading /> : <NextStep root={root} simple nothing={nothing} focus={nothing} />;
   else if (offersNextStep(ss.list, root)) next = <NextStep root={root} />;
   return (
     <>

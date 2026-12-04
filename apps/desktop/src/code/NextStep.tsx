@@ -138,8 +138,8 @@ export function NextStepView({
         <p>{t(head.text)}</p>
       </div>
       {box}
-      {/* as Paradev's, they go once the box holds words, and come back when it is empty again */}
-      {empty && (
+      {/* as Paradev's, they go once the box holds words, and come back when it is empty again; a box offered none draws no list */}
+      {empty && suggestions.length > 0 && (
         <ul className="next-sugg" aria-label={t(suggestLabel)} data-testid="next-suggestions">
           {suggestions.map((s) => (
             <li key={s.id}>
@@ -344,10 +344,11 @@ function useBranch(folder: string): string | null {
 const emptyNow = () => !getDraft(NEXT_BOX).trim();
 
 /** The box on the Code page. `root` is the project the page shows ("" with none yet): the folder chip starts on it, else where a New
- *  session would (the last folder used, else home). `simple` draws it for the Simple view (item 328): the owner's starters, no path and
- *  no branch, and over it the flow's empty room while `nothing` is being built, else the box's own question. What Send does is the same
- *  in both views. */
-export function NextStep({ root, simple = false, nothing = false }: { root: string; simple?: boolean; nothing?: boolean }) {
+ *  session would (the last folder used, else home). `simple` draws it for the Simple view (item 328): no path and no branch, and while
+ *  `nothing` is being built the flow's empty room over it with the owner's three starters, else the box's own question alone. What Send
+ *  does is the same in both views. `focus`: whether the box takes the focus as it is drawn, as it always has; the Simple view's box under
+ *  cards does not, since the room opens on the cards and a focused box would scroll them out of sight. */
+export function NextStep({ root, simple = false, nothing = false, focus = true }: { root: string; simple?: boolean; nothing?: boolean; focus?: boolean }) {
   const ss = useSessions();
   const accounts = useAccounts();
   useEffect(() => {
@@ -379,6 +380,7 @@ export function NextStep({ root, simple = false, nothing = false }: { root: stri
     <Composer
       key={`${NEXT_BOX}:${seed}`}
       bot={bot}
+      autoFocus={focus}
       running={false}
       offline={!ready}
       offlineText={loading || !folder ? t("sessions.findingHome") : t("ss.way.chatNone")}
@@ -414,7 +416,7 @@ export function NextStep({ root, simple = false, nothing = false }: { root: stri
   );
   const fill = (text: string) => fillNext(text, () => setSeed((n) => n + 1));
   return simple ? (
-    <NextStepView box={box} empty={empty && ready} onFill={fill} head={simpleHead(nothing)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />
+    <NextStepView box={box} empty={empty && ready} onFill={fill} head={simpleHead(nothing)} suggestions={nothing ? OWNER_STARTERS : []} suggestLabel="room.starters" />
   ) : (
     <NextStepView box={box} empty={empty && ready} onFill={fill} />
   );
