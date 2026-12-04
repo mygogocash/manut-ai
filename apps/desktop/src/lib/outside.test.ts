@@ -118,7 +118,7 @@ describe("a plain notice", () => {
   const notice: Outside = { kind: "notice", title: "Buddy", body: "Replied to Mali about the candle set." };
   it("keeps its own title and words, silently, and cannot be approved", () => {
     const s = presentOutside(notice, ctx())!;
-    expect(s).toMatchObject({ title: "Manut", body: "Replied to Mali about the candle set.", sound: false });
+    expect(s).toMatchObject({ title: "Buddy", body: "Replied to Mali about the candle set.", sound: false });
     expect(ids(s)).toEqual(["look_first", "later"]);
   });
   it("says nothing of what happened while details are hidden", () => {
