@@ -1,8 +1,7 @@
 // The one segmented switch: Home's 28px pill (the design canvas's .modes and .mode, packages/ui-kit/app.css), drawn
 // once by ui.css's .ui-modes and .ui-mode. Settings' choices use it here, as radios in a radiogroup so a screen reader
 // says which of how many is chosen; Home's ask box draws the same classes on its pressed buttons (HomePage.tsx), as
-// the canvas's ask box does. It replaced Settings' own 22px rectangles (`Seg`, which stays only in the chat's model
-// menu) in item 85h.
+// the canvas's ask box does. It replaced Settings' own 22px rectangles (`Seg`) in item 85h; the model menu and Automations drew the same old rectangles until item 281b, which deleted `Seg`.
 
 export interface ModesProps {
   value: string;
