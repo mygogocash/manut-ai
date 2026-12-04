@@ -128,6 +128,9 @@ test("failed reads offer retry and capped content says why it cannot be shown", 
 
 /** Select the lines of the request's diff from its first to its last, as a drag does (item 254). */
 async function selectDiffLines(page: Page) {
+  // The diff is read after the review opens, so wait for its lines before selecting them: on a slow runner the
+  // selection otherwise ran on an empty diff and had no node to start from.
+  await expect(page.locator('[data-testid="prs-diff"] .dv-l[data-row] .dv-t').first()).toBeVisible();
   await page.evaluate(() => {
     const cells = [...document.querySelectorAll('[data-testid="prs-diff"] .dv-l[data-row] .dv-t')];
     const range = document.createRange();

@@ -4,10 +4,10 @@
 /* The widget's words (PushCore's LivePresentation.Word). */
 "island.needsYou" = "対応が必要";
 "island.workingShort" = "作業中";
-"island.working" = "Buddy が作業中";
+"island.working" = "Manut が作業中";
 "island.done" = "完了";
 "island.stale" = "最新の状態ではありません";
 
 /* The relay's start alert (apps/api/src/apns.ts, LIVE_ALERT_KEYS), keyed by its English line. */
-"Buddy needs you" = "Buddy があなたの対応を待っています";
-"Buddy is working" = "Buddy が作業しています";
+"Manut needs you" = "Manut があなたの対応を待っています";
+"Manut is working" = "Manut が作業しています";

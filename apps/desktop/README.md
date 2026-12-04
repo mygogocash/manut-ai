@@ -31,8 +31,8 @@ answers it through `src/runtime`:
 | `src/runtime/adapter.ts` | `RuntimeAdapter`: `connect`, `close`, `request(op, params)`, `on`, `onAny`, `onStatus`, plus `kind` and `capabilities` |
 | `src/runtime/index.ts` | `createRuntime()` picks the adapter from the choice this page started with; `can(feature)` asks what the runtime has |
 | `src/runtime/setting.ts` | Settings › Developer's choice, kept in `manut.runtime`: Practice or Connected with an API origin |
-| `src/runtime/mock/` | The in-process runtime: Buddy and a small team, scripted turns, approvals that settle once. The default, called Practice |
-| `src/runtime/http/` | Connected: a runtime over `apps/api` at one origin, signed in through the backend's own sign-in (an emailed code), with the session in the macOS keychain and requests through the shell's `api_request` command (`src-tauri/src/api_link.rs`). It reads the shop and makes the owner's everyday writes through the API's own routes, each settled once there: answering an approval, Buddy's chat, pausing a routine or the whole team, what the team remembers and its routines, shops, Connections and People (rows 20 and 46). A change the API has no route for (a member's name, plugins, accounts, a coding agent's folder) answers "Not yet". See `docs/runtime-adapter.md` |
+| `src/runtime/mock/` | The in-process runtime: Manut and a small team, scripted turns, approvals that settle once. The default, called Practice |
+| `src/runtime/http/` | Connected: a runtime over `apps/api` at one origin, signed in through the backend's own sign-in (an emailed code), with the session in the macOS keychain and requests through the shell's `api_request` command (`src-tauri/src/api_link.rs`). It reads the shop and makes the owner's everyday writes through the API's own routes, each settled once there: answering an approval, Manut's chat, pausing a routine or the whole team, what the team remembers and its routines, shops, Connections and People (rows 20 and 46). A change the API has no route for (a member's name, plugins, accounts, a coding agent's folder) answers "Not yet". See `docs/runtime-adapter.md` |
 | `src/lib/bridge.ts` | The WebSocket adapter (omher's original transport). Used only when `VITE_MANUT_BRIDGE` or the page's `__MANUT_BRIDGE_URL__` names a URL, which is how the Playwright suite reaches `e2e/mock-bridge.mjs`. A page that sets `__MANUT_IN_PROCESS__` to `true` before it loads gets the in-process runtime whatever is configured, so a spec can walk Practice (`e2e/people.spec.ts`) |
 
 In the demo runtime, type anything for a sample answer, or `/approve`, `/clarify`, `/interview`, `/delegate`.
@@ -137,7 +137,7 @@ and the palette all read that list, so a new page adds no line to either (item 1
 Command-K (Ctrl+K off macOS) and the side menu's Search open one box over whatever is showing (`src/palette`): a
 text field over a list in three groups, filtered as you type by plain, case-insensitive matching on the words the rows
 show, in the app's language. **Go to** is every page of the side menu and every Settings page. **Do** is what the app
-already offers somewhere else: a new thread with Buddy, New session, New lane, the microphone and voice mode, Pause
+already offers somewhere else: a new thread with Manut, New session, New lane, the microphone and voice mode, Pause
 everyone (which only opens the Team page's own question), the language, and Practice or Connected. **Chats** is what
 History's search finds for the same words, and the last row, "Search History for ...", opens History with them in its
 box. Up and Down move, Enter picks, Esc closes and gives the focus back to where it was; Command-K again closes it too.
@@ -174,7 +174,7 @@ queued messages. No ask, message or approval is sent or settled.
 
 ## Find in a chat
 
-Command-F (Ctrl+F off macOS) in a chat's view (Buddy's, a member's, a coding chat, a lane's, and a job's lanes side by side)
+Command-F (Ctrl+F off macOS) in a chat's view (Manut's, a member's, a coding chat, a lane's, and a job's lanes side by side)
 opens a bar at the top right of the chat's column (`src/chat/find`), the terminal's own find bar in the chat's column: a field,
 "3 of 12", Match case (Aa, Alt+C), Previous and Next (Enter and Shift+Enter work from the field) and Close. Esc closes it and the
 chat box has the keyboard. It finds across the messages and the steps, case-insensitively unless Match case is on, Thai text
