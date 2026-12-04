@@ -110,6 +110,11 @@ the names omher's screens use, each pointed at a design token. `src/theme/tokens
 layer drifts from `tokens.json`. Geist, Geist Mono and IBM Plex Sans Thai are bundled (`src/theme/fonts.css`,
 `src/assets/fonts/`), because the app allows no remote font.
 
+The approved controls (item 321) are the kit's: `@manut/ui-kit` and its `controls.css`, which `src/ui/index.ts` loads
+just before `ui.css`. They draw only with these tokens, motion.css's moves and the type scale
+(`packages/ui-kit/README.md`), and `e2e/kit.html` shows each one in every state. `src/ui/Popover.tsx`, `Spinner.tsx`,
+`IconButton.tsx`, `Modes.tsx` and `leave.ts` pass the kit's on, so the app's imports did not change.
+
 ## Settings
 
 Settings (`src/settings`) is drawn as the canvas's Settings board: a quiet list of its pages beside one reading
@@ -120,7 +125,8 @@ Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Devel
 under one entry, "Under the hood", which is closed until someone opens it and is remembered open on this computer
 (`manut.settings.hood`). A link to one of its pages (the palette, a page's own button) opens it by itself, so a name
 like "Settings › Terminal" still lands where it says. Under a 756px main column the list stacks above the page as rows
-that wrap. Its segmented switches are Home's 28px pill, one part for both (`src/ui/Modes.tsx`, `.ui-modes`).
+that wrap. Its segmented switches are Home's 28px pill, one part for both (`Modes` and `.ui-modes` in
+`packages/ui-kit`, which `src/ui/Modes.tsx` passes on).
 
 Adding a page is one entry in `PAGES` (`src/settings/pages.ts`): its id, the name and icon it shows, where it sits
 (`everyday` or `hood`) and the component that draws it, imported there. Settings' list, its body (`Settings.slot.tsx`)
