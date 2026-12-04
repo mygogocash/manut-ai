@@ -1,5 +1,7 @@
-//! Files beside a lane (items 149 and 165). The lane's own runner supplies git's environment and config guards.
-//! Only relative, listed paths are accepted. Links are resolved before the containment and git-metadata checks.
+//! Files beside a lane (items 149, 165 and 255). The lane's own runner supplies git's environment and config guards.
+//! Only relative, listed paths are accepted. Links are resolved before the containment and git-metadata checks. The list also
+//! carries git's own marks for the files it holds (`marks`, item 255), read with `git status` through the same runner and
+//! checks, so the tree beside the lane can show which files are added, modified, untracked or in conflict.
 use crate::{folder_open, lane::Git, lane_diff, tasks::mask_secrets};
 use serde::Serialize;
 use std::{
@@ -25,6 +27,15 @@ const ENV: &[(&str, &str)] = &[("GIT_LITERAL_PATHSPECS", "1"), ("GIT_PAGER", "ca
 pub struct Files {
     pub paths: Vec<String>,
     pub cut: bool,
+    /// git's marks for some of `paths` (item 255), or None when git could not say. A path with no mark here is unchanged.
+    pub marks: Option<Vec<Marked>>,
+}
+/// One file's mark from git's own status, the folder against HEAD: `added` (new in the index), `modified`, `untracked` or
+/// `conflict` (a path a merge left unmerged). Only paths the list itself holds are ever marked.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Marked {
+    pub path: String,
+    pub mark: &'static str,
 }
 #[derive(Debug, Serialize)]
 pub struct Hit {
@@ -139,13 +150,117 @@ fn listed(git: &Git, dir: &Path, began: Instant) -> Result<Files, String> {
         }
     }
     paths.sort_unstable();
-    Ok(Files { paths, cut })
+    Ok(Files {
+        paths,
+        cut,
+        marks: None,
+    })
+}
+
+/// The mark of one `git status --porcelain=v1` entry, whose two columns are `x` (the index) and `y` (the folder), or None for a
+/// file that is clean, ignored or gone. The unmerged pairs are the seven git lists (`DD AU UD UA DU AA UU`), so a conflict is
+/// never drawn as a plain change. A file new in the index stays `added` when it was edited since (`AM`), and an intent-to-add
+/// (` A`, from `git add -N`) is added too.
+fn mark_of(x: u8, y: u8) -> Option<&'static str> {
+    match (x, y) {
+        (b'?', b'?') => Some("untracked"),
+        (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => Some("conflict"),
+        (b'A', _) | (_, b'A') => Some("added"),
+        (b'M' | b'T' | b'R' | b'C', _) | (_, b'M' | b'T') => Some("modified"),
+        _ => None,
+    }
+}
+
+/// How strong a mark is when git reports one path twice (a file deleted from the index and made again is `D ` and `??`): the
+/// lower is kept.
+fn strength(mark: &str) -> u8 {
+    match mark {
+        "conflict" => 0,
+        "modified" => 1,
+        "added" => 2,
+        _ => 3,
+    }
+}
+
+/// The marks in `git status --porcelain=v1 -z` output `out`, for the listed paths only. `prefix` is the folder the lane works
+/// in, relative to the repository's root (`apps/web/` for a lane started in a subfolder, empty at the root): porcelain names
+/// every path from the root whatever the folder it runs in, so the prefix comes off and a path outside it is dropped. Sorted by
+/// path. An entry this does not understand is skipped, never guessed at.
+fn parse_marks(out: &str, prefix: &str, listed: &HashSet<&str>) -> Vec<Marked> {
+    let mut found: HashMap<&str, &'static str> = HashMap::new();
+    for entry in out.split('\0').filter(|e| !e.is_empty()) {
+        let bytes = entry.as_bytes();
+        // `XY ` and then a name
+        if bytes.len() < 4 || bytes[2] != b' ' {
+            continue;
+        }
+        let Some(rest) = entry.get(3..).and_then(|p| p.strip_prefix(prefix)) else {
+            continue;
+        };
+        let (Some(mark), Some(&path)) = (mark_of(bytes[0], bytes[1]), listed.get(rest)) else {
+            continue;
+        };
+        let best = found.entry(path).or_insert(mark);
+        if strength(mark) < strength(best) {
+            *best = mark;
+        }
+    }
+    let mut marks: Vec<Marked> = found
+        .into_iter()
+        .map(|(path, mark)| Marked {
+            path: path.into(),
+            mark,
+        })
+        .collect();
+    marks.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    marks
+}
+
+/// git's own marks for the listed paths: the folder against HEAD as `git status` says it, through the lane's runner (no hook,
+/// no file monitor, no optional lock, never into a submodule) and the same budget as the list. `--no-renames` leaves a rename
+/// as a deletion and an added file, so every entry is one path and the new name is `added`; `--untracked-files=all` names each
+/// new file and not only the folder that holds it. None when git could not say whole and in time, so a half-read answer never
+/// marks some files and leaves the rest looking unchanged. Work the lane's agent already committed is not marked: the Diff's
+/// All changes shows that.
+fn marks(git: &Git, dir: &Path, listed: &[String], began: Instant) -> Option<Vec<Marked>> {
+    // The prefix is a git call like the status, so it too gets only what is left of the list's budget: with the runner's own limit a
+    // slow one could carry the whole answer past the time the page was promised.
+    let root = git
+        .run_for(dir, &["rev-parse", "--show-prefix"], left(began).ok()?)
+        .ok()
+        .filter(|r| r.code == Some(0))?;
+    let prefix = root.out.strip_suffix('\n').unwrap_or(&root.out);
+    let got = git
+        .run_with(
+            dir,
+            &[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--untracked-files=all",
+                "--ignore-submodules=all",
+            ],
+            left(began).ok()?,
+            ENV,
+        )
+        .ok()?;
+    if got.code != Some(0)
+        || got.out.len() >= crate::tasks::MAX_OUT as usize
+        || (!got.out.is_empty() && !got.out.ends_with('\0'))
+    {
+        return None;
+    }
+    let wanted: HashSet<&str> = listed.iter().map(String::as_str).collect();
+    Some(parse_marks(&got.out, prefix, &wanted))
 }
 
 pub fn list(home: &Path, worktree: &str) -> Result<Files, String> {
     let began = Instant::now();
     let (git, dir) = opened(home, worktree)?;
-    listed(&git, &dir, began)
+    let mut files = listed(&git, &dir, began)?;
+    files.marks = marks(&git, &dir, &files.paths, began);
+    Ok(files)
 }
 
 /// `-e` consumes the query even when it begins with `-`; `--` ends revisions/options before the checked literal paths.
@@ -793,6 +908,203 @@ mod tests {
         assert!(got.cut && got.paths == vec!["a"]);
         fs::remove_dir_all(home).unwrap();
     }
+    #[test]
+    fn mark_of_reads_each_pair_git_prints_for_a_file_that_still_exists() {
+        let cases: [(u8, u8, Option<&str>); 21] = [
+            (b'?', b'?', Some("untracked")),
+            (b' ', b'M', Some("modified")),
+            (b'M', b' ', Some("modified")),
+            (b'M', b'M', Some("modified")),
+            (b'T', b' ', Some("modified")),
+            (b' ', b'T', Some("modified")),
+            (b'A', b' ', Some("added")),
+            (b'A', b'M', Some("added")),
+            (b' ', b'A', Some("added")),
+            (b'U', b'U', Some("conflict")),
+            (b'A', b'A', Some("conflict")),
+            (b'D', b'D', Some("conflict")),
+            (b'A', b'U', Some("conflict")),
+            (b'U', b'D', Some("conflict")),
+            (b'U', b'A', Some("conflict")),
+            (b'D', b'U', Some("conflict")),
+            (b'D', b' ', None),
+            (b' ', b'D', None),
+            (b'!', b'!', None),
+            (b' ', b' ', None),
+            (0xff, b' ', None),
+        ];
+        for (x, y, want) in cases {
+            assert_eq!(mark_of(x, y), want, "{x:?}{y:?}");
+        }
+    }
+
+    #[test]
+    fn parse_marks_keeps_listed_paths_under_the_prefix_and_the_strongest_mark() {
+        let listed: HashSet<&str> = [
+            "a.txt",
+            "b c.txt",
+            "-odd\nname",
+            "new.md",
+            "dir/in.txt",
+            "n/new.txt",
+        ]
+        .into();
+        let out = " M a.txt\0A  b c.txt\0?? -odd\nname\0?? ignored.log\0 M elsewhere/x.txt\0\
+                   D  new.md\0?? new.md\0UU dir/in.txt\0 M\0??x\0M  ../a.txt\0";
+        assert_eq!(
+            parse_marks(out, "", &listed),
+            vec![
+                Marked { path: "-odd\nname".into(), mark: "untracked" },
+                Marked { path: "a.txt".into(), mark: "modified" },
+                Marked { path: "b c.txt".into(), mark: "added" },
+                Marked { path: "dir/in.txt".into(), mark: "conflict" },
+                // deleted from the index and made again: the second entry is the one that names a file
+                Marked { path: "new.md".into(), mark: "untracked" },
+            ]
+        );
+        // a lane started in a subfolder: porcelain names paths from the repository's root, so the prefix comes off, and a root-level
+        // file that happens to share a listed name is not the listed one
+        let out = " M apps/web/n/new.txt\0 M a.txt\0?? apps/web/dir/in.txt\0 M apps/webby/a.txt\0";
+        assert_eq!(
+            parse_marks(out, "apps/web/", &listed),
+            vec![
+                Marked { path: "dir/in.txt".into(), mark: "untracked" },
+                Marked { path: "n/new.txt".into(), mark: "modified" },
+            ]
+        );
+        assert!(parse_marks("", "", &listed).is_empty());
+    }
+
+    #[test]
+    fn the_list_marks_what_git_status_says_and_nothing_else() {
+        let (home, wt) = lane("files-marks");
+        let sh = crate::lane::tests::sh;
+        // committed work is not marked: the marks are the folder against HEAD
+        fs::write(wt.join("apps/web/b.txt"), "committed\n").unwrap();
+        fs::write(wt.join("gone.txt"), "x\n").unwrap();
+        sh(&wt, &["add", "."]);
+        sh(&wt, &["commit", "-q", "-m", "work"]);
+        fs::remove_file(wt.join("gone.txt")).unwrap();
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        fs::write(wt.join("staged.txt"), "new\n").unwrap();
+        sh(&wt, &["add", "staged.txt"]);
+        fs::write(wt.join("fresh.md"), "# New\n").unwrap();
+        fs::create_dir_all(wt.join("node_modules")).unwrap();
+        fs::write(wt.join("node_modules/hidden"), "x").unwrap();
+        let files = list(&home, wt.to_str().unwrap()).unwrap();
+        assert_eq!(
+            files.marks,
+            Some(vec![
+                Marked { path: "a.txt".into(), mark: "modified" },
+                Marked { path: "fresh.md".into(), mark: "untracked" },
+                Marked { path: "staged.txt".into(), mark: "added" },
+            ])
+        );
+        // a deleted file and an ignored one are not in the list, so they are not marked either
+        assert!(!files.paths.iter().any(|p| p == "gone.txt" || p.contains("hidden")));
+        // the wire shape the page reads (src/code/fileRead.ts `readFiles`)
+        let sent = serde_json::to_value(&files).unwrap();
+        assert_eq!(sent["marks"][0], serde_json::json!({ "path": "a.txt", "mark": "modified" }));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_merge_conflict_is_marked_as_a_conflict_and_not_a_plain_change() {
+        let (home, wt) = lane("files-conflict");
+        let sh = crate::lane::tests::sh;
+        sh(&wt, &["branch", "other"]);
+        fs::write(wt.join("a.txt"), "mine\n").unwrap();
+        sh(&wt, &["commit", "-q", "-am", "mine"]);
+        sh(&wt, &["checkout", "-q", "other"]);
+        fs::write(wt.join("a.txt"), "theirs\n").unwrap();
+        sh(&wt, &["commit", "-q", "-am", "theirs"]);
+        sh(&wt, &["checkout", "-q", "-"]);
+        // the merge itself fails on purpose, so it is not run through `sh`, which asserts success
+        let merged = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "other"])
+            .current_dir(&wt)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .expect("git runs");
+        assert!(!merged.status.success());
+        let files = list(&home, wt.to_str().unwrap()).unwrap();
+        assert_eq!(files.marks, Some(vec![Marked { path: "a.txt".into(), mark: "conflict" }]));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn marks_of_a_lane_started_in_a_subfolder_are_named_from_that_folder() {
+        let Some((home, d)) = repo("files-marks-prefix") else {
+            return;
+        };
+        let made = lane::make(&home, &d.join("apps/web"), &names(&["kit/y"])).unwrap();
+        let wt = PathBuf::from(&made.worktree);
+        fs::write(wt.join("a.txt"), "outside the folder\n").unwrap();
+        fs::write(wt.join("apps/web/b.txt"), "inside\n").unwrap();
+        fs::write(wt.join("apps/web/n.txt"), "new\n").unwrap();
+        let got = list(&home, &made.dir).unwrap();
+        assert_eq!(got.paths, vec!["b.txt", "n.txt"]);
+        assert_eq!(
+            got.marks,
+            Some(vec![
+                Marked { path: "b.txt".into(), mark: "modified" },
+                Marked { path: "n.txt".into(), mark: "untracked" },
+            ])
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn marks_use_the_lanes_runner_with_exact_arguments_and_say_nothing_when_git_cannot() {
+        let home = tmp("files-marks-runner");
+        let spy = home.join("git-spy");
+        let log = home.join("argv");
+        let env = home.join("env");
+        let held = vec!["a.txt".to_string()];
+        let program = |status: &str| {
+            format!(
+                "#!/bin/sh\nprintf '%s\\0' \"$@\" >> '{}'\nprintf '\\n' >> '{}'\ncase \"$*\" in\n  *rev-parse*) printf '\\n' ;;\n  *status*) printf '%s\\n' \"$GIT_TERMINAL_PROMPT\" \"$GIT_OPTIONAL_LOCKS\" \"$GIT_LITERAL_PATHSPECS\" \"$GIT_PAGER\" > '{}'\n    {status} ;;\nesac\n",
+                log.display(),
+                log.display(),
+                env.display()
+            )
+        };
+        let mut git = Git::automatic(&home).unwrap();
+        git.exe = spy.clone();
+        crate::test_programs::write_program(&spy, program("printf ' M a.txt\\0'"), 0o755);
+        assert_eq!(
+            marks(&git, &home, &held, Instant::now()),
+            Some(vec![Marked { path: "a.txt".into(), mark: "modified" }])
+        );
+        let said = fs::read_to_string(&log).unwrap();
+        let status = said.lines().find(|l| l.contains("status")).unwrap();
+        assert!(
+            status.ends_with("status\0--porcelain=v1\0-z\0--no-renames\0--untracked-files=all\0--ignore-submodules=all\0"),
+            "{status:?}"
+        );
+        for arg in ["core.fsmonitor=false", "protocol.ext.allow=never", "submodule.recurse=false", "maintenance.auto=false", "gc.auto=0", "core.hooksPath="] {
+            assert!(status.contains(arg), "{arg}");
+        }
+        // no prompt, no optional lock (a status must not take the index's lock from the agent's own git), literal paths, no pager
+        assert_eq!(fs::read_to_string(&env).unwrap(), "0\n0\n1\ncat\n");
+        // each way git can fail to say leaves the marks unread, never half of them
+        for status in ["printf ' M a.txt'", "printf ' M a.txt\\0'; exit 128", "exit 3"] {
+            crate::test_programs::write_program(&spy, program(status), 0o755);
+            assert_eq!(marks(&git, &home, &held, Instant::now()), None, "{status}");
+        }
+        // the answer was cut at the runner's cap
+        fs::write(home.join("big"), "a\0".repeat(crate::tasks::MAX_OUT as usize / 2)).unwrap();
+        crate::test_programs::write_program(&spy, program(&format!("cat '{}'", home.join("big").display())), 0o755);
+        assert_eq!(marks(&git, &home, &held, Instant::now()), None);
+        // no time left: git is not asked at all, not even for the prefix, since each of its calls is held to what the budget has left
+        let asked = fs::read_to_string(&log).unwrap();
+        assert_eq!(marks(&git, &home, &held, Instant::now() - BUDGET), None);
+        assert_eq!(fs::read_to_string(&log).unwrap(), asked);
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn grep_overrides_output_settings_and_keeps_colons_in_a_relative_filename() {
         let (home, wt) = lane("files-grep-settings");

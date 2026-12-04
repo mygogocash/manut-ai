@@ -1,0 +1,17 @@
+.sF
+======================================================================
+FAIL: test_locks_the_amount_into_the_qr (tests.test_promptpay.PromptPay.test_locks_the_amount_into_the_qr)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/shop/tests/test_promptpay.py", line 14, in test_locks_the_amount_into_the_qr
+    self.assertEqual(qr("590"), os.environ.get("WANT", "590.00"))
+AssertionError: '59.00' != '590.00'
+- 59.00
++ 590.00
+?   +
+
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+FAILED (failures=1, skipped=1)
