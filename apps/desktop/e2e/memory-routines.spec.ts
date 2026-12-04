@@ -95,7 +95,7 @@ test.describe("in Practice", () => {
     await page.getByTestId("remember-input").fill("  We ship on weekdays  ");
     await page.getByTestId("remember-submit").click();
     await expect(known(page)).toHaveCount(5);
-    await expect(fact(page, "We ship on weekdays")).toContainText("You told Buddy");
+    await expect(fact(page, "We ship on weekdays")).toContainText("You told Manut");
     await expect(page.getByTestId("remember-input")).toHaveValue("");
     // the same words again are the team's already, in the owner's words
     await page.getByTestId("remember-input").fill("we ship on WEEKDAYS");
@@ -440,7 +440,7 @@ test.describe("connected to an API", () => {
 
     await page.getByTestId("remember-input").fill("  We ship on weekdays  ");
     await page.getByTestId("remember-submit").click();
-    await expect(fact(page, "We ship on weekdays")).toContainText("You told Buddy");
+    await expect(fact(page, "We ship on weekdays")).toContainText("You told Manut");
     await fact(page, "Closed on Mondays").getByTestId("fact-confirm").click();
     await expect(waiting(page)).toHaveCount(0);
     await fact(page, "Reply warmly").getByTestId("fact-correct").click();

@@ -5,8 +5,8 @@ import { MachinesView, revokeMachine, type MachinesViewProps } from "../settings
 import { MachineChip } from "./MachineChip";
 import { MachineRowsView } from "./MachineRows";
 import { NewMachineThreadForm } from "./NewMachineThread";
-import { machineChats, summaryOf } from "./view";
-import { clientFixture, HOST } from "./testkit/client";
+import { machineChats, machineSummaries, summaryOf } from "./view";
+import { clientFixture, HOST, settle } from "./testkit/client";
 
 // Match the repository's element-handler tests, retaining hook state between explicit redraws without a DOM.
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], index: 0 }));
@@ -186,4 +186,84 @@ it("pairing starts only from its code form and offers the shell's key from a del
   props = pageProps({ pairing: { phase: "step", step: { step: "passkey", make: vi.fn(), cancelled: true } }, onMakeKey });
   byId(draw(() => MachinesView(props)), "machines-make-key").props.onClick();
   expect(onMakeKey).toHaveBeenCalledOnce();
+});
+
+// Picking by role (item 278f, docs/multi-machine.md part 14): the chip says why a machine was picked, a machine kept for other projects is greyed with its role,
+// and a start the machine refuses for its role says so in words and sends the person back to the pick.
+const formView = (s: Awaited<ReturnType<typeof clientFixture>>, target = "freest") => () => NewMachineThreadForm({ machines: s.machines, initial: { agent: "claude", target, folder: null }, close: vi.fn() });
+const optionOf = (nodes: Element[], value: string) => nodes.filter((e) => e.type === "option" && e.props.value === value)[0]!;
+
+it("says on the chip that the machine was picked because it is kept for the project", async () => {
+  const s = await clientFixture();
+  try {
+    s.state.role = { kind: "projects", projects: ["shop"] };
+    await s.remote.refreshProjects();
+    expect(byId(draw(formView(s)), "machine-chip").props.children).toBe("Freest: Shop Mac, kept for this project");
+    s.state.role = { kind: "any" };
+    await s.remote.refreshProjects();
+    expect(byId(draw(formView(s)), "machine-chip").props.children).toBe("Freest: Shop Mac");
+  } finally { s.machines.dispose(); }
+});
+
+it("greys a machine kept for other projects with its role, names it when none fits, and leaves Start off", async () => {
+  const s = await clientFixture();
+  try {
+    s.state.role = { kind: "projects", projects: ["website"] };
+    await s.remote.refreshProjects();
+    // The machine lists only Shop, so the role names nothing it lists now.
+    let nodes = draw(formView(s));
+    expect(optionOf(nodes, HOST).props.disabled).toBe(true);
+    expect(optionOf(nodes, HOST).props.children).toBe("Shop Mac (Kept for projects it does not list now)");
+    expect(byId(nodes, "machine-chip").props.children).toBe("No machine can take this. Kept for other work: Shop Mac");
+    byId(nodes, "machine-new-title").props.onChange({ target: { value: "Checks" } });
+    byId(nodes, "machine-new-message").props.onChange({ target: { value: "Run tests" } });
+    nodes = draw(formView(s));
+    expect(byId(nodes, "machine-new-start").props.disabled).toBe(true);
+    // A machine kept for picking by name is shown with that, and still offered.
+    s.state.role = { kind: "named" };
+    await s.remote.refreshProjects();
+    nodes = draw(formView(s));
+    expect(optionOf(nodes, HOST).props.disabled).toBe(false);
+    expect(optionOf(nodes, HOST).props.children).toBe("Shop Mac (Only when picked by name)");
+    // With no role the option is the name alone.
+    s.state.role = undefined;
+    await s.remote.refreshProjects();
+    expect(optionOf(draw(formView(s)), HOST).props.children).toBe("Shop Mac");
+  } finally { s.machines.dispose(); }
+});
+
+it("says a start refused for the machine's role in its own words, and reads the machine again", async () => {
+  const s = await clientFixture();
+  try {
+    s.state.role = { kind: "projects", projects: ["shop"] };
+    await s.remote.refreshProjects();
+    let nodes = draw(formView(s));
+    byId(nodes, "machine-new-title").props.onChange({ target: { value: "Checks" } });
+    byId(nodes, "machine-new-message").props.onChange({ target: { value: "Run tests" } });
+    nodes = draw(formView(s));
+    // The role changes after the chip was drawn, and the machine refuses before any passkey step.
+    s.state.refuseWith = "role";
+    await byId(nodes, "machine-new-thread").props.onSubmit(event);
+    await settle();
+    nodes = draw(formView(s));
+    expect(byId(nodes, "machine-new-note").props.children).toBe("Shop Mac is now kept for other projects, so nothing was sent. Pick another machine.");
+    expect(s.sent.filter((m) => m.t === "start" && m.passkey)).toEqual([]);
+  } finally { s.machines.dispose(); }
+});
+
+it("shows each machine's role on the machines page and says nothing for Anything", async () => {
+  const s = await clientFixture();
+  try {
+    const hint = () => {
+      const nodes = draw(() => MachinesView({ availability: "ok", machines: machineSummaries(s.machines), pairing: null, onPair: vi.fn(), onCode: vi.fn(), onAgain: vi.fn(), onCancel: vi.fn(), onMakeKey: vi.fn(), onForget: vi.fn(), onRevoke: vi.fn() }));
+      return nodes.flatMap((e) => (typeof e.props.children === "string" ? [e.props.children] : [])).join("|");
+    };
+    expect(hint()).not.toContain("Kept for");
+    s.state.role = { kind: "named" };
+    await s.remote.refreshProjects();
+    expect(hint()).toContain("Only when picked by name");
+    s.state.role = { kind: "projects", projects: ["shop", "gone"] };
+    await s.remote.refreshProjects();
+    expect(hint()).toContain("Kept for Shop");
+  } finally { s.machines.dispose(); }
 });
