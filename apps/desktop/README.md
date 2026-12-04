@@ -139,6 +139,15 @@ Every change saves at once, and the row says what became of it (`window/save.ts`
 `DevRow.tsx`): a ring while it goes out, "Saved" for two seconds, "Couldn't save" with the old value back and the reason under
 the row, and "Offline" in place of the value for a row that needs a server there is none of.
 
+A row that changes a setting is a `SavedRow` (`window/SavedRow.tsx`), not a `Row`: it owns one saver and hands the way to run
+a change to the controls inside it through a context (`window/rowSave.ts`). The switch and the segmented choice that report
+to it are in `window/controls.tsx`, and only the pages that save import them; the shared `Toggle` (`pages/kit.tsx`) and
+`Modes` stay free of hooks, because many tests draw a view by calling its components as plain functions. A select or a field
+reports its own change with `useRowSave()`, and passes an undo when the old value must come back on a refusal. A control
+outside a `SavedRow` makes its change and says nothing. A handler that only opens a question (the Alpha channel's confirm)
+returns `NO_CHANGE` and the row says nothing until the question is answered. A row that only shows a fact stays a plain `Row`.
+`RowsThatSave.test.tsx` fails when a control that changes a setting stands in a row with no place for "Saved".
+
 Adding a page is one entry in `PAGES` (`src/settings/pages.ts`): its id, the name and icon it shows, where it sits
 (`everyday` or `hood`, and for an everyday page its group), and the component that draws it, imported there. Settings'
 list, its body (`Settings.slot.tsx`) and the palette all read that list, so a new page adds no line to either (item 128).

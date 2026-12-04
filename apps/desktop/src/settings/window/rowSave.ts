@@ -3,8 +3,8 @@
 // each control knowing what a row looks like. Outside such a row the context holds nothing and `run` just makes the change, so a control
 // drawn anywhere else in the app (Home, a dialog) behaves exactly as it did.
 //
-// This file is only the context, with nothing but React in it, so the shared controls (`Toggle`, `Modes`) can read it without
-// importing a page of Settings.
+// This file is only the context, with nothing but React in it, so a control anywhere (the reporting `Toggle` and `Modes` of
+// controls.tsx, a select of a page) can read it without importing a row or a page of Settings.
 import { createContext, useContext } from "react";
 
 /** Make a change: `apply` does it (a plain call, or a promise for one that goes to a server); `undo` puts the old value back when it
