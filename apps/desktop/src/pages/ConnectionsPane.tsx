@@ -473,7 +473,7 @@ export function VaultPane({ p }: { p: ConnectionsProps }) {
         <h2 className="h2" id="vault-title">
           {t("vault.title")}
         </h2>
-        <span className="tag run">{t("vault.hidden")}</span>
+        <span className="tag ok" data-testid="vault-hidden">{t("vault.hidden")}</span>
       </div>
       <p className="hint">{t("vault.hint")}</p>
       <Said ui={ui} at="vault" />

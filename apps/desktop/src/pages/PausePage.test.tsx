@@ -54,11 +54,10 @@ describe("Pause everyone before it is asked", () => {
     // the Team board's quiet button, not red: pausing can be undone (item 85i)
     expect(html).toMatch(/<button[^>]*class="btn"[^>]*data-testid="pause-open"[^>]*>Pause everyone<\/button>/);
     expect(html).not.toContain("disabled");
-    const side = words(after(html, "pause-side"));
-    expect(side).toContain("Pause everyone");
-    expect(side).toContain("One button stops the whole team at the next safe point. Use it when something looks wrong and you want to look first.");
-    expect(side).toContain("It does not unsend anything.");
-    expect(side).toContain("It does not take your pages offline.");
+    // no right panel before a pause (item 307): the list has the whole column, and the hint sits on the button as its title
+    expect(html).not.toContain('data-testid="pause-side"');
+    expect(html).toContain('class="teamp solo"');
+    expect(html).toContain('title="One button stops the whole team at the next safe point. Use it when something looks wrong and you want to look first."');
     for (const id of ["pause-dialog", "pause-banner", "pause-back", "pause-error"]) expect(html, id).not.toContain(`data-testid="${id}"`);
     // the team is still listed as it was
     expect(words(html)).toContain("Nam");
@@ -100,6 +99,10 @@ describe("the question", () => {
     expect(text).toContain("Replies about weekend orders: 1 of 3 sent.");
     // a draft sends nothing, so it has no line about what went out
     expect(text).not.toContain("Captions for the pre-order page:");
+  });
+
+  it("folds what Pause everyone does not do into the question, now that the panel is gone (item 307)", async () => {
+    expect(words(after(await ask(), "pause-dialog"))).toContain("It does not unsend anything. It does not take your pages offline.");
   });
 
   it("says that requests in Needs you keep waiting and nothing expires", async () => {
@@ -204,8 +207,7 @@ describe("on the connected runtime", () => {
     const pressed = draw(refusal, { ui: ui({ ask: true, error: "Not yet: Connected mode cannot show this for now. It comes in a later version." }) });
     expect(words(after(pressed, "pause-error"))).toContain("Not yet: Connected mode cannot show this for now. It comes in a later version.");
     expect(pressed).not.toContain('data-testid="pause-dialog"');
-    // the explainer is still honest: it says what Pause everyone is, which is true of the button
-    expect(words(after(pressed, "pause-side"))).toContain("It does not unsend anything.");
+    expect(pressed).not.toContain('data-testid="pause-side"');
   });
 });
 

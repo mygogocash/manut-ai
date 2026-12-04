@@ -85,7 +85,8 @@ describe("at Ran Pa Noi, where the person helps Noi", () => {
     await viewing(OWN_SHOP);
     const team = renderToString(<TeamPage />);
     expect(has(team, "owners-team")).toBe(false);
-    expect(has(team, "pause-side")).toBe(true);
+    expect(has(team, "pause-open")).toBe(true);
+    expect(has(team, "pause-side")).toBe(false);
     expect(has(renderToString(<HistoryPage />), "history-find")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "owners-history")).toBe(false);
     expect(has(renderToString(<AutomationsPage />), "auto-new")).toBe(true);

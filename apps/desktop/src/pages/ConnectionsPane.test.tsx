@@ -166,7 +166,8 @@ describe("the Vault box", () => {
     const [shopee, refused] = byTestId(VaultPane({ p: props() }), "signin-change");
     expect([shopee?.props.className, refused?.props.className]).toEqual(["lk", "btn"]);
     expect(byTestId(VaultPane({ p: props() }), "signin-tag").map((e) => e.props.className)).toEqual(["tag ok", "tag warn"]);
-    expect(html).toContain('class="tag run"');
+    // the Vault's own tag is green, and none on the box is the blue of work in progress (item 307)
+    expect(html).not.toContain('class="tag run"');
   });
 
   it("says it is reading, why it could not, or that the vault is empty", () => {
@@ -979,5 +980,13 @@ describe("Change and Remove in every language", () => {
       expect(drawn(asks[1]!)).toContain(t("vault.removeAsk", { site: "Carrier portal", account: "baanmali" }));
       expect(drawn(asks[1]!)).toMatch(/Carrier portal.*baanmali|baanmali.*Carrier portal/);
     }
+  });
+});
+
+describe("the Vault's tag (item 307)", () => {
+  it("is the quiet green of protected, never the blue the app keeps for work in progress", () => {
+    const html = vault(props());
+    expect(html).toMatch(/<span class="tag ok" data-testid="vault-hidden">Passwords are hidden from AI<\/span>/);
+    expect(html).not.toContain('class="tag run"><span');
   });
 });
