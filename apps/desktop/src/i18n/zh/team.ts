@@ -26,4 +26,16 @@ export const team: Record<keyof typeof en, string> = {
   "team.members.alreadyOn": "这位成员已经在团队里了。",
   "team.members.notOn": "这位成员已不在团队里。",
   "team.members.expired": "确认等待太久了。请再操作一次来移除这位成员。",
+  // My team's tiles (item 327; the redesign's team flow, "See the team"): each status in the flow's word, how a tile reads
+  // as one sentence, and the banner when the app is offline
+  "team.s.working": "工作中",
+  "team.s.waiting": "等你处理",
+  "team.s.look": "需要查看",
+  "team.s.paused": "已暂停",
+  "team.s.offline": "未连接",
+  "team.s.checking": "检查中…",
+  "team.s.free": "空闲",
+  "team.join": "，",
+  "team.offline.last": "已离线。显示的是最后一次得知的团队状态。",
+  "team.offline.asOf": "已离线。显示的是 {time} 时的团队状态。",
 };

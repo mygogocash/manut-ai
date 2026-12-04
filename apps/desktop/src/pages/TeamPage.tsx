@@ -66,6 +66,8 @@ const STATUS: Record<MemberStatus, { word: Key; tag: string }> = {
   working: { word: "thread.st.running", tag: "tag run" },
   stuck: { word: "team.stuck", tag: "tag err" },
   offline: { word: "bot.offline", tag: "tag" },
+  // a member whose agent is still starting: its status is not known yet, so the word says so and the tag has no colour
+  checking: { word: "team.s.checking", tag: "tag" },
   idle: { word: "thread.st.idle", tag: "tag" },
 };
 

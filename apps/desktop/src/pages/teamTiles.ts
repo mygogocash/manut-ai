@@ -1,0 +1,164 @@
+// What a member's tile on My team says and how the keyboard moves between tiles (item 327; the redesign's team flow, "See
+// the team"), kept apart from the page so each rule is tested without drawing one. A tile is a face, a name, a role and a
+// status: one word and a dot (the kit's Tag), then one quieter line for what the member is doing or what waits on the person.
+// The words are decided from what the page already holds (team.ts `memberStatus`, teamLine.ts), never a number or a sentence
+// of this file's own, so a runtime that cannot say gives less to say and the tile then says less.
+import type { TagTone } from "@manut/ui-kit";
+import { hhmm } from "../app/time";
+import { t, type Key } from "../i18n";
+import type { RuntimeStatus } from "../runtime/adapter";
+import type { MemberStatus } from "./team";
+import { lineWords, type TeamLine } from "./teamLine";
+
+/** The kit's tag tone for each status: blue works, amber waits on the person, red could not finish, the rest are still. */
+export const TILE_TONE: Record<MemberStatus, TagTone> = {
+  working: "work",
+  needs: "wait",
+  stuck: "bad",
+  paused: "idle",
+  offline: "idle",
+  checking: "idle",
+  idle: "idle",
+};
+
+/** Each status in the flow's word. Status is always a word, never only a colour. */
+const TILE_WORD: Record<MemberStatus, Key> = {
+  working: "team.s.working",
+  needs: "team.s.waiting",
+  stuck: "team.s.look",
+  paused: "team.s.paused",
+  offline: "team.s.offline",
+  checking: "team.s.checking",
+  idle: "team.s.free",
+};
+
+export const tileWord = (status: MemberStatus): string => t(TILE_WORD[status]);
+
+/** The tile's quieter line: what the member is doing, the ask that waits, why it stopped, since when it is paused or when its
+ *  last job was. `words` can be empty when only the time is known (a turn that says nothing of its work). */
+export interface TileDetail {
+  kind: TeamLine["kind"];
+  words: string;
+  meta: string | null;
+}
+
+/** The detail a line gives a tile, or null when the status says all there is: a member the runtime cannot reach has no line,
+ *  and an idle member with no finished job has nothing more to say than Free. */
+export function tileDetail(line: TeamLine | null | undefined, nowMs: number): TileDetail | null {
+  if (!line) return null;
+  if (line.kind === "idle" && line.last === null) return null;
+  const said = lineWords(line, nowMs);
+  // A turn that says nothing of its work is Working already: only how long it has run is left to say.
+  if (line.kind === "doing" && !line.text) return said.meta === null ? null : { kind: line.kind, words: "", meta: said.meta };
+  return { kind: line.kind, words: said.words, meta: said.meta };
+}
+
+/** Each tile reads as one sentence: "Mali, Customer replies, Working, Replying to Khun Fon". The ask's command is read as
+ *  words, without the marks the page sets it in as code. */
+export function tileSentence(i: { name: string; role: string; status: MemberStatus; detail: TileDetail | null }): string {
+  const detail = i.detail ? [i.detail.words.replace(/`/g, ""), i.detail.meta ?? ""].filter(Boolean).join(" ") : "";
+  return [i.name, i.role, tileWord(i.status), detail].filter(Boolean).join(t("team.join"));
+}
+
+/** A shop with more members than this scrolls its grid, and the members at work come first (the flow's "Many members"). */
+export const MANY_MEMBERS = 8;
+
+/** The members in the order the grid draws them. Up to eight, the order the team is listed in (pinned first, then as they
+ *  joined). Over eight the lead and the pinned members stay at the top, then the members who wait on the person, then those at
+ *  work, then the rest, each group in the order it had: what needs a look is never below the fold. */
+export function orderTiles<T extends { status: MemberStatus; pinned?: boolean; lead?: boolean }>(rows: readonly T[]): T[] {
+  if (rows.length <= MANY_MEMBERS) return [...rows];
+  const rank = (r: T) => (r.lead || r.pinned ? 0 : r.status === "needs" ? 1 : r.status === "working" ? 2 : 3);
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i)
+    .map(({ r }) => r);
+}
+
+/** Where an arrow key moves the focus among `count` tiles laid out `columns` to a row: the index it lands on, which is `at`
+ *  when there is nowhere further to go, or null for a key that is not an arrow, Home or End. Down from a short last row's
+ *  neighbour lands on the last tile rather than staying put. */
+export function nextTile(at: number, key: string, count: number, columns: number): number | null {
+  if (count <= 0) return null;
+  const cols = Math.max(1, columns);
+  const last = count - 1;
+  switch (key) {
+    case "ArrowRight":
+      return Math.min(last, at + 1);
+    case "ArrowLeft":
+      return Math.max(0, at - 1);
+    case "ArrowDown":
+      if (at + cols <= last) return at + cols;
+      return Math.floor(at / cols) < Math.floor(last / cols) ? last : at;
+    case "ArrowUp":
+      return at - cols >= 0 ? at - cols : at;
+    case "Home":
+      return 0;
+    case "End":
+      return last;
+    default:
+      return null;
+  }
+}
+
+/** How many tiles are in a grid's first row, from each tile's distance from the top (a tile that has wrapped is lower). */
+export function columnsOf(tops: readonly number[]): number {
+  if (tops.length === 0) return 1;
+  const n = tops.findIndex((top) => top !== tops[0]);
+  return n === -1 ? tops.length : Math.max(1, n);
+}
+
+/** The offline banner's words: when the team was last read from the runtime ("as of 14:02"), or only that this is the last known. */
+export const offlineLine = (readAtMs: number | null): string =>
+  readAtMs === null ? t("team.offline.last") : t("team.offline.asOf", { time: hhmm(new Date(readAtMs)) });
+
+/** How reading the team stands, for what the page draws (the flow's Loading, Error, Offline and Success). The team is the store's:
+ *  it is read when the app starts, and kept by the bridge's events after that. So: loading until the first read has come
+ *  (never a skeleton once there is a team to show), an error when the app could not reach the runtime and never read it, and
+ *  offline when it did read the team and has lost the connection since, which shows the team as it last was. */
+export type TeamLoad = "loading" | "error" | "offline" | "ready";
+
+export function teamLoad(i: { conn: RuntimeStatus; /** the runtime's hello was read: the team's first read has been made */ read: boolean; members: number }): TeamLoad {
+  if (i.conn !== "open") {
+    if (i.read || i.members > 0) return "offline";
+    return i.conn === "connecting" ? "loading" : "error";
+  }
+  return !i.read && i.members === 0 ? "loading" : "ready";
+}
+
+/** What the skeleton keeps from last time: how many tiles the grid had, so the shape does not jump when the team arrives. */
+const TILES_KEY = "manut.team.tiles";
+const TILES_DEFAULT = 3;
+const TILES_MOST = MANY_MEMBERS;
+
+type Keep = Pick<Storage, "getItem" | "setItem">;
+
+function keep(): Keep | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    // a window that may not use storage (a private one, a sandbox) shows the default count
+    return null;
+  }
+}
+
+/** The tiles last time, or three when there was no last time. One more than a screenful is never drawn, so a big team does not
+ *  fill the page with grey. */
+export function lastTileCount(store: Keep | null = keep()): number {
+  try {
+    const n = Number(store?.getItem(TILES_KEY));
+    return Number.isInteger(n) && n >= 1 ? Math.min(n, TILES_MOST) : TILES_DEFAULT;
+  } catch {
+    return TILES_DEFAULT;
+  }
+}
+
+/** Keeps how many tiles the grid has, for the next skeleton. Only a real team is kept: an empty one says nothing about the shape. */
+export function keepTileCount(n: number, store: Keep | null = keep()): void {
+  if (n < 1) return;
+  try {
+    store?.setItem(TILES_KEY, String(n));
+  } catch {
+    // storage full or refused: the next skeleton has the default count, which is all that is lost
+  }
+}

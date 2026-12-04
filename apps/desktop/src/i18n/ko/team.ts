@@ -26,4 +26,16 @@ export const team: Record<keyof typeof en, string> = {
   "team.members.alreadyOn": "이 멤버는 이미 팀에 있어요.",
   "team.members.notOn": "이 멤버는 더 이상 팀에 없어요.",
   "team.members.expired": "확인 시간이 지났어요. 이 멤버를 빼려면 다시 시도하세요.",
+  // My team's tiles (item 327; the redesign's team flow, "See the team"): each status in the flow's word, how a tile reads
+  // as one sentence, and the banner when the app is offline
+  "team.s.working": "작업 중",
+  "team.s.waiting": "답변 기다리는 중",
+  "team.s.look": "확인 필요",
+  "team.s.paused": "일시중지됨",
+  "team.s.offline": "연결 안 됨",
+  "team.s.checking": "확인 중…",
+  "team.s.free": "대기",
+  "team.join": ", ",
+  "team.offline.last": "오프라인이에요. 마지막으로 확인된 팀 상태를 보여 드려요.",
+  "team.offline.asOf": "오프라인이에요. {time} 기준 팀 상태를 보여 드려요.",
 };

@@ -90,6 +90,50 @@ describe("Toast", () => {
     expect([...region.children].map((c) => c.textContent)).toEqual(["Removed. Undo available."]);
   });
 
+  it("offers one next thing to do beside the note, stays 8 seconds for it, does it and leaves at once", () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const { toast } = shelf([{ id: 20, text: "Nok is here", action: { label: "Give a first job", run } }]);
+    wait(TOAST_MS);
+    expect(toast()?.hasAttribute("data-leaving")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Give a first job" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(toast()?.hasAttribute("data-leaving")).toBe(true);
+    expect(toast()?.hasAttribute("inert")).toBe(true);
+    // and it never says Undo for a thing that cannot be undone
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("stops its time while the focus is on the next thing to do, as it does for Undo", () => {
+    vi.useFakeTimers();
+    const { toast } = shelf([{ id: 21, text: "Nok is here", action: { label: "Give a first job", run: () => {} } }]);
+    fireEvent.focusIn(screen.getByRole("button", { name: "Give a first job" }));
+    wait(60_000);
+    expect(toast()?.hasAttribute("data-leaving")).toBe(false);
+  });
+
+  it("is heard in the host's own sentence when it gives one, and in its own words when it does not", () => {
+    shelf([
+      { id: 22, text: "Nok is here", say: "Nok joined your team", action: { label: "Give a first job", run: () => {} } },
+      { id: 23, text: "Saved" },
+    ]);
+    const region = screen.getByRole("status");
+    expect([...region.children].map((c) => c.textContent)).toEqual(["Nok joined your team", "Saved"]);
+  });
+
+  it("takes an Undo as a function and a next thing to do as an object, from the same list", () => {
+    const { result } = renderHook(() => useToasts());
+    const run = () => {};
+    act(() => {
+      result.current.say("Removed", () => {});
+      result.current.say("Nok is here", { action: { label: "Give a first job", run }, say: "Nok joined your team" });
+    });
+    expect(result.current.notes.map((n) => [n.text, Boolean(n.undo), n.action?.label ?? null, n.say ?? null])).toEqual([
+      ["Removed", true, null, null],
+      ["Nok is here", false, "Give a first job", "Nok joined your team"],
+    ]);
+  });
+
   it("goes at once, with no fade, when reduced motion is on", () => {
     vi.useFakeTimers();
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(prefers-reduced-motion: reduce)" }));

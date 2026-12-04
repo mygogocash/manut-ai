@@ -16,6 +16,12 @@ export interface ToastNote {
   text: string;
   /** It can be undone: the toast shows Undo and stays 8 seconds. */
   undo?: (() => void) | undefined;
+  /** One thing to do next ("Give a first job"), beside the note, in the person's language: a quiet button that does it and
+   *  closes the toast. It stays 8 seconds, like Undo, since the person has to reach for it. */
+  action?: { label: string; run: () => void } | undefined;
+  /** What a screen reader hears instead of the note's own words, for a note whose sentence the host has to make ("Nok joined
+   *  your team"): the kit has no words for what an action means. */
+  say?: string | undefined;
 }
 
 /** How long a note stays: 4 seconds, and 8 when it can be undone (the board's Timing). */
@@ -26,9 +32,11 @@ export const TOAST_UNDO_MS = 8000;
 export function useToasts() {
   const [notes, setNotes] = useState<ToastNote[]>([]);
   const next = useRef(1);
-  const say = useCallback((text: string, undo?: () => void) => {
+  const say = useCallback((text: string, undo?: (() => void) | Pick<ToastNote, "action" | "say">) => {
     const id = next.current++;
-    setNotes((ns) => [...ns, undo ? { id, text, undo } : { id, text }]);
+    // a function is Undo, as it always was; an object carries the next thing to do and the words a screen reader hears
+    const extra: Partial<ToastNote> = typeof undo === "function" ? { undo } : (undo ?? {});
+    setNotes((ns) => [...ns, { id, text, ...extra }]);
     return id;
   }, []);
   const gone = useCallback((id: number) => setNotes((ns) => ns.filter((n) => n.id !== id)), []);
@@ -50,7 +58,7 @@ export function ToastShelf({ notes, onGone, inline, testId }: ToastShelfProps) {
     <div className="k-toasts" data-inline={inline ? "" : undefined} data-testid={testId}>
       <div role="status" aria-atomic="false" className="k-vh">
         {notes.map((n) => (
-          <span key={n.id}>{n.undo ? words.undoAvailable(n.text) : n.text}</span>
+          <span key={n.id}>{n.say ?? (n.undo ? words.undoAvailable(n.text) : n.text)}</span>
         ))}
       </div>
       {notes.map((n) => (
@@ -67,7 +75,7 @@ function Toast({ note, onGone }: { note: ToastNote; onGone: (id: number) => void
   const [focused, setFocused] = useState(false);
   const { drawn, leaving } = useLeaving(open);
   // what is left of its time: it runs while nobody holds it, and stops where it was while someone does
-  const left = useRef(note.undo ? TOAST_UNDO_MS : TOAST_MS);
+  const left = useRef(note.undo || note.action ? TOAST_UNDO_MS : TOAST_MS);
   const held = hovered || focused;
 
   useEffect(() => {
@@ -108,6 +116,18 @@ function Toast({ note, onGone }: { note: ToastNote; onGone: (id: number) => void
           }}
         >
           {words.undo}
+        </button>
+      ) : null}
+      {note.action ? (
+        <button
+          type="button"
+          className="k-toast-act"
+          onClick={() => {
+            note.action?.run();
+            setOpen(false);
+          }}
+        >
+          {note.action.label}
         </button>
       ) : null}
     </div>

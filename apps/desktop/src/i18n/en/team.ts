@@ -24,4 +24,16 @@ export const team = {
   "team.members.alreadyOn": "This member is already on the team.",
   "team.members.notOn": "This member is not on the team any more.",
   "team.members.expired": "The question waited too long. Ask again to remove this member.",
+  // My team's tiles (item 327; the redesign's team flow, "See the team"): each status in the flow's word, how a tile reads
+  // as one sentence, and the banner when the app is offline
+  "team.s.working": "Working",
+  "team.s.waiting": "Waiting for you",
+  "team.s.look": "Needs a look",
+  "team.s.paused": "Paused",
+  "team.s.offline": "Not connected",
+  "team.s.checking": "Checking…",
+  "team.s.free": "Free",
+  "team.join": ", ",
+  "team.offline.last": "Offline. Showing the team as it was last known.",
+  "team.offline.asOf": "Offline. Showing the team as of {time}.",
 };
