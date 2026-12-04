@@ -209,7 +209,10 @@ mod tests {
             let entry = &projects[dir.to_string_lossy().as_ref()];
             assert_eq!(entry["trust_level"].as_str(), Some("untrusted"), "{}", dir.display());
         }
-        assert_eq!(projects.len(), cwd.ancestors().count(), "{value}");
+        // on Windows each folder is named in several spellings, so the keys are compared with all of them
+        let expected: std::collections::BTreeSet<String> = cwd.ancestors().flat_map(|dir| trust_spellings(&dir.to_string_lossy(), cfg!(windows))).collect();
+        let keys: std::collections::BTreeSet<String> = projects.keys().cloned().collect();
+        assert_eq!(keys, expected, "{value}");
         // a link's path and its real path are both named, since Codex looks a folder up by each
         #[cfg(unix)]
         {

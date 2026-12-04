@@ -183,7 +183,8 @@ fn skill_files(rel: &str, src: &Path, top: &Path) -> Option<Vec<Copy>> {
 
 /// The plain files in `dir`, put under `rel`, sorted by name so what comes is the same each time. See [`skill_files`].
 fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<Copy>) -> Option<()> {
-    let mut entries: Vec<_> = fs::read_dir(dir).ok()?.flatten().collect();
+    // an entry that cannot be listed or inspected rejects the skill: the rest would otherwise come as if it were whole
+    let mut entries = fs::read_dir(dir).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let name = e.file_name();
@@ -192,7 +193,7 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<Copy>) -> Option<()> 
             continue;
         }
         let path = e.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        let meta = fs::symlink_metadata(&path).ok()?;
         let to = format!("{rel}/{name}");
         if meta.file_type().is_symlink() {
             continue;
@@ -226,6 +227,12 @@ fn files_of(entry: &str, top: &Path, levels: &[String]) -> Option<Vec<Copy>> {
         return None;
     }
     skill_files(rel, &src, top)
+}
+
+/// Whether `adding` more bytes keeps a lane within [`MAX_BYTES`], given what earlier entries brought and what this entry has
+/// written so far. Checked on the bytes read, since the sizes listed beforehand can be out of date by the time a file is read.
+fn within_budget(brought: u64, entry: u64, adding: u64) -> bool {
+    brought.saturating_add(entry).saturating_add(adding) <= MAX_BYTES
 }
 
 fn is_link(p: &Path) -> bool {
@@ -344,6 +351,8 @@ pub(crate) fn bring(git: &Git, top: &Path, wt: &Path, prefix: &str) -> Brought {
         // one entry comes whole or not at all: a skill missing half its files is worse than none
         let mut done: Vec<String> = Vec::new();
         let mut whole = true;
+        // what was read, not what was listed: a file can grow between the two
+        let mut read_bytes = 0u64;
         for (rel, src, meta) in &files {
             let dst = wt.join(rel);
             if fs::symlink_metadata(&dst).is_ok() {
@@ -374,10 +383,15 @@ pub(crate) fn bring(git: &Git, top: &Path, wt: &Path, prefix: &str) -> Brought {
             dirs_made.extend(made);
             let mut data = Vec::new();
             let read = fs::File::open(src).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut data));
-            if read.is_err() || data.len() as u64 > MAX_FILE || is_link(src) || write_new(&dst, &data, runnable(meta)).is_err() {
+            if read.is_err() || data.len() as u64 > MAX_FILE || is_link(src) || !within_budget(bytes, read_bytes, data.len() as u64) {
                 whole = false;
                 break;
             }
+            if write_new(&dst, &data, runnable(meta)).is_err() {
+                whole = false;
+                break;
+            }
+            read_bytes += data.len() as u64;
             done.push(rel.clone());
         }
         if !whole {
@@ -387,7 +401,7 @@ pub(crate) fn bring(git: &Git, top: &Path, wt: &Path, prefix: &str) -> Brought {
             out.stayed += 1;
             continue;
         }
-        bytes += size;
+        bytes += read_bytes;
         for rel in done {
             from.insert(rel.clone(), entry.clone());
             copied.push(rel);
@@ -729,6 +743,43 @@ mod tests {
         assert!(!nested.join("ran-fsmonitor").exists() && !skill.join("ran-fsmonitor").exists());
         assert_eq!((made.config, made.stayed, made.left), (2, 0, 0));
         assert_eq!(sh(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// The lane's byte limit is counted on what was read, with the sizes listed beforehand only an early check.
+    #[test]
+    fn the_byte_limit_counts_what_was_read() {
+        assert!(within_budget(0, 0, MAX_BYTES));
+        assert!(!within_budget(0, 0, MAX_BYTES + 1));
+        // nine files that each grew from one byte to 1 MiB: each passes alone, the ninth does not
+        assert!(within_budget(0, 7 * MAX_FILE, MAX_FILE));
+        assert!(!within_budget(0, 8 * MAX_FILE, MAX_FILE));
+        assert!(!within_budget(MAX_BYTES, 0, 1));
+        assert!(!within_budget(u64::MAX, 1, 1));
+    }
+
+    /// A folder in a skill that cannot be listed leaves the whole skill behind, never a skill without that folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_with_a_folder_that_cannot_be_read_stays_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some((home, d)) = repo("lcfg-skill-unreadable") else { return };
+        fs::create_dir_all(d.join(".claude/skills")).unwrap();
+        let skill = home.join("skill");
+        put(&skill, "SKILL.md", "x\n");
+        put(&skill, "sub/inner.md", "y\n");
+        std::os::unix::fs::symlink(&skill, d.join(".claude/skills/s")).unwrap();
+        let sub = skill.join("sub");
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+        // a user who can read it anyway (root) makes this check meaningless
+        let readable = fs::read_dir(&sub).is_ok();
+        let made = lane_of(&home, &d);
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+        if !readable {
+            let wt = PathBuf::from(&made.worktree);
+            assert!(!wt.join(".claude/skills/s").exists(), "no half of the skill came");
+            assert_eq!((made.config, made.stayed), (0, 1));
+        }
         let _ = fs::remove_dir_all(home);
     }
 
