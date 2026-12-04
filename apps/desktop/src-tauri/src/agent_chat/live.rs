@@ -54,7 +54,10 @@ pub struct ChatSessions {
     live: Mutex<HashMap<u32, ChatLive>>,
     /// The record of each chat a page that loads may take up again, and the page that listens to it (item 213, `adopt.rs`). Only
     /// a chat in `live` whose adapter says which asks it holds is here.
-    pages: Mutex<HashMap<u32, super::adopt::Page>>,
+    pub(super) pages: Mutex<HashMap<u32, super::adopt::Page>>,
+    /// How many page loads have begun ([`ChatSessions::detach_pages`]). A chat that was starting while one began is registered
+    /// detached, since the channel its sink holds is the old page's.
+    pub(super) loads: std::sync::atomic::AtomicU64,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
     pub(super) next: AtomicU32,
@@ -301,22 +304,34 @@ impl ChatSessions {
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let page = super::adopt::Page::new(agent_id, session);
+        let loads = self.loads.load(Ordering::SeqCst);
         let started = self.start_lane_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, session, adopt_only, kept, page.recorder(sink));
-        self.keep_page(started, page)
+        self.keep_page(started, page, loads)
     }
 
     /// [`ChatSessions::start_lane_with`] for a test: a chat of `agent_id` with Settings › Providers' `mine`, recorded as the page's are.
     #[cfg(test)]
     pub(crate) fn start_recorded_mine<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, bound: usize, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
+        self.start_recorded_mine_during(agent_id, cwd, session, mine, bound, sink, || {})
+    }
+
+    /// [`ChatSessions::start_recorded_mine`] with `during` run once the chat has started and before its record is kept: where a page
+    /// load that begins while `chat_start` is still running falls.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_recorded_mine_during<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, bound: usize, sink: F, during: impl FnOnce()) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
         let page = super::adopt::Page::bounded(agent_id, Some(session), bound);
+        let loads = self.loads.load(Ordering::SeqCst);
         let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
-        self.keep_page(started, page)
+        during();
+        self.keep_page(started, page, loads)
     }
 
     /// Keep chat `started`'s record when a page may take it up again: it runs in this process (not in the terminal helper, which
     /// keeps its own) and its adapter says which asks it holds. Any other chat keeps nothing, and its events pass straight through.
-    fn keep_page(&self, started: Result<u32, String>, page: super::adopt::Page) -> Result<u32, String> {
+    fn keep_page(&self, started: Result<u32, String>, page: super::adopt::Page, loads: u64) -> Result<u32, String> {
         let id = match started {
             Ok(id) => id,
             Err(e) => {
@@ -327,7 +342,13 @@ impl ChatSessions {
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
         match adapter {
             Some(a) if a.lock().unwrap().adoptable() && page.session().is_some() => {
-                self.pages.lock().unwrap().insert(id, page);
+                let mut pages = self.pages.lock().unwrap();
+                // a page load that began while the chat was starting found no record to let go of: the chat's sink still holds that
+                // page's channel, so the record is let go of here, under the lock `detach_pages` counts the load under
+                if self.loads.load(Ordering::SeqCst) != loads {
+                    page.detach();
+                }
+                pages.insert(id, page);
             }
             _ => page.pass_through(),
         }
@@ -337,7 +358,9 @@ impl ChatSessions {
     /// Main's page began loading another (`PageLoadEvent::Started`): no chat sends to its channel any more, since a send to a page
     /// that is gone is lost and still answers `Ok`. Each chat goes on, and what it sends is recorded for the page that adopts it.
     pub fn detach_pages(&self) {
-        for page in self.pages.lock().unwrap().values() {
+        let pages = self.pages.lock().unwrap();
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        for page in pages.values() {
             page.detach();
         }
     }
@@ -355,11 +378,13 @@ impl ChatSessions {
     pub fn adopt<F>(&self, id: u32, session: &str, out: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let page = self.pages.lock().unwrap().get(&id).cloned().filter(|p| p.session().as_deref() == Some(session)).ok_or("no such chat to take up")?;
+        // read before the wait for the adapter's lock: a page load that begins during the wait makes this adoption stale
+        let detaches = page.detaches();
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone()).ok_or("no such chat to take up")?;
         let a = adapter.lock().unwrap();
         let pending = a.pending_requests();
         // a chat a page listens to already is refused ([`super::adopt::Page::adopt`]): its asks go to one page only
-        page.adopt(id, &pending, Box::new(out))?;
+        page.adopt(id, &pending, detaches, Box::new(out))?;
         drop(a);
         Ok(id)
     }
@@ -1010,18 +1035,20 @@ impl ChatSessions {
             (s.adapter.clone(), s.stdin.clone(), s.sink.clone())
         };
         let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. });
-        let (step, pending) = {
+        let step = {
             let mut a = adapter.lock().unwrap();
             let step = a.on_input(input)?;
-            (step, answer.then(|| a.pending_requests()))
-        };
-        // an answered ask is no longer one a page that loads must be put (item 213): the record lets its event go
-        if let Some(pending) = pending {
-            let page = self.pages.lock().unwrap().get(&id).cloned();
-            if let Some(p) = page {
-                p.keep_asks(&pending);
+            // an answered ask is no longer one a page that loads must be put (item 213): the record lets its event go. The snapshot
+            // and the pruning are both under the adapter's lock, so an ask that arrives next has its card recorded after the
+            // pruning, and one already held is in the snapshot.
+            if answer {
+                let page = self.pages.lock().unwrap().get(&id).cloned();
+                if let Some(p) = page {
+                    p.keep_asks(&a.pending_requests());
+                }
             }
-        }
+            step
+        };
         write_lines(&stdin, &step.write)?;
         deliver(&sink, step.events);
         Ok(())

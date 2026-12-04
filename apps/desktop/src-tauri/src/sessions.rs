@@ -1054,6 +1054,10 @@ pub struct Sessions {
     daemon: Mutex<Option<crate::term_daemon::client::Backend>>,
     #[cfg(target_os = "macos")]
     remote: Mutex<HashMap<u32, daemon::Remote>>,
+    /// What a terminal the helper keeps owns for as long as the program lives (the MCP file of an added account), by the helper's
+    /// id for it: the helper's terminal outlives a page's sink, and so must the file the program may still read.
+    #[cfg(target_os = "macos")]
+    held: Mutex<HashMap<String, Box<dyn std::any::Any + Send>>>,
     live: Mutex<HashMap<u32, Live>>,
     next: AtomicU32,
     /// A mark of this run of the app, in the names of the terminals it keeps across a page load (`keep.rs`): a name saved by an
@@ -1074,6 +1078,8 @@ impl Default for Sessions {
             daemon: Mutex::new(None),
             #[cfg(target_os = "macos")]
             remote: Mutex::default(),
+            #[cfg(target_os = "macos")]
+            held: Mutex::default(),
             live: Mutex::default(),
             next: AtomicU32::new(0),
             boot: boot_mark(),
@@ -1354,16 +1360,33 @@ impl Sessions {
         if let Some(f) = own_servers.as_mut() {
             f.join(&mut argv, through_cmd);
         }
+        // Shared with the kept terminal, which owns it as long as the session lives: a page load drops the page's sink (this
+        // closure) and must not take the file with it while the program may still read it. Either holder removes it at the exit.
+        let own_servers = Arc::new(Mutex::new(own_servers));
+        let held = own_servers.clone();
         let mut sink = sink;
         let sink = move |ev: Output| {
-            if let (Output::Exit(_), Some(f)) = (&ev, own_servers.as_mut()) {
-                f.remove();
+            if let Output::Exit(_) = &ev {
+                if let Some(mut f) = own_servers.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    f.remove();
+                }
             }
             sink(ev)
         };
         // the person's own arguments, last
         argv.extend(crate::providers::extra_args(agent_id, mine, through_cmd)?);
-        self.spawn_kept(agent_id, command_for(argv, cwd, Some(path_env), &env), cwd, &env, cols, rows, sink)
+        let id = self.spawn_kept(agent_id, command_for(argv, cwd, Some(path_env), &env), cwd, &env, cols, rows, sink)?;
+        let keep = self.live.lock().unwrap().get(&id).and_then(|l| l.keep.clone());
+        if let Some(k) = keep {
+            k.hold(Box::new(held));
+            return Ok(id);
+        }
+        // the helper's terminal: held here until the terminal is closed, as a page load drops its sink as well
+        #[cfg(target_os = "macos")]
+        if let Some(r) = self.remote_session(id) {
+            self.held.lock().unwrap().insert(r.record.id.clone(), Box::new(held));
+        }
+        Ok(id)
     }
 
     /// Only this PTY's run key is read, never a path supplied by the page or the hook payload.
@@ -1504,6 +1527,7 @@ impl Sessions {
         #[cfg(target_os = "macos")]
         if let Some(remote) = remote {
             remote.client.close(&remote.record.id);
+            self.held.lock().unwrap().remove(&remote.record.id);
             return;
         }
         let live = self.live.lock().unwrap().remove(&id);
@@ -2629,8 +2653,16 @@ mod tests {
             names.sort();
             assert_eq!(names, ["db", "local-only"], "{written}");
             assert_eq!(written["mcpServers"]["db"], serde_json::json!({"command": "psql-mcp", "env": {"PGPASSWORD": secret}}));
-            // the session ends: its file goes with it
-            s.close(id);
+            // a page load lets go of the page's sink, not of the session: the program may still read its file (item 214)
+            let named = s.local_name(id);
+            match &named {
+                Some(name) => s.close_local_except(&[name.clone()]),
+                None => s.detach_kept(),
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(file.exists(), "a page load took the file of a session that goes on");
+            // the session ends: its file goes with it (the helper's terminal, let go of by id, ends by an explicit Stop)
+            if named.is_some() { s.close(id) } else { s.close_kept() }
             assert!(wait_for(|| !file.exists()), "{file:?} outlived its session");
 
             // "This computer": no flag, no file

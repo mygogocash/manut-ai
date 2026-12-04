@@ -2692,6 +2692,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         keys.set(s.id, `agent:${s.id}`);
         // a chat taken up from the app's process is the same process too, with its own message ids (item 213)
         if (s.daemonKept || takeUp) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
+        // the new page's counter starts at 0, and the kept process still holds its `local-s<n>` messages: a new id must be none of them,
+        // since the reducer updates every user message with the id an event names
+        for (const m of s.messages ?? []) {
+          const n = /^local-[as](\d+)$/.exec(m.id);
+          if (n) localSeq = Math.max(localSeq, Number(n[1]));
+        }
         // fresh ids: the agent's own message ids start over in its new process
         const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
         if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);

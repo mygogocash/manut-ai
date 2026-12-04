@@ -41,6 +41,9 @@ struct State {
     cols: u16,
     rows: u16,
     started_at_ms: u64,
+    /// What the session owns for as long as it lives and a page load must not drop (the MCP file of an added account, item 261): the
+    /// page's sink used to own it, and a load drops the sink while the program goes on reading it.
+    held: Vec<Box<dyn std::any::Any + Send>>,
 }
 
 /// What an adoption answers with besides the sink: the terminal's screen and how it stands.
@@ -62,7 +65,12 @@ fn now_ms() -> u64 {
 impl Keep {
     pub(crate) fn new(page: Box<dyn FnMut(Output) + Send>, cols: u16, rows: u16) -> Arc<Keep> {
         let ring = TerminalRing::new(HISTORY).expect("the terminal history is within its own bound");
-        Arc::new(Keep { state: Mutex::new(State { ring, page: Some(page), ended: None, cols, rows, started_at_ms: now_ms() }) })
+        Arc::new(Keep { state: Mutex::new(State { ring, page: Some(page), ended: None, cols, rows, started_at_ms: now_ms(), held: Vec::new() }) })
+    }
+
+    /// Own `guard` until this terminal is dropped (its session ended), whatever page comes and goes.
+    pub(crate) fn hold(&self, guard: Box<dyn std::any::Any + Send>) {
+        self.state.lock().unwrap().held.push(guard);
     }
 
     /// One message of the program's output, or its end. It goes into the ring first and then to the page that listens. With
