@@ -19,7 +19,7 @@ const SOURCES = import.meta.glob("../src/*.ts", { query: "?raw", import: "defaul
 /** The prose in a source file: its string and template literals with a space in them, comments removed first. */
 function prose(source: string): string[] {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
-  const literals = code.match(/"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g) ?? [];
+  const literals = code.match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g) ?? [];
   // A template's `${...}` holds code, not words, so it is taken out before the words are read.
   return literals.map((l) => l.slice(1, -1).replace(/\$\{[^}]*\}/g, "")).filter((text) => /\s/.test(text));
 }
@@ -30,6 +30,8 @@ describe("no sentence the API can show says shop", () => {
     for (const s of ["Shopee Seller Centre", "a workshop", "shop_unavailable", "GET /v1/admin/pilot/shops"]) {
       expect(SHOP.test(prose(`const x = "${s} and more";`).join(" ").replace(INTERNAL, "")), s).toBe(false);
     }
+    // Single-quoted text is prose too, so a label written that way cannot slip past.
+    expect(prose("const label = 'Your shop here';")).toEqual(["Your shop here"]);
   });
 
   it("reads every source file, so a new one is covered too", () => {

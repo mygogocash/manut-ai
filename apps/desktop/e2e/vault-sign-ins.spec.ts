@@ -205,7 +205,7 @@ test("removes a sign-in only once its question is answered: the site and the acc
   const carrier = row(page, "Accounting portal");
   await carrier.getByTestId("signin-remove").click();
   await expect(carrier.getByTestId("signin-remove-question")).toHaveText(
-    "Remove the sign-in to Accounting portal as baanmali? Your team can no longer sign in there. This cannot be undone: to use it again, add it again with its password.",
+    "Remove the sign-in to Accounting portal as northlight? Your team can no longer sign in there. This cannot be undone: to use it again, add it again with its password.",
   );
   // The safe answer holds the focus, and nothing else can be asked meanwhile.
   await expect(carrier.getByTestId("signin-remove-keep")).toBeFocused();

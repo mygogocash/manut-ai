@@ -1401,7 +1401,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         void actions
           .teamState()
           .then(async (team) => {
-            for (const m of chosen) if (team.templates?.includes(m)) await actions.teamAdd(m);
+            // Each addition stands alone: one refused member must not stop the others, and the one refused stays on
+            // the Team page to add by hand.
+            for (const m of chosen) {
+              if (!team.templates?.includes(m)) continue;
+              try {
+                await actions.teamAdd(m);
+              } catch {
+                // left for the Team page
+              }
+            }
           })
           .catch(() => {});
       }
