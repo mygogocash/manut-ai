@@ -1174,6 +1174,15 @@ async fn pulls_view(boards: State<'_, Arc<pulls::Boards>>, source: String, repo:
     tauri::async_runtime::spawn_blocking(move || b.detail(src, &repo, number)).await.map_err(|e| e.to_string())?
 }
 
+/// Pull requests (item 251g): what the host says of one request by number, as it says it: its state, head commit, update time,
+/// mergeability, review decision and checks, each unknown when the answer lacks it (pulls.rs). Only reads, and never of the list.
+#[tauri::command]
+async fn pulls_ready(boards: State<'_, Arc<pulls::Boards>>, source: String, repo: String, number: u64) -> Result<pulls::Ready, String> {
+    let src = tasks::Source::parse(&source)?;
+    let b = Arc::clone(&boards);
+    tauri::async_runtime::spawn_blocking(move || b.ready(src, &repo, number)).await.map_err(|e| e.to_string())?
+}
+
 /// Item 151 reads a GitHub diff or review query only. The typed number never becomes CLI text unchecked.
 #[tauri::command]
 async fn pulls_diff(request: pull_review::Request) -> Result<pull_review::Diff, String> {
@@ -2787,6 +2796,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         tasks_remote,
         pulls_board,
         pulls_view,
+        pulls_ready,
         pulls_diff,
         pulls_comments,
         pull_stack_read,

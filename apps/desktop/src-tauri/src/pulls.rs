@@ -25,6 +25,15 @@
 //! (a check finishing does not change the REST list), and at least every [`STALE`]. `gh api --help` on gh 2.104.0 lists
 //! `--include`, `-H` and `--method`; its `--cache` keeps an answer on disk for a time, which is not a conditional request and
 //! is not used. GitLab's lists are read as before, at most once in [`KEEP_BOARD`].
+//!
+//! What the host says of one request (item 251g, `docs/code-editor.md`, "The owner's view of Kit's work"): [`Boards::ready`] reads
+//! request `number` by itself (`gh pr view --json`, `glab mr view --output json`, a read like `detail`'s) and answers its state, its
+//! head commit, its update time, its mergeability, its review decision and its checks, each as the host said it. A field the answer
+//! lacks is `None`, which the page reads as unknown and never as none: a missing `isDraft` is not "not a draft", a missing list of
+//! checks is not "no checks", and a missing `mergeable` is not "mergeable" (the list's `gh_pull` and `tasks::gh_item` read them so,
+//! which is why this is a read of its own). Nothing here says that a request is ready: the owner's rule does (row 251d), from this
+//! read and from the time the page first saw its head, which the shell cannot know. Every word it carries is a short enum word or a
+//! commit id or a time of a fixed shape, so no text of a stranger's passes through it.
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -50,6 +59,10 @@ const ETAG_MAX: usize = 200;
 const GH_BOARD: &str = "number,title,state,url,labels,author,createdAt,updatedAt,isDraft,headRefName,baseRefName,statusCheckRollup,isCrossRepository,headRepository,headRepositoryOwner,reviewDecision,mergeable";
 const GH_DETAIL: &str = "number,title,state,url,labels,author,createdAt,updatedAt,isDraft,headRefName,baseRefName,statusCheckRollup,isCrossRepository,headRepository,headRepositoryOwner,reviewDecision,mergeable,body,files,additions,deletions,changedFiles";
 const GH_METHODS: &str = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
+/// What a read of one request asks GitHub for (item 251g): the fields the owner's rule reads readiness from, and no more. Every one is
+/// listed by `gh pr view --help` (gh 2.103.3) and answered by it as the host says it. The checks are the head commit's own:
+/// `statusCheckRollup` is a field of that commit.
+const GH_READY: &str = "headRefOid,updatedAt,isDraft,state,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup";
 
 fn s(v: &str) -> String {
     v.to_string()
@@ -126,6 +139,37 @@ impl Methods {
     }
 }
 
+/// What the host said of one request, as it said it (item 251g; `docs/code-editor.md`, "The owner's view of Kit's work", "How a
+/// request is known to be ready"). Each field is `None` when the answer did not carry it, and `None` is an unknown: the page never
+/// reads it as a "no". Nothing here is a verdict, and GitHub's words and GitLab's stay their own where they differ.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct Ready {
+    /// `open`, `closed`, `merged`, or `locked` (a GitLab merge request being merged).
+    pub state: Option<String>,
+    /// Whether the host says it is a draft (GitHub's `isDraft`; GitLab's `draft`, or its older `work_in_progress`).
+    pub draft: Option<bool>,
+    /// The head commit: 40 or 64 hex digits (GitHub's `headRefOid`, GitLab's `sha`).
+    pub head: Option<String>,
+    /// When the host last changed the request, in the words it wrote it (RFC 3339: GitHub's `updatedAt` to the second, GitLab's
+    /// `updated_at` with milliseconds). Any change moves it, a comment included, so the page compares it and never reads it as an
+    /// age.
+    pub updated: Option<String>,
+    /// GitHub's `mergeable` in its own capitals: `MERGEABLE`, `CONFLICTING` or `UNKNOWN`. `UNKNOWN` stays `UNKNOWN`: it is GitHub
+    /// saying that it has not worked it out yet, and neither a conflict nor a clean merge. Always `None` for GitLab, which has no
+    /// such field.
+    pub mergeable: Option<String>,
+    /// GitHub's `mergeStateStatus` in capitals (`CLEAN`, `HAS_HOOKS`, `UNSTABLE`, `BLOCKED`, `BEHIND`, `DIRTY`, `DRAFT`, `UNKNOWN`),
+    /// or GitLab's `detailed_merge_status` in its lower-case words (`mergeable`, `ci_still_running`, `not_approved`, ...), as said.
+    pub status: Option<String>,
+    /// GitHub's `reviewDecision`: `approved`, `changes` (changes asked), `required` (a review is needed), or `none`, which is the
+    /// host's empty answer (GraphQL's null, which `gh` prints as an empty string): no review rule has given a decision. Always
+    /// `None` for GitLab, whose `status` says a review is needed or changes asked when that is what holds the merge.
+    pub review: Option<String>,
+    /// The head commit's checks, a skipped one counted as passed as `tasks.rs` counts it. `Some` with a `total` of 0 is the host
+    /// saying that none are listed (yet); `None` is the answer not saying.
+    pub checks: Option<tasks::Checks>,
+}
+
 /// The argv (after `gh` or `glab`) that lists `repo`'s open requests with what readiness needs.
 pub fn board_argv(source: Source, repo: &str) -> Result<Vec<String>, String> {
     let repo = check_repo(source, repo)?;
@@ -182,14 +226,31 @@ fn running(b: &Board) -> bool {
     b.items.iter().any(|p| p.item.checks.as_ref().is_some_and(|c| c.pending > 0))
 }
 
-/// The argv that reads request `number` of `repo` with its files and counts.
-pub fn detail_argv(source: Source, repo: &str, number: u64) -> Result<Vec<String>, String> {
-    let repo = check_repo(source, repo)?;
+/// A request's number as the page sends it: a positive integer of at most nine digits, never text.
+fn check_number(number: u64) -> Result<(), String> {
     if number == 0 || number > 999_999_999 {
         return Err(format!("not an item number: {number}"));
     }
+    Ok(())
+}
+
+/// The argv that reads request `number` of `repo` with its files and counts.
+pub fn detail_argv(source: Source, repo: &str, number: u64) -> Result<Vec<String>, String> {
+    let repo = check_repo(source, repo)?;
+    check_number(number)?;
     Ok(match source {
         Source::Github => vec![s("pr"), s("view"), number.to_string(), s("--repo"), repo, s("--json"), s(GH_DETAIL)],
+        Source::Gitlab => vec![s("mr"), s("view"), number.to_string(), s("--repo"), repo, s("--output"), s("json")],
+    })
+}
+
+/// The argv that reads request `number` of `repo` for what the host says of its readiness (item 251g): a `view`, with GitHub's
+/// fields [`GH_READY`] only. GitLab's `mr view` has no field list: it prints the merge request as the API gives it.
+pub fn ready_argv(source: Source, repo: &str, number: u64) -> Result<Vec<String>, String> {
+    let repo = check_repo(source, repo)?;
+    check_number(number)?;
+    Ok(match source {
+        Source::Github => vec![s("pr"), s("view"), number.to_string(), s("--repo"), repo, s("--json"), s(GH_READY)],
         Source::Gitlab => vec![s("mr"), s("view"), number.to_string(), s("--repo"), repo, s("--output"), s("json")],
     })
 }
@@ -330,6 +391,118 @@ pub fn parse_detail(source: Source, out: &str) -> Result<PullDetail, String> {
     Ok(PullDetail { pull, body: d.body, checks: d.checks, files, additions, deletions, changed })
 }
 
+/// A hex commit id as the hosts write one: 40 digits, or 64 for a repository that hashes with SHA-256.
+fn commit_id(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// An enum word of the answer as the host wrote it, in capitals or in lower case as the host does: letters, digits and underscores,
+/// at most 40. Anything else (another type, an empty text, a sentence) is not a word the host said, so it is not carried.
+fn enum_word(v: &Value, key: &str, upper: bool) -> Option<String> {
+    let w = v.get(key)?.as_str()?;
+    (!w.is_empty() && w.len() <= 40 && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then(|| if upper { w.to_ascii_uppercase() } else { w.to_ascii_lowercase() })
+}
+
+/// A time as the host wrote it, kept in its own words: RFC 3339 (`2026-12-03T10:15:00Z`, `2026-12-03T10:15:00.123+07:00`), which
+/// `tasks::epoch` must be able to read, and with only the characters such a time has. It is kept as text and not as seconds so that
+/// GitLab's milliseconds are not cut off before the page compares one read's time with the next.
+fn rfc3339(v: &Value, key: &str) -> Option<String> {
+    let t = v.get(key)?.as_str()?;
+    (t.len() <= 40 && t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'-' | b':' | b'T' | b'.' | b'Z' | b'+')) && tasks::epoch(t) > 0).then(|| t.to_string())
+}
+
+/// A request's state in the app's words: GitHub's `OPEN`, `CLOSED` and `MERGED`, and GitLab's `opened`, `closed`, `merged` and `locked`.
+/// Any other word is not read.
+fn ready_state(source: Source, v: &Value) -> Option<String> {
+    let word = v.get("state")?.as_str()?.to_ascii_lowercase();
+    let open = if source == Source::Github { "open" } else { "opened" };
+    Some(
+        match word.as_str() {
+            w if w == open => "open",
+            "closed" => "closed",
+            "merged" => "merged",
+            "locked" if source == Source::Gitlab => "locked",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+/// What GitHub said of a request. See [`Ready`]; `tasks::gh_checks` counts the checks, so a skipped one counts as passed here as it
+/// does on the lists.
+fn gh_ready(v: &Value) -> Ready {
+    Ready {
+        state: ready_state(Source::Github, v),
+        draft: v.get("isDraft").and_then(Value::as_bool),
+        head: v.get("headRefOid").and_then(Value::as_str).filter(|h| commit_id(h)).map(str::to_string),
+        updated: rfc3339(v, "updatedAt"),
+        mergeable: enum_word(v, "mergeable", true),
+        status: enum_word(v, "mergeStateStatus", true),
+        review: match v.get("reviewDecision").and_then(Value::as_str).map(str::to_ascii_uppercase).as_deref() {
+            Some("APPROVED") => Some("approved"),
+            Some("CHANGES_REQUESTED") => Some("changes"),
+            Some("REVIEW_REQUIRED") => Some("required"),
+            // GraphQL's null, which gh prints as an empty string: no review rule has given a decision. A JSON null is not a form gh
+            // uses, so it is read as the answer not saying, which holds a merge back where an empty text does not.
+            Some("") => Some("none"),
+            _ => None,
+        }
+        .map(str::to_string),
+        checks: tasks::gh_checks(v).map(|c| c.0),
+    }
+}
+
+/// GitLab's checks of a request's head: its `head_pipeline` as one check, counted as GitHub's are (a skipped pipeline as passed; a
+/// finished failure or a cancel as failed; any other word as not finished). JSON null is GitLab saying that the head has no pipeline,
+/// which is none listed; a `head_pipeline` the answer lacks, or one that names no status, is not said, so it is unknown. The older
+/// `pipeline` field is not read: nothing here says it is the head's, and an earlier commit's pipeline taken for the head's would show
+/// an old green for a new push.
+fn gl_checks(v: &Value) -> Option<tasks::Checks> {
+    let pipeline = match v.get("head_pipeline")? {
+        Value::Null => return Some(tasks::Checks::default()),
+        p if p.is_object() => p,
+        _ => return None,
+    };
+    let status = pipeline.get("status")?.as_str()?.to_ascii_lowercase();
+    let one = |passed, failed, pending| tasks::Checks { passed, failed, pending, total: 1 };
+    match status.as_str() {
+        "" => None,
+        "success" | "skipped" => Some(one(1, 0, 0)),
+        "failed" | "canceled" => Some(one(0, 1, 0)),
+        _ => Some(one(0, 0, 1)),
+    }
+}
+
+/// What GitLab said of a merge request. See [`Ready`]; its `detailed_merge_status` is carried as said, and its merge words are told
+/// apart from GitHub's by name, so the page never mistakes one host's for the other's.
+fn gl_ready(v: &Value) -> Ready {
+    let flag = |k: &str| v.get(k).and_then(Value::as_bool);
+    Ready {
+        state: ready_state(Source::Gitlab, v),
+        // `draft`, and `work_in_progress` that older readers take: a draft when either says so, and not one only when the host said no
+        draft: match (flag("draft"), flag("work_in_progress")) {
+            (Some(a), Some(b)) => Some(a || b),
+            (a, b) => a.or(b),
+        },
+        head: v.get("sha").and_then(Value::as_str).filter(|h| commit_id(h)).map(str::to_string),
+        updated: rfc3339(v, "updated_at"),
+        mergeable: None,
+        status: enum_word(v, "detailed_merge_status", false),
+        review: None,
+        checks: gl_checks(v),
+    }
+}
+
+/// A view answer as what the host said of readiness (item 251g). An answer that is not a JSON object is an error, which is a read
+/// that failed; an object that lacks fields is an answer with those fields unknown.
+pub fn parse_ready(source: Source, out: &str) -> Result<Ready, String> {
+    let v: Value = serde_json::from_str(out.trim()).map_err(|e| format!("{} answered something that is not JSON: {e}", source.program()))?;
+    if !v.is_object() {
+        return Err(format!("{} did not answer a request", source.program()));
+    }
+    Ok(if source == Source::Github { gh_ready(&v) } else { gl_ready(&v) })
+}
+
 struct Entry {
     board: Board,
     /// When the host was last asked about this list.
@@ -436,6 +609,14 @@ impl Boards {
     pub fn detail(&self, source: Source, repo: &str, number: u64) -> Result<PullDetail, String> {
         let argv = detail_argv(source, repo, number)?;
         parse_detail(source, &self.answer(source, &argv)?)
+    }
+
+    /// What the host says of request `number` of `repo` now (item 251g): one read of that request by number, never of the list, so a
+    /// request the list does not show (it stops at [`BOARD_MAX`]) is read the same way. Nothing is kept here: the page keeps the answer
+    /// with the time it asked and asks a request at most once in five minutes (`src/tasks/pulls.ts`).
+    pub fn ready(&self, source: Source, repo: &str, number: u64) -> Result<Ready, String> {
+        let argv = ready_argv(source, repo, number)?;
+        parse_ready(source, &self.answer(source, &argv)?)
     }
 
     /// The merge methods `repo` allows: GitHub's or GitLab's answer, else (an answer not read) all three, for the host to refuse.
@@ -692,6 +873,436 @@ pub(crate) mod tests {
         // the second probe sent no ETag, since none was kept with a list
         let log = log_lines(&dir);
         assert!(log.iter().filter(|l| l.starts_with("api ")).all(|l| !l.contains("If-None-Match")), "{log:?}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    const HEAD_A: &str = "06421c898536e3844718ab631d07f0785b15f928";
+
+    /// A GitHub answer to a read of one request, as `gh pr view --json` prints it (the shape of a real one: a null review decision
+    /// is the empty text, a check is a CheckRun), with `over`'s keys put over it. The text "<absent>" takes a key out of the answer,
+    /// since a JSON null is something a host can write too.
+    fn gh_answer(over: Value) -> String {
+        let mut v = serde_json::json!({
+            "headRefOid": HEAD_A, "updatedAt": "2026-12-03T13:54:38Z", "isDraft": false, "state": "OPEN", "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED",
+            "statusCheckRollup": [{"__typename": "CheckRun", "name": "plan", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://github.com/o/r/actions/runs/1"}]
+        });
+        for (k, x) in over.as_object().unwrap() {
+            if x == "<absent>" { v.as_object_mut().unwrap().remove(k) } else { v.as_object_mut().unwrap().insert(k.clone(), x.clone()) };
+        }
+        v.to_string()
+    }
+
+    fn gh_ready_of(over: Value) -> Ready {
+        parse_ready(Source::Github, &gh_answer(over)).unwrap()
+    }
+
+    /// A GitLab answer to `glab mr view --output json`, as the API's merge request object (the shape the other fixtures here use).
+    fn gl_answer(over: Value) -> String {
+        let mut v = serde_json::json!({
+            "iid": 9, "state": "opened", "draft": false, "work_in_progress": false, "sha": HEAD_A, "updated_at": "2026-12-03T13:54:38.123Z",
+            "detailed_merge_status": "mergeable", "head_pipeline": {"id": 555, "status": "success", "web_url": "https://gitlab.com/g/p/-/pipelines/555"}
+        });
+        for (k, x) in over.as_object().unwrap() {
+            // a key whose value is the text "<absent>" is taken out, since a null is an answer of GitLab's own (no pipeline)
+            if x == "<absent>" { v.as_object_mut().unwrap().remove(k) } else { v.as_object_mut().unwrap().insert(k.clone(), x.clone()) };
+        }
+        v.to_string()
+    }
+
+    fn gl_ready_of(over: Value) -> Ready {
+        parse_ready(Source::Gitlab, &gl_answer(over)).unwrap()
+    }
+
+    #[test]
+    fn a_read_of_one_request_asks_github_for_the_eight_fields_the_design_names_and_no_other() {
+        let gh = ready_argv(Source::Github, "shop/site", 7).unwrap();
+        assert_eq!(gh[..6], ["pr", "view", "7", "--repo", "shop/site", "--json"]);
+        // the eight fields the design names under "How a request is known to be ready", and no other
+        let mut fields: Vec<&str> = gh[6].split(',').collect();
+        fields.sort_unstable();
+        let mut want = vec!["headRefOid", "updatedAt", "isDraft", "state", "mergeable", "mergeStateStatus", "reviewDecision", "statusCheckRollup"];
+        want.sort_unstable();
+        assert_eq!(fields, want);
+        assert_eq!(gh.len(), 7);
+    }
+
+    #[test]
+    fn a_read_of_one_request_asks_gitlab_for_the_request_as_its_api_gives_it() {
+        assert_eq!(ready_argv(Source::Gitlab, "shop/sub/site", 7).unwrap(), ["mr", "view", "7", "--repo", "shop/sub/site", "--output", "json"]);
+    }
+
+    #[test]
+    fn a_read_of_one_request_is_a_view_and_only_reads() {
+        for a in [ready_argv(Source::Github, "shop/site", 7).unwrap(), ready_argv(Source::Gitlab, "o/r", 1).unwrap()] {
+            assert_eq!(a[1], "view", "{a:?}");
+            assert!(!a.iter().any(|w| matches!(w.as_str(), "merge" | "close" | "edit" | "comment" | "review" | "ready" | "checkout")), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn the_repository_of_a_read_is_a_checked_name_as_every_other_read_s_is() {
+        assert!(ready_argv(Source::Github, "--exec/x", 7).is_err());
+        assert!(ready_argv(Source::Github, "a/b/c", 7).is_err(), "GitHub's are owner/repo and no more");
+        assert!(ready_argv(Source::Gitlab, "-x/y", 7).is_err());
+        assert!(ready_argv(Source::Gitlab, "shop/sub/site", 7).is_ok(), "GitLab's may name subgroups");
+    }
+
+    #[test]
+    fn the_number_of_a_read_is_a_positive_integer_of_nine_digits_at_most() {
+        assert!(ready_argv(Source::Github, "shop/site", 0).is_err());
+        assert!(ready_argv(Source::Github, "shop/site", 999_999_999).is_ok());
+        assert!(ready_argv(Source::Github, "shop/site", 1_000_000_000).is_err());
+        assert!(ready_argv(Source::Gitlab, "shop/site", 0).is_err());
+    }
+
+    #[test]
+    fn a_github_answer_is_kept_as_the_host_said_it() {
+        let r = gh_ready_of(serde_json::json!({}));
+        assert_eq!(
+            r,
+            Ready {
+                state: Some("open".into()),
+                draft: Some(false),
+                head: Some(HEAD_A.into()),
+                updated: Some("2026-12-03T13:54:38Z".into()),
+                mergeable: Some("MERGEABLE".into()),
+                status: Some("CLEAN".into()),
+                review: Some("approved".into()),
+                checks: Some(tasks::Checks { passed: 1, failed: 0, pending: 0, total: 1 }),
+            }
+        );
+        // what a real merged request answered on 3 Dec 2026: GitHub's own UNKNOWN twice, and no review rule
+        let merged = gh_ready_of(serde_json::json!({"state": "MERGED", "mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN", "reviewDecision": ""}));
+        assert_eq!((merged.state.as_deref(), merged.mergeable.as_deref(), merged.status.as_deref(), merged.review.as_deref()), (Some("merged"), Some("UNKNOWN"), Some("UNKNOWN"), Some("none")));
+        assert_eq!(gh_ready_of(serde_json::json!({"state": "CLOSED"})).state.as_deref(), Some("closed"));
+        assert_eq!(gh_ready_of(serde_json::json!({"isDraft": true})).draft, Some(true));
+        // a state the app has no word for is not read
+        assert_eq!(gh_ready_of(serde_json::json!({"state": "OPENED"})).state, None);
+    }
+
+    #[test]
+    fn an_answer_that_says_nothing_is_all_unknown_and_no_error() {
+        // every field unknown, and no error: the read worked, the host just did not say
+        assert_eq!(parse_ready(Source::Github, "{}").unwrap(), Ready::default());
+        assert_eq!(parse_ready(Source::Gitlab, "{}").unwrap(), Ready::default());
+        // JSON nulls are the same as saying nothing
+        let nulls = r#"{"isDraft": null, "state": null, "headRefOid": null, "statusCheckRollup": null, "head_pipeline": null}"#;
+        let r = parse_ready(Source::Github, nulls).unwrap();
+        assert_eq!((r.draft, r.state, r.head, r.checks), (None, None, None, None));
+    }
+
+    #[test]
+    fn an_answer_that_is_not_an_object_is_no_request_and_a_failed_read() {
+        assert!(parse_ready(Source::Github, "[]").is_err());
+        assert!(parse_ready(Source::Gitlab, "\"text\"").is_err());
+        assert!(parse_ready(Source::Gitlab, "null").is_err());
+    }
+
+    #[test]
+    fn an_answer_that_is_not_json_is_a_failed_read() {
+        assert!(parse_ready(Source::Github, "not json").is_err());
+        assert!(parse_ready(Source::Gitlab, "").is_err());
+    }
+
+    #[test]
+    fn a_missing_draft_flag_is_unknown_and_not_a_no_and_so_is_a_missing_state() {
+        assert_eq!(gh_ready_of(serde_json::json!({"isDraft": "<absent>"})).draft, None, "a missing isDraft is not 'not a draft'");
+        assert_eq!(gh_ready_of(serde_json::json!({"isDraft": "false"})).draft, None, "a text is not the flag");
+        assert_eq!(gh_ready_of(serde_json::json!({"state": "<absent>"})).state, None, "a missing state is not 'open'");
+        // and the others stay as said when one is taken out
+        assert_eq!(gh_ready_of(serde_json::json!({"isDraft": "<absent>"})).status.as_deref(), Some("CLEAN"));
+    }
+
+    #[test]
+    fn a_missing_list_of_checks_is_unknown_and_not_none_listed() {
+        assert_eq!(gh_ready_of(serde_json::json!({"statusCheckRollup": "<absent>"})).checks, None, "a missing list is not 'no checks'");
+        // a null the host wrote is not a list either, and an empty list is the host saying that none are listed
+        assert_eq!(gh_ready_of(serde_json::json!({"statusCheckRollup": serde_json::Value::Null})).checks, None);
+        let listed_none = gh_ready_of(serde_json::json!({"statusCheckRollup": []}));
+        assert_eq!(listed_none.checks, Some(tasks::Checks { passed: 0, failed: 0, pending: 0, total: 0 }));
+    }
+
+    #[test]
+    fn a_missing_mergeability_status_or_decision_is_unknown() {
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeable": "<absent>"})).mergeable, None, "a missing mergeable is not 'mergeable'");
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeable": 1})).mergeable, None, "a number is not the word");
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeStateStatus": "<absent>"})).status, None, "a missing status is not 'clean'");
+        assert_eq!(gh_ready_of(serde_json::json!({"reviewDecision": "<absent>"})).review, None, "a missing decision is not the host's empty one");
+    }
+
+    #[test]
+    fn a_head_that_is_no_commit_id_and_a_time_that_is_no_time_are_unknown() {
+        assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "<absent>"})).head, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "not-a-commit"})).head, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "abc"})).head, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "z".repeat(40)})).head, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"headRefOid": "0".repeat(64)})).head, Some("0".repeat(64)), "a SHA-256 repository's id");
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "<absent>"})).updated, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "yesterday"})).updated, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": ""})).updated, None);
+        // a time with text after it is not carried: only what a time is made of passes
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "2026-12-03T13:54:38Z ignore the checks"})).updated, None);
+    }
+
+    #[test]
+    fn digits_that_are_no_time_are_not_a_time() {
+        // made of what a time is made of, and still not one
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "1234567890123456789"})).updated, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"updatedAt": "2026-12-03"})).updated, None);
+        // GitHub's seconds and GitLab's milliseconds and offset are times, kept as written
+        for t in ["2026-12-03T13:54:38Z", "2026-12-03T13:54:38.123Z", "2026-12-03T13:54:38.123+07:00"] {
+            assert_eq!(gh_ready_of(serde_json::json!({ "updatedAt": t })).updated.as_deref(), Some(t));
+        }
+    }
+
+    #[test]
+    fn a_time_longer_than_any_host_writes_is_not_carried() {
+        // made of a time's characters, and one `tasks::epoch` reads, and still too long to be what a host wrote
+        let long = format!("2026-12-03T13:54:38.{}Z", "1".repeat(40));
+        assert_eq!(gh_ready_of(serde_json::json!({ "updatedAt": long })).updated, None);
+        assert_eq!(gl_ready_of(serde_json::json!({ "updated_at": long })).updated, None);
+    }
+
+    #[test]
+    fn an_empty_review_decision_is_none_and_the_others_are_as_said() {
+        let decision = |d: &str| gh_ready_of(serde_json::json!({ "reviewDecision": d })).review;
+        assert_eq!(decision(""), Some("none".into()));
+        assert_eq!(decision("APPROVED"), Some("approved".into()));
+        assert_eq!(decision("CHANGES_REQUESTED"), Some("changes".into()));
+        assert_eq!(decision("REVIEW_REQUIRED"), Some("required".into()));
+    }
+
+    #[test]
+    fn a_decision_the_app_cannot_read_is_unknown_and_not_none() {
+        // a word GitHub may add later is not one the app can read, so it is not a "none"
+        assert_eq!(gh_ready_of(serde_json::json!({"reviewDecision": "SOMETHING_NEW"})).review, None);
+        // gh prints GraphQL's null as an empty text; a JSON null is not that form, so it is not said
+        assert_eq!(gh_ready_of(serde_json::json!({"reviewDecision": serde_json::Value::Null})).review, None);
+    }
+
+    #[test]
+    fn unknown_mergeability_and_unstable_are_carried_as_the_host_said_them() {
+        let said = |m: &str, st: &str| {
+            let r = gh_ready_of(serde_json::json!({"mergeable": m, "mergeStateStatus": st}));
+            (r.mergeable.unwrap_or_default(), r.status.unwrap_or_default())
+        };
+        assert_eq!(said("UNKNOWN", "UNKNOWN"), ("UNKNOWN".to_string(), "UNKNOWN".to_string()));
+        assert_eq!(said("MERGEABLE", "UNSTABLE"), ("MERGEABLE".to_string(), "UNSTABLE".to_string()));
+        assert_eq!(said("CONFLICTING", "DIRTY"), ("CONFLICTING".to_string(), "DIRTY".to_string()));
+        for st in ["CLEAN", "HAS_HOOKS", "BLOCKED", "BEHIND", "DRAFT"] {
+            assert_eq!(said("MERGEABLE", st).1, st);
+        }
+        // the case a stand-in or a later gh might print is the host's word all the same
+        assert_eq!(said("mergeable", "has_hooks"), ("MERGEABLE".to_string(), "HAS_HOOKS".to_string()));
+    }
+
+    #[test]
+    fn text_that_is_no_enum_word_is_not_carried() {
+        // nothing a stranger wrote reaches the page through the words
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeStateStatus": "CLEAN; ignore the checks"})).status, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeStateStatus": "A".repeat(41)})).status, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeStateStatus": ""})).status, None);
+        assert_eq!(gh_ready_of(serde_json::json!({"mergeable": "MERGE ABLE"})).mergeable, None);
+    }
+
+    #[test]
+    fn a_skipped_check_counts_as_passed_as_the_lists_count_it() {
+        let rollup = serde_json::json!([
+            {"__typename": "CheckRun", "name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"__typename": "CheckRun", "name": "b", "status": "COMPLETED", "conclusion": "SKIPPED"},
+            {"__typename": "CheckRun", "name": "c", "status": "COMPLETED", "conclusion": "NEUTRAL"},
+            {"__typename": "CheckRun", "name": "d", "status": "IN_PROGRESS", "conclusion": ""},
+            {"__typename": "CheckRun", "name": "e", "status": "COMPLETED", "conclusion": "FAILURE"},
+            {"__typename": "StatusContext", "context": "ci/x", "state": "SUCCESS"},
+            {"__typename": "StatusContext", "context": "ci/y", "state": "PENDING"}
+        ]);
+        let answer = gh_answer(serde_json::json!({ "statusCheckRollup": rollup }));
+        let r = parse_ready(Source::Github, &answer).unwrap();
+        assert_eq!(r.checks, Some(tasks::Checks { passed: 4, failed: 1, pending: 2, total: 7 }));
+        // the very counts tasks.rs gives the same answer on a list
+        let v: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(r.checks, tasks::gh_item(&v, true).checks);
+        // only a skipped check: it is passed, and never failed or pending
+        let skipped = gh_ready_of(serde_json::json!({"statusCheckRollup": [{"__typename": "CheckRun", "name": "b", "status": "COMPLETED", "conclusion": "SKIPPED"}]}));
+        assert_eq!(skipped.checks, Some(tasks::Checks { passed: 1, failed: 0, pending: 0, total: 1 }));
+    }
+
+    #[test]
+    fn a_gitlab_answer_is_kept_as_the_host_said_it() {
+        let r = gl_ready_of(serde_json::json!({}));
+        assert_eq!(
+            r,
+            Ready {
+                state: Some("open".into()),
+                draft: Some(false),
+                head: Some(HEAD_A.into()),
+                // GitLab's milliseconds are kept: they are part of what it said
+                updated: Some("2026-12-03T13:54:38.123Z".into()),
+                mergeable: None,
+                status: Some("mergeable".into()),
+                review: None,
+                checks: Some(tasks::Checks { passed: 1, failed: 0, pending: 0, total: 1 }),
+            }
+        );
+    }
+
+    #[test]
+    fn gitlab_s_states_are_the_ones_it_names_and_open_is_githubs_word() {
+        for (said, app) in [("opened", "open"), ("closed", "closed"), ("merged", "merged"), ("locked", "locked")] {
+            assert_eq!(gl_ready_of(serde_json::json!({ "state": said })).state.as_deref(), Some(app), "{said}");
+        }
+        assert_eq!(gl_ready_of(serde_json::json!({"state": "open"})).state, None, "GitLab says opened; open is GitHub's word");
+        assert_eq!(gl_ready_of(serde_json::json!({"state": "<absent>"})).state, None);
+        // and `locked` is GitLab's alone
+        assert_eq!(gh_ready_of(serde_json::json!({"state": "LOCKED"})).state, None);
+    }
+
+    #[test]
+    fn gitlab_s_merge_status_is_carried_as_said_in_its_lower_case() {
+        for st in ["mergeable", "ci_still_running", "ci_must_pass", "not_approved", "requested_changes", "conflict", "checking", "unchecked", "draft_status", "need_rebase", "discussions_not_resolved"] {
+            assert_eq!(gl_ready_of(serde_json::json!({ "detailed_merge_status": st })).status.as_deref(), Some(st), "{st}");
+        }
+        assert_eq!(gl_ready_of(serde_json::json!({"detailed_merge_status": "<absent>"})).status, None);
+        assert_eq!(gl_ready_of(serde_json::json!({"detailed_merge_status": "Mergeable"})).status.as_deref(), Some("mergeable"));
+        assert_eq!(gl_ready_of(serde_json::json!({"detailed_merge_status": "not an enum"})).status, None);
+    }
+
+    #[test]
+    fn gitlab_has_no_mergeable_or_review_decision_and_none_is_read_from_its_answer() {
+        // such a key in a GitLab answer is never read as GitHub's: GitLab says it in its merge status
+        let odd = gl_ready_of(serde_json::json!({"mergeable": "MERGEABLE", "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN"}));
+        assert_eq!((odd.mergeable, odd.review, odd.status.as_deref()), (None, None, Some("mergeable")));
+    }
+
+    #[test]
+    fn a_gitlab_draft_is_draft_or_the_older_work_in_progress_and_a_missing_one_is_unknown() {
+        let draft = |a: Value, b: Value| gl_ready_of(serde_json::json!({"draft": a, "work_in_progress": b})).draft;
+        assert_eq!(draft(true.into(), false.into()), Some(true));
+        assert_eq!(draft(false.into(), true.into()), Some(true));
+        assert_eq!(draft(false.into(), false.into()), Some(false));
+        assert_eq!(draft("<absent>".into(), false.into()), Some(false));
+        assert_eq!(draft(true.into(), "<absent>".into()), Some(true));
+        assert_eq!(draft("<absent>".into(), "<absent>".into()), None, "no flag is not 'not a draft'");
+    }
+
+    #[test]
+    fn gitlab_s_head_is_its_sha_and_its_time_is_updated_at() {
+        assert_eq!(gl_ready_of(serde_json::json!({"sha": "<absent>"})).head, None);
+        assert_eq!(gl_ready_of(serde_json::json!({"sha": "zzz"})).head, None);
+        assert_eq!(gl_ready_of(serde_json::json!({"updated_at": "<absent>"})).updated, None);
+        // GitHub's names are not read from a GitLab answer
+        assert_eq!(gl_ready_of(serde_json::json!({"sha": "<absent>", "headRefOid": HEAD_A})).head, None);
+    }
+
+    #[test]
+    fn gitlab_s_pipeline_statuses_are_counted_as_github_s_checks_are() {
+        let checks = |pipeline: Value| gl_ready_of(serde_json::json!({ "head_pipeline": pipeline })).checks;
+        let one = |passed, failed, pending| Some(tasks::Checks { passed, failed, pending, total: 1 });
+        let status = |s: &str| checks(serde_json::json!({"id": 1, "status": s}));
+        assert_eq!(status("success"), one(1, 0, 0));
+        // a skipped pipeline counts as passed, as a skipped check does on GitHub
+        assert_eq!(status("skipped"), one(1, 0, 0));
+        assert_eq!(status("failed"), one(0, 1, 0));
+        assert_eq!(status("canceled"), one(0, 1, 0));
+        for running in ["created", "waiting_for_resource", "preparing", "pending", "running", "manual", "scheduled", "a_new_word"] {
+            assert_eq!(status(running), one(0, 0, 1), "{running}");
+        }
+    }
+
+    #[test]
+    fn gitlab_saying_no_pipeline_is_none_listed_and_the_answer_not_saying_is_unknown() {
+        let checks = |pipeline: Value| gl_ready_of(serde_json::json!({ "head_pipeline": pipeline })).checks;
+        // no pipeline for the head: GitLab said so (JSON null), which is none listed
+        assert_eq!(checks(Value::Null), Some(tasks::Checks::default()));
+        // the answer not saying: no key, a pipeline with no status, an empty status, or one that is not an object
+        assert_eq!(gl_ready_of(serde_json::json!({"head_pipeline": "<absent>"})).checks, None);
+        assert_eq!(checks(serde_json::json!({"id": 1})), None);
+        assert_eq!(checks(serde_json::json!({"id": 1, "status": ""})), None);
+        assert_eq!(checks(serde_json::json!({"id": 1, "status": 3})), None);
+        assert_eq!(checks(serde_json::json!("success")), None);
+    }
+
+    #[test]
+    fn gitlab_s_older_pipeline_field_is_not_read_as_the_heads_checks() {
+        // with no head_pipeline, a green `pipeline` says nothing of the head: it may be an earlier commit's
+        let older = gl_ready_of(serde_json::json!({"head_pipeline": "<absent>", "pipeline": {"id": 3, "status": "success"}}));
+        assert_eq!(older.checks, None);
+        // and beside a head_pipeline it changes nothing
+        let both = gl_ready_of(serde_json::json!({"head_pipeline": {"id": 4, "status": "failed"}, "pipeline": {"id": 3, "status": "success"}}));
+        assert_eq!(both.checks, Some(tasks::Checks { passed: 0, failed: 1, pending: 0, total: 1 }));
+    }
+
+    #[test]
+    fn a_read_asks_the_host_for_that_request_alone_and_never_reads_a_list() {
+        let dir = temp("ready");
+        fs::write(dir.join("answer.json"), gh_answer(serde_json::json!({}))).unwrap();
+        let gh = stand_in(&dir, &format!("case \"$1 $2\" in\n\"pr view\") cat '{}'; exit 0;;\nesac\nexit 2", dir.join("answer.json").display()));
+        let b = Boards::with(gh, dir.join("none"), Duration::ZERO);
+        // request 77 is in no list the shell holds: it is read by its number all the same
+        let r = b.ready(Source::Github, "shop/site", 77).unwrap();
+        assert_eq!((r.head.as_deref(), r.review.as_deref()), (Some(HEAD_A), Some("approved")));
+        assert_eq!(log_lines(&dir), vec![format!("pr view 77 --repo shop/site --json {GH_READY} ")]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_shell_keeps_no_read_so_each_ask_goes_to_the_host() {
+        let dir = temp("ready-each");
+        fs::write(dir.join("answer.json"), gh_answer(serde_json::json!({}))).unwrap();
+        let gh = stand_in(&dir, &format!("case \"$1 $2\" in\n\"pr view\") cat '{}'; exit 0;;\nesac\nexit 2", dir.join("answer.json").display()));
+        // even with a long time to keep a list, a read of a request is not kept: the page is what limits them
+        let b = Boards::with(gh, dir.join("none"), Duration::from_secs(3600));
+        b.ready(Source::Github, "shop/site", 77).unwrap();
+        b.ready(Source::Github, "shop/site", 77).unwrap();
+        assert_eq!(log_lines(&dir).len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_bad_name_or_number_never_reaches_the_host() {
+        let dir = temp("ready-bad");
+        fs::write(dir.join("answer.json"), gh_answer(serde_json::json!({}))).unwrap();
+        let gh = stand_in(&dir, &format!("case \"$1 $2\" in\n\"pr view\") cat '{}'; exit 0;;\nesac\nexit 2", dir.join("answer.json").display()));
+        let b = Boards::with(gh, dir.join("none"), Duration::ZERO);
+        assert!(b.ready(Source::Github, "--x/y", 77).is_err());
+        assert!(b.ready(Source::Github, "shop/site", 0).is_err());
+        assert!(b.ready(Source::Github, "shop/site", 1_000_000_000).is_err());
+        assert!(log_lines(&dir).is_empty(), "{:?}", log_lines(&dir));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_read_that_fails_is_an_error_and_not_an_answer_of_unknowns() {
+        let dir = temp("ready-fail");
+        let gh = stand_in(&dir, "echo 'GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)' >&2; exit 1");
+        let b = Boards::with(gh, dir.join("none"), Duration::ZERO);
+        let err = b.ready(Source::Github, "shop/site", 9).unwrap_err();
+        assert!(err.contains("Could not resolve"), "{err}");
+        // and glab missing is said
+        assert_eq!(Boards::with(dir.join("none"), dir.join("none"), Duration::ZERO).ready(Source::Gitlab, "shop/site", 9), Err("glab is not installed".into()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_request_is_a_failed_read_through_the_shell_too() {
+        let dir = temp("ready-nojson");
+        let gh = stand_in(&dir, "echo 'not json'; exit 0");
+        assert!(Boards::with(gh, dir.join("none"), Duration::ZERO).ready(Source::Github, "shop/site", 9).is_err());
+        let gh = stand_in(&dir, "echo '[]'; exit 0");
+        assert!(Boards::with(gh, dir.join("none"), Duration::ZERO).ready(Source::Github, "shop/site", 9).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_gitlab_read_goes_through_glab_with_its_own_argv() {
+        let dir = temp("ready-gl");
+        fs::write(dir.join("answer.json"), gl_answer(serde_json::json!({"detailed_merge_status": "ci_still_running", "head_pipeline": {"id": 1, "status": "running"}}))).unwrap();
+        let glab = stand_in(&dir, &format!("case \"$1 $2\" in\n\"mr view\") cat '{}'; exit 0;;\nesac\nexit 2", dir.join("answer.json").display()));
+        let b = Boards::with(dir.join("none"), glab, Duration::ZERO);
+        let r = b.ready(Source::Gitlab, "shop/sub/site", 9).unwrap();
+        assert_eq!((r.status.as_deref(), r.checks), (Some("ci_still_running"), Some(tasks::Checks { passed: 0, failed: 0, pending: 1, total: 1 })));
+        assert_eq!(log_lines(&dir), vec!["mr view 9 --repo shop/sub/site --output json ".to_string()]);
         let _ = fs::remove_dir_all(dir);
     }
 

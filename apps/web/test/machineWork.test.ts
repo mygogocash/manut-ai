@@ -45,7 +45,7 @@ async function setup(initial: Grant = WORK, first: (m: Message) => Message = (m)
     } };
   const remote = new MacRemote(backend);
   await remote.start(); await settle();
-  return { remote, work, revoke, manage, devices, server, terminals, shell, passkeys, clock, sent, writes, vault, links, backend, grant: (g: Grant) => { grant = g; }, mutate: (m: typeof mutate) => { mutate = m; } };
+  return { remote, chats, work, revoke, manage, devices, server, terminals, shell, passkeys, clock, sent, writes, vault, links, backend, grant: (g: Grant) => { grant = g; }, mutate: (m: typeof mutate) => { mutate = m; } };
 }
 it("the browser opens a shell through the real machine server with a fresh verified passkey each time, then obeys its close", async () => {
   const s = await setup({ ...WORK, terminal: true });
@@ -257,5 +257,56 @@ it("management pairing and another device's level each need their own passkey; g
     expect(await s.remote.pairAllow("1234", { ...WORK, terminal: true })).toBeNull();
     expect(await s.remote.setLevel(OTHER, { ...WORK, terminal: true })).toBeNull();
     expect(s.sent.length).toBe(before);
+  } finally { s.remote.dispose(); }
+});
+
+// Kept chats (item 278c) against the machine's own server, not a stand-in: what the status says, what `catchup` answers, and the
+// chat the client builds from it, which must be what a fresh `open` gives.
+const bought = (id: string, text: string) => ({ kind: "message" as const, id, role: "assistant" as const, text, ts: 1_800_000_300 });
+const shown = (s: Awaited<ReturnType<typeof setup>>) => {
+  const view = s.remote.view;
+  if (view.phase !== "paired" || !view.open) throw new Error("no chat on screen");
+  return view.open;
+};
+async function backToBuddy(s: Awaited<ReturnType<typeof setup>>) {
+  await s.remote.openChat("buddy");
+  await s.remote.openChat("kit");
+  // While buddy is out of front the machine moves it on: its first approval is settled, and it says one more thing.
+  s.chats.update("buddy", (items) => [...items.map((i) => (i.kind === "approval" ? ({ ...i, open: false, resolved: "deny" } as typeof i) : i)), bought("m3", "Sent to every customer")], { working: false, step: null });
+  s.server.publish();
+  s.sent.length = 0;
+  await s.remote.openChat("buddy");
+  await settle();
+  // What the client asked for on going back, before the test asks for the whole chat to compare with.
+  const asked = [...s.sent];
+  const fresh = await s.links[0]!.request({ t: "open", chat: "buddy" });
+  expect(shown(s).current).toBe(true);
+  expect(JSON.parse(JSON.stringify(shown(s).view))).toEqual(fresh!.view);
+  expect(shown(s).view.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+  expect(shown(s).view.asks.map((a) => [a.id, a.open])).toEqual([["req-1", false], ["q-1", true]]);
+  return asked;
+}
+it("goes back to a kept chat against the real machine server in the compact form its status says it takes, and builds the chat it has", async () => {
+  const s = await setup();
+  try {
+    expect(s.remote.view).toMatchObject({ phase: "paired", machine: { compact: true } });
+    const asked = await backToBuddy(s);
+    expect(asked.filter((m) => m.t === "catchup")).toEqual([{ t: "catchup", chat: "buddy", cursor: { journal: expect.any(String), seq: 0 }, compact: true }]);
+    expect(asked.filter((m) => m.t === "open")).toEqual([]);
+    expect(s.writes).toEqual([]);
+  } finally { s.remote.dispose(); }
+});
+it("goes back to a kept chat against a real machine server that does not say it takes `compact`, by the events since its cursor", async () => {
+  const s = await setup(WORK, (m) => { if (m.t !== "status") return m; const { compact: _compact, ...older } = m; return older; });
+  try {
+    // The status the machine pushes is the older one's too.
+    const link = s.links[0]!, deliver = link.onEvent!;
+    link.onEvent = (m) => { if (m.t !== "status") deliver(m); };
+    expect(s.remote.view).toMatchObject({ phase: "paired", machine: { status: { name: "Mini" } } });
+    expect(s.remote.view.phase === "paired" && s.remote.view.machine?.compact).toBeUndefined();
+    const asked = await backToBuddy(s);
+    expect(asked.filter((m) => m.t === "catchup")).toEqual([{ t: "catchup", chat: "buddy", cursor: { journal: expect.any(String), seq: 0 } }]);
+    expect(asked.filter((m) => m.t === "open")).toEqual([]);
+    expect(s.writes).toEqual([]);
   } finally { s.remote.dispose(); }
 });

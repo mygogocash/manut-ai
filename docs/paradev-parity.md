@@ -166,13 +166,13 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 
 | Feature | Today | Plan |
 | --- | --- | --- |
-| A file tree with git's marks | part: the Files chip lists the lane's files flat, from `git ls-files`, 200 at a time (item 149, `apps/desktop/src/code/LaneFiles.tsx`); no folders and no marks | 255 |
+| A file tree with git's marks | has (item 255): the Files chip draws the lane's files, listed by `git ls-files` (item 149), as folders that open and shut (`apps/desktop/src/code/FolderTree.tsx`, `fileTree.ts`), with git's mark beside each changed file (modified `M`, added `A`, untracked `U`, and conflict `C`, from the lane's own `git status` in the same shell answer as the list) and a dot on a shut folder with a change inside; the folders that hold a change are open at first, and the arrow keys walk the tree | 255 |
 | Quick open (Command+P) | has (item 149): a list in the palette on a settable key, ranked with VS Code's fuzzy scorer as Paradev ported it, the files opened last first | 149 |
 | Search in files | has (item 149): `git grep` in the shell, bounded and masked, from the Files chip | 149 |
 | An image viewer | has (item 149): an image file shows in the Files chip, read-only | 149 |
 | A file's Markdown drawn | has (item 149): a Markdown file shows drawn in the Files chip, masked and capped | 149 |
-| A built-in editor: save, a banner when the file changed underneath, compare, auto save | part (item 165): a file in the Files chip opens in a CodeMirror 6 editor beside the lane, with save and a banner when the file changed underneath (keep editing, load from disk, overwrite); no compare with the saved version and no auto save | 165, 255 |
-| Create, rename, move and delete files from the tree | has, from the Files list (item 165): New, Rename, Move and Delete in the lane's own folder only, each through a dialog (Delete defaults to Cancel, `apps/desktop/src/code/FileActions.tsx`); there is no tree | 165 |
+| A built-in editor: save, a banner when the file changed underneath, compare, auto save | has (items 165 and 255): a file in the Files chip opens in a CodeMirror 6 editor beside the lane, with save and a banner when the file changed underneath (keep editing, load from disk, overwrite); Compare with saved shows the draft against the version last saved, and beside the banner Compare with disk shows the file as it is now (`apps/desktop/src/code/FileCompare.tsx`, drawn by the Diff's own `DiffView`); auto save, off until the person turns it on, writes a second after they stop typing and never replaces a file that changed on disk (`autoSave.ts`) | 165, 255 |
+| Create, rename, move and delete files from the tree | has, from the Files list (item 165): New, Rename, Move and Delete in the lane's own folder only, each through a dialog (Delete defaults to Cancel, `apps/desktop/src/code/FileActions.tsx`); the buttons are on the open file and the Files bar, not a menu on a tree row, and the tree (item 255) shows the result with the folders above a new or moved file open | 165, 255 |
 | Open in the person's editor | has (item 107: VS Code, Cursor, Windsurf, Zed, Xcode) | |
 
 ## The browser and ports

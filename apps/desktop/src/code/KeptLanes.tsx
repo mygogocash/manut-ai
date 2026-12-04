@@ -299,8 +299,11 @@ export async function removeAll(remove: (worktree: string, ask: LaneRemoveAsk) =
   return { removed, left: asks.length - removed };
 }
 
-/** Kit's folders kept for project `root`: the lanes' folders the shell made for its repository that no listed session holds. */
-export function KeptLanes({ root, board = false }: { root: string; board?: boolean }) {
+/** Kit's folders kept for project `root`: the lanes' folders the shell made for its repository that no listed session holds. `quiet`
+ *  (the owner's view, item 251e) draws nothing and reads no list, and keeps the one thing this does for the person without being
+ *  asked: Settings › Worktrees' removal of the folders of lanes whose pull request merged, so a switch the person turned on keeps
+ *  working when the view changes (a view changes what is drawn, never what is done). */
+export function KeptLanes({ root, board = false, quiet = false }: { root: string; board?: boolean; quiet?: boolean }) {
   const ss = useSessions();
   const version = useKeptLanesVersion();
   const [rows, setRows] = useState<KeptLane[]>([]);
@@ -358,7 +361,8 @@ export function KeptLanes({ root, board = false }: { root: string; board?: boole
   // read keeps what was said after a removal (the branch that stayed) until the project changes
   useEffect(() => {
     const host = getHost();
-    if (!host.laneList || !root) return;
+    // nothing is read for a list that is not drawn
+    if (!host.laneList || !root || quiet) return;
     let live = true;
     const read = () =>
       void host.laneList!(root).then(
@@ -373,7 +377,7 @@ export function KeptLanes({ root, board = false }: { root: string; board?: boole
       clearInterval(timer);
       window.removeEventListener("focus", read);
     };
-  }, [root, version]);
+  }, [root, version, quiet]);
 
   // a folder a listed session holds is that lane's own, not kept
   const held = new Set(ss.list.map((r) => r.lane?.worktree).filter((w): w is string => !!w));
@@ -446,6 +450,7 @@ export function KeptLanes({ root, board = false }: { root: string; board?: boole
     }
   }, [open]);
 
+  if (quiet) return null;
   return (
     <KeptLanesView
       board={board}
