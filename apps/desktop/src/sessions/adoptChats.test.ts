@@ -8,6 +8,7 @@ import { createSessions } from "./sessions";
 import { MockHost, type ChatEvent, type ChatInput, type HeldChat, type SessionHost } from "./host";
 import type { SavedSession } from "../app/resume";
 import { setLang, t as tr } from "../i18n";
+import type { TurnNotice } from "./turnNotice";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const SESSION = "11111111-2222-4333-8444-555555555555";
@@ -19,6 +20,26 @@ beforeEach(() => {
   setLang("en");
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 });
+
+/** The core's notices of chat 7's turn ends, by `chat_seq`, each given to the first page that asks and to none after it, as
+ *  `Page::take_notice` gives them (`agent_chat/adopt.rs`, whose own tests hold the real one to this). */
+interface Core {
+  take: (id: number, seq: number) => Promise<TurnNotice | null>;
+  asked: number[];
+}
+function core(notices: Record<number, TurnNotice>): Core {
+  const left = new Map(Object.entries(notices).map(([seq, n]) => [Number(seq), n]));
+  const asked: number[] = [];
+  return {
+    asked,
+    take: async (id: number, seq: number) => {
+      asked.push(seq);
+      const n = id === 7 ? left.get(seq) : undefined;
+      left.delete(seq);
+      return n ?? null;
+    },
+  };
+}
 
 /** A shell that still runs chat 7 for session s1 and plays `replay` to the page that takes it up, before it answers with the id (the
  *  channel's messages come before the invoke's answer). */
@@ -34,6 +55,8 @@ async function rig(
     adoptFails?: boolean;
     /** Runs right after the restore, before the reset is done. */
     before?: (sessions: ReturnType<typeof createSessions>) => void;
+    /** The core's notices (item 216b), shared by every page that asks, as the one shell is. */
+    core?: Core;
   } = {},
 ) {
   const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
@@ -62,6 +85,7 @@ async function rig(
     return id;
   };
   host.chatAck = async (id: number, seq: number) => { acks.push([id, seq]); };
+  if (options.core) host.chatNotice = options.core.take;
   // what the page writes to the chat it took up: the person's own answers and messages, and nothing else
   const written: { id: number; input: ChatInput }[] = [];
   host.chatInput = async (id: number, input: ChatInput) => { written.push({ id, input }); };
@@ -138,16 +162,18 @@ test("mid-ask: one card, nothing answers it by itself, and one press reaches the
 });
 
 test("a turn that ended during the reload: marked finished once, the line shown, the safe part run, nothing else", async () => {
-  const end = { event: "turn.end", outcome: "done", chat_seq: 4, unhandled: true };
-  const t = await rig({ replay: marked([{ event: "turn.start" }, { event: "delta", text: "Done." }, { event: "message", id: "m1", text: "Done." }, end]) });
+  const end = { event: "turn.end", outcome: "done", chat_seq: 4, unhandled: true, notice: true };
+  const c = core({ 4: { outcome: "done", text: "Done." } });
+  const t = await rig({ core: c, replay: marked([{ event: "turn.start" }, { event: "delta", text: "Done." }, { event: "message", id: "m1", text: "Done.", chat_seq: 3 }, end]) });
   const chat = t.store.getState().chats["agent:s1"]!;
   expect(chat.turn).toBeNull();
   expect(chat.lastTurn?.outcome).toBe("done");
   const lines = chat.items.filter((i) => i.kind === "system" && i.text === tr("ss.turnEndedReloading"));
   expect(lines).toHaveLength(1);
-  // the notification until row 216, once; the row says it finished
-  expect(t.notify).toHaveBeenCalledTimes(1);
-  expect(t.notify.mock.calls[0]![0]).toMatchObject({ event: "turn.end", outcome: "done", bot: "agent:s1" });
+  // the notification, once, from the core's notice (item 216b): what the agent last said; the row says it finished
+  await vi.waitFor(() => expect(t.notify).toHaveBeenCalledTimes(1));
+  expect(t.notify.mock.calls[0]![0]).toMatchObject({ event: "message", text: "Done.", bot: "agent:s1" });
+  expect(c.asked).toEqual([4]);
   expect(t.sessions.getState().unseen["s1"]).toBe("end");
   // handled, so acknowledged once the shell gave the id; no helper, workflow or held message hears a replay, and nothing was sent
   expect(t.acks).toEqual([[7, 4]]);
@@ -159,6 +185,52 @@ test("a turn that ended during the reload: marked finished once, the line shown,
   expect(t.acks).toEqual([[7, 4], [7, 9]]);
   expect(t.store.getState().chats["agent:s1"]!.items.filter((i) => i.kind === "system" && i.text === tr("ss.turnEndedReloading"))).toHaveLength(1);
   expect(t.watch).toHaveBeenCalled();
+});
+
+// Item 216b: the core keeps one notice per turn end and gives it once, so the notification of a turn fires once however many pages
+// see its end. Here the page that had the chat live took it, and the page that loads next is offered it too (its replay was made
+// before the take): only the first take gets it. The page's hook hears every event and `noteFor` picks what to say, so these count
+// only the two that say a turn's work: a message and a turn's end.
+const told = (notify: { mock: { calls: unknown[][] } }) => notify.mock.calls.map((c) => c[0] as ChatEvent).filter((e) => e.event === "message" || e.event === "turn.end");
+const settle = async () => {
+  for (let i = 0; i < 4; i++) await new Promise<void>((done) => setTimeout(done, 0));
+};
+
+test("a notification fires once across a reload, and a message the core numbered is not told by itself", async () => {
+  const c = core({ 4: { outcome: "done", text: "All three files are fixed." } });
+  const live = await rig({ core: c });
+  const send = live.sinks.get(7)!;
+  send({ event: "turn.start" });
+  send({ event: "message", id: "m1", text: "Looking at the files.", chat_seq: 2 });
+  send({ event: "message", id: "m2", text: "All three files are fixed.", chat_seq: 3 });
+  expect(told(live.notify)).toEqual([]);
+  send({ event: "turn.end", outcome: "done", chat_seq: 4 });
+  await vi.waitFor(() => expect(told(live.notify)).toHaveLength(1));
+  expect(told(live.notify)[0]).toMatchObject({ event: "message", text: "All three files are fixed.", bot: "agent:s1" });
+
+  const reloaded = await rig({ core: c, replay: marked([{ event: "turn.start" }, { event: "message", id: "m2", text: "All three files are fixed.", chat_seq: 3 }, { event: "turn.end", outcome: "done", chat_seq: 4, unhandled: true, notice: true }]) });
+  await vi.waitFor(() => expect(c.asked).toEqual([4, 4]));
+  await settle();
+  expect(told(reloaded.notify)).toEqual([]);
+  expect(told(live.notify)).toHaveLength(1);
+});
+
+test("a turn's end with no notice left, or one the person stopped, tells nothing", async () => {
+  const c = core({ 6: { outcome: "interrupted", text: "Half way." } });
+  const t = await rig({ core: c, replay: marked([{ event: "turn.start" }, { event: "turn.end", outcome: "done", chat_seq: 4, unhandled: true }]) });
+  expect(c.asked).toEqual([]);
+  t.sinks.get(7)!({ event: "turn.start" });
+  t.sinks.get(7)!({ event: "turn.end", outcome: "interrupted", chat_seq: 6 });
+  await vi.waitFor(() => expect(c.asked).toEqual([6]));
+  await settle();
+  expect(told(t.notify)).toEqual([]);
+});
+
+test("a host that keeps no notices notifies as before", async () => {
+  const t = await rig();
+  t.sinks.get(7)!({ event: "turn.start" });
+  t.sinks.get(7)!({ event: "message", id: "m1", text: "Done." });
+  expect(told(t.notify)).toEqual([expect.objectContaining({ event: "message", text: "Done." })]);
 });
 
 test("a turn end the old page handled and acknowledged is replayed as state only", async () => {

@@ -53,6 +53,10 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     await invoke("chat_ack", { id, seq });
   }
+  async chatNotice(id: number, seq: number) {
+    const { invoke } = await this.core();
+    return invoke<import("./turnNotice").TurnNotice | null>("chat_notice", { id, seq });
+  }
   async coreAnswer(id: number, command: CoreAnswer) {
     const { invoke } = await this.core();
     return invoke<CoreReceipt>("core_answer", { id, command });

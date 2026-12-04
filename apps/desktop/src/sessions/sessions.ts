@@ -36,10 +36,11 @@ import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
+import { heldByCore, noticeEvent } from "./turnNotice";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
 import { answerInCore, LOCAL_OWNER } from "./coreAnswer";
 import { localBot } from "../peers/peerKey";
-import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
+import { askOpen, folderKey, getStore, notifyErrorsEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
 import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
@@ -566,7 +567,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const said = ev.event === "prompt.expired" && ev.undelivered === true ? { ...ev, note: tr("card.notDelivered") } : ev;
     const full = { ...said, bot: key } as unknown as BridgeEvent;
     store().dispatch({ type: "event", ev: full, now: Date.now() });
-    if (!quiet) notify?.(full);
+    // a message or turn end the core numbered is told once, at its turn's end, from the core's notice (item 216b, `takeNotice`)
+    if (!quiet && !heldByCore(ev, !!host.chatNotice)) notify?.(full);
   };
 
   /** Where an ask of chat `id` is asked, as Kit's dial reads it: null for what the dial does not read (not an ask, not a coding
@@ -775,6 +777,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         dispatchChat(id, ev, true);
         // a turn that ended while no page had handled its end (item 213): what is safe late runs once, here
         if (ev.event === "turn.end" && ev.unhandled === true && proc.local) lateTurnEnd(id, proc, ev);
+        // a turn end whose notification no page has given yet (item 216b): this page asks the core for it, which gives it once
+        if (ev.event === "turn.end" && ev.notice === true && proc.local) takeNotice(id, proc, ev);
       }
       return;
     }
@@ -993,6 +997,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           void readAgentTitle(id);
           void readBranch(id);
           if (ev.outcome === "done") void writeTitle(id);
+          // its notification, from the core's notice, before it is acknowledged (item 216b)
+          takeNotice(id, proc, ev);
           // handled: a page that loads after this one does not take it for a turn end no page handled (item 213)
           ackTurn(proc, ev);
         }
@@ -1007,23 +1013,40 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (proc.hostId === undefined) (proc.acks ??= []).push(seq);
     else void host.chatAck(proc.hostId, seq).catch(() => undefined);
   };
-  const flushAcks = (proc: ChatProc) => {
+  const flushAcks = (proc: ChatProc, id: string) => {
     const acks = proc.acks;
     proc.acks = undefined;
     if (acks?.length && proc.hostId !== undefined && host.chatAck) void host.chatAck(proc.hostId, Math.max(...acks)).catch(() => undefined);
+    const notices = proc.notices;
+    proc.notices = undefined;
+    if (proc.hostId !== undefined) for (const seq of notices ?? []) void showNotice(id, proc.hostId, seq);
+  };
+
+  /** Turn end `ev` of a chat whose notification the core holds (item 216b): the notice is taken from the core, which gives it to one
+   *  page once, and said in this page's words, at once or as soon as the shell has given the process's id. Taken before it is shown:
+   *  a page that goes in between loses that one notification rather than a later page showing it again. */
+  const takeNotice = (id: string, proc: ChatProc, ev: ChatEvent) => {
+    const seq = ev.chat_seq;
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 || !host.chatNotice) return;
+    if (proc.hostId === undefined) (proc.notices ??= []).push(seq);
+    else void showNotice(id, proc.hostId, seq);
+  };
+  const showNotice = async (id: string, hostId: number, seq: number) => {
+    const notice = await host.chatNotice?.(hostId, seq).catch(() => null);
+    const key = keys.get(id);
+    const said = notice && key ? noticeEvent(notice, notifyErrorsEnabled()) : null;
+    if (said && key) notify?.({ ...said, bot: key } as unknown as BridgeEvent);
   };
 
   /** A turn of a chat taken up after a reload whose end no page handled (item 213, the study's section 4): it ended while Manut AI
    *  reloaded, or its page went before saying it had handled it. The replay has marked it finished; what runs now is only what is
-   *  safe late and needs nothing the old page kept of the turn: the row's finished mark, the notification (until row 216 sends every
-   *  one from the core), the agent's title and the branch, and a title run, which `wantsTitle` skips once the chat has a title. The
-   *  turn says that its other follow-ups may not have run. No held message is sent and no helper, reach or workflow hears it. */
+   *  safe late and needs nothing the old page kept of the turn: the row's finished mark, the agent's title and the branch, and a title
+   *  run, which `wantsTitle` skips once the chat has a title. Its notification is the core's (item 216b, `takeNotice`). The turn says
+   *  that its other follow-ups may not have run. No held message is sent and no helper, reach or workflow hears it. */
   const lateTurnEnd = (id: string, proc: ChatProc, ev: ChatEvent) => {
     const key = keys.get(id);
     if (!key) return;
     store().dispatch({ type: "system.note", bot: key, text: tr("ss.turnEndedReloading"), now: Date.now() });
-    const end = { ...ev, replay: undefined, unhandled: undefined, daemon_event: undefined };
-    notify?.({ ...end, bot: key } as unknown as BridgeEvent);
     if (ev.outcome === "done") flag(id, "end");
     void readAgentTitle(id);
     void readBranch(id);
@@ -1073,7 +1096,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             ? [true]
             : [];
       proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
-      flushAcks(proc);
+      flushAcks(proc, id);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
         void host.chatClose(proc.hostId).catch(() => undefined);
@@ -1135,7 +1158,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (procs.get(id) === proc) procs.delete(id);
       return false;
     }
-    flushAcks(proc);
+    flushAcks(proc, id);
     if (procs.get(id) !== proc) {
       // closed while it was being taken up: it stops, as a chat closed while starting does
       void host.chatClose(proc.hostId).catch(() => undefined);

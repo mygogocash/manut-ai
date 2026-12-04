@@ -158,6 +158,9 @@ export interface SessionHost extends HistoryHost {
   chatAdopt?(id: number, session: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
   /** This page handled chat `id`'s turn ends up to the one whose `chat_seq` is `seq` (item 213). */
   chatAck?(id: number, seq: number): Promise<void>;
+  /** The notice of chat `id`'s turn end whose `chat_seq` is `seq` (item 216b, `chat_notice`): given to the first page that asks and
+   *  to none after it, null once taken. A host without it sends no `chat_seq`, and its chats notify as they always did. */
+  chatNotice?(id: number, seq: number): Promise<import("./turnNotice").TurnNotice | null>;
   /** Answer an ask of chat `id` in the core (item 216, `core_answer`): decided there once under approval-core's rules and only
    *  then delivered to the agent. Only a chat of the app's own process keeps its asks there; a host without it (the browser
    *  specs' mock) answers through `chatInput`. */
