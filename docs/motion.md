@@ -86,7 +86,8 @@ no dash on a run's edges). A held button still shows its 97%, as the kit's does,
 
 ## The rule the tests keep
 
-`src/theme/motionRule.test.ts` reads every stylesheet under `apps/desktop/src` but motion.css and fails on:
+`src/theme/motionRule.test.ts` reads every stylesheet under `apps/desktop/src` but motion.css, and the kit's controls
+(`packages/ui-kit/controls.css`, item 321), whose buttons `.k-btn` and `.k-send` are in the Press list. It fails on:
 
 - a `cubic-bezier(` or `steps(` typed by hand;
 - a time (`0.2s`, `80ms`) or a timing word (`ease`, `linear`, `ease-out`...) in a transition or an animation;

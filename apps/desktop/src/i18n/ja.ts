@@ -152,6 +152,7 @@ import { src } from "./ja/src";
 import { ss } from "./ja/ss";
 import { st } from "./ja/st";
 import { stash } from "./ja/stash";
+import { states } from "./ja/states";
 import { sub } from "./ja/sub";
 import { suggest } from "./ja/suggest";
 import { tailscale } from "./ja/tailscale";
@@ -337,6 +338,7 @@ export const ja: Record<Key, string> = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,
