@@ -127,7 +127,8 @@ hands this socket every delivery; no server answers a phone, no pairing door is 
 local road opens, and a stream the relay opens anyway is closed at once. The choice is kept apart from the phone
 switch's (`manut.remote.hooksOnly`, with the version of the sheet accepted, `remote/mode.ts`): the phone switch wins
 while it is on, since its link carries webhooks too, and turning it off goes back to the webhook-only link for a person
-who turned that on. The card then says so, with Turn off. Nothing changed at the server: an address, its checks and its
+who turned that on. The card then says so, with Turn off, and so does Settings, Sharing and access (item 274b), whose
+Turn off is the same `turnHooksOnlyOff`. Nothing changed at the server: an address, its checks and its
 deliveries are the same whichever mode the link is in.
 
 **Late redelivery (item 274).** A delivery waits at the relay for a day. One the Mac never took in that time (held past

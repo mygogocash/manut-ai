@@ -12,6 +12,9 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.state.unavailable": "켜짐. 아직 사용할 수 없습니다: 릴레이가 켜져 있지 않습니다.",
   "rm.state.noOrigin": "먼저 설정의 개발자에서 이 앱을 가게에 연결하세요.",
   "rm.state.noKeychain": "이 Mac의 키체인에 키를 보관할 수 없어 아무것도 켜지 않았습니다.",
+  // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
+  "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",
+  "rm.hooks.off": "Turn off",
   "rm.connected": "{name}이(가) 연결되어 있습니다.",
   "rm.connectedMany": "휴대폰 {n}대가 연결되어 있습니다.",
   "rm.consent.title": "휴대폰에서 이 Mac에 접속할까요?",
