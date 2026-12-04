@@ -38,13 +38,32 @@ function ChatCard({ s, words, chat, multi, now, go }: { s: AppStrings; words: Fr
 
 /** What each Mac that is not connected says, so a page that lists chats says why a list may be short or old: a Mac that does
  *  not know this phone says so with the way to forget it, one that is away says why (in the Mac's own words), and one being
- *  reached says that. Nothing for a Mac that is connected. Over any of them a page does not say "all clear" (model.ts
- *  `allClear`). */
+ *  reached says that. A Mac still being checked, and one the phone cannot reach because the relay is off (`unavailable`), have
+ *  no name to give and no chats to show, so each says its one line however many Macs are in that state: without it the page
+ *  over such a Mac would be a bare greeting with nothing said. Nothing for a Mac that is connected. Over any of them a page
+ *  does not say "all clear" (model.ts `allClear`). */
 export function MacNotes({ s, words, machines, multi, go }: { s: AppStrings; words: FrameWords; machines: Machines; multi: boolean; go: (page: Page) => void }) {
   const m = s.mac;
   const notes: ReactNode[] = [];
+  let checking = false, unavailable = false;
   for (const { id, remote } of machines.entries) {
     const view = remote.view;
+    if (view.phase === "checking" && !checking) {
+      checking = true;
+      notes.push(
+        <p key="checking" className="pf-status" role="status" data-testid="phone-note-checking">
+          <Pulse />
+          {m.checking}
+        </p>,
+      );
+    } else if (view.phase === "unavailable" && !unavailable) {
+      unavailable = true;
+      notes.push(
+        <Banner key="unavailable" tone="warn" icon={<CloudOffIcon />} say={m.unavailableTitle} testId="phone-note-unavailable">
+          {m.unavailableTitle}. {m.unavailableBody}
+        </Banner>,
+      );
+    }
     if (view.phase !== "paired" || view.link === "live") continue;
     const name = multi ? `${view.machine?.status.name ?? m.machine}: ` : "";
     if (view.forgotten) {

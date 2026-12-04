@@ -188,6 +188,15 @@ describe("Manut's page", () => {
     expect(document.querySelector(".k-skels")).toBeNull();
   });
 
+  it("says that the way to reach the Mac is off, and nothing of its chats, over a Mac the phone cannot reach at all", () => {
+    manut(machinesOf([{ phase: "unavailable" } as MacView]), { settled: true });
+    expect(screen.getByTestId("phone-note-unavailable").textContent).toContain(m.unavailableTitle);
+    expect(hello()).toBeNull();
+    expect(screen.queryByText(f["phone.allClear"])).toBeNull();
+    expect(screen.queryByText(m.noChatsBody)).toBeNull();
+    expect(document.querySelector(".k-skels")).toBeNull();
+  });
+
   it("offers the notification switch, once, where the phone can have it, and nothing where it cannot", () => {
     const on = manut(machinesOf([{ chats: [] }], { offered: "yes" }));
     expect(screen.getAllByTestId("mac-notify")).toHaveLength(1);
@@ -238,6 +247,12 @@ describe("Needs you", () => {
       expect(screen.queryByTestId("phone-needs-empty"), JSON.stringify(mac)).toBeNull();
       unmount();
     }
+  });
+
+  it("does not say all clear over a Mac the phone cannot reach at all: only the note that says so", () => {
+    needs(machinesOf([{ phase: "unavailable" } as MacView]));
+    expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
+    expect(screen.getByTestId("phone-note-unavailable")).toBeTruthy();
   });
 
   it("does not say all clear with one Mac connected and another away", () => {
@@ -292,6 +307,25 @@ describe("the notes on a Mac that is not connected", () => {
     expect(go).toHaveBeenCalledWith({ kind: "more" });
   });
 
+  it("say, as a status, that a Mac is still being checked, once however many are", () => {
+    notes([{ phase: "checking" } as MacView, { phase: "checking" } as MacView]);
+    const note = screen.getByTestId("phone-note-checking");
+    expect(note.getAttribute("role")).toBe("status");
+    expect(note.textContent).toContain(m.checking);
+    expect(screen.getAllByTestId("phone-note-checking")).toHaveLength(1);
+  });
+
+  it("say, in the app's words, that the way to reach a Mac is off, once however many Macs it holds", () => {
+    notes([{ phase: "unavailable" } as MacView, { phase: "unavailable" } as MacView]);
+    const note = screen.getByTestId("phone-note-unavailable");
+    expect(note.textContent).toContain(m.unavailableTitle);
+    expect(note.textContent).toContain(m.unavailableBody);
+    expect(screen.getAllByTestId("phone-note-unavailable")).toHaveLength(1);
+    // it names no Mac, since it knows none, and it offers no button: nothing here can be pressed to switch the relay on
+    expect(note.textContent).not.toContain(`${m.machine}: `);
+    expect(within(note).queryByRole("button")).toBeNull();
+  });
+
   it("name the Mac only where there are several, in the Mac's own name", () => {
     const one = notes([{ link: "down", down: "lost", name: "Shop Mac" }]);
     expect(screen.getByTestId("phone-note-down").textContent).not.toContain("Shop Mac");
@@ -306,6 +340,12 @@ describe("the notes on a Mac that is not connected", () => {
     notes([{ id: "a", link: "down", down: "lost" }, { id: "b", chats: [] }, { id: "c", link: "connecting" }, { id: "d", link: "down", forgotten: true }]);
     const kinds = [...document.querySelectorAll<HTMLElement>(".pf-notes > *")].map((el) => el.getAttribute("data-testid") ?? el.className);
     expect(kinds).toEqual(["phone-note-down", "pf-status", "phone-note-forgotten"]);
+  });
+
+  it("keep the order of the Macs when one is being checked and another has its way off", () => {
+    notes([{ id: "a", link: "down", down: "lost" }, { phase: "unavailable" } as MacView, { phase: "checking" } as MacView]);
+    const kinds = [...document.querySelectorAll<HTMLElement>(".pf-notes > *")].map((el) => el.getAttribute("data-testid"));
+    expect(kinds).toEqual(["phone-note-down", "phone-note-unavailable", "phone-note-checking"]);
   });
 
   it("are nothing for a phone that is not paired with this one", () => {

@@ -50,11 +50,11 @@ function recording(backend: MacBackend, sent: Message[]): MacBackend {
 const ANSWERING = new Set(["allow", "reply", "stop", "start", "send"]);
 const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING.has(String(message.t)));
 
-function show(options: { machines?: number } = {}) {
+function show(options: { machines?: number; relay?: "on" | "off" } = {}) {
   // Only the date is faked: the pretend Mac's timers and the page's waits are real.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
-  const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1 });
+  const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
   const sent: Message[] = [];
   const backend = recording(answerOnly(pretend), sent);
   const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} />);
@@ -432,5 +432,21 @@ describe("when the Mac cannot be reached", () => {
     expect(screen.queryByText(m.noChatsBody)).toBeNull();
     // nothing waits to be sent: an answer needs the Mac's own fresh challenge, so there is none to queue
     expect(screen.queryByTestId("phone-sheet")).toBeNull();
+  });
+
+  it("opens on Manut's page with the app's words when the way to reach a Mac is switched off, never a bare greeting", async () => {
+    show({ relay: "off" });
+    const note = await screen.findByTestId("phone-note-unavailable");
+    expect(note.textContent).toContain(m.unavailableTitle);
+    expect(note.textContent).toContain(m.unavailableBody);
+    expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.manut"]);
+    expect(screen.queryByText(f["phone.allClear"])).toBeNull();
+    expect(screen.queryByText(m.noChatsBody)).toBeNull();
+    expect(screen.queryByTestId("phone-sheet")).toBeNull();
+    // Needs you says the same, and not that nothing needs the person
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    fireEvent.click(screen.getByTestId("phone-row-needs"));
+    expect(screen.getByTestId("phone-note-unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
   });
 });
