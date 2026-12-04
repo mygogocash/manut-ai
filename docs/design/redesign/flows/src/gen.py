@@ -3,6 +3,7 @@ import html, json, os, re, importlib.util, sys
 HERE=os.path.dirname(os.path.abspath(__file__))
 # Pages are written beside this folder (docs/design/redesign/flows), or to FLOWS_OUT when it is set.
 OUT=os.path.join(os.environ.get("FLOWS_OUT",os.path.dirname(HERE)),"")
+os.makedirs(OUT,exist_ok=True)
 sys.path.insert(0,HERE)
 URLS=json.load(open(os.path.join(HERE,'urls.json'))) if os.path.exists(os.path.join(HERE,'urls.json')) else {}
 P='https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr'; C='https://claude.ai/artifact/PJTTnvjCs8UyQq9AApE2qr'
