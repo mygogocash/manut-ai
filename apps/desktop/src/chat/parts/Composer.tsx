@@ -33,7 +33,8 @@ const MAX_H = 200;
 /** The text the app last put in a box (`ui.draft`) that a box took, by the draft's own object. A box that mounts again later
  *  (Home's, shown and left again) must not take an old one a second time, over what the person typed since; one that no box was
  *  there to take is still new when its chat opens, so a draft put in the chat that opens next is taken then. */
-let lastTaken: unknown = null;
+// A set mutated in place, not a variable reassigned during render (react/globals); a draft object is new each time, so never taken twice.
+const takenDrafts = new WeakSet();
 
 /** Autosizing textarea with a + at its left edge for files (menu, drop on the chat, paste). Enter sends,
  * Shift+Enter breaks the line, Stop interrupts. Files go first (`chat.attach`), then
@@ -474,8 +475,8 @@ export function Composer({
   // "Ask in chat" from the Runs drawer: the text lands here for the person to edit and send.
   const draft = store.ui.draft;
   useLayoutEffect(() => {
-    if (!draft || draft.bot !== bot.name || draft === lastTaken) return;
-    lastTaken = draft;
+    if (!draft || draft.bot !== bot.name || takenDrafts.has(draft)) return;
+    takenDrafts.add(draft);
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);
