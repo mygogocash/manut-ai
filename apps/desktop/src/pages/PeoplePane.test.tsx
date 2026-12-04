@@ -27,6 +27,7 @@ import {
   ownerLine,
   PEOPLE_START,
   peopleDo,
+  nextExpiryDelay,
   placesFull,
   accessNotice,
   peopleReduce,
@@ -909,5 +910,18 @@ describe("the link code on the page", () => {
         expect(html, `${lang} state ${n}`).toContain(DICT[lang]["linkcode.title"]);
       }
     }
+  });
+});
+
+describe("the timer that frees a place when an invite runs out", () => {
+  it("asks again after each expiry, so the second invite gets its own timer, and holds the delay under a timer's largest", () => {
+    const a = { ...beam, expiresAt: 100 };
+    const b = { ...tum, expiresAt: 200 };
+    expect(nextExpiryDelay([b, a], 0)).toBe(100_050);
+    // After the first has passed, the same call finds the second: this is what each redraw's effect relies on.
+    expect(nextExpiryDelay([b, a], 100_100)).toBe(100_000 - 100 + 50);
+    expect(nextExpiryDelay([b, a], 200_000)).toBeNull();
+    expect(nextExpiryDelay([{ ...a, state: "expired" }], 0)).toBeNull();
+    expect(nextExpiryDelay([{ ...a, expiresAt: 2 ** 40 }], 0)).toBe(2 ** 31 - 1);
   });
 });

@@ -150,6 +150,14 @@ export const canText = (can: Can): string =>
 export const placesFull = (people: Pick<ShopPeople, "helpers" | "invites">, nowMs: number = Date.now()): boolean =>
   people.helpers.length + people.invites.filter((i) => i.state === "pending" && i.expiresAt * 1000 > nowMs).length >= MAX_HELPERS;
 
+/** How long until the next invite that waits runs out, or null when none will. The page sets one timer for it and, when it fires,
+ *  asks again, so every later expiry gets its own timer (CodeRabbit, 4 Dec 2026). Held under the largest delay a timer takes: past
+ *  it the timer would fire at once, so the page wakes early, finds the expiry still ahead and sets the next timer. */
+export const nextExpiryDelay = (invites: ShopInvite[], nowMs: number): number | null => {
+  const ends = invites.filter((i) => i.state === "pending" && i.expiresAt * 1000 > nowMs).map((i) => i.expiresAt * 1000);
+  return ends.length === 0 ? null : Math.min(Math.min(...ends) - nowMs + 50, 2 ** 31 - 1);
+};
+
 /** What the page says after the owner set one helper's switches: one sentence for each that changed, or that nothing did. */
 export function accessNotice(name: string, before: HelperSees, after: HelperSees): string {
   const parts: string[] = [];

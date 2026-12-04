@@ -108,7 +108,8 @@ same signed-in identity, gives a new one.
 - **Scoped to the shop, as a helper.** It is accepted by the approval routes (list, decide, pass on) for its own shop,
   and by the reads the owner opened to that one helper ("What the owner lets a helper see", below). The owner's other
   routes that take a shop session (the team's routines, what the team knows, the shop's tasks, schedules, attention
-  items, consent, export and people, its budget) answer it 403 `owner_only`, so the helper's app does not read its
+  items, consent, export and people, its budget) answer it 403 `owner_only` (the budget, tasks and attention reads only while the
+  owner's switch for that helper is off; see below), so the helper's app does not read its
   session as ended. The lifted AuthObject has no record of it, so every other session route (deletion, connections)
   answers 401 to it, and no helper can act as the shop.
 - **What the owner lets a helper see** (item 237i, the owner's "ok" of 4 Dec 2026). Two switches per helper, both off

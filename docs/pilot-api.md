@@ -2671,10 +2671,10 @@ no operator route:
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/team/add` | `{ member }` (`nam`, `pim` or `ton`) | `{ team: Team }`; 409 `already_on`; logged `team.member_added` with `{ memberId }` |
+| `POST /v1/team/add` | `{ member }` (`nam`, `pim` or `ton`) | `{ team: Team }`; 400 `invalid_request` (a value that is not a member, or any other key in the body); 409 `already_on`; logged `team.member_added` with `{ memberId }` |
 | `POST /v1/team/removal` | `{ member }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team` |
 | `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner |
-| `POST /v1/team/remove` | `{ member, approval }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted |
+| `POST /v1/team/remove` | `{ member, approval }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted |
 
 The console reads a shop's routines, makes one and pauses, resumes and removes them from its Routines page (the paragraph beside
 the Connections page's, above), each change asked first.

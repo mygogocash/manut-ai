@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RemovalIntent } from "./removalIntent";
+import { RemovalIntent, RemovalSlot, type RemovalApproval } from "./removalIntent";
 
 const approval = { id: "exact-removal", revision: 1 };
 
@@ -109,5 +109,50 @@ describe("a removal confirmation", () => {
     await expect(intent.approve()).rejects.toThrow("no reply");
     expect(open).toHaveBeenCalledOnce();
     expect(decide.mock.calls).toEqual([[approval, true], [approval, true]]);
+  });
+});
+
+describe("the one removal a page has open", () => {
+  const make = (decide = vi.fn(async (_approval: RemovalApproval, _yes: boolean): Promise<void> => undefined)) => ({ decide, intent: new RemovalIntent({ open: async () => approval, decide }) });
+
+  it("does not carry out a removal whose dialog another member's replaced while its approval was pending", async () => {
+    const slot = new RemovalSlot();
+    const first = make();
+    const consume = vi.fn(async () => undefined);
+    slot.hold(first.intent);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    first.decide.mockImplementation(async () => { await gate; });
+    const went = first.intent.perform(() => slot.isCurrent(first.intent), consume);
+    await Promise.resolve();
+    slot.hold(make().intent);
+    release();
+    expect(await went).toBe(false);
+    expect(consume).not.toHaveBeenCalled();
+  });
+
+  it("does not carry out a removal after the page was left, and settles the request no", async () => {
+    const slot = new RemovalSlot();
+    const { intent, decide } = make();
+    slot.hold(intent);
+    const consume = vi.fn(async () => undefined);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    decide.mockImplementation(async (_a: RemovalApproval, yes: boolean) => { if (yes) await gate; });
+    const went = intent.perform(() => slot.isCurrent(intent), consume);
+    await Promise.resolve();
+    slot.drop();
+    release();
+    expect(await went).toBe(false);
+    expect(consume).not.toHaveBeenCalled();
+  });
+
+  it("still carries out the removal when its own dialog stays the open one", async () => {
+    const slot = new RemovalSlot();
+    const { intent } = make();
+    slot.hold(intent);
+    const consume = vi.fn(async () => undefined);
+    expect(await intent.perform(() => slot.isCurrent(intent), consume)).toBe(true);
+    expect(consume).toHaveBeenCalledWith(approval);
   });
 });

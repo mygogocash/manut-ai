@@ -37,6 +37,7 @@ import {
   nameTooLong,
   ownerLine,
   PEOPLE_START,
+  nextExpiryDelay,
   placesFull,
   peopleDo,
   peopleReduce,
@@ -654,15 +655,15 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
   );
   // The page draws again when the next invite that waits runs out, so its place is free again without the owner leaving and coming
   // back (CodeRabbit, 4 Dec 2026). The delay is held under the largest a timer takes.
-  const [, setTick] = useState(0);
+  // The tick is a dependency so each redraw sets the timer for the expiry after it; without it only the first would ever fire.
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     if (state.kind !== "ready") return;
-    const now = Date.now();
-    const ends = state.value.invites.filter((i) => i.state === "pending" && i.expiresAt * 1000 > now).map((i) => i.expiresAt * 1000);
-    if (ends.length === 0) return;
-    const id = setTimeout(() => setTick((n) => n + 1), Math.min(Math.min(...ends) - now + 50, 2 ** 31 - 1));
+    const delay = nextExpiryDelay(state.value.invites, Date.now());
+    if (delay === null) return;
+    const id = setTimeout(() => setTick((n) => n + 1), delay);
     return () => clearTimeout(id);
-  }, [state, setTick]);
+  }, [state, tick]);
   // The list is read again when the window comes back to the front: a helper may have joined through the link while the owner was
   // away (Mint opens the invite on their phone), and the page must not go on saying Invited. It is read quietly, as after a
   // refusal that says the list moved on, and never over a change that began meanwhile.

@@ -18,7 +18,7 @@ import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
-import { RemovalIntent } from "../runtime/removalIntent";
+import { RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { useNow } from "../elsewhere/useNow";
 import { can } from "../runtime";
 import type { JobRow } from "../runtime/mission";
@@ -538,6 +538,9 @@ export function TeamPage() {
   const [removing, setRemoving] = useState<{ name: string; displayName: string; intent: RemovalIntent } | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const slot = useRef(new RemovalSlot()).current;
+  // Leaving the page settles an open removal no and stops one whose approval is still being decided from being carried out.
+  useEffect(() => () => slot.drop(), [slot]);
   const changeTeam = async (change: () => Promise<TeamState | null>, said: string) => {
     setBusy(true);
     setError(null);
@@ -558,10 +561,12 @@ export function TeamPage() {
   };
   const askRemove = (name: string, displayName: string) => {
     setDone(null);
-    setRemoving({ name, displayName, intent: new RemovalIntent({
+    const intent = new RemovalIntent({
       open: () => s.teamRemoval(name),
       decide: async (approval, approve) => void (await s.teamRemovalDecision(approval, approve)),
-    }) });
+    });
+    slot.hold(intent);
+    setRemoving({ name, displayName, intent });
   };
   const members = teamRows(s, { jobs, pausedSince }).map((r) => {
     const lead = !!s.bots.find((b) => b.name === r.name)?.is_default;
@@ -580,14 +585,18 @@ export function TeamPage() {
       const { name, displayName, intent } = removing;
       let after: TeamState | null = null;
       void changeTeam(async () => {
-        const went = await intent.perform(() => true, async (approval) => { after = await s.teamRemove(name, approval.id); });
+        // Only while this very dialog is still the open one: another member's dialog, or leaving the page, ends it.
+        const went = await intent.perform(() => slot.isCurrent(intent), async (approval) => { after = await s.teamRemove(name, approval.id); });
         if (!after && !went) return null;
         if (!after) throw new Error(t("rt.change.noReply"));
         return after;
-      }, t("team.members.removed", { name: displayName })).then((ok) => ok && setRemoving(null));
+      }, t("team.members.removed", { name: displayName })).then((ok) => {
+        if (ok) slot.clear();
+        return ok && setRemoving(null);
+      });
     },
     onKeep: () => {
-      if (removing) void removing.intent.cancel().catch(() => undefined);
+      slot.drop();
       setRemoving(null);
     },
     done,
