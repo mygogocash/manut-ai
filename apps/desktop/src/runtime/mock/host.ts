@@ -1366,6 +1366,12 @@ export class MockHost {
       }
       return this.teamState();
     },
+    // Practice's sample team is fixed, so it offers no member to add and none to remove (its team state has no `templates`).
+    // Choosing the team is the connected runtime's, where the owner adds each member from its template (item 237e).
+    "team.add": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.removal": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.removalDecision": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.remove": () => { throw new OpError("not_yet", t("rt.notYet")); },
 
     // ---- what the team knows: every answer is the package's, with the clock and the units changed at the edge. The list is
     // the shop being viewed; a change acts on the shop its list was read for, as on the connected runtime.
@@ -1521,6 +1527,7 @@ export class MockHost {
       const done = this.people.clearAway();
       return done.ok ? { ok: true, value: { away: done.value } } : done;
     }),
+    "people.setAccess": (p) => this.atPeople(p.shop, () => this.people.setAccess(p.helper, p.access, p.on)),
 
     // ---- Settings › Permission: the shop's consent to cloud work, of the person's own shop and of each shop they made here. The
     // read is of the shop being viewed; a change acts on the shop its consent was read for, as on the connected runtime.
