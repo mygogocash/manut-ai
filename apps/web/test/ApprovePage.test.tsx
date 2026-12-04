@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type ApprovalView } from "../src/api";
+import { ApiError, type ApprovalView, type PilotApi } from "../src/api";
 import { ApprovePage } from "../src/approve/ApprovePage";
 import { deferred, renderWithApi, sampleView, stubApi } from "./helpers";
 
@@ -335,6 +335,37 @@ describe("the owner's page", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
     expect(screen.queryByText(/nothing was sent/i)).toBeNull();
+  });
+
+  it("finds the request answered when a lost Approve lands after the read-back, having claimed nothing about what was sent", async () => {
+    // The first press is lost and the read-back still says proposed, so all the page can say is that it could not confirm.
+    // Then the Approve reaches Manut AI and the reply goes out; the page only learns it when the owner presses Approve again,
+    // which is safe because a decision settles once: the API answers that the request is already decided, and the page shows
+    // how it ended. Any claim that the reply had not been sent would have been false from the moment the Approve landed
+    // (CodeRabbit on the pull request, 4 Dec 2026).
+    const decided = sampleView({ state: "confirmed", decidedAt: "2026-11-23T12:42:00Z" });
+    const decide = vi.fn<PilotApi["decide"]>()
+      .mockRejectedValueOnce(new ApiError(0, "network"))
+      .mockRejectedValueOnce(new ApiError(409, "already_decided", decided));
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()), decide }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(document.body.textContent).not.toMatch(/nothing was sent|nothing went out|not been sent|hasn't been sent|not yet/i);
+
+    fireEvent.click(approveButton());
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe(
+      "This request was already answered at 19:42, so your answer was not used. Nothing was sent twice.",
+    );
+    expect(screen.getByText("Approved. Nam sent the reply to Khun Ploy.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    // Both presses went through the one decision call, and the second sent nothing of its own.
+    expect(decide).toHaveBeenCalledTimes(2);
+    expect(decide).toHaveBeenNthCalledWith(1, TOKEN, true);
+    expect(decide).toHaveBeenNthCalledWith(2, TOKEN, true);
   });
 
   it("asks for consent when the backend says it is missing", async () => {
