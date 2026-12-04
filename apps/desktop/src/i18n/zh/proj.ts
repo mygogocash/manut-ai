@@ -4,6 +4,7 @@ export const proj: Record<keyof typeof en, string> = {
   // New project on the Code page (item 100b, code/NewProject.tsx)
   "proj.new": "新建项目",
   "proj.newTip": "新建一个已启动 git 的文件夹，并列在这里",
+  "proj.hold": "新建项目仍在处理 GitHub 上的步骤。完成后即可关闭。",
   "proj.folder": "文件夹",
   "proj.folderHint": "主文件夹中的新文件夹或空文件夹。在其中启动 git，不添加其他任何内容。",
   "proj.choose": "选择…",
