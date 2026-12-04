@@ -41,7 +41,8 @@ import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
 import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../lib/titleModel";
 import { Icon, type IconName } from "../ui/icons";
 import { Row } from "./DevRow";
-import { availableChannels, isNightlyBuild, parseChannel, setUpdateChannel, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
+import { availableChannels, holdsAlphaKey, parseChannel, pickChannel, setUpdateChannel, showsBackNote, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { SEARCH_PAGES } from "./search/entries";
 import { searchSettings } from "./search/find";
 import { SearchBanner } from "./search/SearchBanner";
@@ -658,21 +659,64 @@ function CloseSeg({ machine }: { machine: boolean }) {
   );
 }
 
-/** Settings › General › Updates: a stable build cannot install a nightly signed with the nightly's own key. */
-function UpdateChannelSeg() {
+/** Settings › General › Updates (item 111f): Stable, or Alpha when this build holds the alpha key. Alpha is the person's own
+ *  opt-in: choosing it asks once with the shared confirm card, and nothing else turns it on. Going back to Stable is one
+ *  click and says what happens on an Alpha build: the updater never installs an older version, so the next Stable release
+ *  newer than this build is the one that comes (docs/decisions/111f-alpha-channel.md). */
+function UpdatesRow() {
   const [channel, setChannel] = useState<UpdateChannel>(updateChannel());
+  const [asking, setAsking] = useState(false);
+  const choose = (next: UpdateChannel) => {
+    setUpdateChannel(next);
+    setChannel(updateChannel());
+  };
+  const alpha = holdsAlphaKey();
   return (
-    <Modes
-      label={t("set.updatesChannel")}
-      value={channel}
-      options={availableChannels().map((value) => ({ value, label: t(value === "stable" ? "set.channelStable" : "set.channelNightly") }))}
-      onChange={(v) => {
-        const next = parseChannel(v);
-        setUpdateChannel(next);
-        setChannel(next);
-      }}
-      testId="update-channel-seg"
-    />
+    <Row
+      title={t("set.updates")}
+      hint={t(alpha ? "set.updatesAlphaNote" : "set.updatesStableNote")}
+      hints={[showsBackNote(channel) ? t("set.updatesBackNote") : null]}
+    >
+      <Modes
+        label={t("set.updatesChannel")}
+        value={channel}
+        options={availableChannels().map((value) => ({ value, label: t(value === "stable" ? "set.channelStable" : "set.channelAlpha") }))}
+        onChange={(v) => {
+          const next = parseChannel(v);
+          const what = pickChannel(channel, next);
+          if (what === "ask") setAsking(true);
+          else if (what === "set") choose(next);
+        }}
+        testId="update-channel-seg"
+      />
+      {asking && (
+        <ConfirmDialog
+          title={t("set.alphaAskTitle")}
+          testId="alpha-ask"
+          onCancel={() => setAsking(false)}
+          buttons={(primary) => (
+            <>
+              <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={() => setAsking(false)} data-testid="alpha-ask-no">
+                {t("set.alphaAskNo")}
+              </button>
+              <button
+                type="button"
+                className="upd-dlg-btn"
+                onClick={() => {
+                  setAsking(false);
+                  choose("nightly");
+                }}
+                data-testid="alpha-ask-yes"
+              >
+                {t("set.alphaAskYes")}
+              </button>
+            </>
+          )}
+        >
+          {t("set.alphaAskBody")}
+        </ConfirmDialog>
+      )}
+    </Row>
   );
 }
 
@@ -901,9 +945,7 @@ function GeneralPage() {
         ) : (
           // the channel is kept on this Mac and read at every check (src/sidebar/updateChannel.ts); the App Store
           // edition has none, since the store updates it
-          <Row title={t("set.updates")} hint={t(isNightlyBuild() ? "set.updatesChannelNote" : "set.updatesStableNote")}>
-            <UpdateChannelSeg />
-          </Row>
+          <UpdatesRow />
         )}
       </div>
       <div className="st-gh">{t("set.runtime")}</div>

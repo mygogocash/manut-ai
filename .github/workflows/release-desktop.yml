@@ -74,6 +74,22 @@ jobs:
             echo "::error::The tag $GITHUB_REF_NAME does not match the app's version ($version): expected desktop-v$version."
             exit 1
           fi
+      # The Alpha channel (item 111f): every build step below is given the repository variable NIGHTLY_UPDATER_PUBKEY, the
+      # public half of the key the nightly signs with, so a stable build can offer Alpha and verify Alpha's files with that
+      # key alone (src-tauri/src/update_channel.rs). Public by nature, so a variable and not a secret, and it needs no
+      # environment. Not set: the release offers Stable only, as before. Set but not a Tauri public key, or the stable key
+      # itself: stop here, before a macOS minute is spent, since the owner meant to turn Alpha on. Linux and Windows
+      # wait for this job, so the check covers them too.
+      - name: Check the alpha key, if one is set
+        env:
+          NIGHTLY_UPDATER_PUBKEY: ${{ vars.NIGHTLY_UPDATER_PUBKEY }}
+        run: |
+          if [ -z "$NIGHTLY_UPDATER_PUBKEY" ]; then
+            echo "### No NIGHTLY_UPDATER_PUBKEY: this release offers the Stable channel only" >> "$GITHUB_STEP_SUMMARY"
+          elif ! node .github/scripts/nightly.mjs updater "$NIGHTLY_UPDATER_PUBKEY" >/dev/null 2>"$RUNNER_TEMP/key-error"; then
+            echo "::error::$(cat "$RUNNER_TEMP/key-error")"
+            exit 1
+          fi
       - name: Install stable Rust and the target
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
@@ -150,6 +166,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NIGHTLY_UPDATER_PUBKEY: ${{ vars.NIGHTLY_UPDATER_PUBKEY }}
         with:
           projectPath: apps/desktop
           tagName: desktop-v__VERSION__
@@ -168,6 +185,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NIGHTLY_UPDATER_PUBKEY: ${{ vars.NIGHTLY_UPDATER_PUBKEY }}
         with:
           projectPath: apps/desktop
           tagName: desktop-v__VERSION__
@@ -226,6 +244,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NIGHTLY_UPDATER_PUBKEY: ${{ vars.NIGHTLY_UPDATER_PUBKEY }}
         with:
           projectPath: apps/desktop
           tagName: desktop-v__VERSION__
@@ -269,6 +288,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NIGHTLY_UPDATER_PUBKEY: ${{ vars.NIGHTLY_UPDATER_PUBKEY }}
         with:
           projectPath: apps/desktop
           tagName: desktop-v__VERSION__
