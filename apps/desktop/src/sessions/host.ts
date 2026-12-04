@@ -269,6 +269,9 @@ export interface SessionHost extends HistoryHost {
   laneCleanMerged?(cwd: string, held: string[]): Promise<LaneCleaned>;
   /** The lanes' working folders the app made for the repository `cwd` is in, newest first (only reads). */
   laneList?(cwd: string): Promise<KeptLane[]>;
+  /** What is in one lane folder the app made, read by itself: the list reads only the newest 20 of a repository (item 256). Only reads;
+   *  rejects `not_a_lane` for anything the app did not make. */
+  laneStatus?(worktree: string): Promise<KeptLane>;
   /** The developer's folders the app's lanes were made from, so the Code page lists a project whose last session closed while
    *  its lane's folder was kept (only reads). */
   laneProjects?(): Promise<string[]>;

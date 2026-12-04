@@ -268,4 +268,18 @@ export const lane = {
   "lane.show.diff": "Show the Diff",
   "lane.show.preview": "Show the Preview",
   "lane.show.tests": "Show the Tests",
+  // item 256: a lane's folder from its own row, several at once, and a note when a closed lane's folder is kept
+  "lane.folder.remove": "Remove this lane's folder…",
+  "lane.folder.gone": "The folder is removed. This chat stays listed, but it has no folder to work in now.",
+  "lane.folder.unread": "Could not read the folder: {error}",
+  "lane.kept.pick": "Pick the folder for {branch}",
+  "lane.kept.removePicked": "Remove {n} picked folders…",
+  "lane.kept.batchConfirm": "Remove Kit's folders for {n} lanes?",
+  "lane.kept.batchBranches": "The branches stay, with their commits.",
+  "lane.kept.batchDone": "Removed {n} folders.",
+  "lane.kept.batchLeft": "{n} stayed: what is in them changed since, or git would not take them. Look at them again.",
+  "lane.kept.batchClose": "Close",
+  "lane.kept.closedNote": "Kit's folder for {branch} is kept.",
+  "lane.kept.closedWhere": "It is listed on the Code page under Kit's folders kept.",
+  "lane.kept.dismiss": "Dismiss",
 };

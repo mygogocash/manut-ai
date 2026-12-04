@@ -1601,6 +1601,14 @@ async fn lane_list(cwd: String) -> Result<Vec<lane::Kept>, String> {
     tauri::async_runtime::spawn_blocking(move || lane::list(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())?
 }
 
+/// What is in one lane's folder, read by itself: the list reads only the newest 20 of a repository, and the page asks for the
+/// rest one at a time (item 256, lane.rs `status`). Only reads.
+#[tauri::command]
+async fn lane_status(worktree: String) -> Result<lane::Kept, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane::status(&home, &worktree)).await.map_err(|e| e.to_string())?
+}
+
 /// The developer's folders the app's lanes were made from (lane.rs), so the Code page lists a project whose last session closed
 /// while its lane's folder was kept. Only reads.
 #[tauri::command]
@@ -2694,6 +2702,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         move_finish,
         move_forget,
         lane_list,
+        lane_status,
         lane_projects,
         lane_remove,
         lane_scripts_read,
