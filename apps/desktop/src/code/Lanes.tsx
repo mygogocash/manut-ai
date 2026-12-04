@@ -5,8 +5,8 @@
 // `LanesView` takes the rows and the time as props and reads only the row marks (sidebar/rows.ts, item 76: pinned on top, settled below,
 // snoozed and archived put away behind one line), so a test can draw it; `useLaneRows` reads the stores.
 //
-// A row's state is one mark (item 167b, laneMark.ts): the kit's tag here, where there is room for its words, and the kit's status dot in
-// the side menu, the palette and the open lane's header, all from the same `LaneMark`. A lane whose turn ended while its chat was off
+// A row's state is one mark (item 167b, laneMark.ts): a tag here, where there is room for its words (the UI kit's, LaneTag.tsx, item 328), and
+// the status dot in the side menu, the palette and the open lane's header, all from the same `LaneMark`. A lane whose turn ended while its chat was off
 // screen has its title in weight 600 and its line saying when it finished, until the person opens it.
 //
 // The canvas's New lane is the band's quiet link (item 68). It is not a second way to start a lane: it opens the + menu on its
@@ -43,6 +43,7 @@ import { askText, getStore, selectAsks, useStore, type AppState } from "../state
 import { failedNames, laneFactsOf, laneLine, laneStatus, passedOf, testState, type LaneRecord, type LaneStatus } from "./lane";
 import { changedFiles } from "./changes";
 import { finishedWords, laneMarkOf, markWords } from "./laneMark";
+import { LaneTag } from "./LaneTag";
 import { isLaneChat, laneOf, useLanesVersion } from "./laneStore";
 import { LOOK_ICON, LOOK_VIEWS, setPaneView, type LookView } from "./paneState";
 import { useLaneAway } from "../windows/displayState";
@@ -490,7 +491,7 @@ function JobItem({ group, now, open, onToggle, onView, lane }: { group: JobGroup
               return (
                 <span key={l.id} className="job-one" data-testid={`lane-job-agent-${l.id}`} data-status={l.status}>
                   {l.agentId && <AgentMark agent={l.agentId} size={16} />}
-                  <span className={`tag ${mark.tone}`.trim()}>
+                  <LaneTag tone={mark.tone}>
                     {l.status === "working" ? (
                       <>
                         {l.testing ? t("lane.testing") : l.step || markWords(mark)}
@@ -499,7 +500,7 @@ function JobItem({ group, now, open, onToggle, onView, lane }: { group: JobGroup
                     ) : (
                       markWords(mark)
                     )}
-                  </span>
+                  </LaneTag>
                 </span>
               );
             })}
@@ -526,6 +527,16 @@ export function branchTitle(b: LaneBranchTag): string {
     case "folder":
       return t("lane.noBranch");
   }
+}
+
+/** A lane's branch as the board draws it (item 328): quiet code text beside the title. It is a name and not a state, so it wears no dot
+ *  and no pill (those are the tag's, and say a state), and it gives way with an ellipsis before the state does. */
+export function BranchName({ branch, testId }: { branch: LaneBranchTag; testId: string }) {
+  return (
+    <span className="lane-branch" title={branchTitle(branch)} data-testid={testId} data-kind={branch.kind}>
+      {branch.name}
+    </span>
+  );
 }
 
 function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, place, mark, board = false }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
@@ -564,12 +575,8 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
             </span>
           )}
         </span>
-        {row.branch && (
-          <span className="tag mono" title={branchTitle(row.branch)} data-testid="lane-branch" data-kind={row.branch.kind}>
-            {row.branch.name}
-          </span>
-        )}
-        <span className={`tag ${lm.tone}`.trim()} data-testid="lane-state" data-tone={lm.tone || "plain"}>
+        {row.branch && <BranchName branch={row.branch} testId="lane-branch" />}
+        <LaneTag tone={lm.tone} testId="lane-state">
           {row.status === "working" ? (
             <>
               {row.testing ? t("lane.testing") : row.step || markWords(lm)}
@@ -578,7 +585,7 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
           ) : (
             markWords(lm)
           )}
-        </span>
+        </LaneTag>
       </button>
       {row.sparseError && <p className="mut lline" data-testid="lane-sparse-fallback">{t("lane.sparseFallback", { error: row.sparseError })}</p>}
       <LanePorts ports={row.ports} />

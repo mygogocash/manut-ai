@@ -15,10 +15,12 @@
 // `OwnerWorkView` takes everything it shows as props and uses no hooks, so a test can draw it; KitPanel.tsx fills it, and `useCardNews`
 // says aloud a card that turns into one that wants the person.
 import "./room.css";
+import { Button } from "@manut/ui-kit";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import type { RowMarks } from "../sidebar/rows";
 import { requestWords } from "./LaneStep";
+import { LaneTag } from "./LaneTag";
 import { laneOrder, type LaneInOrder, type LaneRow } from "./Lanes";
 import { cardNews, ownerCardOf, sayAgain, type CardKind } from "./ownerCard";
 
@@ -58,9 +60,9 @@ function OwnerCardItem({ row, place, onOpen }: { row: LaneRow; place: LaneInOrde
         <h3 className={`room-card-t${card.notLooked ? " unread" : ""}`} data-testid="owner-lane-title">
           {row.title}
         </h3>
-        <span className={`tag ${card.tone}`.trim()} data-testid="owner-lane-state" data-tone={card.tone || "plain"}>
+        <LaneTag tone={card.tone} testId="owner-lane-state">
           {progress ? `${state} · ${progress}` : state}
-        </span>
+        </LaneTag>
         {card.progress && (
           // the bar moves only when a step of the agent's own list is done: it never fills by time
           <span
@@ -83,17 +85,16 @@ function OwnerCardItem({ row, place, onOpen }: { row: LaneRow; place: LaneInOrde
             {request.join(" · ")}
           </p>
         )}
-        <button
-          type="button"
-          className={card.primary ? "btn dark" : "btn"}
+        <Button
+          kind={card.primary ? "primary" : "secondary"}
           onClick={() => onOpen(row.id)}
           title={t("lane.open")}
-          data-testid="owner-lane-open"
-          data-primary={card.primary || undefined}
+          testId="owner-lane-open"
+          data-primary={card.primary ? "true" : undefined}
         >
           {t("room.look")}
           {card.notLooked && <span className="vh">, {t("lane.notLooked")}</span>}
-        </button>
+        </Button>
       </div>
     </li>
   );

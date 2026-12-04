@@ -10,7 +10,7 @@ import { LANGS, setLang, t } from "../i18n";
 import type { LanePull } from "../tasks/pulls";
 import { laneRowOf, type LaneRow } from "./Lanes";
 import { emptyLane, type LaneStatus } from "./lane";
-import { laneMarkOf } from "./laneMark";
+import { laneMarkOf, tagTone } from "./laneMark";
 import { ownerCardOf } from "./ownerCard";
 import { OwnerWorkView, ownerRequestWords, type OwnerWorkProps } from "./OwnerWork";
 
@@ -23,6 +23,10 @@ const draw = (rows: LaneRow[], over: Partial<OwnerWorkProps> = {}) => renderToSt
 /** The text a person would read: tags removed, entities decoded. */
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const at = (html: string, id: string) => html.indexOf(`data-testid="owner-lane-${id}"`);
+/** What the kit's tag holds after its dot, which is the words a screen reader reads (the dot is hidden from it). */
+const DOT = '<i aria-hidden="true"></i>';
+/** A card's state tag as drawn: the mark's own tone, the tag's tone that draws it, and the words. */
+const STATE = /data-mark="([^"]*)" data-tone="([^"]*)" data-testid="owner-lane-state"><i aria-hidden="true"><\/i>([^<]*)</;
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);
   if (!isValidElement(node)) return [];
@@ -39,7 +43,7 @@ describe("a card of Kit's work", () => {
     const pull: LanePull = { ...open, checks: { passed: 2, failed: 0, pending: 0, total: 2 }, review: "required", conflict: true };
     const html = draw([row("a", { title: "Fix the totals", status: "checked", pull })]);
     expect(html).toMatch(/data-testid="owner-lane-title">Fix the totals</);
-    expect(html).toMatch(/data-testid="owner-lane-state"[^>]*>Ready for you</);
+    expect(html).toMatch(new RegExp(`data-testid="owner-lane-state"[^>]*>${DOT}Ready for you<`));
     expect(html).toMatch(/data-testid="owner-lane-line">Kit finished. Have a look.</);
     expect(html).toMatch(/data-testid="owner-lane-request">Open · Checks passed · Review needed · Conflicts with its base</);
     expect(html).toMatch(/data-testid="owner-lane-open"[^>]*>Look at it</);
@@ -61,9 +65,11 @@ describe("a card of Kit's work", () => {
     expect(html.match(/data-testid="owner-lane-state"/g)).toHaveLength(states.length);
     for (const status of states) {
       const mark = laneMarkOf(status);
-      const one = html.slice(at(html, status)).match(/data-testid="owner-lane-state" data-tone="([^"]*)">([^<]*)</)!;
-      expect(one[2], status).toBe(t(ownerCardOf({ status }).state));
+      const one = html.slice(at(html, status)).match(STATE)!;
+      expect(one[3], status).toBe(t(ownerCardOf({ status }).state));
+      // the mark's own tone, and the kit's tag's that draws it
       expect(one[1], status).toBe(mark.tone || "plain");
+      expect(one[2], status).toBe(tagTone(mark.tone));
     }
     // the words the flow gives an owner
     const said = words(html);
@@ -74,7 +80,10 @@ describe("a card of Kit's work", () => {
 
   it("says a lane whose request merged is done, unless Kit is at it again or it asks", () => {
     const html = draw([row("merged", { status: "checked", merged: true }), row("again", { status: "working", merged: true }), row("asks", { status: "needs_you", merged: true })]);
-    const state = (id: string) => html.slice(at(html, id)).match(/data-testid="owner-lane-state" data-tone="([^"]*)">([^<]*)</)!.slice(1);
+    const state = (id: string) => {
+      const one = html.slice(at(html, id)).match(STATE)!;
+      return [one[1], one[3]];
+    };
     expect(state("merged")).toEqual(["ok", "Done"]);
     expect(state("again")[1]).toBe("Building");
     expect(state("asks")[1]).toBe("Needs you");
@@ -90,14 +99,14 @@ describe("a card of Kit's work", () => {
 describe("the progress of a card Kit is building", () => {
   it("is the count of its agent's own list, in words and as a bar a screen reader can read", () => {
     const html = draw([row("a", { status: "working", progress: { done: 3, total: 5 } })]);
-    expect(html).toMatch(/data-testid="owner-lane-state"[^>]*>Building · 3 of 5</);
+    expect(html).toMatch(new RegExp(`data-testid="owner-lane-state"[^>]*>${DOT}Building · 3 of 5<`));
     expect(html).toMatch(/role="progressbar" aria-label="3 of 5 steps done" aria-valuemin="0" aria-valuemax="5" aria-valuenow="3" data-testid="owner-lane-bar"/);
     expect(html).toMatch(/data-testid="owner-lane-bar"><span style="width:60%"/);
   });
 
   it("is not drawn while the agent keeps no list, since a bar that fills by time would be a guess", () => {
     const html = draw([row("a", { status: "working" })]);
-    expect(html).toMatch(/data-testid="owner-lane-state"[^>]*>Building</);
+    expect(html).toMatch(new RegExp(`data-testid="owner-lane-state"[^>]*>${DOT}Building<`));
     expect(html).not.toContain("owner-lane-bar");
     expect(html).not.toContain(" of ");
   });
@@ -124,7 +133,10 @@ describe("a card's one button", () => {
     const html = draw(kinds.map(([id, over]) => row(id, over)));
     for (const [id, , primary] of kinds) {
       const card = html.slice(at(html, id)).split("</li>")[0];
-      expect(card, id).toMatch(primary ? /class="btn dark"[^>]*data-primary="true"/ : /class="btn" /);
+      // the kit's primary button, marked as the one the card wants pressed; any other card has the kit's plain one and no such mark
+      const button = card.match(/<button[^>]*data-testid="owner-lane-open"[^>]*>/)![0];
+      expect(button, id).toMatch(primary ? /class="k-btn k-primary"/ : /class="k-btn"/);
+      expect(button.includes('data-primary="true"'), id).toBe(primary);
       expect(card.match(/<button/g), id).toHaveLength(1);
     }
     // exactly one button on every card, and every one says the same: it opens the lane, whatever the lane's state
@@ -134,7 +146,7 @@ describe("a card's one button", () => {
   it("is never the primary one on a settled card: the person dealt with it or left it", () => {
     const html = draw([row("settled", { status: "checked" })], { marks: { "session:settled": { settled: true } } });
     expect(html).toMatch(/data-place="settled"/);
-    expect(html).not.toContain("btn dark");
+    expect(html).not.toContain("k-primary");
   });
 });
 

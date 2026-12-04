@@ -137,12 +137,17 @@
   gap: 6px;
   font-size: var(--fs-13);
 }
-.kitp .lane .tag.mono {
+/* The branch is quiet code text (Lanes.tsx `BranchName`, item 328) and gives way with an ellipsis; the state's tag is the UI kit's. */
+.kitp .lane .lane-branch {
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
 }
-.kitp .lane .tag .when {
+.kitp .lane .k-tag .when {
   font-weight: 400;
 }
 .kitp .lane .lline {
@@ -365,7 +370,7 @@
 .kitp .lane-column .rowl { flex-wrap: wrap; gap: 6px; text-align: left; }
 .kitp .lane-column .rowl .l1 { flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .who { width: 100%; }
-.kitp .lane-column .tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.kitp .lane-column .k-tag, .kitp .lane-column .lane-branch { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .lline { overflow-wrap: anywhere; }
 .kitp .lane-board-empty { font-size: var(--fs-12); padding: 0 10px; }
 /* The owner's view of Kit's work is cards since item 328: room.css draws them. */
