@@ -16,6 +16,7 @@ export const phone = {
   "phone.earlier": "Earlier",
   "phone.onMachine": "On {machine}",
   "phone.practice": "Practice",
+  "phone.practiceNote": "Practice: a pretend Mac. Nothing leaves this phone.",
   // Manut's page: the greeting by the shop's clock, what waits, and three chats to pick up
   "phone.morning": "Good morning",
   "phone.afternoon": "Good afternoon",

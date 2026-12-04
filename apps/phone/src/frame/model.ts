@@ -48,6 +48,17 @@ export function listsSettled(machines: Pick<Machines, "entries">): boolean {
   });
 }
 
+/** Whether the app may say that nothing needs the person: every Mac is connected and has said which chats it has, and none of
+ *  them waits. A Mac that cannot be asked may be holding an approval, so while one is away, being reached, cleared or
+ *  forgotten, a page says only that (its note), never "all clear" over a list it cannot vouch for. */
+export function allClear(machines: Pick<Machines, "entries">, chats: readonly PhoneChat[]): boolean {
+  if (chats.some((c) => c.row.state === "needs_you")) return false;
+  return machines.entries.every(({ remote }) => {
+    const view = remote.view;
+    return view.phase === "paired" && view.link === "live" && view.chats !== null && !view.forgotten;
+  });
+}
+
 /** The chat the app opens on (the design's "the last chat"): the newest that needs the person, so a notification, which
  *  says only that a Mac needs them, lands on what it was about; else the newest chat. Null opens Manut's page, the greeting. */
 export function firstChat(chats: readonly PhoneChat[]): PhoneChat | null {
@@ -123,6 +134,18 @@ export const chatLive = (view: Paired): boolean => view.link === "live" && !!vie
 
 /** The key a presented sheet is remembered by, so one closed is never put up again by itself. */
 export const sheetKey = (place: ChatPlace, ask: string): string => JSON.stringify([place.host, place.chat, ask]);
+
+/** The sheets shown so far with `key` added: closed or answered, a sheet is remembered so it does not come back by itself. */
+export const rememberSheet = (shown: ReadonlySet<string>, key: string): ReadonlySet<string> => new Set(shown).add(key);
+
+/** The sheets shown so far, forgetting every one of `place`'s chat: opened from Needs you or Manut's cards, a chat puts its
+ *  waiting approval up again, even one the person closed before ("Each opens its chat with its approval as a sheet again"). */
+export function forgetSheets(shown: ReadonlySet<string>, place: ChatPlace): ReadonlySet<string> {
+  // A key is `["host","chat","ask"]`, so every key of this chat begins with its first two items and the comma that leads into
+  // the ask. JSON escapes a quote inside a name, so no other chat's key can begin the same way.
+  const mine = `${JSON.stringify([place.host, place.chat]).slice(0, -1)},`;
+  return new Set([...shown].filter((key) => !key.startsWith(mine)));
+}
 
 /** The approval the bottom sheet shows next for the chat on screen: the oldest open one this phone can answer now, that no
  *  sheet has shown before. Once shown, closing it is not an answer: the card keeps waiting in the chat with its own buttons,

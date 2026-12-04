@@ -12,6 +12,7 @@
 // - Error: an answer that did not go says why on its card. Success: the card settles.
 import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
 import { FAMILY } from "@manut/faces";
+import { Banner, Button, Skeleton } from "@manut/ui-kit";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../../../web/src/app/mac/MacTab";
 import { Picture, SendMessage } from "../../../web/src/app/mac/MachineWork";
@@ -41,7 +42,7 @@ export function LinkBanner({ s, view, now }: { s: AppStrings; view: Paired; now:
   if (view.link === "live" || view.forgotten) return null;
   if (view.link === "connecting" && view.down === null) {
     return (
-      <p className="pf-status mut" role="status">
+      <p className="pf-status" role="status">
         <Pulse />
         {m.reaching}
       </p>
@@ -49,13 +50,12 @@ export function LinkBanner({ s, view, now }: { s: AppStrings; view: Paired; now:
   }
   const asOf = view.open?.loaded ? (view.open.asOf ?? view.confirmedAt) : view.confirmedAt;
   const shown = (view.open !== null || view.chats !== null) && !view.cleared;
+  const words = `${m.down(view.down ?? "lost", null)}${shown && asOf !== null ? ` ${m.greyed(whenText(s, new Date(asOf).toISOString(), now))}` : ""}`;
   return (
-    <div className="banner warn pf-banner" role="status" data-testid="phone-down">
-      <CloudOffIcon />
-      <span className="grow">
-        {m.down(view.down ?? "lost", null)}
-        {shown && asOf !== null ? ` ${m.greyed(whenText(s, new Date(asOf).toISOString(), now))}` : ""}
-      </span>
+    <div className="pf-banner">
+      <Banner tone="warn" icon={<CloudOffIcon />} say={m.down(view.down ?? "lost", null)} testId="phone-down">
+        {words}
+      </Banner>
     </div>
   );
 }
@@ -69,9 +69,9 @@ function Bubble({ m, words, message, member, remote, when }: { m: MacStrings; wo
     <>
       <p className={`pf-text${long && !open ? " pf-fold" : ""}`}>{message.text}</p>
       {long && (
-        <button type="button" className="btn ghost pf-more-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Button kind="quiet" className="pf-more-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? words["phone.showLess"] : words["phone.showAll"]}
-        </button>
+        </Button>
       )}
       {message.pictures?.map((p) => <Picture key={p.index} m={m} remote={remote} message={message.id} index={p.index} name={p.name} />)}
     </>
@@ -113,14 +113,16 @@ export function ChatPage({ s, words, remote, place, now }: { s: AppStrings; word
   const lastKey = last ? ("message" in last ? `m${last.message.id}` : `a${last.ask.id}${last.ask.open ? "" : "x"}`) : "";
 
   // The thread opens at its newest end, and follows what arrives while the person is there; one who scrolled back to read
-  // stays where they are.
+  // stays where they are. A chat just opened is at its end, wherever the last one was left, so that is settled first.
+  const shownChat = useRef<string | null>(null);
   useLayoutEffect(() => {
+    if (shownChat.current !== place.chat) {
+      shownChat.current = place.chat;
+      atEnd.current = true;
+    }
     const el = scroller.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight;
   }, [place.chat, open?.loaded, lastKey]);
-  useLayoutEffect(() => {
-    atEnd.current = true;
-  }, [place.chat]);
 
   // A reply that arrives while the chat is on screen is said once, whole (the flow's last block): the Mac sends each
   // message complete, so nothing is said word by word. What the chat held when it opened is not said again.
@@ -157,24 +159,26 @@ export function ChatPage({ s, words, remote, place, now }: { s: AppStrings; word
     body = <Notice icon={<CloudOffIcon />} title={m.clearedTitle} body={m.clearedBody} />;
   } else if (!open) {
     body = paired.chatGone ? (
-      <div className="banner warn" role="status" data-testid="phone-chat-gone">
-        <span className="grow">{m.chatGone}</span>
+      <div className="pf-banner">
+        <Banner tone="warn" say={m.chatGone} testId="phone-chat-gone">
+          {m.chatGone}
+        </Banner>
       </div>
     ) : (
-      <Skeleton label={m.chatLoading} />
+      <ChatSkeleton label={m.chatLoading} />
     );
   } else {
     body = (
       <>
         {catchingUp && (
-          <p className="pf-line mut" role="status" data-testid="phone-catching-up">
+          <p className="pf-line" role="status" data-testid="phone-catching-up">
             <Pulse />
             {m.catchingUp(whenText(s, new Date(open.asOf!).toISOString(), now))}
           </p>
         )}
-        {!open.loaded && (live || paired.link === "connecting" ? <Skeleton label={m.chatLoading} /> : <p className="pf-line mut" role="status">{m.chatNotLoaded}</p>)}
+        {!open.loaded && (live || paired.link === "connecting" ? <ChatSkeleton label={m.chatLoading} /> : <p className="pf-line" role="status">{m.chatNotLoaded}</p>)}
         {open.slow && live && (
-          <p className="pf-line mut" role="status">
+          <p className="pf-line" role="status">
             <Pulse />
             {m.stillLoading}
           </p>
@@ -196,7 +200,7 @@ export function ChatPage({ s, words, remote, place, now }: { s: AppStrings; word
             </ul>
           ),
         )}
-        {open.loaded && open.view.messages.some((msg) => /https?:\/\//i.test(msg.text)) && <p className="hint" style={{ margin: 0 }}>{m.linksNote}</p>}
+        {open.loaded && open.view.messages.some((msg) => /https?:\/\//i.test(msg.text)) && <p className="hint pf-flat">{m.linksNote}</p>}
       </>
     );
   }
@@ -238,20 +242,19 @@ export function ChatPage({ s, words, remote, place, now }: { s: AppStrings; word
             </p>
           )}
           {canStop && (
-            <button
-              type="button"
+            <Button
+              kind="icon"
+              label={open?.stopping ? m.stopping : m.stop}
+              busy={open?.stopping}
               className="pf-round"
-              aria-label={open?.stopping ? m.stopping : m.stop}
-              aria-busy={open?.stopping || undefined}
-              disabled={open?.stopping}
-              data-testid="phone-stop"
               onClick={() => void remote.stop()}
+              testId="phone-stop"
             >
               <StopIcon />
-            </button>
+            </Button>
           )}
         </div>
-        <p className="vh" aria-live="polite">
+        <p className="k-vh" aria-live="polite">
           {said}
         </p>
       </footer>
@@ -259,14 +262,15 @@ export function ChatPage({ s, words, remote, place, now }: { s: AppStrings; word
   );
 }
 
-/** A skeleton answer while the chat loads, said once as "Loading". */
-function Skeleton({ label }: { label: string }) {
+/** A skeleton answer while the chat loads, in the shape of one: the person's line, then the reply's. */
+function ChatSkeleton({ label }: { label: string }) {
   return (
-    <div className="pf-skeleton" role="status" aria-busy="true" data-testid="phone-chat-loading">
-      <span className="vh">{label}</span>
-      <div className="skel" style={{ width: "62%", height: 14, alignSelf: "flex-end" }} />
-      <div className="skel" style={{ width: "78%", height: 14 }} />
-      <div className="skel" style={{ width: "54%", height: 14 }} />
+    <div data-testid="phone-chat-loading">
+      <Skeleton label={label}>
+        <span className="k-skel pf-skel-you" />
+        <span className="k-skel" style={{ width: "78%" }} />
+        <span className="k-skel" style={{ width: "54%" }} />
+      </Skeleton>
     </div>
   );
 }

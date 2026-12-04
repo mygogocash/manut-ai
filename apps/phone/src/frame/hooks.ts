@@ -1,9 +1,46 @@
-// The frame's small hooks: whether the screen is a tablet's, how much of it the keyboard covers, and one finger's swipe.
+// The frame's small hooks: whether the screen is a tablet's, how much of it the keyboard covers, one finger's swipe, the
+// clock the page's times are read against, and the note that a Mac is back.
+import type { Machines } from "@manut/machine-client";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { swipeOf } from "./model";
 
-/** Where the drawer stays open as a sidebar (machines.md: "On a tablet the drawer stays open as a sidebar"). The same width
- *  as frame.css's media query, so the drawer's behaviour and its look change together. */
+/** How often the page's times ("Today", "5 minutes ago") are read again while nothing else changes. */
+export const CLOCK_MS = 30_000;
+
+/** The time now, in milliseconds, moved on every `CLOCK_MS`, so a page left open through midnight, or for an hour, still
+ *  says the right day and "ago". `clock` is the app's `Date.now`; a test hands its own. */
+export function useNow(clock: () => number): number {
+  const [now, setNow] = useState(clock);
+  useEffect(() => {
+    setNow(clock());
+    const tick = setInterval(() => setNow(clock()), CLOCK_MS);
+    return () => clearInterval(tick);
+  }, [clock]);
+  return now;
+}
+
+/** Calls `back` once each time a Mac that was connected, lost, and is connected again: the flow's "Back online." A Mac that
+ *  never connected and then does is not "back". Run on every render, so it sees every change the shared client makes. */
+export function useBackOnline(machines: Machines | null, back: () => void): void {
+  const live = useRef(new Set<string>());
+  const lost = useRef(new Set<string>());
+  useEffect(() => {
+    if (!machines) return;
+    for (const { id, remote } of machines.entries) {
+      const view = remote.view;
+      if (view.phase !== "paired") continue;
+      if (view.link === "live") {
+        live.current.add(id);
+        if (lost.current.delete(id)) back();
+      } else if (view.link === "down" && live.current.has(id)) {
+        lost.current.add(id);
+      }
+    }
+  });
+}
+
+/** Where the drawer stays open as a sidebar (machines.md: "On a tablet the drawer stays open as a sidebar"). The markup
+ *  differs by this query (PhoneFrame.tsx), so frame.css has no query of its own to keep in step with it. */
 export const TABLET = "(min-width: 600px)";
 
 /** Whether the screen is a tablet's now, following it as it turns. A page with no `matchMedia` (the tests' jsdom) is a phone. */

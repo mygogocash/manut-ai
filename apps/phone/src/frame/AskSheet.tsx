@@ -8,12 +8,15 @@
 // back for that ask by itself. While an answer is on its way nothing closes it ("the sheet can't be swiped away for that
 // second"); it closes itself once the answer has settled (PhoneFrame, model.ts `sheetDone`).
 //
-// It does not move as it arrives: the redesign's motion rules keep approvals still, so an ask is never caught mid-slide.
+// It does not travel as it arrives: it fades in where it stands (`mo-fade`, the Arrive move with no distance, in the
+// desktop's motion.css). The motion rules keep approvals still, and a button that is still moving under a thumb is how a
+// wrong one gets pressed; the design system's BottomSheet page says "rises", and the safer reading wins
+// (docs/decisions/330-redesign-phone.md).
 import type { ApprovalAsk, AskState, MacRemote } from "@manut/machine-client";
+import { Button } from "@manut/ui-kit";
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { CommandBox, NoteBanner } from "../../../web/src/app/mac/MacTab";
 import type { MacStrings } from "../../../web/src/app/strings";
-import { Pulse } from "../../../web/src/ui/owner";
 import type { FrameWords } from "../strings";
 import { useSwipe } from "./hooks";
 import { approvalOffer } from "./model";
@@ -56,14 +59,21 @@ export function AskSheet({ m, words, ask, state, remote, live, close }: {
     if (way === "down") shut();
   });
   // The sheet takes the focus as it opens, so a screen reader reads the whole ask, its title then the rest, before the
-  // buttons (the flow's last block).
-  useEffect(() => box.current?.focus(), []);
+  // buttons (the flow's last block), and gives it back to what had it when it goes, so a person is not left at the top of
+  // the page.
+  useEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    box.current?.focus();
+    return () => {
+      if (before?.isConnected) before.focus();
+    };
+  }, []);
   return (
     <>
-      <div className="pf-scrim pf-sheet-scrim" aria-hidden="true" onClick={shut} data-testid="phone-sheet-scrim" />
+      <div className="pf-scrim pf-sheet-scrim mo-fade" data-open aria-hidden="true" onClick={shut} data-testid="phone-sheet-scrim" />
       <section
         ref={box}
-        className="pf-sheet"
+        className="pf-sheet mo-fade"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -72,65 +82,70 @@ export function AskSheet({ m, words, ask, state, remote, live, close }: {
         tabIndex={-1}
         data-testid="phone-sheet"
         data-ask={ask.id}
-        onKeyDown={(e) => keepTab(e, box.current)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            shut();
+          } else keepTab(e, box.current);
+        }}
       >
         <div className="pf-sheet-grab" aria-hidden="true" data-testid="phone-sheet-grab" {...swipe} />
         <div className="pf-sheet-body">
           <div className="pf-sheet-ask">
-            <h2 id={titleId} className="big" style={{ margin: 0, overflowWrap: "anywhere" }}>
+            <h2 id={titleId} className="pf-sheet-title">
               {ask.plan ? m.startPlan : ask.title || m.approvalNeeded}
             </h2>
-            <div id={detailId} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div id={detailId} className="pf-sheet-detail">
               {ask.from && <p className="pf-sheet-from">{m.askedBy(ask.from)}</p>}
               {ask.command && <CommandBox text={ask.command} testId="phone-sheet-command" />}
-              {ask.long && <p className="hint" style={{ margin: 0 }}>{m.tooLongHere}</p>}
-              {ask.keyed && <p className="hint" style={{ margin: 0 }}>{m.keyedHere}</p>}
-              {ask.hidden && <p className="hint" style={{ margin: 0 }}>{m.hiddenHere}</p>}
-              {ask.plan && <p style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{ask.plan}</p>}
-              {ask.cwd && <p className="hint" style={{ margin: 0, overflowWrap: "anywhere" }}>{m.inCwd(ask.cwd)}</p>}
+              {ask.long && <p className="hint pf-flat">{m.tooLongHere}</p>}
+              {ask.keyed && <p className="hint pf-flat">{m.keyedHere}</p>}
+              {ask.hidden && <p className="hint pf-flat">{m.hiddenHere}</p>}
+              {ask.plan && <p className="pf-sheet-plan">{ask.plan}</p>}
+              {ask.cwd && <p className="hint pf-flat pf-wrap">{m.inCwd(ask.cwd)}</p>}
             </div>
           </div>
           {state?.note && <NoteBanner m={m} note={state.note} />}
-          {!live && !offer.settled && <p className="hint" style={{ margin: 0 }}>{m.answerWhenBack}</p>}
-          {live && !offer.answerable && !offer.settled && !state?.confirm && <p className="hint" style={{ margin: 0 }}>{m.onlyOnMac}</p>}
+          {!live && !offer.settled && <p className="hint pf-flat">{m.answerWhenBack}</p>}
+          {live && !offer.answerable && !offer.settled && !state?.confirm && <p className="hint pf-flat">{m.onlyOnMac}</p>}
         </div>
         <div className="pf-sheet-buttons">
           {state?.confirm && live ? (
             // The passkey prompt was closed or did not open: it opens again only inside a tap, as iOS requires.
-            <button type="button" className="btn dark pf-wide" onClick={() => state.confirm?.()}>
+            <Button kind="primary" onClick={() => state.confirm?.()} testId="phone-sheet-confirm">
               {m.confirm}
-            </button>
+            </Button>
           ) : offer.answerable && !offer.settled ? (
             <>
               {offer.once && (
-                <button type="button" className="btn dark pf-wide" disabled={busy} aria-busy={offer.busy === "allow" || undefined} onClick={() => void remote.allowOnce(ask.id)}>
-                  {offer.busy === "allow" ? (
-                    <>
-                      <Pulse />
-                      {m.allowing}
-                    </>
-                  ) : (
-                    m.allowOnce
-                  )}
-                </button>
+                <Button
+                  kind="primary"
+                  busy={offer.busy === "allow"}
+                  busyLabel={m.allowing}
+                  disabled={busy && offer.busy !== "allow"}
+                  onClick={() => void remote.allowOnce(ask.id)}
+                  testId="phone-sheet-allow"
+                >
+                  {m.allowOnce}
+                </Button>
               )}
               {offer.no && (
-                <button type="button" className="btn pf-wide" disabled={busy} aria-busy={offer.busy === "no" || undefined} onClick={() => void remote.no(ask.id)}>
-                  {offer.busy === "no" ? (
-                    <>
-                      <Pulse />
-                      {m.sayingNo}
-                    </>
-                  ) : (
-                    m.no
-                  )}
-                </button>
+                <Button
+                  kind="secondary"
+                  busy={offer.busy === "no"}
+                  busyLabel={m.sayingNo}
+                  disabled={busy && offer.busy !== "no"}
+                  onClick={() => void remote.no(ask.id)}
+                  testId="phone-sheet-no"
+                >
+                  {m.no}
+                </Button>
               )}
             </>
           ) : null}
-          <button type="button" className="btn ghost pf-wide" disabled={busy} onClick={shut} data-testid="phone-sheet-later">
+          <Button kind="quiet" disabled={busy} onClick={shut} testId="phone-sheet-later">
             {words["phone.answerLater"]}
-          </button>
+          </Button>
         </div>
       </section>
     </>

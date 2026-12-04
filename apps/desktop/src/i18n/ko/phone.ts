@@ -15,6 +15,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.earlier": "이전",
   "phone.onMachine": "{machine}에서",
   "phone.practice": "연습",
+  "phone.practiceNote": "연습 중이에요. 가짜 Mac을 쓰고 있고, 이 휴대폰 밖으로는 아무것도 나가지 않아요.",
   // Manut's page
   "phone.morning": "좋은 아침이에요",
   "phone.afternoon": "좋은 오후예요",

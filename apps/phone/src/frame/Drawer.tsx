@@ -1,10 +1,15 @@
 // The drawer (item 330; machines.md, "Chat on the phone", step 2): New chat, Manut, Needs you, then the chats by day, then
 // More. On a phone it slides over the page from the left, from the menu or a swipe from the screen's edge, and a swipe
-// back, a tap outside it or Escape closes it; on a tablet it stays open beside the page as a sidebar.
+// back, a tap outside it, its Close button or Escape closes it; on a tablet it stays open beside the page as a sidebar.
+//
+// On a phone it is always in the page and only slides out of the way (`data-open`, frame.css), so it moves on the
+// stylesheet's one panel-sliding transition (`--tr-slide`, docs/motion.md) and with reduced motion simply is or is not
+// there. Closed, it is inert: nothing in it can be reached by touch, Tab or a screen reader.
 //
 // The design's Search and My team rows are left out: the phone has neither page, and a page a person cannot use is left
 // out of their menu, not greyed (the design system's No permission pattern). New chat shows only where a Mac lets this
 // phone start one, which the app's Answer level never does (answerOnly.ts).
+import { Button } from "@manut/ui-kit";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { MacStrings } from "../../../web/src/app/strings";
 import { BrandMark } from "../../../web/src/ui/marks";
@@ -12,7 +17,7 @@ import { fill, type FrameWords } from "../strings";
 import { keepTab } from "./AskSheet";
 import { MemberFace } from "./Face";
 import { useSwipe } from "./hooks";
-import { MoreIcon, NeedsIcon, NewChatIcon } from "./icons";
+import { CloseIcon, MoreIcon, NeedsIcon, NewChatIcon } from "./icons";
 import { byDay, samePlace, type ChatPlace, type PhoneChat } from "./model";
 
 export type Page = { readonly kind: "chat"; readonly place: ChatPlace } | { readonly kind: "manut" | "needs" | "more" | "new" };
@@ -48,7 +53,7 @@ function Row({ icon, label, name, current, badge, onClick, testId }: {
   );
 }
 
-export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal, close, foot }: {
+export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal, open, close, id }: {
   m: MacStrings;
   words: FrameWords;
   chats: readonly PhoneChat[];
@@ -60,29 +65,37 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
   go: (page: Page, again?: boolean) => void;
   /** Over the page, on a phone; beside it on a tablet. */
   modal: boolean;
+  /** Over the page and drawn now. A sidebar is always open. */
+  open: boolean;
   close: () => void;
-  foot?: ReactNode;
+  /** The element's id, which the menu button names (`aria-controls`). */
+  id: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const base = useId();
   const waiting = chats.filter((c) => c.row.state === "needs_you").length;
   const swipe = useSwipe((way) => {
-    if (modal && way === "close") close();
+    if (modal && open && way === "close") close();
   });
   // Opened over the page, the drawer takes the focus on its first row, so the next swipe or Tab is in it.
   useEffect(() => {
-    if (modal) panel.current?.querySelector<HTMLElement>(".pf-row")?.focus();
-  }, [modal]);
+    if (modal && open) panel.current?.querySelector<HTMLElement>(".pf-row")?.focus();
+  }, [modal, open]);
   const nav = (
     <nav aria-label={words["phone.menu"]} className="pf-nav">
       <div className="pf-dhead">
         <BrandMark />
-        <span>Manut AI</span>
+        <span className="pf-dname">Manut AI</span>
+        {modal && (
+          <Button kind="icon" label={words["phone.closeMenu"]} onClick={close} testId="phone-drawer-close">
+            <CloseIcon />
+          </Button>
+        )}
       </div>
       <ul className="pf-rows">
         {canStart && (
           <li>
-            <Row icon={<NewChatIcon />} label={words["phone.newChat"]} current={page?.kind === "new"} onClick={() => go({ kind: "new" })} />
+            <Row icon={<NewChatIcon />} label={words["phone.newChat"]} current={page?.kind === "new"} onClick={() => go({ kind: "new" })} testId="phone-row-new" />
           </li>
         )}
         <li>
@@ -108,14 +121,21 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
           <ul className="pf-rows">
             {rows.map((chat) => {
               const here = page?.kind === "chat" && samePlace(page.place, placeOf(chat));
+              const needs = chat.row.state === "needs_you";
               return (
                 <li key={`${chat.host}\n${chat.row.chat}`}>
-                  <button type="button" className="pf-row pf-chat" aria-current={here ? "page" : undefined} data-chat={chat.row.chat} onClick={() => go({ kind: "chat", place: placeOf(chat) })}>
+                  <button
+                    type="button"
+                    className="pf-row pf-chat"
+                    aria-current={here ? "page" : undefined}
+                    data-chat={chat.row.chat}
+                    onClick={() => go({ kind: "chat", place: placeOf(chat) })}
+                  >
                     <span className="pf-row-main">
                       <span className="pf-row-title">{chat.row.title}</span>
                       {multi && chat.machine && <span className="pf-row-sub">{fill(words["phone.onMachine"], { machine: chat.machine })}</span>}
                     </span>
-                    {chat.row.state === "needs_you" && <span className="pf-dot" role="img" aria-label={m.states.needs_you} />}
+                    {needs && <span className="pf-dot" role="img" aria-label={m.states.needs_you} />}
                   </button>
                 </li>
               );
@@ -128,27 +148,35 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
           <Row icon={<MoreIcon />} label={words["phone.more"]} current={page?.kind === "more"} onClick={() => go({ kind: "more" })} testId="phone-row-more" />
         </li>
       </ul>
-      {foot && <div className="pf-dfoot">{foot}</div>}
     </nav>
   );
   if (!modal) {
     return (
-      <div className="pf-drawer side" data-testid="phone-drawer">
+      <div id={id} className="pf-drawer side" data-testid="phone-drawer">
         {nav}
       </div>
     );
   }
   return (
     <>
-      <div className="pf-scrim" aria-hidden="true" onClick={close} data-testid="phone-drawer-scrim" />
+      <div className="pf-scrim" data-open={open} aria-hidden="true" onClick={close} data-testid="phone-drawer-scrim" />
       <div
+        id={id}
         ref={panel}
         className="pf-drawer modal"
+        data-open={open}
         role="dialog"
-        aria-modal="true"
+        aria-modal={open || undefined}
         aria-label={words["phone.menu"]}
+        aria-hidden={!open || undefined}
+        inert={!open || undefined}
         data-testid="phone-drawer"
-        onKeyDown={(e) => keepTab(e, panel.current)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            close();
+          } else keepTab(e, panel.current);
+        }}
         {...swipe}
       >
         {nav}
