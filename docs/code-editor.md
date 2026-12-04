@@ -4592,5 +4592,10 @@ what each may do is as before, and no lane does anything new.
   `lib/online.test.ts`, `code/NextStep.test.tsx`, `code/KitPanel.test.tsx`, `code/Lanes.test.tsx` (`planProgress`), `code/FirstVisit.test.tsx`,
   `pages/CodePage.test.tsx`, `e2e/code-owner-view.spec.ts` and `e2e/code-room.spec.ts` (pictures of both views of the same lanes and of
   each card under `MANUT_SHOTS`).
-- **Not built here.** The Developer view's restyle with item 321's tokens, a commit box with a suggested message, Looks good, Put it
-  online and Live (row 293), Thai (item 334) and the phone's room (item 330).
+- **The Developer view's controls** are item 321's kit (`@manut/ui-kit`): every action button in the room (the first visit, New project,
+  the ask and its Yes and No, Bring it back, Pull and merge, the kept lanes, what runs, the kept terminals, the phone simulators) is its
+  `Button`, and the starters under the box and the lanes band's List and Board pair are its `Chip`. `code/kitControls.test.ts` fails if a component of the room brings the old
+  `btn` class back or a stylesheet of the room copies its look. The links in a sentence (`.lk`), the dial, the selects and the fields stay
+  as they were, and so does the Design panel (`designFrame.tsx`), which the lane's own window draws too and which may not import the kit.
+- **Not built here.** A commit box with a suggested message, Looks good, Put it online and Live (row 293), Thai (item 334) and the
+  phone's room (item 330).
