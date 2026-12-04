@@ -1,0 +1,303 @@
+// The chat-first sidebar (item 323; chat.md "Rename, pin, share or delete a chat", "Search everything" and "Shortcuts, find in
+// chat and the sidebar"; more.md "Open More"; account.md "Switch workspace" and "The Settings window" step 1), against the
+// mock bridge: its order, what its three menus do from the pointer and the keyboard, a chat row's menu and its delete key, and
+// Search's ways forward. The unit tests draw each state; this file presses them. `SIDEBAR_SHOTS=<dir>` keeps pictures of the
+// sidebar at rest, a row hovered, the row menu, More, the account menu, the switcher and ⌘K, in light and dark.
+import { expect, test, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { usePlatform } from "./term-find-helpers";
+import { chatOpen, homeAsk } from "./start";
+
+const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<any>((res) => {
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(String(m.data));
+      if (msg.id === "sb1") res(msg);
+    };
+    ws.send(JSON.stringify({ id: "sb1", op, ...params }));
+  });
+  ws.close();
+  return reply.result;
+}
+const calls = async (op: RegExp) => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => op.test(c.op));
+
+const DIR = process.env.SIDEBAR_SHOTS || "";
+const TITLES = ["Late parcels", "The 12.12 teaser", "Check the books"];
+
+/** Kami's chat open, with three of Kami's chats from the last few minutes in the sidebar, each a conversation the way the
+ *  connected runtime marks one (`kind: "chat"`), so its row offers Delete…. */
+async function begin(page: Page, theme: "light" | "dark" = "light") {
+  await mock("mock.reset");
+  await mock("mock.threads", { bot: "kami", threads: TITLES.map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" })) });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript((t) => localStorage.setItem("manut.theme", t), theme);
+  await usePlatform(page);
+  await page.goto("/");
+  await chatOpen(page);
+  await expect(row(page, "Late parcels")).toBeVisible();
+}
+const isMac = (page: Page) => page.evaluate(() => /Mac/.test(navigator.platform));
+const row = (page: Page, title: string) => page.locator(".sb-recent .rec-li").filter({ hasText: title });
+
+test.beforeEach(async () => {
+  await mock("mock.reset");
+});
+test.afterAll(async () => {
+  await mock("mock.reset");
+});
+
+test("reads as the flow draws it: the workspace, five links, the chats by day, then More, Code and the person", async ({ page }) => {
+  await begin(page);
+  const side = page.getByTestId("sidebar");
+  // the controls in the order Tab reaches them: the top, the links, and, after the chats, the foot
+  const ids = await side.evaluate((nav) => [...nav.querySelectorAll<HTMLElement>("button")].map((e) => e.dataset.testid ?? ""));
+  expect(ids.slice(0, 7)).toEqual(["shop-switch", "menu-hide", "menu-new", "menu-manut", "menu-search", "menu-needs", "menu-team"]);
+  expect(ids.slice(-3)).toEqual(["menu-more", "menu-code", "nav-settings"]);
+  await expect(side.locator(".sb-links .nav-t")).toHaveText(["New chat", "Manut", "Search", "Needs you", "My team"]);
+  // History left the sidebar: Search finds it
+  await expect(page.getByTestId("menu-history")).toHaveCount(0);
+  // the chats of the last few minutes under Today
+  await expect(page.locator("#menu-day-today-h")).toHaveText("Today");
+  for (const title of TITLES) await expect(page.getByTestId("menu-day-today").or(page.getByTestId("menu-working")).filter({ hasText: title })).toHaveCount(1);
+});
+
+test("Manut opens the lead's own chat and is lit for it; My team is lit for another member's", async ({ page }) => {
+  await begin(page);
+  await expect(page.getByTestId("menu-team")).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("menu-manut").click();
+  await expect(page.getByTestId("who").locator(".head-title")).toHaveText("Hermes");
+  await expect(page.getByTestId("menu-manut")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("menu-team")).not.toHaveAttribute("aria-current", /.+/);
+});
+
+test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divider; Rename and Share… say they are not here yet", async ({ page }) => {
+  await begin(page);
+  const r = row(page, "Late parcels");
+  await r.hover();
+  await expect(r.getByTestId("row-more")).toBeVisible();
+  await r.getByTestId("row-more").click();
+  const menu = page.getByTestId("row-menu");
+  await expect(menu).toBeVisible();
+  const ids = await menu.evaluate((m) => [...m.querySelectorAll<HTMLElement>('[role="menuitem"], [role="separator"]')].map((e) => (e.getAttribute("role") === "separator" ? "|" : e.dataset.testid)));
+  expect(ids.slice(0, 3)).toEqual(["row-rename", "row-pin", "row-share"]);
+  expect(ids.slice(-2)).toEqual(["|", "row-remove"]);
+  await expect(menu.getByTestId("row-remove")).toHaveText("Delete…");
+  for (const id of ["row-rename", "row-share"]) {
+    await expect(menu.getByTestId(id)).toHaveAttribute("aria-disabled", "true");
+    await expect(menu.getByTestId(id)).toHaveAttribute("title", "Not available yet");
+  }
+  // Delete… asks through the one removal question, naming the chat
+  await menu.getByTestId("row-remove").click();
+  const ask = page.getByTestId("remove-conversation");
+  await expect(ask).toBeVisible();
+  await expect(ask.getByTestId("remove-name")).toContainText("Late parcels");
+  await ask.getByTestId("remove-cancel").click();
+  await expect(ask).toHaveCount(0);
+  expect(await calls(/^thread\.(remove|archive)$/)).toEqual([]);
+});
+
+test("the delete key on a focused chat row opens the same question, and Escape leaves the chat where it was", async ({ page }) => {
+  await begin(page);
+  const button = row(page, "The 12.12 teaser").getByTestId("menu-recent");
+  await button.focus();
+  await page.keyboard.press((await isMac(page)) ? "Meta+Backspace" : "Delete");
+  const ask = page.getByTestId("remove-conversation");
+  await expect(ask).toBeVisible();
+  await expect(ask.getByTestId("remove-name")).toContainText("The 12.12 teaser");
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await expect(row(page, "The 12.12 teaser")).toHaveCount(1);
+  expect(await calls(/^thread\.(remove|archive)$/)).toEqual([]);
+});
+
+test("Pin from the keyboard moves the chat out of Today into Pinned, and the focus goes with it", async ({ page }) => {
+  await begin(page);
+  const r = row(page, "Check the books");
+  await r.getByTestId("menu-recent").focus();
+  await page.keyboard.press("Tab");
+  await expect(r.getByTestId("row-more")).toBeFocused();
+  await page.keyboard.press("Enter");
+  const menu = page.getByTestId("row-menu");
+  await expect(menu).toBeVisible();
+  // Rename is drawn but cannot be pressed, so the focus starts on Pin
+  await expect(menu.getByTestId("row-pin")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  // the row is drawn anew in another group; the focus is on its "···" there, not left on the page
+  const pinned = page.getByTestId("menu-pinned").locator(".rec-li").filter({ hasText: "Check the books" });
+  await expect(pinned).toHaveCount(1);
+  await expect(page.getByTestId("menu-day-today").locator(".rec-li").filter({ hasText: "Check the books" })).toHaveCount(0);
+  await expect(pinned.getByTestId("row-more")).toBeFocused();
+});
+
+test("More opens from the keyboard, its arrows move, Escape gives the focus back, and each entry opens its page with More lit", async ({ page }) => {
+  await begin(page);
+  const more = page.getByTestId("menu-more");
+  await more.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByTestId("more-menu");
+  await expect(menu).toBeVisible();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("menu-artifacts")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("menu-customize")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByTestId("menu-artifacts")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  // its words, in order
+  await more.click();
+  await expect(menu.getByRole("menuitem")).toHaveText(["Artifacts", "Customize", "Activity", "Automations", "Machines"]);
+  await page.keyboard.press("Escape");
+  for (const [entry, shown] of [["artifacts", "page-artifacts"], ["customize", "page-customize"], ["activity", "page-activity"], ["automations", "automations"]] as const) {
+    await more.click();
+    await page.getByTestId(`menu-${entry}`).click();
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId(shown)).toBeVisible();
+    await expect(more, entry).toHaveAttribute("aria-current", "page");
+  }
+  // Machines is Settings' page of them
+  await more.click();
+  await page.getByTestId("menu-machines").click();
+  await expect(page.getByTestId("settings-page-machines")).toBeVisible();
+});
+
+test("the person's name opens the account menu: Settings with its key, Language and Help as steps of their own, Escape back to the name", async ({ page }) => {
+  await begin(page);
+  const mac = await isMac(page);
+  const acct = page.getByTestId("nav-settings");
+  await acct.click();
+  const menu = page.getByTestId("acct-menu");
+  await expect(menu).toBeVisible();
+  await expect(page.getByTestId("acct-settings")).toBeFocused();
+  await expect(page.getByTestId("acct-settings")).toHaveAttribute("aria-keyshortcuts", mac ? "Meta+," : "Control+,");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(acct).toBeFocused();
+
+  // Language: the languages, the one in use ticked and focused; another changes the app at once
+  await acct.click();
+  await page.getByTestId("acct-lang").click();
+  await expect(page.getByTestId("acct-lang-en")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("acct-lang-en")).toBeFocused();
+  await page.getByTestId("acct-lang-ja").click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByTestId("menu-new")).toContainText("新しいチャット");
+  await acct.click();
+  await page.getByTestId("acct-lang").click();
+  await page.getByTestId("acct-lang-en").click();
+  await expect(page.getByTestId("menu-new")).toContainText("New chat");
+
+  // Help: the key sheet and Report a problem…; Back returns to the first step
+  await acct.click();
+  await page.getByTestId("acct-help").click();
+  await expect(page.getByTestId("acct-report")).toHaveText("Report a problem…");
+  await page.getByTestId("acct-back").click();
+  await expect(page.getByTestId("acct-settings")).toBeFocused();
+  await page.getByTestId("acct-help").click();
+  await page.getByTestId("acct-keys").click();
+  await expect(page.getByTestId("keysheet")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("keysheet")).toHaveCount(0);
+
+  // Settings, with the name lit while it is open
+  await acct.click();
+  await page.getByTestId("acct-settings").click();
+  await expect(page.getByTestId("settings-view")).toBeVisible();
+  await expect(acct).toHaveAttribute("aria-current", "page");
+});
+
+test("the workspace's name opens the switcher below it, the workspace ticked, then New workspace…", async ({ page }) => {
+  await begin(page);
+  const button = page.getByTestId("shop-switch");
+  await button.click();
+  const menu = page.getByTestId("shop-menu");
+  await expect(menu).toBeVisible();
+  const [b, m] = await Promise.all([button.boundingBox(), menu.boundingBox()]);
+  expect(m!.y).toBeGreaterThanOrEqual(b!.y + b!.height);
+  await expect(menu.getByRole("menuitemradio").first()).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("ws-new")).toHaveText("New workspace…");
+  // it spans the top row, Hide's place too, so its words are drawn whole (only as wide as the name, they were cut)
+  const [top, words] = [page.getByTestId("sidebar").locator(".sb-top"), page.getByTestId("ws-new").locator(".sb-mi-n")];
+  expect(Math.round((await menu.boundingBox())!.width)).toBe(Math.round((await top.boundingBox())!.width));
+  expect(await words.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
+test("Search: the newest chats before typing, a member by name with the count said, and Ask Manut instead when nothing matches", async ({ page }) => {
+  await begin(page);
+  await page.getByTestId("menu-search").click();
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await expect(page.getByTestId("palette-group-recent")).toContainText("Late parcels");
+  await expect(page.getByTestId("palette-count")).toHaveText("");
+
+  // a member, by name: their main chat
+  await page.getByTestId("palette-input").fill("friren");
+  const member = page.locator('[data-testid="palette-row"][data-row="member:friren"]');
+  await expect(member).toContainText("Team member");
+  await expect(page.getByTestId("palette-count")).toHaveText(/^\d+ results?$/);
+  await member.click();
+  await expect(page.getByTestId("who").locator(".head-title")).toHaveText("Friren");
+
+  // nothing matches: what was searched, then the ways forward; the ask only puts the words in Home's box
+  await page.getByTestId("menu-search").click();
+  await page.getByTestId("palette-input").fill("zzzz");
+  await expect(page.getByTestId("palette-status")).toHaveText(/^Nothing matches "zzzz" in \d+ chats?$/);
+  await expect(page.getByTestId("palette-row")).toHaveCount(2);
+  await page.locator('[data-testid="palette-row"][data-row="ask:manut"]').click();
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await expect(homeAsk(page)).toHaveValue("zzzz");
+  expect(await calls(/^chat\.send$|^thread\.create$/)).toEqual([]);
+});
+
+test("pictures: the sidebar at rest, a row hovered, the row menu, More, the account menu, the switcher and ⌘K, light and dark", async ({ page }) => {
+  test.skip(!DIR, "SIDEBAR_SHOTS=<dir> keeps the pictures");
+  test.setTimeout(120_000);
+  mkdirSync(DIR, { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  for (const theme of ["light", "dark"] as const) {
+    await begin(page, theme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const shoot = (name: string) => page.screenshot({ path: join(DIR, `${name}-${theme}.png`), animations: "disabled", clip: { x: 0, y: 0, width: 520, height: 820 } });
+    await page.mouse.move(900, 400);
+    await shoot("rest");
+    const r = row(page, "Late parcels");
+    await r.hover();
+    await shoot("row-hover");
+    await r.getByTestId("row-more").click();
+    await expect(page.getByTestId("row-menu")).toBeVisible();
+    await shoot("row-menu");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("menu-more").click();
+    await expect(page.getByTestId("more-menu")).toBeVisible();
+    await shoot("more");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("nav-settings").click();
+    await expect(page.getByTestId("acct-menu")).toBeVisible();
+    await shoot("account");
+    await page.getByTestId("acct-lang").click();
+    await shoot("account-language");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("shop-switch").click();
+    await expect(page.getByTestId("shop-menu")).toBeVisible();
+    await shoot("workspace");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("menu-search").click();
+    await expect(page.getByTestId("palette")).toBeVisible();
+    await page.screenshot({ path: join(DIR, `search-${theme}.png`), animations: "disabled" });
+    await page.getByTestId("palette-input").fill("zzzz");
+    await expect(page.getByTestId("palette-status")).toBeVisible();
+    await page.screenshot({ path: join(DIR, `search-none-${theme}.png`), animations: "disabled" });
+    await page.keyboard.press("Escape");
+  }
+});
