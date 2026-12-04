@@ -822,6 +822,44 @@ describe("a run that survives a restart (item 272)", () => {
       expect(await t3.wf.goOnFrom("nightly.json", id)).toBe(false);
       expect(t3.sent).toEqual([]);
     });
+
+    it("is refused while the folder cannot be read, and the record stays for another try", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      const id = t2.runs()[0].id;
+      t2.failRead(true);
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(false);
+      expect(t2.live()).toBeUndefined();
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+      t2.failRead(false);
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(true);
+    });
+
+    it("is refused for a workflow whose text is no longer the run's, leaving the record as it was", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      const id = t2.runs()[0].id;
+      t2.files[0] = { name: "nightly.json", text: text({ steps: ["Run the tests.", "Fix what fails.", "Run them again.", "x"] }) };
+      await t2.wf.refresh();
+      await t2.allow();
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(false);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+    });
+
+    it("does not send a step when the person withdrew the allowance while the project was checked", async () => {
+      let during = () => {};
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], onProject: () => during() });
+      await t2.settle();
+      during = () => t2.wf.disallow("nightly.json");
+      expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
+      await t2.settle();
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped" });
+      expect(t2.runs()[0].why).not.toBe("resume_asked");
+    });
   });
 
   it("holds its workflow while it is picked up: a press meanwhile is told it is running, and starts no second run", async () => {

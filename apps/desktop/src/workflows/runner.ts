@@ -445,9 +445,13 @@ export function createWorkflows(deps: WorkflowDeps) {
       }
       if (!why && wf) {
         const project = await checkProject(wf.project);
-        why = "why" in project ? project.why : project.real !== allowances[file]?.project ? "moved" : null;
+        // the allowance is read again after the wait: a Stop allowing pressed meanwhile must not be answered with the old one
+        const now = readAllowances();
+        const standingNow = standingOf(wf, now);
+        why = "why" in project ? project.why : standingNow !== "allowed" ? (standingNow ?? "unreadable") : project.real !== now[file]?.project ? "moved" : null;
       }
-      if (state.live[file]?.run !== l.run) continue;
+      // another scan (the start-up one and a Go on press) may have taken this run past `check` while this one waited: only one sends
+      if (state.live[file]?.run !== l.run || state.live[file]?.resuming !== "check") continue;
       if (why || !wf) {
         endRun(l.run, "stopped", why ?? "unreadable");
         continue;
@@ -461,10 +465,14 @@ export function createWorkflows(deps: WorkflowDeps) {
   const goOn = (file: string, l: LiveRun, sid: string) => {
     const r = state.runs.find((x) => x.id === l.run);
     if (!r) return endRun(l.run, "stopped", "app_closed");
-    if (l.stopAfter) return endRun(l.run, "stopped", l.stopAfter);
-    if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
     const key = deps.sessions().chatKey(sid);
     const turn = !!(key && deps.store().getState().chats[key]?.turn);
+    if (l.stopAfter) {
+      // a turn still running keeps the workflow reserved: the run ends when that turn does, as any stop after a step
+      if (turn) return setLive(file, { run: l.run, session: sid, step: l.step, steps: l.steps, stopAfter: l.stopAfter });
+      return endRun(l.run, "stopped", l.stopAfter);
+    }
+    if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
     const kept = deps.sessions().getState().list.find((x) => x.id === sid)?.daemonKept === true;
     const plan = resumePlan(r, { turn, kept });
     if (plan.go === "done") return endRun(l.run, "done");
@@ -625,10 +633,13 @@ export function createWorkflows(deps: WorkflowDeps) {
      *  known). The person chooses; the step left is never sent again, so the run goes on from the one after it, in the same lane,
      *  and is checked again as a run picked up after a restart is (Workflows on, the exact text allowed, the project allowed).
      *  Returns whether the run went back to running; a run barred for a marker the storage did not keep never does. */
+    /** Whether the run's marker was not kept, so it can never go on (the page hides its button). */
+    isBarred: (runId: string) => barredIds().includes(runId),
     async goOnFrom(file: string, runId: string): Promise<boolean> {
       const r = state.runs.find((x) => x.id === runId);
-      if (!r || r.file !== file || !canGoOn(r) || state.live[file] || !workflowSettings().on || barredIds().includes(runId)) return false;
-      await refresh();
+      if (!r || r.file !== file || !canGoOn(r) || state.live[file] || workflowOf(file)?.digest !== r.digest || !workflowSettings().on || barredIds().includes(runId)) return false;
+      // a folder that cannot be read says nothing about the file now: the record stays as it is for another try
+      if (!(await refresh())) return false;
       // a time or a press may have started the workflow while the folder was read
       if (state.live[file]) return false;
       // The step left counts as settled by the person: `done` is where the run stood, so `resumePlan` sends the next step. Its end

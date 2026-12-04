@@ -54,7 +54,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.off": "工作流被关闭了。",
   "wf.why.closed_lane": "它的泳道被关闭了。",
   "wf.why.app_closed": "运行时应用被关闭了。",
-  "wf.why.resume_asked": "应用在一个步骤中途关闭，而该步骤在做某事之前已请求确认，所以没有再次发送该步骤。请查看它的泳道，需要的话再运行一次工作流。",
+  "wf.why.resume_asked": "应用在一个步骤中途关闭，而该步骤在做某事之前已请求确认，所以没有再次发送该步骤。请查看它的泳道，需要继续的话，请点击此次运行下方的\"Go on from the next step\"。",
   "wf.why.resume_unsure": "应用在一个步骤中途关闭，无法确定该步骤是否完成，所以没有再次发送。请查看它的泳道。",
   "wf.goOn": "Go on from the next step",
   "wf.resumed": "应用重新打开后继续",

@@ -52,7 +52,7 @@ export const wf = {
   "wf.why.off": "Workflows was turned off.",
   "wf.why.closed_lane": "Its lane was closed.",
   "wf.why.app_closed": "The app closed while it ran.",
-  "wf.why.resume_asked": "The app closed during a step that had asked before doing something, so that step was not sent again. Look at its lane, then run the workflow again if you want it.",
+  "wf.why.resume_asked": "The app closed during a step that had asked before doing something, so that step was not sent again. Look at its lane, then press \"Go on from the next step\" under this run if you want it to carry on.",
   "wf.why.resume_unsure": "The app closed during a step, and whether it finished is not known, so it was not sent again. Look at its lane.",
   "wf.goOn": "Go on from the next step",
   "wf.resumed": "went on after the app opened again",
