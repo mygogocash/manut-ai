@@ -59,7 +59,7 @@
   flex: 1 1 auto;
   min-width: 0;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
 .mpage .need-h .tag {
@@ -68,7 +68,7 @@
 }
 /* what is asked: the kit's .big */
 .mpage .need .l1 {
-  font-size: 17px;
+  font-size: var(--fs-17);
   line-height: 1.4;
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -79,7 +79,7 @@
   display: block;
   padding: 12px 14px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.6;
   color: var(--ink);
   background: var(--soft);

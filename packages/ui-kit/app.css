@@ -22,7 +22,7 @@ sc-for,sc-if{display:contents}
 --aui-surface:#FFFFFF;--aui-subtle:#F1F0EB;--aui-overlay:#FFFFFF;
 --aui-border:#E7E5DF;--aui-border-strong:#8A8881;
 --aui-primary:#1A1A19;--aui-on-primary:#FFFFFF;--aui-focus:#2F7FE0;
---aui-danger:#C62F35;--aui-warning:#7D5E0E;--aui-success:#177A3B;--aui-info:#1764C0;
+--aui-danger:#C62F35;--aui-warning:#7D5E0E;--aui-success:#16783A;--aui-info:#1764C0;
 --aui-blue:#4DA3FF;--aui-green:#22B455;--aui-amber:#E0B43A;--aui-red:#E5484D;
 --aui-shadow-card:0 1px 2px rgba(17,17,16,.05),0 10px 28px -14px rgba(17,17,16,.16);
 --aui-ease:cubic-bezier(.22,1.25,.36,1);
