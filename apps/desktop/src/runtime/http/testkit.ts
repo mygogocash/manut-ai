@@ -892,10 +892,64 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
   ownerQuestionRoutes(api, served, owned, now);
   ownerRoutineRoutes(api, owned, now);
   ownerChatRoutes(api, served, owned, now);
+  teamMemberRoutes(api, owned, now);
   return served;
 }
 
 type Owned = (req: Recorded, answer: (shop: string, work: ShopWorkJson) => FakeAnswer) => FakeAnswer;
+
+/** What apps/api's routines.ts answers an owner choosing the team (item 237e): `POST /v1/team/add` with exactly `{ member }`, and
+ *  removal through the shared removal approval (`/v1/team/removal`, `/removal/decision`, `/v1/team/remove`), each settling once. */
+function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
+  const ROSTER = ["nam", "pim", "ton"];
+  const exact = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
+    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body as object));
+  const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();
+  let seq = 0;
+  api.on("POST", "/v1/team/add", (req) => owned(req, (_shop, w) => {
+    if (!exact(req.body, ["member"]) || !ROSTER.includes(req.body.member as string)) return { status: 400, json: { error: "invalid_request" } };
+    if (w.team.members.includes(req.body.member as string)) return { status: 409, json: { error: "already_on" } };
+    const member = req.body.member as string;
+    w.team = { ...w.team, members: ROSTER.filter((m) => m === member || w.team.members.includes(m)) };
+    return { status: 200, json: { team: w.team } };
+  }));
+  api.on("POST", "/v1/team/removal", (req) => owned(req, (shop, w) => {
+    if (!exact(req.body, ["member"])) return { status: 400, json: { error: "invalid_request" } };
+    const member = req.body.member as string;
+    if (!w.team.members.includes(member)) return { status: 404, json: { error: "not_on_team" } };
+    const id = `member-removal-${++seq}`;
+    const opened = openTransition(undefined, { id, kind: "command", expiresAt: now() + 600_000,
+      detail: { action: "team.member.remove", tenant: shop, shopName: shop, memberId: member, name: member },
+      options: [{ id: "remove", label: "Remove from team", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+    }, now());
+    if (!opened.result.ok || !opened.next) throw new Error("not_opened");
+    removals.set(id, { shop, record: opened.next, consumed: false });
+    return { status: 200, json: { request: opened.result.request } };
+  }));
+  api.on("POST", "/v1/team/removal/decision", (req) => owned(req, (shop) => {
+    if (!exact(req.body, ["approval", "seenRevision", "approve"])) return { status: 400, json: { error: "invalid_request" } };
+    const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+    const held = removals.get(body.approval);
+    if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+    const decided = decideTransition(held.record, { requestId: body.approval, seenRevision: body.seenRevision,
+      optionId: body.approve ? "remove" : "keep", decidedBy: "test-owner", role: "owner" }, { now: now(), running: {} });
+    if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+    if (decided.next) held.record = decided.next;
+    return { status: 200, json: { decision: decided.result.decision } };
+  }));
+  api.on("POST", "/v1/team/remove", (req) => owned(req, (shop, w) => {
+    if (!exact(req.body, ["member", "approval"])) return { status: 400, json: { error: "invalid_request" } };
+    const body = req.body as { member: string; approval: string };
+    const held = removals.get(body.approval);
+    if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+    if ((held.record.request.detail as { memberId: string }).memberId !== body.member) return { status: 409, json: { error: "approval_mismatch" } };
+    if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
+    if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
+    held.consumed = true;
+    w.team = { ...w.team, members: w.team.members.filter((m) => m !== body.member) };
+    return { status: 200, json: { team: w.team } };
+  }));
+}
 
 /** What apps/api's `memory.ts` answers a session: its own shop's facts (`GET /v1/memory`) and the owner's four changes, each a body of
  *  exactly the fields it reads, through the package. A helper's session is 403 `owner_only`. */

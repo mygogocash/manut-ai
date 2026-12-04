@@ -135,7 +135,7 @@ The longer reads: [`docs/code-editor.md`](docs/code-editor.md), [`docs/remote-ac
 
 ## Credits
 
-Manut AI stands on good open-source shoulders: GoSpark (our own), Oh My Hermes, Orca, T3 Code, Paradev, dtinth/promptpay-qr, Lobe Icons and more. Every one, with what we took and its licence, is in [`CREDITS.md`](CREDITS.md). Item 151's pull review adapts Paradev's repair prompt shape and caps at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`. Item 159's stacked requests lift Paradev's `pull-request-stack` module and its tests at the same commit. Item 110's phone simulators port T3 Code's `extractPng` and `androidShellWord` at `1194aa4d`. Item 240's Keychain plugin follows the layout of Tauri's own `tauri-plugin-dialog` 2.9.0 (Apache-2.0 or MIT), with no code copied.
+Manut AI stands on good open-source shoulders: GoSpark (our own), Oh My Hermes, Orca, T3 Code, Paradev, dtinth/promptpay-qr, Lobe Icons and more. Every one, with what we took and its licence, is in [`CREDITS.md`](CREDITS.md). Item 151's pull review adapts Paradev's repair prompt shape and caps at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`. Item 159's stacked requests lift Paradev's `pull-request-stack` module and its tests at the same commit. Item 110's phone simulators port T3 Code's `extractPng` and `androidShellWord` at `1194aa4d`. Item 240's Keychain plugin follows the layout of Tauri's own `tauri-plugin-dialog` 2.9.0 (Apache-2.0 or MIT), with no code copied. Item 224's Seatbelt spike lifts OpenAI Codex's Seatbelt profiles and parts of `codex-rs/sandboxing/src/seatbelt.rs` (Apache-2.0) at `1396b2e0`.
 
 Manut AI's own code is MIT-licensed ([`LICENSE`](LICENSE), the owner's call of 27 Nov 2026). The code we borrowed keeps its own licence, which `CREDITS.md` names.
 

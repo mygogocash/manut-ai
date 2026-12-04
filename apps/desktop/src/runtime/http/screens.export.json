@@ -628,7 +628,8 @@
           "out": null
         }
       ],
-      "holds": "routines"
+      "holds": "routines",
+      "templates": []
     },
     "chat": [
       [

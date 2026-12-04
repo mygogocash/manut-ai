@@ -689,6 +689,17 @@ describe("store", () => {
     expect(s.selectedBot).toBe("friren");
   });
 
+  it("roster: a member the owner adds from a template is listed at once, not left to a later bots event", async () => {
+    const f = fakeBridge();
+    const resume = { v: 1 as const, at: T0, bot: "friren", view: "chat" as const, session: null, panelOpen: false, panelTab: "details" as const, runsFull: false, runId: null, drafts: {}, sessions: [] };
+    const store = createStore(f.bridge, { now: () => T0, resume: () => resume, hiddenBots: () => [] });
+    await store.actions.init();
+    expect(store.getState().ui.roster).toEqual(["friren"]);
+    await store.actions.teamAdd("kami");
+    expect(f.calls.some((c) => c.op === "team.add" && c.params.member === "kami")).toBe(true);
+    expect(store.getState().ui.roster).toEqual(["friren", "kami"]);
+  });
+
   it("roster: bots hidden before the roster never enter it", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0, hiddenBots: () => ["kami"] });
