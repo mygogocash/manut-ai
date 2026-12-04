@@ -157,13 +157,13 @@ test("lets the owner choose what Mint may see, each switch off until turned on, 
   await expect(chats).toHaveAttribute("aria-checked", "false");
 });
 
-test("a third place taken says the shop has its three helpers and offers no invite until one is freed", async ({ page }) => {
+test("a third place taken says the workspace has its three helpers and offers no invite until one is freed", async ({ page }) => {
   await openPeople(page);
   await page.getByTestId("people-invite").click();
   await page.getByTestId("people-name").fill("Tum");
   await page.getByTestId("people-contact").fill("tum@example.com");
   await page.getByTestId("people-make").click();
-  await expect(page.getByTestId("people-limit")).toHaveText("This shop has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
+  await expect(page.getByTestId("people-limit")).toHaveText("This workspace has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
   await expect(page.getByTestId("people-invite")).toBeDisabled();
   await page.getByTestId("people-link-done").click();
   await rows(page, "people-invite-row").first().getByTestId("people-cancel-invite").click();
@@ -295,11 +295,11 @@ test("a shop the person only helps at has no people to change: the page says who
   await expect(page.getByTestId("people-owner")).toContainText("Fon (you)");
 });
 
-test("People sits under Shop in the Settings list, in its own group, between the bots and Under the hood", async ({ page }) => {
+test("People sits under Workspace in the Settings list, in its own group, between the bots and Under the hood", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("nav-settings").click();
   const headings = await page.locator(".st-nav .st-sh").allTextContents();
-  expect(headings.map((h) => h.trim())).toEqual(["Team members", "Shop"]);
+  expect(headings.map((h) => h.trim())).toEqual(["Team members", "Workspace"]);
   // the shop's Permission follows its People (item 232), and the developer pages' one entry comes after the shop's (item 85h)
   const order = await page.locator(".st-nav").evaluate((nav) => [...nav.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
   expect(order.indexOf("settings-nav-consent")).toBe(order.indexOf("settings-nav-people") + 1);

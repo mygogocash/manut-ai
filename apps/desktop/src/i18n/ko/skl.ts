@@ -73,7 +73,7 @@ export const skl: Record<keyof typeof en, string> = {
   "skl.in.exists": "{agent}에 이미 “{name}” 스킬이 있어요. 아무것도 설치하지 않았어요. 먼저 내 스킬의 이름을 바꾸거나 지우세요.",
   "skl.in.linkRoot": "{agent}의 스킬 폴더가 링크예요. 링크를 거쳐서는 아무것도 쓰지 않아요.",
   "skl.in.askGone": "그 확인은 더 이상 열려 있지 않아요. 링크를 다시 읽으세요.",
-  "skl.in.noOrigin": "아직 스킬 링크를 읽을 수 없어요. Manut AI가 가게 주인으로 연결되어 있고, 링크에 전용 웹 주소가 있어야 해요.",
+  "skl.in.noOrigin": "아직 스킬 링크를 읽을 수 없어요. Manut AI가 워크스페이스 주인으로 연결되어 있고, 링크에 전용 웹 주소가 있어야 해요.",
   "skl.in.otherHost": "Manut AI 스킬 링크가 아니라서 아무것도 가져오지 않았어요.",
   "skl.in.notFound": "이 링크로는 아무것도 열리지 않아요. 삭제되었거나 스킬 공유가 꺼져 있어요.",
   "skl.in.rateLimited": "지금 시도가 너무 많아요. 1분 뒤에 다시 해 보세요.",

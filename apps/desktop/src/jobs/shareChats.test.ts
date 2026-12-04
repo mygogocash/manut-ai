@@ -482,7 +482,7 @@ describe("2. nothing is published until the person's yes", () => {
     r.api.on("POST", "/v1/artifacts", { status: 409, json: { error: "too_many", max: 50 } });
     await r.turn(asking({ path: "pages/menu.html" }));
     expect(await r.share.answer("s1", r.cards()[0].id, true)).toEqual({ ok: true });
-    expect(r.cards()[0]).toMatchObject({ done: "yes", error: "This shop has 50 links, the most it can hold. Remove one first." });
+    expect(r.cards()[0]).toMatchObject({ done: "yes", error: "This workspace has 50 links, the most it can hold. Remove one first." });
     expect(r.told[0]).toContain("publishing failed (the shop holds the most links it can). Nothing was published.");
   });
 

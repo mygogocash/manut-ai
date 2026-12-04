@@ -1,24 +1,14 @@
 // The first-run setup's rules: whether it shows, where it opens, how its steps move, what each step needs before Next
-// moves on, and which members its last step introduces.
+// moves on, and which members its last step lets the person choose.
 import { describe, expect, it } from "vitest";
 import { EMPTY_SHOP, type ShopProfile } from "./shop";
-import {
-  firstRunEntry,
-  flowReduce,
-  isFirstRunOpen,
-  practiceTeam,
-  problemsOf,
-  radioMove,
-  startFlow,
-  stepMark,
-  STEPS,
-  type FlowEvent,
-  type FlowState,
-} from "./flow";
+import { firstRunEntry, flowReduce, isFirstRunOpen, problemsOf, startFlow, stepMark, STEPS, type FlowEvent, type FlowState, type Screen } from "./flow";
 
 const run = (s: FlowState, ...events: FlowEvent[]) => events.reduce(flowReduce, s);
 const fresh = () => startFlow("welcome", EMPTY_SHOP);
-const shop = (over: Partial<ShopProfile> = {}): ShopProfile => ({ ...EMPTY_SHOP, shop: "Baan Mali", places: ["line", "shopee"], ...over });
+/** The setup open on any screen, as the steps before it would leave it. */
+const at = (screen: Screen, draft: ShopProfile): FlowState => ({ screen, draft, problems: [] });
+const me = (over: Partial<ShopProfile> = {}): ShopProfile => ({ ...EMPTY_SHOP, person: "Fon", kinds: ["writing", "customers"], ...over });
 
 describe("whether the setup shows", () => {
   it("opens on Welcome until the person has finished or skipped it once, then never on its own", () => {
@@ -33,30 +23,30 @@ describe("whether the setup shows", () => {
     expect(isFirstRunOpen({ firstRun: null })).toBe(false);
   });
 
-  it("opens from Settings on Your shop, holding what was saved", () => {
-    const saved = shop({ person: "Fon", main: "line" });
-    expect(startFlow("shop", saved)).toEqual({ screen: "shop", draft: saved, problems: [] });
+  it("opens from Settings on About you, holding what was saved", () => {
+    const saved = me();
+    expect(startFlow("about", saved)).toEqual({ screen: "about", draft: saved, problems: [] });
   });
 });
 
 describe("the steps", () => {
-  it("are the canvas's three, after Welcome", () => {
-    expect(STEPS).toEqual(["shop", "channel", "team"]);
+  it("are About you, what Buddy helps with and Your team, after Welcome", () => {
+    expect(STEPS).toEqual(["about", "help", "team"]);
   });
 
-  it("go Welcome, Your shop, One channel, Your team with Next, and back one at a time to Welcome", () => {
+  it("go forward with Next, and back one at a time to Welcome", () => {
     let s = run(fresh(), { type: "next" });
-    expect(s.screen).toBe("shop");
-    s = run(s, { type: "edit", field: "shop", value: "Baan Mali" }, { type: "place", channel: "line" }, { type: "next" });
-    expect(s.screen).toBe("channel");
+    expect(s.screen).toBe("about");
     s = run(s, { type: "next" });
+    expect(s.screen).toBe("help");
+    s = run(s, { type: "kind", kind: "research" }, { type: "next" });
     expect(s.screen).toBe("team");
     // the last step ends the setup itself (the store's firstRunEnd): Next there moves nowhere
     expect(run(s, { type: "next" })).toBe(s);
-    expect(run(s, { type: "back" }).screen).toBe("channel");
-    expect(run(s, { type: "back" }, { type: "back" }).screen).toBe("shop");
-    expect(run(s, { type: "back" }, { type: "back" }, { type: "back" }).screen).toBe("welcome");
+    expect(run(s, { type: "back" }).screen).toBe("help");
+    expect(run(s, { type: "back" }, { type: "back" }).screen).toBe("about");
     const w = run(s, { type: "back" }, { type: "back" }, { type: "back" });
+    expect(w.screen).toBe("welcome");
     expect(run(w, { type: "back" })).toBe(w);
   });
 
@@ -67,88 +57,62 @@ describe("the steps", () => {
 
   it("mark the steps before the current one done and the current one now", () => {
     expect(STEPS.map((st) => stepMark(st, "welcome"))).toEqual(["", "", ""]);
-    expect(STEPS.map((st) => stepMark(st, "shop"))).toEqual(["now", "", ""]);
-    expect(STEPS.map((st) => stepMark(st, "channel"))).toEqual(["done", "now", ""]);
+    expect(STEPS.map((st) => stepMark(st, "about"))).toEqual(["now", "", ""]);
+    expect(STEPS.map((st) => stepMark(st, "help"))).toEqual(["done", "now", ""]);
     expect(STEPS.map((st) => stepMark(st, "team"))).toEqual(["done", "done", "now"]);
   });
 });
 
-describe("Your shop", () => {
-  it("needs the shop's name and at least one place before Next moves on; the person's name and what it sells may wait", () => {
-    expect(problemsOf("shop", EMPTY_SHOP)).toEqual(["shop", "places"]);
-    expect(problemsOf("shop", shop({ shop: "   " }))).toEqual(["shop"]);
-    expect(problemsOf("shop", shop({ places: [] }))).toEqual(["places"]);
-    expect(problemsOf("shop", shop())).toEqual([]);
-  });
-
-  it("stays put on a refused Next and says what is missing; fixing a field clears its own problem only", () => {
-    let s = run(fresh(), { type: "next" }, { type: "next" });
-    expect(s).toMatchObject({ screen: "shop", problems: ["shop", "places"] });
-    s = run(s, { type: "edit", field: "shop", value: "Baan Mali" });
-    expect(s.problems).toEqual(["places"]);
-    s = run(s, { type: "place", channel: "shopee" });
-    expect(s.problems).toEqual([]);
-    // a problem is not shown before Next is pressed
-    expect(run(fresh(), { type: "next" }, { type: "edit", field: "shop", value: "" }).problems).toEqual([]);
+describe("About you", () => {
+  it("needs nothing before Next moves on: a freelancer may have no business name", () => {
+    expect(problemsOf("about", EMPTY_SHOP)).toEqual([]);
+    expect(run(startFlow("about", EMPTY_SHOP), { type: "next" }).screen).toBe("help");
   });
 
   it("keeps typed words as they are while typing, spaces too, up to each field's limit", () => {
-    const s = run(fresh(), { type: "next" }, { type: "edit", field: "shop", value: "Baan " }, { type: "edit", field: "sells", value: "x".repeat(500) });
-    expect(s.draft.shop).toBe("Baan ");
-    expect(s.draft.sells).toHaveLength(160);
-  });
-
-  it("toggles places in the canvas's order, and taking the main channel's place away takes its pick with it", () => {
-    let s = run(startFlow("shop", shop({ places: ["line", "shopee"], main: "shopee" })), { type: "place", channel: "facebook" });
-    expect(s.draft).toMatchObject({ places: ["line", "shopee", "facebook"], main: "shopee" });
-    s = run(s, { type: "place", channel: "shopee" });
-    expect(s.draft).toMatchObject({ places: ["line", "facebook"], main: null });
+    const s = run(startFlow("about", EMPTY_SHOP), { type: "edit", field: "shop", value: "Bright " }, { type: "edit", field: "does", value: "x".repeat(500) }, { type: "edit", field: "role", value: "y".repeat(500) });
+    expect(s.draft.shop).toBe("Bright ");
+    expect(s.draft.does).toHaveLength(160);
+    expect(s.draft.role).toHaveLength(60);
   });
 });
 
-describe("One channel", () => {
-  it("picks the one place a shop sells in by itself, and asks when there are more", () => {
-    const one = run(fresh(), { type: "next" }, { type: "edit", field: "shop", value: "Baan Mali" }, { type: "place", channel: "line" }, { type: "next" });
-    expect(one.draft.main).toBe("line");
-    const two = run(startFlow("shop", shop()), { type: "next" });
-    expect(two).toMatchObject({ screen: "channel", draft: { main: null } });
+describe("What Buddy helps with", () => {
+  it("needs at least one kind of work before Next moves on", () => {
+    expect(problemsOf("help", EMPTY_SHOP)).toEqual(["kinds"]);
+    expect(problemsOf("help", me())).toEqual([]);
   });
 
-  it("needs a pick before Next moves on, and takes only one of the shop's own places", () => {
-    let s = run(startFlow("shop", shop()), { type: "next" }, { type: "next" });
-    expect(s).toMatchObject({ screen: "channel", problems: ["main"] });
-    expect(run(s, { type: "main", channel: "lazada" })).toBe(s);
-    s = run(s, { type: "main", channel: "shopee" });
-    expect(s).toMatchObject({ draft: { main: "shopee" }, problems: [] });
-    expect(run(s, { type: "next" }).screen).toBe("team");
+  it("stays put on a refused Next and says what is missing, until a kind is picked", () => {
+    let s = run(startFlow("about", EMPTY_SHOP), { type: "next" }, { type: "next" });
+    expect(s).toMatchObject({ screen: "help", problems: ["kinds"] });
+    s = run(s, { type: "kind", kind: "coding" });
+    expect(s.problems).toEqual([]);
+    // a problem is not shown before Next is pressed
+    expect(run(startFlow("about", EMPTY_SHOP), { type: "next" }, { type: "kind", kind: "coding" }, { type: "kind", kind: "coding" }).problems).toEqual([]);
   });
 
-  it("moves the pick with the arrow keys, wrapping, as a radio group does", () => {
-    const list = ["line", "shopee", "facebook"] as const;
-    expect(radioMove(list, "line", "ArrowDown")).toBe("shopee");
-    expect(radioMove(list, "line", "ArrowRight")).toBe("shopee");
-    expect(radioMove(list, "facebook", "ArrowDown")).toBe("line");
-    expect(radioMove(list, "line", "ArrowUp")).toBe("facebook");
-    expect(radioMove(list, "shopee", "ArrowLeft")).toBe("line");
-    expect(radioMove(list, null, "ArrowDown")).toBe("line");
-    expect(radioMove(list, null, "ArrowUp")).toBe("facebook");
-    expect(radioMove(list, "shopee", "Home")).toBe("line");
-    expect(radioMove(list, "line", "End")).toBe("facebook");
-    expect(radioMove(list, "line", "Enter")).toBeNull();
-    expect(radioMove([], null, "ArrowDown")).toBeNull();
+  it("toggles kinds in the list's order, and taking a kind away takes away a member only it offered", () => {
+    let s = run(at("help", me({ members: ["nam", "pim"] })), { type: "kind", kind: "documents" });
+    expect(s.draft.kinds).toEqual(["writing", "documents", "customers"]);
+    s = run(s, { type: "kind", kind: "customers" });
+    expect(s.draft).toMatchObject({ kinds: ["writing", "documents"], members: ["pim"] });
   });
 });
 
 describe("Your team", () => {
-  it("introduces Nam, Pim and Ton in the canvas's order, as the runtime lists them, and leaves out who it does not list", () => {
-    const bots = ["buddy", "ton", "kit", "nam", "pim"].map((name) => ({ name }));
-    expect(practiceTeam(bots).map((m) => [m.bot.name, m.role])).toEqual([
-      ["nam", "sales"],
-      ["pim", "content"],
-      ["ton", "books"],
-    ]);
-    expect(practiceTeam([{ name: "buddy" }, { name: "pim" }]).map((m) => m.bot.name)).toEqual(["pim"]);
-    expect(practiceTeam([])).toEqual([]);
+  it("adds a member only when the person presses its Add, and a second press takes it off again", () => {
+    let s = at("team", me());
+    expect(s.draft.members).toEqual([]);
+    s = run(s, { type: "member", name: "pim" }, { type: "member", name: "nam" });
+    expect(s.draft.members).toEqual(["nam", "pim"]);
+    expect(run(s, { type: "member", name: "nam" }).draft.members).toEqual(["pim"]);
+  });
+
+  it("takes only a member it offers for the kinds picked", () => {
+    const s = at("team", me());
+    // documents was not picked, so Ton is not offered; Kit and Buddy are never templates
+    for (const name of ["ton", "kit", "buddy", "nobody"]) expect(run(s, { type: "member", name }), name).toBe(s);
   });
 
   it("needs nothing before the setup ends", () => {

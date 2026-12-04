@@ -56,11 +56,11 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.removeAsk": "이 루틴을 삭제할까요? 더 이상 실행되지 않고, 지난 실행 기록도 지워져요. 되돌릴 수 없어요.",
   "routines.removeYes": "삭제하기",
   "routines.keep": "그대로 두기",
-  "routines.err.noShop": "내 계정에 연결된 가게가 아직 없어서, 루틴을 맡길 팀이 없어요.",
+  "routines.err.noShop": "내 계정에 연결된 워크스페이스가 아직 없어서, 루틴을 맡길 팀이 없어요.",
   "routines.err.full": "팀이 이미 루틴을 {max}개 갖고 있어요. 더는 둘 수 없으니 먼저 하나를 삭제해 주세요.",
   "routines.night.label": "밤에는 묻지 않고 답장",
   "routines.night.says":
-    "{from}부터 {to}까지는 손님의 주문이 어디쯤인지만 알려 주는 답장을 묻지 않고 보내요. 돈, 환불, 가게에서 찾을 수 없는 주문에 관한 내용은 지금처럼 먼저 물어봐요.",
+    "{from}부터 {to}까지는 손님의 주문이 어디쯤인지만 알려 주는 답장을 묻지 않고 보내요. 돈, 환불, 찾을 수 없는 주문에 관한 내용은 지금처럼 먼저 물어봐요.",
   "routines.night.turnOn": "켜기",
   "routines.night.cancel": "취소",
   "routines.night.isOn": "{from}부터 {to}까지는 주문 상태 답장을 알아서 보내요. 그 밖의 답장은 먼저 물어봐요.",

@@ -1,71 +1,58 @@
-// The first-run setup: the design canvas's Welcome.dc.html, then its Onboarding.dc.html steps (1 Your shop, 2 One
-// channel, 3 Your team), then Home. It fills the window on a first run until the person presses Open Manut AI on the
-// last step or Skip for now on any step, and Settings › General opens it again on Your shop. Its rules are in flow.ts
-// and shop.ts; this file draws them, and the store moves, keeps and ends the setup (store.ts, firstRunDo and firstRunEnd).
+// The first-run setup: the design canvas's Welcome.dc.html, then three steps in its Onboarding.dc.html look (1 About you,
+// 2 What Buddy helps with, 3 Your team), then Home. It fills the window on a first run until the person presses Open
+// Manut AI on the last step or Skip for now on any step, and Settings › General opens it again on About you. Its rules
+// are in flow.ts and shop.ts; this file draws them, and the store moves, keeps and ends the setup (store.ts, firstRunDo
+// and firstRunEnd).
+//
+// Item 300 (the owner, 4 Dec 2026): the app is for anyone who works with ChatGPT and for small and medium businesses of
+// any kind, so nothing here talks about a shop. The canvas's look stays; its words and the second step changed.
 //
 // Where the canvas draws what the app cannot do yet, the setup says what happens instead rather than show a button that
 // does nothing or a state that is not true:
-// - Welcome's sign-in (item 231): two ways in, each named in an owner's words. Connected is the email sign-in of Settings ›
-//   Developer and Settings › General, the one component (settings/SignInPanel.tsx). It is real only while the app runs a
-//   Connected API, and no API origin is built in, so on a fresh install it says signing in is not set up yet and Practice,
-//   on this computer, is the way in. Where the app does run a Connected API, Practice is not offered, since the button
-//   would not take the person to it. The canvas's LINE and Google buttons stay out: the pilot signs in by a code sent by
-//   email (docs/sign-in-options.md).
-// - One channel's Connect buttons and Connected tags: the demo runtime connects nothing, so the step asks which channel
-//   matters most and says connecting happens later in Customize.
-// - The person's name: the canvas takes it from sign-in, so Your shop asks for it, and it may stay empty.
+// - Welcome's sign-in (item 231): two ways in. Connected is the email sign-in of Settings › Developer and Settings ›
+//   General, the one component (settings/SignInPanel.tsx). It is real only while the app runs a Connected API, and no API
+//   origin is built in, so on a fresh install it says signing in is not set up yet and Practice, on this computer, is the
+//   way in. Where the app does run a Connected API, Practice is not offered, since the button would not take the person
+//   to it. The canvas's LINE and Google buttons stay out: the pilot signs in by a code sent by email
+//   (docs/sign-in-options.md).
+// - Channels: the setup asks for none. Connecting LINE, Facebook and the rest stays in Customize › Connections, for
+//   whoever needs it.
+// - Your team: nobody is added for the person (item 237e). The step offers the members' templates that fit the kinds of
+//   work picked, each added only when the person presses its Add, and the store adds those when the setup ends, where
+//   the runtime lets the person choose the team (createStore.ts, firstRunEnd).
+// - The person's name: the canvas takes it from sign-in, so About you asks for it, and it may stay empty.
 // The language choice offers the app's own languages; Thai, which the canvas offers beside English, is not one yet.
-import { useEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, type FormEvent } from "react";
 import "./onboarding.css";
-import { LANG_NAMES, LANG_TAG, LANGS, listText, t, type Key, type Lang } from "../i18n";
+import { LANG_NAMES, LANG_TAG, LANGS, t, type Key, type Lang } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import { startedOrigin } from "../runtime/link";
+import { MEMBER_TEMPLATES } from "../runtime/mission";
 import { SignInPanel } from "../settings/SignInPanel";
-import { selectSidebarBots, useStore } from "../state/store";
+import { useStore } from "../state/store";
 import { BrandMark } from "../sidebar/menuIcons";
 import { Avatar } from "../ui";
-import { CHANNELS, SHOP_LIMITS, type Channel, type ShopProfile } from "./shop";
-import {
-  practiceTeam,
-  problemsOf,
-  radioMove,
-  stepMark,
-  STEPS,
-  type FlowEvent,
-  type FlowState,
-  type PracticeRole,
-  type Problem,
-  type Step,
-  type TextField,
-} from "./flow";
+import { KINDS, SHOP_LIMITS, templatesFor, type Kind, type ShopProfile } from "./shop";
+import { problemsOf, stepMark, STEPS, type FlowEvent, type FlowState, type Problem, type Step, type TextField } from "./flow";
 
-const STEP_LABEL: Record<Step, Key> = { shop: "onb.step.shop", channel: "onb.step.channel", team: "onb.step.team" };
-const TITLE: Record<Step, Key> = { shop: "onb.shop.title", channel: "onb.channel.title", team: "onb.team.title" };
-const LEAD: Record<Step, Key> = { shop: "onb.shop.lead", channel: "onb.channel.lead", team: "onb.team.lead" };
+const STEP_LABEL: Record<Step, Key> = { about: "onb.step.about", help: "onb.step.help", team: "onb.step.team" };
+const TITLE: Record<Step, Key> = { about: "onb.about.title", help: "onb.help.title", team: "onb.team.title" };
+const LEAD: Record<Step, Key> = { about: "onb.about.lead", help: "onb.help.lead", team: "onb.team.lead" };
 
-/** Each place in the canvas's words: its short name on Your shop's chips, its full name and what the team would read
- *  there on One channel. Only LINE's full name differs from its short one. */
-const CHANNEL_WORDS: Record<Channel, { name: Key; full: Key; note: Key }> = {
-  line: { name: "onb.ch.line", full: "onb.ch.lineFull", note: "onb.chNote.line" },
-  shopee: { name: "onb.ch.shopee", full: "onb.ch.shopee", note: "onb.chNote.shopee" },
-  lazada: { name: "onb.ch.lazada", full: "onb.ch.lazada", note: "onb.chNote.lazada" },
-  facebook: { name: "onb.ch.facebook", full: "onb.ch.facebook", note: "onb.chNote.facebook" },
-  instagram: { name: "onb.ch.instagram", full: "onb.ch.instagram", note: "onb.chNote.instagram" },
+/** Each kind of work in the person's words. */
+const KIND_WORDS: Record<Kind, Key> = {
+  writing: "onb.kind.writing",
+  research: "onb.kind.research",
+  documents: "onb.kind.documents",
+  customers: "onb.kind.customers",
+  marketing: "onb.kind.marketing",
+  planning: "onb.kind.planning",
+  coding: "onb.kind.coding",
 };
 
 /** The control a refused Next sends the keyboard to, for each problem, so the person lands on what is missing. */
-function problemTarget(p: Problem, d: ShopProfile): string {
-  if (p === "shop") return "frun-shop";
-  if (p === "places") return `frun-place-${CHANNELS[0]}`;
-  return `frun-main-${d.places[0]}`;
-}
-
-/** One member Your team introduces, as the runtime lists them. */
-export interface TeamIntro {
-  name: string;
-  displayName: string;
-  description: string;
-  role: PracticeRole;
+function problemTarget(p: Problem): string {
+  return p === "kinds" ? `frun-kind-${KINDS[0]}` : "frun-title";
 }
 
 export interface OnboardingViewProps {
@@ -74,18 +61,10 @@ export interface OnboardingViewProps {
   lang: Lang;
   /** the app runs a Connected API, so Practice is not a way in here and Welcome leaves its card out (item 231) */
   connected?: boolean;
-  team: TeamIntro[];
   onEvent: (e: FlowEvent) => void;
   onLang: (l: Lang) => void;
   /** Skip for now, and Open Manut AI on the last step */
   onEnd: () => void;
-}
-
-/** What a member drafts, in the canvas's words. Nam names the places the shop sells in, as the canvas's does. */
-function practiceNote(role: PracticeRole, places: readonly Channel[]): string {
-  if (role === "content") return t("onb.team.content");
-  if (role === "books") return t("onb.team.books");
-  return places.length ? t("onb.team.salesOn", { places: listText(places.map((c) => t(CHANNEL_WORDS[c].name))) }) : t("onb.team.sales");
 }
 
 /** A field's label, with the canvas's quiet "Optional" after it where the field may stay empty. The label is one text
@@ -99,10 +78,10 @@ function FieldLabel({ id, label, optional }: { id: string; label: Key; optional?
   );
 }
 
-/** Welcome: the brand, then the two ways in, each with its name and what it means for the shop in one line (the same words
- *  every place that offers the choice says, src/i18n/en/signin.ts): Connected, the real shop, which signs in with the one
- *  sign-in the app has (SignInPanel.tsx, as Settings › General and Developer draw it), and Practice, a sample shop on this
- *  computer, whose button goes on to Your shop. */
+/** Welcome: the brand, then the two ways in, each with its name and what it means in one line (the same words every
+ *  place that offers the choice says, src/i18n/en/signin.ts): Connected, the person's real account, which signs in with
+ *  the one sign-in the app has (SignInPanel.tsx, as Settings › General and Developer draw it), and Practice, a sample
+ *  workspace on this computer, whose button goes on to About you. */
 export function Welcome({ lang, connected, onEvent, onLang }: Pick<OnboardingViewProps, "lang" | "connected" | "onEvent" | "onLang">) {
   const go = (
     <>
@@ -148,168 +127,125 @@ export function Welcome({ lang, connected, onEvent, onLang }: Pick<OnboardingVie
   );
 }
 
-function ShopStep({ d, bad, onEvent }: { d: ShopProfile; bad: (p: Problem) => boolean; onEvent: (e: FlowEvent) => void }) {
-  const edit = (field: TextField) => (e: { target: { value: string } }) => onEvent({ type: "edit", field, value: e.target.value });
+/** One text field of About you: its label, the input and the line of help under it. Every field here may stay empty. */
+function TextRow({ field, d, onEvent, label, help, placeholder, autoComplete }: {
+  field: TextField;
+  d: ShopProfile;
+  onEvent: (e: FlowEvent) => void;
+  label: Key;
+  help: Key;
+  placeholder?: Key;
+  autoComplete?: string;
+}) {
+  const id = `frun-${field}`;
+  return (
+    <div className="field">
+      <FieldLabel id={id} label={label} optional />
+      <input
+        id={id}
+        className="input"
+        type="text"
+        autoComplete={autoComplete ?? "off"}
+        maxLength={SHOP_LIMITS[field]}
+        placeholder={placeholder ? t(placeholder) : undefined}
+        value={d[field]}
+        onChange={(e) => onEvent({ type: "edit", field, value: e.target.value })}
+        aria-describedby={`${id}-help`}
+        data-testid={id}
+      />
+      <span className="help" id={`${id}-help`}>
+        {t(help)}
+      </span>
+    </div>
+  );
+}
+
+function AboutStep({ d, onEvent }: { d: ShopProfile; onEvent: (e: FlowEvent) => void }) {
   return (
     <>
-      <div className="field">
-        <FieldLabel id="frun-person" label="onb.shop.person" optional />
-        <input
-          id="frun-person"
-          className="input"
-          type="text"
-          autoComplete="name"
-          maxLength={SHOP_LIMITS.person}
-          value={d.person}
-          onChange={edit("person")}
-          aria-describedby="frun-person-help"
-          data-testid="frun-person"
-        />
-        <span className="help" id="frun-person-help">
-          {t("onb.shop.personHelp")}
-        </span>
-      </div>
-      <div className="field">
-        <FieldLabel id="frun-shop" label="onb.shop.name" />
-        <input
-          id="frun-shop"
-          className="input"
-          type="text"
-          autoComplete="organization"
-          required
-          maxLength={SHOP_LIMITS.shop}
-          value={d.shop}
-          onChange={edit("shop")}
-          aria-invalid={bad("shop") || undefined}
-          aria-describedby="frun-shop-help"
-          data-testid="frun-shop"
-        />
-        <span className={bad("shop") ? "help err" : "help"} id="frun-shop-help">
-          {bad("shop") ? t("onb.shop.nameErr") : t("onb.shop.nameHelp")}
-        </span>
-      </div>
-      <div className="field">
-        <FieldLabel id="frun-sells" label="onb.shop.sells" optional />
-        <input
-          id="frun-sells"
-          className="input"
-          type="text"
-          maxLength={SHOP_LIMITS.sells}
-          placeholder={t("onb.shop.sellsPh")}
-          value={d.sells}
-          onChange={edit("sells")}
-          aria-describedby="frun-sells-help"
-          data-testid="frun-sells"
-        />
-        <span className="help" id="frun-sells-help">
-          {t("onb.shop.sellsHelp")}
-        </span>
-      </div>
-      <div className="field" role="group" aria-labelledby="frun-where" aria-describedby="frun-where-help">
-        <span className="lab" id="frun-where">
-          {t("onb.shop.where")}
-        </span>
-        <div className="fchips">
-          {CHANNELS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              className="fchip"
-              aria-pressed={d.places.includes(c)}
-              id={`frun-place-${c}`}
-              onClick={() => onEvent({ type: "place", channel: c })}
-              data-testid={`frun-place-${c}`}
-            >
-              {t(CHANNEL_WORDS[c].name)}
-            </button>
-          ))}
-        </div>
-        {/* Live, as the canvas's note under the chips is: the error a refused Next puts here is read out where it
-            appears, because the keyboard lands on the first chip, not on this line. */}
-        <span className={bad("places") ? "help err" : "help"} id="frun-where-help" aria-live="polite">
-          {bad("places") ? t("onb.shop.whereErr") : t("onb.shop.whereHelp")}
-        </span>
-      </div>
+      <TextRow field="person" d={d} onEvent={onEvent} label="onb.about.person" help="onb.about.personHelp" autoComplete="name" />
+      <TextRow field="shop" d={d} onEvent={onEvent} label="onb.about.work" help="onb.about.workHelp" placeholder="onb.about.workPh" autoComplete="organization" />
+      <TextRow field="does" d={d} onEvent={onEvent} label="onb.about.does" help="onb.about.doesHelp" placeholder="onb.about.doesPh" />
+      <TextRow field="role" d={d} onEvent={onEvent} label="onb.about.role" help="onb.about.roleHelp" placeholder="onb.about.rolePh" autoComplete="organization-title" />
     </>
   );
 }
 
-function ChannelStep({ d, bad, onEvent }: { d: ShopProfile; bad: (p: Problem) => boolean; onEvent: (e: FlowEvent) => void }) {
-  // A radio group is one stop for Tab: the picked place, or the first while none is, and the arrow keys move the pick.
-  const move = (from: Channel) => (e: KeyboardEvent<HTMLButtonElement>) => {
-    const to = radioMove(d.places, from, e.key);
-    if (!to) return;
-    e.preventDefault();
-    onEvent({ type: "main", channel: to });
-    document.getElementById(`frun-main-${to}`)?.focus();
-  };
+function HelpStep({ d, bad, onEvent }: { d: ShopProfile; bad: (p: Problem) => boolean; onEvent: (e: FlowEvent) => void }) {
   return (
-    <>
-      <div className="part">
-        <div className="band">
-          <span id="frun-ch-h">{t("onb.channel.band")}</span>
-          <span>{t("onb.channel.notYet")}</span>
-        </div>
-        <div className="rads" role="radiogroup" aria-labelledby="frun-ch-h" aria-describedby="frun-main-help">
-          {d.places.map((c, i) => {
-            const on = d.main === c;
-            return (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                className="rad"
-                aria-checked={on}
-                tabIndex={on || (!d.main && i === 0) ? 0 : -1}
-                id={`frun-main-${c}`}
-                onClick={() => onEvent({ type: "main", channel: c })}
-                onKeyDown={move(c)}
-                data-testid={`frun-main-${c}`}
-              >
-                <span>
-                  {t(CHANNEL_WORDS[c].full)}
-                  <small>{t(CHANNEL_WORDS[c].note)}</small>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <span className={bad("main") ? "help err" : "help"} id="frun-main-help" aria-live="polite">
-          {bad("main") ? t("onb.channel.err") : ""}
-        </span>
+    <div className="field" role="group" aria-labelledby="frun-kinds" aria-describedby="frun-kinds-help">
+      <span className="lab" id="frun-kinds">
+        {t("onb.help.band")}
+      </span>
+      <div className="fchips">
+        {KINDS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            className="fchip"
+            aria-pressed={d.kinds.includes(k)}
+            id={`frun-kind-${k}`}
+            onClick={() => onEvent({ type: "kind", kind: k })}
+            data-testid={`frun-kind-${k}`}
+          >
+            {t(KIND_WORDS[k])}
+          </button>
+        ))}
       </div>
-      <p className="fnote">{t("onb.channel.hint")}</p>
-    </>
+      {/* Live, as the canvas's note under the chips is: the error a refused Next puts here is read out where it
+          appears, because the keyboard lands on the first chip, not on this line. */}
+      <span className={bad("kinds") ? "help err" : "help"} id="frun-kinds-help" aria-live="polite">
+        {bad("kinds") ? t("onb.help.err") : t("onb.help.hint")}
+      </span>
+    </div>
   );
 }
 
-function TeamStep({ d, team }: { d: ShopProfile; team: TeamIntro[] }) {
+/** Your team: the members' templates that fit the kinds picked, each with its own Add, which the person presses to
+ *  choose it. Nobody is on by default (item 237e), and each starts in practice mode. */
+function TeamStep({ d, onEvent }: { d: ShopProfile; onEvent: (e: FlowEvent) => void }) {
+  const offered = templatesFor(d.kinds);
+  const who = d.shop.trim() || d.person.trim() || t("onb.team.you");
   return (
     <>
       <div className="part">
         <div className="band">
-          <span>{t("onb.team.band", { shop: d.shop.trim() || t("onb.team.yourShop") })}</span>
+          <span>{t("onb.team.band", { name: who })}</span>
           <span>{t("onb.team.drafts")}</span>
         </div>
-        {team.length ? (
+        {offered.length ? (
           <ul className="rows">
-            {team.map((m) => (
-              <li key={m.name} className="rowl" data-testid={`frun-team-${m.name}`}>
-                {/* The app's own avatars, as the Team page draws them: the canvas's drawn faces are not in the app yet. */}
-                <Avatar bot={m.name} size={40} />
-                <span className="grow">
-                  <span className="l1">
-                    {`${m.displayName} `}
-                    <span className="mut">{m.description}</span>
+            {offered.map((name) => {
+              const m = MEMBER_TEMPLATES[name];
+              const on = d.members.includes(name);
+              return (
+                <li key={name} className="rowl" data-testid={`frun-team-${name}`}>
+                  {/* The app's own avatars, as the Team page draws them: the canvas's drawn faces are not in the app yet. */}
+                  <Avatar bot={name} size={40} />
+                  <span className="grow">
+                    <span className="l1">{m.name}</span>
+                    <span className="l2">{t(m.role)}</span>
                   </span>
-                  <span className="l2">{practiceNote(m.role, d.places)}</span>
-                </span>
-                <span className="tag">{t("onb.team.practice")}</span>
-              </li>
-            ))}
+                  <span className="tag">{t("onb.team.practice")}</span>
+                  {/* A toggle whose name stays the same pressed or not, so a screen reader says "Add Nam, pressed". */}
+                  <button
+                    type="button"
+                    className="btn"
+                    aria-pressed={on}
+                    aria-label={t("onb.team.addName", { name: m.name })}
+                    onClick={() => onEvent({ type: "member", name })}
+                    data-testid={`frun-add-${name}`}
+                  >
+                    {on ? t("onb.team.added") : t("onb.team.add")}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         ) : (
-          <p className="none">{t("team.emptyText")}</p>
+          <p className="none" data-testid="frun-team-none">
+            {t("onb.team.none")}
+          </p>
         )}
       </div>
       <p className="fnote">{t("onb.team.hint")}</p>
@@ -317,7 +253,7 @@ function TeamStep({ d, team }: { d: ShopProfile; team: TeamIntro[] }) {
   );
 }
 
-export function OnboardingView({ flow, lang, connected, team, onEvent, onLang, onEnd }: OnboardingViewProps) {
+export function OnboardingView({ flow, lang, connected, onEvent, onLang, onEnd }: OnboardingViewProps) {
   const { screen, draft: d, problems } = flow;
   const bad = (p: Problem) => problems.includes(p);
   // A new screen takes the keyboard to its heading, so a screen reader reads where the person now is and Tab starts
@@ -342,7 +278,7 @@ export function OnboardingView({ flow, lang, connected, team, onEvent, onLang, o
     const missing = problemsOf(screen, d);
     onEvent({ type: "next" });
     // A refused Next leaves the person on what is missing first; its error is that control's description.
-    if (missing.length) document.getElementById(problemTarget(missing[0], d))?.focus();
+    if (missing.length) document.getElementById(problemTarget(missing[0]))?.focus();
   };
   const at = STEPS.indexOf(screen);
   return (
@@ -375,15 +311,15 @@ export function OnboardingView({ flow, lang, connected, team, onEvent, onLang, o
           </h1>
           <p className="lead">{t(LEAD[screen])}</p>
         </div>
-        {screen === "shop" ? (
-          <ShopStep d={d} bad={bad} onEvent={onEvent} />
-        ) : screen === "channel" ? (
-          <ChannelStep d={d} bad={bad} onEvent={onEvent} />
+        {screen === "about" ? (
+          <AboutStep d={d} onEvent={onEvent} />
+        ) : screen === "help" ? (
+          <HelpStep d={d} bad={bad} onEvent={onEvent} />
         ) : (
-          <TeamStep d={d} team={team} />
+          <TeamStep d={d} onEvent={onEvent} />
         )}
         {/* The canvas's row: Back on the left, then Skip for now and Next on the right, and Open Manut AI on the last
-            step. Back on Your shop returns to Welcome. Skip for now ends the setup and lands on Home, keeping what was
+            step. Back on About you returns to Welcome. Skip for now ends the setup and lands on Home, keeping what was
             typed; it is left off the last step, where Open Manut AI does the same. */}
         <div className="foot" data-testid="frun-foot">
           <button type="button" className="btn" onClick={() => onEvent({ type: "back" })} data-testid="frun-back">
@@ -410,11 +346,6 @@ export function OnboardingView({ flow, lang, connected, team, onEvent, onLang, o
   );
 }
 
-/** The members Your team introduces, from the runtime's listed team (practiceTeam finds them by name). */
-function teamIntros(bots: readonly { name: string; display_name: string; description: string }[]): TeamIntro[] {
-  return practiceTeam(bots).map(({ bot, role }) => ({ name: bot.name, displayName: bot.display_name, description: bot.description, role }));
-}
-
 /** The setup on the app's store. App.tsx draws it in place of the window while the store holds a setup. */
 export function Onboarding() {
   const s = useStore();
@@ -425,7 +356,6 @@ export function Onboarding() {
       flow={flow}
       lang={s.ui.lang}
       connected={startedOrigin() !== null}
-      team={teamIntros(selectSidebarBots(s))}
       onEvent={s.firstRunDo}
       onLang={s.setLanguage}
       onEnd={s.firstRunEnd}

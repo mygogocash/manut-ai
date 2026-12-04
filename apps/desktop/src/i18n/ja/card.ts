@@ -56,7 +56,7 @@ export const card: Record<keyof typeof en, string> = {
   "card.notTaken": "受け付けられませんでした",
   "card.notDelivered": "決定しましたが、エージェントに届きませんでした。続けるにはターンを止めてください",
   "card.answeredWith": "回答済み: {answer}",
-  // an ask from one of several shops: a note passed on with it, and a helper asking the owner
+  // an ask from one of several workspaces: a note passed on with it, and a helper asking the owner
   "card.passedBy": "{name} さんが回しました",
   "card.passedByHelper": "ヘルパーが回しました",
   "card.passedTo": "{owner} さんに回しました",

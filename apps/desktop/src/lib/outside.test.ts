@@ -222,10 +222,10 @@ describe("a helper's new device, as the owner is told", () => {
     }
   });
 
-  it("says Helper and a shop for a name that is blank, and the hour of the alert for a time it cannot read", () => {
+  it("says Helper and a workspace for a name that is blank, and the hour of the alert for a time it cannot read", () => {
     const s = presentOutside(signedIn({ name: "  ", shop: "", at: Number.NaN }), ctx({ now: at("21:06") }))!;
     expect(s.title).toBe("Helper signed in on a new device");
-    expect(s.body).toBe(`a shop, ${day("21:06", "21:06")}. If this was not Helper, remove access.`);
+    expect(s.body).toBe(`a workspace, ${day("21:06", "21:06")}. If this was not Helper, remove access.`);
     expect(presentOutside(signedIn({ name: "  Mint  ", shop: " Baan Mali " }), ctx())!.title).toBe("Mint signed in on a new device");
   });
 

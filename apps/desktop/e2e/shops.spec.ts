@@ -65,7 +65,7 @@ test("in two shops, the switch button lists them, owned first, and choosing one 
   await startDone(page);
   const button = page.getByTestId("shop-switch");
   await expect(button).toHaveAttribute("aria-expanded", "false");
-  await expect(button).toHaveAttribute("aria-label", "Switch shop");
+  await expect(button).toHaveAttribute("aria-label", "Switch workspace");
   await button.click();
   const menu = page.getByTestId("shop-menu");
   const items = menu.getByRole("menuitemradio");

@@ -212,7 +212,7 @@ export interface Actions {
   /** Skip for now, and Open Manut AI on the last step: keeps what was typed, marks the setup done so it never opens on
    *  its own again, and opens Home. */
   firstRunEnd(): void;
-  /** Settings › General: open the setup again on Your shop, holding what was saved. */
+  /** Settings › General: open the setup again on About you, holding what was saved. */
   openFirstRun(): void;
   loadModels(bot?: string): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
@@ -491,7 +491,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // Moving through history is a view change only, including when a message is waiting in the queue.
     if (a.type !== "ui.navigate") flushQueues();
   };
-  // The first-run setup's profile as it is kept: cleaned (no stray spaces, known places only), in the state for the
+  // The first-run setup's profile as it is kept: cleaned (no stray spaces, known kinds and members only), in the state for the
   // account row and Home, and on this computer for the next start.
   const keepShop = (draft: ShopProfile) => {
     const shop = cleanShop(draft);
@@ -1337,12 +1337,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!cur) return;
       keepShop(cur.draft);
       writeStored(ONBOARDED_KEY, "1");
+      // The members the person chose on Your team (item 300), added where the runtime lets them choose the team (its
+      // team state lists templates) and only those it still offers. Practice's sample team is fixed, so there nothing
+      // is added. Adding sends, posts, pays and deletes nothing (item 237e), so it asks nothing; a refusal leaves the
+      // member on the Team page to add there.
+      const chosen = cleanShop(cur.draft).members;
+      if (chosen.length) {
+        void actions
+          .teamState()
+          .then(async (team) => {
+            for (const m of chosen) if (team.templates?.includes(m)) await actions.teamAdd(m);
+          })
+          .catch(() => {});
+      }
       dispatch({ type: "ui.firstRun", flow: null });
       // The setup ends on Home, as the canvas's Open Manut AI does, wherever the app was behind it.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
     },
-    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("shop", state.ui.shop) }),
+    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("about", state.ui.shop) }),
     async peek(sessionId, limit, bot) {
       const b =
         bot ?? Object.keys(state.elsewhere).find((n) => state.elsewhere[n].some((a) => a.id === sessionId)) ?? state.selectedBot;

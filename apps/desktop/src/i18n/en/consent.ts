@@ -1,5 +1,5 @@
 export const consent = {
-  // Settings › Shop › Permission, the shop's consent to cloud work, for the shop's owner (src/pages/ConsentPane.tsx,
+  // Settings › Permission, the workspace's consent to cloud work, for the workspace's owner (src/pages/ConsentPane.tsx,
   // src/pages/consent.ts, src/runtime/http/consent.ts, src/runtime/mock/consent.ts)
   "consent.nav": "Permission",
   "consent.loading": "Reading the permission…",
@@ -7,8 +7,8 @@ export const consent = {
   "consent.on": "Allowed on {day}.",
   "consent.off": "Taken back on {day}.",
   "consent.never": "Not allowed yet.",
-  "consent.err.ownerOnly": "Only the shop's owner sees or changes this permission.",
-  "consent.err.noShop": "You are not in a shop yet, so there is no permission to give.",
+  "consent.err.ownerOnly": "Only the workspace's owner sees or changes this permission.",
+  "consent.err.noShop": "You are not in a workspace yet, so there is no permission to give.",
   "consent.err.unavailable": "The permission could not be read. Try again in a moment.",
   "consent.err.unknown": "No reply from the API, and the permission could not be read again, so it may have changed. Try again in a moment.",
   "consent.err.unreadable": "The answer was not one this version of the app can read, so the permission is not shown.",
@@ -21,8 +21,8 @@ export const consent = {
   "consent.allowing": "Allowing",
   "consent.notNow": "Not now",
   "consent.takeBack": "Take it back",
-  // a shop the runtime lists with no name (Practice's own, before the first-run setup names it), inside the words above
-  "consent.yourShop": "your shop",
+  // a workspace the runtime lists with no name (Practice's own, before the first-run setup names it), inside the words above
+  "consent.yourShop": "your workspace",
   // The one sentence the link does not have: what taking the permission back does, as the API does it (item 232, for the owner)
   "consent.takeBackEffect": "If you take it back, Manut AI stops working for {shop} in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.",
 };

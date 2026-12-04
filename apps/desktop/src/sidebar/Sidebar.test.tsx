@@ -150,7 +150,7 @@ describe("the menu on the app's store", () => {
     expect(html).toMatch(/class="acct" aria-current="page"/);
   });
 
-  it("names the person and the shop the first-run setup kept, as soon as a step's Next keeps them", async () => {
+  it("names the person and their work as the first-run setup kept them, as soon as a step's Next keeps them", async () => {
     setLang("en");
     const store = getStore();
     await store.actions.init();
@@ -158,7 +158,6 @@ describe("the menu on the app's store", () => {
     a.openFirstRun();
     a.firstRunDo({ type: "edit", field: "person", value: "Fon" });
     a.firstRunDo({ type: "edit", field: "shop", value: "Baan Mali" });
-    a.firstRunDo({ type: "place", channel: "line" });
     expect(words(renderToString(<Sidebar />))).not.toContain("Baan Mali");
     a.firstRunDo({ type: "next" });
     expect(renderToString(<Sidebar />)).toMatch(/<span class="av" aria-hidden="true">F<\/span><span class="acct-n">Fon, Baan Mali<\/span>/);

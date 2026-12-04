@@ -1,8 +1,8 @@
 import type { outposts as en } from "../en/outposts";
 
 export const outposts: Record<keyof typeof en, string> = {
-  "outposts.title": "お店のアウトポスト",
-  "outposts.hint": "お店のすべてのマシンを、付けた名前で表示します。見分けやすいように名前を変えましょう。削除すると、そのマシンの作業はすぐに止まります。",
+  "outposts.title": "ワークスペースのアウトポスト",
+  "outposts.hint": "ワークスペースのすべてのマシンを、付けた名前で表示します。見分けやすいように名前を変えましょう。削除すると、そのマシンの作業はすぐに止まります。",
   "outposts.empty": "アウトポストはまだありません。",
   "outposts.noOther": "ほかのアウトポストはまだありません。",
   "outposts.mac": "アプリの入ったMac、{day}に追加",

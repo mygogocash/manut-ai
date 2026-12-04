@@ -1,5 +1,5 @@
 export const older = {
-  // Show older: History, the activity log and the other lists of the shop's work say when the shop has older work than they
+  // Show older: History, the activity log and the other lists of the workspace's work say when the workspace has older work than they
   // hold, and read the next page of it when asked
   "older.show": "Show older",
   "older.more": "Only the newest work is shown here. There is older work.",

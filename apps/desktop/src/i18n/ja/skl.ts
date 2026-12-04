@@ -73,7 +73,7 @@ export const skl: Record<keyof typeof en, string> = {
   "skl.in.exists": "{agent} にはすでに「{name}」というスキルがあります。何もインストールしていません。先にご自分のスキルの名前を変えるか削除してください。",
   "skl.in.linkRoot": "{agent} のスキルフォルダはリンクです。リンクを通して書き込むことはありません。",
   "skl.in.askGone": "その確認はもう開いていません。もう一度リンクを読み込んでください。",
-  "skl.in.noOrigin": "まだスキルのリンクを読み込めません。Manut AI がオーナーとしてお店につながっていて、リンク用の Web アドレスがある必要があります。",
+  "skl.in.noOrigin": "まだスキルのリンクを読み込めません。Manut AI がオーナーとしてワークスペースにつながっていて、リンク用の Web アドレスがある必要があります。",
   "skl.in.otherHost": "これは Manut AI のスキルのリンクではないため、何も取得していません。",
   "skl.in.notFound": "このリンクは何も開きません。削除されたか、スキルの共有がオフです。",
   "skl.in.rateLimited": "試行回数が多すぎます。1 分後にもう一度お試しください。",

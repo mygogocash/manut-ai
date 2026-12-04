@@ -7,7 +7,7 @@ export const set = {
   "set.bots": "Team members",
   "set.allBots": "All team members",
   "set.app": "App",
-  "set.shop": "Shop",
+  "set.shop": "Workspace",
   "set.hood": "Under the hood",
   "set.people": "People",
   "set.general": "General",

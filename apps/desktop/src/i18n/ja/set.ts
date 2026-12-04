@@ -9,7 +9,7 @@ export const set: Record<keyof typeof en, string> = {
   "set.bots": "チームのメンバー",
   "set.allBots": "すべてのメンバー",
   "set.app": "アプリ",
-  "set.shop": "お店",
+  "set.shop": "ワークスペース",
   "set.hood": "詳細設定",
   "set.people": "メンバー",
   "set.general": "一般",
