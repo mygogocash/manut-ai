@@ -54,7 +54,7 @@ const LIST: AppServersList = { available: true, readable: true, keychain: true, 
 
 function draw(over: Partial<AppServersViewProps> = {}) {
   return renderToString(
-    <AppServersView state={{ kind: "list", list: LIST }} form={null} refusal={null} line={null} removing={null} busy={false} onAdd={noop} onEdit={noop} onForm={noop} onSave={noop} onCancel={noop} onSwitch={noop} onAskRemove={noop} onRemove={noop} {...over} />,
+    <AppServersView state={{ kind: "list", list: LIST }} form={null} refusal={null} line={null} removing={null} busy={false} onAdd={noop} onEdit={noop} onForm={noop} onSave={noop} onCancel={noop} onSwitch={noop} onAskRemove={noop} onRemove={noop} onForget={noop} {...over} />,
   );
 }
 
@@ -201,6 +201,20 @@ describe("the rows", () => {
       expect(words(row(html, "shop-token")), withheld).toContain("For Claude Code, Codex and the ACP agents that take an address");
     }
     expect(draw()).not.toContain("data-withheld");
+  });
+
+  // item 298c: a row held back by a noted folder names it, and "Forget this folder" asks the shell to let it go; a folder only a lane holds
+  // (no `heldIn`) has no button, since a person cannot forget a lane's folder
+  it("names the noted folder that holds a server back, with Forget this folder, and only then", () => {
+    const html = draw({ state: { kind: "list", list: { ...LIST, servers: [{ ...PROGRAM, withheld: "agent_folder", heldIn: "/Users/fon" }, { ...HEADERS, withheld: "agent_folder" }, BEARER] } } });
+    const held = html.slice(html.indexOf('data-testid="app-server-shop-db"'), html.indexOf(`data-testid="app-server-${HEADERS.name}"`));
+    expect(words(held)).toContain("The folder that holds it back: /Users/fon.");
+    expect(words(held)).toContain("Forget this folder");
+    expect(held).toContain('data-testid="app-forget-shop-db"');
+    expect(held).toContain('aria-label="Forget the folder /Users/fon"');
+    expect(html).not.toContain(`data-testid="app-forget-${HEADERS.name}"`);
+    expect(html).not.toContain('data-testid="app-forget-shop-token"');
+    expect(draw()).not.toContain("app-forget-");
   });
 
   it("asks once before a removal, under the row it is about, and for no other row", () => {

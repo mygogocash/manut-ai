@@ -275,7 +275,11 @@ The folder rule's own limits:
   session in a new folder is checked against that folder all the same. The file keeps the newest 256 folders, and one
   older is known again when a session starts there.
 - A session opened in the home folder notes the home folder, and from then on every program under it, the run folder
-  included, is held back, until a later version lets a noted folder be forgotten ("What it does not do yet").
+  included, is held back. A chat nobody chose a folder for no longer starts there: it starts in `~/.manut/scratch`
+  (0700, made by `scratch_folder`), so the home folder is noted only when a person picks it. A row held back by a noted
+  folder names it, and "Forget this folder" (`mcp_servers_forget_folder`) takes it out of `folders.json`, so a program it
+  alone held back is handed again until a session starts there again. A folder of a lane or the project a lane was made
+  from is not in the file and has no such button (item 298c).
 - What a program loads from elsewhere is not followed: the interpreter its first line names, a module it imports, a file
   it reads by a name of its own, or a path inside a longer argument (`-s<path>`, code given to `-e`).
 - A file an argument names inside such a folder is held back whether the program runs it or only reads it (a database
@@ -293,9 +297,6 @@ The folder rule's own limits:
 - Handing the list to Grok, OpenCode, oh-my-pi and Codex in a terminal, and saying on each row what the last chat said of
   its server (that shows under each agent's own list for now).
 - A sweep of keychain items that no entry names (see "Where it is kept").
-- A way to forget a folder the app noted as one an agent works in (follow-up 298c in
-  `docs/decisions/2026-12-03-mcp-servers.md`): a session opened once in the home folder, or in the folder that holds a
-  server's program, holds those servers back until then, and only the file's own limit of 256 folders forgets one today.
 - Windows, whose keychain counterpart is not built (row 190), and the team in the cloud (Connected), which does not run on
   this Mac.
 

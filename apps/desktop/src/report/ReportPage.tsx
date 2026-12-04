@@ -192,7 +192,7 @@ export function ReportPage() {
   const agents = offered.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents) }));
   const first = ss.agents ? draftAgent(ss.recent, ss.agents) : null;
   const chosen = agent && agents.some((a) => a.id === agent) ? agent : agents.some((a) => a.id === first) ? first : (agents[0]?.id ?? null);
-  const at = folder ?? draftFolder(ss.recent, ss.home);
+  const at = folder ?? draftFolder(ss.recent, ss.scratch);
   const address = REPO ? `https://github.com/${REPO}/issues/new` : null;
 
   const copy = () => {

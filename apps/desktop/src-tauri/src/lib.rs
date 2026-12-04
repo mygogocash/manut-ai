@@ -1444,6 +1444,22 @@ async fn mcp_servers_remove(name: String) -> Result<mcp_servers::Listing, mcp_se
     tauri::async_runtime::spawn_blocking(move || mcp_servers::remove(&mcp_servers::Context::system(home), &name)).await.map_err(|_| mcp_servers::Refusal::failed())?
 }
 
+/// Settings › MCP and Skills: the person trusts folder `folder` again (item 298c), one of the folders the list's own file notes
+/// (`Shown::held_in` names it). A server held back only by it is handed again until a session starts there again.
+#[tauri::command]
+async fn mcp_servers_forget_folder(folder: String) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::forget_folder(&mcp_servers::Context::system(home), &folder)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// The folder a chat with no recent folder starts in (item 298c): `~/.manut/scratch`, made for this account alone. None when it
+/// cannot be made, and then the page starts nothing in the home folder instead.
+#[tauri::command]
+async fn sessions_scratch_folder() -> Option<String> {
+    let home = user_home().ok()?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::scratch_folder(&mcp_servers::Context::system(home))).await.ok().flatten()
+}
+
 /// Settings › Workflows (item 77b): the workflow files in `~/.manut/workflows/`, read now (workflows.rs). Only reads: a file
 /// the shell cannot read is listed with why, never changed.
 #[tauri::command]
@@ -2718,6 +2734,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         mcp_servers_save,
         mcp_servers_switch,
         mcp_servers_remove,
+        mcp_servers_forget_folder,
+        sessions_scratch_folder,
         lane_release,
         lane_clean_merged,
         source_pull,

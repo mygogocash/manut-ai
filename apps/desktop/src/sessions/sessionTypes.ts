@@ -18,6 +18,8 @@ export interface SessionsState {
   /** null until the first look-up */
   agents: AgentInfo[] | null;
   home: string | null;
+  /** The app's scratch folder (`sessions_scratch_folder`), where a chat with no recent folder starts; null until known, or when it cannot be made. */
+  scratch: string | null;
   list: SessionRec[];
   recent: Recent[];
   /** How the person last opened each agent (Chat or Terminal), kept on this computer. */

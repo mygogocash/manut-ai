@@ -218,6 +218,11 @@ pub struct Shown {
     /// that one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withheld: Option<&'static str>,
+    /// With `agent_folder`: the first folder of [`FOLDERS`] (a folder a session has started in) that alone holds the server back,
+    /// by its real path, so the page can name it and offer [`forget_folder`]. None when only the app's own folders of lanes hold it,
+    /// which a person cannot forget.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_in: Option<String>,
     /// The entry as the page was shown it ([`recipient`], which a save changes every time): an Edit sends it back in its draft.
     pub digest: String,
 }
@@ -1017,6 +1022,7 @@ pub fn list(cx: &Context) -> Listing {
         }
     };
     let folders = agent_folders(cx, None);
+    let noted = noted_folders(cx);
     let servers = entries
         .into_iter()
         .map(|e| {
@@ -1035,8 +1041,13 @@ pub fn list(cx: &Context) -> Listing {
             let held_in_folder = || e.kind == Kind::Program && (cx.runnable)(&e.program).is_some_and(|found| runs_where_an_agent_works(cx, &e, &found, &folders));
             let is_marked = key.as_ref().map(|k| k.as_ref().is_some_and(|k| marked(k, &e)));
             let withheld = withheld(&e, is_marked).or_else(|| held_in_folder().then_some("agent_folder"));
+            // the noted folder that holds it back, when a person could forget one: tried alone, so a folder that is not the cause is never named
+            let held_in = (withheld == Some("agent_folder"))
+                .then(|| (cx.runnable)(&e.program).and_then(|found| noted.iter().find(|f| runs_where_an_agent_works(cx, &e, &found, std::slice::from_ref(*f)))))
+                .flatten()
+                .and_then(|f| f.to_str().map(str::to_string));
             let digest = recipient(&e);
-            Shown { name: e.name, kind: e.kind, program: e.program, args: e.args, address: e.address, bearer: e.bearer, secrets, on: e.on, added: e.added, changed: e.changed, withheld, digest }
+            Shown { name: e.name, kind: e.kind, program: e.program, args: e.args, address: e.address, bearer: e.bearer, secrets, on: e.on, added: e.added, changed: e.changed, withheld, held_in, digest }
         })
         .collect();
     Listing { available: true, readable: true, keychain, servers }
@@ -1545,6 +1556,42 @@ fn note_folder(cx: &Context, folder: &Path) -> bool {
     let Ok(mut body) = serde_json::to_vec_pretty(&Folders { version: VERSION, folders }) else { return false };
     body.push(b'\n');
     write_whole(cx, FOLDERS, &body).is_ok()
+}
+
+/// Forgets `folder`, one of the folders [`FOLDERS`] keeps (the string [`Shown::held_in`] gave, compared as it is kept), because the
+/// person trusts it again: a program there is handed again until a session starts there again, which notes it once more
+/// ([`note_folder`]). A folder that is not noted (or one of the app's own folders of lanes, which are never in the file) is
+/// refused as `not_listed`. Under the list's own locks, written whole, and answers with the list as [`list`] does.
+pub fn forget_folder(cx: &Context, folder: &str) -> Checked<Listing> {
+    if !cx.available {
+        return Err(no("form", "unavailable"));
+    }
+    {
+        let _here = WRITE.lock_or_recover();
+        // held to the end of the block, so the file is read and written whole under it
+        let _across = across_processes(cx)?;
+        let mut folders: Vec<String> = noted_folders(cx).into_iter().filter_map(|p| p.to_str().map(str::to_string)).collect();
+        let before = folders.len();
+        folders.retain(|f| f != folder);
+        if folders.len() == before {
+            return Err(no("form", "not_listed"));
+        }
+        let mut body = serde_json::to_vec_pretty(&Folders { version: VERSION, folders }).map_err(|_| Refusal::failed())?;
+        body.push(b'\n');
+        write_whole(cx, FOLDERS, &body).map_err(|_| no("form", "file"))?;
+    }
+    Ok(list(cx))
+}
+
+/// The folder a chat with no recent folder starts in: `~/.manut/scratch`, made for this account alone (0700). It is not the home
+/// folder, so starting a chat there notes nothing that holds back every program of the list ([`runs_where_an_agent_works`]), and
+/// it is outside the folder programs run in. The person's own choice of the home folder is noted as any folder is.
+pub fn scratch_folder(cx: &Context) -> Option<String> {
+    let folder = cx.home.join(".manut").join("scratch");
+    crate::lane::own_dir(&cx.home.join(".manut")).ok()?;
+    crate::lane::own_dir(&folder).ok()?;
+    private(cx, &folder).ok()?;
+    folder.to_str().map(str::to_string)
 }
 
 /// Every folder an agent works in that the shell knows of, each by its real path:
@@ -3746,6 +3793,80 @@ mod tests {
         file_at(&tools);
         save(&f.cx, &with_args("outside", vec![tools.to_str().unwrap().into(), "-y".into(), "--port=8080".into()])).unwrap();
         assert_eq!(handed_to(&f).names(), vec!["root", "outside"]);
+    }
+
+    /// A held row's `held_in` and `held_by_now`, by server name.
+    fn held_by_now(f: &Fixture) -> Vec<(String, Option<&'static str>, Option<String>)> {
+        list(&f.cx).servers.into_iter().map(|s| (s.name, s.withheld, s.held_in)).collect()
+    }
+
+    /// Item 298c: a session in the home folder holds back every program of the list (the folder programs run in lies under it), the
+    /// row names that folder, and "Forget this folder" lets the person trust it again; a folder still noted still holds its server.
+    #[test]
+    fn a_noted_folder_holds_its_servers_back_and_forgetting_it_hands_them_again_but_another_noted_folder_still_holds() {
+        let mut f = fixture("forget-folder");
+        finds_files(&mut f);
+        let tools = f.home.join("tools").join("server.sh");
+        let in_project = f.session.join("server.sh");
+        file_at(&tools);
+        file_at(&in_project);
+        save(&f.cx, &program_at("in-tools", &tools)).unwrap();
+        save(&f.cx, &program_at("in-project", &in_project)).unwrap();
+        let home = f.home.canonicalize().unwrap().to_str().unwrap().to_string();
+        let project = f.session.canonicalize().unwrap().to_str().unwrap().to_string();
+        assert!(note_folder(&f.cx, &f.home) && note_folder(&f.cx, &f.session));
+        // the home folder holds back both (the run folder lies under it); each row names the first noted folder, newest first, that
+        // alone holds its server back: the project's for the program inside it, the home folder for the one in `tools`
+        assert_eq!(
+            held_by_now(&f),
+            vec![("in-tools".into(), Some("agent_folder"), Some(home.clone())), ("in-project".into(), Some("agent_folder"), Some(project.clone()))]
+        );
+        assert!(handed_to(&f).names().is_empty());
+        // forgetting the home folder: the program in the project is still held by the project's folder, and the row says so
+        let after = forget_folder(&f.cx, &home).unwrap();
+        let rows: Vec<_> = after.servers.iter().map(|s| (s.name.as_str(), s.withheld, s.held_in.as_deref())).collect();
+        assert_eq!(rows, vec![("in-tools", None, None), ("in-project", Some("agent_folder"), Some(project.as_str()))]);
+        assert_eq!(handed_to(&f).names(), vec!["in-tools"]);
+        assert_eq!(noted_folders(&f.cx), vec![PathBuf::from(&project)]);
+        // forgetting the last one frees the other server too
+        assert!(forget_folder(&f.cx, &project).unwrap().servers.iter().all(|s| s.withheld.is_none() && s.held_in.is_none()));
+        assert!(noted_folders(&f.cx).is_empty());
+        // a folder that is not noted is refused and changes nothing; a session there notes it again and it holds again
+        assert_eq!(forget_folder(&f.cx, &project).unwrap_err(), no("form", "not_listed"));
+        assert!(note_folder(&f.cx, &f.session));
+        assert_eq!(held_by_now(&f).iter().filter(|r| r.1.is_some()).count(), 1);
+    }
+
+    /// Item 298c: the scratch folder a chat with no recent folder starts in is the app's own, closed to others and outside the
+    /// folder programs run in, so noting it holds no program back; noting the home folder does, so the home folder is noted only
+    /// when a person chooses it.
+    #[test]
+    fn the_scratch_folder_is_the_apps_own_and_noting_it_holds_no_server_back_but_the_home_folder_does() {
+        let mut f = fixture("scratch-folder");
+        finds_files(&mut f);
+        let tools = f.home.join("tools").join("server.sh");
+        file_at(&tools);
+        save(&f.cx, &program_at("in-tools", &tools)).unwrap();
+        let scratch = scratch_folder(&f.cx).unwrap();
+        let scratch = PathBuf::from(scratch);
+        assert_eq!(scratch, f.home.join(".manut").join("scratch"));
+        assert!(!scratch.starts_with(dir(&f.home).join("run")) && !dir(&f.home).join("run").starts_with(&scratch));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&scratch).unwrap().permissions().mode() & 0o077, 0, "closed to the group and others");
+        }
+        assert_eq!(scratch_folder(&f.cx).map(PathBuf::from), Some(scratch.clone()), "made once, then found");
+        assert!(note_folder(&f.cx, &scratch));
+        assert_eq!(held_by_now(&f), vec![("in-tools".into(), None, None)]);
+        assert_eq!(handed_to_in(&f, &scratch).names(), vec!["in-tools"]);
+        assert!(note_folder(&f.cx, &f.home));
+        assert_eq!(held_by_now(&f), vec![("in-tools".into(), Some("agent_folder"), f.home.canonicalize().unwrap().to_str().map(str::to_string))]);
+    }
+
+    /// A made-up Mac for a session in `folder`.
+    fn handed_to_in(f: &Fixture, folder: &Path) -> HandOver {
+        hand_over(&f.cx, folder)
     }
 
     #[test]

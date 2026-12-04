@@ -161,6 +161,32 @@ describe("the browser stand-in", () => {
     expect(g.__manutAppServers!.calls.map((c) => c.op)).toEqual(["save", "save", "switch", "list", "save", "remove"]);
   });
 
+  // item 298c
+  it("forgets a noted folder by the path the row named, and reads that path only with the folder reason", async () => {
+    const invoke = vi.fn(async (cmd: string) =>
+      cmd === "mcp_servers_forget_folder"
+        ? { available: true, readable: true, keychain: true, servers: [{ ...SERVER, withheld: "agent_folder", heldIn: "/Users/fon" }, { ...SERVER, name: "other", withheld: "changed", heldIn: "/Users/fon" }, { ...SERVER, name: "far", heldIn: "/x".repeat(3000), withheld: "agent_folder" }] }
+        : { available: true, readable: true, keychain: true, servers: [] },
+    );
+    const shell = tauriAppServersShell(async () => ({ invoke: invoke as never }));
+    const out = await shell.forgetFolder("/Users/fon");
+    expect(invoke.mock.calls).toEqual([["mcp_servers_forget_folder", { folder: "/Users/fon" }]]);
+    expect(out.ok && out.list.servers.map((s) => [s.name, s.heldIn])).toEqual([["shop-db", "/Users/fon"], ["other", undefined], ["far", undefined]]);
+  });
+
+  it("the stand-in forgets a folder: what it alone held back is handed again, and a folder not noted is refused", async () => {
+    const { g, shell } = fresh();
+    await shell.save(draft());
+    await shell.save(draft({ name: "shop-api" }));
+    g.__manutAppServers!.list.servers[0] = { ...g.__manutAppServers!.list.servers[0]!, withheld: "agent_folder", heldIn: "/Users/fon" };
+    g.__manutAppServers!.list.servers[1] = { ...g.__manutAppServers!.list.servers[1]!, withheld: "agent_folder", heldIn: "/Users/fon/shop" };
+    expect(await shell.forgetFolder("/nowhere")).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
+    const out = await shell.forgetFolder("/Users/fon");
+    expect(out.ok && out.list.servers.map((s) => [s.name, s.withheld, s.heldIn])).toEqual([["shop-db", undefined, undefined], ["shop-api", "agent_folder", "/Users/fon/shop"]]);
+    expect(g.__manutAppServers!.calls.filter((c) => c.op === "forget").map((c) => c.folder)).toEqual(["/nowhere", "/Users/fon"]);
+    expect(await shell.forgetFolder("/Users/fon")).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
+  });
+
   it("refuses as the real one does: a name already listed, a name not listed, a new secret with no value", async () => {
     const { g, shell } = fresh();
     await shell.save(draft());

@@ -44,6 +44,8 @@ export interface AppServersViewProps {
   onSwitch: (name: string, on: boolean) => void;
   onAskRemove: (name: string | null) => void;
   onRemove: (name: string) => void;
+  /** "Forget this folder": the person trusts a noted folder again (`AppServer.heldIn`). */
+  onForget: (folder: string) => void;
 }
 
 /** The host of an address, for a row: never its path or query, which may hold what the person should have given as a header. */
@@ -79,11 +81,16 @@ function Server({ s, keychain, p }: { s: AppServer; keychain: boolean; p: AppSer
       <Row
         title={s.name}
         hint={what(s)}
-        hints={[lost || held ? null : agentsWords(s), none ? null : t("mcp.app.secrets", { names: secretNames(s) }), held, !held && lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
+        hints={[lost || held ? null : agentsWords(s), none ? null : t("mcp.app.secrets", { names: secretNames(s) }), held, s.heldIn ? t("mcp.app.heldIn", { folder: s.heldIn }) : null, !held && lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
         testId={`app-server-${s.name}`}
         attrs={{ "data-on": s.on ? "true" : "false", "data-withheld": s.withheld }}
       >
         <span className="st-pair">
+          {s.heldIn && (
+            <button type="button" className="st-btn" aria-label={t("mcp.app.forgetLabel", { folder: s.heldIn })} disabled={p.busy} onClick={() => p.onForget(s.heldIn!)} data-testid={`app-forget-${s.name}`}>
+              {t("mcp.app.forget")}
+            </button>
+          )}
           <Toggle on={s.on} label={t("mcp.app.switch", { name: s.name })} onChange={(on) => p.onSwitch(s.name, on)} disabled={p.busy} testId={`app-switch-${s.name}`} />
           <button type="button" className="st-btn" aria-label={t("mcp.app.editLabel", { name: s.name })} disabled={p.busy} onClick={() => p.onEdit(s.name)} data-testid={`app-edit-${s.name}`}>
             {t("mcp.app.edit")}
@@ -504,6 +511,10 @@ export function AppServers({ project }: { project: string }) {
       onAskRemove={(name) => {
         setLine(null);
         setRemoving(name);
+      }}
+      onForget={(folder) => {
+        setLine(null);
+        void run(() => shell.forgetFolder(folder), setLine, () => undefined);
       }}
       onRemove={(name) => {
         void run(

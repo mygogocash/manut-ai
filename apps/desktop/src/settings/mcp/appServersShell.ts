@@ -38,6 +38,9 @@ export interface AppServer {
   changed: number;
   /** Why no agent gets it, when the shell can tell from the list alone (`mcp_servers::Shown::withheld`). */
   withheld?: Withheld;
+  /** With `agent_folder`: the noted folder that holds it back, which "Forget this folder" lets go (`mcp_servers::Shown::held_in`). None when only a
+   *  lane's folder holds it, which a person cannot forget. */
+  heldIn?: string;
   /** What the server is now, as the shell last saved it (`mcp_servers::Shown::digest`): an Edit form sends it back with its save, and the
    *  shell refuses a save from a form loaded before another copy of the app changed the server (`form.list_changed`). Not a secret. */
   digest: string;
@@ -100,6 +103,8 @@ export interface AppServersShell {
   save(draft: AppDraft, project?: string): Promise<Outcome>;
   switch(name: string, on: boolean): Promise<Outcome>;
   remove(name: string): Promise<Outcome>;
+  /** Trusts a noted folder again (`heldIn` of a server): the shell forgets it, and what it alone held back is handed again. */
+  forgetFolder(folder: string): Promise<Outcome>;
 }
 
 const MAX_SERVERS = 50;
@@ -137,9 +142,16 @@ function readServer(raw: unknown): AppServer | null {
     changed: count(r.changed),
     // one of the codes the page has words for, or none
     ...withheldOf(r.withheld),
+    ...heldInOf(r.withheld, r.heldIn),
     digest: typeof r.digest === "string" && /^[0-9a-f]{64}$/.test(r.digest) ? r.digest : "",
   };
 }
+
+/** The noted folder named for an `agent_folder` row: a path, and only with that reason. */
+const heldInOf = (why: unknown, v: unknown): { heldIn?: string } => {
+  const folder = why === "agent_folder" ? str(v, 4096) : null;
+  return folder ? { heldIn: folder } : {};
+};
 
 const withheldOf = (v: unknown): { withheld?: Withheld } => {
   const w = WITHHELD.find((x) => x === v);
@@ -189,11 +201,14 @@ export function tauriAppServersShell(core: Core = () => import("@tauri-apps/api/
     save: (draft, project) => call("mcp_servers_save", { draft, cwd: project || null }),
     switch: (name, on) => call("mcp_servers_switch", { name, on }),
     remove: (name) => call("mcp_servers_remove", { name }),
+    forgetFolder: (folder) => call("mcp_servers_forget_folder", { folder }),
   };
 }
 
 export interface MockCall {
-  op: "list" | "save" | "switch" | "remove";
+  op: "list" | "save" | "switch" | "remove" | "forget";
+  /** The folder a `forget` was given. */
+  folder?: string;
   draft?: AppDraft;
   /** The project folder a save was given, when one was chosen. */
   project?: string;
@@ -302,6 +317,20 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       m.list.servers = m.list.servers.filter((x) => x.name !== name);
       return answer();
     },
+    async forgetFolder(folder) {
+      m.calls.push({ op: "forget", folder });
+      await held();
+      const no = refused();
+      if (no) return no;
+      const held_ = m.list.servers.filter((x) => x.heldIn === folder);
+      if (held_.length === 0) return refuse("form", "not_listed");
+      // what the folder alone held back is handed again, as the shell hands it once the folder is not noted
+      for (const s of held_) {
+        delete s.withheld;
+        delete s.heldIn;
+      }
+      return answer();
+    },
   };
 }
 
@@ -319,6 +348,9 @@ const noShell: AppServersShell = {
     return { ok: false, refusal: { field: "form", why: "unavailable" } };
   },
   async remove() {
+    return { ok: false, refusal: { field: "form", why: "unavailable" } };
+  },
+  async forgetFolder() {
     return { ok: false, refusal: { field: "form", why: "unavailable" } };
   },
 };

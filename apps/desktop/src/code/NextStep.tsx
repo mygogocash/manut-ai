@@ -324,7 +324,7 @@ export function NextStep({ root }: { root: string }) {
   // the folder the person chose in the chip, until the page shows another project
   const [chosen, setChosen] = useState<string | null>(null);
   useEffect(() => setChosen(null), [root]);
-  const folder = chosen ?? (root || draftFolder(ss.recent, ss.home));
+  const folder = chosen ?? (root || draftFolder(ss.recent, ss.scratch));
   const [picked, setPicked] = useState<AgentId | null>(null);
   const offered = nextAgents(ss.agents, ss.recent);
   const preferred = useCodePreferences();
