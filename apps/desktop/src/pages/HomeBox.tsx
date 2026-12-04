@@ -20,6 +20,7 @@ import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { getDraft, leftOfDraft, onDraftChange, setDraft } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
+import type { Away } from "../app/connection";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { getStore, useStore, type BoxChange, type OutFile } from "../state/store";
@@ -31,16 +32,16 @@ export interface HomeBoxProps {
   route: AskRoute | null;
   /** what Enter does here (Settings › General › Chat box); Cmd+Enter does the other */
   after: AfterSend;
-  /** No connection (item 324, the flow's Offline): the box still takes words, kept as this box's draft, and Send waits for the
-   *  connection, with a chip that says so. */
-  offline?: boolean;
+  /** No connection (item 324, the flow's Offline; app/connection.ts): the box still takes words, kept as this box's draft, and
+   *  Send waits for the connection, with a chip that says so once the app is offline. */
+  away?: Away;
   /** a send begins: the line that said where the last one went is no longer news */
   onBegin?: () => void;
   /** an ask went: where, its words, and whether the person stayed on Home (Cmd+Enter, or Enter when Settings says so) */
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
-export function HomeBox({ mode, route, after, offline = false, onBegin, onSent }: HomeBoxProps) {
+export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
   const member = route ? s.bots.find((b) => b.name === route.bot) : undefined;
   // who takes the ask, by the name the team uses: the box says "Ask Buddy anything" and is read as "Message Buddy". With nobody
@@ -123,7 +124,7 @@ export function HomeBox({ mode, route, after, offline = false, onBegin, onSent }
         bot={bot}
         running={false}
         offline={false}
-        away={offline}
+        away={away}
         steers={false}
         rows
         // ⌘N and the app's start put the cursor here (app/newChat.ts); a page opened another way leaves it where it was

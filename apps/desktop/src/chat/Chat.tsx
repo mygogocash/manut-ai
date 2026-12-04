@@ -11,6 +11,7 @@ import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
+import { useConnection } from "../app/connection";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -20,6 +21,7 @@ export function Chat() {
   const s = useStore();
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   const box = useAgentBox(bot && !s.ui.thread ? bot.name : null);
+  const conn = useConnection();
   if (!bot) {
     // no team member at all: one line that says so
     const none = s.conn === "open" && s.bots.length === 0;
@@ -39,8 +41,9 @@ export function Chat() {
   if (s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} />;
   const chat = s.chats[bot.name];
   const asking = asksIn(s, bot.name).length > 0;
-  // the runtime is away (its adapter reconnects by itself): the composer says so and waits, like a bot that is offline
-  const away = s.conn !== "open";
+  // the runtime is away (its adapter reconnects by itself): the composer says so and waits, like a bot that is offline, and
+  // once the app has been offline a moment a chip in the box says what it holds is kept (app/connection.ts, item 324)
+  const away = !conn.open;
   const Picker = slots.modelPicker;
   return (
     <>
@@ -54,6 +57,7 @@ export function Chat() {
           asking={asking}
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
+          away={conn.away}
           skills
           // the + menu lists a bot's plugins only when the runtime has any (and a Plugins page to manage them on)
           plugins={can("plugins")}

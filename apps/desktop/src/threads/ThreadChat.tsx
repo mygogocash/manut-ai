@@ -16,6 +16,7 @@ import { chatScope } from "../chat/box/scope";
 import { answersOnSend, runtimeKind } from "../runtime";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { ShowOlderMessages } from "./ShowOlderMessages";
+import { useConnection } from "../app/connection";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -23,7 +24,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const chat = s.chats[key];
   const row = (s.threads[bot.name] ?? []).find((r) => r.thread === thread);
   const title = row?.title || t("thread.untitled");
-  const away = s.conn !== "open";
+  // the connection is away: the box waits as the main chat's does (chat/Chat.tsx), with the same chip once the app is offline
+  const conn = useConnection();
+  const away = !conn.open;
   // a thread that answers through the person's own coding agent has the chat box's own choices, as its main chat does
   const box = useAgentBox(bot.name, thread);
   // the thread's chat stands in for a bot in the timeline and composer (its key, the bot's own picture and model)
@@ -76,6 +79,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           history={promptsOf(chat?.items)}
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
+          away={conn.away}
           onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./thread` here opens a sibling thread under the same bot, as it does in the bot's main chat

@@ -244,12 +244,22 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
 
   it("offline, still takes words and keeps them, with Send waiting and a chip that says so (item 324)", () => {
     setDraft(HOME_BOX, "Reply to waiting customers");
-    const html = drawBox({ offline: true });
+    const html = drawBox({ away: "offline" });
     expect(html).toContain(">Reply to waiting customers</textarea>");
     expect(tagOf(html, "composer")).not.toContain("disabled");
     expect(tagOf(html, "send")).toContain('disabled=""');
     expect(html).toMatch(/<span class="bx-away" role="status" data-testid="composer-away">Offline · kept as a draft<\/span>/);
     expect(drawBox()).not.toContain("composer-away");
+  });
+
+  it("while the connection is only being made, Send waits without a chip; an empty box has nothing to say is kept", () => {
+    setDraft(HOME_BOX, "Reply to waiting customers");
+    const connecting = drawBox({ away: "connecting" });
+    expect(tagOf(connecting, "composer")).not.toContain("disabled");
+    expect(tagOf(connecting, "send")).toContain('disabled=""');
+    expect(connecting).not.toContain("composer-away");
+    setDraft(HOME_BOX, "");
+    expect(drawBox({ away: "offline" })).not.toContain("composer-away");
   });
 
   it("holds what was typed in it as any chat's box does (kept under its own key), and Send goes once there is someone to take it", () => {

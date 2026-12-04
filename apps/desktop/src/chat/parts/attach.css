@@ -2,29 +2,28 @@
 .att-wrap {
   position: static;
   flex: none;
-  /* centred on the last line of text (textarea: 5px padding + 20px line), level with the send button however
-     many lines the message has */
+  /* level with the send button however many lines the message has */
   align-self: flex-end;
-  margin: 0 6px 2px 2px;
 }
+/* The + (item 324, the design system's Composer): a 34px circle with a hairline, the same size as Send at the bar's other end. */
 .att-plus {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r);
-  border: 1px solid var(--line-strong);
+  width: 34px;
+  height: 34px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--aui-border);
   background: transparent;
-  color: var(--muted);
+  color: var(--aui-ink);
   display: grid;
   place-items: center;
   transition: var(--tr-control);
 }
 .att-plus:not(:disabled):hover,
 .att-plus[aria-expanded="true"] {
-  background: var(--raise2);
-  color: var(--ink);
+  background: var(--hov);
 }
 .att-plus:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* the + menu (a bot's chat): two rows, "Add photos and files" and "Plugins ›"; the plugins open in a submenu beside
@@ -133,17 +132,18 @@
   max-height: 96px;
   overflow-y: auto;
 }
+/* A file above the text (item 324, the design system's .m-file): the soft ground, rad-lg corners, 12.5px words. */
 .att-chip {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   max-width: 220px;
   height: 32px;
-  padding: 3px 4px 3px 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--raise);
-  font-size: var(--fs-12);
+  padding: 3px 6px 3px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  font-size: var(--fs-12-5);
 }
 .att-chip.bad {
   border-color: color-mix(in srgb, var(--danger) 60%, transparent);

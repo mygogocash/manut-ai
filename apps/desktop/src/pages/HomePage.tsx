@@ -26,7 +26,7 @@ import { ALLOW_LABEL, settleApproval } from "../chat/cards/respond";
 import { askDisplay, type Display } from "../windows/askDisplay";
 import { useAskDisplays } from "../windows/useAskDisplay";
 import { useNow } from "../elsewhere/useNow";
-import { useShowingCache } from "../runtime/link";
+import { useConnection } from "../app/connection";
 import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
 import { BrandMark } from "../sidebar/menuIcons";
@@ -398,9 +398,10 @@ export function HomePage() {
   // The greeting's part of the day is the one the screen opened in: it changes at 05:00, 12:00 and 18:00, never mid-session.
   // The name is read as it stands, so a name the first-run setup takes shows at once.
   const [hour] = useState(() => new Date().getHours());
-  // No connection: the API cannot be reached and the screens show a kept copy, or the runtime closed. Connecting, as at the
-  // start, is not offline.
-  const offline = useShowingCache() || s.conn === "closed";
+  // No connection for more than a moment, or the screens show a kept copy (app/connection.ts): connecting, as at the start or
+  // between retries, is not offline yet, though the box's Send waits for it
+  const conn = useConnection();
+  const offline = conn.offline;
 
   const nameOf = (bot: string) => s.bots.find((b) => b.name === bot)?.display_name ?? bot;
 
@@ -432,7 +433,7 @@ export function HomePage() {
           mode={mode}
           route={route}
           after={after}
-          offline={offline}
+          away={conn.away}
           onBegin={() => setStarted(null)}
           // Cmd+Enter left the person here: the box is ready for the next one, and a line says where this one went, in the
           // words the person typed: a note or another chat's context the box carried goes first in the message, and is not

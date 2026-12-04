@@ -27,8 +27,15 @@ import { voiceOffered } from "../../voice/engine";
 import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
 import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
+import type { Away } from "../../app/connection";
 
 const MAX_H = 200;
+
+/** How tall the text may grow before it scrolls inside the box: 40% of the window (the flow's "grows line by line up to 40% of
+ *  the window"), and never less than the 200px it always had, so a short window still shows a few lines. chat.css says the same. */
+export function boxMaxHeight(windowHeight: number = typeof window === "undefined" ? 0 : window.innerHeight): number {
+  return Math.max(MAX_H, Math.round(windowHeight * 0.4));
+}
 
 /** The text the app last put in a box (`ui.draft`) that a box took, by the draft's own object. A box that mounts again later
  *  (Home's, shown and left again) must not take an old one a second time, over what the person typed since; one that no box was
@@ -176,10 +183,11 @@ export function Composer({
   autoFocus?: boolean;
   /** There is nobody to take the message (Home with no member to ask): the box keeps what is typed and Send, with Enter, does nothing. */
   canSend?: boolean;
-  /** No connection (item 324, the flow's Offline): unlike `offline`, the box still takes words, kept as this chat's draft
-   *  (app/drafts.ts) as any unsent text is, and Send, with Enter, waits for the connection; a chip in the box says so. Nothing
-   *  sends by itself when the connection is back: the person presses Send. */
-  away?: boolean;
+  /** No connection (item 324, the flow's Offline; app/connection.ts): on its own, unlike `offline`, the box still takes words,
+   *  kept as this chat's draft (app/drafts.ts) as any unsent text is, and Send, with Enter, waits for the connection. "offline"
+   *  (no connection for more than a moment) also says so in a chip while the box holds something; "connecting" says nothing yet.
+   *  Nothing sends by itself when the connection is back: the person presses Send. */
+  away?: Away;
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
@@ -428,9 +436,10 @@ export function Composer({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const max = boxMaxHeight();
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, MAX_H)}px`;
-    el.style.overflowY = el.scrollHeight > MAX_H ? "auto" : "hidden";
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
     if (placeCaret.current !== null) {
       el.setSelectionRange(placeCaret.current, placeCaret.current);
       placeCaret.current = null;
@@ -857,15 +866,17 @@ export function Composer({
       className="send"
       aria-label={t("cmp.send")}
       title={sendTitle ?? t("cmp.send")}
-      disabled={!has || offline || away || sending || !!waitNote || !canSend}
+      disabled={!has || offline || !!away || sending || !!waitNote || !canSend}
       onClick={() => void send()}
       data-testid="send"
     >
       <ArrowUp />
     </button>
   );
-  // the flow's Offline chip: what is typed is kept, and Send waits for the connection
-  const awayEl = away && !offline && (
+  // the flow's Offline chip, once there is something to keep: the box's words stay as this chat's draft, and Send waits for the
+  // connection. A chat's box is also `offline` while the connection is away (it takes no new words then, its behaviour before
+  // item 324), and the chip still tells why what it holds does not go.
+  const awayEl = away === "offline" && has && (
     <span className="bx-away" role="status" data-testid="composer-away">
       {t("cmp.away")}
     </span>

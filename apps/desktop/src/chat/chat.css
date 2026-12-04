@@ -975,24 +975,25 @@
   margin: 0 auto 22px;
   flex: none;
 }
+/* The box (item 324, the design system's Composer: .m-box): the same on the new-chat screen, in every chat and on a job page.
+   The surface, a hairline at the kit's border, the light card shadow and the rad-xl corners; 10px 12px inside and 8px between
+   the text and the bar under it. The edge darkens while the box has the focus. */
 .composer {
   min-height: 46px;
-  border-radius: var(--r-bubble);
-  border: 1px solid var(--line);
-  /* One surface for every ask box (item 306): the elevated ground, a hairline and the light card shadow. Home's box and the
-     job page's are this same Composer, so none is drawn separately. */
+  border-radius: var(--rad-xl);
+  border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 7px;
+  gap: 8px;
+  padding: 10px 12px;
   transition: border-color var(--tr-hover), background-color var(--tr-hover);
 }
 .composer-row {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: 6px;
 }
 .composer:focus-within {
   border-color: var(--line-strong);
@@ -1000,6 +1001,7 @@
 .composer textarea {
   flex: 1;
   min-width: 0;
+  min-height: 24px;
   resize: none;
   background: none;
   border: 0;
@@ -1008,12 +1010,14 @@
   font-size: var(--fs-msg);
   /* the box's line (tokens.css), which its mirror (parts/skills.css) shares */
   line-height: var(--lh-box);
-  padding: 5px 0;
-  max-height: 200px;
+  padding: 2px 0;
+  /* the box grows line by line up to 40% of the window, then scrolls inside (Composer.tsx `boxMaxHeight` measures the same) */
+  max-height: max(200px, 40vh);
 }
 .composer textarea::placeholder {
-  color: var(--quiet);
+  color: var(--aui-placeholder);
 }
+/* Send: the primary circle, 34px. Dimmed while there is nothing to send; pressed, it shrinks to 94% for the press's 0.2s. */
 .send {
   width: 34px;
   height: 34px;
@@ -1024,21 +1028,21 @@
   display: grid;
   place-items: center;
   flex: none;
-  transition: var(--tr-control);
+  transition: var(--tr-control), transform var(--tr-press);
 }
-.composer:not(.has) .send:not(.stop) {
-  background: var(--raise2);
-  color: var(--muted);
+.send:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .send:not(:disabled):hover {
   filter: brightness(1.08);
 }
-.send.stop {
-  background: var(--raise2);
-  color: var(--ink);
+.send:not(:disabled):active {
+  transform: scale(0.94);
 }
+/* While a member works, Send is Stop in the same place and colour, with the square. */
 .send.stop:hover {
-  background: var(--line-strong);
+  filter: brightness(1.08);
 }
 .hint {
   position: absolute;
