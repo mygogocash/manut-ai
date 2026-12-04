@@ -239,9 +239,11 @@ The one promise holds: anything public, costly or irreversible asks first, throu
 - **watchOS, tvOS and visionOS simulators**, rotation, Home and Back keys, a swipe, the simulator's own pasteboard, and
   opening a link in it. Each is one more command already in the tools' help (`simctl openurl`, `simctl pbcopy`, `input
   keyevent`, `input swipe`), left for when someone asks.
-- **A simulator on another machine shown in this desktop app** (the desktop as a client, item 108e) and the machine's
-  `status` naming its tools for the freest-machine rule: the phone's page reaches every machine; the desktop client's
-  screen for it is a later step.
+- **A simulator on another machine shown in this desktop app** is built (item 277): Settings, Machines shows each paired
+  machine's card (`apps/desktop/src/machines/Simulators.tsx`), the phone page's own, on the same client calls. The machine's
+  `status` names which tools it has (`tools: { ios, android }`, two booleans, shown in the machine's telemetry). Not built:
+  the tools' versions (a process on every status) and the freest rule's filter, which waits for a request that names a
+  simulator (item 109); see `docs/decisions/277-remote-simulators.md`.
 - **Shutting simulators down when the app quits.** Xcode and Android Studio do not either, and a quit that waits on
   `simctl` would be slower.
 - **An app in an iPhone simulator asking for the microphone** makes macOS ask the person (Simulator's own prompt); an
