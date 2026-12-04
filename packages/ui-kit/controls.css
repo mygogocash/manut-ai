@@ -1,0 +1,112 @@
+/* Manut AI's controls: the one stylesheet of the kit's React components (src/), the redesign the owner approved on
+   4 Dec 2026 (docs/design/redesign/flows/states.html, "Every control, every state"; design-system/components).
+
+   Every value is a token. Colours, edges and radii are the kit's own names (tokens.json, app.css: --main, --aui-*,
+   --hov, --rad*), so a theme changes them and nothing here. Text sizes are the type scale (--fs-*, item 303) and every
+   move is a named move (--tr-*, --anim-*, --press-by), which the host page defines: the desktop's src/theme/tokens.css
+   and src/theme/motion.css, whose rule tests (typeScale.test.ts, motionRule.test.ts) read this file as one of their own.
+   No transition here names a time or a curve, and none fades the focus ring. */
+
+/* ---- moved from apps/desktop/src/ui/ui.css with their components (item 321) ---------------------------------------
+   The same rules under the kit's own colour names, which the desktop's screen names point at (tokens.css, layer 2), so
+   nothing the desktop draws with them changed. */
+
+/* The icon-only button (IconButton.tsx): a 26px ghost square. */
+.ui-ib {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--rad-sm);
+  display: grid;
+  place-items: center;
+  color: var(--aui-muted);
+  flex: none;
+}
+.ui-ib:hover {
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+}
+/* The one segmented switch (Modes.tsx, and Home's ask box): the canvas's .modes and .mode, a 28px pill per choice in a
+   pill that holds them. The chosen one is lifted on the surface with a hairline, never a colour. Settings marks it
+   aria-checked (radios), Home aria-pressed (pressed buttons); the look is one. */
+.ui-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--aui-border);
+  background: var(--soft);
+}
+.ui-mode {
+  position: relative;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--aui-muted);
+  white-space: nowrap;
+}
+.ui-mode:hover:not(:disabled) {
+  color: var(--aui-ink);
+}
+.ui-mode[aria-pressed="true"],
+.ui-mode[aria-checked="true"] {
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  box-shadow: 0 0 0 1px var(--aui-border);
+}
+.ui-mode:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* the canvas's larger press area: each choice reaches 8px past its top and bottom, to 44px */
+.ui-mode::after {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}
+/* The busy spinner (Spinner.tsx): the working blue the desktop names --spin (lighter in light), the info blue elsewhere. */
+.ui-spin {
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--spin, var(--aui-info)) 25%, transparent);
+  border-top-color: var(--spin, var(--aui-info));
+  animation: var(--anim-spin);
+}
+/* the busy ring inside a button: 12px, in the words' own colour, a quarter of it open (the board's .spin) */
+.ui-spin.k-spin-current {
+  border-color: currentColor;
+  border-right-color: transparent;
+}
+/* The anchored popover (Popover.tsx). */
+.ui-pop {
+  position: absolute;
+  z-index: 20;
+  background: var(--aui-overlay);
+  border: 1px solid var(--aui-border);
+  border-radius: 8px;
+  padding: 6px;
+  box-shadow: var(--aui-shadow-card), 0 0 0 1px var(--aui-border);
+  /* arrives with a short Rise from its trigger's side, and leaves faster than it came (Popover.tsx, leave.ts) */
+  animation: var(--anim-arrive);
+}
+.ui-pop[data-leaving] {
+  animation: var(--anim-leave);
+  pointer-events: none;
+}
+.ui-pop-bottom {
+  top: calc(100% + 6px);
+  --rise-by: calc(var(--arrive-by) * -1);
+}
+.ui-pop-top {
+  bottom: calc(100% + 6px);
+  --rise-by: var(--arrive-by);
+}
+.ui-pop-right {
+  right: 0;
+}
+.ui-pop-left {
+  left: 0;
+}

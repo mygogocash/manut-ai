@@ -333,6 +333,9 @@ importers:
       '@manut/shop-memory':
         specifier: workspace:*
         version: link:../../packages/shop-memory
+      '@manut/ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
