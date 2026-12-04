@@ -442,7 +442,10 @@ export type MacStrings = {
     | "too_long"
     | "no_lane"
     | "path_refused"
-    | "unread",
+    | "unread"
+    | "not_editable"
+    | "too_large"
+    | "unwritten",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -835,6 +838,9 @@ export const en: AppStrings = {
       no_lane: "That lane is no longer on your Mac.",
       path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
       unread: "Your Mac could not read that. Try again.",
+      not_editable: "Your Mac does not save that file from here: it shows it masked, cut short or as not text. Nothing was written.",
+      too_large: "That text is over the 256 KiB a save carries. Nothing was written.",
+      unwritten: "Your Mac could not write the file. Nothing was written.",
     },
     outcomes: { allowed: "Allowed", declined: "Declined", expired: "Nobody answered in time", answered: "Answered" },
     stop: "Stop",

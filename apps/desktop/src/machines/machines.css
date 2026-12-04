@@ -407,6 +407,18 @@
   max-height: 60vh;
   overflow-y: auto;
 }
+/* Item 165's editor for a remote lane's file (item 278i): its frame as lanepane.css draws it, which this sheet does not load. */
+.mcs-edit .lf-cm {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.mcs-conflict {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
 .mcs-file img {
   display: block;
   /* Its own size, never stretched across the column: a small picture blown up only blurs. */
