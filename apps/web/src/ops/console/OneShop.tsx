@@ -10,6 +10,7 @@ import { ArrowLeftIcon } from "./icons";
 import { offlineText } from "./offline";
 import { OPEN_ORDER, type ShopPage } from "./pages";
 import { PauseAsk } from "./PauseAsk";
+import { withoutReplyWords } from "./redact";
 import { readingOf, spendOf, type Reading } from "./rows";
 import { OfflineBanner, ReadBanner } from "./screens";
 import { consoleStrings } from "./strings";
@@ -88,7 +89,13 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
     `one:usage:${shop.tenant}:${month}`,
     { hold: !online },
   );
-  const actions = useLoad(() => withDeadline(() => api.listActions(shop.tenant)), `one:actions:${shop.tenant}`, { hold: !online });
+  // The only read that carries a reply's words, and the only way to count the approvals waiting: the API has no route that counts them
+  // (docs/decisions/332-redesign-console.md). The words are dropped as the answer arrives, so what the page holds is states and times.
+  const actions = useLoad(
+    () => withDeadline(() => api.listActions(shop.tenant).then(withoutReplyWords)),
+    `one:actions:${shop.tenant}`,
+    { hold: !online },
+  );
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pauseError, setPauseError] = useState<string | null>(null);

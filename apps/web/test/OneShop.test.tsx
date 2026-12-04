@@ -72,8 +72,9 @@ async function settled() {
   await waitFor(() => expect(fact("Approvals waiting").textContent).not.toBe("Loading"));
 }
 
+// The first link opens the shop's own page (its LINE account, payments, data and owner link). There is no page of messages.
 const OPEN_LABELS = [
-  "Messages for Baan Mali", "Drafts for Baan Mali", "Audit for Baan Mali", "Memory for Baan Mali", "People for Baan Mali",
+  "Shop page for Baan Mali", "Drafts for Baan Mali", "Audit for Baan Mali", "Memory for Baan Mali", "People for Baan Mali",
   "Model spend for Baan Mali", "Connections for Baan Mali", "Routines for Baan Mali",
 ];
 
