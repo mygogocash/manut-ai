@@ -156,8 +156,23 @@ describe("Release desktop: secrets", () => {
     assert.equal([...code.matchAll(/environment:/g)].length, 3, "an environment is named only at a job's top level");
   });
 
-  it("never reads the nightly's key, which signs only nightly builds", () => {
-    assert.doesNotMatch(code, /NIGHTLY_SIGNING|NIGHTLY_UPDATER/);
+  it("never reads the nightly's signing key, which signs only nightly builds", () => {
+    assert.doesNotMatch(code, /NIGHTLY_SIGNING/);
+  });
+
+  // Item 111f: a stable build may offer Alpha, so it needs the alpha key's public half, and only that.
+  it("gives every build the alpha key's public half from the repository variable, checked first, and no secret", () => {
+    const uses = [...code.matchAll(/^\s+NIGHTLY_UPDATER_PUBKEY:\s*(.*)$/gm)].map((m) => m[1]);
+    assert.deepEqual([...new Set(uses)], ["${{ vars.NIGHTLY_UPDATER_PUBKEY }}"]);
+    // the check plus each of the four tauri-action steps
+    assert.equal(uses.length, 5);
+    assert.equal([...code.matchAll(/tauri-apps\/tauri-action@/g)].length, 4);
+    assert.doesNotMatch(code, /secrets\.NIGHTLY_UPDATER/);
+    const mac = job("mac");
+    assert.match(mac, /nightly\.mjs updater "\$NIGHTLY_UPDATER_PUBKEY"/);
+    assert.ok(mac.indexOf("nightly.mjs updater") < mac.indexOf("tauri-apps/tauri-action@"), "checked before the first build");
+    assert.match(job("linux"), /needs: mac/);
+    assert.match(job("windows"), /needs: \[mac, linux\]/);
   });
 
   it("falls back to an unsigned build and says so in the summary, so a missing secret does not fail the run", () => {

@@ -1,0 +1,8 @@
+# Item 252: a lane's row as the canvas draws it
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 4 Dec 2026 | The first slice names no check by its own name. The row still says a count ("1 failing" through the top bar's `checksWord`) and offers Ask Kit to fix it when the pull request has a failing check | The list read (`gh pr list`) feeds `TaskChecks` with counts only; names exist only in the one-request detail read (`pulls.rs` `PullDetail.checks`). Naming each check on the row needs the list to carry names, a Rust and type change of its own | Claude | Carry names through `TaskChecks` and draw them in `Lanes.tsx` |
+| 4 Dec 2026 | "Ask Kit to fix it" sends one message to the row's own lane through `askKit` (the way Let Kit merge does), never a new kind of approval | Whatever Kit then pushes arrives as its own ask card and settles once through `approval-core`, so this is no second way round | Claude | Remove `onFix` from `LanesView` and `fixAsk` from `askKit.ts` |
+| 4 Dec 2026 | The effort word shows beside the agent from the live level, else the session's saved one, in the agent's own English word (`effortTitle`), and nothing when the agent has no effort control | The composer's chip reads them in that order, so the row never disagrees with it; the word stays English as the card's does | Claude | Remove `effort` from `LaneRow` |
+| 4 Dec 2026 | "Costs nothing from the AI budget." is drawn on a lane only while its turn works, and "Your {agent} plan" is a note in the model menu | The canvas draws it under "Working on your plan"; every session runs on the developer's own sign-in, so it is true for each lane, and a quiet lane has no cost to speak of | Claude | Remove `lane-plan` and `model-plan` |

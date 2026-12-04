@@ -107,9 +107,10 @@ export type PeopleRecord = {
 export type PeopleView = { state: PeopleState; names: Record<string, string>; devices: Record<string, number>;
   ownerAccount: OwnerAccount | null; ownerDevices: number; signIns: HelperSignIn[] };
 
-/// What checking a helper session answers.
+/// What checking a helper session answers. `sees` is what the owner lets that helper see now (`rules.helperSees`), read in
+/// the same check as the session itself, so a switch the owner turns off holds from the helper's very next request.
 export type SessionCheck =
-  | { ok: true; helperId: string; sessionId: string; name: string }
+  | { ok: true; helperId: string; sessionId: string; name: string; sees: rules.HelperSees }
   | { ok: false; error: "unauthorized" }
   | { ok: false; error: "removed"; removedAt: number };
 
@@ -218,7 +219,8 @@ function checkHelperSession(record: PeopleRecord, session: HelperSession, nowMs:
   if (session.endedAt !== undefined) return { ok: false, error: "removed", removedAt: session.endedAt };
   const helper = record.state.helpers.find((one) => one.id === session.helperId);
   if (session.expiresAt <= nowMs || !helper?.sessions.includes(session.sessionId)) return UNAUTHORIZED;
-  return { ok: true, helperId: helper.id, sessionId: session.sessionId, name: record.names[helper.id] ?? "" };
+  return { ok: true, helperId: helper.id, sessionId: session.sessionId, name: record.names[helper.id] ?? "",
+    sees: rules.helperSees(helper) };
 }
 
 /// The same for an owner session: unlinking ended it, or it is unknown, ran out, or is of an account no longer linked.
@@ -282,8 +284,8 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
       kv.put(key(tenant), { ...done.next, sessions: livingSessions(done.next.sessions, nowMs),
         ...(ownerSessions ? { ownerSessions: livingSessions(ownerSessions, nowMs) } : {}),
         ...(signIns ? { signIns: recentSignIns(signIns, nowMs) } : {}) } satisfies PeopleRecord);
-      const { record, missed } = done.audit ?? {};
-      if (missed) auditPutSync(kv, tenant, record ?? null, missed);
+      // Most changes are one entry; what a helper may see is one for each switch that changed.
+      for (const { record, missed } of [done.audit ?? []].flat()) auditPutSync(kv, tenant, record, missed);
       wrote = true;
     }
     return done.answer;
@@ -295,7 +297,8 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
 
 /// What one operation came to: its answer, and when it changed something, the record to write and the audit entry to
 /// write with it (`record` null when the actor cannot be recorded: the shop's miss count goes up instead).
-type Done = { answer: Answer; next?: PeopleRecord; audit?: { record: AuditRecord | null; missed: AuditAction } };
+type AuditOf = { record: AuditRecord | null; missed: AuditAction };
+type Done = { answer: Answer; next?: PeopleRecord; audit?: AuditOf | AuditOf[] };
 type Operation = (record: PeopleRecord, body: Record<string, unknown>, nowMs: number) => Done;
 
 function refused(status: number, error: string, extra: Record<string, unknown> = {}): Done {
@@ -495,6 +498,26 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
       answer: { status: 200, body: { away: null } },
       next: { ...record, state: rules.clearAway(record.state) },
       audit: entry(body.actor, SYSTEM, "away.cleared", { helperId: covering }),
+    };
+  },
+
+  /// `{ helperId, access, on, actor }`: the owner sets ONE of a helper's switches beyond the requests that wait
+  /// (`rules.setAccess`; item 237i), `access` being `sales` or `chats` and `on` exactly true or false. The other switch keeps
+  /// the value stored in this same write, so a stale owner window cannot bring back one the owner revoked elsewhere. One
+  /// audit entry when it changed, in this same write; setting what is already set writes nothing. It decides nothing about approvals: approval-core's `mayDecide` answers the same for the helper either way.
+  "POST /people/access": (record, body) => {
+    const access = rules.HELPER_ACCESS.find((a) => a === body.access);
+    if (!text(body.helperId) || !access || typeof body.on !== "boolean") return refused(400, "invalid_request");
+    const helperId = body.helperId;
+    const set = rules.setAccess(record.state, helperId, access, body.on);
+    if (!set.ok) return refused(404, set.refused);
+    const answer: Answer = { status: 200, body: { helperId, sees: set.sees } };
+    if (set.changed.length === 0) return { answer };
+    return {
+      answer,
+      next: { ...record, state: set.state },
+      audit: set.changed.map(({ access, on }) =>
+        entry(body.actor, SYSTEM, on ? "helper.access_granted" : "helper.access_revoked", { helperId, access })),
     };
   },
 

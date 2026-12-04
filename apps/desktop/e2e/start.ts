@@ -48,6 +48,11 @@ export async function homeOpen(page: Page): Promise<void> {
   await expect(page.getByTestId("page-home")).toBeVisible();
 }
 
+/** Home's ask box and its Send: the chat's own box (src/pages/HomeBox.tsx, item 248), so its field and button are a chat's
+ *  `composer` and `send`, found inside Home's box. */
+export const homeAsk = (page: Page) => page.getByTestId("home-box").getByTestId("composer");
+export const homeSend = (page: Page) => page.getByTestId("home-box").getByTestId("send");
+
 /** The Code page, where the terminal sessions of the old TERMINALS section and the Tasks row now live. */
 export async function openCode(page: Page): Promise<void> {
   await page.getByTestId("menu-code").click();

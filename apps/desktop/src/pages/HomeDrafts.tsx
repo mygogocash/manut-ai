@@ -16,6 +16,7 @@ import { laneOf } from "../code/askKit";
 import { dropDraft, intoChat, STASH_MAX, takeDraft, undoLetGo, useStash, type Stashed } from "../app/stash";
 import { useAllWaiting } from "../chat/box/later";
 import { LateOnHome } from "../chat/box/LaterRows";
+import { HOME_BOX } from "./home";
 
 /** A place a draft can go: a box it is put into. */
 interface DraftPlace {
@@ -123,7 +124,7 @@ type S = AppState & Actions;
 
 /** The name of the chat a draft was written in, or null when it is gone. */
 function placeName(s: S, key: string): string | null {
-  if (key === "home") return t("drafts.home");
+  if (key === HOME_BOX) return t("drafts.home");
   if (key.startsWith("agent:")) {
     const rec = getSessions().getState().list.find((r) => r.id === key.slice(6));
     return rec ? (rec.title || rec.agentTitle || rec.promptTitle || folderName(rec.cwd)) : null;
@@ -169,24 +170,24 @@ function projects(): string[] {
   return out;
 }
 
-/** Home's drafts as rows. `here` puts words into Home's own box. */
-function draftRows(s: S, list: readonly Stashed[], nowMs: number, here: (text: string) => void): DraftRow[] {
+/** Home's drafts as rows. `here` puts a taken draft into Home's own box, words and files. */
+function draftRows(s: S, list: readonly Stashed[], nowMs: number, here: (e: Stashed) => void): DraftRow[] {
   const members = selectSidebarBots(s);
   return list.map((e) => {
     const from = placeName(s, e.from);
     const files = e.files.length;
-    // Home's box and a new coding session take words only; a draft with files goes to a chat whose box holds them
+    // a new coding session takes words only; a draft with files goes to a box that holds them, Home's own among them (item 248)
     const take = (to: (x: Stashed) => void) => () => {
       const x = takeDraft(e.id);
       if (x) to(x);
     };
     const toChat = (key: string) => take((x) => (intoChat(getStore(), key, x), openChat(s, key)));
     const places: DraftPlace[] = [
-      ...(files || e.from === "home" ? [] : [{ key: "home", label: t("drafts.toHome"), pick: take((x) => here(x.text)) }]),
+      ...(e.from === HOME_BOX ? [] : [{ key: HOME_BOX, label: t("drafts.toHome"), pick: take(here) }]),
       ...members.filter((b) => b.name !== e.from).map((b) => ({ key: b.name, label: t("drafts.toChat", { name: b.display_name }), pick: toChat(b.name) })),
       ...(files ? [] : projects().map((root) => ({ key: `project:${root}`, label: t("drafts.toProject", { name: folderName(root) }), pick: take((x) => intoProject(s, root, x)) }))),
     ];
-    const back = from === null ? null : e.from === "home" ? take((x) => here(x.text)) : toChat(e.from);
+    const back = from === null ? null : e.from === HOME_BOX ? take(here) : toChat(e.from);
     return {
       id: e.id,
       words: draftWords(e.text),
@@ -201,7 +202,7 @@ function draftRows(s: S, list: readonly Stashed[], nowMs: number, here: (text: s
 
 /** The list for Home, kept fresh as drafts come and go; above it, any message kept for a limit's reset that is now long
  *  past it, asking before it goes (chat/box/LaterRows.tsx). */
-export function HomeDrafts({ s, nowMs, here }: { s: S; nowMs: number; here: (text: string) => void }) {
+export function HomeDrafts({ s, nowMs, here }: { s: S; nowMs: number; here: (e: Stashed) => void }) {
   const { list, dropped } = useStash();
   const waiting = useAllWaiting();
   const late = Object.values(waiting)

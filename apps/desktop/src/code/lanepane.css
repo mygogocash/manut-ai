@@ -89,6 +89,15 @@
   margin: 0;
   color: var(--aui-muted);
 }
+/* The desktop's own (item 251b): the line under the chips that says the pane is the developer's view and links to the setting. It is a
+   size smaller than the pane's text and its link takes that size, so the two read as one quiet sentence. */
+.lpane .lp-hint {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.lpane .lp-hint .lk {
+  font-size: inherit;
+}
 .lpane .mono {
   font-family: var(--aui-font-mono);
   font-size: 12.5px;
@@ -196,6 +205,21 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.5;
+}
+/* The desktop's own: the Tests view's two uses of those lines (item 250). What the runner said was wrong sits under the failing test's
+   name in the ink colour, since it is what the person came to read; the end of the run's output is under a fold and scrolls inside its
+   own box, so a long run never makes the pane taller than the chat beside it. */
+.lpane .lp-wrong {
+  color: var(--ink);
+}
+.lpane .lp-out {
+  max-height: 320px;
+  overflow: auto;
+  color: var(--ink);
+}
+.lpane .lp-output > summary {
+  cursor: pointer;
+  color: var(--aui-muted);
 }
 .lpane .lp-samples {
   overflow-wrap: anywhere;
@@ -481,8 +505,8 @@
 .lf-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .lf-bar input { flex: 1 1 140px; min-width: 0; }
 .lf-list { list-style: none; padding: 0; margin: 12px 0; }
-.lf-name, .lf-hit { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: transparent; color: inherit; border-radius: 6px; overflow-wrap: anywhere; }
-.lf-name:hover, .lf-hit:hover, .lf-name[aria-pressed="true"] { background: var(--hov); }
+.lf-hit { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: transparent; color: inherit; border-radius: 6px; overflow-wrap: anywhere; }
+.lf-hit:hover { background: var(--hov); }
 .lf-hit span { display: block; }
 .lf-hit span + span { opacity: .7; }
 .lf-content { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
