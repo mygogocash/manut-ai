@@ -2103,26 +2103,28 @@ fn chat_ack(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, seq: u64)
     shell.chats.ack(id, seq)
 }
 
-/// The journal's greeting (item 217): its protocol version, which run of the app this is, and the newest cursor. A page that
-/// remembers another run's `started` reads its sessions with `journal_read` rather than subscribing after an old cursor.
+/// The journal's greeting (item 217): its protocol version, which run of the app this is, the newest cursor, and the page's token
+/// for `core_subscribe`. A page that remembers another run's `started` reads its sessions with `journal_read` rather than
+/// subscribing after an old cursor.
 #[tauri::command]
 fn core_hello(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<session_core::journal::Hello, String> {
     main_only(&webview)?;
-    Ok(shell.journal.hello())
+    Ok(shell.journal.hello(webview.label()))
 }
 
 /// Window main subscribes to the journal after cursor `after` of run `started`: what this run kept after it comes first on
-/// `on_event`, marked `replay`, then every entry as it is kept, until the page starts loading another (`chat_pages`).
+/// `on_event`, marked `replay`, then every entry as it is kept, until the page starts loading another (`chat_pages`). `page` is
+/// the token from `core_hello`: a request of a page the window has left is refused, however long it waited to run.
 #[tauri::command]
-async fn core_subscribe(webview: tauri::Webview, shell: State<'_, Shell>, after: u64, started: Option<String>, on_event: Channel<session_core::journal::Delivered>) -> Result<session_core::journal::Subscribed, String> {
+async fn core_subscribe(webview: tauri::Webview, shell: State<'_, Shell>, page: u64, after: u64, started: Option<String>, on_event: Channel<session_core::journal::Delivered>) -> Result<session_core::journal::Subscribed, String> {
     main_only(&webview)?;
     let journal = shell.journal.clone();
     let label = webview.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || journal.subscribe(&label, after, started.as_deref(), move |d| {
+    tauri::async_runtime::spawn_blocking(move || journal.subscribe(&label, page, after, started.as_deref(), move |d| {
         let _ = on_event.send(d.clone());
     }))
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 /// One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), up to
@@ -2132,7 +2134,7 @@ async fn journal_read(webview: tauri::Webview, shell: State<'_, Shell>, session:
     main_only(&webview)?;
     let journal = shell.journal.clone();
     let max = max.unwrap_or(session_core::journal::READ_MAX).min(session_core::journal::READ_MAX);
-    tauri::async_runtime::spawn_blocking(move || journal.read(&session, before, max)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || journal.read(&session, before, max)).await.map_err(|e| e.to_string())?
 }
 
 /// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's

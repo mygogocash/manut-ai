@@ -85,6 +85,9 @@ pub struct Hello {
     pub started: String,
     /// The newest cursor given so far (0 before the first entry).
     pub cursor: u64,
+    /// The page's token for [`Journal::subscribe`]: it changes each time the window starts loading a page, so only the page that
+    /// asked for this greeting can subscribe with it.
+    pub page: u64,
 }
 
 /// `core_subscribe`'s answer, once the catch-up has been sent.
@@ -147,13 +150,20 @@ struct Sub {
 #[derive(Default)]
 struct Log {
     seq: u64,
-    /// The first seq this run gave (0: none yet), so a catch-up knows where this run's entries of the session begin.
-    first_seq: u64,
     mem: VecDeque<(Entry, usize)>,
     bytes: usize,
     /// The cursor and seq of the newest entry memory let go of (0: none).
     evicted: u64,
     evicted_seq: u64,
+    /// The newest cursor of this run's entries of the session that its file does not hold (0: none): one a compaction dropped,
+    /// one a write failed or a newer version's file refused, or one memory let go with no file at all. A catch-up after a
+    /// cursor at or past it finds every entry it needs in the file or memory; one before it cannot, and says the session is
+    /// missing history. Kept per session, since another session's cursors in between say nothing about this one's.
+    lost: u64,
+    /// The seq of that entry, so a catch-up whose first entry from the file follows it knows nothing between is missing.
+    lost_seq: u64,
+    /// The first seq this run gave (0: none yet), so a catch-up knows where this run's entries of the session begin.
+    first_seq: u64,
     /// This run's marker is in the file.
     marked: bool,
     /// A write to the file failed, so it may end in half a line: the next write checks the line boundary again.
@@ -163,11 +173,32 @@ struct Log {
     sealed: bool,
 }
 
+impl Log {
+    /// Memory let go of `e`. With no file (`memory_only`) it is gone for good.
+    fn let_go(&mut self, e: &Entry, memory_only: bool) {
+        self.evicted = e.cursor;
+        self.evicted_seq = e.seq;
+        if memory_only {
+            self.lose(e);
+        }
+    }
+
+    /// `e` is not in the file and never will be.
+    fn lose(&mut self, e: &Entry) {
+        if e.cursor > self.lost {
+            self.lost = e.cursor;
+            self.lost_seq = e.seq;
+        }
+    }
+}
+
 struct State {
     cursor: u64,
     logs: HashMap<String, Log>,
     bytes: usize,
     subs: Vec<Sub>,
+    /// Each window's page token ([`Hello::page`]), moved on by [`Journal::drop_webview`].
+    pages: HashMap<String, u64>,
     next_sub: u64,
 }
 
@@ -211,7 +242,7 @@ impl Journal {
             session_memory,
             total_memory,
             session_file,
-            inner: Mutex::new(State { cursor: 0, logs: HashMap::new(), bytes: 0, subs: Vec::new(), next_sub: 1 }),
+            inner: Mutex::new(State { cursor: 0, logs: HashMap::new(), bytes: 0, subs: Vec::new(), pages: HashMap::new(), next_sub: 1 }),
         }
     }
 
@@ -223,8 +254,10 @@ impl Journal {
         self.dir.as_ref().map(|d| d.join(format!("{session}.jsonl")))
     }
 
-    pub fn hello(&self) -> Hello {
-        Hello { protocol: VERSION, started: self.started.clone(), cursor: self.state().cursor }
+    /// The greeting for window `webview`'s page, with the token it subscribes with.
+    pub fn hello(&self, webview: &str) -> Hello {
+        let st = self.state();
+        Hello { protocol: VERSION, started: self.started.clone(), cursor: st.cursor, page: Journal::page_of(&st, webview) }
     }
 
     /// Keep `event` of session `session`, and send it to every subscribed window. None for what is not kept: a session id that is
@@ -278,8 +311,7 @@ impl Journal {
             while log.bytes > self.session_memory {
                 let Some((e, n)) = log.mem.pop_front() else { break };
                 log.bytes -= n;
-                log.evicted = e.cursor;
-                log.evicted_seq = e.seq;
+                log.let_go(&e, self.dir.is_none());
                 gone += n;
             }
         }
@@ -290,8 +322,7 @@ impl Journal {
             let Some(log) = st.logs.get_mut(&key) else { break };
             let Some((e, n)) = log.mem.pop_front() else { break };
             log.bytes -= n;
-            log.evicted = e.cursor;
-            log.evicted_seq = e.seq;
+            log.let_go(&e, self.dir.is_none());
             st.bytes -= n;
         }
     }
@@ -301,6 +332,7 @@ impl Journal {
     fn write(&self, session: &str, log: &mut Log, entry: &Entry) {
         let Some(path) = self.file(session) else { return };
         if log.sealed {
+            log.lose(entry);
             return;
         }
         let result = (|| -> std::io::Result<u64> {
@@ -333,17 +365,18 @@ impl Journal {
             Ok(f.metadata()?.len())
         })();
         match result {
-            Ok(len) if len > self.session_file => self.compact(session, &path),
+            Ok(len) if len > self.session_file => self.compact(session, &path, log),
             Ok(_) => {}
             Err(e) => {
                 log.torn = true;
+                log.lose(entry);
                 eprintln!("Manut AI: the journal of {session} was not written: {e}");
             }
         }
     }
 
     /// Write a session's file again with its newest entries up to half its bound, each run's marker kept before its entries.
-    fn compact(&self, session: &str, path: &Path) {
+    fn compact(&self, session: &str, path: &Path, log: &mut Log) {
         // only a whole reading of a format this build knows may replace the file: a read that failed midway, or stopped at a newer
         // version's marker, would otherwise write back a prefix and delete the history after it
         let (lines, sealed, complete) = scan_lines(path);
@@ -354,15 +387,23 @@ impl Journal {
         let budget = (self.session_file / 2) as usize;
         let mut kept: Vec<(String, String)> = Vec::new();
         let mut used = 0;
-        for (started, entry) in lines.into_iter().rev() {
+        // the newest of this run's entries the new file leaves out, which a catch-up can no longer read ([`Log::lost`])
+        let mut dropped: Option<Entry> = None;
+        let mut rest = lines.into_iter().rev();
+        for (started, entry) in rest.by_ref() {
             let text = serde_json::to_string(&entry).unwrap_or_default();
             // the newest entry is always kept, even one bigger than the budget: dropping it would leave an empty file
             if used + text.len() + 1 > budget && !kept.is_empty() {
+                if started == self.started {
+                    dropped = Some(entry);
+                }
                 break;
             }
             used += text.len() + 1;
             kept.push((started, text));
         }
+        // read newest first, so the first of this run's entries left out is the newest of them
+        let dropped = dropped.or_else(|| rest.find(|(started, _)| *started == self.started).map(|(_, e)| e));
         kept.reverse();
         let mut out = String::new();
         let mut segment: Option<&str> = None;
@@ -384,9 +425,16 @@ impl Journal {
             o.open(&tmp)?.write_all(out.as_bytes())?;
             fs::rename(&tmp, path)
         })();
-        if let Err(e) = result {
-            let _ = fs::remove_file(&tmp);
-            eprintln!("Manut AI: the journal of {session} was not shortened: {e}");
+        match result {
+            Ok(()) => {
+                if let Some(e) = &dropped {
+                    log.lose(e);
+                }
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                eprintln!("Manut AI: the journal of {session} was not shortened: {e}");
+            }
         }
     }
 
@@ -399,75 +447,105 @@ impl Journal {
         (complete || sealed).then(|| (lines.last().map(|(_, e)| e.seq).unwrap_or(0), sealed))
     }
 
-    /// Every entry after `after` in this run, in cursor order, and the sessions whose entries after it are no longer all kept.
-    fn after(&self, st: &State, after: u64) -> (Vec<Entry>, Vec<String>) {
-        let mut out = Vec::new();
-        let mut missing = Vec::new();
-        for (session, log) in &st.logs {
-            if log.evicted > after {
-                // memory let go of some of what is asked: the rest comes from this run's part of the file, when it reaches back
-                let disk: Vec<Entry> = self
-                    .file(session)
-                    .map(|p| read_lines(&p))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|(started, e)| *started == self.started && e.seq <= log.evicted_seq)
-                    .map(|(_, e)| e)
-                    .collect();
-                let need: Vec<&Entry> = disk.iter().filter(|e| e.cursor > after).collect();
-                let reaches = match need.first() {
-                    None => false,
-                    // the first entry after the cursor is the cursor's very next one, or follows an entry at or before it
-                    Some(first) => first.seq == log.first_seq || first.cursor.checked_sub(1) == Some(after) || disk.iter().any(|e| e.seq + 1 == first.seq && e.cursor <= after),
-                };
-                let whole = reaches && need.last().map(|e| e.seq) == Some(log.evicted_seq) && need.windows(2).all(|w| w[0].seq + 1 == w[1].seq);
-                // what the file still holds is sent either way (it does not overlap memory); a gap only adds the session to `missing`
-                if !whole {
-                    missing.push(session.clone());
-                }
-                out.extend(need.into_iter().cloned());
+    /// Send every entry this run kept after cursor `after` to `send`, in cursor order, and give the sessions whose entries after
+    /// it are no longer all kept.
+    ///
+    /// Each session is one feed: what memory let go of, read from this run's part of its file as a stream, then what memory
+    /// holds. The feeds are merged by cursor holding one entry of each at a time, so a catch-up over many long sessions never
+    /// holds their files in memory (CodeRabbit on #419). A session is whole when its file had every entry the catch-up needs
+    /// ([`Log::lost`] is at or before `after`) and reading it gave them all, ending at the newest entry memory let go of.
+    fn catch_up(&self, st: &State, after: u64, send: &mut Sink) -> Vec<String> {
+        let mut feeds: Vec<Feed<'_>> = st
+            .logs
+            .iter()
+            .map(|(session, log)| Feed {
+                session,
+                log,
+                // the file is read only when memory let go of something the catch-up needs
+                disk: (log.evicted > after).then(|| self.file(session).map(|p| Tail::open(&p, &self.started, after, log.evicted_seq))).flatten(),
+                mem: log.mem.iter(),
+                after,
+            })
+            .collect();
+        let mut heads: std::collections::BinaryHeap<std::cmp::Reverse<(u64, usize)>> = std::collections::BinaryHeap::new();
+        let mut next: Vec<Option<Entry>> = Vec::with_capacity(feeds.len());
+        for (i, feed) in feeds.iter_mut().enumerate() {
+            let e = feed.next();
+            if let Some(e) = &e {
+                heads.push(std::cmp::Reverse((e.cursor, i)));
             }
-            out.extend(log.mem.iter().filter(|(e, _)| e.cursor > after).map(|(e, _)| e.clone()));
+            next.push(e);
         }
-        out.sort_by_key(|e| e.cursor);
+        while let Some(std::cmp::Reverse((_, i))) = heads.pop() {
+            let Some(e) = next[i].take() else { continue };
+            send(&Delivered { cursor: e.cursor, session: e.session, seq: e.seq, at: e.at, event: e.event, replay: true });
+            next[i] = feeds[i].next();
+            if let Some(e) = &next[i] {
+                heads.push(std::cmp::Reverse((e.cursor, i)));
+            }
+        }
+        let mut missing: Vec<String> = feeds.iter().filter(|f| f.log.evicted > after && !f.whole()).map(|f| f.session.clone()).collect();
         missing.sort();
-        (out, missing)
+        missing
     }
 
-    /// Window `webview` subscribes after cursor `after` of run `started` (a cursor of another run counts as 0): every entry this
-    /// run kept after it is sent at once, marked `replay`, then each new one as it is kept, until the window's page starts loading
-    /// another ([`Journal::drop_webview`]). The lock is held from the catch-up to the subscription, so no entry falls between them.
-    pub fn subscribe<F>(&self, webview: &str, after: u64, started: Option<&str>, send: F) -> Subscribed
+    /// The token window `webview`'s page subscribes with ([`Hello::page`]): it changes each time the window starts loading a page.
+    fn page_of(st: &State, webview: &str) -> u64 {
+        st.pages.get(webview).copied().unwrap_or(0)
+    }
+
+    /// Window `webview`'s page subscribes after cursor `after` of run `started` (a cursor of another run counts as 0): every
+    /// entry this run kept after it is sent at once, marked `replay`, then each new one as it is kept, until the window starts
+    /// loading another page ([`Journal::drop_webview`]). The lock is held from the catch-up to the subscription, so no entry
+    /// falls between them and none comes twice.
+    ///
+    /// `page` is the token the page had from [`Journal::hello`]. A request of a page the window has since left is refused under
+    /// the lock `drop_webview` takes, so a subscription that waited on its way here never registers the channel of a page that
+    /// is gone, which nothing would remove (CodeRabbit on #419).
+    pub fn subscribe<F>(&self, webview: &str, page: u64, after: u64, started: Option<&str>, send: F) -> Result<Subscribed, String>
     where
         F: FnMut(&Delivered) + Send + 'static,
     {
         let from = if started.is_some_and(|s| s != self.started) { 0 } else { after };
         let mut send: Sink = Box::new(send);
         let mut st = self.state();
-        let (entries, missing) = self.after(&st, from);
-        for e in entries {
-            send(&Delivered { cursor: e.cursor, session: e.session, seq: e.seq, at: e.at, event: e.event, replay: true });
+        if Journal::page_of(&st, webview) != page {
+            return Err("the page that asked has gone".into());
         }
+        let missing = self.catch_up(&st, from, &mut send);
         let id = st.next_sub;
         st.next_sub += 1;
         st.subs.push(Sub { webview: webview.to_string(), send });
-        Subscribed { subscription: id, from, missing }
+        Ok(Subscribed { subscription: id, from, missing })
     }
 
-    /// Window `webview`'s page began loading another: nothing more goes to its subscriptions, since Tauri delivers a channel's
+    /// Window `webview` began loading another page: nothing more goes to its subscriptions, since Tauri delivers a channel's
     /// message by running a callback the new page does not have, and still answers `Ok` (the study, "Why a channel and a cursor").
+    /// The window's page token changes with it, so a subscription the old page asked for and that has not registered yet never
+    /// will.
     pub fn drop_webview(&self, webview: &str) {
-        self.state().subs.retain(|s| s.webview != webview);
+        let mut st = self.state();
+        st.subs.retain(|s| s.webview != webview);
+        *st.pages.entry(webview.to_string()).or_insert(0) += 1;
     }
 
     /// One page of session `session`'s entries from its file, across every run, oldest first: the newest entries before seq
-    /// `before` (all, when none), up to `max` bytes of their JSON (at least one entry).
-    pub fn read(&self, session: &str, before: Option<u64>, max: usize) -> Read {
+    /// `before` (all, when none), up to `max` bytes of their JSON (at least one entry). A file that exists and could not be read
+    /// whole is an error, not an empty or shorter journal: the page would otherwise take what came before the failure for the
+    /// newest page, or nothing for no history, and never try again (CodeRabbit on #419). A missing file is an empty journal, and a
+    /// torn record is passed over.
+    pub fn read(&self, session: &str, before: Option<u64>, max: usize) -> Result<Read, String> {
         if !valid_session(session) {
-            return Read { entries: vec![], more: false };
+            return Ok(Read { entries: vec![], more: false });
         }
         let all: Vec<Entry> = match self.file(session) {
-            Some(p) => read_lines(&p).into_iter().map(|(_, e)| e).collect(),
+            Some(p) => {
+                let (lines, _, complete) = scan_lines(&p);
+                if !complete {
+                    return Err(format!("the journal of {session} could not be read"));
+                }
+                lines.into_iter().map(|(_, e)| e).collect()
+            }
             None => self.state().logs.get(session).map(|l| l.mem.iter().map(|(e, _)| e.clone()).collect()).unwrap_or_default(),
         };
         let mut picked = Vec::new();
@@ -489,7 +567,7 @@ impl Journal {
         }
         picked.reverse();
         let more = picked.first().is_some_and(|e| e.seq > 1);
-        Read { entries: picked, more }
+        Ok(Read { entries: picked, more })
     }
 
     /// Forget every session the page no longer lists: its file goes, and its part of memory. Only files named as a SESSIONS id
@@ -519,7 +597,8 @@ impl Journal {
                 }
             };
             let name = item.file_name().to_string_lossy().into_owned();
-            let Some(session) = name.strip_suffix(".jsonl") else { continue };
+            // a compaction's temporary copy left by a stop between its write and its rename holds the same history
+            let Some(session) = name.strip_suffix(".jsonl.tmp").or_else(|| name.strip_suffix(".jsonl")) else { continue };
             if valid_session(session) && !keep.iter().any(|k| k == session) {
                 // a file already gone is what was wanted; any other error is told, and a later prune tries the file again
                 if let Err(e) = fs::remove_file(item.path()) {
@@ -530,6 +609,102 @@ impl Journal {
             }
         }
         failed.map_or(Ok(()), Err)
+    }
+}
+
+/// One session's part of a catch-up ([`Journal::catch_up`]): its file's entries, then its memory's.
+struct Feed<'a> {
+    session: &'a String,
+    log: &'a Log,
+    disk: Option<Tail>,
+    mem: std::collections::vec_deque::Iter<'a, (Entry, usize)>,
+    after: u64,
+}
+
+impl Feed<'_> {
+    fn next(&mut self) -> Option<Entry> {
+        if let Some(e) = self.disk.as_mut().and_then(Tail::next) {
+            return Some(e);
+        }
+        let after = self.after;
+        self.mem.by_ref().map(|(e, _)| e).find(|e| e.cursor > after).cloned()
+    }
+
+    /// Every entry the catch-up needed from the file was there: none was lost after the cursor, the file was read without a
+    /// failure, and what it gave runs without a gap from its first entry to the newest one memory let go of. The first one
+    /// follows something accounted for: it is this run's first of the session, or the entry before it is in the file at or
+    /// before the cursor, or that entry is the one known lost (at or before the cursor). A file whose head was removed by
+    /// something else is told by this.
+    fn whole(&self) -> bool {
+        let Some(t) = &self.disk else { return false };
+        let log = self.log;
+        let starts = t.first.is_some_and(|f| f == log.first_seq || t.before == Some(f - 1) || (log.lost > 0 && f == log.lost_seq + 1));
+        log.lost <= self.after && !t.failed && t.gapless && starts && t.last == Some(log.evicted_seq)
+    }
+}
+
+/// This run's entries of one session file after cursor `after` and up to seq `upto`, read one line at a time.
+struct Tail {
+    lines: Option<std::io::Split<BufReader<File>>>,
+    run: String,
+    started: String,
+    after: u64,
+    upto: u64,
+    /// The read failed (a missing file is no failure, only empty).
+    failed: bool,
+    /// The seq of the first and the last entry given, and whether each followed the one before it.
+    first: Option<u64>,
+    last: Option<u64>,
+    gapless: bool,
+    /// The seq of the last of this run's entries at or before the cursor, read before the first one given.
+    before: Option<u64>,
+}
+
+impl Tail {
+    fn open(path: &Path, run: &str, after: u64, upto: u64) -> Tail {
+        let (lines, failed) = match File::open(path) {
+            Ok(f) => (Some(BufReader::new(f).split(b'\n')), false),
+            Err(e) => (None, e.kind() != std::io::ErrorKind::NotFound),
+        };
+        Tail { lines, run: run.to_string(), started: String::new(), after, upto, failed, first: None, last: None, gapless: true, before: None }
+    }
+
+    fn next(&mut self) -> Option<Entry> {
+        loop {
+            let raw = match self.lines.as_mut()?.next() {
+                None => return self.done(),
+                Some(Err(_)) => {
+                    self.failed = true;
+                    return self.done();
+                }
+                Some(Ok(raw)) => raw,
+            };
+            // a torn record is passed over as `scan_lines` does; a newer version's marker ends what this build reads
+            let Ok(line) = String::from_utf8(raw) else { continue };
+            match parse_line(&line) {
+                Some(Line::Marker { version, .. }) if version > VERSION as u64 => return self.done(),
+                Some(Line::Marker { started, .. }) => self.started = started,
+                Some(Line::Entry(e)) if self.started == self.run => {
+                    if e.seq > self.upto {
+                        // the rest is in memory
+                        return self.done();
+                    }
+                    if e.cursor > self.after {
+                        self.gapless &= self.last.is_none_or(|l| l + 1 == e.seq);
+                        self.first.get_or_insert(e.seq);
+                        self.last = Some(e.seq);
+                        return Some(e);
+                    }
+                    self.before = Some(e.seq);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn done(&mut self) -> Option<Entry> {
+        self.lines = None;
+        None
     }
 }
 
@@ -546,12 +721,8 @@ fn ends_a_line(f: &mut File) -> std::io::Result<bool> {
 }
 
 /// Every entry of a file, each with the `started` of the run that wrote it, in the file's order. A line that does not parse (one
-/// a crash cut short, even inside a multibyte character) is passed over; a marker of a newer version ends the reading.
-fn read_lines(path: &Path) -> Vec<(String, Entry)> {
-    scan_lines(path).0
-}
-
-/// [`read_lines`], whether the reading stopped at a marker of a newer version, and whether the whole file was read (a missing
+/// a crash cut short, even inside a multibyte character) is passed over; a marker of a newer version ends the reading. With them,
+/// whether the reading stopped at a marker of a newer version, and whether the whole file was read (a missing
 /// file is a whole, empty one; a read that failed is not, and what came before it is only a prefix).
 fn scan_lines(path: &Path) -> (Vec<(String, Entry)>, bool, bool) {
     let f = match File::open(path) {
@@ -600,7 +771,7 @@ mod tests {
         j.append("s1", msg("small")).unwrap();
         let big = j.append("s1", msg(&"x".repeat(READ_MAX + 1))).unwrap();
         j.append("s1", msg("last")).unwrap();
-        let r = j.read("s1", None, READ_MAX);
+        let r = j.read("s1", None, READ_MAX).unwrap();
         assert_eq!(r.entries.len(), 3, "the oversized entry keeps its place");
         assert_eq!(r.entries[1].seq, big.seq);
         assert_eq!(r.entries[1].event["event"], "truncated");
@@ -618,8 +789,8 @@ mod tests {
         assert_eq!((a.cursor, a.seq), (1, 1));
         assert_eq!((b.cursor, b.seq), (2, 1));
         assert_eq!((c.cursor, c.seq), (3, 2));
-        assert_eq!(j.hello().cursor, 3);
-        assert_eq!(j.hello().protocol, VERSION);
+        assert_eq!(j.hello("main").cursor, 3);
+        assert_eq!(j.hello("main").protocol, VERSION);
         let path = dir.join("journal/s1.jsonl");
         let text = fs::read_to_string(&path).unwrap();
         let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
@@ -632,7 +803,7 @@ mod tests {
             assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
             assert_eq!(fs::metadata(dir.join("journal")).unwrap().permissions().mode() & 0o777, 0o700);
         }
-        assert_eq!(texts(&j.read("s1", None, READ_MAX).entries), ["one", "three"]);
+        assert_eq!(texts(&j.read("s1", None, READ_MAX).unwrap().entries), ["one", "three"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -642,7 +813,7 @@ mod tests {
         let j = Journal::open(dir.clone());
         let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let s2 = seen.clone();
-        j.subscribe("main", 0, None, move |d| s2.lock().unwrap().push(d.clone()));
+        j.subscribe("main", 0, 0, None, move |d| s2.lock().unwrap().push(d.clone())).unwrap();
         let key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ";
         let e = j.append("s1", json!({"event": "tool.end", "id": "toolu_01ABCDEFGHIJKLMNOPQRSTUV", "request_id": "ghp_notreallyatokenbutlongenough0123456789", "output": [format!("export ANTHROPIC_API_KEY={key}")]})).unwrap();
         let out = e.event["output"][0].as_str().unwrap();
@@ -662,11 +833,11 @@ mod tests {
         assert!(j.append("../etc", msg("x")).is_none());
         assert!(j.append("agent:s1", msg("x")).is_none());
         assert!(j.append("s1", json!({"text": "no kind"})).is_none());
-        assert_eq!(j.hello().cursor, 0);
+        assert_eq!(j.hello("main").cursor, 0);
         // with no folder the journal still keeps memory, and reads from it
         j.append("s1", msg("kept"));
-        assert_eq!(texts(&j.read("s1", None, READ_MAX).entries), ["kept"]);
-        assert!(j.read("../etc", None, READ_MAX).entries.is_empty());
+        assert_eq!(texts(&j.read("s1", None, READ_MAX).unwrap().entries), ["kept"]);
+        assert!(j.read("../etc", None, READ_MAX).unwrap().entries.is_empty());
     }
 
     #[test]
@@ -677,17 +848,17 @@ mod tests {
         first.append("s3", msg("still before"));
         drop(first);
         let again = Journal::open(dir.clone());
-        assert_ne!(again.hello().started, "", "each run has its own");
+        assert_ne!(again.hello("main").started, "", "each run has its own");
         let e = again.append("s3", msg("after")).unwrap();
         assert_eq!(e.seq, 3, "the session's numbering goes on");
         assert_eq!(e.cursor, 1, "the cursor is this run's");
-        let r = again.read("s3", None, READ_MAX);
+        let r = again.read("s3", None, READ_MAX).unwrap();
         assert_eq!(texts(&r.entries), ["before", "still before", "after"]);
         assert!(!r.more);
         // a window of this run subscribing from 0 hears only this run's entries: the earlier ones are read from the file
         let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let s2 = seen.clone();
-        let sub = again.subscribe("main", 0, None, move |d| s2.lock().unwrap().push(d.clone()));
+        let sub = again.subscribe("main", 0, 0, None, move |d| s2.lock().unwrap().push(d.clone())).unwrap();
         assert!(sub.missing.is_empty());
         assert_eq!(seen.lock().unwrap().iter().map(|d| d.seq).collect::<Vec<_>>(), [3]);
         let _ = fs::remove_dir_all(&dir);
@@ -701,7 +872,7 @@ mod tests {
         j.append("s1", msg("c"));
         let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let s2 = seen.clone();
-        let sub = j.subscribe("main", 1, Some(&j.hello().started), move |d| s2.lock().unwrap().push(d.clone()));
+        let sub = j.subscribe("main", 0, 1, Some(&j.hello("main").started), move |d| s2.lock().unwrap().push(d.clone())).unwrap();
         assert_eq!(sub.from, 1);
         j.append("s2", msg("d"));
         let got = seen.lock().unwrap().clone();
@@ -709,7 +880,7 @@ mod tests {
         // a page that loads again lets go of its subscriptions; another window's stay
         let other: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let o2 = other.clone();
-        j.subscribe("secondary", 4, None, move |d| o2.lock().unwrap().push(d.clone()));
+        j.subscribe("secondary", 0, 4, None, move |d| o2.lock().unwrap().push(d.clone())).unwrap();
         j.drop_webview("main");
         j.append("s1", msg("e"));
         assert_eq!(seen.lock().unwrap().len(), 3);
@@ -717,7 +888,7 @@ mod tests {
         // a cursor of another run means nothing here: the catch-up starts at 0
         let fresh: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let f2 = fresh.clone();
-        let sub = j.subscribe("main", 4, Some("another-run"), move |d| f2.lock().unwrap().push(d.clone()));
+        let sub = j.subscribe("main", j.hello("main").page, 4, Some("another-run"), move |d| f2.lock().unwrap().push(d.clone())).unwrap();
         assert_eq!(sub.from, 0);
         assert_eq!(fresh.lock().unwrap().len(), 5);
     }
@@ -737,7 +908,7 @@ mod tests {
         }
         let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let s2 = seen.clone();
-        let sub = j.subscribe("main", 5, None, move |d| s2.lock().unwrap().push(d.clone()));
+        let sub = j.subscribe("main", 0, 5, None, move |d| s2.lock().unwrap().push(d.clone())).unwrap();
         assert!(sub.missing.is_empty(), "{:?}", sub.missing);
         let cursors: Vec<u64> = seen.lock().unwrap().iter().map(|d| d.cursor).collect();
         assert_eq!(cursors, (6..=40).collect::<Vec<u64>>(), "every entry after the cursor, once, in order");
@@ -755,11 +926,11 @@ mod tests {
         assert!(fs::metadata(dir.join("s5.jsonl")).unwrap().len() <= 900 + 200);
         let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let s2 = seen.clone();
-        let sub = j.subscribe("main", 0, None, move |d| s2.lock().unwrap().push(d.clone()));
+        let sub = j.subscribe("main", 0, 0, None, move |d| s2.lock().unwrap().push(d.clone())).unwrap();
         assert_eq!(sub.missing, ["s5"]);
         let got = seen.lock().unwrap().clone();
         assert!(!got.is_empty() && got.last().unwrap().cursor == 40, "what memory holds still comes");
-        let r = j.read("s5", None, READ_MAX);
+        let r = j.read("s5", None, READ_MAX).unwrap();
         assert!(r.more, "older entries are gone");
         assert_eq!(r.entries.last().unwrap().seq, 40);
         assert!(r.entries.windows(2).all(|w| w[0].seq + 1 == w[1].seq));
@@ -772,14 +943,14 @@ mod tests {
         for i in 1..=10 {
             j.append("s1", msg(&format!("{i}")));
         }
-        let one = size_of(&j.read("s1", None, 1).entries[0]);
-        let page = j.read("s1", None, one * 3);
+        let one = size_of(&j.read("s1", None, 1).unwrap().entries[0]);
+        let page = j.read("s1", None, one * 3).unwrap();
         assert_eq!(texts(&page.entries), ["8", "9", "10"]);
         assert!(page.more);
-        let older = j.read("s1", Some(page.entries[0].seq), one * 100);
+        let older = j.read("s1", Some(page.entries[0].seq), one * 100).unwrap();
         assert_eq!(older.entries.len(), 7);
         assert!(!older.more, "the first entry is in it");
-        assert_eq!(j.read("s1", None, 0).entries.len(), 1, "at least one entry");
+        assert_eq!(j.read("s1", None, 0).unwrap().entries.len(), 1, "at least one entry");
     }
 
     #[test]
@@ -791,12 +962,12 @@ mod tests {
         let j = Journal::open(dir.clone());
         let e = j.append("s2", msg("next")).unwrap();
         assert_eq!(e.seq, 2);
-        assert_eq!(texts(&j.read("s2", None, READ_MAX).entries), ["kept", "next"]);
+        assert_eq!(texts(&j.read("s2", None, READ_MAX).unwrap().entries), ["kept", "next"]);
         // a later app's version: this one reads up to its marker and no further
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         writeln!(f, "{}", json!({"journal": VERSION + 1, "session": "s2", "started": "new"})).unwrap();
         writeln!(f, "{}", json!({"cursor": 1, "session": "s2", "seq": 3, "event": msg("unknown")})).unwrap();
-        assert_eq!(texts(&j.read("s2", None, READ_MAX).entries), ["kept", "next"]);
+        assert_eq!(texts(&j.read("s2", None, READ_MAX).unwrap().entries), ["kept", "next"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -812,7 +983,7 @@ mod tests {
         bytes.extend_from_slice(format!("{}\n", json!({"cursor": 2, "session": "s2", "seq": 2, "event": msg("after the tear")})).as_bytes());
         fs::write(&path, bytes).unwrap();
         let j = Journal::open(dir.clone());
-        assert_eq!(texts(&j.read("s2", None, READ_MAX).entries), ["after the tear"]);
+        assert_eq!(texts(&j.read("s2", None, READ_MAX).unwrap().entries), ["after the tear"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -845,7 +1016,7 @@ mod tests {
         j.append("s1", msg("small"));
         j.append("s1", msg(&"x".repeat(900)));
         j.append("s1", msg(&"y".repeat(700)));
-        let r = j.read("s1", None, READ_MAX);
+        let r = j.read("s1", None, READ_MAX).unwrap();
         assert!(!r.entries.is_empty(), "compaction never leaves an empty file");
         assert!(r.entries.last().unwrap().event["text"].as_str().unwrap().starts_with('y'));
         let _ = fs::remove_dir_all(&dir);
@@ -861,7 +1032,7 @@ mod tests {
         f.write_all(b"{\"cursor\":9,\"sess").unwrap();
         j.state().logs.get_mut("s1").unwrap().torn = true;
         j.append("s1", msg("two")).unwrap();
-        assert_eq!(texts(&j.read("s1", None, READ_MAX).entries), ["one", "two"]);
+        assert_eq!(texts(&j.read("s1", None, READ_MAX).unwrap().entries), ["one", "two"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -875,7 +1046,7 @@ mod tests {
         // memory starts somewhere after 1; asking after the cursor just before the file's first entry reaches it
         let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let s2 = seen.clone();
-        let sub = j.subscribe("main", 0, None, move |d| s2.lock().unwrap().push(d.clone()));
+        let sub = j.subscribe("main", 0, 0, None, move |d| s2.lock().unwrap().push(d.clone())).unwrap();
         assert!(sub.missing.is_empty(), "{:?}", sub.missing);
         assert_eq!(seen.lock().unwrap().len(), 20);
         // with the file's head removed and a later cursor, the entries the file holds still come
@@ -884,7 +1055,7 @@ mod tests {
         fs::write(dir.join("s1.jsonl"), kept.join("\n") + "\n").unwrap();
         let seen2: Arc<Mutex<Vec<Delivered>>> = Arc::default();
         let s3 = seen2.clone();
-        let sub = j.subscribe("main", 0, None, move |d| s3.lock().unwrap().push(d.clone()));
+        let sub = j.subscribe("main", 0, 0, None, move |d| s3.lock().unwrap().push(d.clone())).unwrap();
         assert_eq!(sub.missing, ["s1"], "the head is gone");
         assert!(seen2.lock().unwrap().len() >= 18, "the rest still comes: {}", seen2.lock().unwrap().len());
         let _ = fs::remove_dir_all(&dir);
@@ -900,6 +1071,7 @@ mod tests {
         assert!(j.append("s1", msg("lost")).is_none(), "an event is not numbered from a file nobody could read");
         let (_, sealed, complete) = scan_lines(&dir.join("s1.jsonl"));
         assert!((sealed, complete) == (false, false), "a failed read is not a whole one, so compaction would not replace the file");
+        assert!(j.read("s1", None, READ_MAX).is_err(), "an unreadable journal is an error, never an empty one");
         fs::remove_dir(dir.join("s1.jsonl")).unwrap();
         let text = (1..=3).map(|n| json!({"cursor": n, "session": "s1", "seq": n, "at": 0, "event": {"event": "message", "text": "x"}}).to_string()).collect::<Vec<_>>().join("\n");
         fs::write(dir.join("s1.jsonl"), text + "\n").unwrap();
@@ -941,13 +1113,100 @@ mod tests {
         j.append("s2", msg("b"));
         fs::write(dir.join("notes.txt"), "not the journal's").unwrap();
         fs::write(dir.join("other.jsonl"), "not a session's").unwrap();
+        // what a compaction stopped between its write and its rename leaves: the same history, under the same rules
+        fs::write(dir.join("s1.jsonl.tmp"), "s1's history").unwrap();
+        fs::write(dir.join("s2.jsonl.tmp"), "s2's history").unwrap();
+        fs::write(dir.join("other.jsonl.tmp"), "not a session's").unwrap();
         j.prune(&["s2".to_string()]).unwrap();
         assert!(!dir.join("s1.jsonl").exists());
         assert!(dir.join("s2.jsonl").exists());
         assert!(dir.join("notes.txt").exists() && dir.join("other.jsonl").exists());
-        assert!(j.read("s1", None, READ_MAX).entries.is_empty());
+        assert!(!dir.join("s1.jsonl.tmp").exists(), "a closed row's leftover copy goes too");
+        assert!(dir.join("s2.jsonl.tmp").exists() && dir.join("other.jsonl.tmp").exists());
+        assert!(j.read("s1", None, READ_MAX).unwrap().entries.is_empty());
         assert_eq!(j.state().logs.len(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A journal whose session `s1` ("A") has its first entry dropped by a compaction and its memory down to its newest entry,
+    /// with `s2` ("B") between, as CodeRabbit's case on #419 sets it out. `big` makes A's entry at `big` large enough that the
+    /// next write compacts it out of the file and memory lets it go at once.
+    fn lost_case(name: &str, order: &[(&str, usize)]) -> (Journal, PathBuf) {
+        let dir = temp(name);
+        let j = Journal::with_bounds(Some(dir.clone()), 400, 10_000, 1_250);
+        for (session, size) in order {
+            j.append(session, msg(&"x".repeat(*size)));
+        }
+        (j, dir)
+    }
+
+    fn catch_up_after(j: &Journal, after: u64) -> (Vec<u64>, Vec<String>) {
+        let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
+        let s2 = seen.clone();
+        let sub = j.subscribe("main", j.hello("main").page, after, None, move |d| s2.lock().unwrap().push(d.clone())).unwrap();
+        let cursors = seen.lock().unwrap().iter().map(|d| d.cursor).collect();
+        (cursors, sub.missing)
+    }
+
+    #[test]
+    fn an_entry_lost_before_the_cursor_does_not_make_the_session_missing() {
+        // A1 (big, compacted away by A4's write), B2, B3, A4 (let go by memory when A5 came), A5
+        let (j, dir) = lost_case("lost-before", &[("s1", 1_000), ("s2", 1), ("s2", 1), ("s1", 1), ("s1", 100)]);
+        {
+            let st = j.state();
+            let a = &st.logs["s1"];
+            assert_eq!((a.lost, a.evicted), (1, 4), "the case: A1 is gone from the file, A4 only in it");
+        }
+        let (cursors, missing) = catch_up_after(&j, 2);
+        assert_eq!(cursors, [3, 4, 5], "every entry after the cursor, A4 from the file");
+        assert!(missing.is_empty(), "A1 was before the cursor: {missing:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_lost_after_the_cursor_makes_the_session_missing() {
+        // A1, B2, A3 (big, compacted away and let go by memory), A4
+        let (j, dir) = lost_case("lost-after", &[("s1", 1), ("s2", 1), ("s1", 1_000), ("s1", 1)]);
+        assert_eq!(j.state().logs["s1"].lost, 3);
+        let (cursors, missing) = catch_up_after(&j, 2);
+        assert_eq!(cursors, [4], "what is kept still comes");
+        assert_eq!(missing, ["s1"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_catch_up_over_many_sessions_merges_their_files_and_memory_in_cursor_order() {
+        let dir = temp("merge");
+        let j = Journal::with_bounds(Some(dir.clone()), 500, 1_200, SESSION_FILE);
+        let sessions = ["s1", "s2", "s3", "s4"];
+        for i in 0..80 {
+            j.append(sessions[(i * 7 + i / 3) % 4], msg(&format!("line {i}")));
+        }
+        assert!(j.state().logs.values().all(|l| l.evicted > 0), "every session's head is only in its file");
+        for after in [0, 13, 41, 79, 80] {
+            let (cursors, missing) = catch_up_after(&j, after);
+            assert_eq!(cursors, ((after + 1)..=80).collect::<Vec<u64>>(), "after {after}");
+            assert!(missing.is_empty(), "after {after}: {missing:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_subscription_of_a_page_the_window_has_left_is_refused() {
+        let j = Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE);
+        let token = j.hello("main").page;
+        // the page begins loading another before its subscription has run
+        j.drop_webview("main");
+        let seen: Arc<Mutex<Vec<Delivered>>> = Arc::default();
+        let s2 = seen.clone();
+        assert!(j.subscribe("main", token, 0, None, move |d| s2.lock().unwrap().push(d.clone())).is_err());
+        j.append("s1", msg("after"));
+        assert!(seen.lock().unwrap().is_empty(), "the gone page's channel was never registered");
+        // the new page's own greeting works, and another window's token is its own
+        let s3 = seen.clone();
+        assert!(j.subscribe("main", j.hello("main").page, 0, None, move |d| s3.lock().unwrap().push(d.clone())).is_ok());
+        assert_eq!(seen.lock().unwrap().len(), 1, "it catches up");
+        assert_eq!(j.hello("secondary").page, 0);
     }
 
     /// The page's types are generated from the ones above (item 217: "written once in Rust and generated for the page"). This

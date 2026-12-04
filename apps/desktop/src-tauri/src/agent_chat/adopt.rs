@@ -1100,21 +1100,21 @@ mod tests {
         sink(ChatOut::Event(ev("delta", json!({"text": "o"}))));
         sink(line("ok"));
         sink(ChatOut::Exit(Some(0), "done".into()));
-        let kinds: Vec<String> = j.read("s7", None, READ_MAX).entries.iter().map(|e| s(&e.event, "event")).collect();
+        let kinds: Vec<String> = j.read("s7", None, READ_MAX).unwrap().entries.iter().map(|e| s(&e.event, "event")).collect();
         assert_eq!(kinds, ["turn.start", "message", "exit"], "a delta is not kept");
         // a replayed event of a reattached chat is not kept a second time, a live one after it is
         let mut replayed = ev("message", json!({"text": "old"}));
         replayed["replay"] = json!(true);
         sink(ChatOut::Event(replayed));
-        assert_eq!(j.read("s7", None, READ_MAX).entries.len(), 3);
+        assert_eq!(j.read("s7", None, READ_MAX).unwrap().entries.len(), 3);
         // a chat that was closed leaves nothing more in the journal, even if its exit arrives late
         p.stop_journal();
         sink(ChatOut::Exit(Some(0), "late".into()));
-        assert_eq!(j.read("s7", None, READ_MAX).entries.len(), 3);
+        assert_eq!(j.read("s7", None, READ_MAX).unwrap().entries.len(), 3);
         let nameless = Page::new("claude", None).with_journal(Some(j.clone()));
         let mut sink = nameless.recorder(|_| {});
         sink(line("nowhere"));
-        assert_eq!(j.hello().cursor, 3);
+        assert_eq!(j.hello("main").cursor, 3);
     }
 
     /// Item 217 with item 212's stand-in agent: what the person sends joins the journal once the chat took it, before the agent's
@@ -1139,7 +1139,7 @@ mod tests {
         c.set_journal(j.clone());
         let id = c.start_recorded_mine("claude", &dir.join("project"), "s12", &mine, CHAT_RECORD, |_| {}).unwrap();
         c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
-        let read = || j.read("s12", None, READ_MAX).entries;
+        let read = || j.read("s12", None, READ_MAX).unwrap().entries;
         assert!(wait_for(|| read().iter().any(|e| s(&e.event, "event") == "turn.end"), 10), "{:?}", read());
         let entries = read();
         let user: Vec<&Value> = entries.iter().map(|e| &e.event).filter(|e| s(e, "event") == "user.message").collect();
@@ -1183,7 +1183,7 @@ mod tests {
         let (c, j, id) = journalled_standin(&dir, "s14");
         *c.after_input.lock().unwrap() = Some(Box::new(move |c| assert!(wait_for(|| c.unacked_ends(id) == 1, 10), "the agent never answered")));
         c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
-        let entries = j.read("s14", None, READ_MAX).entries;
+        let entries = j.read("s14", None, READ_MAX).unwrap().entries;
         let kinds: Vec<String> = entries.iter().map(|e| s(&e.event, "event")).collect();
         let at = |kind: &str| kinds.iter().position(|k| k == kind).unwrap_or_else(|| panic!("no {kind}: {kinds:?}"));
         assert!(at("user.message") < at("message"), "{kinds:?}");
@@ -1220,7 +1220,7 @@ mod tests {
         let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
         let p = Page::new("claude", Some("s8")).with_journal(Some(j.clone()));
         let mut sink = p.recorder(|_| {});
-        let texts = || j.read("s8", None, READ_MAX).entries.iter().map(|e| format!("{}:{}", s(&e.event, "event"), s(&e.event, "text"))).collect::<Vec<_>>();
+        let texts = || j.read("s8", None, READ_MAX).unwrap().entries.iter().map(|e| format!("{}:{}", s(&e.event, "event"), s(&e.event, "text"))).collect::<Vec<_>>();
         // refused: what came meanwhile is kept, in order, and no message of the person's
         let held = p.journal_gate().hold();
         sink(line("one"));
