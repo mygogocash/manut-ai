@@ -43,6 +43,12 @@ describe("the workflow form", () => {
     expect(html).not.toContain(">Pi<");
   });
 
+  it("keeps a saved agent that is no longer offered as a marked option, so the select shows what Save keeps", () => {
+    const html = draw({ ...good, agent: "codex" });
+    expect(html).toMatch(/<option[^>]*value="codex"[^>]*>codex \(not available\)<\/option>/);
+    expect(draw(good)).not.toContain("not available");
+  });
+
   it("falls back to typing the agent's id when no agent list came", () => {
     expect(draw(good, { agents: null })).toMatch(/<input[^>]*data-testid="wfform-agent"[^>]*value="claude"/);
   });

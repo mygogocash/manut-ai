@@ -81,6 +81,8 @@ export function WorkflowFormView(p: WorkflowFormViewProps) {
                 {a.label}
               </option>
             ))}
+            {/* a workflow may name an agent that is no longer offered; the select shows it, so Save keeps what the person sees */}
+            {d.agent !== "" && !agents.some((a) => a.id === d.agent) && <option value={d.agent}>{t("wfform.agent.gone", { id: d.agent })}</option>}
           </select>
         ) : (
           // the agent list has not come, or nothing is installed: the id may still be typed, and the reader checks it

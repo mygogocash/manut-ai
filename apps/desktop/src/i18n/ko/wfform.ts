@@ -10,6 +10,7 @@ export const wfform: Record<keyof typeof en, string> = {
   "wfform.project.ph": "/Users/you/code/shop",
   "wfform.agent": "Agent",
   "wfform.agent.pick": "Choose an agent",
+  "wfform.agent.gone": "{id} (not available)",
   "wfform.steps": "Steps",
   "wfform.step": "Step {n}",
   "wfform.step.add": "Add a step",

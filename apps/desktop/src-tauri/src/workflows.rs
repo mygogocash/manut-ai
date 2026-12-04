@@ -21,6 +21,7 @@
 //! The lane a run starts in is made from that repository (lane.rs), and what counts as inside the project for Kit's dial is
 //! that folder, so a folder this check would let through could never be wider than one repository.
 
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
@@ -240,7 +241,12 @@ pub fn replace(home: &Path, name: &str, text: &str, was: &str) -> Result<PathBuf
     if !meta.is_file() {
         return Err("missing");
     }
-    let now = std::fs::read(&dst).map_err(|_| "unwritable")?;
+    // Read at most one byte past the cap: a file swapped for a huge one after the card was drawn must not be loaded whole
+    // just to be refused as changed.
+    let mut now = Vec::new();
+    std::fs::File::open(&dst)
+        .and_then(|f| f.take(FILE_MAX + 1).read_to_end(&mut now))
+        .map_err(|_| "unwritable")?;
     if now.len() as u64 > FILE_MAX || sha2::Sha256::digest(&now).iter().map(|b| format!("{b:02x}")).collect::<String>() != was {
         return Err("changed");
     }
@@ -545,6 +551,14 @@ mod tests {
         }
         assert_eq!(replace(&h.0, "a.json", &"x".repeat(FILE_MAX as usize + 1), "0"), Err("too_big"));
         assert_eq!(std::fs::read_to_string(folder(&h.0).join("a.json")).unwrap(), "old");
+    }
+
+    #[test]
+    fn an_edit_refuses_a_file_swapped_for_one_over_the_cap_as_changed() {
+        let h = Home::new("replace-swapped-big");
+        write_new(&h.0, "a.json", "old").unwrap();
+        std::fs::write(folder(&h.0).join("a.json"), "x".repeat(FILE_MAX as usize + 10)).unwrap();
+        assert_eq!(replace(&h.0, "a.json", "new", "0"), Err("changed"));
     }
 
     #[cfg(unix)]
