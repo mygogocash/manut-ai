@@ -296,6 +296,58 @@ fn evaluate(window: &WebviewWindow, source: String, frame: Option<u64>, args: Ve
     }
 }
 
+/// The frames the hook keeps, newest last, each under an id of the registry's own. Past `MAX_FRAMES` the oldest is let
+/// go of, and the registry then says "evicted" for its id and not "unknown": a frame let go of for room is still in
+/// the page, so a sign-in step must not read it as a frame that went (and fall back to the surrounding page, which has
+/// no account fields and would pass for done).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct FrameRegistry<T> {
+    kept: Vec<(u64, T)>,
+    next: u64,
+}
+
+/// What the registry knows of an id.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+enum Lookup<T> {
+    Found(T),
+    /// Kept once and let go of for room; the frame itself may still be in the page.
+    Evicted,
+    /// Never kept.
+    Unknown,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl<T: Clone> FrameRegistry<T> {
+    /// How many frames are kept, the newest: a sign-in page holds a few.
+    const MAX_FRAMES: usize = 32;
+
+    fn new() -> Self {
+        Self { kept: Vec::new(), next: 1 }
+    }
+
+    fn keep(&mut self, frame: T) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.kept.push((id, frame));
+        let over = self.kept.len().saturating_sub(Self::MAX_FRAMES);
+        self.kept.drain(..over);
+        id
+    }
+
+    fn ids(&self) -> Vec<u64> {
+        self.kept.iter().map(|(id, _)| *id).collect()
+    }
+
+    fn lookup(&self, id: u64) -> Lookup<T> {
+        match self.kept.iter().find(|(kept, _)| *kept == id) {
+            Some((_, frame)) => Lookup::Found(frame.clone()),
+            None if id >= 1 && id < self.next => Lookup::Evicted,
+            None => Lookup::Unknown,
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{Answer, Failure};
@@ -328,8 +380,14 @@ mod mac {
             None => None,
             // SAFETY: the caller's promise.
             Some(id) => match unsafe { super::hook::frame(webview, id) } {
-                Some(info) => Some(info),
-                None => {
+                super::Lookup::Found(info) => Some(info),
+                // A frame let go of for room is not a frame that went: a browser error keeps the step from reading the
+                // surrounding page as the sign-in's answer.
+                super::Lookup::Evicted => {
+                    let _ = tx.send(Err(Failure::BrowserError));
+                    return;
+                }
+                super::Lookup::Unknown => {
                     let _ = tx.send(Err(Failure::PageUnavailable));
                     return;
                 }
@@ -407,13 +465,10 @@ mod hook {
         WKDownload, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
         WKNavigationResponse, WKNavigationResponsePolicy, WKWebView,
     };
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::ffi::c_void;
     use std::sync::Arc;
     use tauri::Url;
-
-    /// How many frames the hook keeps, the newest: a sign-in page holds a few, and a frame that went is let go of here.
-    const MAX_FRAMES: usize = 32;
 
     pub struct Ivars {
         guard: Arc<Guard>,
@@ -421,8 +476,7 @@ mod hook {
         /// The frames the guard let load, newest last, each with an id of the hook's own, so a script can later be run
         /// in one of them (a sign-in form inside a frame). WebKit's frame info names its frame for as long as the frame
         /// is in the page, through its own navigations too; a frame navigating again is kept again, under a new id.
-        frames: RefCell<Vec<(u64, Retained<WKFrameInfo>)>>,
-        next: Cell<u64>,
+        frames: RefCell<super::FrameRegistry<Retained<WKFrameInfo>>>,
     }
 
     define_class!(
@@ -514,8 +568,7 @@ mod hook {
 
     impl Hook {
         fn new(mtm: MainThreadMarker, guard: Arc<Guard>, wry: &ProtocolObject<dyn WKNavigationDelegate>) -> Retained<Self> {
-            let this = mtm.alloc::<Hook>().set_ivars(Ivars { guard, wry: Weak::new(wry), frames: RefCell::new(Vec::new()),
-                next: Cell::new(1) });
+            let this = mtm.alloc::<Hook>().set_ivars(Ivars { guard, wry: Weak::new(wry), frames: RefCell::new(super::FrameRegistry::new()) });
             // SAFETY: NSObject's init, on a hook whose ivars are set.
             unsafe { msg_send![super(this), init] }
         }
@@ -526,12 +579,7 @@ mod hook {
         }
 
         fn keep(&self, frame: Retained<WKFrameInfo>) {
-            let id = self.ivars().next.get();
-            self.ivars().next.set(id + 1);
-            let mut frames = self.ivars().frames.borrow_mut();
-            frames.push((id, frame));
-            let over = frames.len().saturating_sub(MAX_FRAMES);
-            frames.drain(..over);
+            self.ivars().frames.borrow_mut().keep(frame);
         }
     }
 
@@ -569,16 +617,16 @@ mod hook {
     /// SAFETY: on the main thread, with `webview` a live WKWebView (Tauri's `PlatformWebview::inner`).
     pub unsafe fn frame_ids(webview: *mut c_void) -> Vec<u64> {
         // SAFETY: the caller's promise.
-        unsafe { hook_of(webview) }.map(|hook| hook.ivars().frames.borrow().iter().map(|(id, _)| *id).collect()).unwrap_or_default()
+        unsafe { hook_of(webview) }.map(|hook| hook.ivars().frames.borrow().ids()).unwrap_or_default()
     }
 
-    /// The frame the hook keeps as `id`, if it still keeps it.
+    /// The frame the hook keeps as `id`, or why it does not.
     ///
     /// SAFETY: as for `frame_ids`.
-    pub unsafe fn frame(webview: *mut c_void, id: u64) -> Option<Retained<WKFrameInfo>> {
+    pub unsafe fn frame(webview: *mut c_void, id: u64) -> super::Lookup<Retained<WKFrameInfo>> {
         // SAFETY: the caller's promise.
-        let hook = unsafe { hook_of(webview) }?;
-        hook.ivars().frames.borrow().iter().find(|(kept, _)| *kept == id).map(|(_, frame)| frame.clone())
+        let Some(hook) = (unsafe { hook_of(webview) }) else { return super::Lookup::Unknown };
+        hook.ivars().frames.borrow().lookup(id)
     }
 
     /// Where the hook is kept on its webview: the address of this byte, which nothing else uses.
@@ -610,5 +658,30 @@ mod hook {
                 objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*hook)));
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_registry_tests {
+    use super::{FrameRegistry, Lookup};
+
+    #[test]
+    fn a_frame_let_go_of_for_room_is_evicted_not_unknown() {
+        let mut registry = FrameRegistry::new();
+        let first = registry.keep("sign-in");
+        for _ in 0..FrameRegistry::<&str>::MAX_FRAMES {
+            registry.keep("other");
+        }
+        assert_eq!(registry.lookup(first), Lookup::Evicted);
+        assert_eq!(registry.lookup(first + 1000), Lookup::Unknown);
+        assert_eq!(registry.lookup(0), Lookup::Unknown);
+        assert_eq!(registry.ids().len(), FrameRegistry::<&str>::MAX_FRAMES);
+    }
+
+    #[test]
+    fn a_kept_frame_is_found() {
+        let mut registry = FrameRegistry::new();
+        let id = registry.keep("sign-in");
+        assert_eq!(registry.lookup(id), Lookup::Found("sign-in"));
     }
 }
