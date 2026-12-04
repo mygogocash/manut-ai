@@ -11,4 +11,6 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.message": "{bot}에게 메시지",
   "cmp.stop": "멈추기",
   "cmp.send": "보내기",
+  "cmp.regen": "다시 생성",
+  "cmp.regenTip": "마지막 메시지를 다시 보내 새 답변을 받습니다",
 };

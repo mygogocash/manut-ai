@@ -55,6 +55,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           face={<Avatar bot={bot.name} size={28} />}
           connectionNotice={false}
           answersOnSend={answersOnSend()}
+          // Regenerate sends the last message again through the same send the box uses, so its approvals are asked as ever (item 302)
+          onRegenerate={(text) => void s.threadSend(bot.name, thread, text)}
+          onStop={() => void s.threadInterrupt(bot.name, thread)}
           // on Connected, a conversation with more than its newest 50 messages starts with Show older (item 102l-6)
           before={<ShowOlderMessages key={key} bot={bot.name} thread={thread} />}
           emptyHint={

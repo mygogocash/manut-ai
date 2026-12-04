@@ -1,6 +1,7 @@
 export const history = {
   "history.find": "Search history",
-  "history.findPh": "Search titles and latest messages",
+  "history.findPh": "Search titles and every message",
+  "history.reading": "Still reading older chats…",
   "history.emptyTitle": "Nothing here yet",
   "history.emptyText": "Threads with Buddy and the team show here, newest first.",
   "history.none": "No thread matches “{q}”",

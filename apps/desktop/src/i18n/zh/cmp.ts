@@ -11,4 +11,6 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.message": "给 {bot} 发消息",
   "cmp.stop": "停止",
   "cmp.send": "发送",
+  "cmp.regen": "重新生成",
+  "cmp.regenTip": "再发送一次你的最后一条消息，生成新的回答",
 };

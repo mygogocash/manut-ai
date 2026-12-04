@@ -111,8 +111,28 @@
   color: var(--body);
 }
 
+/* regenerate: a quiet label under the last answer, beside Copy's place; Stop in its place while a new answer is written */
+.msg-regen {
+  margin-top: 3px;
+  padding: 0 4px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  color: var(--muted);
+  opacity: 0;
+  transition: var(--tr-control);
+}
+.msg.a:hover .msg-regen,
+.msg-regen:focus-visible {
+  opacity: 1;
+}
+.msg-regen:hover {
+  color: var(--body);
+}
+
 @media (hover: none) {
   .copy-btn,
+  .msg-regen,
   .msg-edit,
   .msg-edit-note {
     opacity: 1;

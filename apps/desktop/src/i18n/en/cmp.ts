@@ -9,4 +9,6 @@ export const cmp = {
   "cmp.message": "Message {bot}",
   "cmp.stop": "Stop",
   "cmp.send": "Send",
+  "cmp.regen": "Regenerate",
+  "cmp.regenTip": "Send your last message again and write a new answer",
 };

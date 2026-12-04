@@ -42,6 +42,8 @@ export const Bubble = memo(function Bubble({
   quote,
   onQuote,
   drawingsBy,
+  onRegenerate,
+  onStop,
 }: {
   item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer">;
   streaming?: boolean;
@@ -76,6 +78,10 @@ export const Bubble = memo(function Bubble({
   /** A chat's timeline: who its answers' drawings are by. A finished answer's html and svg blocks then offer Show
    *  drawing (src/chat/drawing/); a bubble anywhere else never does. */
   drawingsBy?: string;
+  /** The chat's last answer (regenerate.ts): Regenerate beside Copy, which is Stop while the new answer is being written. */
+  onRegenerate?: () => void;
+  /** Stops the answer being written; the control is Stop in place of Regenerate while it is given and one is. */
+  onStop?: () => void;
 }) {
   if (item.kind === "user") {
     // one being steered into the running answer reads as a plain sent message (messenger style), not a held one
@@ -202,6 +208,17 @@ export const Bubble = memo(function Bubble({
             {/* copy the answer: beside the bubble's last line, on hover; it takes no room */}
             {!streaming && shown.trim() && <CopyButton className="msg-copy" text={() => shown} testId="copy-answer" />}
           </div>
+        )}
+        {onRegenerate && !streaming && (
+          <button
+            type="button"
+            className="msg-regen"
+            onClick={onStop ?? onRegenerate}
+            title={onStop ? t("cmp.stop") : t("cmp.regenTip")}
+            data-testid={onStop ? "bubble-stop" : "bubble-regenerate"}
+          >
+            {onStop ? t("cmp.stop") : t("cmp.regen")}
+          </button>
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `manut-agent` draft in a finished reply: its Add agent chip (main and folder chats only; `bot` is the chat) */}
