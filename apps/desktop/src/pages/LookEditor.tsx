@@ -17,7 +17,8 @@ import { can } from "../runtime";
 import { useStore } from "../state/store";
 import { DrawnFace } from "../ui";
 import { useDialogFocus } from "../ui/ConfirmDialog";
-import { BUDDY, pickIn } from "../ui/face";
+import { memberName } from "../lib/lead";
+import { BUDDY, pickIn, shownId } from "../ui/face";
 import { changed, choicesOpen, draftOf, lookWords, saveBlock, savePlan, type LookDraft } from "./lookDraft";
 import "./lookEditor.css";
 
@@ -47,7 +48,7 @@ export function LookEditor(props: LookEditorProps) {
 /** The editor itself, drawn where it is put (LookEditor puts it over the app; a test draws it on its own). */
 export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
   const s = useStore();
-  const shown = s.bots.find((b) => b.name === member)?.display_name ?? member;
+  const shown = memberName(s.bots, member);
   // What the member wears and is called as the editor opens: every change is told against it, for the editor's life.
   const [start] = useState<LookDraft>(() => draftOf(pickIn(s, member), shown));
   const [draft, setDraft] = useState<LookDraft>(start);
@@ -111,7 +112,7 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
     setError(null);
   };
   // the logo has no colour name of the set to say, so Manut's face is read by its name
-  const words = manut ? shown : lookWords(draft, member);
+  const words = manut ? shown : lookWords(draft, shownId(member));
   const why = block ? t(BLOCK_WORDS[block]) : null;
 
   return (
@@ -190,14 +191,14 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
                   className="le-in"
                   value={draft.name}
                   maxLength={64}
-                  placeholder={member}
+                  placeholder={shownId(member)}
                   disabled={!open || saving}
                   readOnly={!renames}
                   onChange={(e) => pick({ name: e.target.value })}
                   data-testid="look-name"
                 />
                 {renames ? (
-                  <span className="le-hint">{tx("id.nameHint", { id: <code>{member}</code> })}</span>
+                  <span className="le-hint">{tx("id.nameHint", { id: <code>{shownId(member)}</code> })}</span>
                 ) : (
                   <span className="le-hint" data-testid="look-name-fixed">
                     {t("face.nameFixed")}

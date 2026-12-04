@@ -110,6 +110,12 @@ describe("the look editor", () => {
     expect(html).not.toContain('data-testid="look-name"');
     expect(html).toContain('data-testid="look-close"');
     expect(html).not.toContain('data-testid="look-save"');
+    // with Manut not listed yet (the team still loading), it still says Manut, never the wire id buddy (item 320)
+    getStore().dispatch({ type: "bots", bots: [bot("nam", "Nam")] });
+    const unlisted = draw("buddy");
+    expect(words(unlisted)).toContain("Edit Manut's look");
+    expect(unlisted).toContain('aria-label="Manut"');
+    expect(words(unlisted)).not.toContain("buddy");
   });
 
   it("reads in every language the app has", () => {
