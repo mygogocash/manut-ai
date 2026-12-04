@@ -1085,7 +1085,9 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     if (typeof v !== "string" || [...v].length > 2_000) return false;
     const lines = v.split(/[\n\r\v\f\u0085\u2028\u2029]/);
     const end = "[End of the Manut AI note]";
-    return lines[0].startsWith("[Manut AI: a note to Manut]") && lines[lines.length - 1] === end &&
+    // Both heads, as the API takes them: the one it had before item 320 (chat.ts `NOTE_HEAD_BEFORE_MANUT`) is kept for a desktop that
+    // has not updated, and a stand-in that refused it would fail a request the API accepts.
+    return (lines[0].startsWith("[Manut AI: a note to Manut]") || lines[0].startsWith("[Manut AI: a note to Buddy]")) && lines[lines.length - 1] === end &&
       lines.slice(1, -1).every((l) => !l.trimStart().startsWith("[Manut AI:") && l.trim() !== end);
   };
   const keptTitle = (v: unknown): v is string => {

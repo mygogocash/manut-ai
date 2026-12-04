@@ -879,6 +879,18 @@ describe("Manut's note and a message sent on (items 102l-3 and 102l-5)", () => {
     expect(posts(api)).toHaveLength(2);
   });
 
+  it("has the fake API take a note with the head it had before item 320, as apps/api does, and refuse a note with any other head", async () => {
+    const { api } = await opened();
+    // posted straight to the fake: the runtime's own check refuses an older head first, and it is the fake's own answer that is held here
+    const post = (text: string, noted: string) =>
+      api.fetch(`${ORIGIN}${CHAT_MESSAGES_PATH}`, { method: "POST", headers: { authorization: `Bearer ${OWNER_A}`, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ text, note: noted }) });
+    const older = note.replace("[Manut AI: a note to Manut]", "[Manut AI: a note to Buddy]");
+    expect(older).not.toBe(note);
+    expect((await post("Which prices changed?", note)).status).toBe(200);
+    expect((await post("Which prices changed?", older)).status).toBe(200);
+    expect((await post("Which prices changed?", note.replace("[Manut AI: a note to Manut]", "[Manut AI: a note to Someone]"))).status).toBe(400);
+  });
+
   it("posts the title of the conversation the words were sent on from as a field of its own, trimmed, and nothing else with the words", async () => {
     const { api, req } = await opened();
     await req("chat.open", { bot: "buddy" });
