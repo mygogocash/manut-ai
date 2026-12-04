@@ -924,6 +924,7 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     if ((held.record.request.detail as { memberId: string }).memberId !== body.member) return { status: 409, json: { error: "approval_mismatch" } };
     if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
     if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
+    if ((held.record.request.expiresAt ?? Infinity) <= now()) return { status: 409, json: { error: "approval_expired" } };
     held.consumed = true;
     w.team = { ...w.team, members: w.team.members.filter((m) => m !== body.member) };
     return { status: 200, json: { team: w.team } };

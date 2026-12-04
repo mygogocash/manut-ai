@@ -36,6 +36,7 @@ describe("choosing the team on the Team page", () => {
     expect(html).toContain('data-testid="team-add-pim"');
     expect(html).toContain('data-testid="team-add-ton"');
     expect(words(html)).toContain("Add Pim");
+    expect(words(html)).toContain("Add Ton");
     expect(html).not.toContain('data-testid="team-add-nam"');
   });
 
@@ -69,5 +70,16 @@ describe("choosing the team on the Team page", () => {
     const state = await store.actions.teamState();
     expect(state.templates).toBeUndefined();
     await expect(store.actions.teamAdd("nam")).rejects.toMatchObject({ code: "not_yet" });
+  });
+});
+
+describe("the removal question while the removal settles", () => {
+  it("keeps Keep disabled so the dialog cannot look cancelled while the removal goes ahead", () => {
+    setLang("en");
+    const removing = { name: "nam", displayName: "Nam" };
+    const idle = renderToString(<TeamView members={rows} pause={pause(team())} roster={roster({ removing })} />);
+    const busy = renderToString(<TeamView members={rows} pause={pause(team())} roster={roster({ removing, busy: true })} />);
+    expect(idle).not.toMatch(/<button[^>]*disabled[^>]*data-testid="team-remove-keep"|<button[^>]*data-testid="team-remove-keep"[^>]*disabled/);
+    expect(busy).toMatch(/<button[^>]*disabled[^>]*data-testid="team-remove-keep"|<button[^>]*data-testid="team-remove-keep"[^>]*disabled/);
   });
 });

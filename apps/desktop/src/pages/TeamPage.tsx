@@ -248,14 +248,16 @@ function RemoveQuestion({ r }: { r: TeamRosterProps }) {
   if (!r.removing) return null;
   const name = r.removing.displayName;
   return (
-    <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
+    <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && !r.busy && r.onKeep()} data-testid="team-remove-dialog">
       <h3 id="team-remove-title">{t("team.members.removeQ", { name })}</h3>
       <p>{t("team.members.removeBody", { name })}</p>
       <div className="chips">
         <button type="button" className="btn danger solid" disabled={r.busy} onClick={r.onRemove} data-testid="team-remove-confirm">
           {t("team.members.removeYes", { name })}
         </button>
-        <button type="button" className="btn" autoFocus onClick={r.onKeep} data-testid="team-remove-keep">
+        {/* While the removal settles it cannot be called off (the intent is busy), so Keep waits too rather than closing a
+            dialog whose removal then goes ahead. */}
+        <button type="button" className="btn" autoFocus disabled={r.busy} onClick={r.onKeep} data-testid="team-remove-keep">
           {t("team.members.keep", { name })}
         </button>
       </div>

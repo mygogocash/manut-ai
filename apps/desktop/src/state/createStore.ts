@@ -1238,7 +1238,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => bridge.request("team.state", {}),
     teamPause: () => bridge.request("team.pause", {}),
     teamResume: () => bridge.request("team.resume", {}),
-    teamAdd: (member) => bridge.request("team.add", { member }),
+    teamAdd: async (member) => {
+      const team = await bridge.request("team.add", { member });
+      // The roster is the person's own list of rows and ensureRoster leaves it alone while Buddy is listed, so the member the
+      // owner just added is listed here, once the bot list knows it. A failed add threw above and changed nothing.
+      await reloadBots();
+      if (state.bots.some((b) => b.name === member)) listBot(member, true);
+      return team;
+    },
     teamRemoval: (member) => bridge.request("team.removal", { member }),
     teamRemovalDecision: (approval, approve) => bridge.request("team.removalDecision", { approval, approve }),
     teamRemove: (member, approval) => bridge.request("team.remove", { member, approval }),
