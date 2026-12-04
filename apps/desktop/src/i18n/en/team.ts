@@ -1,7 +1,7 @@
 export const team = {
   "team.stuck": "Could not finish",
   "team.emptyTitle": "No team yet",
-  "team.emptyText": "Buddy and the team show here when the app reaches them.",
+  "team.emptyText": "Manut and the team show here when the app reaches them.",
   // Pause everyone, on the Team page (src/pages/TeamPage.tsx)
   "team.paused": "Paused",
   // a member's line on the Team page: what they are doing, what waits for them, or why they are not at work
