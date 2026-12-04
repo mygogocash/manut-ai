@@ -129,9 +129,12 @@ fn observed<F>(asks: Arc<crate::session_core::agent_asks::AgentAsks>, id: u32, m
 where
     F: FnMut(ChatOut) + Send + 'static,
 {
-    move |out| {
-        match &out {
-            ChatOut::Event(e) => asks.observe(id, e),
+    move |mut out| {
+        match &mut out {
+            ChatOut::Event(e) => {
+                asks.observe(id, e);
+                asks.stamp(id, e);
+            }
             ChatOut::Exit(..) => asks.ended(id),
         }
         sink(out)
@@ -1083,7 +1086,7 @@ impl ChatSessions {
         if let Some((request_id, option, answer)) = answer {
             static N: AtomicU32 = AtomicU32::new(0);
             let command_id = format!("input-{}", N.fetch_add(1, Ordering::SeqCst));
-            let a = crate::session_core::agent_asks::Answer { command_id, request_id, option, answer, seen_revision: 1, by: "local:owner".into() };
+            let a = crate::session_core::agent_asks::Answer { command_id, request_id, option, answer, seen_revision: 1, ask_gen: None, by: "local:owner".into() };
             return match self.answer(id, &a)? {
                 crate::session_core::agent_asks::Receipt::Accepted => Ok(()),
                 crate::session_core::agent_asks::Receipt::Refused { code, .. } => Err(code),

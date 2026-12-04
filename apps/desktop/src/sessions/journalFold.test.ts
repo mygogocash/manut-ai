@@ -52,6 +52,21 @@ describe("a journal folded into a chat", () => {
     expect(got[0].ts).toBe((T0 + 100) / 1000);
   });
 
+  it("keeps two answers apart that two process runs numbered alike, the newest under the id the chat holds", () => {
+    const got = foldJournal(entries([
+      { event: "turn.start" },
+      { event: "message", id: "pi-m1", text: "first run" },
+      { event: "message", id: "pi-m1", text: "first run, updated" },
+      { event: "turn.end", outcome: "done" },
+      { event: "exit", code: 0 },
+      { event: "turn.start" },
+      { event: "message", id: "pi-m1", text: "second run" },
+      { event: "turn.end", outcome: "done" },
+    ]));
+    expect(got.map((m) => [m.id, m.text])).toEqual([["pi-m1#1", "first run, updated"], ["pi-m1", "second run"]]);
+    expect(olderThan(got, ["pi-m1"]).map((m) => m.text)).toEqual(["first run, updated"]);
+  });
+
   it("leaves out asks of a run that is over, the exit and the session's notes, and a person's message with no id", () => {
     const got = foldJournal(entries([
       { event: "session.info", model: "x" },

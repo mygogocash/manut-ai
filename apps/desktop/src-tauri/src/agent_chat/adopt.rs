@@ -290,7 +290,7 @@ impl Held {
                         // the turn's ordinal in this chat, which names its effects in the outbox
                         e["chat_seq"] = json!(n);
                         if let (Some(te), Some(session)) = (&self.turn_end, &self.session) {
-                            let ids = te.ended(session, n, &s(&e, "outcome"));
+                            let ids = te.ended(session, n, &s(&e, "outcome"), e.get("replay").and_then(Value::as_bool) == Some(true));
                             e["outbox"] = json!(ids);
                         }
                         let held: Vec<u64> = self.ends.iter().map(|(m, _)| *m).filter(|m| self.holds(*m)).collect();
@@ -874,7 +874,7 @@ mod tests {
         c.adopt(id, "s16", move |o| if let ChatOut::Event(e) = o { b2.lock().unwrap().push(e) }).unwrap();
         assert_eq!(back.lock().unwrap().iter().filter(|e| s(e, "event") == "approval.request").count(), 1);
 
-        let press = |cmd: &str, option: &str, by: &str| Answer { command_id: cmd.into(), request_id: rid.clone(), option: option.into(), answer: None, seen_revision: 1, by: by.into() };
+        let press = |cmd: &str, option: &str, by: &str| Answer { command_id: cmd.into(), request_id: rid.clone(), option: option.into(), answer: None, seen_revision: 1, ask_gen: None, by: by.into() };
         let surfaces = [press("card-1", "once", "local:owner"), press("phone-1", "deny", "phone:dev-7"), press("window-1", "once", "local:owner")];
         let handles: Vec<_> = surfaces.into_iter().map(|a| {
             let c = c.clone();

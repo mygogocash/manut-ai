@@ -1296,7 +1296,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // is decided there once and only then delivered. A lane the terminal helper keeps is answered under the page's own record
         // of its asks, as before, since the core does not read the helper's lanes.
         if ((i.kind === "approve" || i.kind === "clarify") && host.coreAnswer && !(proc.kept && !proc.local)) {
-          await answerInCore(host, proc.hostId, i, by);
+          const asked = i.request_id;
+          const shown = key ? store().getState().chats[key]?.items.find((c) => (c.kind === "approval" || c.kind === "clarify") && c.request_id === asked) : undefined;
+          await answerInCore(host, proc.hostId, i, by, shown && (shown.kind === "approval" || shown.kind === "clarify") ? shown.ask_gen : undefined);
         } else if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));

@@ -42,6 +42,12 @@ pub struct Answer {
     /// What the surface saw. An agent's ask is never revised, so every surface that saw it saw revision 1.
     #[serde(default = "first_revision")]
     pub seen_revision: i64,
+    /// The generation the core stamped on the ask the surface showed (`ask_gen` on the event). An adapter may reuse a request id
+    /// for a later ask, and both records start at revision 1, so only this tells a press on the old ask from one on the new. A
+    /// press that carries one is refused as `superseded` when it no longer names the current ask; one with none (a surface that
+    /// was never shown the stamp) is read as before.
+    #[serde(default)]
+    pub ask_gen: Option<u64>,
     /// Who decided: `local:owner` for a press on this Mac, a paired phone's device id once its passkey answer checked out.
     pub by: String,
 }
@@ -80,6 +86,8 @@ impl Receipt {
 #[derive(Clone, Debug)]
 struct Open {
     key: String,
+    /// Which ask this is among all the core has opened; the stamp a surface sends back with its press.
+    generation: u64,
 }
 
 #[derive(Default)]
@@ -178,7 +186,20 @@ impl AgentAsks {
         // An ask approval-core cannot hold (one with no option it can read) is never registered, so it has no record: every
         // answer to it is refused as `not_found`, and the person stops the turn. It is never answered past the rules.
         if let OpenResult::Opened(_) = self.store.open(&request) {
-            ix.current.insert((chat, rid.to_string()), Open { key });
+            let generation = ix.generation;
+            ix.current.insert((chat, rid.to_string()), Open { key, generation });
+        }
+    }
+
+    /// Writes onto an ask event the generation of the record it opened (or still names), so every surface shown the ask can send
+    /// it back with a press. Called right after [`AgentAsks::observe`], before any page is given the event.
+    pub fn stamp(&self, chat: u32, event: &mut Value) {
+        if !matches!(s(event, "event").as_str(), "approval.request" | "clarify.request") {
+            return;
+        }
+        let rid = s(event, "request_id");
+        if let Some(open) = self.index().current.get(&(chat, rid)) {
+            event["ask_gen"] = json!(open.generation);
         }
     }
 
@@ -261,9 +282,14 @@ impl AgentAsks {
         if a.by.is_empty() || a.by.len() > BY_MAX || a.request_id.is_empty() {
             return Receipt::refused("invalid");
         }
-        let Some(key) = self.index().current.get(&(chat, a.request_id.clone())).map(|o| o.key.clone()) else {
+        let Some((key, generation)) = self.index().current.get(&(chat, a.request_id.clone())).map(|o| (o.key.clone(), o.generation)) else {
             return Receipt::refused("not_found");
         };
+        // The surface was shown an earlier ask under this request id: its press must settle nothing of the new one, whether it is
+        // a first press on a second surface or a retry whose receipt was evicted.
+        if a.ask_gen.is_some_and(|g| g != generation) {
+            return Receipt::refused("superseded");
+        }
         // A question is answered with its text and an approval with a choice, never one for the other: the option says
         // which, and the record offers only its own.
         if (a.option == "answer") != a.answer.is_some() {
@@ -301,7 +327,7 @@ mod tests {
     }
 
     fn press(cmd: &str, rid: &str, option: &str) -> Answer {
-        Answer { command_id: cmd.into(), request_id: rid.into(), option: option.into(), answer: None, seen_revision: 1, by: "local:owner".into() }
+        Answer { command_id: cmd.into(), request_id: rid.into(), option: option.into(), answer: None, seen_revision: 1, ask_gen: None, by: "local:owner".into() }
     }
 
     fn ok() -> Result<(), String> {
@@ -433,6 +459,47 @@ mod tests {
         asks.observe(1, &approval("r1"));
         assert_eq!(asks.open_ids(1), ["r1"]);
         assert_eq!(asks.answer(1, &press("c2", "r1", "once"), ok), Receipt::Accepted);
+    }
+
+    fn stamped(asks: &AgentAsks, rid: &str) -> u64 {
+        let mut e = approval(rid);
+        asks.observe(1, &e);
+        asks.stamp(1, &mut e);
+        e["ask_gen"].as_u64().expect("an ask is stamped")
+    }
+
+    #[test]
+    fn a_press_on_an_ask_that_a_reused_request_id_replaced_settles_nothing_of_the_new_one() {
+        let asks = AgentAsks::default();
+        let old = stamped(&asks, "r1");
+        assert_eq!(stamped(&asks, "r1"), old, "the same ask emitted again keeps its stamp");
+        let first = Answer { ask_gen: Some(old), ..press("c1", "r1", "once") };
+        assert_eq!(asks.answer(1, &first, ok), Receipt::Accepted);
+        // the adapter reuses r1 for a new ask; a second surface still showing the old one presses its first press
+        let new = stamped(&asks, "r1");
+        assert_ne!(new, old);
+        let never = || -> Result<(), String> { panic!("nothing is sent for the old ask's press") };
+        assert_eq!(asks.answer(1, &Answer { ask_gen: Some(old), ..press("c2", "r1", "once") }, never), Receipt::refused("superseded"));
+        assert_eq!(asks.open_ids(1), ["r1"], "the new ask still waits");
+        // a fresh press on the new ask succeeds, and an exact retry of the first press still reads its receipt
+        assert_eq!(asks.answer(1, &first, never), Receipt::Accepted, "the receipt it had");
+        assert_eq!(asks.answer(1, &Answer { ask_gen: Some(new), ..press("c3", "r1", "once") }, ok), Receipt::Accepted);
+    }
+
+    #[test]
+    fn a_retry_whose_receipt_was_evicted_does_not_settle_a_later_ask_with_the_same_request_id() {
+        let asks = AgentAsks::default();
+        let old = stamped(&asks, "r1");
+        let first = Answer { ask_gen: Some(old), ..press("c1", "r1", "once") };
+        assert_eq!(asks.answer(1, &first, ok), Receipt::Accepted);
+        for n in 0..RECEIPTS {
+            asks.observe(1, &approval(&format!("f{n}")));
+            assert_eq!(asks.answer(1, &press(&format!("fill{n}"), &format!("f{n}"), "once"), ok), Receipt::Accepted);
+        }
+        assert!(asks.replay(1, &first).is_none(), "its receipt is gone");
+        stamped(&asks, "r1");
+        assert_eq!(asks.answer(1, &first, || panic!("the new ask receives no delivery from the retry")), Receipt::refused("superseded"));
+        assert_eq!(asks.open_ids(1), ["r1"]);
     }
 
     #[test]

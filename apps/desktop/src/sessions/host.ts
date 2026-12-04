@@ -105,6 +105,8 @@ export interface CoreAnswer {
   answer?: string | ClarifyAnswers;
   /** an agent's ask is never revised, so every surface saw revision 1 */
   seen_revision: number;
+  /** The core's stamp on the ask the surface showed, when it was shown one: a press on an ask the core has since replaced is refused. */
+  ask_gen?: number;
   /** "local:owner" for a press on this Mac, or a paired phone's device id once its passkey answer checked out */
   by: string;
 }

@@ -418,6 +418,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
             ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
             ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
             ...(ev.outdated ? { outdated: true } : {}),
+            ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
           },
           ev,
         );
@@ -448,6 +449,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           question: ev.question || qs[0]?.question || "",
           choices: ev.choices,
           ...(ev.multi_select ? { multi: true } : {}),
+          ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
           ...(qs.length > 1 ? { questions: qs } : {}),
           ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
